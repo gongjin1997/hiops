@@ -45,30 +45,14 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	out := GatewayRouterList{Items: []UnifiedRouterView{}}
-	err = store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error {
-		rows, err := tx.QueryContext(ctx, "SELECT "+routerColumns+" FROM gateway_rules WHERE rule_kind='router' ORDER BY name,id")
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var item UnifiedRouterView
-			if err = item.scan(rows.Scan); err != nil {
-				return err
-			}
-			out.Items = append(out.Items, item)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		httpx.InternalError(w, err)
+	var out GatewayRouterList
+	if !s.readGateway(w, r, "", func(tx *sql.Tx) error {
+		var err error
+		out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, item *UnifiedRouterView) error {
+			return item.scan(row.Scan)
+		}, "SELECT "+routerColumns+" FROM gateway_rules WHERE rule_kind='router' ORDER BY name,id")
+		return err
+	}) {
 		return
 	}
 	out.Total = len(out.Items)

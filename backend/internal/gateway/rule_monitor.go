@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
@@ -12,7 +11,6 @@ import (
 
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 // An unfinished call contributes to CallCount without a fabricated result.
@@ -83,14 +81,8 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
 	var result RuleMonitor
-	err = store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error {
+	if !s.readGateway(w, r, "接口规则不存在", func(tx *sql.Tx) error {
 		var present bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND id=$1)`, id).Scan(&present); err != nil {
 			return err
@@ -101,13 +93,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 		var queryErr error
 		result, queryErr = loadRuleMonitor(ctx, tx, id, loc.String(), from, to)
 		return queryErr
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "接口规则不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
+	}) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")

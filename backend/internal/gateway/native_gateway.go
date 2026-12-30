@@ -241,62 +241,60 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "提交 JSON 调用环境接口", Request: json.RawMessage{}}, s.gatewayInvoke)
 }
 
-func scanUnifiedRules(ctx context.Context, db database, where string, args ...any) ([]UnifiedRuleView, error) {
-	rows, err := db.QueryContext(ctx, `
+// readGateway 在一次只读快照里读取环境数据。只有详情查询将未找到映射为 404。
+func (s *NativeService) readGateway(w http.ResponseWriter, r *http.Request, missing string, read func(*sql.Tx) error) bool {
+	ctx := r.Context()
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		return store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error { return read(tx) })
+	})
+	if missing != "" && errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, missing)
+		return false
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	return true
+}
+
+const selectGatewayRules = `
 SELECT id, name, app_id, app_key, upstream_alias, router_id, method, fixed_path,
  query_keys, strict_query_keys, parameters, description, is_limit, per_minute, per_hour, per_day,
  need_authorize, auth_app_ids, enabled, is_default, revision,
  created_by, updated_by, created_at, updated_at,tags
 FROM gateway_rules
-WHERE rule_kind='api'`+where, args...)
-	if err != nil {
-		return nil, err
+WHERE rule_kind='api'`
+
+func (r *UnifiedRuleView) scan(scan func(...any) error) error {
+	var pRaw []byte
+	if err := scan(
+		&r.ID, &r.Name, &r.AppID, &r.AppKey, &r.Service, &r.RouterID, &r.Method, &r.Path,
+		pq.Array(&r.QueryKeys), &r.StrictQueryKeys, &pRaw, &r.Description,
+		&r.IsLimit, &r.PerMinute, &r.PerHour, &r.PerDay,
+		&r.NeedAuthorize, pq.Array(&r.AuthAppIDs), &r.Enabled, &r.Default, &r.Revision,
+		&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt, pq.Array(&r.Tags),
+	); err != nil {
+		return err
 	}
-	defer rows.Close()
-	out := make([]UnifiedRuleView, 0)
-	for rows.Next() {
-		var r UnifiedRuleView
-		var pRaw []byte
-		if err := rows.Scan(
-			&r.ID, &r.Name, &r.AppID, &r.AppKey, &r.Service, &r.RouterID, &r.Method, &r.Path,
-			pq.Array(&r.QueryKeys), &r.StrictQueryKeys, &pRaw, &r.Description,
-			&r.IsLimit, &r.PerMinute, &r.PerHour, &r.PerDay,
-			&r.NeedAuthorize, pq.Array(&r.AuthAppIDs), &r.Enabled, &r.Default, &r.Revision,
-			&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt, pq.Array(&r.Tags),
-		); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(pRaw, &r.Parameters); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return json.Unmarshal(pRaw, &r.Parameters)
 }
 
-func scanUnifiedCalls(ctx context.Context, db database, where string, args ...any) ([]UnifiedCallView, error) {
-	rows, err := db.QueryContext(ctx, `
+const selectGatewayCalls = `
 SELECT c.id, c.rule_id, c.rule_name, c.caller_type, c.caller_id, c.app_id, c.method, c.request_path,
  c.status, c.upstream_status, c.elapsed_ms, c.outcome, c.created_at, c.ended_at
 FROM gateway_calls c
-WHERE true`+where, args...)
-	if err != nil {
-		return nil, err
+WHERE true`
+
+func (c *UnifiedCallView) scan(scan func(...any) error) error {
+	if err := scan(
+		&c.ID, &c.RuleID, &c.RuleName, &c.CallerType, &c.CallerID, &c.AppID, &c.Method, &c.RequestPath,
+		&c.Status, &c.UpstreamStatus, &c.ElapsedMs, &c.Outcome, &c.CreatedAt, &c.EndedAt,
+	); err != nil {
+		return err
 	}
-	defer rows.Close()
-	out := make([]UnifiedCallView, 0)
-	for rows.Next() {
-		var c UnifiedCallView
-		if err := rows.Scan(
-			&c.ID, &c.RuleID, &c.RuleName, &c.CallerType, &c.CallerID, &c.AppID, &c.Method, &c.RequestPath,
-			&c.Status, &c.UpstreamStatus, &c.ElapsedMs, &c.Outcome, &c.CreatedAt, &c.EndedAt,
-		); err != nil {
-			return nil, err
-		}
-		c.sanitizePath()
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	c.sanitizePath()
+	return nil
 }
 
 func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
@@ -304,24 +302,21 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	list := GatewayUpstreamList{Items: []Upstream{}}
-	e = store.InEnvironment(ctx, tx, p, func() error { return list.load(ctx, tx) })
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
+	var list GatewayUpstreamList
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		if err := store.InEnvironment(ctx, tx, p, func() error { return list.load(ctx, tx) }); err != nil {
+			return err
+		}
+		defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
+		if err == nil {
+			list.includeDefaults(defaults)
+		}
+		return err
+	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	list.includeDefaults(defaults)
 	httpx.WriteJSON(w, 200, list)
 }
 
@@ -444,20 +439,14 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	if len(preds) > 0 {
 		where = " AND " + strings.Join(preds, " AND ")
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	items := []UnifiedRuleView{}
-	e = store.InEnvironment(ctx, tx, p, func() error {
+	var items []UnifiedRuleView
+	if !s.readGateway(w, r, "", func(tx *sql.Tx) error {
 		var err error
-		items, err = scanUnifiedRules(ctx, tx, where+" ORDER BY name,id", args...)
+		items, err = store.Rows(ctx, tx, func(row *sql.Rows, v *UnifiedRuleView) error {
+			return v.scan(row.Scan)
+		}, selectGatewayRules+where+" ORDER BY name,id", args...)
 		return err
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
+	}) {
 		return
 	}
 	// This is the platform binding used by gatewayInvoke for sessions and
@@ -474,31 +463,10 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	result := GatewayRuleDetail{EnvID: p}
-	e = store.InEnvironment(ctx, tx, p, func() error {
-		list, err := scanUnifiedRules(ctx, tx, " AND id=$1", id)
-		if err != nil {
-			return err
-		}
-		if len(list) == 0 {
-			return sql.ErrNoRows
-		}
-		result.CallerAppID = p
-		result.Rule = list[0]
-		return nil
-	})
-	if errors.Is(e, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "接口规则不存在")
-		return
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
+	result := GatewayRuleDetail{EnvID: p, CallerAppID: p}
+	if !s.readGateway(w, r, "接口规则不存在", func(tx *sql.Tx) error {
+		return result.Rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+" AND id=$1", id).Scan)
+	}) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, result)
@@ -834,42 +802,29 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	items := []UnifiedCallView{}
-	var total int
-	e = store.InEnvironment(ctx, tx, p, func() error {
+	resp := GatewayCallPage{Total: cursor.Total, Limit: limit}
+	if !s.readGateway(w, r, "", func(tx *sql.Tx) error {
 		query, params := where, args
 		if before == "" {
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&total); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&resp.Total); err != nil {
 				return err
 			}
 		} else {
-			total = cursor.Total
 			query += fmt.Sprintf(" AND (c.created_at,c.id)<($%d,$%d)", len(params)+1, len(params)+2)
 			params = append(params, cursor.At, cursor.ID)
 		}
 		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d", len(params)+1)
 		var err error
-		items, err = scanUnifiedCalls(ctx, tx, query, append(params, limit+1)...)
+		resp.Items, resp.Next, err = store.CursorPage(ctx, tx, limit, func(row *sql.Rows, item *UnifiedCallView) error {
+			return item.scan(row.Scan)
+		}, func(last *UnifiedCallView) string {
+			next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: resp.Total}
+			return next.encode(p, actor, where, args)
+		}, selectGatewayCalls+query, append(params, limit+1)...)
 		return err
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
+	}) {
 		return
 	}
-	resp := GatewayCallPage{Total: total, Limit: limit}
-	if len(items) > limit {
-		items = items[:limit]
-		last := items[limit-1]
-		next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: total}
-		resp.Next = next.encode(p, actor, where, args)
-	}
-	resp.Items = items
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, 200, resp)
 }
@@ -878,34 +833,15 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("id")
+	ctx, id := r.Context(), r.PathValue("id")
 	if !validGatewayPathID(id) {
 		httpx.Fail(w, 404, "调用记录不存在")
 		return
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
 	var item UnifiedCallView
-	found := false
-	e = store.InEnvironment(ctx, tx, p, func() error {
-		list, err := scanUnifiedCalls(ctx, tx, " AND c.id = $1", id)
-		if err != nil || len(list) == 0 {
-			return err
-		}
-		item = list[0]
-		found = true
-		return nil
-	})
-	if !found && e == nil {
-		httpx.Fail(w, 404, "调用记录不存在")
-		return
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
+	if !s.readGateway(w, r, "调用记录不存在", func(tx *sql.Tx) error {
+		return item.scan(tx.QueryRowContext(ctx, selectGatewayCalls+" AND c.id=$1", id).Scan)
+	}) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -986,17 +922,16 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	e = store.InEnvironment(ctx, tx, p, func() error {
 		// The same row supplies list, detail and invocation. Resolve explicit IDs before
 		// external keys or names. "default" follows the environment's current default.
-		rules, err := scanUnifiedRules(ctx, tx, `
+		err := rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+`
  AND (($1='default' AND is_default) OR ($1<>'default' AND (id=$1 OR app_key=$1 OR name=$1)))
- ORDER BY (id=$1) DESC,(app_key=$1) DESC LIMIT 1`, ruleRef)
-		if err != nil {
-			return err
-		}
-		if len(rules) == 0 {
+ ORDER BY (id=$1) DESC,(app_key=$1) DESC LIMIT 1`, ruleRef).Scan)
+		if errors.Is(err, sql.ErrNoRows) {
 			httpErr = sql.ErrNoRows
 			return nil
 		}
-		rule = rules[0]
+		if err != nil {
+			return err
+		}
 
 		if !rule.Enabled {
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}

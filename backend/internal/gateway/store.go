@@ -15,12 +15,6 @@ type Parameter struct {
 	Target   string `json:"target" label:"目标参数名" desc:"写入上游请求的键名" required:"true"`
 }
 
-type database interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 // Admission and the call record share the transaction. A rejection rolls back
 // every counter. Report the last reset when more than one window is exhausted.
 func reserveGatewayQuota(ctx context.Context, tx *sql.Tx, r UnifiedRuleView, caller string) (int, error) {

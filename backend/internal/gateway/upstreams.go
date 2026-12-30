@@ -115,19 +115,11 @@ func (u *Upstream) scan(scan func(...any) error) error {
 }
 
 func (list *GatewayUpstreamList) load(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "SELECT "+upstreamColumns+" FROM gateway_upstreams ORDER BY alias")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var u Upstream
-		if err := u.scan(rows.Scan); err != nil {
-			return err
-		}
-		list.Items = append(list.Items, u)
-	}
-	return rows.Err()
+	var err error
+	list.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, item *Upstream) error {
+		return item.scan(row.Scan)
+	}, "SELECT "+upstreamColumns+" FROM gateway_upstreams ORDER BY alias")
+	return err
 }
 
 // A disabled registration also masks the integration with the same alias.
