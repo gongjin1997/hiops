@@ -1,18 +1,17 @@
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { useNavigate } from '@/lib/router'
 import { resourceSummary } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
-import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
 import {
   saveSitePlan,
   planInvalidations,
-  useEnvVersions,
+  type ProductVersionListItem,
+  type useVersionPage,
   type DeliveryProject,
   useRunningSpecs,
   useSitePlan,
@@ -28,8 +27,6 @@ import {
   DataTable,
   DescriptionList,
   useConfirm,
-  EmptyState,
-  type FilterDef,
   Form,
   FormDrawer,
   useDraftChanges,
@@ -37,7 +34,6 @@ import {
   Mono,
   Notice,
   Segmented,
-  Select,
   PasswordInput,
   RowActions,
   StatusDot,
@@ -91,31 +87,20 @@ export function ProjectPlanning({ env, project }: { env: string; project: Delive
   )
 }
 
-export function PlanWorkspace({
-  env,
-  tab,
-  project,
-  selectedVersionId,
-  setSelectedVersionId,
-}: {
-  env: string
-  tab: string
-  project?: DeliveryProject
-  selectedVersionId?: string
-  setSelectedVersionId?: (id: string) => void
-}) {
-  const navigate = useNavigate()
+type Workspace = { env: string; tab: string } & (
+  | { project: DeliveryProject; selected?: never; versions?: never }
+  | {
+      project?: never
+      selected?: ProductVersionListItem
+      versions: ReturnType<typeof useVersionPage>
+    }
+)
+export function PlanWorkspace({ env, tab, project, selected, versions }: Workspace) {
   const perms = usePermissions(env)
   const canWrite =
     !perms.error &&
     perms.has('delivery.param:write') &&
     (!project || projectAllows(project, 'plan'))
-  const versions = useEnvVersions(env, !project)
-  const selected = selectedVersionId
-    ? versions.data?.find((v) => v.id === selectedVersionId)
-    : versions.data?.length === 1
-      ? versions.data[0]
-      : undefined
   const activeVersionId = project?.targetVersionId ?? selected?.id ?? ''
   const product = project?.product ?? selected?.product ?? ''
   const projectId = project?.id
@@ -194,29 +179,6 @@ export function PlanWorkspace({
         ? !planned?.some((r) => r.id === draft.row.id && r.updatedAt === draft.row.updatedAt)
         : !services.some((s) => s.name === draft.serviceName) ||
           draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
-
-  // 产品版本决定整页的服务清单：放在工具栏最左端，不可清空（页面设计「工程参数」）
-  const versionOptions = (versions.data ?? []).map((v) => ({
-    value: v.id,
-    label: `${v.product} · ${v.version}`,
-  }))
-  const versionFilter: FilterDef[] =
-    !project && activeVersionId
-      ? [
-          {
-            key: 'version',
-            label: P.version,
-            required: true,
-            width: 240,
-            value: activeVersionId,
-            onChange: (v) => {
-              if (v) setSelectedVersionId?.(v)
-            },
-            searchable: true,
-            options: versionOptions,
-          },
-        ]
-      : []
 
   const paramCols: Column<ParameterRow>[] = [
     {
@@ -350,7 +312,6 @@ export function PlanWorkspace({
       ) : undefined,
     search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [
-      ...versionFilter,
       ...(tab === 'service'
         ? [
             {
@@ -375,40 +336,10 @@ export function PlanWorkspace({
     refreshing: (!project && versions.isFetching) || plan.isFetching || runningSpecs.isFetching,
   }
 
-  const showPlanned = !!activeVersionId || versions.isLoading || !!versions.error
   return (
     <>
       {project && canWrite && <div className="text-13 text-muted-foreground">{D.shared}</div>}
-      {!showPlanned && selectedVersionId ? (
-        <EmptyState
-          title={D.unavailable}
-          action={<Button onClick={() => setSelectedVersionId?.('')}>{D.reselect}</Button>}
-        />
-      ) : !showPlanned && versionOptions.length ? (
-        <EmptyState
-          title={P.selectVersion}
-          action={
-            <Select
-              searchable
-              className="min-w-[16rem]"
-              aria-label={P.version}
-              placeholder={P.version}
-              options={versionOptions}
-              onChange={(v) => setSelectedVersionId?.(v)}
-            />
-          }
-        />
-      ) : !showPlanned ? (
-        <EmptyState
-          title={P.noVersionTitle}
-          description={P.noVersionDesc}
-          action={
-            <Button onClick={() => navigate(envHref(env, 'delivery/versions'))}>
-              {P.goVersions}
-            </Button>
-          }
-        />
-      ) : tab === 'plan' ? (
+      {tab === 'plan' ? (
         <DataTable
           variant={variant}
           toolbar={sharedToolbar}

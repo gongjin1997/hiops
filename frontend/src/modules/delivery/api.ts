@@ -59,7 +59,6 @@ import M from './ledger/messages.json'
 import { msg } from '@/i18n'
 import { api, apiUrl, enc, getItems } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { readAllPages } from '@/lib/request/pages'
 import { envApi } from '@/lib/env'
 import R from './registrationMessages.json'
 
@@ -109,8 +108,8 @@ export const deliveryKeys = {
   envLedger: (env: string) => [env, 'delivery', 'ledger'] as const,
   platformLedger: () => ['platform', 'delivery', 'ledger'] as const,
   envVersions: (env: string) => [env, 'delivery', 'versions'] as const,
-  versionPage: (env: string, q = '', cursor = '') =>
-    [...deliveryKeys.envVersions(env), q, cursor] as const,
+  versionPage: (env: string, q = '', cursor = '', versionId = '') =>
+    [...deliveryKeys.envVersions(env), q, cursor, versionId] as const,
   version: (id: string) => ['platform', 'delivery', 'version', id] as const,
   versionScripts: (env: string, id: string) => [env, 'delivery', 'version-scripts', id] as const,
   versionDiff: (fromId: string, toId: string) =>
@@ -333,42 +332,52 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
-function readVersionPage(
+export async function readVersionPage(
   env: string,
-  query: { limit: number; cursor?: string; q?: string },
+  query: { cursor?: string; q?: string; versionId?: string },
   signal: AbortSignal,
 ) {
-  return api.get<ProductVersionList>(envApi(env, '/product-versions'), {
-    query,
+  const page = await api.get<ProductVersionList>(envApi(env, '/product-versions'), {
+    query: { limit: 20, ...query },
     signal,
     expectedStatus: 200,
   })
+  const seen = new Set<string>()
+  if (
+    !Array.isArray(page?.items) ||
+    page.items.length > 20 ||
+    (page.nextCursor !== undefined &&
+      (typeof page.nextCursor !== 'string' ||
+        !page.nextCursor.trim() ||
+        !page.items.length ||
+        query.versionId))
+  )
+    throw new Error(msg.common.errors.readFailed)
+  for (const row of page.items) {
+    if (
+      !row?.id?.trim() ||
+      !row.product?.trim() ||
+      !row.version?.trim() ||
+      seen.has(row.id) ||
+      (query.versionId && row.id !== query.versionId)
+    )
+      throw new Error(msg.delivery.catalog.versionChanged)
+    seen.add(row.id)
+  }
+  return page
 }
 
-export const useVersionPage = (env: string, q: string, cursor: string) =>
+export const useVersionPage = (
+  env: string,
+  q = '',
+  cursor = '',
+  options?: { enabled?: boolean; versionId?: string },
+) =>
   useQuery({
-    queryKey: deliveryKeys.versionPage(env, q, cursor),
-    queryFn: ({ signal }) => readVersionPage(env, { limit: 20, cursor, q }, signal),
-  })
-
-export const useEnvVersions = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.envVersions(env),
-    enabled,
-    queryFn: async ({ signal }) => {
-      const items = await readAllPages<ProductVersionListItem>(
-        (query) => readVersionPage(env, query, signal),
-        () => !signal.aborted,
-        (row) =>
-          typeof row.product === 'string' &&
-          !!row.product &&
-          typeof row.version === 'string' &&
-          !!row.version,
-        msg.common.errors.readFailed,
-      )
-      return { items, total: items.length }
-    },
-    select: (page) => page.items,
+    queryKey: deliveryKeys.versionPage(env, q, cursor, options?.versionId),
+    enabled: options?.enabled,
+    queryFn: ({ signal }) =>
+      readVersionPage(env, { cursor, q, versionId: options?.versionId }, signal),
   })
 
 export const useProductVersion = (id: string | undefined) =>

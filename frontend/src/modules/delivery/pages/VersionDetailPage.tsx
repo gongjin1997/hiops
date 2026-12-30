@@ -1,9 +1,11 @@
 // 产品版本详情（页面设计「产品版本」，对象详情模式）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { serviceHref } from '@/lib/env/product'
+import { VersionField } from '../sections/VersionField'
+import { usePermissions } from '@/lib/auth'
+import { planHref, projectCreateHref, serviceHref } from '@/lib/env/product'
 import { VersionServices } from '../sections/VersionServices'
-import { useSearchParams, useParams } from '@/lib/router'
+import { useNavigate, useSearchParams, useParams } from '@/lib/router'
 
 import { usePageCrumbs } from '@/lib/page/meta'
 import { msg } from '@/i18n'
@@ -11,7 +13,7 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import {
-  useEnvVersions,
+  useVersionPage,
   useProductVersion,
   useVersionDiff,
   type ArtifactEntry,
@@ -41,7 +43,7 @@ import {
   PaneSection,
   Person,
   SectionTitle,
-  Select,
+  Button,
   SplitPanel,
   Status,
   StatusDot,
@@ -56,18 +58,14 @@ export function VersionDetailPage() {
   const env = useRequiredEnvId()
   const { id, tab = 'services' } = useParams<{ id: string; tab?: string }>()
   const [search] = useSearchParams()
+  const navigate = useNavigate()
+  const perms = usePermissions(env)
   const service = search.get('service') || undefined
   const [selectedId, setCompareId] = useState<string | undefined>(undefined)
 
   const ver = useProductVersion(id)
-  const allVersions = useEnvVersions(env, tab === 'diff')
-  const compareId =
-    tab === 'diff' &&
-    !allVersions.error &&
-    selectedId !== id &&
-    allVersions.data?.some((v) => v.id === selectedId)
-      ? selectedId
-      : undefined
+  const options = useVersionPage(env, '', '', { enabled: tab === 'diff' })
+  const compareId = tab === 'diff' && !options.error && selectedId !== id ? selectedId : undefined
   const diff = useVersionDiff(compareId, id)
 
   usePageCrumbs([ver.data && { label: ver.data.version }])
@@ -210,14 +208,29 @@ export function VersionDetailPage() {
     },
   ]
 
-  const otherVersions = allVersions.isSuccess ? allVersions.data.filter((x) => x.id !== pv.id) : []
-
+  const comparable = options.data?.items.some((v) => v.id !== pv.id) || options.data?.nextCursor
   return (
     <SplitPanel
       side={
         <>
           <ObjectSummary
             name={<Mono>{pv.version}</Mono>}
+            actions={
+              !perms.error && (
+                <>
+                  {!pv.disabledAt && perms.has('delivery.project:write') && (
+                    <Button onClick={() => navigate(projectCreateHref(env, pv.id))}>
+                      {D.create.deployVersion}
+                    </Button>
+                  )}
+                  {perms.has('delivery.param:read') && (
+                    <Button variant="outline" onClick={() => navigate(planHref(env, pv.id))}>
+                      {D.sections.planning}
+                    </Button>
+                  )}
+                </>
+              )
+            }
             meta={
               <div className="flex flex-wrap items-center gap-2">
                 <Tag>{pv.product}</Tag>
@@ -338,24 +351,27 @@ export function VersionDetailPage() {
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">{V.diffWith}</span>
-              <Select
-                className="min-w-[16rem]"
-                aria-label={V.diffWith}
-                placeholder={V.diffPick}
-                value={compareId}
-                onChange={setCompareId}
-                options={otherVersions.map((x) => ({
-                  value: x.id,
-                  label: `${x.product} · ${x.version}`,
-                }))}
-              />
+              <div className="w-64 max-w-full">
+                <VersionField
+                  key={pv.id}
+                  env={env}
+                  aria-label={V.diffWith}
+                  placeholder={V.diffPick}
+                  first={options.data}
+                  exclude={pv.id}
+                  value={compareId}
+                  onChange={setCompareId}
+                  disabled={!comparable}
+                  loading={options.isLoading}
+                />
+              </div>
               {compareId && <span className="text-13 text-muted-foreground">{L.direction}</span>}
             </div>
-            {allVersions.isLoading ? (
+            {options.isLoading ? (
               <Loading />
-            ) : allVersions.error ? (
-              <ErrorState error={allVersions.error} onRetry={() => void allVersions.refetch()} />
-            ) : !otherVersions.length ? (
+            ) : options.error ? (
+              <ErrorState error={options.error} onRetry={() => void options.refetch()} />
+            ) : !comparable ? (
               <EmptyState title={L.noSource} />
             ) : !compareId ? (
               <EmptyState title={V.diffPick} description={V.diffHint} />

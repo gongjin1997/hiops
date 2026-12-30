@@ -74,7 +74,7 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 	env := n06List(h.EnvID)
 	execFilesFixture(t, h.DB, "UPDATE delivery_product_versions SET disabled_at=now() WHERE id='v-001'")
 	for _, base := range []string{env, n06System} {
-		for _, query := range []string{"pageSize=1", "before=other", "limit=0", "limit=201", "limit=abc", "product=p&product=p"} {
+		for _, query := range []string{"pageSize=1", "before=other", "limit=0", "limit=201", "limit=abc", "product=p&product=p", "versionId=v-001&versionId=v-002"} {
 			c.get(t, base+"?"+query, 400, nil)
 		}
 		var first, tail, search version.ProductVersionList
@@ -97,7 +97,19 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 		if search.Total != 1 || len(search.Items) != 1 || search.Items[0].ID != "v-001" || search.NextCursor != "" {
 			t.Fatal("literal name filter must run before limit")
 		}
-		for _, prefix := range []string{base + "?product=other&", path + "&q=build&", pickerURL(h.EnvID) + "?"} {
+		var selected version.ProductVersionList
+		c.get(t, base+"?limit=1&versionId=v-001", 200, &selected)
+		if len(selected.Items) != 1 || selected.Items[0].ID != "v-001" || selected.Items[0].DisabledAt == nil || selected.NextCursor != "" {
+			t.Fatal("must locate a disabled version beyond page one without dropping its status")
+		}
+		for _, query := range []string{"versionId=busy-1", "versionId=v-001&product=other", "versionId=v-001&q=release", "versionId=none"} {
+			var empty version.ProductVersionList
+			c.get(t, base+"?"+query, 200, &empty)
+			if len(empty.Items) != 0 || empty.Total != 0 {
+				t.Fatalf("unexpected exact version match for %s", query)
+			}
+		}
+		for _, prefix := range []string{base + "?product=other&", path + "&q=build&", path + "&versionId=v-001&", pickerURL(h.EnvID) + "?"} {
 			c.get(t, prefix+"cursor="+token, 400, nil)
 		}
 	}

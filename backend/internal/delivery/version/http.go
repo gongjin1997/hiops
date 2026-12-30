@@ -22,7 +22,8 @@ const (
 
 func init() {
 	library := append(openapi.CandidateParameters(versionSearch, versionPageSize),
-		openapi.StringParameter("query", "product", "按产品编码精确筛选", false))
+		openapi.StringParameter("query", "product", "按产品编码精确筛选", false),
+		openapi.StringParameter("query", "versionId", "按目标版本编号精确筛选", false))
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "product_version",
 		Operations: map[string]openapi.OperationOverride{

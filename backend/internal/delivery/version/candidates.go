@@ -35,10 +35,10 @@ type versionCursor struct {
 }
 
 type versionQuery struct {
-	env, actor, product, text, scope string
-	limit                            int
-	candidates                       bool
-	after                            versionCursor
+	env, actor, product, versionID, text, scope string
+	limit                                       int
+	candidates                                  bool
+	after                                       versionCursor
 }
 
 func (q versionQuery) cursor(id string, at time.Time) string {
@@ -64,16 +64,16 @@ func (s *Service) writeVersionPage(w http.ResponseWriter, r *http.Request, actor
 	size := httpx.DefaultPageSize
 	var filters []string
 	if !candidates {
-		size, filters = versionPageSize, []string{"product"}
+		size, filters = versionPageSize, []string{"product", "versionId"}
 	}
 	pg, ok := httpx.ReadCandidateParams(w, r, size, filters...)
 	if !ok {
 		return
 	}
 	q := versionQuery{env: r.PathValue("environment"), actor: actor.ID, product: strings.TrimSpace(pg.Values.Get("product")),
-		text: pg.Query, candidates: candidates, limit: pg.Limit}
+		versionID: strings.TrimSpace(pg.Values.Get("versionId")), text: pg.Query, candidates: candidates, limit: pg.Limit}
 	// Bind the seek position to this view. It never grants access to inventory.
-	q.scope = strings.Join([]string{r.URL.Path, actor.SubjectType, q.actor, q.env, q.product, q.text}, "\x00")
+	q.scope = strings.Join([]string{r.URL.Path, actor.SubjectType, q.actor, q.env, q.product, q.versionID, q.text}, "\x00")
 	if raw := pg.Cursor; raw != "" {
 		if httpx.DecodeCursor(raw, &q.after) != nil || q.after.At == nil || !validVersionID(q.after.ID) || q.cursor(q.after.ID, *q.after.At) != raw {
 			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "产品版本翻页游标无效", map[string]any{"field": "cursor"})
@@ -143,12 +143,13 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (any, error) 
 // Perform visibility, search and seek before counting services or checking deployments.
 // The row anchoring the previous page may have disappeared.
 const versionWindow = ` AND ($1='' OR product=$1)
+ AND ($6='' OR id=$6)
  AND ($2='' OR strpos(lower(product),lower($2))>0 OR strpos(lower(version),lower($2))>0 OR strpos(lower(name),lower($2))>0)
  AND ($3::timestamptz IS NULL OR (created_at,id COLLATE "C")<($3,$4::text COLLATE "C"))
  ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $5`
 
 func (q versionQuery) args() []any {
-	return []any{q.product, q.text, q.after.At, q.after.ID, q.limit + 1}
+	return []any{q.product, q.text, q.after.At, q.after.ID, q.limit + 1, q.versionID}
 }
 
 func versionCandidates(ctx context.Context, db store.Queryer, q versionQuery) (ProductVersionCandidates, error) {

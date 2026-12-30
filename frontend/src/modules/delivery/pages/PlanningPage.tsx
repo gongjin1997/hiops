@@ -2,13 +2,25 @@
 import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
-import { planHref } from '@/lib/env/product'
+import { planHref, projectCreateHref, serviceHref } from '@/lib/env/product'
+import { usePermissions } from '@/lib/auth'
+import { VersionField } from '../sections/VersionField'
 import { useRequiredEnvId } from '@/lib/env'
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import { labelOf } from '@/lib/status'
-import { type Column, DataTable, Mono, Panel, Tag, Time, TIME_WIDTH } from '@/kit'
-import { useDeliveryParamHistory, type ParamHistoryEntry } from '../api'
+import {
+  Button,
+  EmptyState,
+  type Column,
+  DataTable,
+  Mono,
+  Panel,
+  Tag,
+  Time,
+  TIME_WIDTH,
+} from '@/kit'
+import { useVersionPage, useDeliveryParamHistory, type ParamHistoryEntry } from '../api'
 import { revisionLabel } from '../specFields'
 import R from '../planMessages.json'
 import { PlanWorkspace, PlanningTabs } from '../sections/PlanWorkspace'
@@ -138,20 +150,73 @@ export function PlanningPage({ tab = 'plan' }: { tab?: string }) {
   const id = query.get('versionId') ?? ''
   const panel = useSectionPanel(env, 'delivery.projects', 'planning')
   const navigate = useNavigate()
+  const perms = usePermissions(env)
+  const history = tab === 'history'
+  const versions = useVersionPage(env, '', '', { enabled: !history, versionId: id })
+  const page = versions.data
+  const selected = id
+    ? page?.items.find((v) => v.id === id)
+    : page?.items.length === 1 && !page.nextCursor
+      ? page.items[0]
+      : undefined
+  const choices = !history && (!!id || !!page?.items.length)
+  const D = msg.delivery.sitePlan
   return (
     <Panel key={env} padding="none" {...panel}>
-      <div className="px-4 pt-3">
-        <PlanningTabs tab={tab} history onChange={(next) => navigate(planHref(env, id, next))} />
-      </div>
-      {tab === 'history' ? (
-        <ParamHistory env={env} />
-      ) : (
-        <PlanWorkspace
-          env={env}
+      <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
+        {choices && (
+          <div className="w-60 max-w-full">
+            <VersionField
+              key={env}
+              env={env}
+              aria-label={P.version}
+              placeholder={P.version}
+              value={selected?.id}
+              current={selected}
+              first={!id ? page : undefined}
+              loading={versions.isLoading}
+              onChange={(versionId) => setQuery(versionId ? { versionId } : {})}
+            />
+          </div>
+        )}
+        <PlanningTabs
           tab={tab}
-          selectedVersionId={id}
-          setSelectedVersionId={(versionId) => setQuery(versionId ? { versionId } : {})}
+          history
+          onChange={(next) => navigate(planHref(env, id || selected?.id, next))}
         />
+        {!history &&
+          selected &&
+          !selected.disabledAt &&
+          !versions.error &&
+          !perms.error &&
+          perms.has('delivery.project:write') && (
+            <Button
+              className="ml-auto"
+              onClick={() => navigate(projectCreateHref(env, selected.id))}
+            >
+              {msg.delivery.create.deployVersion}
+            </Button>
+          )}
+      </div>
+      {history ? (
+        <ParamHistory env={env} />
+      ) : !selected && versions.isSuccess ? (
+        id ? (
+          <EmptyState
+            title={D.unavailable}
+            action={<Button onClick={() => setQuery({})}>{D.reselect}</Button>}
+          />
+        ) : choices ? (
+          <EmptyState title={P.selectVersion} />
+        ) : (
+          <EmptyState
+            title={P.noVersionTitle}
+            description={P.noVersionDesc}
+            action={<Button onClick={() => navigate(serviceHref(env))}>{P.goVersions}</Button>}
+          />
+        )
+      ) : (
+        <PlanWorkspace env={env} tab={tab} selected={selected} versions={versions} />
       )}
     </Panel>
   )

@@ -57,6 +57,10 @@ export const delivery = {
     empty: '还没有已验收的交付',
   },
   create: {
+    deployVersion: '部署此版本',
+    unavailable: '所选版本未就绪或已停用，请选择其他版本。',
+    suggestedName: (target: string, scenario: string, at: string) =>
+      `${target} · ${scenario} · ${at}`,
     versionHelp: '只列已引入并校验通过的版本。没有要的版本时，先',
     name: '工程名称',
     nameRequired: '请输入工程名称',

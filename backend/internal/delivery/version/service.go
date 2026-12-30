@@ -501,18 +501,19 @@ func queryVersions(ctx context.Context, db store.Queryer, page string, args []an
 	// No join to a restricted source when the corresponding permission is
 	// absent. The platform query has no dependency on environment tables.
 	columns, joins, upgrade := "NULL::bigint, NULL::boolean", "", "NULL::boolean"
+	envArg := fmt.Sprintf("$%d", len(args)+1)
 	if inventoryEnv != "" {
 		args = append(args, inventoryEnv)
 		query += `, live AS (
  SELECT p.id, count(DISTINCT l.service_name) AS deployed
  FROM page p JOIN delivery_live_inventory l
-   ON l.environment_id=$6 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
+   ON l.environment_id=` + envArg + ` AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=l.service_name
  WHERE l.running_replicas>0
    AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
  GROUP BY p.id
  )`
-		upgrade = upgradeAllowedSQL("$6")
+		upgrade = upgradeAllowedSQL(envArg)
 		columns = "live.deployed, NULL::boolean"
 		joins = " LEFT JOIN live ON live.id=p.id"
 	}
@@ -521,7 +522,7 @@ func queryVersions(ctx context.Context, db store.Queryer, page string, args []an
 		// rollbacks. A draft, verify run or manual removal is not a deploy.
 		query += `, active AS (
  SELECT DISTINCT p.id
- FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=$6 AND i.to_version_id=p.id AND i.to_version=p.version
+ FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=` + envArg + ` AND i.to_version_id=p.id AND i.to_version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
  JOIN delivery_v2_projects j ON j.id=i.project_id AND j.environment_id=i.environment_id AND j.product=p.product
  JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.environment_id=j.environment_id AND r.source_ref=j.id

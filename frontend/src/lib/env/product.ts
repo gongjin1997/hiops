@@ -22,3 +22,9 @@ export function planHref(env: string, versionId?: string, tab = 'plan') {
   const path = tab === 'plan' ? planningPath : planningPath + '/' + tab
   return envHref(env, path + (versionId ? '?' + new URLSearchParams({ versionId }) : ''))
 }
+
+export const projectCreateHref = (env: string, versionId?: string) =>
+  envHref(
+    env,
+    'delivery/projects/new' + (versionId ? '?' + new URLSearchParams({ versionId }) : ''),
+  )

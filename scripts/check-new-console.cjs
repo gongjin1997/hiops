@@ -371,16 +371,14 @@ async function checkDelivery(page, projects, versions, env) {
   assert.ok(id && version);
   const main = page.getByRole("main");
   const projName = `验收部署工程-${randomUUID().slice(0, 6)}`;
-  await page.goto(`${base}${projects.href}/new`);
+  await page.goto(`${base}${versions.href}/${encodeURIComponent(id)}`);
+  await named(main,"button","部署此版本").click();
+  await page.waitForURL((url)=>url.pathname===projects.href+"/new" && url.searchParams.get("versionId")===id);
   await named(header(page), "heading", "新建工程").waitFor();
-  await formText(main, "工程名称").fill(projName);
-  const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^全量部署/ });
-  await scenario.click();
-  assert.ok(await scenario.isChecked(), "全量部署场景应已选中");
-  const target = main.getByRole("combobox", { name: /^\*?\s*目标版本/ });
-  await target.click();
-  await page.getByRole("listbox").getByText(product + " · " + version, { exact: true }).click();
-  await target.and(page.locator('[aria-expanded="false"]')).waitFor();
+  const name=formText(main,"工程名称");
+  await page.waitForFunction(([target])=>document.querySelector('[data-form-field="name"] input')?.value?.startsWith(target),[product+" · "+version]);
+  await name.fill(projName);
+  assert.ok(await named(main, "radiogroup", "场景").getByRole("radio", { name: /^全量部署/ }).isChecked());
 
   const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
   const res = await submit(page, named(main, "button", "创建工程"), api, 201);
@@ -696,7 +694,7 @@ async function main() {
     await assertLayoutInvariants(page, "collapsed", 60);
     await collapsedGroup.focus();
     await collapsedGroup.press("Tab");
-    const firstChild = named(page, "link", "交付工程");
+    const firstChild = named(page, "link", "产品版本");
     await firstChild.waitFor();
     assert.equal(await firstChild.evaluate((el) => el === document.activeElement), true, "Tab 进入首个子菜单");
     await firstChild.press("Escape");

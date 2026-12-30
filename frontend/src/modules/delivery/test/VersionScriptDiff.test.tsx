@@ -12,7 +12,7 @@ import L from '../versionScriptDiff.json'
 
 const V = msg.delivery.versions
 const path = '/api/v1/system/product-versions/'
-const list = 'GET /api/v1/environments/a/product-versions?limit=200'
+const list = 'GET /api/v1/environments/a/product-versions?limit=20'
 const request = (from = 'one') => 'GET ' + path + 'diff?from=' + from + '&to=two'
 const secret = 'private-script-marker'
 const items = ['one', 'two', 'three'].map((id) => ({
@@ -45,6 +45,7 @@ function mount(
     const call = init.method + ' ' + url
     calls.push(call)
     if (call === list) return page?.(true) ?? Response.json({ items, total: items.length })
+    if (page && call === list + '&q=one') return page(false)
     if (page && call === list + '&cursor=tail') return page(false)
     if (call === 'GET ' + path + 'two') return Response.json(items[1])
     return respond()
@@ -178,11 +179,11 @@ it('切换来源后旧响应不覆盖当前结果', async () => {
   await act(async () => release(reply({ scripts: [{ key: 'stale', action: 'added' }] })))
   expect(screen.getByText(L.empty)).toBeTruthy()
   expect(screen.queryByText('stale')).toBeNull()
-  expect(calls.slice(2)).toEqual([request(), request('three')])
+  expect(calls.slice(2)).toEqual([request(), list, request('three')])
 })
 
-it('比较可选第 201 个版本，按需读取版本差异', async () => {
-  const firstPage = Array.from({ length: 200 }, (_, i) => ({
+it('版本比较按输入远程搜索，能找到首页之外的版本，不全量读取', async () => {
+  const firstPage = Array.from({ length: 20 }, (_, i) => ({
     ...items[1],
     id: 'v-' + i,
     version: 'v-' + i,
@@ -193,16 +194,18 @@ it('比较可选第 201 个版本，按需读取版本差异', async () => {
     (first) =>
       Response.json(
         first
-          ? { items: firstPage, total: 200, nextCursor: 'tail' }
+          ? { items: firstPage, total: 20, nextCursor: 'tail' }
           : { items: [items[0]], total: 1 },
       ),
   )
   const picker = await screen.findByRole('combobox', { name: V.diffWith })
   await waitFor(() => expect(picker.getAttribute('aria-autocomplete')).toBe('list'))
+  fireEvent.mouseDown(picker)
   fireEvent.change(picker, { target: { value: 'one' } })
-  fireEvent.click(await screen.findByText('demo · one'))
+  await waitFor(() => expect(calls).toContain(list + '&q=one'))
+  fireEvent.click(await screen.findByRole('option', { name: /demo ·\s*one/ }))
   await waitFor(() => expect(calls).toContain(request()))
-  expect(calls).toEqual(['GET ' + path + 'two', list, list + '&cursor=tail', request()])
+  expect(calls).toEqual(['GET ' + path + 'two', list, list + '&q=one', request()])
 })
 
 it('第二页失败不把第一页当作完整候选', async () => {
@@ -214,6 +217,10 @@ it('第二页失败不把第一页当作完整候选', async () => {
         ? Response.json({ items, total: items.length, nextCursor: 'tail' })
         : Response.json({ error: { code: 'INTERNAL_ERROR' } }, { status: 500 }),
   )
+  const control = await screen.findByRole('combobox', { name: V.diffWith })
+  fireEvent.mouseDown(control)
+  await screen.findByText('demo · one')
+  fireEvent.keyDown(control, { key: 'PageDown' })
   await screen.findByText('读取失败')
   expect(calls).toEqual(['GET ' + path + 'two', list, list + '&cursor=tail'])
 })

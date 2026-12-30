@@ -48,7 +48,12 @@ function mount(
     const versions =
       options.withVersion === false ? [] : [{ id: 'pv-1', product: 'erp', version: '1.0.0' }]
     if (options.multiple) versions.push({ id: 'pv-2', product: 'erp', version: '2.0.0' })
-    qc.setQueryData(deliveryKeys.envVersions(e), { items: versions, total: versions.length })
+    for (const version of versions)
+      qc.setQueryData(deliveryKeys.versionPage(e, '', '', version.id), {
+        items: [version],
+        total: 1,
+      })
+    qc.setQueryData(deliveryKeys.versionPage(e), { items: versions, total: versions.length })
     qc.setQueryData(deliveryKeys.sitePlan(e, 'erp', 'pv-1'), {
       envId: e,
       product: 'erp',
@@ -152,7 +157,7 @@ describe('工程参数的部署规划与服务候选', () => {
         !!qc.getQueryCache().find({ queryKey, exact: true })?.isActive()
       const showPlan = tab !== 'history'
       const plans = () =>
-        [deliveryKeys.envVersions('lab'), deliveryKeys.sitePlan('lab', 'erp', 'pv-1')].map(active)
+        [deliveryKeys.versionPage('lab'), deliveryKeys.sitePlan('lab', 'erp', 'pv-1')].map(active)
       expect(plans()).toEqual(Array(2).fill(showPlan))
       expect(active(deliveryKeys.version('pv-1'))).toBe(false)
       expect(active(groupListKey('lab'))).toBe(tab === 'plan')
@@ -166,7 +171,7 @@ describe('工程参数的部署规划与服务候选', () => {
       const key =
         kind === 'plan'
           ? deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
-          : deliveryKeys.envVersions('lab')
+          : deliveryKeys.versionPage('lab')
       const data = qc.getQueryData(key)
       expect(
         (await screen.findAllByRole('button', { name: P.editBinding })).length,
@@ -232,7 +237,7 @@ describe('工程参数的部署规划与服务候选', () => {
         parameters: other ? [] : [{ ...field, value: '7', updatedAt }],
         bindings: other ? [] : [{ serviceName: 'order-api', hosts: [], replicas: 1, updatedAt }],
       })
-      qc.setQueryData(deliveryKeys.envVersions('lab'), { items: [next], total: 1 })
+      qc.setQueryData(deliveryKeys.versionPage('lab'), { items: [next], total: 1 })
     })
     await within(dialog).findByText(R.stale)
     expect(save.disabled).toBe(true)
