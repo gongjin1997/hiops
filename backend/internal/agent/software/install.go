@@ -37,6 +37,10 @@ func ValidateWork(w *agentproto.ReleaseWork) error {
 		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.Size > transport.MaxArtifact || len(w.Config) > transport.MaxConfig {
 		return errors.New("无效任务")
 	}
+	// 仅核对时按本地安装清单中的原摘要匹配，服务端不再下发配置内容。
+	if w.Reconcile && w.Config == "" {
+		return nil
+	}
 	config := sha256.Sum256([]byte(w.Config))
 	if hex.EncodeToString(config[:]) != w.ConfigSHA256 {
 		return errors.New("配置摘要不一致")
@@ -54,6 +58,9 @@ func (a *Manager) Locations(w *agentproto.ReleaseWork) (string, string, error) {
 }
 
 func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string, error) {
+	if w.Reconcile || w.Cancel {
+		return "", errors.New("核对或取消任务不能执行安装")
+	}
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return "", err

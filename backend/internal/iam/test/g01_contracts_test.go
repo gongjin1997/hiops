@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -127,7 +126,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		case "PUT /system/auth/settings":
 			doc.Schema(ref, wantSchema,
 				nil,
-				[]string{"enforceAdminMfa", "passwordExpiryDays", "passwordNoticeDays", "maxConcurrentSessions", "idleTimeoutMinutes", "absoluteTimeoutHours"},
+				[]string{"passwordExpiryDays", "passwordNoticeDays", "maxConcurrentSessions", "idleTimeoutMinutes", "absoluteTimeoutHours"},
 				nil)
 		case "POST /me/tokens":
 			doc.Schema(ref, wantSchema,
@@ -185,30 +184,16 @@ func (syntheticIAMConn) Close() error                        { return nil }
 func (syntheticIAMConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 
 func (syntheticIAMConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM iam_auth_settings") {
+		return contracttest.AuthSettings(), nil
+	}
 	if strings.Contains(query, "FROM iam_sessions") {
-		return &syntheticRows{
-			cols: []string{"id", "name", "username", "is_admin", "last_seen_at"},
-			rows: [][]driver.Value{{"u-synth-admin", "合成管理员", "synthadmin", true, time.Now()}},
+		return &contracttest.Rows{
+			Names:  []string{"id", "name", "username", "is_admin", "last_seen_at"},
+			Values: [][]driver.Value{{"u-synth-admin", "合成管理员", "synthadmin", true, time.Now()}},
 		}, nil
 	}
-	return &syntheticRows{cols: []string{"v"}}, nil
-}
-
-type syntheticRows struct {
-	cols []string
-	rows [][]driver.Value
-	idx  int
-}
-
-func (r *syntheticRows) Columns() []string { return r.cols }
-func (r *syntheticRows) Close() error      { return nil }
-func (r *syntheticRows) Next(dest []driver.Value) error {
-	if r.idx >= len(r.rows) {
-		return io.EOF
-	}
-	copy(dest, r.rows[r.idx])
-	r.idx++
-	return nil
+	return &contracttest.Rows{Names: []string{"v"}}, nil
 }
 
 func init() {

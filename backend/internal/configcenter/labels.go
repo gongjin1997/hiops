@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -27,7 +25,8 @@ const (
 	missingLabel = "配置标签不存在"
 	missingItem  = "配置项不存在"
 	// 没有标签的配置项在页面和筛选里叫这个。
-	defaultLabelName = "默认标签"
+	environmentName  = "环境参数"
+	serviceGroupName = "服务参数"
 )
 
 type ConfigLabel struct {
@@ -41,7 +40,8 @@ type ConfigLabel struct {
 
 type ConfigLabelList struct {
 	Items            []ConfigLabel `json:"items" label:"全部标签" required:"true"`
-	DefaultItemCount int           `json:"defaultItemCount" label:"默认标签的配置项数"`
+	EnvironmentCount int           `json:"environmentCount" label:"环境参数数目"`
+	ServiceCount     int           `json:"serviceCount" label:"服务参数数目"`
 }
 
 type ConfigLabelInput struct {
@@ -51,12 +51,14 @@ type ConfigLabelInput struct {
 
 // Register 注册配置标签和配置项的接口。
 func (a API) Register(m *http.ServeMux) {
+	a.registerCertificates(m)
+	a.registerFiles(m)
 	const labels, items = "/config-center/labels", "/config-center/items"
 	const read, write = perm.PermConfigItemRead, perm.PermConfigItemWrite
 	a.Handle(m, http.MethodGet, labels, read, "查询配置标签和各自的配置项数", a.listLabels, nil, ConfigLabelList{})
 	a.Handle(m, http.MethodPost, labels, write, "新建配置标签", a.saveLabel, ConfigLabelInput{}, ConfigLabel{})
 	a.Handle(m, http.MethodPut, labels+"/{id}", write, "修改配置标签", a.saveLabel, ConfigLabelInput{}, ConfigLabel{})
-	a.Handle(m, http.MethodDelete, labels+"/{id}", write, "删除配置标签，配置项移到默认标签", a.removeLabel, nil, nil)
+	a.Handle(m, http.MethodDelete, labels+"/{id}", write, "删除空的配置标签", a.removeLabel, nil, nil)
 
 	a.Handle(m, http.MethodGet, items, read, "分页查询配置项（敏感值不返回）", a.listItems, nil, ConfigItemPage{})
 	a.Handle(m, http.MethodPost, items, write, "新建配置项", a.createItem, ConfigItemInput{}, ConfigItem{})
@@ -86,7 +88,7 @@ func (a API) listLabels(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		return tx.QueryRowContext(r.Context(), `SELECT count(*) FROM config_items WHERE label_id IS NULL`).Scan(&out.DefaultItemCount)
+		return tx.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE service_name=''),count(*) FILTER (WHERE service_name<>'') FROM config_items WHERE label_id IS NULL`).Scan(&out.EnvironmentCount, &out.ServiceCount)
 	})
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -116,8 +118,8 @@ func (a API) saveLabel(w http.ResponseWriter, r *http.Request) {
 		var fields httpx.FieldErrors
 		in.Name = fields.Name("name", "标签名称", in.Name, 64)
 		in.Description = fields.Note("description", "说明", in.Description, 500)
-		if in.Name == defaultLabelName {
-			fields.Add("name", "“"+defaultLabelName+"”是没有标签的配置项用的名称，请换一个")
+		if in.Name == environmentName || in.Name == serviceGroupName {
+			fields.Add("name", "“"+in.Name+"”是内置的参数范围，请换一个")
 		}
 		if fields.Any() {
 			return &fields
@@ -149,36 +151,16 @@ func (a API) removeLabel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, id := r.Context(), r.PathValue("id")
 	if scope.Write(w, r, missingLabel, func(tx *sql.Tx) error {
-		if err := lockItems(ctx, tx); err != nil {
-			return err
-		}
-		clash, err := store.Rows(ctx, tx, func(row *sql.Rows, key *string) error { return row.Scan(key) },
-			`SELECT key FROM config_items i WHERE label_id=$1 AND EXISTS(SELECT 1 FROM config_items d WHERE d.label_id IS NULL AND d.key=i.key) ORDER BY key`, id)
-		if err != nil {
-			return err
-		}
-		if len(clash) > 0 {
-			return envapi.Blocked{Gate: "config_label", Code: "duplicate_key", Message: "默认标签里已有同名的配置项：" + first(clash, 5) + "。请先改名或删除其中一边，再删标签"}
-		}
+		// 外键同步挡住并发新增，避免把标签值变成环境默认值。
 		var name string
-		if err = tx.QueryRowContext(ctx, `SELECT name FROM config_labels WHERE id=$1 FOR UPDATE`, id).Scan(&name); err != nil {
-			return err
+		err := tx.QueryRowContext(ctx, `DELETE FROM config_labels WHERE id=$1 RETURNING name`, id).Scan(&name)
+		if violates(err, "config_items_label_id_fkey") {
+			return envapi.Blocked{Gate: "config_label", Code: "in_use", Message: "标签下还有配置项，请先移动或删除这些配置项"}
 		}
-		// 移到默认标签是一次编辑。旧窗口仍带原修订号，不能覆盖本次移动。
-		result, err := tx.ExecContext(ctx, `WITH changed AS (
- UPDATE config_items SET label_id=NULL,revision=revision+1,updated_by=$2,updated_at=now()
- WHERE label_id=$1 RETURNING *)`+saveRevisions, id, scope.Actor.ID)
 		if err != nil {
 			return err
 		}
-		moved, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM config_labels WHERE id=$1`, id); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "config.label.delete", id, map[string]any{"name": name, "movedItems": moved})
+		return scope.Audit(ctx, tx, "config.label.delete", id, map[string]any{"name": name})
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	}
@@ -188,12 +170,4 @@ func (a API) removeLabel(w http.ResponseWriter, r *http.Request) {
 func lockItems(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `LOCK TABLE config_items IN EXCLUSIVE MODE`)
 	return err
-}
-
-// first 列出前 n 个，多出来的只说个数。
-func first(names []string, n int) string {
-	if len(names) <= n {
-		return strings.Join(names, "、")
-	}
-	return fmt.Sprintf("%s 等 %d 个", strings.Join(names[:n], "、"), len(names))
 }

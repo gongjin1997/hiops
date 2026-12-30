@@ -16,8 +16,7 @@ const endpoint = base + '/deploy/stacks/parameter-preview'
 const read = 'deploy.template:read'
 const execute = 'deploy.stack:execute'
 const labels = 'config.item:read'
-const global = 'delivery.param:read'
-const permissions = [read, execute, labels, global]
+const permissions = [read, execute, labels]
 const data = {
   id: 't1',
   version: 'v1',
@@ -49,7 +48,7 @@ const snapshot = (r: StackParameterPreviewRequest, value = 'east') => ({
     const row = { key: p.key, type: p.type, missing: false }
     if (r.manualKeys?.includes(p.key)) return { ...row, source: 'manual' }
     if (p.key === 'region') {
-      if (!r.configLabelIds?.length) return { ...row, source: 'global', value: 'global-east' }
+      if (!r.configLabelIds?.length) return { ...row, source: 'environment', value: 'global-east' }
       if (r.configLabelIds.length > 1)
         return { ...row, source: 'conflict', missing: true, issue: conflict }
       return { ...row, source: 'label', labelId: 'L1', labelName: '一组', value }
@@ -95,7 +94,8 @@ function mount(stub: Stub = {}) {
         return Response.json({
           items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
         })
-      if (path === choices) return Response.json({ defaultItemCount: 0, items: candidates })
+      if (path === choices)
+        return Response.json({ serviceCount: 0, environmentCount: 0, items: candidates })
       if (path.endsWith('/versions'))
         return Response.json({
           templateId: data.id,
@@ -115,9 +115,9 @@ function mount(stub: Stub = {}) {
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/apps/*', element: <Component /> },
-      { path: '/console/env/a/apps/stacks/memory', element: <span>内存回执</span> },
+      { path: '/console/env/a/apps/records/stacks/memory', element: <span>内存回执</span> },
     ],
-    { initialEntries: ['/console/env/a/apps/stacks/new?templateId=t1&templateVersion=v1'] },
+    { initialEntries: ['/console/env/a/apps/records/new?templateId=t1&templateVersion=v1'] },
   )
   render(
     <TestShell>
@@ -158,7 +158,7 @@ async function firstLabel() {
   await screen.findByDisplayValue('east')
 }
 
-it('全局、标签和手工 false 同步，预览不传值，创建只带手动值和核对令牌', async () => {
+it('环境、标签和手工 false 同步，预览不传值，创建只带手动值和核对令牌', async () => {
   mount()
   await firstLabel()
   expect(previews[0].configLabelIds).toEqual([])
@@ -262,7 +262,7 @@ it('权限不足和环境不符不请求任何受保护来源', async () => {
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(calls).toEqual([])
 })
-it('无来源读取权限保持原路径，不拉取标签或全局配置', async () => {
+it('无来源读取权限保持原路径，不拉取标签或配置中心参数', async () => {
   mount({ access: [read, execute] })
   await screen.findByDisplayValue('80')
   expect(screen.queryByRole('radio')).toBeNull()

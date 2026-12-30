@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -151,7 +152,16 @@ WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
 ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName))
 }
 
-// 实例、未确认变更数与最近三条变更取同一个快照。每个目标只读一次历史。
+// 以台账实际交付的版本解析应用。同一主机上有多个服务共用应用时，不指定归属。
+const liveApplications = `
+ SELECT i.target_key, v.app, min(i.service_name) AS service_name
+ FROM delivery_live_inventory i
+ JOIN delivery_product_versions p ON p.id=i.version_id AND p.product=i.product
+ JOIN delivery_version_services v ON v.version_id=p.id AND v.service_name=i.service_name AND v.app<>''
+ WHERE i.environment_id=$1 AND i.target_key=ANY($2::text[]) AND i.target_kind='host'
+ GROUP BY i.target_key,v.app HAVING count(*)=1`
+
+// 一次快照读取台账和独立证据。计划编制只取台账原值，外部操作不改变回滚基线。
 func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	var items []LiveInventoryEntry
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
@@ -160,46 +170,51 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 		if err != nil || len(items) == 0 {
 			return err
 		}
-		targets := make([]string, 0, len(items))
-		byTarget := make(map[string]*LiveInventoryEntry)
+		keys, names := make([]string, len(items)), make([]string, len(items))
 		for i := range items {
-			key := items[i].TargetKey
-			if byTarget[key] == nil {
-				targets = append(targets, key)
-				byTarget[key] = &items[i]
-			}
+			keys[i], names[i] = items[i].TargetKey, items[i].ServiceName
 		}
-		err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-			var total int
-			var key string
-			var ev InventoryExternalEvent
-			if err := rows.Scan(&total, &ev.ID, &key, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
+		return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+			var pos, changes int
+			var project InventoryProject
+			var install InventoryInstallation
+			var installedAt *time.Time
+			if err := rows.Scan(&pos, &changes, &project.ID, &project.Name, &project.Status, &project.AcceptedAt, &project.SignedAt,
+				&install.ReleaseID, &install.Application, &install.ArtifactName, &install.ArtifactVersion, &install.ArtifactSHA256, &install.ConfigVersionID, &install.ConfigSHA256, &installedAt); err != nil {
 				return err
 			}
-			item := byTarget[key]
-			item.ExternalChanges = total
-			item.RecentExternalEvents = append(item.RecentExternalEvents, ev)
-			return nil
-		}, `SELECT counts.total,ev.id,ev.target_key,ev.source_kind,ev.run_id,ev.summary,ev.actor,ev.at
- FROM (
-    SELECT target_key,count(*) AS total FROM delivery_live_inventory_events
-    WHERE environment_id=$1 AND acknowledged_at IS NULL AND target_key=ANY($2::text[])
-    GROUP BY target_key
- ) counts
- CROSS JOIN LATERAL (
-    SELECT id,target_key,source_kind,run_id,summary,actor,at FROM delivery_live_inventory_events
-    WHERE environment_id=$1 AND acknowledged_at IS NULL AND target_key=counts.target_key
-    ORDER BY at DESC,id DESC LIMIT 3
- ) ev
- ORDER BY ev.target_key,ev.at DESC,ev.id DESC`, envID, pq.StringArray(targets))
-		if err == nil && len(targets) < len(items) {
-			for i := range items {
-				src := byTarget[items[i].TargetKey]
-				items[i].ExternalChanges = src.ExternalChanges
-				items[i].RecentExternalEvents = src.RecentExternalEvents
+			entry := &items[pos-1]
+			entry.ExternalChanges = changes
+			if project.ID != "" {
+				entry.Project = &project
 			}
-		}
-		return err
+			if installedAt != nil {
+				install.InstalledAt = *installedAt
+				entry.Installation = &install
+			}
+			return nil
+		}, `WITH apps AS (`+liveApplications+`), pending AS (
+ SELECT target_key,service_name,count(*) AS n FROM delivery_live_inventory_events
+ WHERE environment_id=$1 AND target_key=ANY($2::text[]) AND acknowledged_at IS NULL
+ GROUP BY target_key,service_name
+)
+SELECT s.ord,COALESCE(h.n,0)+COALESCE(e.n,0),
+ COALESCE(p.id,''),COALESCE(p.name,''),COALESCE(p.status,''),a.accepted_at,a.signed_at,
+ COALESCE(r.id,''),COALESCE(r.application,''),COALESCE(r.artifact_name,''),COALESCE(r.artifact_version,''),
+ COALESCE(r.artifact_sha256,''),COALESCE(r.config_version_id,''),COALESCE(r.config_sha256,''),t.updated_at
+FROM unnest($2::text[],$3::text[]) WITH ORDINALITY s(target_key,service_name,ord)
+JOIN delivery_live_inventory i ON i.environment_id=$1 AND i.target_key=s.target_key AND i.service_name=s.service_name
+LEFT JOIN pending h ON h.target_key=i.target_key AND h.service_name=''
+LEFT JOIN pending e ON e.target_key=i.target_key AND e.service_name=i.service_name
+LEFT JOIN exec_runs x ON x.id=i.last_execution_id AND x.environment_id=$1 AND x.kind='delivery_plan'
+LEFT JOIN delivery_v2_projects p ON p.id=x.source_ref AND p.execution_run_id=x.id AND p.environment_id=$1 AND p.product=i.product
+LEFT JOIN delivery_acceptance_reports a ON a.project_id=p.id AND a.environment_id=$1 AND a.product=p.product
+LEFT JOIN apps ON apps.target_key=i.target_key AND apps.service_name=i.service_name
+LEFT JOIN node_agents n ON n.environment_id=$1 AND n.name=i.target_key AND n.retired_at IS NULL AND i.target_kind='host'
+LEFT JOIN release_installations j ON j.node_id=n.id AND j.application=apps.app
+LEFT JOIN release_records r ON r.id=j.release_id AND r.environment_id=$1 AND r.application=j.application
+LEFT JOIN release_tasks t ON t.id=j.task_id AND t.release_id=r.id AND t.node_id=n.id AND t.status='succeeded' AND t.queue_seq=j.queue_seq`,
+			envID, pq.Array(keys), pq.Array(names))
 	})
 	if err != nil {
 		return nil, err
@@ -213,15 +228,14 @@ type ExternalChange struct {
 	Summary   string
 }
 
-// RecordExternalChangeIfTrackedTx records a single host report (B09).
-func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error {
-	return s.RecordExternalChangesIfTrackedTx(ctx, tx, envID, sourceKind, runID, actor, []ExternalChange{{TargetKey: targetKey, Summary: summary}})
+// ExternalSource 是同次操作的来源。命令和模板知道服务名，独立安装按版本声明解析。
+type ExternalSource struct {
+	Kind, RunID, Actor                string
+	ServiceName, StackID, Application string
 }
 
-// RecordExternalChangesIfTrackedTx emits one event per reported change, even
-// when multiple service instances are tracked on the same host. A later step
-// on that host is a separate change and keeps its own summary.
-func (s *Service) RecordExternalChangesIfTrackedTx(ctx context.Context, tx *sql.Tx, envID, sourceKind, runID, actor string, changes []ExternalChange) error {
+// 一批执行结果在调用方事务内登记。每个被管理的目标只记一次，不能漏写。
+func (s *Service) RecordExternalChangesIfTrackedTx(ctx context.Context, tx *sql.Tx, envID string, source ExternalSource, changes []ExternalChange) error {
 	envID = strings.TrimSpace(envID)
 	if envID == "" || len(changes) == 0 {
 		return nil
@@ -241,23 +255,22 @@ func (s *Service) RecordExternalChangesIfTrackedTx(ctx context.Context, tx *sql.
 	if len(ids) == 0 {
 		return nil
 	}
-	switch sourceKind {
-	case "release", "deploy_stack", "ops_job", "stack_ops", "delivery_remove":
-	default:
-		sourceKind = "ops_job"
-	}
-	// Take one statement snapshot. No tracked instance is a normal no-op,
-	// while a missing event for a tracked instance must abort the caller.
+	// 所属服务明确的堆栈不影响同机其他服务。无法唯一归属的安装与主机作业按整机登记。
 	var complete bool
-	err := tx.QueryRowContext(ctx, `WITH tracked AS (
- SELECT c.* FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS c(id, target_key, summary, ord)
- WHERE EXISTS (SELECT FROM delivery_live_inventory i WHERE i.environment_id=$4 AND i.target_key=c.target_key)
+	err := tx.QueryRowContext(ctx, `WITH apps AS (`+liveApplications+`), resolved AS (
+ SELECT c.*, CASE WHEN $5='release' THEN coalesce(a.service_name,'') ELSE $8 END AS service_name
+ FROM unnest($3::text[], $2::text[], $4::text[]) WITH ORDINALITY AS c(id,target_key,summary,ord)
+ LEFT JOIN apps a ON $5='release' AND a.target_key=c.target_key AND a.app=$10
+), tracked AS (
+ SELECT c.* FROM resolved c WHERE EXISTS(
+ SELECT FROM delivery_live_inventory i WHERE i.environment_id=$1 AND i.target_key=c.target_key AND i.target_kind='host'
+ AND (c.service_name='' OR c.service_name=i.service_name))
 ), recorded AS (
- INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,run_id,summary,actor,at)
- SELECT id,$4,target_key,$5,$6,summary,$7,now() FROM tracked ORDER BY ord RETURNING 1
+ INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,service_name,source_kind,run_id,summary,actor,stack_id)
+ SELECT id,$1,target_key,service_name,$5,$6,summary,$7,$9 FROM tracked ORDER BY ord RETURNING 1
 )
 SELECT (SELECT count(*) FROM tracked)=(SELECT count(*) FROM recorded)`,
-		pq.Array(ids), pq.Array(keys), pq.Array(summaries), envID, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(actor)).Scan(&complete)
+		envID, pq.Array(keys), pq.Array(ids), pq.Array(summaries), source.Kind, source.RunID, source.Actor, source.ServiceName, source.StackID, source.Application).Scan(&complete)
 	if err != nil {
 		return err
 	}
@@ -297,71 +310,13 @@ FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND tar
 		who = "system"
 	}
 	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
- id, environment_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
-) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
-		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who)); err != nil {
+ id, environment_id, target_key, service_name, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
+) VALUES($1,$2,$3,$7,'delivery_remove',$4,$5,$6,now(),$6,now())`,
+		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who, serviceName)); err != nil {
 		return err
 	}
 	return store.RequireOne(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`,
 		envID, serviceName, targetKey))
-}
-
-// RecordExternalChangeIfTracked opens a transaction and records an external change event if tracked (B09).
-func (s *Service) RecordExternalChangeIfTracked(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error {
-	if s == nil || s.DB == nil {
-		return nil
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := s.RecordExternalChangeIfTrackedTx(ctx, tx, envID, targetKey, sourceKind, runID, summary, actor); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// AcknowledgeExternalEvents marks all unacknowledged external change events for targetKey in envID as reviewed (B09).
-func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKey, actorID, actorName, actorType string) (int64, error) {
-	targetKey = strings.TrimSpace(targetKey)
-	if targetKey == "" {
-		return 0, errors.New("目标主机不能为空")
-	}
-	who := strings.TrimSpace(actorName)
-	if who == "" {
-		who = strings.TrimSpace(actorID)
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	// Lock and count the exact set this reviewer is acknowledging. Changes
-	// arriving after the statement snapshot remain for the next review.
-	var pending, n int64
-	if err := tx.QueryRowContext(ctx, `WITH pending AS MATERIALIZED (
- SELECT id FROM delivery_live_inventory_events
- WHERE environment_id=$1 AND target_key=$2 AND acknowledged_at IS NULL ORDER BY id FOR UPDATE
-), reviewed AS (
- UPDATE delivery_live_inventory_events e SET acknowledged_by=$3, acknowledged_at=now()
- FROM pending p WHERE e.id=p.id RETURNING e.id
-) SELECT (SELECT count(*) FROM pending),count(*) FROM reviewed`, envID, targetKey, who).Scan(&pending, &n); err != nil {
-		return 0, err
-	}
-	if pending != n {
-		return 0, errors.New("未能完整确认台账外部变更")
-	}
-	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.inventory.acknowledge_external", targetKey, map[string]any{
-		"targetKey":         targetKey,
-		"acknowledgedCount": n,
-	}); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return n, nil
 }
 
 type RunningSpecItem struct {

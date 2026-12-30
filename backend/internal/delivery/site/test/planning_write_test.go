@@ -117,45 +117,6 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	}
 }
 
-func TestSitePlanCertificateWritePostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.Sites
-	save := func(c site.UpsertCertificateRequest) (site.SiteCertificate, error) {
-		return svc.UpsertCertificate(ctx, h.EnvID, c, "actor", "actor", "user")
-	}
-	input := site.UpsertCertificateRequest{Name: "service-tls", Subject: "app", ExpiresAt: time.Now().UTC().Add(20 * 24 * time.Hour).Truncate(time.Second)}
-	initial, err := save(input)
-	if err != nil || initial.ID == "" || initial.EnvID != h.EnvID || initial.ExpiryStatus != "expiring_soon" || initial.DaysRemaining != 20 {
-		t.Fatalf("create: id=%q expiry=%q err=%v", initial.ID, initial.ExpiryStatus, err)
-	}
-	input.ID, input.UpdatedAt = initial.ID, initial.UpdatedAt
-	input.Subject = "new"
-	input.ExpiresAt = input.ExpiresAt.Add(60 * 24 * time.Hour)
-	for _, part := range []struct{ event, table, condition string }{
-		{"UPDATE", "delivery_site_certificates", ""},
-		{"INSERT", "audit_env_events", "NEW.action='site.certificate.upsert'"},
-	} {
-		t.Run(part.table, func(t *testing.T) {
-			defer testkit.SkipWrite(t, h.DB, part.event, part.table, part.condition)()
-			got, writeErr := save(input)
-			var subject string
-			var events int
-			if err := h.DB.QueryRowContext(ctx, `SELECT subject,
- (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='site.certificate.upsert' AND resource_id=$2)
- FROM delivery_site_certificates WHERE environment_id=$1 AND name=$2`, h.EnvID, input.Name).Scan(&subject, &events); err != nil {
-				t.Fatal(err)
-			}
-			if writeErr == nil || got.ID != "" || subject != initial.Subject || events != 1 {
-				t.Errorf("incomplete certificate update: err=%v subject=%s events=%d", writeErr, subject, events)
-			}
-		})
-	}
-	updated, err := save(input)
-	if err != nil || updated.ID != initial.ID || updated.Subject != input.Subject || updated.ExpiryStatus != "ok" || !updated.ExpiresAt.Equal(input.ExpiresAt) {
-		t.Errorf("update: id=%q expiry=%q err=%v", updated.ID, updated.ExpiryStatus, err)
-	}
-}
-
 func sitePlanVersions(t *testing.T) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -207,7 +168,7 @@ func TestSitePlanProductScopePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Rollback()
-	if _, err = lock.ExecContext(ctx, "LOCK TABLE delivery_site_certificates IN ACCESS EXCLUSIVE MODE"); err != nil {
+	if _, err = lock.ExecContext(ctx, "LOCK TABLE config_certificates IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = h.Server.Sites.GetSitePlan(ctx, h.EnvID, "app", "next"); err != nil {

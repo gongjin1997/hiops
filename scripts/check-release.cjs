@@ -11,8 +11,7 @@ const base = process.env.HIOPS_TEST_URL,
     path.join(stateDir, "bin", "hiops-agent"),
   stamp = Date.now().toString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let cookie = "";
-let cookieMap = {};
+const cookieMap = {};
 async function req(p, method = "GET", body, headers = {}) {
   const pairs = Object.entries(cookieMap).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
   const hdr = { ...headers, ...(pairs.length ? { Cookie: pairs.join("; ") } : {}) };
@@ -25,8 +24,7 @@ async function req(p, method = "GET", body, headers = {}) {
     headers: hdr,
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
   });
-  const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
-  for (const raw of sc) {
+  for (const raw of r.headers.getSetCookie()) {
     const pair = raw.split(";")[0];
     const eq = pair.indexOf("=");
     if (eq > 0) cookieMap[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
@@ -42,23 +40,20 @@ async function req(p, method = "GET", body, headers = {}) {
     throw Error(method + " " + p + " " + r.status + " " + JSON.stringify(v));
   return v;
 }
-const all = (v) => (Array.isArray(v) ? v : v.items);
 function allFiles(d) {
   return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
     const file = path.join(d, e.name);
     return e.isDirectory() ? allFiles(file) : [file];
   });
 }
-function installed(nodeRoot, v) {
+function installed(nodeRoot, v, config) {
   for (const cur of allFiles(nodeRoot).filter(
     (f) => path.basename(f) === "current" && f.includes("rc-" + stamp),
   )) {
     const dir = fs.realpathSync(cur);
     if (
-      fs
-        .readFileSync(path.join(dir, "payload"), "utf8")
-        .includes("release example " + v) &&
-      fs.readFileSync(path.join(dir, "config"), "utf8").includes("logLevel")
+      fs.readFileSync(path.join(dir, "payload"), "utf8") === "hiops release example " + v + "\n" &&
+      fs.readFileSync(path.join(dir, "config"), "utf8") === config
     )
       return true;
   }
@@ -101,7 +96,7 @@ async function main() {
 
     let live = false;
     for (let i = 0; i < 60; i++) {
-      const nodes = all(await req(P + "/nodes"));
+      const { items: nodes } = await req(P + "/nodes");
       if (nodes.some((x) => x.id === node.id && x.status === "online")) {
         live = true;
         break;
@@ -122,10 +117,23 @@ async function main() {
       );
       artifacts[ver] = await req(P + "/artifacts", "POST", form);
     }
-    const baseCfg = await req(P + "/configs", "POST", {
+    // 先更新到第二版，再指定第一版发布。回滚必须同时恢复原制品和原配置。
+    const application = "rc-" + stamp;
+    await req(P + "/applications/" + application, "PUT", { name: "发布回滚验收" });
+    const files = P + "/config-center/files";
+    const original = await req(files, "POST", {
       name: "staging-base-" + stamp,
-      content: JSON.stringify({ environment: "staging", logLevel: "info" }),
+      application,
+      content: "REV=1",
     });
+    const file = files + "/" + original.id;
+    const current = await req(file, "PUT", { expectedVersion: 1, content: "REV=2" });
+    assert.equal(current.version, 2);
+    const history = await req(file + "/versions?rev=1");
+    assert.deepEqual(
+      history.items.map((row) => [row.versionId, row.content]),
+      [[current.versionId, "REV=2"], [original.versionId, "REV=1"]],
+    );
 
     async function end(id) {
       for (let i = 0; i < 170; i++) {
@@ -137,27 +145,28 @@ async function main() {
       }
       throw Error("release timeout " + id);
     }
-    async function create(version, name, key) {
+    async function create(version, name, key, config) {
       return req(
         P + "/releases",
         "POST",
         {
           name,
-          application: "rc-" + stamp,
+          application,
           artifactId: artifacts[version].id,
-          configVersionId: baseCfg.versionId,
+          configVersionId: config.versionId,
           nodeIds: [node.id],
         },
         { "Idempotency-Key": stamp + key },
       );
     }
 
-    const a = await create("1.0.0", "基础版本发布", "a");
-    assert.equal((await create("1.0.0", "基础版本发布", "a")).id, a.id);
+    const a = await create("1.0.0", "基础版本发布", "a", original);
+    assert.equal((await create("1.0.0", "基础版本发布", "a", original)).id, a.id);
     await end(a.id);
-    const b = await create("1.1.0", "应用版本升级", "b");
+    assert.ok(installed(nodeRoot, "1.0.0", "REV=1"), "pinned first revision");
+    const b = await create("1.1.0", "应用版本升级", "b", current);
     await end(b.id);
-    assert.ok(installed(nodeRoot, "1.1.0"), "version bytes 1.1.0");
+    assert.ok(installed(nodeRoot, "1.1.0", "REV=2"), "second revision");
     const back = await req(
       P + "/releases/" + b.id + "/rollback",
       "POST",
@@ -165,25 +174,21 @@ async function main() {
       { "Idempotency-Key": stamp + "rb" },
     );
     await end(back.id);
-    assert.ok(installed(nodeRoot, "1.0.0"), "restored bytes 1.0.0");
+    assert.ok(installed(nodeRoot, "1.0.0", "REV=1"), "restored first revision");
     console.log(
       "PASS heartbeat, idempotency, publish, verified files and rollback",
     );
 
-    const config = await req(P + "/configs", "POST", {
-      name: "check-" + stamp,
-      content: "REV=1",
-    });
-    const revision = await req(P + "/configs/" + config.id, "PUT", {
-      expectedVersion: 1,
-      content: "REV=2",
-    });
-    assert.equal(revision.version, 2);
-    const history = await req(P + "/configs/" + config.id + "/versions");
+    const records = await req(P + "/deploy/records?application=" + application);
     assert.deepEqual(
-      all(history).map((row) => row.content),
-      ["REV=2", "REV=1"],
+      records.items.map((row) => [row.id, row.status, row.configVersionId]),
+      [
+        [back.id, "succeeded", original.versionId],
+        [b.id, "succeeded", current.versionId],
+        [a.id, "succeeded", original.versionId],
+      ],
     );
+    console.log("PASS deployment records match installed configuration revisions");
 
     const upload = new FormData();
     const payload = "uploaded-" + stamp;

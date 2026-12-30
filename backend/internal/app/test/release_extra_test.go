@@ -22,8 +22,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
 
@@ -768,11 +768,36 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("release without config after a success should keep the last config: %v", err)
 	}
-	var config, content string
-	if err := db.QueryRowContext(ctx, `SELECT config_version_id,config_content FROM release_records WHERE id=$1`, next).Scan(&config, &content); err != nil {
+	var config, digest string
+	if err := db.QueryRowContext(ctx, `SELECT config_version_id,config_sha256 FROM release_records WHERE id=$1`, next).Scan(&config, &digest); err != nil {
 		t.Fatal(err)
 	}
-	if config != "o-config" || content != "x=1" {
-		t.Fatalf("inherited config %q %q, want o-config x=1", config, content)
+	if config != "o-config" || digest != releaseHash([]byte("x=1")) {
+		t.Fatalf("inherited config %q or digest is wrong", config)
+	}
+
+	// 两批互不重叠的节点允许并行。先发起的批次最后成功，下一批应沿用该次成功时的配置。
+	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
+ VALUES ('o-cfg',2,'o-config-2',convert_to('x=2','UTF8'),'utf8'); UPDATE config_files SET current_version=2 WHERE id='o-cfg'`)
+	slow := claim(n2)
+	if slow == nil || slow.ReleaseID != next {
+		t.Fatal("missing first batch")
+	}
+	later, err := create("two", "o-config-2", "o-later", n1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fast := claim(n1)
+	if fast == nil || fast.ReleaseID != later || fast.Config != "x=2" {
+		t.Fatal("missing concurrent batch")
+	}
+	finish(n1, fast, "succeeded")
+	finish(n2, slow, "succeeded")
+	after, err := create("two", "", "o-after", n1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if work := claim(n1); work == nil || work.ReleaseID != after || work.Config != "x=1" || work.ConfigSHA256 != releaseHash([]byte("x=1")) {
+		t.Fatal("inherited configuration did not come from the most recently completed successful batch")
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"hiops/internal/recordformat"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/testkit"

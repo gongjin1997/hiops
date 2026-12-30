@@ -5,11 +5,11 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node/enroll"
 	"hiops/internal/node/peerprobe"
-	"hiops/internal/release"
 )
 
 type Service struct {

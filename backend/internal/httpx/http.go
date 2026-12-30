@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 
 	"context"
 	"database/sql"
@@ -21,6 +22,20 @@ const (
 	SessionCookieName = "hiops_session"
 	CSRFCookieName    = "hiops_csrf"
 )
+
+// AuthorizeChange 在写入事务中重查环境和操作权限。
+func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id string, requested perm.Level) error {
+	return store.AuthorizeChange(ctx, tx, project, id, requested, &ReleaseError{Status: http.StatusForbidden, Message: "无权执行当前变更操作"})
+}
+
+func AgentHeader(r *http.Request) (string, string) {
+	id := r.Header.Get("X-Node-ID")
+	auth := strings.Fields(r.Header.Get("Authorization"))
+	if !ValidText(id, 128) || len(auth) != 2 || !strings.EqualFold(auth[0], "Bearer") || len(auth[1]) > 1024 {
+		return "", ""
+	}
+	return id, store.TokenDigest(auth[1])
+}
 
 // ProjectAuth checks the minimum level in the requested environment.
 type ProjectAuth func(http.ResponseWriter, *http.Request, perm.Level) (Actor, bool)
@@ -123,11 +138,6 @@ func Reject(status int, message string) error {
 // ReleaseConflict constructs a 409 ReleaseError.
 func ReleaseConflict(message string) error {
 	return &ReleaseError{Status: http.StatusConflict, Message: message}
-}
-
-// ChangeBad constructs a 400 ReleaseError.
-func ChangeBad(message string) error {
-	return &ReleaseError{Status: http.StatusBadRequest, Message: message}
 }
 
 // ValidLabel checks a standard 1..150 non-blank name label.

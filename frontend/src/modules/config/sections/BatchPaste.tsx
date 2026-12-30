@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { ConfigItemBatchChange, ConfigItemBatchResult, ConfigLabel } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useAction, errorText } from '@/lib/query/action'
-import { configCenterKey } from '@/lib/query/config'
+import { configChangeKeys } from '@/lib/query/config'
 import { isApiError } from '@/lib/request/errors'
 import { configApi } from '../api'
 import { parseKeyValueLines } from '../util'
@@ -13,6 +13,8 @@ import {
   type Column,
   DataTable,
   FormModal,
+  Field,
+  Input,
   Hint,
   LOADED,
   Mono,
@@ -83,13 +85,18 @@ const columns: Column<Row>[] = [
 export function BatchPaste({
   env,
   label,
+  service,
   onClose,
 }: {
   env: string
   label?: ConfigLabel
+  service: boolean
   onClose: () => void
 }) {
   const [text, setText] = useState('')
+  const [name, setName] = useState('')
+  const serviceName = service ? name.trim() : undefined
+  const missingService = service && !serviceName
   const [preview, setPreview] = useState<ConfigItemBatchResult>()
   const [tried, setTried] = useState(false)
   const { entries, badLines } = parseKeyValueLines(text)
@@ -97,12 +104,13 @@ export function BatchPaste({
     (previewId: string | undefined) =>
       configApi.saveBatch(env, {
         labelId: label?.id,
+        serviceName,
         items: entries.map(({ key, value }) => ({ key, value })),
         previewId,
       }),
     {
       errorToast: false,
-      invalidate: (result) => (result.saved ? [configCenterKey(env)] : []),
+      invalidate: (result) => (result.saved ? configChangeKeys(env) : []),
       onSuccess: (result) => {
         if (!result.saved) return setPreview(result)
         toast.success(P.saved(result.items.filter(changes).length))
@@ -132,7 +140,9 @@ export function BatchPaste({
     <FormModal
       open
       width={800}
-      title={P.title(label?.name ?? T.items.defaultGroup)}
+      title={P.title(
+        label?.name ?? (service ? serviceName || T.items.service : T.items.environment),
+      )}
       dirty={!!text.trim()}
       onClose={onClose}
       submitting={send.isPending}
@@ -140,9 +150,19 @@ export function BatchPaste({
       readOnly={!!preview && !changed}
       onSubmit={() =>
         !send.isPending &&
-        (entries.length && !badLines.length ? send.mutate(preview?.previewId) : setTried(true))
+        (entries.length && !badLines.length && !missingService
+          ? send.mutate(preview?.previewId)
+          : setTried(true))
       }
-      error={send.error ? failure(send.error) : tried && !entries.length ? P.required : undefined}
+      error={
+        send.error
+          ? failure(send.error)
+          : tried && missingService
+            ? T.itemForm.serviceRequired
+            : tried && !entries.length
+              ? P.required
+              : undefined
+      }
       extraFooter={
         preview && (
           <Button variant="outline" disabled={send.isPending} onClick={back}>
@@ -168,6 +188,19 @@ export function BatchPaste({
         </div>
       ) : (
         <div className="flex flex-col gap-2">
+          {service && (
+            <Field label={T.itemForm.service} required>
+              <Input
+                maxLength={128}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  send.reset()
+                }}
+                disabled={send.isPending}
+              />
+            </Field>
+          )}
           <Textarea
             aria-label={P.action}
             disabled={send.isPending}

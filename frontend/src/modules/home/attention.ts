@@ -55,14 +55,11 @@ export function taskHref(env: string, item: AttentionItem) {
       item.key !== `workflow_checkpoint:${item.runId}:${item.stepKey}`
     )
       return
-    return envHref(env, `release/workflows/runs/${enc(item.runId)}?step=${enc(item.stepKey)}`)
+    return envHref(env, `apps/workflows/runs/${enc(item.runId)}?step=${enc(item.stepKey)}`)
   }
   if (!segment(item.serviceName)) return
   if (item.type === 'manifest_revision' && item.revisionId) {
-    return envHref(
-      env,
-      `config/files/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`,
-    )
+    return envHref(env, `config/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`)
   }
   if (
     item.type === 'manual_removal' &&

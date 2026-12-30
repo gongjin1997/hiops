@@ -88,7 +88,7 @@ describe('预检与人工检查点定位', () => {
     })
     expect(result).toMatchObject({ total: 4, expired: 1, checkpoints: 2, prechecks: 1 })
     expect(result.rows).toHaveLength(4)
-    expect(taskHref(env, task)).toBe('/console/env/a/release/workflows/runs/one?step=gate')
+    expect(taskHref(env, task)).toBe('/console/env/a/apps/workflows/runs/one?step=gate')
     expect(taskHref(env, extra)).toContain('?step=other')
     expect(result.rows.find((row) => row.key === 'precheck:fail')?.source).toContain('v2')
   })

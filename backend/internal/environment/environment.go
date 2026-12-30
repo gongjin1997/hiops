@@ -12,7 +12,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
 	"strings"
@@ -240,7 +239,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, p, slug := r.Context(), r.PathValue("environment"), r.PathValue("slug")
 	in.Name = strings.TrimSpace(in.Name)
 	var fe httpx.FieldErrors
-	if !release.ApplicationSlug.MatchString(slug) {
+	if !httpx.ValidSlug(slug) {
 		fe.Add("slug", "标识无效")
 	}
 	if !httpx.ValidLabel(in.Name) {
@@ -260,7 +259,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if err = store.LockReleaseProject(ctx, tx, p); err == nil {
-		err = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelManage)
+		err = httpx.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelManage)
 	}
 	if err != nil {
 		httpx.ChangeHTTP(w, err)

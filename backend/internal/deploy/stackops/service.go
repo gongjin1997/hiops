@@ -6,6 +6,7 @@ import (
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -25,5 +26,5 @@ type Service struct {
 	ReadStackSharedParams  func(ctx context.Context, tx *sql.Tx, stack, template, version, revision string) (map[string]string, error)
 	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, actor string, cfg deploy.StackOpsConfig) (deploy.StackOpsConfig, error)
-	RecordExternalChange   func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
+	RecordCommandTx        func(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding, jobID, command, actor string) error
 }

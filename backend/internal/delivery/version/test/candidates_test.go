@@ -247,13 +247,15 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
  created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(user_id text,environment_id text,level text);
+ CREATE TABLE env_environments(id text,deleted_at timestamptz);
+ INSERT INTO env_environments VALUES ('env',NULL),('removed',now());
  INSERT INTO iam_users VALUES('reader',false,'active');
- INSERT INTO iam_memberships VALUES('reader','env','read');
+ INSERT INTO iam_memberships VALUES('reader','env','read'),('reader','removed','read');
  INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'ready',NULL);
  SET default_transaction_read_only=on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
-		if minimum != perm.LevelRead || r.PathValue("environment") != "env" {
+		if env := r.PathValue("environment"); minimum != perm.LevelRead || (env != "env" && env != "removed") {
 			t.Fatal("viewer gate")
 		}
 		return httpx.Actor{ID: "reader"}, true
@@ -263,6 +265,12 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
 	var result version.ProductVersionCandidates
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Items) != 1 || result.Items[0].ID != "x" {
 		t.Fatal("metadata-only query", w.Code)
+	}
+	// The outer check may have preceded deletion. Recheck in the read snapshot.
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", pickerURL("removed"), nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatal("removed environment with retained membership", w.Code)
 	}
 	t.Log("evidence read-only session with no source paths, manifests, files, scripts, service or deployment tables")
 }

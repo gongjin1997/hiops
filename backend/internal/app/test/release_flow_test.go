@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	delivwire "hiops/internal/delivery/wire"
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/testkit"
@@ -523,7 +523,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			code, _ := send("PUT", "/environments/main/configs/cfg", map[string]any{"expectedVersion": 1, "content": string(rune('a' + i))})
+			code, _ := send("PUT", "/environments/main/config-center/files/cfg", map[string]any{"expectedVersion": 1, "content": string(rune('a' + i))})
 			codes <- code
 		}(i)
 	}
@@ -737,12 +737,12 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 	}
 }
 
-func TestReleaseListFiltersPostgres(t *testing.T) {
+func TestReleaseDeploymentFiltersPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	c := loginProjectionUser(t, h, "admin")
 	_, err := s.DB.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','demo','demo'),('main','peer','peer') ON CONFLICT DO NOTHING;
- INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
- SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i;
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,requested_by,created_at)
+ SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i;
  INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'list-n'||i,'main','host-'||i,'fixture',lpad(i::text,64,'0') FROM generate_series(1,2)i;
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,message)
@@ -750,7 +750,7 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const base = "/api/v1/environments/main/releases"
+	const base = "/api/v1/environments/main/deploy/records"
 	const filter = "?application=demo&status=failed&limit=1&q="
 	type page struct {
 		Items []struct {
@@ -758,7 +758,7 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 			NodeCount                                         int
 			Nodes, Events, ArtifactID, MaxConcurrentDownloads json.RawMessage
 		}
-		Next string
+		NextCursor string
 	}
 	get := func(suffix string) page {
 		t.Helper()
@@ -768,11 +768,11 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	}
 	q := filter + url.QueryEscape("样例")
 	p := get(q)
-	if len(p.Items) != 1 || p.Items[0].ID != "r-4" || p.Next == "" {
+	if len(p.Items) != 1 || p.Items[0].ID != "r-4" || p.NextCursor == "" {
 		t.Fatal("first page")
 	}
-	last := get(q + "&before=" + url.QueryEscape(p.Next))
-	if len(last.Items) != 1 || last.Items[0].ID != "r-1" || last.Next != "" {
+	last := get(q + "&before=" + url.QueryEscape(p.NextCursor))
+	if len(last.Items) != 1 || last.Items[0].ID != "r-1" || last.NextCursor != "" {
 		t.Fatal("tail")
 	}
 	if len(get("?application=peer").Items) != 1 || len(get("?application=missing").Items) != 0 {
@@ -782,11 +782,11 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	if row.NodeCount != 2 || last.Items[0].NodeCount != 0 || row.Nodes != nil || row.Events != nil || row.ArtifactID != nil || row.MaxConcurrentDownloads != nil {
 		t.Fatalf("want only per-release summary, got %+v", row)
 	}
-	if full := get(""); len(full.Items) != 5 || full.Next != "" {
+	if full := get(""); len(full.Items) != 5 || full.NextCursor != "" {
 		t.Fatalf("unfiltered page: %+v", full)
 	}
 	var detail releaseRecord
-	identityRequest(t, h, "GET", base+"/r-4", nil, c, 200, &detail)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/releases/r-4", nil, c, 200, &detail)
 	if detail.NodeCount != 2 || len(detail.Nodes) != 2 || detail.Nodes[0].ID != "list-t1" || detail.Nodes[1].ID != "list-t2" || detail.Events == nil || detail.ArtifactID != "item" {
 		t.Fatalf("release detail: %+v", detail)
 	}

@@ -97,10 +97,11 @@ func TestInventoryWriteAtomicPostgres(t *testing.T) {
 				next.Version, next.VersionID = "v2", "b"
 				err = svc.RecordExecutionSuccessTx(ctx, tx, next)
 			case "external":
-				if err := svc.RecordExternalChangeIfTrackedTx(ctx, tx, h.EnvID, "unknown", "ops_job", "job", "noop", "user"); err != nil {
+				source := site.ExternalSource{Kind: "ops_job", RunID: "job", Actor: "user"}
+				if err := svc.RecordExternalChangesIfTrackedTx(ctx, tx, h.EnvID, source, []site.ExternalChange{{TargetKey: "unknown", Summary: "noop"}}); err != nil {
 					t.Fatal(err)
 				}
-				err = svc.RecordExternalChangeIfTrackedTx(ctx, tx, h.EnvID, "host-1", "ops_job", "job", "update", "user")
+				err = svc.RecordExternalChangesIfTrackedTx(ctx, tx, h.EnvID, source, []site.ExternalChange{{TargetKey: "host-1", Summary: "update"}})
 			default:
 				if err := svc.DeleteLiveInventoryWithAuditTx(ctx, tx, h.EnvID, "api", "unknown", "run", "", "user"); err != nil {
 					t.Fatal(err)

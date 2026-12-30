@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"hiops/internal/cmdb/host"
+	"hiops/internal/deploy/release"
 	"hiops/internal/node/inspect"
-	"hiops/internal/release"
 )
 
 // 同一批节点在主机资产、发布、巡检、概览和告警中应有一致的在线依据。

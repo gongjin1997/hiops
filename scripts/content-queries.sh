@@ -2,8 +2,8 @@
 write_content_metadata() {
   local database="$1" ready="$2" importing="$3" release="$4"
   docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d "$database" -c "SELECT coalesce(json_agg(json_build_object(
-   'product', v.product, 'version', v.version, 'artifactId', a.artifact_id,
-   'relPath', a.rel_path, 'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
+   'product', v.product, 'version', v.version,
+   'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
    'storageLocation', a.storage_location
   ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
   FROM delivery_product_versions v

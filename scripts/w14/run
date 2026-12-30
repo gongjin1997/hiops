@@ -80,11 +80,17 @@ def runtime(src, temp):
     return env
 
 
-def build(src, work, env, summary):
+def compile_menu(src, work, env):
     overlay = work/'overlay.json'
     target = src/'backend/internal/app/test/w14_menu_test.go'
     require(not target.exists(), '测试覆盖路径已被占用')
     put(overlay, {'Replace': {str(target): str(CODE/'menu_test.go.in')}})
+    return sp.run(['go', 'test', '-c', '-overlay', overlay, '-o', work/'menus.test',
+                  './internal/app/test'], cwd=src/'backend', env=env,
+                  stdout=sp.PIPE, stderr=sp.STDOUT, timeout=600, text=True)
+
+
+def build(src, work, env, summary):
     summary.update(go=command('go', 'version', env=env, cwd=src/'backend'),
                    node=command(env['QA_NODE'], '--version', env=env),
                    playwright=json.loads((Path(env['PLAYWRIGHT_MODULE'])/'package.json').read_text())['version'],
@@ -98,9 +104,7 @@ def build(src, work, env, summary):
         reason = (error.stderr or '').strip().splitlines()
         raise RuntimeError('W14 规则自测失败 ' + (reason[0][:180] if reason else error_name(error))) from error
     require(summary['ruleChecks']['passed'] > 0, '规则专项没有运行')
-    proc = sp.run(['go', 'test', '-c', '-overlay', overlay, '-o', work/'menus.test',
-                   './internal/app/test'], cwd=src/'backend', env=env,
-                  stdout=sp.PIPE, stderr=sp.STDOUT, timeout=600, text=True)
+    proc = compile_menu(src, work, env)
     summary['buildExit'] = proc.returncode
     if proc.returncode:
         print(proc.stdout[:1400], file=sys.stderr)

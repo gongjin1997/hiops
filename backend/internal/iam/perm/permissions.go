@@ -33,10 +33,8 @@ const (
 	PermDeliveryProjectExecute = "delivery.project:execute"
 	PermDeliveryParamRead      = "delivery.param:read"
 	PermDeliveryParamWrite     = "delivery.param:write"
-	PermDeliveryParamReveal    = "delivery.param:reveal"
 
 	// Release & Flow permissions
-	PermReleaseRead         = "release.release:read"
 	PermReleaseExecute      = "release.release:execute"
 	PermReleaseRollback     = "release.release:rollback"
 	PermFlowWorkflowRead    = "flow.workflow:read"
@@ -48,7 +46,7 @@ const (
 	PermDeployTemplateRead  = "deploy.template:read"
 	PermDeployTemplateWrite = "deploy.template:write"
 	PermDeployComponentWrt  = "deploy.component:write"
-	PermDeployStackRead     = "deploy.stack:read"
+	PermDeployRecordRead    = "deploy.record:read"
 	PermDeployStackExecute  = "deploy.stack:execute"
 	PermDeployStackOpsExec  = "deploy.stackops:execute"
 
@@ -128,9 +126,7 @@ var permissionCatalog = []PermissionDefinition{
 	{PermDeliveryProjectExecute, "交付", "执行交付工程部署", ScopeEnvironment},
 	{PermDeliveryParamRead, "交付", "查看工程参数", ScopeEnvironment},
 	{PermDeliveryParamWrite, "交付", "维护工程参数", ScopeEnvironment},
-	{PermDeliveryParamReveal, "交付", "查看加密工程参数明文", ScopeEnvironment},
 	// 发布与编排
-	{PermReleaseRead, "发布", "查看发布与变更", ScopeEnvironment},
 	{PermReleaseExecute, "发布", "执行发布与取消重试", ScopeEnvironment},
 	{PermReleaseRollback, "发布", "回滚发布", ScopeEnvironment},
 	{PermFlowWorkflowRead, "发布", "查看编排与定时任务", ScopeEnvironment},
@@ -141,7 +137,7 @@ var permissionCatalog = []PermissionDefinition{
 	{PermDeployTemplateRead, "部署", "查看部署模板与组件", ScopeEnvironment},
 	{PermDeployTemplateWrite, "部署", "维护部署模板", ScopeEnvironment},
 	{PermDeployComponentWrt, "部署", "维护组件模板", ScopeEnvironment},
-	{PermDeployStackRead, "部署", "查看部署堆栈", ScopeEnvironment},
+	{PermDeployRecordRead, "部署", "查看模板部署、运行组、软件发布与变更", ScopeEnvironment},
 	{PermDeployStackExecute, "部署", "创建与执行部署堆栈", ScopeEnvironment},
 	{PermDeployStackOpsExec, "部署", "执行堆栈运维命令与检查", ScopeEnvironment},
 	// 资产

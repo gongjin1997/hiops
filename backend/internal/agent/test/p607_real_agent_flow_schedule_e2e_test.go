@@ -26,7 +26,7 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/notification"
 	"hiops/internal/outbound"
 	"hiops/internal/testkit"
@@ -398,7 +398,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	artV1 := uploadArtifact(t, ts, client, "main", "p607-pkg", "1.0.0", "p607-1.0.0.tar.gz", payloadV1)
 	artV2 := uploadArtifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
 
-	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "p607-shared.conf", "content": "CFG=v1\n",
 	}, nil)
 	if cfg1Resp.StatusCode != http.StatusCreated {
@@ -409,7 +409,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		VersionID string `json:"versionId"`
 	}
 	_ = json.Unmarshal(cfg1Raw, &cfgRev1)
-	cfg2Resp, cfg2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/configs/"+cfgRev1.ID, map[string]any{
+	cfg2Resp, cfg2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgRev1.ID, map[string]any{
 		"expectedVersion": 1, "content": "CFG=v2\n",
 	}, nil)
 	if cfg2Resp.StatusCode != http.StatusOK {

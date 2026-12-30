@@ -13,7 +13,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/schema"
 	"hiops/internal/store"
 
@@ -33,10 +32,9 @@ const DefaultStageRoot = "/var/lib/hiops/stage"
 
 type SystemEnvironmentView struct {
 	EnvironmentView
-	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
-	Description               string `json:"description"`
-	StageRoot                 string `json:"stageRoot"`
-	Revision                  int    `json:"revision"`
+	Description string `json:"description"`
+	StageRoot   string `json:"stageRoot"`
+	Revision    int    `json:"revision"`
 	// Builtin marks the environment created at install time; it cannot be deleted.
 	Builtin bool `json:"builtin"`
 }
@@ -48,24 +46,22 @@ type EnvSessionSelectRequest struct {
 
 // EnvSystemCreateRequest is the request payload for POST /api/v1/system/environments.
 type EnvSystemCreateRequest struct {
-	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
-	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
-	Name                      *string `json:"name" label:"环境名称" required:"true" minLength:"1" maxLength:"150"`
-	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
-	Description               *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
-	StageRoot                 *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
-	Revision                  *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
+	MaintenanceReadOnly *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
+	Name                *string `json:"name" label:"环境名称" required:"true" minLength:"1" maxLength:"150"`
+	Class               *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
+	Description         *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
+	StageRoot           *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
+	Revision            *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
 }
 
 // EnvSystemUpdateRequest is the request payload for PATCH /api/v1/system/environments/{environment}.
 type EnvSystemUpdateRequest struct {
-	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
-	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
-	Name                      *string `json:"name,omitempty" label:"环境名称" minLength:"1" maxLength:"150"`
-	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
-	Description               *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
-	StageRoot                 *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
-	Revision                  *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
+	MaintenanceReadOnly *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
+	Name                *string `json:"name,omitempty" label:"环境名称" minLength:"1" maxLength:"150"`
+	Class               *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
+	Description         *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
+	StageRoot           *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
+	Revision            *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
 }
 
 // EnvMemberSetRequest is the request payload for PUT /api/v1/system/environments/{environment}/members/{user}.
@@ -84,7 +80,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  WHERE p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.level,''),p.environment_description,p.environment_revision,p.local_deployment_parameters,p.stage_root`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.level,''),p.environment_description,p.environment_revision,p.stage_root`
 
 const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -127,7 +123,7 @@ func scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, erro
 
 func scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level, &v.Description, &v.Revision, &v.StageRoot)
 	v.Builtin = v.ID == store.InstalledEnvironment
 	return v, err
 }
@@ -178,7 +174,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !release.ValidReleaseText(in.EnvironmentID, 128) {
+	if !httpx.ValidText(in.EnvironmentID, 128) {
 		httpx.FailField(w, "environmentId", "请选择环境")
 		return
 	}
@@ -281,9 +277,6 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 
 func (in EnvSystemUpdateRequest) apply(v *SystemEnvironmentView) error {
 	var fe httpx.FieldErrors
-	if in.LocalDeploymentParameters != nil {
-		v.LocalDeploymentParameters = *in.LocalDeploymentParameters
-	}
 	if in.MaintenanceReadOnly != nil {
 		v.MaintenanceReadOnly = *in.MaintenanceReadOnly
 	}
@@ -362,8 +355,8 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,maintenance_readonly,local_deployment_parameters,stage_root)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.LocalDeploymentParameters, v.StageRoot))
+	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,maintenance_readonly,stage_root)
+ VALUES($1,$2,$3,$4,$5,$6)`, v.ID, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.StageRoot))
 	if err == nil {
 		err = iam.SetUserEnvLevelTx(ctx, tx, v.ID, actor.ID, perm.LevelManage)
 	}
@@ -396,7 +389,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if !httpx.DecodeLimit(w, r, &in, 20<<10) {
 		return
 	}
-	if in.Name == nil && in.Class == nil && in.Description == nil && in.LocalDeploymentParameters == nil &&
+	if in.Name == nil && in.Class == nil && in.Description == nil &&
 		in.MaintenanceReadOnly == nil && in.StageRoot == nil {
 		httpx.Fail(w, 422, "缺少环境变更字段")
 		return
@@ -436,8 +429,8 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE env_environments SET name=$2,environment_class=$3,environment_description=$4,
- maintenance_readonly=$5,local_deployment_parameters=$6,stage_root=$7,
- environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.LocalDeploymentParameters, v.StageRoot).Scan(&v.Revision)
+ maintenance_readonly=$5,stage_root=$6,
+ environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.StageRoot).Scan(&v.Revision)
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, id, actor.ID, "environment.update", v.Name)
 	}

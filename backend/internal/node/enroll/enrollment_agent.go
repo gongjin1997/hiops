@@ -10,9 +10,9 @@ import (
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -90,7 +90,7 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
-	if err = release.AuthorizeChange(ctx, tx, project, actor, perm.LevelManage); err != nil {
+	if err = httpx.AuthorizeChange(ctx, tx, project, actor, perm.LevelManage); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
@@ -140,7 +140,7 @@ func (s *Service) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) processNodeEnrollment(w http.ResponseWriter, r *http.Request, id, name, address, agentSHA, credential string, observe bool) {
-	if !release.ValidReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
+	if !httpx.ValidText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
 		httpx.Fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
 		return
 	}
@@ -159,7 +159,7 @@ func (s *Service) processNodeEnrollment(w http.ResponseWriter, r *http.Request, 
 func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSHA, credential string, observe bool) (agentproto.EnrollRecord, error) {
 	token, presentedNode := "", ""
 	if observe {
-		presentedNode, token = release.AgentHeader(r)
+		presentedNode, token = httpx.AgentHeader(r)
 	} else {
 		token = enrollmentBearer(r)
 	}

@@ -3,9 +3,9 @@ package enroll
 import (
 	"database/sql"
 
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/release"
 )
 
 type Service struct {

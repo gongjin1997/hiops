@@ -36,9 +36,9 @@ it('处置时长截至故障实际恢复，检查名称和编号分别编码', (
 
 it.each([
   ['job', 'ops.record:read', 'ops/runs/task-1?source=ops_job'],
-  ['workflow', 'flow.workflow:read', 'release/workflows/runs/task-1'],
-  ['release', 'release.release:read', 'release/releases/task-1'],
-  ['uncertain', 'release.release:read', 'release/releases/release-8'],
+  ['workflow', 'flow.workflow:read', 'apps/workflows/runs/task-1'],
+  ['release', 'deploy.record:read', 'apps/records/releases/task-1'],
+  ['uncertain', 'deploy.record:read', 'apps/records/releases/release-8'],
   ['node', 'node.agent:read', 'assets/nodes/agents/task-1'],
   ['api', 'observe.metric:read', 'monitor/metrics?route=' + encodeURIComponent(route)],
 ])('%s 仅向有权读关联对象的当前环境提供链接', (kind, grant, target) => {

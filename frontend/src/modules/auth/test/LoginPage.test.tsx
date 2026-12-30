@@ -259,7 +259,6 @@ it('首次改密 422 字段错误精确落在新密码字段且不重复顶部�
           passwordExpiringSoon: false,
           passwordExpiresInDays: 0,
           mfaEnabled: false,
-          mfaEnrollmentRequired: false,
         },
       })
     }
@@ -412,7 +411,6 @@ it('首次改密或密码过期时遇到 401，清除暂存密码并保留站内
             passwordExpiringSoon: false,
             passwordExpiresInDays: 0,
             mfaEnabled: false,
-            mfaEnrollmentRequired: false,
           },
         })
       }
@@ -469,7 +467,6 @@ it('强改步骤遇到 403 错当前密码或 503 临时故障时仍停留在原
           passwordExpiringSoon: false,
           passwordExpiresInDays: 0,
           mfaEnabled: false,
-          mfaEnrollmentRequired: false,
         },
       })
     }

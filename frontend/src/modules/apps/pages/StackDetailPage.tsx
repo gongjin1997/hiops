@@ -45,6 +45,7 @@ import {
   SideList,
   SplitPanel,
   Status,
+  StatusBadge,
   Tag,
   Time,
 } from '@/kit'
@@ -236,7 +237,7 @@ export function StackDetailPage() {
         <>
           <ObjectSummary
             name={stack.name}
-            meta={<Status domain="execution" value={stack.status} />}
+            meta={<StatusBadge domain="execution" value={stack.status} />}
             facts={[
               ...(!stack.runGroupId
                 ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }]

@@ -60,7 +60,6 @@ HEAVY_PACKAGE_PRIORITY = {
     "hiops/internal/delivery/k8s/test": 12,
     "hiops/internal/delivery/site/test": 13,
     "hiops/internal/cmdb/host/test": 14,
-    "hiops/internal/delivery/parameter/test": 15,
     "hiops/internal/upgrade/test": 16,
     "hiops/cmd/hiops/cli/test": 17,
 }

@@ -9,7 +9,7 @@ import { envHref } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
-import { configCenterKey } from '@/lib/query/config'
+import { configChangeKeys, configScopeName } from '@/lib/query/config'
 import { isApiError } from '@/lib/request/errors'
 import { useNavigate, useParams } from '@/lib/router'
 import { configApi, useConfigItem, useConfigItemHistory } from '../api'
@@ -63,7 +63,7 @@ function Detail({ id }: { id: string }) {
 
   const remove = useAction(() => configApi.deleteItem(env, id), {
     success: T.items.deleted,
-    invalidate: [configCenterKey(env)],
+    invalidate: configChangeKeys(env),
     errorToast: false,
     onSuccess: () => navigate(envHref(env, 'config/items'), { replace: true }),
   })
@@ -105,13 +105,13 @@ function Detail({ id }: { id: string }) {
           },
         ]
       : []),
-    ...((history.data?.items ?? []).some((r) => r.labelName !== item.labelName)
+    ...((history.data?.items ?? []).some((r) => configScopeName(r) !== configScopeName(item))
       ? [
           {
             key: 'label',
             title: T.items.cols.group,
             width: 120,
-            render: (_: unknown, r: ConfigItemRevision) => r.labelName,
+            render: (_: unknown, r: ConfigItemRevision) => configScopeName(r),
           },
         ]
       : []),
@@ -186,7 +186,7 @@ function Detail({ id }: { id: string }) {
             name={<Mono>{item.key}</Mono>}
             meta={item.sensitive ? <Tag>{T.items.encrypted}</Tag> : <Tag>{T.items.plain}</Tag>}
             facts={[
-              { label: T.items.cols.group, value: item.labelName },
+              { label: T.items.cols.group, value: configScopeName(item) },
               {
                 label: T.items.cols.updatedBy,
                 value: formatActorName(item.updatedBy) || msg.common.empty,

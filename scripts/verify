@@ -168,13 +168,14 @@ def create_delivery(env):
     created = request(projects(env), {"name": "恢复测试", "product": "restore-fixture", "scenario": "dialingTest"})
     assert created["envId"] == env and created["status"] == "draft" and created["currentStep"] == "scene_confirm"
     path = projects(env) + "/" + created["id"]
-    final = request(path + "/actions/cancel", {"reason": "恢复测试样例结束"})
+    reason = "恢复测试样例结束"
+    final = request(path + "/actions/abandon", {"reason": reason, "expectedProjectUpdatedAt": created["updatedAt"]})
     assert final["status"] == "abandoned" and final["readOnly"]
     events = request(path + "/events?once=1", stream=True)
     assert [(e["eventType"], e["status"]) for e in events] == [
         ("project.created", "draft"), ("project.abandoned", "abandoned")]
     assert all(e["projectId"] == created["id"] and e["envId"] == env for e in events)
-    assert events[0]["seq"] < events[1]["seq"]
+    assert events[0]["seq"] < events[1]["seq"] and reason in events[1]["message"]
     # 业务拓扑放在每个环境自己的库里，恢复后逐库比对。
     request("/api/v1/environments/" + env + "/cmdb/topology", {"level": "business", "name": "恢复验证业务"})
     return created["id"]

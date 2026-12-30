@@ -320,7 +320,43 @@ func TestAuthFailureLockoutAndUnlock(t *testing.T) {
 	}
 }
 
-func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
+func TestAuthSettingsPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const endpoint = "/api/v1/system/auth/settings"
+	var initial map[string]int
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &initial)
+	if len(initial) != 5 || initial["passwordExpiryDays"] != 90 || initial["passwordNoticeDays"] != 7 {
+		t.Fatalf("登录策略初始值 %v", initial)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]any{"enforceAdminMfa": true, "passwordExpiryDays": 40}, admin, 400, nil)
+	identityRequest(t, h, "PUT", endpoint, map[string]int{}, admin, 400, nil)
+	var got iam.AuthSettings
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"passwordNoticeDays": 0, "maxConcurrentSessions": 8}, admin, 200, &got)
+	if got.PasswordExpiryDays != 90 || got.PasswordNoticeDays != 0 || got.MaxConcurrentSessions != 8 {
+		t.Fatalf("首次局部保存结果 %v", got)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"idleTimeoutMinutes": 43}, admin, 200, &got)
+	if got.IdleTimeoutMinutes != 43 || got.MaxConcurrentSessions != 8 || got.PasswordNoticeDays != 0 || got.AbsoluteTimeoutHours != 12 {
+		t.Fatalf("局部保存覆盖了未提交的策略 %v", got)
+	}
+	if _, err := s.DB.Exec(`CREATE FUNCTION skip_auth_settings() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$;
+ CREATE TRIGGER skip_settings BEFORE UPDATE ON iam_auth_settings FOR EACH ROW EXECUTE FUNCTION skip_auth_settings()`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"idleTimeoutMinutes": 99}, admin, 500, nil)
+	var saved iam.AuthSettings
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &saved)
+	if saved != got {
+		t.Fatalf("读取策略 %v 与保存结果 %v 不一致", saved, got)
+	}
+	var count int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='system.auth.settings.update' AND outcome='success'`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("登录策略成功审计 %d, err=%v", count, err)
+	}
+}
+
+func TestAuthTOTPMFAAndAdminOptIn(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "MFAAdmin-Pass!2026",
@@ -500,10 +536,12 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		},
 	}, adminCookie, 422, nil)
 
-	// 3. 任务书 2.2 / Z3：双因素由用户自选开启，平台不强制拦截管理员；平台管理员仍可自行绑定与停用 MFA。
-	identityRequest(t, h, "PUT", "/api/v1/system/auth/settings", map[string]any{
-		"enforceAdminMfa": true,
-	}, adminCookie, 200, nil)
+	// 管理员与普通用户都可自选绑定双因素。
+	var status map[string]any
+	identityRequest(t, h, "GET", "/api/v1/me/mfa", nil, adminCookie, 200, &status)
+	if _, present := status["required"]; present || status["enabled"] != false {
+		t.Fatal("未绑定的管理员双因素状态不符")
+	}
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, adminCookie, 200, nil)
 	var adminSetup struct{ Secret string }
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, adminCookie, 200, &adminSetup)
@@ -512,6 +550,11 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		RecoveryCodes []string `json:"recoveryCodes"`
 	}
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": adminCode}, adminCookie, 200, &adminEnabled)
+	status = nil
+	identityRequest(t, h, "GET", "/api/v1/me/mfa", nil, adminCookie, 200, &status)
+	if _, present := status["required"]; present || status["enabled"] != true {
+		t.Fatal("已绑定的管理员双因素状态不符")
+	}
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, adminCookie, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/disable", map[string]string{
 		"password": "MFAAdmin-Pass!2026", "recoveryCode": adminEnabled.RecoveryCodes[0],
@@ -859,7 +902,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 		t.Fatalf("expected OIDC login 200, got %d %s", resp2.StatusCode, b)
 	}
 	// Verify JIT auto-provisioned user has default read level in main (groups of the identity provider grant nothing).
-	readResp, err := browser.Get(appSrv.URL + "/api/v1/environments/main/configs")
+	readResp, err := browser.Get(appSrv.URL + "/api/v1/environments/main/config-center/files")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +910,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	if readResp.StatusCode != 200 {
 		t.Fatalf("expected OIDC auto-provisioned user to read configs (200), got %d", readResp.StatusCode)
 	}
-	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/configs", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
+	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/config-center/files", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
 	cfgReq.Header.Set("Content-Type", "application/json")
 	attachTestCSRF(browser, cfgReq)
 	cfgResp, err := browser.Do(cfgReq)
@@ -970,13 +1013,13 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 		t.Fatalf("expected 200 for valid LDAP login, got %d", okResp.StatusCode)
 	}
 	// The new user gets the default read level in main and may not read the audit log.
-	relResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/releases")
+	relResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/deploy/records")
 	if err != nil {
 		t.Fatal(err)
 	}
 	relResp.Body.Close()
 	if relResp.StatusCode != 200 {
-		t.Fatalf("expected LDAP auto-provisioned user to read releases (200), got %d", relResp.StatusCode)
+		t.Fatalf("expected LDAP auto-provisioned user to read deployments (200), got %d", relResp.StatusCode)
 	}
 	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit-logs")
 	if err != nil {
@@ -1310,7 +1353,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		return result
 	}
 	a, b := client(), client()
-	do(a, "GET", "/environments/main/configs", nil, 401)
+	do(a, "GET", "/environments/main/config-center/files", nil, 401)
 	do(a, "POST", "/login", map[string]string{"username": "admin", "password": "test-admin-129837465"}, 200)
 	newP := do(a, "POST", "/system/environments", map[string]string{"name": "environment2", "class": "staging"}, 201)["id"].(string)
 	readerID := provisionEnvironmentMember(t, func(method, path, raw string, status int) map[string]any {
@@ -1322,27 +1365,27 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	}, "main", "reader", "Reader", "reader-test-1298374", "read")
 	readerLevelPath := "/system/environments/main/members/" + readerID
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "GET", "/environments/main/configs", nil, 200)
-	do(b, "POST", "/environments/main/configs", map[string]string{}, 403)
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
+	do(b, "GET", "/environments/main/config-center/files", nil, 200)
+	do(b, "POST", "/environments/main/config-center/files", map[string]string{}, 403)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 404)
 	do(a, "PATCH", "/accounts/"+readerID, map[string]bool{"isAdmin": true}, 200)
 	do(b, "GET", "/accounts", nil, 200)
 	// Z3: platform admin has access to all environments without needing an iam_memberships row.
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 200)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 200)
 	do(a, "PATCH", "/accounts/"+readerID, map[string]bool{"isAdmin": false}, 200)
 	do(b, "GET", "/accounts", nil, 403)
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 404)
 	do(a, "PUT", readerLevelPath, map[string]string{"level": "operate"}, 200)
-	do(b, "POST", "/environments/main/configs", map[string]string{"name": "feature", "content": "{}"}, 201)
+	do(b, "POST", "/environments/main/config-center/files", map[string]string{"name": "feature", "content": "{}"}, 201)
 	c := client()
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/logout", nil, 200)
-	do(b, "GET", "/environments/main/configs", nil, 401)
-	do(c, "GET", "/environments/main/configs", nil, 200)
+	do(b, "GET", "/environments/main/config-center/files", nil, 401)
+	do(c, "GET", "/environments/main/config-center/files", nil, 200)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/me/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
-	do(c, "GET", "/environments/main/configs", nil, 401)
+	do(c, "GET", "/environments/main/config-center/files", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
 	do(a, "PUT", readerLevelPath, map[string]string{"level": "manage"}, 200)
@@ -1621,11 +1664,11 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	}
 
 	// 3. Bearer auth works without CSRF header, inherits owner's level across bound envs, cannot access platform routes, tracks last_used_at/last_used_ip + audit!
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.3", 200, nil)
-	callBearer("GET", "/api/v1/environments/"+env2.ID+"/releases", nil, pat.Token, "10.1.2.3", 200, nil)
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.3", 200, nil)
+	callBearer("GET", "/api/v1/environments/"+env2.ID+"/deploy/records?kind=release", nil, pat.Token, "10.1.2.3", 200, nil)
 	callBearer("GET", "/api/v1/accounts", nil, pat.Token, "10.1.2.3", 403, nil)
 	// Write with Bearer works even with StrictCSRF: true!
-	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
+	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "pat-cfg", "content": "ok",
 	}, pat.Token, "10.1.2.4", 201, nil)
 
@@ -1640,15 +1683,15 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 
 	// 4. Live owner level sync: downgrading pat-op to read immediately revokes PAT's config.file:write!
 	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"level": "read"}, adminSess, adminCSRF, 200, nil)
-	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
+	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "pat-cfg-denied", "content": "no",
 	}, pat.Token, "10.1.2.4", 403, nil)
-	// Read still works because read member holds release.release:read.
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 200, nil)
+	// Read still works because read member holds deploy.record:read.
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.4", 200, nil)
 
 	// 5. Revocation immediately invalidates the PAT (401).
 	callCookie("DELETE", "/api/v1/me/tokens/"+pat.Item.ID, nil, opSess, opCSRF, 200, nil)
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 401, nil)
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.4", 401, nil)
 }
 
 func TestPersonalTokenReadsConfigFiles(t *testing.T) {
@@ -1735,7 +1778,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 			Content string `json:"content"`
 		} `json:"items"`
 	}
-	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 200, &fetched)
+	doBearer("GET", "/api/v1/environments/main/config-center/files/fetch?group=order-svc", pat.Token, 200, &fetched)
 	if len(fetched.Items) != 1 || fetched.Items[0].Name != "app.properties" || !strings.Contains(fetched.Items[0].Content, "db.host=10.0.0.10") {
 		t.Fatalf("unexpected fetched config files: %+v", fetched)
 	}
@@ -1751,9 +1794,9 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	var created struct {
 		ID string `json:"id"`
 	}
-	doAdmin("POST", "/api/v1/environments/main/configs", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
-	doAdmin("PUT", "/api/v1/environments/main/configs/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
-	const files = "/api/v1/environments/main/config-files/fetch?group="
+	doAdmin("POST", "/api/v1/environments/main/config-center/files", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
+	doAdmin("PUT", "/api/v1/environments/main/config-center/files/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
+	const files = "/api/v1/environments/main/config-center/files/fetch?group="
 	doBearer("GET", files+"order-svc&file=orders.yaml", pat.Token, 200, &fetched)
 	if fetched.Environment != "main" || fetched.Group != "order-svc" || len(fetched.Items) != 1 || fetched.Items[0].Content != "limit: 8" {
 		t.Fatalf("wrong current revision: %+v", fetched)
@@ -1763,7 +1806,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatal("unexpected files for different application")
 	}
 	doBearer("GET", files, pat.Token, 422, nil)
-	doBearer("GET", files+"order-svc&group=other", pat.Token, 422, nil)
+	doBearer("GET", files+"order-svc&group=other", pat.Token, 400, nil)
 
 	// Platform token administration (/api/v1/system/tokens) remains active for PAT list & admin revoke.
 	var sysTokens struct {
@@ -2052,7 +2095,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	// Verify platform_admin WITHOUT any environment membership CAN access all environment routes (任务书 2.2 / Z3)!
 	for _, envRoute := range []string{
 		"/api/v1/environments/main/overview",
-		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/deploy/records",
 		"/api/v1/environments/main/audit-logs",
 	} {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin.cookie, http.StatusOK, nil)
@@ -2174,7 +2217,7 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 9 || levelCount["read"] != 15 || levelCount["operate"] != 28 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
@@ -2214,13 +2257,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 54 canonical items (11 top-level + 43 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 54 canonical items (10 top-level + 44 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	if len(menuResp.Items) != 54 {
-		t.Fatalf("expected 54 canonical menu items (11+43), got %d", len(menuResp.Items))
+		t.Fatalf("expected 54 canonical menu items (10+44), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -2259,8 +2302,8 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		Items []menu.NavigationNode `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=main", nil, adminCookie, 200, &navResp)
-	if len(navResp.Items) != 11 {
-		t.Fatalf("expected 11 groups for initial admin (10 env + 1 system), got %d", len(navResp.Items))
+	if len(navResp.Items) != 10 {
+		t.Fatalf("expected 10 groups for initial admin (9 env + 1 system), got %d", len(navResp.Items))
 	}
 	if navResp.Items[0].Key != "audit" || navResp.Items[0].Name != "合规审计" {
 		t.Fatalf("expected reordered & renamed audit menu first, got %+v", navResp.Items[0])
@@ -2885,7 +2928,7 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
-	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
+	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/config-center/files", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
 	patCfgReq.Header.Set("Content-Type", "application/json")
 	patCfgReq.Header.Set("Authorization", "Bearer "+patWrite.Token)
 	patCfgRec := httptest.NewRecorder()
@@ -2976,7 +3019,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		"/scripts/approve",
 		"/actions/approve",
 		"/actions/submit",
-		"/changes",
+		"/environments/{environment}/changes",
 		"/system/roles",
 		"/account/revoke",
 		"/software-artifacts",
@@ -3020,6 +3063,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/system/environments/main/apps/demo/access"},
 		{"PUT", "/api/v1/system/environments/main/apps/demo/access"},
 		{"GET", "/api/v1/system/environments/main/policies/rolesmanager"},
+		{"GET", "/api/v1/environments/main/releases"},
+		{"GET", "/api/v1/environments/main/deploy/stacks"},
 		{"GET", "/api/v1/environments/main/changes"},
 		{"GET", "/api/v1/environments/main/changes/c1"},
 		{"GET", "/api/v1/session"},
@@ -3051,7 +3096,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 43 second-level = 54 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 44 second-level = 54 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3064,8 +3109,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 43 {
-		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 10 || childCount != 44 {
+		t.Errorf("Z7: expected 10 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 

@@ -1,4 +1,5 @@
 // 启动运行组：选版本，核对编排图，填合并后的参数。
+import { useIntent } from '../intent'
 import { useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
@@ -15,7 +16,6 @@ import PM from '../parameterMessages.json'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { useGroupPreview } from '../versions/GroupVersions'
-import { useIntent } from '../versions/requests'
 import V from '../versions/messages.json'
 import { GroupVersionSelect } from './GroupVersionSelect'
 import { useGroupAt, useGroupVersions } from './requests'
@@ -78,7 +78,7 @@ export function GroupStart({
     },
     {
       invalidate: [
-        appsKeys.stacks(env),
+        appsKeys.records(env),
         appsKeys.runGroups(env),
         ...members.map((m) => appsKeys.template(env, m.templateId)),
       ],
@@ -86,7 +86,7 @@ export function GroupStart({
       errorToast: false,
       onSuccess: (stack) => {
         onClose()
-        navigate(envHref(env, `apps/stacks/${enc(stack.id)}`))
+        navigate(envHref(env, `apps/records/stacks/${enc(stack.id)}`))
       },
     },
   )

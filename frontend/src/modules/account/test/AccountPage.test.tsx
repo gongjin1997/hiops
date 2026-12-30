@@ -44,7 +44,6 @@ function mountAccount(path: string, handler: FetchHandler) {
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   })
   const router = createMemoryRouter(
@@ -111,7 +110,7 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
             { status: 503 },
           )
         }
-        return Response.json({ enabled: false, required: false, recoveryRemaining: 0 })
+        return Response.json({ enabled: false, recoveryRemaining: 0 })
       }
       if (pathname.endsWith('/me/password') && method === 'POST') {
         return Response.json(
@@ -157,7 +156,6 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
       if (pathname.endsWith('/me/mfa')) {
         return Response.json({
           enabled,
-          required: false,
           recoveryRemaining: enabled ? 8 : 0,
           verifiedAt: enabled ? '2026-12-20T00:00:00Z' : undefined,
         })
@@ -214,7 +212,6 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
       if (pathname.endsWith('/me/mfa')) {
         return Response.json({
           enabled: true,
-          required: false,
           recoveryRemaining: 8,
           verifiedAt: '2026-12-20T00:00:00Z',
         })

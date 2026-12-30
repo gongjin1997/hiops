@@ -138,7 +138,7 @@ it('没有基础数据的查看权限时说明原因，也不去请求', async (
   expect(reads('/master-data')).toBe(0)
 })
 
-it('资源分组在“配置管理 › 基础数据”维护，菜单直接带过去', async () => {
+it('资源分组在“配置中心 › 基础数据”维护，菜单直接带过去', async () => {
   const { at } = mountAssets('topology?tree=resource', [...READ, 'config.masterdata:write'])
   const region = await seen('区域甲')
   fireEvent.click(within(region).getByRole('button'))

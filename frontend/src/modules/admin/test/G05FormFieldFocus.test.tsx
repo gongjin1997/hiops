@@ -59,7 +59,6 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       },
     })
     qc.setQueryData(adminKeys.authSettings, {
-      enforceAdminMfa: false,
       passwordExpiryDays: 90,
       passwordNoticeDays: 14,
       maxConcurrentSessions: 5,
@@ -67,6 +66,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       absoluteTimeoutHours: 24,
     })
 
+    const savePolicy = vi.spyOn(adminApi, 'saveAuthPolicy').mockImplementation(async (values) => values)
     const saveSec = vi.spyOn(adminApi, 'saveSecuritySettings').mockRejectedValue(
       new ApiError(422, '校验失败', 'VALIDATION_FAILED', {
         fields: [{ field: 'outboundAllowlist', message: '白名单条目包含非法主机' }],
@@ -74,6 +74,10 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     )
 
     renderWithProviders(<IntegrationsSecuritySection />, qc)
+    expect(fieldEl('enforceAdminMfa')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: msg.admin.integrations.security.authSave }))
+    await waitFor(() => expect(savePolicy).toHaveBeenCalledTimes(1))
+    expect(savePolicy.mock.calls[0]?.[0]).toEqual(qc.getQueryData(adminKeys.authSettings))
     // 启动时没给加密密钥，要在这里提醒
     expect(screen.getByText(msg.admin.integrations.security.keyMissing)).toBeTruthy()
 

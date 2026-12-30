@@ -9,10 +9,10 @@ import (
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/hostref"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -38,7 +38,7 @@ func (s *Service) RegisterProvision(m *http.ServeMux) {
 // ValidateNodeProvisionRequest validates POST /nodes/{node}/provision form fields (P5-24 G05).
 func ValidateNodeProvisionRequest(node string, in NodeProvisionRequest) *httpx.FieldErrors {
 	var fe httpx.FieldErrors
-	if !release.ValidReleaseText(node, 128) {
+	if !httpx.ValidText(node, 128) {
 		fe.Add("node", "节点编号无效")
 	}
 	if !agentproto.ValidProvisionAction(in.Action) {
@@ -241,7 +241,7 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	leaseHash := release.ReleaseHash([]byte(lease))
+	leaseHash := store.TokenDigest(lease)
 	var work agentproto.ProvisionWork
 	err = tx.QueryRowContext(ctx, `UPDATE node_agent_installs q SET status='leased',lease_hash=$3,
  claimed_at=clock_timestamp(),lease_until=clock_timestamp()+interval '75 seconds'
@@ -286,7 +286,7 @@ func (s *Service) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_boot_observations(node_id,environment_id,token_hash,nonce_hash,digest)
  SELECT n.id,n.environment_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
- ON CONFLICT(node_id,nonce_hash) DO NOTHING`, agent.ID, release.ReleaseHash([]byte(in.Nonce)), in.Digest)
+ ON CONFLICT(node_id,nonce_hash) DO NOTHING`, agent.ID, store.TokenDigest(in.Nonce), in.Digest)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -326,7 +326,7 @@ func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
  AND old.token_hash=q.node_token_hash AND old.digest=$6 AND old.observed_at<q.claimed_at)))
  AND $7<>'' AND EXISTS(SELECT 1 FROM node_agent_boot_observations b
  WHERE b.node_id=q.node_id AND b.environment_id=q.environment_id AND b.token_hash=q.node_token_hash
- AND b.nonce_hash=$7 AND b.digest=$6 AND b.observed_at>=q.claimed_at)))`, id, agent.ID, agent.Project, release.ReleaseHash([]byte(in.Lease)), in.Status, in.Digest, nonce)
+ AND b.nonce_hash=$7 AND b.digest=$6 AND b.observed_at>=q.claimed_at)))`, id, agent.ID, agent.Project, store.SHA256Hex([]byte(in.Lease)), in.Status, in.Digest, nonce)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -357,5 +357,5 @@ func bootObservationKey(nonce string) string {
 	if nonce == "" {
 		return ""
 	}
-	return release.ReleaseHash([]byte(nonce))
+	return store.TokenDigest(nonce)
 }

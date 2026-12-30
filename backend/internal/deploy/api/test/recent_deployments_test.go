@@ -31,14 +31,14 @@ func TestRecentDeploymentsCrossPagePostgres(t *testing.T) {
  SELECT 's'||n,'staging-'||n,'orders',r.id,coalesce(r.inputs_json->>'templateId',''),coalesce(r.inputs_json->>'templateVersion',''),coalesce(r.inputs_json->>'templateRevision',''),
  coalesce(r.inputs_json->>'runGroupId',''),coalesce(r.inputs_json->>'runGroupVersion',''),coalesce(r.inputs_json->'members','[]'),r.actor,'{"a":"private-stack"}',now()
  FROM generate_series(1,125)n JOIN exec_runs r ON r.id='r'||n ORDER BY n`)
-	list := invokeAPI(t, mux, http.MethodGet, "deploy/stacks", nil, 200)
+	list := invokeAPI(t, mux, http.MethodGet, "deploy/records", nil, 200)
 	if bytes.Contains(list, []byte(`"id":"s1"`)) {
 		t.Fatal("fixture must put s1 outside the first stack page")
 	}
 	data := invokeAPI(t, mux, http.MethodGet, "deploy/recent-deployments", nil, 200)
 	var page struct {
-		HasStacks bool
-		Items     []struct {
+		HasDeployments bool
+		Items          []struct {
 			ID, Name, ServiceName, Kind, Status string
 			StartedAt                           time.Time
 		}
@@ -50,7 +50,7 @@ func TestRecentDeploymentsCrossPagePostgres(t *testing.T) {
 	for _, row := range page.Items {
 		ids = append(ids, row.ID)
 	}
-	if !page.HasStacks || !slices.Equal(ids, []string{"s1", "s3", "s2", "s4", "s5", "s6", "s7", "s8"}) {
+	if !page.HasDeployments || !slices.Equal(ids, []string{"s1", "s3", "s2", "s4", "s5", "s6", "s7", "s8"}) {
 		t.Fatalf("wrong recent deployments: %v", ids)
 	}
 	first := page.Items[0]
@@ -76,9 +76,9 @@ func TestRecentDeploymentsVerifiedRowsPostgres(t *testing.T) {
 		t.Helper()
 		data := invokeAPI(t, mux, http.MethodGet, path, nil, 200)
 		var page struct {
-			EnvID     string
-			HasStacks bool
-			Items     []struct{ ID string }
+			EnvID          string
+			HasDeployments bool
+			Items          []struct{ ID string }
 		}
 		if err := json.Unmarshal(data, &page); err != nil {
 			t.Fatal(err)
@@ -87,8 +87,8 @@ func TestRecentDeploymentsVerifiedRowsPostgres(t *testing.T) {
 		for _, row := range page.Items {
 			got = append(got, row.ID)
 		}
-		if page.EnvID != apiEnv || page.HasStacks != has || page.Items == nil || !slices.Equal(got, ids) {
-			t.Fatalf("got env=%s present=%v ids=%v; want %v %v", page.EnvID, page.HasStacks, got, has, ids)
+		if page.EnvID != apiEnv || page.HasDeployments != has || page.Items == nil || !slices.Equal(got, ids) {
+			t.Fatalf("got env=%s present=%v ids=%v; want %v %v", page.EnvID, page.HasDeployments, got, has, ids)
 		}
 	}
 	check(false)

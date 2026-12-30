@@ -12,9 +12,8 @@ CREATE TABLE release_records (
  artifact_filename text NOT NULL,
  artifact_sha256 text NOT NULL,
  artifact_size bigint NOT NULL CHECK (artifact_size > 0),
- config_version_id text NOT NULL,
- config_content text NOT NULL,
- config_sha256 text NOT NULL,
+ config_version_id text NOT NULL CHECK (config_version_id <> ''),
+ config_sha256 text NOT NULL CHECK (config_sha256 ~ '^[0-9a-f]{64}$'),
  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
  operation text NOT NULL DEFAULT 'deploy' CHECK (operation IN ('deploy','retry','rollback')),
  source_release_id text REFERENCES release_records,
@@ -22,6 +21,7 @@ CREATE TABLE release_records (
  idempotency_key text,
  request_hash text NOT NULL DEFAULT '',
  cancel_requested boolean NOT NULL DEFAULT false,
+ started_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar','generic-tar')),
@@ -30,6 +30,8 @@ CREATE TABLE release_records (
  flow_run_id text
 );
 CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
+CREATE INDEX ON release_records (environment_id, started_at DESC, id DESC) WHERE started_at IS NOT NULL;
+CREATE INDEX ON release_records (environment_id, application, updated_at DESC, id DESC) WHERE status='succeeded';
 CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE UNIQUE INDEX ON release_records (environment_id, id);
 

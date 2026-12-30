@@ -243,7 +243,7 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 //  1. Complete 18-type step library matrix on a fully configured environment (all 18 executable types available=true,
 //     exact backend<->frontend inputFields contract parity, all internal types absent & 422-rejected).
 //  2. containerDeploy end-to-end execution through /deploy/stacks against a controlled local mock K8s API server
-//     (Server-Side Apply + rollout check + same-run-ID read-back across /stacks/{id}, /stacks, /logs, /executions/{runId},
+//     (Server-Side Apply + rollout check + same-run-ID read-back across /stacks/{id}, /records, /logs, /executions/{runId},
 //     zero K8s credential leakage).
 //  3. Hosts without hiops-agent & unified host/script guards:
 //     - Environment without an agent: all 10 host-action steps plus script & sendFile unavailable + rejected 422 on
@@ -458,19 +458,17 @@ spec:
 	if sp, _ := depDoc["spec"].(map[string]any); sp["replicas"] != float64(2) {
 		t.Fatalf("containerDeploy applied replicas=%v, want 2", sp["replicas"])
 	}
-	// Cross-check same-run-ID read-back across /stacks/{id}, /stacks, /stacks/{id}/logs, /executions/{runId}.
-	var stackList struct {
-		Items []deployapi.StackRecord `json:"items"`
-	}
-	h.API(http.MethodGet, base+"/stacks", nil, http.StatusOK, &stackList)
+	// Cross-check same-run-ID read-back across /stacks/{id}, /records, /stacks/{id}/logs, /executions/{runId}.
+	var stackList deployapi.DeploymentPage
+	h.API(http.MethodGet, base+"/records", nil, http.StatusOK, &stackList)
 	var listMatched bool
 	for _, it := range stackList.Items {
-		if it.ID == cStack.ID && it.ExecutionRunID == cStack.ExecutionRunID && it.Status == execution.StatusSucceeded {
+		if it.Kind == "template" && it.ID == cStack.ID && it.ExecutionRunID == cStack.ExecutionRunID && it.Status == execution.StatusSucceeded {
 			listMatched = true
 		}
 	}
 	if !listMatched {
-		t.Fatalf("containerDeploy stack %s not matched in /stacks list", cStack.ID)
+		t.Fatalf("containerDeploy stack %s not matched in /records list", cStack.ID)
 	}
 	var cLogs struct {
 		Events []execution.Event `json:"events"`

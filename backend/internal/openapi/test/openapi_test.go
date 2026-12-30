@@ -23,7 +23,7 @@ func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
 		{
 			Method:     "GET",
 			Pattern:    "/environments/{environment}/executions/{id}/events",
-			Permission: "deploy.stack:read",
+			Permission: "deploy.record:read",
 			Scope:      httpx.ScopeEnvironment,
 			StreamSSE:  true,
 		},
@@ -95,7 +95,7 @@ func TestCheckISS24TyposDetectsLegacyMisspellings(t *testing.T) {
 	t.Parallel()
 
 	doc := openapi.Build([]httpx.RouteSpec{
-		{Method: "GET", Pattern: "/environments/{environment}/deoloy", Permission: "deploy.stack:read", Scope: httpx.ScopeEnvironment},
+		{Method: "GET", Pattern: "/environments/{environment}/deoloy", Permission: "deploy.record:read", Scope: httpx.ScopeEnvironment},
 	})
 	typos := openapi.CheckISS24Typos(doc)
 	if len(typos) == 0 {

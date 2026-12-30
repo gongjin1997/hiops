@@ -131,25 +131,25 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	}
 
 	// P-16: the list pages by creation, and search and kind cover every stack.
-	base := "/api/v1/environments/" + h.EnvID + "/deploy/stacks"
-	var page deployapi.StackPage
+	base := "/api/v1/environments/" + h.EnvID + "/deploy/records"
+	var page deployapi.DeploymentPage
 	h.API(http.MethodGet, base+"?limit=1", nil, http.StatusOK, &page)
 	if len(page.Items) != 1 || page.Items[0].ID != st.ID || page.NextCursor == "" {
 		t.Fatalf("first page %+v", page)
 	}
-	var older deployapi.StackPage
+	var older deployapi.DeploymentPage
 	h.API(http.MethodGet, base+"?limit=1&before="+page.NextCursor, nil, http.StatusOK, &older)
 	if len(older.Items) != 1 || older.Items[0].ID != rgStack.ID {
 		t.Fatalf("second page %+v", older)
 	}
-	var groups deployapi.StackPage
+	var groups deployapi.DeploymentPage
 	h.API(http.MethodGet, base+"?kind=run-group", nil, http.StatusOK, &groups)
 	for _, it := range groups.Items {
-		if it.RunGroupID == "" {
+		if it.Kind != "run-group" || it.SourceID == "" {
 			t.Fatalf("run-group filter returned %+v", it)
 		}
 	}
-	var found deployapi.StackPage
+	var found deployapi.DeploymentPage
 	h.API(http.MethodGet, base+"?q=order-SVC&kind=template", nil, http.StatusOK, &found)
 	if len(found.Items) != 1 || found.Items[0].ID != st.ID || found.NextCursor != "" {
 		t.Fatalf("search by service %+v", found)

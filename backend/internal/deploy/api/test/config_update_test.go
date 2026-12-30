@@ -312,7 +312,7 @@ func TestUpdateConfigConcurrentRevisionPostgres(t *testing.T) {
 	// An edit made after the stack was created invalidates the whole batch.
 	pending := plan("stale")
 	writeFixture(t, db, `WITH edited AS (UPDATE config_items SET value='edited',revision=revision+1 WHERE id='second' RETURNING *)
- INSERT INTO config_item_revisions(item_id,revision,label_name,key,value,sensitive,description,updated_by,updated_at) SELECT id,revision,'group',key,value,sensitive,description,updated_by,updated_at FROM edited`)
+ INSERT INTO config_item_revisions(item_id,revision,label_name,service_name,key,value,sensitive,description,updated_by,updated_at) SELECT id,revision,'group',service_name,key,value,sensitive,description,updated_by,updated_at FROM edited`)
 	run := releaseConfig(t, h, pending.ExecutionRunID)
 	if run.Status != execution.StatusFailed {
 		t.Fatal("stale execution overwrote later edit")

@@ -200,7 +200,7 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	for _, url := range []string{"/stacks/" + stack.ID, "/stacks/" + stack.ID + "/logs", "/run-groups/" + group.ID} {
 		configHTTP(t, h, "GET", base+url, nil, 404, nil, nil)
 	}
-	for _, url := range []string{"/stacks", "/run-groups", "/templates"} {
+	for _, url := range []string{"/records", "/run-groups", "/templates"} {
 		if bytes.Contains(configHTTP(t, h, "GET", base+url, nil, 200, nil, nil), []byte("hidden")) {
 			t.Fatal("foreign record leak")
 		}

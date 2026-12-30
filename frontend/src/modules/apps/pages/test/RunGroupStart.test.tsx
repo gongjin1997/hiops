@@ -12,7 +12,7 @@ import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
 // 运行组启动填参数（页面设计「运行分组」“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
-const access = ['deploy.template:read', 'deploy.stack:read', 'deploy.stack:execute']
+const access = ['deploy.template:read', 'deploy.record:read', 'deploy.stack:execute']
 const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
 type Param = {
   key: string
@@ -188,7 +188,9 @@ it('同名参数只填一次并注明来源，只提交手动填写的值，成�
   expect(row(d, 'mode').getByDisplayValue('blue')).toBeTruthy()
   fireEvent.change(row(d, 'token').getByLabelText('令牌'), { target: { value: 's3cret' } })
   submit(d)
-  await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/e/apps/stacks/st1'))
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe('/console/env/e/apps/records/stacks/st1'),
+  )
   expect(writes()).toHaveLength(1)
   expect(writes()[0].path).toBe('/run-groups/g/execute')
   expect(writes()[0].body).toEqual({

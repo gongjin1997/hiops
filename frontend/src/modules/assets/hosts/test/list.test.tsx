@@ -2,9 +2,10 @@
 import { hostOf } from '@/testing/hosts'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
+import { blobBytes, captureDownloads } from '@/testing/download'
 import { msg } from '@/i18n'
 import { hostListKey } from '@/lib/query/hosts'
-import { list, mountEnv, refuse } from '@/testing/env'
+import { type Call, list, mountEnv, refuse } from '@/testing/env'
 import { nodes, master, READ, WRITE } from '../../testing/tree'
 import { Component } from '../../routes'
 
@@ -274,22 +275,25 @@ it('归类只改选了的项，退役的不参与；什么都没选时不提交'
   ])
 })
 
-it('筛选以后导出只要筛出来的，没有筛选时导出全部', async () => {
-  const sheet = () => new Response('x', { headers: { 'Content-Type': 'text/csv' } })
-  Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined })
+it('导出全部和维护中的主机时，各保存一份与筛选结果对应的工作簿', async () => {
+  const saved = captureDownloads()
+  const sheet = ({ body }: Call) => new Response(body.ids?.join(',') || 'all')
   const { writes, go } = mount('hosts', READ, { 'POST /hosts/export': sheet })
-  const exportAll = async () => {
+  const exportAll = async (nth: number, expected: string) => {
     fireEvent.click(screen.getByRole('button', { name: H.more }))
     fireEvent.click(await screen.findByRole('menuitem', { name: msg.sheet.exportAll }))
+    await waitFor(() => expect(saved).toHaveLength(nth))
+    expect(writes()).toHaveLength(nth)
+    const { blob, name } = saved[nth - 1]!
+    expect(name).toBe(`${H.sheet}.xlsx`)
+    expect(new TextDecoder().decode(await blobBytes(blob))).toBe(expected)
   }
   await row('app-01')
-  await exportAll()
-  await waitFor(() => expect(writes()).toHaveLength(1))
+  await exportAll(1, 'all')
   expect(writes()[0]!.body.ids ?? []).toEqual([])
   await go('assets/hosts?lifecycle=maintenance')
   await waitFor(() => expect(screen.queryByText('app-01')).toBeNull())
-  await exportAll()
-  await waitFor(() => expect(writes()).toHaveLength(2))
+  await exportAll(2, 'h2')
   expect(writes()[1]!.body.ids).toEqual(['h2'])
 })
 

@@ -1,7 +1,7 @@
-// 配置文件 › 容器清单（页面设计「容器清单」，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
-// 左栏按服务列出，地址 config/files/manifests/{服务}，没选服务时打开第一个；左栏顶部的类别切换由配置文件页传入。
+// 容器清单（页面设计「容器清单」，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
+// 左栏按服务列出，地址 config/manifests/{服务}，没选服务时打开第一个。
 // 右栏顶部是“内容、预览、修订历史”三个页签：内容铺满右栏（PaneFill），修订历史是一张表。
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 
 import { FileText } from 'lucide-react'
@@ -63,7 +63,7 @@ interface ManifestAccess {
   failedTest: boolean
 }
 
-export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { head: ReactNode }) {
+export function ContainerManifestsPane(access: ManifestAccess) {
   const { env, canWrite, canReadCatalog } = access
   const { service } = useParams()
   const navigate = useNavigate()
@@ -81,19 +81,16 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
     return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw))
   }, [all, q])
   const active = all.find((x) => x.serviceName === service)
-  usePageCrumbs([
-    { label: M.listLabel, to: active ? envHref(env, 'config/files/manifests') : undefined },
-    active && { label: active.serviceName },
-  ])
+  usePageCrumbs([active && { label: active.serviceName }])
   const open = (svc: string) =>
-    navigate(envHref(env, 'config/files/manifests/' + encodeURIComponent(svc)))
+    navigate(envHref(env, 'config/manifests/' + encodeURIComponent(svc)))
   // 没选服务时打开左栏的第一个，右栏不留一块“请选择”的空白
   const first = !q && !service ? filtered[0] : undefined
   if (first)
     return (
       <Navigate
         replace
-        to={envHref(env, 'config/files/manifests/' + encodeURIComponent(first.serviceName))}
+        to={envHref(env, 'config/manifests/' + encodeURIComponent(first.serviceName))}
       />
     )
 
@@ -136,7 +133,6 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
         side={
           <SideList
             label={M.listLabel}
-            head={head}
             search={{ value: q, onChange: setQ, placeholder: M.search }}
             groups={
               filtered.length > 0

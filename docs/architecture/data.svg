@@ -58,7 +58,7 @@
 <text class="s" x="690" y="220.0">模板修订、组件、堆栈、运行组</text>
 <rect class="box" x="674" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="284.5">配置</text>
-<text class="s" x="690" y="304.5">标签、配置项、修订、参数、字典</text>
+<text class="s" x="690" y="304.5">参数、文件、清单、字典、修订</text>
 <rect class="box" x="674" y="337.5" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="369.0">工具</text>
 <text class="s" x="690" y="389.0">交付文件、软件、脚本、网关规则</text>
@@ -73,7 +73,7 @@
 <text class="s" x="950" y="220.0">模板修订、组件、堆栈、运行组</text>
 <rect class="box" x="934" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="284.5">配置</text>
-<text class="s" x="950" y="304.5">标签、配置项、修订、参数、字典</text>
+<text class="s" x="950" y="304.5">参数、文件、清单、字典、修订</text>
 <rect class="box" x="934" y="337.5" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="369.0">工具</text>
 <text class="s" x="950" y="389.0">交付文件、软件、脚本、网关规则</text>

@@ -22,6 +22,25 @@ const (
 	maxIdempotencyBodyBytes   = 2 << 20
 )
 
+// ReadIdempotencyKey 在业务事务和中间件入口使用同一套请求头规则。
+// 只接受一个键，防止调用方与服务器把多次提交识别成不同操作。
+func ReadIdempotencyKey(w http.ResponseWriter, r *http.Request, required bool) (string, bool) {
+	values := r.Header.Values(IdempotencyKeyHeader)
+	if len(values) == 0 {
+		if !required {
+			return "", true
+		}
+		FailCode(w, http.StatusBadRequest, ErrCodeIdempotencyRequired, "该执行类操作必须携带 Idempotency-Key 请求头", map[string]any{"header": IdempotencyKeyHeader})
+		return "", false
+	}
+	key := strings.Trim(values[0], " \t")
+	if len(values) != 1 || !validIdempotencyKey(key) {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "Idempotency-Key 只能提供一个，长度 1–128，仅允许可见 ASCII 字符", map[string]any{"header": IdempotencyKeyHeader})
+		return "", false
+	}
+	return key, true
+}
+
 func validIdempotencyKey(key string) bool {
 	if len(key) == 0 || len(key) > maxIdempotencyKeyLen {
 		return false
@@ -108,17 +127,12 @@ func idempotency(db *sql.DB, ttl time.Duration, actorScope func(*http.Request) s
 			next(w, r)
 			return
 		}
-		idemKey := strings.TrimSpace(r.Header.Get(IdempotencyKeyHeader))
-		if idemKey == "" {
-			if write != nil {
-				FailCode(w, http.StatusBadRequest, ErrCodeIdempotencyRequired, "该执行类操作必须携带 Idempotency-Key 请求头", map[string]any{"header": IdempotencyKeyHeader})
-				return
-			}
-			next(w, r)
+		idemKey, ok := ReadIdempotencyKey(w, r, write != nil)
+		if !ok {
 			return
 		}
-		if !validIdempotencyKey(idemKey) {
-			FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "Idempotency-Key 格式无效（长度 1-128 且仅允许可见 ASCII 字符）", map[string]any{"header": IdempotencyKeyHeader})
+		if idemKey == "" {
+			next(w, r)
 			return
 		}
 

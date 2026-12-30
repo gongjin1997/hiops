@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	api "hiops/internal/deploy/api"
+	"hiops/internal/testkit"
 )
 
-func listStackPage(t *testing.T, handler http.Handler, query string, want ...string) api.StackPage {
+func listStackPage(t *testing.T, handler http.Handler, query string, want ...string) api.DeploymentPage {
 	t.Helper()
-	data := invokeAPI(t, handler, http.MethodGet, "deploy/stacks?"+query, nil, 200)
-	var page api.StackPage
+	data := invokeAPI(t, handler, http.MethodGet, "deploy/records?"+query, nil, 200)
+	var page api.DeploymentPage
 	if err := json.Unmarshal(data, &page); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 	writeFixture(t, env, `UPDATE exec_runs SET status='failed' WHERE id='r124'`)
 	listStackPage(t, mux, "limit=2&status=failed", "s124", "s5")
 	for _, bad := range []string{"before=1&before=2", "kind=%ff", "cursor=invalid", "status=bogus", "kind=invalid", "limit=0", "limit=bad", "limit=201", "before=-4", "before=bad", "status=failed&status=succeeded", "q=%00", "q=%FF"} {
-		invokeAPI(t, mux, http.MethodGet, "deploy/stacks?"+bad, nil, 400)
+		invokeAPI(t, mux, http.MethodGet, "deploy/records?"+bad, nil, 400)
 	}
 	writeFixture(t, env, `UPDATE exec_runs SET inputs_json='{"runGroupId":""}' WHERE id='r4'`)
 	listStackPage(t, mux, "status=failed&kind=run-group")
@@ -152,7 +153,7 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
  SELECT id,id,id,id,1,status,jsonb_build_object('log',repeat('long-receipt',4000)) FROM exec_targets;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES('other','unresolved','other','script','succeeded');
  INSERT INTO exec_targets(id,run_id,step_id,target_key,status) VALUES('other','unresolved','other','other','unconfirmed')`)
-	raw := invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200)
+	raw := invokeAPI(t, mux, "GET", "deploy/records", nil, 200)
 	t.Logf("8 stacks, 7 execution histories: %d bytes", len(raw))
 	var page struct {
 		Items []struct {
@@ -187,7 +188,7 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 	}
 	writeFixture(t, env, `UPDATE exec_targets SET status='manual_intervention' WHERE run_id='manual'`)
 	var one struct{ Items []struct{ CanRetry bool } }
-	data := invokeAPI(t, mux, "GET", "deploy/stacks?status=manual_intervention", nil, 200)
+	data := invokeAPI(t, mux, "GET", "deploy/records?status=manual_intervention", nil, 200)
 	if json.Unmarshal(data, &one) != nil || len(one.Items) != 1 || one.Items[0].CanRetry {
 		t.Fatal("unresolved manual target must prevent retry")
 	}
@@ -200,5 +201,50 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 		if err := json.Unmarshal(raw, &manual); err != nil || manual.CanRetry || manual.CanReconcile || !manual.CanAbandon || manual.CanConfirm != (executor == "script") {
 			t.Fatalf("%s: invalid manual actions %+v, error %v", executor, manual.ResolutionOptions, err)
 		}
+	}
+}
+
+func TestDeploymentRecordSourcesAndScopePostgres(t *testing.T) {
+	f := newAPIFixture(t)
+	testkit.AddEnvironment(t, f.platform.DB, "other")
+	mux, _ := f.routes()
+	writeFixture(t, f.db, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
+ VALUES('run','lab','template','failed','tpl','op',`+stackInput+`::jsonb);
+ INSERT INTO deploy_stacks(id,name,service_name,execution_run_id,template_id,template_name,template_version,template_revision,created_by,created_at)
+ SELECT 'same','deploy','orders',id,'tpl','orders tpl',inputs_json->>'templateVersion',inputs_json->>'templateRevision','op','2026-01-01' FROM exec_runs WHERE id='run';
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,requested_by,created_at)
+ SELECT id,env,'release','billing','file','agent archive','v1','agent','sha',1,'rev',repeat('a',64),'failed','op',created FROM (VALUES
+ ('same','lab','2026-01-01'::timestamptz),('z','lab','2026-01-01'),('newest','lab','2026-01-02'),('hidden','other','2026-01-03')
+ ) t(id,env,created)`)
+	next := ""
+	for _, want := range []struct{ id, kind string }{{"newest", "release"}, {"same", "template"}, {"z", "release"}, {"same", "release"}} {
+		page := listStackPage(t, mux, "limit=1&status=failed&before="+next, want.id)
+		row := page.Items[0]
+		if row.Kind != want.kind || row.EnvID != apiEnv || row.CreatedBy != "op" || row.Status != "failed" {
+			t.Fatalf("部署记录混淆来源 %+v", row)
+		}
+		if row.Kind == "release" && (row.Application != "billing" || row.SourceVersion != "v1" || row.ConfigVersionID != "rev" || row.ExecutionRunID != "") {
+			t.Fatalf("发布索引错误 %+v", row)
+		}
+		next = page.NextCursor
+		if next != "" {
+			invokeAPI(t, mux, "GET", "deploy/records?status=succeeded&before="+next, nil, 400)
+		}
+	}
+	if next != "" {
+		t.Fatal("最后一条记录仍有游标")
+	}
+	listStackPage(t, mux, "kind=release&application=billing&q=ARCHIVE", "newest", "z", "same")
+	listStackPage(t, mux, "serviceName=orders", "same")
+	listStackPage(t, mux, "application=orders")
+	writeFixture(t, f.db, `UPDATE release_records SET started_at='2026-01-02' WHERE id IN ('same','hidden');
+ UPDATE exec_runs SET started_at='2026-01-01' WHERE id='run'`)
+	recent := invokeAPI(t, mux, "GET", "deploy/recent-deployments", nil, 200)
+	var home api.RecentDeployments
+	if err := json.Unmarshal(recent, &home); err != nil || !home.HasDeployments || len(home.Items) != 2 || home.Items[0].Kind != "release" || home.Items[0].ID != "same" || home.Items[0].ServiceName != "billing" || home.Items[1].Kind != "template" {
+		t.Fatalf("首页只列本环境已开始的发布与堆栈 %+v %v", home, err)
+	}
+	for _, q := range []string{"kind=release&serviceName=foo", "application=--", "application=a&serviceName=b", "kind=template&application=foo"} {
+		invokeAPI(t, mux, "GET", "deploy/records?"+q, nil, 400)
 	}
 }

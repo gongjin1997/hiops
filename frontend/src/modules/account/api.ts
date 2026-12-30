@@ -5,7 +5,6 @@ import { api, enc } from '@/lib/request/client'
 
 export interface MfaStatus {
   enabled: boolean
-  required: boolean
   recoveryRemaining: number
   verifiedAt?: string
 }

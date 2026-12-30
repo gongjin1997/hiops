@@ -616,10 +616,10 @@ func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 func TestStackStatusAndLogs(t *testing.T) {
 	f := newAPIFixture(t)
 	mux, _ := f.routes()
-	list := func() []api.StackListItem {
+	list := func() []api.DeploymentRecord {
 		t.Helper()
-		var page api.StackPage
-		if json.Unmarshal(invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200), &page) != nil {
+		var page api.DeploymentPage
+		if json.Unmarshal(invokeAPI(t, mux, "GET", "deploy/records", nil, 200), &page) != nil {
 			t.Fatal("invalid list")
 		}
 		return page.Items

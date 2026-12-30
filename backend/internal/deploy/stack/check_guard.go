@@ -24,7 +24,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, mode OpsRead) err
 	if s.Actor == "" || s.Env == "" {
 		return ErrCheckDenied
 	}
-	grants := []string{perm.PermDeployStackRead}
+	grants := []string{perm.PermDeployRecordRead}
 	if mode.locks() {
 		var name, class string
 		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e JOIN env_storages b

@@ -27,44 +27,47 @@ export function recentDeployments(env: string, data: RecentDeployments) {
   if (
     data?.envId !== env ||
     !Array.isArray(data.items) ||
-    typeof data.hasStacks !== 'boolean' ||
-    (!data.hasStacks && data.items.length > 0) ||
+    typeof data.hasDeployments !== 'boolean' ||
+    (!data.hasDeployments && data.items.length > 0) ||
     data.items.length > 8
   )
     throw new Error(M.invalid)
   const seen = new Set<string>()
   const rows = data.items.flatMap((item) => {
     const id = item?.id
+    const release = item?.kind === 'release'
+    const key = (release ? 'release:' : 'stack:') + id
     if (
       !present(id) ||
       id !== id.trim() ||
       /[\\/]/.test(id) ||
       /^(?:\.{1,2}|new|app|run-groups)$/i.test(id) ||
-      seen.has(id) ||
-      (item.kind !== 'run-group' && item.kind !== 'template') ||
+      seen.has(key) ||
+      (item.kind !== 'run-group' && item.kind !== 'template' && !release) ||
       !startTime(item.startedAt)
     )
       return []
-    seen.add(id)
+    seen.add(key)
     const status = present(item.status) ? item.status.trim() : undefined
+    const domain = release ? 'release' : 'execution'
     const info = statusOf(
-      'execution',
-      status && Object.hasOwn(msg.status.execution, status) ? status : undefined,
+      domain,
+      status && Object.hasOwn(msg.status[domain], status) ? status : undefined,
     )
     return [
       {
-        key: id,
+        key,
         at: item.startedAt,
         title: present(item.name) ? item.name : id,
         kind: msg.apps.stacks.kinds[item.kind],
         service: present(item.serviceName) ? item.serviceName : msg.common.empty,
         label: info.label,
         tone: info.tone,
-        to: envHref(env, `apps/stacks/${enc(id)}`),
+        to: envHref(env, `apps/records/${release ? 'releases' : 'stacks'}/${enc(id)}`),
       },
     ]
   })
-  return { rows, hasStacks: data.hasStacks }
+  return { rows, hasDeployments: data.hasDeployments }
 }
 
 export function useRecentDeployments(env: string, actor: string, enabled: boolean) {

@@ -13,9 +13,9 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/hostaction"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -117,7 +117,7 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 type BasicNodeIdentity struct{ id, project, name, address, hash string }
 
 func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, error) {
-	id, hash := release.AgentHeader(r)
+	id, hash := httpx.AgentHeader(r)
 	a := BasicNodeIdentity{id: id, hash: hash}
 	denied := &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	if id == "" {

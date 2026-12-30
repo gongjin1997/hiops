@@ -8,12 +8,29 @@ import { allPages, NAV } from '../nav'
 const routerSource = readFileSync(fileURLToPath(new URL('../router.tsx', import.meta.url)), 'utf8')
 
 describe('导航清单', () => {
-  it('11 个一级菜单、43 个二级菜单，名称都是四个字', () => {
-    expect(NAV).toHaveLength(11)
+  it('10 个一级菜单、44 个二级菜单，名称都是四个字', () => {
+    expect(NAV).toHaveLength(10)
     const leaves = NAV.flatMap((g) => g.children ?? [])
-    expect(leaves).toHaveLength(43)
+    expect(leaves).toHaveLength(44)
     for (const g of NAV) expect([...g.label], g.label).toHaveLength(4)
     for (const l of leaves) expect([...l.label], l.label).toHaveLength(4)
+  })
+
+  it('全局搜索按功能归属找到唯一的维护页', () => {
+    for (const [term, key] of Object.entries({
+      环境参数: 'config.items',
+      服务参数: 'config.items',
+      部署规划: 'delivery.params',
+      证书: 'config.certificates',
+      快速发布: 'apps.records',
+      回滚: 'apps.records',
+    })) {
+      expect(
+        allPages()
+          .filter((p) => p.aliases.some((v) => v === term))
+          .map((p) => p.key),
+      ).toEqual([key])
+    }
   })
 
   it('键、路径、后端菜单键不重复', () => {

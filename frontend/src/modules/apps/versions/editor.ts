@@ -1,10 +1,11 @@
+import { useIntent } from '../intent'
 import { useEffect, useState } from 'react'
 import { hostAction } from '../hostOperations/declarations'
 import { changes, forWrite } from '../hostOperations/accounts'
 import { useParams } from '@/lib/router'
 import { usePermissions } from '@/lib/auth'
 import { saveAsTemplate as copy, createTemplate, updateTemplate, type DeployTemplate } from '../api'
-import { product, useDetail, useIntent, useVersions, validVersion, type Draft } from './requests'
+import { product, useDetail, useVersions, validVersion, type Draft } from './requests'
 import L from './messages.json'
 
 type Snapshot = {

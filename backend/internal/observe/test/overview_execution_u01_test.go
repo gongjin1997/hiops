@@ -145,10 +145,10 @@ func u01SeedRelease(t *testing.T, db *sql.DB, envID, id, status, flowRunID strin
 	digest := hex.EncodeToString(sum[:])
 	if _, err := db.Exec(`INSERT INTO release_records(id, environment_id, name, application,
  artifact_id, artifact_name, artifact_version, artifact_filename, artifact_sha256, artifact_size,
- config_version_id, config_content, config_sha256,
+ config_version_id, config_sha256,
  status, operation, requested_by, request_hash, flow_run_id, created_at, updated_at) VALUES($1,$2,$3,'u01-app',
  'art-'||$1,'u01-app','1.0.0','u01.bin',$4,128,
- 'cfg-'||$1,'K=V',$4,
+ 'cfg-'||$1,$4,
  $5,'deploy','initial-admin','hash-'||$1,NULLIF($6,''),$7,$7)`,
 		id, envID, "发布-"+id, digest, status, flowRunID, createdAt.UTC()); err != nil {
 		t.Fatalf("seed release_records %s: %v", id, err)

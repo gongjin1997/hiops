@@ -64,9 +64,6 @@ func (s *Service) totpService() totp.Service {
 		AllowPasswordAttempt: s.allowPasswordAttempt,
 		SealSecret:           s.sealSecret,
 		OpenSecret:           s.openSecret,
-		IsAdminMFARequired: func(_ context.Context, _ string) bool {
-			return false
-		},
 	}
 }
 

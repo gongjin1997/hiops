@@ -10,12 +10,12 @@ import (
 
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/openapi"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -128,7 +128,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	node, app := r.PathValue("node"), q.Get("application")
-	if !release.ValidReleaseText(node, 128) || !release.ApplicationSlug.MatchString(app) {
+	if !httpx.ValidText(node, 128) || !httpx.ValidSlug(app) {
 		httpx.Fail(w, http.StatusBadRequest, "请提供有效的登记节点和应用")
 		return
 	}
@@ -149,15 +149,14 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 		return
 	}
 	project, node := r.PathValue("environment"), r.PathValue("node")
-	key, err := release.ReleaseRequestKey(r)
-	if err != nil || key == "" {
-		httpx.Fail(w, http.StatusBadRequest, "请提供有效的 Idempotency-Key")
+	key, ok := httpx.ReadIdempotencyKey(w, r, true)
+	if !ok {
 		return
 	}
 	var input NodeInstalledServiceOperationRequest
-	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil || !release.ValidReleaseText(node, 128) ||
-		!release.ApplicationSlug.MatchString(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
-		!release.ValidReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil || !httpx.ValidText(node, 128) ||
+		!httpx.ValidSlug(input.Application) || !httpx.ValidText(input.ReleaseID, 128) ||
+		!httpx.ValidText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
 		httpx.Fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")
 		return
 	}
@@ -338,7 +337,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE node_service_operations
- SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`, item.ID, release.ReleaseHash([]byte(item.Lease)), installedServiceLeaseSeconds)
+ SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`, item.ID, store.SHA256Hex([]byte(item.Lease)), installedServiceLeaseSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +378,7 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 	if err != nil {
 		return err
 	}
-	hash := release.ReleaseHash(payload)
+	hash := store.SHA256Hex(payload)
 	if status != "leased" {
 		if previousReceipt == hash {
 			return nil

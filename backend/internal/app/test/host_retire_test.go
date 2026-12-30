@@ -38,8 +38,8 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	}
 
 	digest := strings.Repeat("a", 64)
-	exec1(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
- VALUES('rel','main','r','pay','art','pay','1','pay.bin',$1,3,'cfgv','k=v',$1,'deploy','initial-admin','hash')`, digest)
+	exec1(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,operation,requested_by,request_hash)
+ VALUES('rel','main','r','pay','art','pay','1','pay.bin',$1,3,'cfgv',$1,'deploy','initial-admin','hash')`, digest)
 	exec1(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES('relt','rel','node-1','app-01','running')`)
 	retire(409, "app-01：还有没跑完的发布任务")
 	exec1(`UPDATE release_tasks SET status='succeeded'`)

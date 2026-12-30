@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/configcenter"
 	"net/http"
 	"reflect"
 	"slices"
@@ -134,10 +135,10 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 			t.Errorf("%s: stale=%t want %t", step, got, want)
 		}
 	}
-	saveCert := func(service string, age time.Duration, prev site.SiteCertificate) site.SiteCertificate {
+	saveCert := func(service string, age time.Duration, prev configcenter.Certificate) configcenter.Certificate {
 		t.Helper()
-		var cert site.SiteCertificate
-		h.API(http.MethodPost, api+"certificates", map[string]any{"id": prev.ID, "updatedAt": prev.UpdatedAt, "name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
+		var cert configcenter.Certificate
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/certificates", map[string]any{"id": prev.ID, "updatedAt": prev.UpdatedAt, "name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
 		return cert
 	}
 	// 只安装主机服务的项目不使用集群或其他服务的清单。
@@ -145,9 +146,9 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkStale(false, "host-only project, cluster configured")
-	saveCert(other, -time.Hour, site.SiteCertificate{})
+	saveCert(other, -time.Hour, configcenter.Certificate{})
 	checkStale(false, "unrelated service certificate")
-	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour, site.SiteCertificate{})
+	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour, configcenter.Certificate{})
 	if cert.ExpiryStatus != "ok" || cert.DaysRemaining != 31 {
 		t.Errorf("over 30 days: %s %d", cert.ExpiryStatus, cert.DaysRemaining)
 	}
@@ -195,7 +196,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	var hist struct {
 		Items []struct{ ID, OldValue, NewValue, Scope, ServiceName string }
 	}
-	path := "/api/v1/environments/" + h.EnvID + "/delivery/params/history?"
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan/history?"
 	for _, q := range []string{"category=spec&category=app", "serviceName=cfg-core&serviceName=other", "before=&before=x", "key=%zz", "limit=1&pageSize=20", "cursor=x"} {
 		h.API(http.MethodGet, path+q, nil, http.StatusBadRequest, nil)
 	}

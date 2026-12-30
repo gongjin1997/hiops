@@ -31,7 +31,6 @@ import (
 )
 
 var rulePathToken = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
-var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 func gatewayDBError(w http.ResponseWriter, e error) {
 	var p *pq.Error

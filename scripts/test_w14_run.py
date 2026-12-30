@@ -129,6 +129,11 @@ class W14RunTest(unittest.TestCase):
             self.assertEqual(captured["env"]["HIOPS_TEST_RELEASE_DSN"], dsn)
             self.assertEqual(captured["env"]["CHROME_ARGS"], "--headless --disable-gpu")
 
+    def test_menu_overlay_compiles_against_current_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.mod.compile_menu(SCRIPTS_DIR.parent, Path(tmp), os.environ)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
     def test_menu_test_overlay_forwards_chrome_args(self):
         src = (W14_DIR / "menu_test.go.in").read_text(encoding="utf-8")
         self.assertIn('"CHROME_BIN", "CHROME_ARGS", "PLAYWRIGHT_MODULE"', src)

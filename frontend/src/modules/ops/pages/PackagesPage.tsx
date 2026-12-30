@@ -9,8 +9,8 @@ import { useMe, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
 import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from '../api'
-import { PackageUploadDrawer } from '../PackageUploadDrawer'
-import t from '../i18n/zh-CN/packageUpload.json'
+import { PackageUploadDrawer } from '@/domain/RepositoryFiles/PackageUploadDrawer'
+import t from '@/domain/RepositoryFiles/packageUpload.json'
 import {
   Button,
   Bytes,

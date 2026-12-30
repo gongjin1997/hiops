@@ -69,6 +69,20 @@ func TestInstallAndReplay(t *testing.T) {
 		if err != nil || string(config) != job.Config {
 			t.Fatalf("config=%q, err=%v", config, err)
 		}
+		job.Config = ""
+		if software.ValidateWork(job) == nil {
+			t.Fatal("missing config allowed for installation")
+		}
+		job.Reconcile = true
+		if err := software.ValidateWork(job); err != nil {
+			t.Fatal(err)
+		}
+		if current, err := a.VerifyCurrent(job); err != nil || !current {
+			t.Fatal("receipt check needs only the digest", err)
+		}
+		if _, err := a.Stage(t.Context(), job); err == nil {
+			t.Fatal("reconciliation may not stage files")
+		}
 	}
 }
 

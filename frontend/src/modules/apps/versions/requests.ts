@@ -4,10 +4,9 @@ import type {
   TemplateVersionList,
   TemplateVersionRow,
 } from '@/api/schema'
-import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { envApi, envHref } from '@/lib/env'
-import { api, enc, newIdempotencyKey } from '@/lib/request/client'
+import { api, enc } from '@/lib/request/client'
 import { appsKeys, type DeployTemplate, type TemplateStep } from '../api'
 import L from './messages.json'
 
@@ -37,7 +36,7 @@ export const versionHref = (env: string, id: string, version: string, revision?:
 export const deployHref = (env: string, id: string, version: string) =>
   envHref(
     env,
-    'apps/stacks/new?' + new URLSearchParams({ templateId: id, templateVersion: version }),
+    'apps/records/new?' + new URLSearchParams({ templateId: id, templateVersion: version }),
   )
 
 export function validVersion(value: string) {
@@ -105,18 +104,3 @@ export const deleteVersion = (
   id: string,
   { version, revision }: Pick<TemplateVersionRow, 'version' | 'revision'>,
 ) => api.delete<unknown>(path(env, id) + '/versions/' + enc(version), { query: { revision } })
-
-// 同一次提交即使响应丢失也复用原键。成功后、切换来源或更改请求体才开始下一次提交。
-export function useIntent() {
-  const last = useRef<{ input: string; key: string } | null>(null)
-  return {
-    key: (...parts: unknown[]) => {
-      const input = JSON.stringify(parts)
-      if (last.current?.input !== input) last.current = { input, key: newIdempotencyKey() }
-      return last.current.key
-    },
-    reset: () => {
-      last.current = null
-    },
-  }
-}

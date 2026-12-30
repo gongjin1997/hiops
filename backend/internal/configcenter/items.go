@@ -21,7 +21,8 @@ const (
 
 type ConfigItem struct {
 	ID          string    `json:"id" label:"配置项编号"`
-	LabelID     string    `json:"labelId" label:"标签编号" desc:"默认标签返回空字符串。"`
+	LabelID     string    `json:"labelId" label:"标签编号"`
+	ServiceName string    `json:"serviceName" label:"所属服务"`
 	LabelName   string    `json:"labelName" label:"标签名称"`
 	Key         string    `json:"key" label:"键"`
 	Value       string    `json:"value" label:"值" desc:"敏感项固定返回空字符串。"`
@@ -38,8 +39,9 @@ type ConfigItemPage struct {
 }
 
 type ConfigItemInput struct {
-	LabelID     string  `json:"labelId" label:"标签编号" desc:"空的放进默认标签。"`
-	Key         string  `json:"key" label:"键" required:"true" minLength:"1" maxLength:"256" desc:"同一个标签下不能重复。"`
+	LabelID     string  `json:"labelId" label:"标签编号"`
+	ServiceName string  `json:"serviceName" label:"所属服务" maxLength:"128" desc:"标签与服务只选一个，都留空为环境参数。"`
+	Key         string  `json:"key" label:"键" required:"true" minLength:"1" maxLength:"256" desc:"同一个范围内不能重复。"`
 	Value       *string `json:"value" label:"值" desc:"最多 64 KB。修改时不传表示保留原来的敏感值，只有原来就是敏感项才能不传。"`
 	Sensitive   bool    `json:"sensitive" label:"是否敏感" desc:"敏感项的值加密保存，之后只有有权限的人能看明文。"`
 	Description string  `json:"description" label:"说明" maxLength:"500"`
@@ -55,20 +57,20 @@ type ConfigItemSecret struct {
 	Value    string `json:"value" label:"明文"`
 }
 
-const itemRow = `SELECT i.id,coalesce(i.label_id,''),coalesce(l.name,'` + defaultLabelName + `'),i.key,i.value,i.sensitive,i.description,i.revision,i.updated_by,i.updated_at
+const itemRow = `SELECT i.id,coalesce(i.label_id,''),` + scopeName + `,i.service_name,i.key,i.value,i.sensitive,i.description,i.revision,i.updated_by,i.updated_at
  FROM config_items i LEFT JOIN config_labels l ON l.id=i.label_id`
 
 func (i *ConfigItem) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&i.ID, &i.LabelID, &i.LabelName, &i.Key, &i.Value, &i.Sensitive, &i.Description, &i.Revision, &i.UpdatedBy, &i.UpdatedAt)
+	return row.Scan(&i.ID, &i.LabelID, &i.LabelName, &i.ServiceName, &i.Key, &i.Value, &i.Sensitive, &i.Description, &i.Revision, &i.UpdatedBy, &i.UpdatedAt)
 }
 
-// listItems 分页查配置项。labelId=default 只看默认标签，sensitive 只看敏感的或普通的。
+// listItems 分页查配置项。范围、搜索和分页用同一快照。
 func (a API) listItems(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "labelId", "sensitive")
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "labelId", "sensitive", "scope", "serviceName")
 	if !ok {
 		return
 	}
@@ -77,15 +79,23 @@ func (a API) listItems(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "sensitive", "是否敏感须为 true 或 false")
 		return
 	}
-	const where = ` WHERE ($1='' OR CASE WHEN $1='default' THEN i.label_id IS NULL ELSE i.label_id=$1 END)
+	source, svc := page.Values.Get("scope"), strings.TrimSpace(page.Values.Get("serviceName"))
+	if source != "" && source != "service" && source != "environment" && source != "label" ||
+		label != "" && source != "" && source != "label" || svc != "" && (label != "" || source != "" && source != "service") {
+		httpx.FailField(w, "scope", "请选择环境、服务或标签中的一个范围")
+		return
+	}
+	const where = ` WHERE ($1='' OR i.label_id=$1)
  AND ($2='' OR i.sensitive=($2='true'))
- AND ($3='' OR strpos(lower(i.key||chr(10)||i.value||chr(10)||i.description),lower($3))>0)`
+ AND ($3='' OR strpos(lower(i.key||chr(10)||i.value||chr(10)||i.description||chr(10)||i.service_name),lower($3))>0)
+ AND ($4='' OR ($4='service' AND i.service_name<>'') OR ($4='environment' AND i.label_id IS NULL AND i.service_name='') OR ($4='label' AND i.label_id IS NOT NULL))
+ AND ($5='' OR i.service_name=$5)`
 	var out ConfigItemPage
 	err := store.ReadSnapshot(r.Context(), scope.DB, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM config_items i`+where, label, sensitive, page.Query).Scan(&out.Total)
+		err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM config_items i`+where, label, sensitive, page.Query, source, svc).Scan(&out.Total)
 		if err == nil {
 			out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, i *ConfigItem) error { return i.scan(row) },
-				itemRow+where+` ORDER BY i.key,i.id LIMIT $4 OFFSET $5`, label, sensitive, page.Query, page.PageSize, page.Offset())
+				itemRow+where+` ORDER BY i.service_name,i.key,i.id LIMIT $6 OFFSET $7`, label, sensitive, page.Query, source, svc, page.PageSize, page.Offset())
 		}
 		return err
 	})
@@ -111,11 +121,21 @@ func (a API) getItem(w http.ResponseWriter, r *http.Request) {
 
 // check 检查请求本身，不看库里现在是什么。
 func (in *ConfigItemInput) check(fields *httpx.FieldErrors) {
-	in.LabelID = strings.TrimSpace(in.LabelID)
+	checkScope(fields, &in.LabelID, &in.ServiceName)
 	in.Key = fields.Name("key", "键", in.Key, maxKeyChars)
 	in.Description = fields.Note("description", "说明", in.Description, 500)
 	if in.Value != nil {
 		checkValue(fields, "value", *in.Value)
+	}
+}
+
+func checkScope(fields *httpx.FieldErrors, label, service *string) {
+	*label = strings.TrimSpace(*label)
+	if *service != "" {
+		*service = fields.Name("serviceName", "所属服务", *service, 128)
+		if *label != "" {
+			fields.Add("serviceName", "服务参数不能同时指定标签")
+		}
 	}
 }
 
@@ -138,8 +158,8 @@ func (a API) createItem(w http.ResponseWriter, r *http.Request) {
 	}
 	id := store.UID()
 	a.write(w, r, scope, id, http.StatusCreated, "config.item.create", func(tx *sql.Tx) error {
-		return a.put(r.Context(), tx, scope, id, in, false, `INSERT INTO config_items(id,label_id,key,value,secret,sensitive,description,updated_by)
- VALUES($1,nullif($2,''),$3,$4,$5,$6,$7,$8)`)
+		return a.put(r.Context(), tx, scope, id, in, false, `INSERT INTO config_items(id,label_id,key,value,secret,sensitive,description,updated_by,service_name)
+ VALUES($1,nullif($2,''),$3,$4,$5,$6,$7,$8,$9)`)
 	})
 }
 
@@ -156,14 +176,18 @@ func (a API) updateItem(w http.ResponseWriter, r *http.Request) {
 	a.write(w, r, scope, id, http.StatusOK, "config.item.update", func(tx *sql.Tx) error {
 		var revision int
 		var sensitive bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT revision,sensitive FROM config_items WHERE id=$1 FOR UPDATE`, id).Scan(&revision, &sensitive); err != nil {
+		var service, label string
+		if err := tx.QueryRowContext(r.Context(), `SELECT revision,sensitive,service_name,coalesce(label_id,'') FROM config_items WHERE id=$1 FOR UPDATE`, id).Scan(&revision, &sensitive, &service, &label); err != nil {
 			return err
 		}
 		if revision != in.Revision {
 			return httpx.Reject(http.StatusConflict, "配置项已经被别人改过，请刷新后再改")
 		}
+		if sensitive && in.Value == nil && (service != strings.TrimSpace(in.ServiceName) || label != strings.TrimSpace(in.LabelID)) {
+			return httpx.OneField("value", "更改敏感项的适用范围后请重新填写值")
+		}
 		return a.put(r.Context(), tx, scope, id, in.ConfigItemInput, sensitive, `UPDATE config_items SET label_id=nullif($2,''),key=$3,value=$4,
- secret=CASE WHEN $6 THEN coalesce($5,secret) END,sensitive=$6,description=$7,updated_by=$8,updated_at=now(),revision=revision+1 WHERE id=$1`)
+ secret=CASE WHEN $6 THEN coalesce($5,secret) END,sensitive=$6,description=$7,updated_by=$8,service_name=$9,updated_at=now(),revision=revision+1 WHERE id=$1`)
 	})
 }
 
@@ -181,7 +205,7 @@ func (a API) write(w http.ResponseWriter, r *http.Request, scope envapi.Scope, i
 		if err := item.scan(tx.QueryRowContext(ctx, itemRow+` WHERE i.id=$1`, id)); err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, action, id, map[string]any{"key": item.Key, "label": item.LabelName, "sensitive": item.Sensitive, "revision": item.Revision})
+		return scope.Audit(ctx, tx, action, id, map[string]any{"key": item.Key, "label": item.LabelName, "serviceName": item.ServiceName, "sensitive": item.Sensitive, "revision": item.Revision})
 	}) {
 		httpx.WriteJSON(w, status, item)
 	}
@@ -210,7 +234,7 @@ func (a API) put(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id string,
 	} else if in.Value != nil {
 		plain = *in.Value
 	}
-	_, err := tx.ExecContext(ctx, statement, id, in.LabelID, in.Key, plain, sealed, in.Sensitive, in.Description, scope.Actor.ID)
+	_, err := tx.ExecContext(ctx, statement, id, in.LabelID, in.Key, plain, sealed, in.Sensitive, in.Description, scope.Actor.ID, in.ServiceName)
 	return itemError(err)
 }
 
@@ -225,7 +249,7 @@ func (a API) seal(env, id, value string) ([]byte, error) {
 func itemError(err error) error {
 	switch {
 	case violates(err, "config_items_key"):
-		return httpx.OneField("key", "这个标签下已有同名的配置项")
+		return httpx.OneField("key", "这个范围内已有同名的配置项")
 	case violates(err, "config_items_label_id_fkey"):
 		return httpx.OneField("labelId", "标签不存在，请刷新后重新选择")
 	}
@@ -278,7 +302,8 @@ func (a API) reveal(w http.ResponseWriter, r *http.Request) {
 
 type ConfigItemRevision struct {
 	Revision    int       `json:"revision" label:"修订号"`
-	LabelName   string    `json:"labelName" label:"当时的标签"`
+	LabelName   string    `json:"labelName" label:"当时的范围"`
+	ServiceName string    `json:"serviceName" label:"当时所属的服务"`
 	Key         string    `json:"key" label:"键"`
 	Value       string    `json:"value" label:"值" desc:"敏感的返回空字符串。"`
 	Sensitive   bool      `json:"sensitive" label:"是否敏感" desc:"当时是普通项、现在改成敏感的，也按敏感返回。"`
@@ -308,8 +333,8 @@ func (a API) listRevisions(w http.ResponseWriter, r *http.Request) {
 		err := tx.QueryRowContext(r.Context(), `SELECT sensitive,(SELECT count(*) FROM config_item_revisions WHERE item_id=i.id) FROM config_items i WHERE id=$1`, id).Scan(&sensitive, &out.Total)
 		if err == nil {
 			out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, v *ConfigItemRevision) error {
-				return row.Scan(&v.Revision, &v.LabelName, &v.Key, &v.Value, &v.Sensitive, &v.Description, &v.UpdatedBy, &v.UpdatedAt)
-			}, `SELECT revision,label_name,key,CASE WHEN $2 THEN '' ELSE value END,sensitive OR $2,description,updated_by,updated_at
+				return row.Scan(&v.Revision, &v.LabelName, &v.ServiceName, &v.Key, &v.Value, &v.Sensitive, &v.Description, &v.UpdatedBy, &v.UpdatedAt)
+			}, `SELECT revision,label_name,service_name,key,CASE WHEN $2 THEN '' ELSE value END,sensitive OR $2,description,updated_by,updated_at
  FROM config_item_revisions WHERE item_id=$1 ORDER BY revision DESC LIMIT $3 OFFSET $4`, id, sensitive, page.PageSize, page.Offset())
 		}
 		return err

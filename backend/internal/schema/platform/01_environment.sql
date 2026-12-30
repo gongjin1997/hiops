@@ -14,7 +14,6 @@ CREATE TABLE env_environments (
  environment_class text NOT NULL DEFAULT 'custom' CHECK (environment_class IN ('development','staging','production','custom')),
  environment_description text NOT NULL DEFAULT '',
  environment_revision integer NOT NULL DEFAULT 1 CHECK (environment_revision > 0),
- local_deployment_parameters boolean NOT NULL DEFAULT false,
  maintenance_readonly boolean NOT NULL DEFAULT false,
  stage_root text NOT NULL DEFAULT '/var/lib/hiops/stage',
  deleted_at timestamptz,
@@ -118,3 +117,16 @@ CREATE TABLE system_settings (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON system_settings (category, key);
+
+-- 现场证书的到期时间。
+CREATE TABLE config_certificates (
+ id text PRIMARY KEY,
+ environment_id text NOT NULL,
+ name text NOT NULL,
+ service_name text NOT NULL DEFAULT '',
+ subject text NOT NULL DEFAULT '',
+ expires_at timestamptz NOT NULL,
+ updated_by text NOT NULL DEFAULT '',
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (environment_id, name)
+);

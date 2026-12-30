@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -65,20 +65,32 @@ function mount(
     permissions: ['config.file:read', 'config.file:write'],
   })
   const posts: Record<string, unknown>[] = []
+  const reads: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
     if (init.method === 'GET') {
-      if (path === root + '/configs') {
-        const { id, name, application, version, versionId } = versions[0]
+      reads.push(url)
+      if (path === root + '/config-center/files') {
+        const target = new URL(url, 'http://fixture.invalid').searchParams.get('versionId')
+        const found = target ? versions.find((v) => v.versionId === target) : versions[0]
+        if (!found) return Response.json({ items: [] })
+        const { id, name, application, version, versionId } = found
         return Response.json({ items: [{ id, name, application, version, versionId }] })
       }
       if (path === root + '/settings') return Response.json(settings)
-      if (path.startsWith(root + '/configs/')) return Response.json({ items: versions })
+      if (path.startsWith(root + '/config-center/files/')) {
+        const rev = new URL(url, 'http://fixture.invalid').searchParams.get('rev')
+        return Response.json({
+          items: versions.map((v, i) =>
+            i === 0 || String(v.version) === rev ? v : { ...v, content: undefined },
+          ),
+        })
+      }
       return Response.json({}, { status: 404 })
     }
     if (
-      (init.method === 'POST' && path === root + '/configs') ||
-      (init.method === 'PUT' && path === root + '/configs/f1')
+      (init.method === 'POST' && path === root + '/config-center/files') ||
+      (init.method === 'PUT' && path === root + '/config-center/files/f1')
     ) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       posts.push(body)
@@ -100,7 +112,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { posts, router }
+  return { posts, reads, router }
 }
 
 async function fillCreate(application?: string) {
@@ -118,6 +130,18 @@ async function fillCreate(application?: string) {
   fireEvent.click(box.getByRole('button', { name: msg.config.create }))
   return box
 }
+
+it('空仓库只留一个新建入口，带文件编号的地址仍提示对象不存在', async () => {
+  const { router, reads } = mount(() => Response.json({}), undefined, [])
+  await screen.findByText(F.emptyDesc)
+  expect(screen.getAllByRole('button', { name: F.create })).toHaveLength(1)
+  await act(async () => {
+    await router.navigate('/console/env/main/config/files/gone?rev=1')
+  })
+  expect(await screen.findByText(msg.shell.states.objectGone(F.listLabel))).toBeTruthy()
+  expect(screen.queryByText(F.emptyDesc)).toBeNull()
+  expect(reads.every((url) => !url.includes('/gone/versions'))).toBe(true)
+})
 
 it('新建配置文件时可以绑定本环境未归档的应用', async () => {
   const { posts } = mount((body) =>
@@ -198,11 +222,37 @@ it('标题行的修订下拉切换旧修订：只读提示、对比当前、选�
   expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: F.backCurrent }))
   await waitFor(() => expect(router.state.location.search).toBe(''))
-  expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: F.edit })).toBeTruthy()
 })
 
 const fileUrl = '/console/env/main/config/files/f1'
 const current = { ...bound, version: 2, versionId: 'r2', content: 'a: 2\n' }
+
+it('从部署回执按不可变编号打开当时的文件修订', async () => {
+  const { router } = mount(() => Response.json({}), '/console/env/main/config/files?versionId=r1', [
+    current,
+    bound,
+  ])
+  await screen.findByText(F.viewing(1))
+  expect(router.state.location.pathname).toBe(fileUrl)
+  expect(router.state.location.search).toBe('?rev=1')
+  expect((await screen.findByLabelText('orders.yaml', { selector: 'pre' })).textContent).toBe(
+    bound.content,
+  )
+  expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
+})
+
+it('回执修订不存在时不展示其他文件或读取其正文', async () => {
+  const { router, reads } = mount(
+    () => Response.json({}),
+    '/console/env/main/config/files?versionId=missing',
+    [current, bound],
+  )
+  await screen.findByText(msg.shell.states.objectGone(F.revisions))
+  expect(router.state.location.search).toBe('?versionId=missing')
+  expect(screen.queryByText(bound.name)).toBeNull()
+  expect(reads).toEqual([root + '/config-center/files?versionId=missing'])
+})
 
 it('零号修订提示找不到，不能选回', async () => {
   mount(() => Response.json({}), fileUrl + '?rev=0')

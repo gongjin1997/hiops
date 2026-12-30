@@ -19,7 +19,6 @@ const env: SystemEnvironment = {
   class: 'development',
   description: '原说明',
   selected: false,
-  localDeploymentParameters: false,
   maintenanceReadOnly: false,
   stageRoot: '/srv/stage',
   builtin: false,
@@ -169,7 +168,6 @@ for (const method of ['POST', 'PATCH'] as const) {
                 name: '环境',
                 class: 'custom',
                 description: '',
-                localDeploymentParameters: false,
                 stageRoot: fixed,
               }
             : { revision: 8, stageRoot: fixed },
@@ -264,7 +262,6 @@ it.each(['', ' /opt/stage// '])('新建路径 %s 按 POST 201 和详情 GET 200 
       name: '环境',
       class: 'custom',
       description: '',
-      localDeploymentParameters: false,
       ...(text ? { stageRoot: '/opt/stage' } : {}),
     },
   })

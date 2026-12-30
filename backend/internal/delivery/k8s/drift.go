@@ -65,7 +65,7 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		return K8sDriftReport{}, httpx.Rejection("没有可供比对的容器应用快照，请确认服务已部署")
 	}
 	report := K8sDriftReport{EnvID: envID, CheckedServices: len(snaps), Findings: []K8sDriftFinding{}, CheckedAt: time.Now().UTC()}
-	var ids, targets, summaries pq.StringArray
+	var ids, services, summaries pq.StringArray
 	for _, snap := range snaps {
 		var messages []string
 		for _, expected := range snap.RenderedDocs {
@@ -91,7 +91,7 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		}
 		if len(messages) > 0 {
 			ids = append(ids, store.UID())
-			targets = append(targets, "container:"+snap.ServiceName)
+			services = append(services, snap.ServiceName)
 			summaries = append(summaries, strings.Join(messages, "；"))
 		}
 	}
@@ -107,8 +107,8 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		return K8sDriftReport{}, err
 	}
 	if len(ids) > 0 {
-		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,run_id,summary,actor)
- SELECT id,$1,target,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[]) AS event(id,target,summary)`, envID, actor.ID, ids, targets, summaries)
+		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,service_name,source_kind,run_id,summary,actor)
+ SELECT id,$1,'container:'||service,service,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[]) AS event(id,service,summary)`, envID, actor.ID, ids, services, summaries)
 		if err := store.RequireRows(result, err, len(ids)); err != nil {
 			return K8sDriftReport{}, err
 		}

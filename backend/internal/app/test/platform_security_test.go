@@ -333,9 +333,9 @@ func TestCanonicalRoutePrefixesAndAgentEndpoints(t *testing.T) {
 		"/api/v1/environments/main/audit-logs",
 		"/api/v1/environments/main/members",
 		"/api/v1/environments/main/nodes",
-		"/api/v1/environments/main/configs",
+		"/api/v1/environments/main/config-center/files",
 		"/api/v1/environments/main/artifacts",
-		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/deploy/records",
 		"/api/v1/environments/main/settings",
 		"/api/v1/environments/main/workflows",
 		"/api/v1/environments/main/schedules",
@@ -1411,8 +1411,9 @@ func TestDeliveryDomainOpenAPIContracts(t *testing.T) {
 			matched++
 		}
 	}
-	if matched < 15 {
-		t.Fatalf("expected >=15 delivery write routes, got %d", matched)
+	// 5 项工程写入、4 项现场写入、4 项产品版本写入。参数写入只归配置中心。
+	if matched != 13 {
+		t.Fatalf("expected 13 delivery write routes, got %d", matched)
 	}
 	if problems := openapi.ValidateDomainWriteContracts(specs, doc, isDeliveryWrite); len(problems) > 0 {
 		t.Fatalf("delivery OpenAPI contract violations:\n%s", strings.Join(problems, "\n"))
@@ -1454,113 +1455,33 @@ func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
 
 	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "name")
 	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "scenario")
-	assertFieldErr("POST", "/api/v1/environments/main/site/certificates", map[string]any{"name": ""}, "name")
+	assertFieldErr("POST", "/api/v1/environments/main/config-center/certificates", map[string]any{"name": ""}, "name")
 	assertFieldErr("POST", "/api/v1/environments/main/site/prechecks", map[string]any{"versionId": ""}, "versionId")
 	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": ""}, "manifestRelPath")
 }
 
-// TestDeliveryParamsG04AndK02Postgres verifies P5-24 G04 & K02 end-to-end:
-// - global/service param CRUD, batch import, secret masking, audited reveal;
-// - K02 rejects foreign appid with 422 VALIDATION_FAILED (details.fields.appid);
-// - unified parameter history records mutations from both /delivery/params/* and /site/plan with secrets redacted.
-func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
+func TestDeliveryPlanHistoryIsSeparateFromConfigurationPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-
-	// 1. K02: foreign appid rejected with 422 + field error on appid.
-	var k02Err struct {
-		Error struct {
-			Code    string `json:"code"`
-			Details struct {
-				Fields []httpx.FieldError `json:"fields"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global", map[string]any{
-		"appid": "wrong-env", "key": "APP_PORT", "value": "8080",
-	}, admin, http.StatusUnprocessableEntity, &k02Err)
-	if k02Err.Error.Code != httpx.ErrCodeValidationFailed || len(k02Err.Error.Details.Fields) == 0 || k02Err.Error.Details.Fields[0].Field != "appid" {
-		t.Fatalf("expected K02 field error on appid, got %+v", k02Err)
-	}
-
-	// 2. Create sensitive global param (main) + shared ALL param; list masks secret; reveal returns plaintext & writes audit.
-	var createdGlobal struct {
-		ID        string `json:"id"`
-		AppID     string `json:"appid"`
-		Sensitive bool   `json:"sensitive"`
-		HasValue  bool   `json:"hasValue"`
-		Value     string `json:"value"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global", map[string]any{
-		"appid": "main", "key": "DB_SECRET", "value": "TopSecret!99", "sensitive": true, "description": "库口令",
-	}, admin, http.StatusCreated, &createdGlobal)
-	if createdGlobal.ID == "" || !createdGlobal.Sensitive || !createdGlobal.HasValue || createdGlobal.Value != "" {
-		t.Fatalf("unexpected created global secret view: %+v", createdGlobal)
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global/import", map[string]any{
-		"items": []map[string]any{{"appid": "ALL", "key": "REGION", "value": "cn-east"}},
-	}, admin, http.StatusOK, nil)
-
-	var revealed struct {
-		Value string `json:"value"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global/"+createdGlobal.ID+"/reveal", map[string]any{
-		"reason": "现场排查核对",
-	}, admin, http.StatusOK, &revealed)
-	if revealed.Value != "TopSecret!99" {
-		t.Fatalf("expected revealed secret, got %q", revealed.Value)
-	}
-	// Showing a stored secret takes manage level; whoever may only change parameters is refused.
-	operator := grantProjectionUser(t, h, admin, "main", "param-operator", "operate")
-	operatorCookie := loginProjectionUser(t, h, operator.Username)
-	for _, kind := range []string{"global", "services"} {
-		identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/"+kind+"/"+createdGlobal.ID+"/reveal", map[string]any{}, operatorCookie, http.StatusForbidden, nil)
-	}
-
-	// 3. Service param create + update + reveal.
-	var createdSvc struct {
-		ID string `json:"id"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/services", map[string]any{
-		"appid": "main", "mapping": "order-api", "key": "RATE_LIMIT", "value": "200", "description": "限流阈值",
-	}, admin, http.StatusCreated, &createdSvc)
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/params/services/"+createdSvc.ID, map[string]any{
-		"appid": "main", "mapping": "order-api", "key": "RATE_LIMIT", "value": "350", "description": "扩容调大",
-	}, admin, http.StatusOK, nil)
-
-	// 4. Site plan parameter save also writes to unified delivery_param_history.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/site/plan", map[string]any{
-		"product": "sample-erp",
-		"parameters": []map[string]any{
-			{"key": "ORDER_PORT", "scope": "service", "service": "order-api", "value": "18080"},
-		},
-	}, admin, http.StatusOK, nil)
-
-	// 5. History contains all categories and never exposes raw secret value!
+	const env = "/api/v1/environments/main"
+	identityRequest(t, h, "POST", env+"/config-center/items", map[string]any{"key": "DB_SECRET", "serviceName": "order-api", "value": "sensitive-example", "sensitive": true}, admin, http.StatusCreated, nil)
+	identityRequest(t, h, "PUT", env+"/site/plan", map[string]any{"product": "sample-erp", "parameters": []map[string]any{
+		{"key": "ORDER_PORT", "scope": "service", "service": "order-api", "value": "18080"},
+		{"key": "DB_SECRET", "scope": "service", "service": "order-api", "value": "only-the-plan", "sensitive": true},
+	}}, admin, http.StatusOK, nil)
 	var hist struct {
 		Items []struct {
-			Category  string `json:"category"`
-			ParamKey  string `json:"paramKey"`
-			Action    string `json:"action"`
-			OldValue  string `json:"oldValue"`
-			NewValue  string `json:"newValue"`
-			Sensitive bool   `json:"sensitive"`
-		} `json:"items"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/history?limit=50", nil, admin, http.StatusOK, &hist)
-	if len(hist.Items) < 4 {
-		t.Fatalf("expected >=4 parameter history entries, got %d: %+v", len(hist.Items), hist.Items)
-	}
-	cats := map[string]bool{}
-	for _, it := range hist.Items {
-		cats[it.Category] = true
-		if it.ParamKey == "DB_SECRET" && (strings.Contains(it.NewValue, "TopSecret") || it.NewValue != "已设置") {
-			t.Fatalf("secret leaked or unredacted in param history: %+v", it)
+			Category, ServiceName, ParamKey, NewValue string
+			Sensitive                                 bool
 		}
 	}
-	for _, wantCat := range []string{"global", "service", "site_plan"} {
-		if !cats[wantCat] {
-			t.Fatalf("expected history category %q in %+v", wantCat, cats)
+	identityRequest(t, h, "GET", env+"/site/plan/history?limit=50", nil, admin, http.StatusOK, &hist)
+	if len(hist.Items) != 2 {
+		t.Fatalf("expected only two plan bindings, got %d", len(hist.Items))
+	}
+	for _, it := range hist.Items {
+		if it.Category != "site_plan" || it.ServiceName != "order-api" || (it.ParamKey == "DB_SECRET" && (!it.Sensitive || it.NewValue != "已设置")) {
+			t.Fatal("plan history scope or redaction")
 		}
 	}
 }
@@ -1709,29 +1630,6 @@ func TestUploadContractsUseActualWireFormat(t *testing.T) {
 	}
 }
 
-// D-02: the parameter page reads the whole list; more than the old 500-row cap
-// comes back in full and the response says it was not cut.
-func TestDeliveryGlobalParamsListBeyondOldCapPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{})
-	admin := loginProjectionUser(t, h, "admin")
-	mainDB := mainEnvDB(t, s)
-	if _, err := mainDB.Exec(`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid)
-SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'main' FROM generate_series(1,620) g`); err != nil {
-		t.Fatal(err)
-	}
-	var out struct {
-		Items     []map[string]any `json:"items"`
-		Total     int              `json:"total"`
-		Truncated bool             `json:"truncated"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/global", nil, admin, http.StatusOK, &out)
-	if len(out.Items) < 620 || out.Total != len(out.Items) || out.Truncated {
-		t.Fatalf("list cut at %d (total %d, truncated %v), want all 620 rows", len(out.Items), out.Total, out.Truncated)
-	}
-}
-
-// F-12/P-15: event logs of kernel runs and finished delivery projects older than
-// the execution-log window are purged; the runs, projects and newer events stay.
 func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	db := s.DB

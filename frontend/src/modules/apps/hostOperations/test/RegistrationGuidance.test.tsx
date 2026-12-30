@@ -49,7 +49,7 @@ it.each([
 it('建堆栈时提示会核对脚本登记；被拒时写出服务端的原因', async () => {
   const { writes } = mountEnv({
     page: Component,
-    at: 'apps/stacks/new?templateId=t&templateVersion=1.2.0',
+    at: 'apps/records/new?templateId=t&templateVersion=1.2.0',
     perms: ['deploy.template:read', 'deploy.stack:execute', 'ops.record:read'],
     routes: {
       '/deploy/step-types': { items: [copyFile] },

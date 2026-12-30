@@ -18,7 +18,6 @@ import type {
   RunGroupRecord,
   ScriptList,
   StackLogs,
-  StackPage,
   StackRecord,
   TemplateRecord,
   TemplateStep as WireStep,
@@ -26,7 +25,7 @@ import type {
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
-import { detailInterval, listInterval } from '@/lib/executions/state'
+import { detailInterval } from '@/lib/executions/state'
 import type { Draft } from './versions/requests'
 
 export const appsKeys = {
@@ -35,7 +34,7 @@ export const appsKeys = {
   template: (env: string, id: string) => [env, 'apps', 'template', id] as const,
   components: (env: string) => [env, 'apps', 'components'] as const,
   runGroups: (env: string) => [env, 'apps', 'run-groups'] as const,
-  stacks: (env: string) => [env, 'apps', 'stacks'] as const,
+  records: (env: string) => [env, 'apps', 'records'] as const,
   stack: (env: string, id: string) => [env, 'apps', 'stack', id] as const,
   stackLogs: (env: string, id: string) => [env, 'apps', 'stack-logs', id] as const,
   scripts: (env: string) => [env, 'ops', 'scripts'] as const,
@@ -185,18 +184,6 @@ export const executeRunGroup = (
   })
 
 // ───────────── 堆栈与堆栈运维 ─────────────
-
-/** 部署堆栈按创建倒序分页；搜索、类型和状态都在服务端过滤，before 取更早的一页。 */
-export const useStacks = (
-  env: string,
-  query: { q?: string; kind?: string; status?: string; before?: string } = {},
-) =>
-  useQuery({
-    queryKey: [...appsKeys.stacks(env), query],
-    queryFn: ({ signal }) => api.get<StackPage>(envApi(env, '/deploy/stacks'), { query, signal }),
-    staleTime: 0,
-    refetchInterval: (q) => !q.state.error && listInterval(q.state.data?.items),
-  })
 
 export const useStack = (env: string, id: string | undefined) =>
   useQuery({

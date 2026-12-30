@@ -27,7 +27,6 @@ import {
   internalError,
   Notice,
   Select,
-  Switch,
   Textarea,
   toast,
   useConfirm,
@@ -72,7 +71,6 @@ type Values = {
   name: string
   class: string
   description: string
-  localDeploymentParameters: boolean
   stageRoot: string
 }
 type Field = keyof Values
@@ -81,21 +79,13 @@ const messages: Record<Field, string> = {
   class: M.class,
   description: M.description,
   stageRoot: M.absolute,
-  localDeploymentParameters: M.localDeploymentParameters,
 }
-const fieldOrder: Field[] = [
-  'name',
-  'class',
-  'description',
-  'stageRoot',
-  'localDeploymentParameters',
-]
+const fieldOrder: Field[] = ['name', 'class', 'description', 'stageRoot']
 function valuesOf(env: SystemEnvironment | null): Values {
   return {
     name: env?.name ?? '',
     class: env?.class || 'custom',
     description: env?.description ?? '',
-    localDeploymentParameters: env?.localDeploymentParameters ?? false,
     stageRoot: env?.stageRoot ?? '',
   }
 }
@@ -106,7 +96,6 @@ function draft(values: Values, env: SystemEnvironment | null) {
     name: trim(values.name),
     class: values.class,
     description: trim(values.description),
-    localDeploymentParameters: values.localDeploymentParameters,
   }
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
     if (!env || (values[key] !== old[key] && fields[key] !== old[key]))
@@ -141,12 +130,7 @@ function complete(row: SystemEnvironment | undefined): row is SystemEnvironment 
     !Object.hasOwn(E.classes, row.class)
   )
     return false
-  if (
-    ![row.localDeploymentParameters, row.maintenanceReadOnly, row.selected].every(
-      (v) => typeof v === 'boolean',
-    )
-  )
-    return false
+  if (![row.maintenanceReadOnly, row.selected].every((v) => typeof v === 'boolean')) return false
   return (
     typeof row.stageRoot === 'string' &&
     !!row.stageRoot &&
@@ -172,8 +156,6 @@ function matches(
     row.name === (body.name ?? previous?.name) &&
     row.class === (body.class ?? previous?.class) &&
     row.description === (body.description ?? previous?.description) &&
-    row.localDeploymentParameters ===
-      (body.localDeploymentParameters ?? previous?.localDeploymentParameters) &&
     row.stageRoot === root
   )
 }
@@ -576,14 +558,6 @@ function Editor({
             </Notice>
           </Form.Item>
         )}
-        <Form.Item
-          name="localDeploymentParameters"
-          label={E.form.localParams}
-          valuePropName="checked"
-          extra={E.form.localParamsHelp}
-        >
-          <Switch />
-        </Form.Item>
         {checked && (
           <Notice type="info">
             {M.checked} <code>{checked.stageRoot}</code> · {M.version} {checked.revision}

@@ -31,7 +31,6 @@ CREATE INDEX ON iam_memberships (user_id, environment_id);
 -- 登录安全策略，只有一行。
 CREATE TABLE iam_auth_settings (
  id text PRIMARY KEY,
- enforce_admin_mfa boolean NOT NULL DEFAULT false,
  password_expiry_days integer NOT NULL DEFAULT 90 CHECK (password_expiry_days BETWEEN 1 AND 3650),
  password_notice_days integer NOT NULL DEFAULT 7 CHECK (password_notice_days BETWEEN 0 AND 90),
  max_concurrent_sessions integer NOT NULL DEFAULT 5 CHECK (max_concurrent_sessions BETWEEN 1 AND 50),

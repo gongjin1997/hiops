@@ -1,7 +1,7 @@
 // DEF-FE-06 回归测试：数据字典右侧表格默认隐藏次要列并接入列设置，避免 1280 横向溢出。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fieldEl } from '@/testing/field'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
@@ -101,13 +101,17 @@ describe('DEF-FE-06：数据字典右侧表格 1280 列宽收口', () => {
   })
 })
 
-function directory(reply: (request: RequestInit) => Response) {
+function directory(
+  reply: (request: RequestInit) => Response,
+  prepare?: (client: QueryClient) => void,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1' } })
   client.setQueryData(envKeys.list, [{ id: 'lab' }])
   client.setQueryData(authKeys.navigation('lab'), { environmentId: 'lab', permissions: PERMS })
+  prepare?.(client)
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
   vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => reply(request))
@@ -140,6 +144,24 @@ const response = (items: unknown[]) =>
     total: items.length,
     items,
   })
+
+it('环境列表后台复核时进入字典，等待复核后自动读取', async () => {
+  const read = vi.fn(() => response([category, child]))
+  let resolve!: (list: { id: string }[]) => void
+  const loading = new Promise<{ id: string }[]>((done) => {
+    resolve = done
+  })
+  directory(read, (client) => {
+    void client.fetchQuery({ queryKey: envKeys.list, staleTime: 0, queryFn: () => loading })
+  })
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => {
+    resolve([{ id: 'lab' }])
+  })
+  expect(await screen.findByText(child.name)).toBeTruthy()
+  expect(screen.queryByText(L.denied)).toBeNull()
+  expect(read).toHaveBeenCalledOnce()
+})
 
 it('手机收起分类后仍可辨认当前字典空间', async () => {
   stubPhone()

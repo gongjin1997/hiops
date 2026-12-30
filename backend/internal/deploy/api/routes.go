@@ -41,12 +41,14 @@ func init() {
 			},
 			"GET /environments/{environment}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
 			"GET /environments/{environment}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
-			"GET /environments/{environment}/deploy/stacks": {Description: "按创建倒序分页，status 是执行状态。", QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按名称或服务查找，按字面匹配", "schema": map[string]any{"type": "string"}},
-				{"name": "kind", "in": "query", "description": "来源", "schema": map[string]any{"type": "string", "enum": []string{"run-group", "template"}}},
-				{"name": "status", "in": "query", "description": "执行状态", "schema": map[string]any{"type": "string"}},
+			"GET /environments/{environment}/deploy/records": {Description: "所有应用部署按创建时间倒序，先筛选再分页。", QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "q", "按名称、应用、服务或来源查找", false),
+				{"name": "kind", "in": "query", "description": "部署类型", "schema": map[string]any{"type": "string", "enum": []string{"template", "run-group", "release"}}},
+				openapi.StringParameter("query", "application", "只看此应用的软件发布", false),
+				openapi.StringParameter("query", "serviceName", "只看此关联服务的模板和运行组", false),
+				openapi.StringParameter("query", "status", "执行或发布状态", false),
+				openapi.StringParameter("query", "before", "同环境同条件的上一页 nextCursor", false),
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": 100}},
-				{"name": "before", "in": "query", "description": "上一页返回的 nextCursor", "schema": map[string]any{"type": "integer", "minimum": 1}},
 			}},
 			"GET " + repositoryCandidatesPath: {
 				Description:     "须同时具有 deploy.template:write 与 ops.record:read。模板和组件的 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。",
@@ -151,11 +153,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/recent-deployments", Response: RecentDeployments{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "recentDeployments", Summary: "按执行开始时间读取最近八次部署摘要"}, s.handleRecentDeployments)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: StackPage{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/recent-deployments", Response: RecentDeployments{}, Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "recentDeployments", Summary: "按执行开始时间读取最近八次部署摘要"}, s.handleRecentDeployments)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/records", Response: DeploymentPage{}, Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployments", Summary: "查询模板、运行组和软件发布的部署记录"}, s.listDeployments)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Response: StackLogs{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Response: StackLogs{}, Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", DuringMaintenance: []string{"cancel", "reconcile", "confirm-succeeded", "abandon"}, Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: execution.ResolutionInput{}, RequestOptional: true}, s.handleStackAction)
 }
 

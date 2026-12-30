@@ -1,12 +1,13 @@
-// 配置管理分组的接口：配置中心（backend/internal/configcenter）、基础数据（cmdb/masterdata）、配置文件和容器清单（release、delivery/k8s）、数据字典。
+import type { Certificate, CertificateList, UpsertCertificateRequest } from '@/api/schema'
+// 配置中心分组的接口：参数、证书和配置文件（configcenter）、基础数据（cmdb/masterdata）、容器清单（delivery/k8s）、数据字典。
 import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
-  CatalogConfig as ConfigFile,
-  CatalogConfigList,
-  CatalogConfigHistory,
+  ConfigFile,
+  ConfigFileList,
+  ConfigFileHistory,
   ConfigDictionaryCreateRequest,
   ConfigDictionaryUpdateRequest,
   UnifiedDictionaryItem,
@@ -82,25 +83,35 @@ export const configApi = {
 // ---------- 配置文件 ----------
 
 export type { ConfigFile }
-export type ConfigSummary = CatalogConfigList['items'][number]
+export type ConfigSummary = ConfigFileList['items'][number]
 
-export function useConfigFiles(env: string) {
+export function useConfigFiles(env: string, versionId?: string) {
   return useQuery({
-    queryKey: configKeys.files(env),
-    queryFn: () => api.get<CatalogConfigList>(envApi(env, '/configs')),
+    queryKey:
+      versionId === undefined ? configKeys.files(env) : [...configKeys.files(env), versionId],
+    queryFn: ({ signal }) =>
+      api.get<ConfigFileList>(envApi(env, '/config-center/files'), {
+        signal,
+        query: { versionId },
+      }),
   })
 }
 
-export function useConfigFileVersions(env: string, file?: ConfigSummary) {
+export function useConfigFileVersions(
+  env: string,
+  file: ConfigSummary | undefined,
+  raw: string | null,
+) {
   const id = file?.id ?? ''
+  const rev = raw && /^[1-9]\d*$/.test(raw) && Number(raw) <= 2147483647 ? Number(raw) : undefined
   return useQuery({
-    queryKey: configKeys.fileHistory(env, id),
+    queryKey: [...configKeys.fileHistory(env, id), rev],
     enabled: !!id,
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const { items } = await api.get<CatalogConfigHistory>(
-        envApi(env, `/configs/${enc(id)}/versions`),
-        { signal },
+      const { items } = await api.get<ConfigFileHistory>(
+        envApi(env, `/config-center/files/${enc(id)}/versions`),
+        { signal, query: { rev } },
       )
       if (
         !Array.isArray(items) ||
@@ -110,7 +121,6 @@ export function useConfigFileVersions(env: string, file?: ConfigSummary) {
             item.id !== id ||
             item.name !== file?.name ||
             item.application !== file?.application ||
-            typeof item.content !== 'string' ||
             !item.versionId ||
             !Number.isSafeInteger(item.version) ||
             item.version < 1 ||
@@ -118,7 +128,14 @@ export function useConfigFileVersions(env: string, file?: ConfigSummary) {
         )
       )
         throw new Error(msg.config.files.invalidHistory)
-      return { items }
+      const withContent = (item: (typeof items)[number]): ConfigFile => {
+        if (typeof item.content !== 'string') throw new Error(msg.config.files.invalidHistory)
+        return { ...item, content: item.content }
+      }
+      const current = withContent(items[0])
+      const older =
+        rev && rev !== current.version ? items.find((v) => v.version === rev) : undefined
+      return { items, current, rev, viewing: older && withContent(older) }
     },
   })
 }
@@ -135,9 +152,9 @@ export function useApplications(env: string) {
 
 export const fileApi = {
   create: (env: string, body: { name: string; application?: string; content: string }) =>
-    api.post<ConfigFile>(envApi(env, '/configs'), body),
+    api.post<ConfigFile>(envApi(env, '/config-center/files'), body),
   update: (env: string, id: string, body: { expectedVersion: number; content: string }) =>
-    api.put<ConfigFile>(envApi(env, `/configs/${enc(id)}`), body),
+    api.put<ConfigFile>(envApi(env, `/config-center/files/${enc(id)}`), body),
 }
 
 // ---------- 容器清单修订（P5-20 第 4 项 / B24） ----------
@@ -191,3 +208,14 @@ export const dictApi = {
       .then((row) => safeItem(row, space)),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/dictionaries/${enc(id)}`)),
 }
+
+export const certificateKey = (env: string) => [env, 'config', 'certificates'] as const
+export const useCertificates = (env: string) =>
+  useQuery({
+    queryKey: certificateKey(env),
+    queryFn: ({ signal }) =>
+      api.get<CertificateList>(envApi(env, '/config-center/certificates'), { signal }),
+    select: (d) => d.items,
+  })
+export const saveCertificate = (env: string, body: UpsertCertificateRequest) =>
+  api.post<Certificate>(envApi(env, '/config-center/certificates'), body, { idempotent: true })

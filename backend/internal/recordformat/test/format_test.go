@@ -48,12 +48,12 @@ func TestFrozenRecordFormat(t *testing.T) {
 }
 
 func TestProtectedParameterVersions(t *testing.T) {
-	for _, value := range []string{recordformat.ParameterPrefix + "payload", recordformat.V1().Envelope.Parameter + "payload", "hiops:v9:unknown", "future:v1:abcdefghijklmnopqrstuvwxyz0123456789"} {
+	for _, value := range []string{"hiops:v1:" + "payload", recordformat.V1().Envelope.Parameter + "payload", "hiops:v9:unknown", "future:v1:abcdefghijklmnopqrstuvwxyz0123456789"} {
 		if !recordformat.Protected(value) {
 			t.Fatal("protected parameter handled as plain text")
 		}
 	}
-	for _, plain := range []string{"release:v1:notes", "v1.2.3", " " + recordformat.ParameterPrefix + "text"} {
+	for _, plain := range []string{"release:v1:notes", "v1.2.3", " " + "hiops:v1:" + "text"} {
 		if recordformat.Protected(plain) {
 			t.Fatal("ordinary parameter blocked")
 		}

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -84,12 +83,12 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		case "POST /system/environments":
 			doc.Schema(ref, wantSchema,
 				[]string{"name"},
-				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				[]string{"maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 				nil)
 		case "PATCH /system/environments/{environment}":
 			doc.Schema(ref, wantSchema,
 				nil,
-				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				[]string{"maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 				nil)
 		case "PUT /system/environments/{environment}/members/{user}":
 			doc.Schema(ref, wantSchema,
@@ -164,36 +163,22 @@ func (syntheticEnvConn) Close() error                        { return nil }
 func (syntheticEnvConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 
 func (syntheticEnvConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM iam_auth_settings") {
+		return contracttest.AuthSettings(), nil
+	}
 	if strings.Contains(query, "FROM iam_sessions") {
-		return &syntheticEnvRows{
-			cols: []string{"id", "name", "username", "is_admin", "last_seen_at"},
-			rows: [][]driver.Value{{"u-synth-admin", "合成管理员", "synthadmin", true, time.Now()}},
+		return &contracttest.Rows{
+			Names:  []string{"id", "name", "username", "is_admin", "last_seen_at"},
+			Values: [][]driver.Value{{"u-synth-admin", "合成管理员", "synthadmin", true, time.Now()}},
 		}, nil
 	}
 	if strings.Contains(query, "FROM env_environments") {
-		return &syntheticEnvRows{
-			cols: []string{"exists"},
-			rows: [][]driver.Value{{true}},
+		return &contracttest.Rows{
+			Names:  []string{"exists"},
+			Values: [][]driver.Value{{true}},
 		}, nil
 	}
-	return &syntheticEnvRows{cols: []string{"v"}}, nil
-}
-
-type syntheticEnvRows struct {
-	cols []string
-	rows [][]driver.Value
-	idx  int
-}
-
-func (r *syntheticEnvRows) Columns() []string { return r.cols }
-func (r *syntheticEnvRows) Close() error      { return nil }
-func (r *syntheticEnvRows) Next(dest []driver.Value) error {
-	if r.idx >= len(r.rows) {
-		return io.EOF
-	}
-	copy(dest, r.rows[r.idx])
-	r.idx++
-	return nil
+	return &contracttest.Rows{Names: []string{"v"}}, nil
 }
 
 func init() {

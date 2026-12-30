@@ -7,7 +7,6 @@ import {
   House,
   Layers,
   Link,
-  Rocket,
   Server,
   Settings,
   ShieldCheck,
@@ -86,28 +85,18 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
-    key: 'release',
-    backendKey: 'release',
-    label: N.release,
-    icon: Rocket,
-    scope: 'env',
-    children: [
-      leaf('release.releases', 'release.releases', 'release/releases', ['release.release:read']),
-      leaf('release.workflows', 'release.workflows', 'release/workflows', ['flow.workflow:read']),
-      leaf('release.schedules', 'release.schedules', 'release/schedules', ['flow.workflow:read']),
-    ],
-  },
-  {
     key: 'apps',
     backendKey: 'deploy',
     label: N.apps,
     icon: Layers,
     scope: 'env',
     children: [
+      leaf('apps.records', 'deploy.records', 'apps/records', ['deploy.record:read']),
       leaf('apps.templates', 'deploy.templates', 'apps/templates', ['deploy.template:read']),
       leaf('apps.runGroups', 'deploy.rungroups', 'apps/run-groups', ['deploy.template:read']),
       leaf('apps.components', 'deploy.components', 'apps/components', ['deploy.template:read']),
-      leaf('apps.stacks', 'deploy.stacks', 'apps/stacks', ['deploy.stack:read']),
+      leaf('apps.workflows', 'deploy.workflows', 'apps/workflows', ['flow.workflow:read']),
+      leaf('apps.schedules', 'deploy.schedules', 'apps/schedules', ['flow.workflow:read']),
     ],
   },
   {
@@ -134,6 +123,10 @@ export const NAV: NavGroup[] = [
     children: [
       leaf('config.items', 'config.items', 'config/items', ['config.item:read']),
       leaf('config.files', 'config.files', 'config/files', ['config.file:read']),
+      leaf('config.manifests', 'config.manifests', 'config/manifests', ['config.file:read']),
+      leaf('config.certificates', 'config.certificates', 'config/certificates', [
+        'config.item:read',
+      ]),
       leaf('config.masterdata', 'config.masterdata', 'config/master-data', ['config.item:read']),
       leaf('config.dictionary', 'config.dictionaries', 'config/dictionary', ['config.item:read']),
     ],

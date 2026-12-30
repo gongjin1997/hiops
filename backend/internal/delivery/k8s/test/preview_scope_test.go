@@ -103,11 +103,11 @@ func minimalPreviewCatalog(t *testing.T) (*sql.DB, *http.ServeMux) {
 	db.SetMaxOpenConns(1)
 	catalogExec(t, db, `CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(user_id text,environment_id text,level text);
- CREATE TABLE env_environments(id text);
+ CREATE TABLE env_environments(id text,deleted_at timestamptz);
  CREATE TABLE delivery_k8s_manifest_revisions(id text,environment_id text,service_name text,status text,source_version_id text);
  CREATE TABLE delivery_product_versions(id text,product text,version text,name text,status text,created_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text,service_name text,deploy_mode text);
- INSERT INTO env_environments VALUES ('one'),('two');
+ INSERT INTO env_environments(id) VALUES ('one'),('two');
  INSERT INTO iam_users VALUES ('reader',false,'active');
  INSERT INTO iam_memberships VALUES ('reader','one','read'),('reader','two','read');
  INSERT INTO delivery_k8s_manifest_revisions VALUES ('r','one','web','active','v1'),('r','two','web','active','v1');

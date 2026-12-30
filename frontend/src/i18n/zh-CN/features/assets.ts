@@ -587,7 +587,7 @@ export const assets = {
       search: '搜索企业、区域或安全域',
       noMatch: '没有匹配的分组',
       empty: '还没有基础数据',
-      emptyDesc: '企业、区域、安全域在“配置管理 › 基础数据”维护。',
+      emptyDesc: '企业、区域、安全域在“配置中心 › 基础数据”维护。',
       code: '编码',
       maintain: '在基础数据中维护',
       denied: '没有读取基础数据的权限。',

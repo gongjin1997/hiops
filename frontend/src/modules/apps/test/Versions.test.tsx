@@ -19,7 +19,7 @@ const history = 'templates/t/versions/v1'
 const access = [
   'deploy.template:read',
   'deploy.template:write',
-  'deploy.stack:read',
+  'deploy.record:read',
   'deploy.stack:execute',
 ]
 const data = (version: string, revision: string, name: string) => ({
@@ -389,7 +389,7 @@ it('迟到的历史详情不会污染另一版本草稿', async () => {
 })
 
 it('栈只读链接固定同号旧修订，禁止修改原件', async () => {
-  mount('stacks/s')
+  mount('records/stacks/s')
   const link = await screen.findByRole('link', { name: /原始修订.*v2/ })
   fireEvent.click(link)
   expect((await field(frozen.name)).disabled).toBe(true)
@@ -399,7 +399,7 @@ it('栈只读链接固定同号旧修订，禁止修改原件', async () => {
 })
 it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async () => {
   mount(
-    'stacks/s',
+    'records/stacks/s',
     (r) =>
       r.path === '/stacks/s'
         ? json({
@@ -411,7 +411,7 @@ it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async (
             ],
           })
         : undefined,
-    ['deploy.stack:read'],
+    ['deploy.record:read'],
   )
   await screen.findByText('rev-old')
   await screen.findByText('rev-first')
@@ -420,7 +420,7 @@ it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async (
 })
 it('建栈按所选版本读取参数，防连点，网络不明时同意图复用幂等键', async () => {
   const pending = delayedResponse()
-  mount('stacks/new?templateId=t', (r) =>
+  mount('records/new?templateId=t', (r) =>
     r.path === '/stacks' && r.method === 'POST' ? pending.promise : undefined,
   )
   await field('v2')
@@ -450,7 +450,7 @@ it.each([
   'templateVersion=v1&templateVersion=v2',
   'templateId=t&templateVersion=v1',
 ])('建栈版本选择有歧义时拒绝自动套用 %s', async (search) => {
-  const { router } = mount('stacks/new?templateId=t&' + search)
+  const { router } = mount('records/new?templateId=t&' + search)
   await screen.findByText(L.unavailable)
   expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
   expect(
@@ -460,14 +460,14 @@ it.each([
   expect(writes()).toHaveLength(0)
 })
 it('建栈仅未指定版本时选当前版本，随后锁定地址', async () => {
-  const { router } = mount('stacks/new?templateId=t')
+  const { router } = mount('records/new?templateId=t')
   await field('v2')
   expect(router.state.location.search).toBe('?templateId=t&templateVersion=v2')
   expect(read(tpl)).toHaveLength(0)
 })
 it.each([
-  ['stacks/new?templateId=t&templateVersion=v1', { ...original, id: 'wrong' }],
-  ['stacks/new?templateId=t&templateVersion=v1', current],
+  ['records/new?templateId=t&templateVersion=v1', { ...original, id: 'wrong' }],
+  ['records/new?templateId=t&templateVersion=v1', current],
   ['templates/t/versions/v1/revisions/rev-old', original],
 ] as const)('详情与请求不一致时不能操作 %s', async (entry, response) => {
   mount(entry, (r) => (r.path === tpl + '/versions/v1' ? json(response) : undefined))
@@ -478,11 +478,11 @@ it.each([
   expect(writes()).toHaveLength(0)
 })
 it('建栈按地址切换版本保留名称并清除旧版覆盖', async () => {
-  const { router } = mount('stacks/new?templateId=t&templateVersion=v1')
+  const { router } = mount('records/new?templateId=t&templateVersion=v1')
   change(await field('v1'), '临时选项')
   change(screen.getByLabelText('堆栈名称'), '门户-演练')
   await act(async () => {
-    await router.navigate(root + 'stacks/new?templateId=t&templateVersion=v2')
+    await router.navigate(root + 'records/new?templateId=t&templateVersion=v2')
   })
   await field('v2')
   expect(screen.queryByDisplayValue('临时选项')).toBeNull()
@@ -490,7 +490,7 @@ it('建栈按地址切换版本保留名称并清除旧版覆盖', async () => {
   expect(writes()).toHaveLength(0)
 })
 it('建栈显式未知版本禁止提交', async () => {
-  mount('stacks/new?templateId=t&templateVersion=gone')
+  mount('records/new?templateId=t&templateVersion=gone')
   await screen.findByText('无法读取指定版本')
   expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
   expect(read(tpl)).toHaveLength(0)
@@ -591,7 +591,7 @@ it('存在运维草稿时取消切版不丢字段，不能直接生成新号', a
   expect(writes()).toEqual([])
 })
 it('指定版本建栈失败恢复参数，换版取消保留、确认清空', async () => {
-  mount('stacks/new?templateId=t&templateVersion=v1', (r) =>
+  mount('records/new?templateId=t&templateVersion=v1', (r) =>
     r.method === 'POST' ? fail(422, '请检查参数') : undefined,
   )
   change(await field('v1'), '手填值')
@@ -824,7 +824,7 @@ it('生产环境删除版本要输入版本号', async () => {
 })
 
 it('没有模板写权限时版本行只有查看和导出', async () => {
-  mount(edit, undefined, ['deploy.template:read', 'deploy.stack:read'])
+  mount(edit, undefined, ['deploy.template:read', 'deploy.record:read'])
   await field(current.name)
   await tab(/^版本/)
   const row = await versionRow('v1')

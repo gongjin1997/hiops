@@ -9,7 +9,6 @@ import (
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -59,7 +58,7 @@ func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), s.DB
 	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
-	if release.ValidReleaseText(node, 128) {
+	if httpx.ValidText(node, 128) {
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
 			httpx.InternalError(w, err)
 			return

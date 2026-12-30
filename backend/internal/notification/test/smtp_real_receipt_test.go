@@ -561,10 +561,10 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 	if !strings.Contains(allSMTP[2].Subject, "服务检查恢复") || !strings.Contains(allSMTP[2].Body, "已恢复") {
 		t.Fatalf("alert recovered smtp content incomplete: %+v", allSMTP[2])
 	}
-	if !strings.Contains(allSMTP[3].Subject, "定时任务成功") || !strings.Contains(allSMTP[3].Body, "https://ops.hiops.local/console/env/main/release/workflows/runs/"+okRun.WorkflowRunID) {
+	if !strings.Contains(allSMTP[3].Subject, "定时任务成功") || !strings.Contains(allSMTP[3].Body, "https://ops.hiops.local/console/env/main/apps/workflows/runs/"+okRun.WorkflowRunID) {
 		t.Fatalf("task succeeded smtp content incomplete: %+v", allSMTP[3])
 	}
-	if !strings.Contains(allSMTP[4].Subject, "定时任务失败") || !strings.Contains(allSMTP[4].Body, "https://ops.hiops.local/console/env/main/release/workflows/runs/"+failRun.WorkflowRunID) || !strings.Contains(allSMTP[4].Body, "review") {
+	if !strings.Contains(allSMTP[4].Subject, "定时任务失败") || !strings.Contains(allSMTP[4].Body, "https://ops.hiops.local/console/env/main/apps/workflows/runs/"+failRun.WorkflowRunID) || !strings.Contains(allSMTP[4].Body, "review") {
 		t.Fatalf("task failed smtp content incomplete: %+v", allSMTP[4])
 	}
 

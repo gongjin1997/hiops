@@ -100,8 +100,8 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
           <SectionTitle
             extra={
               has('flow.workflow:read') && (
-                <TextLink to={envHref(env, `release/workflows/runs/${enc(id)}`)}>
-                  {msg.shell.nav['release.workflows']}
+                <TextLink to={envHref(env, `apps/workflows/runs/${enc(id)}`)}>
+                  {msg.shell.nav['apps.workflows']}
                 </TextLink>
               )
             }

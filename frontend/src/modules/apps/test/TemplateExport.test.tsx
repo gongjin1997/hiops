@@ -1,9 +1,10 @@
 // 模板导出：单个按选定版本下载，多个打成一个 ZIP。文件内容原样来自服务端。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { unzipSync } from 'fflate'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
+import { blobBytes, captureDownloads } from '@/testing/download'
 import { mountEnv, refuse, type Call } from '@/testing/env'
 import { entryName } from '../batchExport/templateArchive'
 import B from '../batchExport/batchExportMessages.json'
@@ -36,20 +37,9 @@ const raw = (id: string) =>
   `{"formatVersion":1, "template":{"name":"${id}","steps":[{"n":9007199254740993}]}}\n`
 const file = (call: Call) => new Response(raw(decodeURIComponent(call.path.split('/')[3])))
 
-let saved: { name: string; blob: Blob }[] = []
+let saved: ReturnType<typeof captureDownloads>
 beforeEach(() => {
-  saved = []
-  let blob: Blob
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((value) => {
-    blob = value as Blob
-    return 'blob:local'
-  })
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    saved.push({ name: this.download, blob })
-  })
+  saved = captureDownloads()
 })
 const mount = (exported: unknown = file) =>
   mountEnv({
@@ -61,13 +51,6 @@ const mount = (exported: unknown = file) =>
       '/deploy/templates/a/versions': versions,
       '/deploy/templates/*/export': exported,
     },
-  })
-const bytes = (blob: Blob) =>
-  new Promise<Uint8Array>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsArrayBuffer(blob)
   })
 const text = (data: Uint8Array) => new TextDecoder().decode(data)
 const rows = () => screen.findAllByRole('row', { name: /示例模板/ })
@@ -86,7 +69,7 @@ it('导出所选版本，带上那个版本的修订，文件内容一个字节�
   fireEvent.click(dialog.getByRole('button', { name: T.export }))
   await waitFor(() => expect(saved).toHaveLength(1))
   expect(saved[0].name).toBe('示例模板-v1.json')
-  expect(text(await bytes(saved[0].blob))).toBe(raw('a'))
+  expect(text(await blobBytes(saved[0].blob))).toBe(raw('a'))
   expect(sent(calls)).toEqual([['/deploy/templates/a/export', { version: 'v1', revision: 'a-v1' }]])
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
@@ -124,7 +107,7 @@ it('批量导出至少选两个；连点只下载一次，ZIP 里每个模板一
     ['/deploy/templates/a/export', { version: 'v2', revision: 'a-v2' }],
     ['/deploy/templates/b%2B/export', { version: 'v2', revision: 'b+-v2' }],
   ])
-  const entries = unzipSync(await bytes(saved[0].blob))
+  const entries = unzipSync(await blobBytes(saved[0].blob))
   expect(Object.entries(entries).map(([name, data]) => [name, text(data)])).toEqual([
     ['001-示例模板-v2.json', raw('a')],
     ['002-示例模板-v2.json', raw('b+')],
@@ -137,7 +120,7 @@ it('有一个已被改过时跳过它，其余照常打包并写明少了几个'
   fireEvent.click(dialog.getByRole('button', { name: B.confirm }))
   await dialog.findByText(B.stale)
   await waitFor(() => expect(saved).toHaveLength(1))
-  expect(Object.keys(unzipSync(await bytes(saved[0].blob)))).toEqual([
+  expect(Object.keys(unzipSync(await blobBytes(saved[0].blob)))).toEqual([
     '001-示例模板-v2.json',
     '003-示例模板-v2.json',
   ])

@@ -1,4 +1,5 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
+import { useIntent } from '../intent'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
@@ -17,7 +18,7 @@ import { parameterError } from '../parameters'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
 import { parseTemplateFile } from '../exportFile'
-import { deployHref, product, useIntent, validVersion } from '../versions/requests'
+import { deployHref, product, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
   Button,

@@ -8,7 +8,7 @@ import { Component } from '../../routes'
 import L from '../messages.json'
 
 const all = [
-  'deploy.stack:read',
+  'deploy.record:read',
   'deploy.template:read',
   'deploy.stackops:execute',
   'ops.record:read',
@@ -39,7 +39,7 @@ const ops = '/deploy/stacks/s/ops'
 const mount = (routes: Record<string, unknown>, o: { perms?: string[]; class?: string } = {}) => {
   const page = mountEnv({
     page: Component,
-    at: 'apps/stacks/s',
+    at: 'apps/records/stacks/s',
     perms: o.perms ?? all,
     env: { class: o.class, name: '生产一区' },
     routes: {
@@ -122,7 +122,7 @@ it('能按作业号查以前的作业；没有运维记录权限时不能查', a
   fireEvent.change(form.getByRole('textbox'), { target: { value: ' old ' } })
   fireEvent.click(form.getByRole('button', { name: L.query }))
   await screen.findByText(msg.status.stackCommandJob.fail)
-  grant(['deploy.stack:read'])
+  grant(['deploy.record:read'])
   await waitFor(() => expect(screen.queryByRole('button', { name: L.lookup })).toBeNull())
   expect(screen.getByRole<HTMLButtonElement>('button', { name: runName('重启') }).disabled).toBe(
     true,

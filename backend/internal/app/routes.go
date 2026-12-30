@@ -11,7 +11,6 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/parameter"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/envapi"
@@ -112,7 +111,7 @@ func (s *Server) buildHandler() http.Handler {
 	relSvc.RegisterRoutes(m)
 	s.OpsService().RegisterBasicAgent(m)
 	nodeSvc.RegisterRoutes(m)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
 	envSvc.RegisterEnvironment(m)
 	flowSvc := s.FlowService()
 	flowSvc.RegisterFlows(m)
@@ -141,13 +140,6 @@ func (s *Server) buildHandler() http.Handler {
 	s.Versions.RegisterRoutes(m)
 	siteSvc := s.Sites
 	siteSvc.RegisterRoutes(m)
-	parameter.API{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.Routes,
-		EnvDB:         s.Envs.Open,
-		ProjectAuth:   iamSvc.Project,
-	}.RegisterRoutes(m)
 	k8s.API{
 		DB:            s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,

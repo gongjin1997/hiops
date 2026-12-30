@@ -142,7 +142,7 @@ try {
   form.set("version", "1.1.0");
   form.set("file", new Blob([payloadText], { type: "text/plain" }), "pkg.txt");
   const art = await req(p + "/artifacts", "POST", form);
-  const cfg = await req(p + "/configs", "POST", {
+  const cfg = await req(p + "/config-center/files", "POST", {
     name: "recover-cfg-" + tag,
     content: JSON.stringify({ environment: "staging", logLevel: "info" }),
   });
@@ -207,7 +207,7 @@ try {
   await until(async () => (await read()).run.state === "succeeded");
   const end = await read();
   assert.equal(end.steps.find((s) => s.key === "install").releaseId, child);
-  const releases = await req(p + "/releases");
+  const { items: releases } = await req(p + "/deploy/records?kind=release");
   assert.equal(
     releases.filter((s) => s.name === "故障恢复部署 " + tag).length,
     1,

@@ -176,7 +176,7 @@ func decodeUpstreamChange(w http.ResponseWriter, r *http.Request, creating bool)
 			body.Errors.Add("alias", "请输入服务别名")
 		} else if len(in.Alias) > maxUpstreamAliasLen {
 			body.Errors.Add("alias", "服务别名长度不能超过 64 个字符")
-		} else if !gatewaySlug.MatchString(in.Alias) {
+		} else if !httpx.ValidSlug(in.Alias) {
 			body.Errors.Add("alias", "服务别名须以字母或数字开头，仅支持字母、数字、下划线和连字符")
 		}
 	}

@@ -1,4 +1,4 @@
-// 配置管理分组内部的小工具：权限、删除确认的级别、代码语言。
+// 配置中心分组内部的小工具：权限、删除确认的级别、代码语言。
 import { useCallback, type ReactNode } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'

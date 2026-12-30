@@ -29,7 +29,6 @@ type Service struct {
 	AllowPasswordAttempt func(r *http.Request) bool
 	SealSecret           func(owner string, plain []byte) ([]byte, error)
 	OpenSecret           func(owner string, ciphertext []byte) ([]byte, error)
-	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
 // SecretOwner binds an authenticator secret to its account.
@@ -213,7 +212,6 @@ func (s Service) HandleGetMyMFA(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	required := s.IsAdminMFARequired != nil && s.IsAdminMFARequired(r.Context(), actor.ID)
 	var enabled bool
 	var recRaw []byte
 	var verifiedAt sql.NullTime
@@ -221,7 +219,7 @@ func (s Service) HandleGetMyMFA(w http.ResponseWriter, r *http.Request) {
 		Scan(&enabled, &recRaw, &verifiedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"enabled": false, "required": required, "recoveryRemaining": 0,
+			"enabled": false, "recoveryRemaining": 0,
 		})
 		return
 	}
@@ -233,7 +231,6 @@ func (s Service) HandleGetMyMFA(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(recRaw, &hashes)
 	resp := map[string]any{
 		"enabled":           enabled,
-		"required":          required,
 		"recoveryRemaining": len(hashes),
 	}
 	if verifiedAt.Valid {
@@ -372,10 +369,6 @@ func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	if actor.SubjectType == store.SubjectTypePersonalToken {
 		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能修改双因素认证设置，请使用浏览器登录会话操作")
-		return
-	}
-	if s.IsAdminMFARequired != nil && s.IsAdminMFARequired(r.Context(), actor.ID) {
-		httpx.Fail(w, http.StatusForbidden, "当前平台策略要求平台管理员必须开启双因素认证")
 		return
 	}
 	if s.AllowPasswordAttempt != nil && !s.AllowPasswordAttempt(r) {

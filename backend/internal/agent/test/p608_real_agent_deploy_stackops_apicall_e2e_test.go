@@ -713,7 +713,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	// Reconcile SAME run across 4 endpoints: /executions/{runId}, /deploy/stacks, /deploy/stacks/{id}, /deploy/stacks/{id}/logs.
 	execResp, execRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/executions/"+primaryStack.ExecutionRunID, nil, nil)
 	stackResp, stackRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID, nil, nil)
-	listResp, listRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks", nil, nil)
+	listResp, listRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/records", nil, nil)
 	logsResp, logsRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/logs", nil, nil)
 	if execResp.StatusCode != 200 || stackResp.StatusCode != 200 || listResp.StatusCode != 200 || logsResp.StatusCode != 200 {
 		t.Fatalf("same-run reconciliation HTTP statuses: exec=%d stack=%d list=%d logs=%d", execResp.StatusCode, stackResp.StatusCode, listResp.StatusCode, logsResp.StatusCode)
@@ -723,12 +723,12 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stackList struct {
-		Items []deployapi.StackListItem `json:"items"`
+		Items []deployapi.DeploymentRecord `json:"items"`
 	}
 	if err := json.Unmarshal(listRaw, &stackList); err != nil {
 		t.Fatal(err)
 	}
-	var matchedListItem *deployapi.StackListItem
+	var matchedListItem *deployapi.DeploymentRecord
 	for i := range stackList.Items {
 		if stackList.Items[i].ID == primaryStack.ID {
 			matchedListItem = &stackList.Items[i]
@@ -736,7 +736,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		}
 	}
 	if matchedListItem == nil {
-		t.Fatal("primary stack absent from GET /deploy/stacks")
+		t.Fatal("primary stack absent from GET /deploy/records")
 	}
 	if stackDetail.Status != execution.StatusSucceeded || matchedListItem.Status != execution.StatusSucceeded ||
 		stackDetail.Run == nil || matchedListItem.StartedAt == "" || matchedListItem.CanRetry ||

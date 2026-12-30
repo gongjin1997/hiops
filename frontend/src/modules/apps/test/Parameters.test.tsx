@@ -44,7 +44,7 @@ const tpl = {
 const other = { ...tpl, id: 't2', name: '另一模板' }
 const root = '/api/v1/environments/a/deploy'
 const detail = root + '/templates/t'
-const stack = 'stacks/new?templateId=t'
+const stack = 'records/new?templateId=t'
 const editor = 'templates/t/edit'
 const sent: { method: string; path: string; body: Record<string, unknown> }[] = []
 const json = (body: unknown) => Response.json(body)
@@ -70,7 +70,7 @@ function mount(
     environmentId: 'a',
     permissions: [
       'deploy.template:read',
-      ...(readonly ? [] : ['deploy.template:write', 'deploy.stack:execute', 'deploy.stack:read']),
+      ...(readonly ? [] : ['deploy.template:write', 'deploy.stack:execute', 'deploy.record:read']),
     ],
   })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
@@ -104,7 +104,7 @@ function mount(
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/apps/*', element: <Component /> },
-      { path: '/console/env/:env/apps/stacks/new-stack', element: <span>参数回执</span> },
+      { path: '/console/env/:env/apps/records/stacks/new-stack', element: <span>参数回执</span> },
     ],
     { initialEntries: ['/console/env/a/apps/' + page] },
   )

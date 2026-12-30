@@ -51,10 +51,16 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
   it('前端帮助页正文与 docs/用户手册.md 完全同源', () => {
     expect(MANUAL_DOC).toEqual(parseManualMarkdown(diskManual))
     expect(MANUAL_DOC.title).toContain('用户手册')
-    expect(MANUAL_DOC.groups.length).toBeGreaterThanOrEqual(14)
+    expect(MANUAL_DOC.groups.map((g) => g.title)).toEqual(
+      expect.arrayContaining([
+        '快速入门与通用操作',
+        expect.stringMatching(/^典型场景/),
+        '常见阻塞与配套文档',
+      ]),
+    )
   })
 
-  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 11 个一级菜单和 43 个二级菜单（含上游服务）', () => {
+  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 10 个一级菜单和 44 个二级菜单（含上游服务）', () => {
     const backendDefs = Array.from(
       navGo.matchAll(
         /Key:\s*"([^"]+)",(?:\s*ParentKey:\s*"([^"]+)",)?\s*DefaultName:\s*"([^"]+)"/g,

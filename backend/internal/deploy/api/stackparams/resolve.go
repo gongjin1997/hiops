@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/recordformat"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,12 +16,10 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery/parameter"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 )
 
 type Definition struct {
@@ -60,12 +57,8 @@ func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
 // Row locks cannot protect a missing key from a concurrent insert. Take a
 // short, nonwaiting SHARE lock on the relevant environment tables only for
 // final admission. A concurrent writer asks the caller to refresh.
-func stabilize(ctx context.Context, tx *sql.Tx, labels bool) error {
-	query := "LOCK TABLE delivery_parameters IN SHARE MODE NOWAIT"
-	if labels {
-		query = "LOCK TABLE config_labels,config_items IN SHARE MODE NOWAIT"
-	}
-	_, err := tx.ExecContext(ctx, query)
+func stabilize(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "LOCK TABLE config_labels,config_items IN SHARE MODE NOWAIT")
 	var pg *pq.Error
 	if errors.As(err, &pg) && pg.Code == "55P03" {
 		return errChanged
@@ -74,56 +67,51 @@ func stabilize(ctx context.Context, tx *sql.Tx, labels bool) error {
 }
 
 type sources struct {
-	Labels   []configcenter.Label
-	Values   []configcenter.LabelValue
-	Global   bool
-	Defaults []parameter.StackDefault
+	Labels  []configcenter.Label
+	Matches map[string][]configcenter.Parameter
 }
 
 func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool) (sources, error) {
 	var s sources
-	for _, p := range []string{perm.PermDeployTemplateRead, perm.PermDeployStackExecute} {
+	for _, p := range []string{perm.PermDeployTemplateRead, perm.PermDeployStackExecute, perm.PermConfigItemRead} {
 		if err := b.allow(ctx, tx, p); err != nil {
 			return s, err
 		}
 	}
-	var err error
-	if len(b.Request.ConfigLabelIDs) > 0 {
-		if err = b.allow(ctx, tx, perm.PermConfigItemRead); err != nil {
-			return s, err
-		}
-		if lock {
-			if err = stabilize(ctx, tx, true); err != nil {
-				return s, err
-			}
-		}
-		s.Labels, s.Values, err = configcenter.ReadLabels(ctx, tx, b.Request.ConfigLabelIDs, keys)
-		return s, err
-	}
-	// The environment row is already held FOR SHARE by templateScope.begin
-	// during admission. A disabled switch never consults global values.
-	err = tx.QueryRowContext(ctx, `SELECT local_deployment_parameters FROM env_environments WHERE id=$1`, b.Env).Scan(&s.Global)
-	if err != nil || !s.Global || len(keys) == 0 {
-		return s, err
-	}
-	if err = b.allow(ctx, tx, perm.PermDeliveryParamRead); err != nil {
-		return s, err
-	}
 	if lock {
-		if err = stabilize(ctx, tx, false); err != nil {
+		if err := stabilize(ctx, tx); err != nil {
 			return s, err
 		}
 	}
-	s.Defaults, err = parameter.ReadStackDefaults(ctx, tx, b.Env, keys)
-	return s, err
-}
-
-func protected(v string) bool {
-	return strings.HasPrefix(v, keyring.AESValuePrefix) || strings.HasPrefix(v, keyring.SM4ValuePrefix) || recordformat.Protected(v)
+	var err error
+	ids := b.Request.ConfigLabelIDs
+	s.Labels, err = configcenter.ReadLabels(ctx, tx, ids)
+	if err != nil {
+		return s, err
+	}
+	services := make([]string, len(keys))
+	if name := b.Request.ServiceName; name != "" {
+		for range keys {
+			services = append(services, name)
+		}
+		keys = append(keys, keys...)
+	}
+	rows, err := configcenter.ReadParameters(ctx, tx, services, keys, ids)
+	if err != nil {
+		return s, err
+	}
+	s.Matches = make(map[string][]configcenter.Parameter)
+	// 查询已按来源优先级排序。只签入实际命中的修订和同级标签冲突。
+	for _, row := range rows {
+		if row.LabelID != "" || len(s.Matches[row.Key]) == 0 {
+			s.Matches[row.Key] = append(s.Matches[row.Key], row)
+		}
+	}
+	return s, nil
 }
 
 func normalize(kind, value string) (string, bool) {
-	if value == "" || protected(value) {
+	if value == "" || configcenter.Protected(value) {
 		return "", false
 	}
 	switch kind {
@@ -191,21 +179,12 @@ func (b Binding) resolve(ctx context.Context, tx *sql.Tx, defs []Definition, loc
 		return out, err
 	}
 	labels := map[string]string{}
-	matches := map[string][]configcenter.LabelValue{}
-	globals := map[string]parameter.StackDefault{}
 	for _, l := range s.Labels {
 		labels[l.ID] = l.Name
 	}
-	for _, x := range s.Values {
-		matches[x.Key] = append(matches[x.Key], x)
-	}
-	for _, x := range s.Defaults {
-		globals[x.Key] = x
-	}
 	for _, d := range defs {
 		item := StackParameterItem{Key: d.Key, Type: d.Kind}
-		rows := matches[d.Key]
-		g, hasGlobal := globals[d.Key]
+		rows := s.Matches[d.Key]
 		switch {
 		case d.Sensitive:
 			item.block(protectedSource)
@@ -214,16 +193,18 @@ func (b Binding) resolve(ctx context.Context, tx *sql.Tx, defs []Definition, loc
 		case len(rows) > 1:
 			item.block(conflict)
 		case len(rows) == 1:
-			if x := rows[0]; x.Sensitive {
+			x := rows[0]
+			switch {
+			case x.Protected:
 				item.block(protectedSource)
-			} else if item.set("label", x.Value); item.Issue == "" {
-				item.LabelID, item.LabelName = x.LabelID, labels[x.LabelID]
-			}
-		case hasGlobal:
-			if !g.Value.Valid {
-				item.block(protectedSource)
-			} else {
-				item.set("global", g.Value.String)
+			case x.LabelID != "":
+				if item.set("label", x.Value); item.Issue == "" {
+					item.LabelID, item.LabelName = x.LabelID, labels[x.LabelID]
+				}
+			case x.Service != "":
+				item.set("service", x.Value)
+			default:
+				item.set("environment", x.Value)
 			}
 		case d.Default != "":
 			item.set("default", d.Default)
@@ -297,10 +278,10 @@ func (p StackParameterPreview) Values(fields *httpx.FieldErrors, inputs map[stri
 				valid = present && ok
 			case "host":
 				s, present, ok := contract.FormatHostParamValue(v)
-				valid = present && ok && !protected(s)
+				valid = present && ok && !configcenter.Protected(s)
 			case "string":
 				s, ok := v.(string)
-				valid = ok && s != "" && !protected(s)
+				valid = ok && s != "" && !configcenter.Protected(s)
 			}
 			if !valid {
 				fields.Add("parameters."+k, "请填写有效手填值或清除覆盖")

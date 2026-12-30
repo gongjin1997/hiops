@@ -102,7 +102,7 @@ func detailURL(base string, id Identity, task *Task) string {
 	}
 	prefix := strings.TrimRight(u.String(), "/") + "/console/env/" + url.PathEscape(id.Environment)
 	if task != nil {
-		return prefix + "/release/workflows/runs/" + url.PathEscape(task.RunID)
+		return prefix + "/apps/workflows/runs/" + url.PathEscape(task.RunID)
 	}
 	return prefix + "/monitor/checks?check=" + url.QueryEscape(id.SourceID)
 }

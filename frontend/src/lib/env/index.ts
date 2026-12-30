@@ -100,7 +100,7 @@ export function sortEnvironments(list: Environment[]): Environment[] {
 }
 
 // 只有页签和分区在切换环境时仍有意义。对象标识可能是任意短名称，不能根据长度或数字判断。
-const sharedSections = new Set(['assets/nodes/inspection', 'config/files/manifests'])
+const sharedSections = new Set(['assets/nodes/inspection'])
 const environmentFilters: Record<string, readonly string[]> = {
   'api/apis': ['appId'],
   'api/calls': ['ruleId'],
@@ -112,7 +112,7 @@ const environmentFilters: Record<string, readonly string[]> = {
   'monitor/metrics': ['route'],
   'ops/commands': ['scriptId'],
   'ops/runs': ['range', 'from', 'to'],
-  'release/releases': ['application'],
+  'apps/records': ['application'],
 }
 
 /** 切换环境保留所在列表和通用筛选。详情与新建页回到所属列表，游标和对象标识不跨环境。 */
@@ -128,7 +128,6 @@ export function switchEnvPath(
   if (match[1] === enc(toEnv)) return pathname + search
   const rest = match[2]?.replace(/\/+$/, '') || 'home'
   if (listPath && rest.startsWith(listPath + '/')) {
-    if (rest.startsWith('config/files/manifests/')) return root + '/config/files/manifests'
     const tab = listPath === 'delivery/params' || listPath === 'assets/topology'
     if (!tab && !sharedSections.has(rest)) return root + '/' + listPath
   }
@@ -146,4 +145,11 @@ export function switchEnvPath(
     }
   }
   return root + '/' + rest + search
+}
+
+type Scoped = { projectId?: string; environmentId?: string; envId?: string }
+export function belongsToEnv(row: unknown, env: string) {
+  if (!row || typeof row !== 'object') return false
+  const r = row as Scoped
+  return [r.projectId, r.environmentId, r.envId].every((v) => v === undefined || v === env)
 }

@@ -28,10 +28,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
@@ -137,12 +138,20 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	// 配置文件每次保存都是新修订，写进去就不能改。
 	var cfg map[string]any
-	identityRequest(t, h, "POST", "/api/v1/environments/main/configs", map[string]any{
+	identityRequest(t, h, "POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "payments-config", "content": "db_pool=32\n",
 	}, admin, 201, &cfg)
 	cfgVersionID, _ := cfg["versionId"].(string)
 	if cfgVersionID == "" {
 		t.Fatalf("expected config version id, got %+v", cfg)
+	}
+	var encoding string
+	var storedConfig []byte
+	if err := envDB.QueryRow(`SELECT content_encoding,contents FROM config_file_revisions WHERE version_id=$1`, cfgVersionID).Scan(&encoding, &storedConfig); err != nil {
+		t.Fatal(err)
+	}
+	if encoding != "sealed" || strings.Contains(string(storedConfig), "db_pool=32") {
+		t.Fatal("配置文件修订应使用环境密钥加密保存")
 	}
 	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
@@ -200,7 +209,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 			Content                    json.RawMessage
 		}
 	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/configs?application=pay-app", nil, admin, 200, &files)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/config-center/files?application=pay-app", nil, admin, 200, &files)
 	if len(files.Items) != 1 {
 		t.Fatalf("pay-app 配置数 %d，预期 1", len(files.Items))
 	}
@@ -218,12 +227,12 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"name": "release-from-pay-config", "application": "pay-app",
 		"artifactId": "p407-art", "configVersionId": appCfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel2)
-	var deliveredCfg string
-	if err := db.QueryRow(`SELECT config_content FROM release_records WHERE id=$1`, rel2["id"]).Scan(&deliveredCfg); err != nil {
+	var version, digest string
+	if err := db.QueryRow(`SELECT config_version_id, config_sha256 FROM release_records WHERE id=$1`, rel2["id"]).Scan(&version, &digest); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(deliveredCfg, "server.port=9090") || !strings.Contains(deliveredCfg, "pay.mode=live") {
-		t.Fatalf("release referencing encrypted revision did not decrypt content: %q", deliveredCfg)
+	if version != appCfgVersionID || digest != releaseHash([]byte("server.port=9090\npay.mode=live\n")) {
+		t.Fatal("encrypted revision not pinned by id and digest")
 	}
 
 	// 环境只接受已定义的设置。
@@ -235,13 +244,12 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	var envView systemEnvironmentView
 	identityRequest(t, h, "POST", testSystemEnvironments, map[string]any{
-		"name":                      "显式配置环境",
-		"class":                     "staging",
-		"description":               "仅显式设置项",
-		"maintenanceReadOnly":       true,
-		"localDeploymentParameters": true,
+		"name":                "显式配置环境",
+		"class":               "staging",
+		"description":         "仅显式设置项",
+		"maintenanceReadOnly": true,
 	}, admin, 201, &envView)
-	if !envView.MaintenanceReadOnly || !envView.LocalDeploymentParameters {
+	if !envView.MaintenanceReadOnly {
 		t.Fatalf("explicit environment settings mismatch: %+v", envView)
 	}
 	identityRequest(t, h, "PATCH", testSystemEnvironments+"/"+envView.ID, map[string]any{

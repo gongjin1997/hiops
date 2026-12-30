@@ -193,7 +193,7 @@ func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 	var cfgResp struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name":    "conc-bin-cfg",
 		"content": "CONC_MODE=true\n",
 	}, http.StatusCreated, &cfgResp)
@@ -400,7 +400,7 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	var cfgResp struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name": "file-bin-cfg", "content": "MODE=file\n",
 	}, http.StatusCreated, &cfgResp)
 	h.ReleaseArtifact("file-bin-1.0.0", "file-bin", artifact.ID, cfgResp.VersionID, h.Agents[0].NodeID)

@@ -1,13 +1,10 @@
-// 配置文件（页面设计「配置文件」，主从模式）：左栏顶部切换“配置文件”“容器清单”。
-// 配置文件按绑定的应用分组，右栏是选中文件的内容：标题行右侧用修订下拉切换查看旧修订，内容铺满右栏（PaneFill）。
-// 第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。没选文件时打开第一个。
-// 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
-// 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
+import { validSegment } from '@/lib/request/identifiers'
+// 配置文件按应用分组，修订对比、保存和恢复共用一个编辑区。
+import { useEffect, useMemo, useState } from 'react'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { CircleAlert, RotateCw, FileText } from 'lucide-react'
+import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
 import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { envHref } from '@/lib/env'
@@ -23,8 +20,6 @@ import {
   type ConfigFile,
   type ConfigSummary,
 } from '../api'
-import { useManifestCluster } from '@/lib/env/manifestCluster'
-import { ContainerManifestsPane } from '../sections/ContainerManifestsPane'
 import { languageOf, useEnvAccess } from '../util'
 import {
   Loading,
@@ -40,10 +35,8 @@ import {
   Notice,
   PageLoading,
   PaneFill,
-  Panel,
   PaneSection,
   SectionTitle,
-  Segmented,
   Select,
   SideList,
   SplitPanel,
@@ -57,107 +50,44 @@ import {
 const F = msg.config.files
 const NAME_RULE = /\.(properties|ya?ml)$/i
 
-export function ConfigFilesPage({ section = 'files' }: { section?: 'files' | 'manifests' }) {
+export function ConfigFilesPage() {
   const { env, can } = useEnvAccess()
-  const navigate = useNavigate()
   const canWrite = can('config.file:write')
-  const cluster = useManifestCluster(env)
-  const location = useLocation()
-  const M = F.manifests
-  const files = envHref(env, 'config/files')
-  if (section === 'manifests' && !cluster.ready) {
-    if (cluster.loading) return <PageLoading split />
-    if (cluster.state !== 'unknown')
-      return <Navigate replace to={files} state={{ fromManifest: env }} />
+  const [search] = useSearchParams()
+  const versionId = search.get('versionId')
+  if (versionId !== null) return <RevisionTarget env={env} versionId={versionId} />
+  return <ConfigFileList key={`${env}:${canWrite}`} env={env} canWrite={canWrite} />
+}
+
+// 从部署回执打开时先按不可变编号定位，避免列表自动选中另一个文件。
+function RevisionTarget({ env, versionId }: { env: string; versionId: string }) {
+  const lookup = useConfigFiles(env, versionId)
+  if (lookup.error) return <ErrorState error={lookup.error} onRetry={() => void lookup.refetch()} />
+  if (!lookup.data) return <PageLoading split />
+  const rows = lookup.data.items
+  const item = rows.length === 1 ? rows[0] : undefined
+  if (
+    !validSegment(item?.id) ||
+    !versionId ||
+    item.versionId !== versionId ||
+    !Number.isSafeInteger(item.version) ||
+    item.version < 1
+  )
     return (
-      <Panel padding="none">
-        <BlockState
-          role="alert"
-          tone="error"
-          icon={<CircleAlert aria-hidden />}
-          title={M.clusterError}
-          action={
-            <>
-              <Button variant="outline" onClick={() => navigate(files)}>
-                {F.sections.files}
-              </Button>
-              <Button variant="outline" onClick={cluster.retry}>
-                <RotateCw aria-hidden />
-                {msg.common.retry}
-              </Button>
-            </>
-          }
-        />
-      </Panel>
+      <BlockState
+        icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
+        title={msg.shell.states.objectGone(F.revisions)}
+      />
     )
-  }
-  const head = cluster.ready ? (
-    <Segmented
-      block
-      value={section}
-      onChange={(v) =>
-        navigate(envHref(env, v === 'manifests' ? 'config/files/manifests' : 'config/files'))
-      }
-      options={[
-        { value: 'files', label: F.sections.files },
-        { value: 'manifests', label: F.sections.manifests },
-      ]}
-      aria-label={F.sectionLabel}
+  return (
+    <Navigate
+      replace
+      to={envHref(env, `config/files/${encodeURIComponent(item.id)}?rev=${item.version}`)}
     />
-  ) : cluster.loading ? null : cluster.state === 'unknown' ? (
-    <Notice
-      type="error"
-      action={
-        <Button variant="link" onClick={cluster.retry}>
-          {msg.common.retry}
-        </Button>
-      }
-    >
-      {M.clusterError}
-    </Notice>
-  ) : location.state?.fromManifest === env ? (
-    <Notice
-      action={
-        can('system.environment:read') && (
-          <Link to={`/console/admin/environments/${encodeURIComponent(env)}/k8s`}>
-            {M.manageCluster}
-          </Link>
-        )
-      }
-    >
-      {cluster.state === 'denied'
-        ? M.clusterDenied
-        : cluster.state === 'disabled'
-          ? M.clusterDisabled
-          : M.clusterMissing}
-    </Notice>
-  ) : null
-  // 两个类别是不同的组件：切换时搜索词和新建抽屉随之重置。
-  return section === 'manifests' ? (
-    <ContainerManifestsPane
-      key={`${env}:${canWrite}:${can('delivery.project:read')}:${can('delivery.param:read')}`}
-      env={env}
-      canWrite={canWrite}
-      head={head}
-      canReadCatalog={can('delivery.project:read')}
-      canReadParams={can('delivery.param:read')}
-      namespace={cluster.namespace}
-      failedTest={cluster.failedTest}
-    />
-  ) : (
-    <ConfigFileList key={`${env}:${canWrite}`} env={env} canWrite={canWrite} head={head} />
   )
 }
 
-function ConfigFileList({
-  env,
-  canWrite,
-  head,
-}: {
-  env: string
-  canWrite: boolean
-  head: ReactNode
-}) {
+function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -170,7 +100,9 @@ function ConfigFileList({
     [files.data, files.isError],
   )
   const selected = all.find((f) => f.id === id)
-  const versions = useConfigFileVersions(env, selected)
+  const empty = !id && !all.length
+  const [search] = useSearchParams()
+  const versions = useConfigFileVersions(env, selected, search.get('rev'))
   usePageCrumbs([selected && { label: selected.name }])
 
   const appName = (slug?: string) =>
@@ -209,7 +141,7 @@ function ConfigFileList({
         <Loading rows={8} />
       </PaneSection>
     )
-  else if (!all.length) {
+  else if (empty) {
     right = (
       <EmptyState
         title={F.emptyTitle}
@@ -242,7 +174,7 @@ function ConfigFileList({
         <FileDetail
           key={selected.id}
           env={env}
-          file={versions.data.items[0]}
+          file={versions.data.current}
           versions={versions}
           appName={appName(selected.application)}
           canWrite={canWrite}
@@ -257,7 +189,6 @@ function ConfigFileList({
         side={
           <SideList
             label={F.listLabel}
-            head={head}
             search={{ value: q, onChange: setQ, placeholder: F.search }}
             groups={groups.map(([app, list]) => ({
               label: appName(app),
@@ -274,7 +205,9 @@ function ConfigFileList({
               if (f) open(f)
             }}
             empty={files.isSuccess ? (all.length > 0 ? F.noMatch : F.emptyTitle) : undefined}
-            create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
+            create={
+              canWrite && !empty ? { label: F.create, onClick: () => setCreating(true) } : undefined
+            }
           />
         }
       >
@@ -337,13 +270,9 @@ function FileDetail({
     if (remoteAdvanced) setReviewing(false)
   }, [remoteAdvanced])
 
-  const rawRev = sp.get('rev')
-  const hasRevParam = rawRev !== null
-  const revParam = rawRev && /^[1-9]\d*$/.test(rawRev) ? Number(rawRev) : undefined
-  const viewing =
-    revParam && revParam !== file.version
-      ? versions.data?.items.find((v) => v.version === revParam)
-      : undefined
+  const hasRevParam = sp.has('rev')
+  const revParam = versions.data?.rev
+  const viewing = versions.data?.viewing
   const revMissing = hasRevParam && revParam !== file.version && versions.isSuccess && !viewing
   const lang = languageOf(file.name)
 
@@ -408,7 +337,6 @@ function FileDetail({
 
   const cancelEdit = useCloseGuard(dirty, exitEdit)
   const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending && !versions.error
-  // 修订 0 是合法的旧修订，不能当空值处理
   const setRev = (v?: number) =>
     setSp(
       (p) => {

@@ -18,6 +18,7 @@ const item = (more: Partial<ConfigItem> = {}): ConfigItem => ({
   sensitive: false,
   description: '主库',
   labelId: 'l1',
+  serviceName: '',
   labelName: '数据库',
   revision: 3,
   updatedBy: 'user:ops',
@@ -33,7 +34,8 @@ const open = (at: string, one = item(), perms = WRITE) =>
     perms,
     routes: {
       '/config-center/labels': {
-        defaultItemCount: 0,
+        serviceCount: 0,
+        environmentCount: 0,
         items: [{ id: 'l1', name: '数据库', description: '', itemCount: 1 }],
       },
       '/config-center/items': { items: [one], total: 1 },
@@ -196,4 +198,23 @@ it('配置项已经删除时说清楚，并能回到配置中心', async () => {
   await page.go('config/items/gone')
   await press(msg.shell.states.backToList(D.backList))
   await waitFor(() => expect(page.at()).toBe('config/items'))
+})
+
+it('从服务参数新建时要求填写服务，提交值与标签互斥', async () => {
+  const page = open('config/items/new?label=service')
+  await screen.findByRole('dialog')
+  fill('key', 'APP_PORT')
+  fill('value', '8080')
+  await press(msg.common.create)
+  await screen.findByText(F.serviceRequired)
+  expect(page.writes()).toEqual([])
+  fill('serviceName', ' orders ')
+  await press(msg.common.create)
+  await closed()
+  expect(page.writes()[0].body).toMatchObject({
+    serviceName: 'orders',
+    key: 'APP_PORT',
+    value: '8080',
+  })
+  expect(page.writes()[0].body).not.toHaveProperty('labelId')
 })

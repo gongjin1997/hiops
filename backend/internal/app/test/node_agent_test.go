@@ -14,9 +14,10 @@ import (
 	"hiops/internal/agent/provision"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
+	"hiops/internal/configcenter"
+	"hiops/internal/deploy/release"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
-	"hiops/internal/release"
 	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"
@@ -1396,11 +1397,12 @@ func TestCatalogCredentialResponse(t *testing.T) {
 func TestCatalogRouteRegistration(t *testing.T) {
 	mux := http.NewServeMux()
 	new(Server).ReleaseService().RegisterCatalog(mux)
+	configcenter.API{}.Register(mux)
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", "/nodes"}, {"POST", "/nodes"},
 		{"POST", "/nodes/n/offline"}, {"POST", "/nodes/n/rotate"},
-		{"GET", "/configs"}, {"POST", "/configs"},
-		{"PUT", "/configs/c"}, {"GET", "/configs/c/versions"},
+		{"GET", "/config-center/files"}, {"POST", "/config-center/files"}, {"GET", "/config-center/files/fetch"},
+		{"PUT", "/config-center/files/c"}, {"GET", "/config-center/files/c/versions"},
 		{"GET", "/artifacts"}, {"POST", "/artifacts"},
 		{"GET", "/artifacts/a/download"},
 	} {

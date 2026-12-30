@@ -21,7 +21,7 @@ func TestPrecheckParameterSnapshotPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE delivery_site_certificates IN ACCESS EXCLUSIVE MODE`); err != nil {
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE config_certificates IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -36,7 +36,7 @@ func TestPrecheckParameterSnapshotPostgres(t *testing.T) {
 	for {
 		var reading bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks
- WHERE relation='delivery_site_certificates'::regclass AND mode='AccessShareLock' AND NOT granted)`).Scan(&reading); err != nil {
+ WHERE relation='config_certificates'::regclass AND mode='AccessShareLock' AND NOT granted)`).Scan(&reading); err != nil {
 			t.Fatal(err)
 		}
 		if reading {

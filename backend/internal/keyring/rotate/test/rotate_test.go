@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
@@ -25,7 +24,6 @@ import (
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/notification"
 	"hiops/internal/ops"
-	"hiops/internal/recordformat"
 	"hiops/internal/testkit"
 )
 
@@ -54,9 +52,6 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	bytea := func(sealed []byte) any { return sealed }
 	plain := func(sealed []byte) any { return base64.StdEncoding.EncodeToString(sealed) }
 	marked := func(sealed []byte) any { return "sealed:" + base64.StdEncoding.EncodeToString(sealed) }
-	param := func(sealed []byte) any {
-		return recordformat.ParameterPrefix + base64.RawStdEncoding.EncodeToString(sealed)
-	}
 	fixtures := map[string]struct {
 		owner  string
 		form   func([]byte) any
@@ -91,8 +86,6 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES('pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,
 			`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','r1','https://api.invalid/','bearer',$1)`},
-		"delivery_parameters.key_value": {parameter.SecretOwner("service", "east", "orders", "DB_PASSWORD"), param,
-			`INSERT INTO delivery_parameters(id,key_name,key_value,sensitive,parameter_type,appid,mapping) VALUES('v1','DB_PASSWORD',$1,true,'service','east','orders')`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
 			`INSERT INTO config_items(id,key,sensitive,secret) VALUES('i1','K',true,$1)`},
 		"config_file_revisions.contents": {configcenter.FileSecretOwner("f1"), bytea,
@@ -110,7 +103,6 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	// Values that are not sealed are not touched.
 	for _, q := range []string{
 		`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
-		`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid) VALUES('v2','PORT','8080','global','east')`,
 		`INSERT INTO config_items(id,key,value) VALUES('i2','PORT','8080')`,
 	} {
 		if _, err := env.ExecContext(ctx, q); err != nil {
@@ -174,7 +166,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"configcenter/items.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go",
+		"configcenter/files.go", "configcenter/items.go", "delivery/site/planning.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}

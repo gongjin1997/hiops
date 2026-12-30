@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/store"

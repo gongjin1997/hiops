@@ -17,7 +17,6 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -87,7 +86,7 @@ sha256,execute_user,param_rules,registry_revision
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
 		return
 	}
-	actualDigest := release.ReleaseHash([]byte(scriptContent))
+	actualDigest := store.SHA256Hex([]byte(scriptContent))
 	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与登记时不一致，无法执行")
 		return
@@ -121,6 +120,12 @@ sha256,execute_user,param_rules,registry_revision
 		statusError(w, err)
 		return
 	}
+	if s.RecordCommandTx != nil {
+		if err := s.RecordCommandTx(ctx, tx, bound, jobID, commandName, actor.ID); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+	}
 	if err := audit.Record(ctx, tx, project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -128,17 +133,6 @@ sha256,execute_user,param_rules,registry_revision
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
-	}
-	if s.RecordExternalChange != nil {
-		actorLabel := strings.TrimSpace(actor.Name)
-		if actorLabel == "" {
-			actorLabel = actor.ID
-		}
-		for _, m := range bound.Members {
-			if strings.TrimSpace(m.HostName) != "" {
-				_ = s.RecordExternalChange(ctx, project, m.HostName, "stack_ops", jobID, "堆栈命令 "+commandName, actorLabel)
-			}
-		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, DeployStackOpsCommandRunResponse{
 		JobID:          jobID,

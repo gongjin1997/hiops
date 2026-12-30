@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -44,7 +44,7 @@ func (s *Service) QueueNodeAction(ctx context.Context, project, actor, action, n
 	if project == "" || actor == "" {
 		return "", false, nil
 	}
-	if !release.ValidReleaseText(project, 128) {
+	if !httpx.ValidText(project, 128) {
 		return "", true, errors.New("本地服务环境标识无效")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -168,7 +168,7 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
    AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.environment_id=d.environment_id AND m.user_id=d.actor AND m.level='manage'))
    AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status='running')
    AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+enroll.ProvisionInFlightClause+`)
- RETURNING d.id,d.action,d.application`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).
+ RETURNING d.id,d.action,d.application`, agent.ID, agent.Project, store.TokenDigest(lease)).
 		Scan(&request.ID, &request.Action, &request.Application)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, err)
@@ -215,7 +215,7 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
  FOR UPDATE`, id, agent.ID, agent.Project).
 		Scan(&action, &hash, &status, &leaseActive, &installed)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!installed && status != "leased" || !leaseActive ||
-		subtle.ConstantTimeCompare([]byte(hash), []byte(release.ReleaseHash([]byte(report.Lease)))) != 1) {
+		subtle.ConstantTimeCompare([]byte(hash), []byte(store.TokenDigest(report.Lease))) != 1) {
 		httpx.Fail(w, http.StatusConflict, "本地服务动作已结束或租约无效")
 		return
 	}
@@ -276,7 +276,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	var input NodeLifecycleOperationRequest
 	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil ||
-		!release.ValidReleaseText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
+		!httpx.ValidText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}

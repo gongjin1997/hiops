@@ -20,7 +20,6 @@ import {
   StatTile,
   StatusTag,
   Tag,
-  toast,
   Toolbar,
   UsageBar,
 } from '@/kit'
@@ -225,6 +224,7 @@ export function DropSample() {
 
 export function EditorSample() {
   const [open, setOpen] = useState(false)
+  const [savedName, setSavedName] = useState('')
   const [form] = Form.useForm<{ name: string }>()
   return (
     <>
@@ -235,10 +235,10 @@ export function EditorSample() {
         <FormEditor
           title={O.editor}
           form={form}
-          initial={{ name: '' }}
+          initial={{ name: savedName }}
           save={(v) => Promise.resolve(v)}
           saved={O.saved}
-          onSaved={(v) => void toast.info(v.name)}
+          onSaved={(v) => setSavedName(v.name)}
           onClose={() => setOpen(false)}
         >
           <Form.Item name="name" label={O.name} rules={[{ required: true, message: O.required }]}>

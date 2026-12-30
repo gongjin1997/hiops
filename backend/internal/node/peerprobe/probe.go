@@ -8,10 +8,10 @@ import (
 
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -186,7 +186,7 @@ func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
  AND NOT EXISTS(SELECT 1 FROM node_agent_installs u WHERE u.node_id=q.source_node AND u.status='leased' AND u.lease_until>=clock_timestamp())
  ORDER BY q.created_at,q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE node_peer_probes p SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '10 seconds'
- FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
+ FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`, agent.ID, agent.Project, store.TokenDigest(lease)).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -223,7 +223,7 @@ func (s *Service) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE node_peer_probes q SET status=$5,finished_at=clock_timestamp(),lease_hash=NULL
  WHERE q.id=$1 AND q.source_node=$2 AND q.environment_id=$3 AND q.status='leased'
- AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets, r.PathValue("id"), agent.ID, agent.Project, release.ReleaseHash([]byte(input.Lease)), input.Status)
+ AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets, r.PathValue("id"), agent.ID, agent.Project, store.SHA256Hex([]byte(input.Lease)), input.Status)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

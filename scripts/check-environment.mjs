@@ -39,7 +39,7 @@ f.set("name", "release-check");
 f.set("version", "1.0");
 const art = await owner(p + "/artifacts", "POST", f, null, 201);
 const cfg = await owner(
-  p + "/configs",
+  p + "/config-center/files",
   "POST",
   { name: "env", content: "MODE=prod" },
   null,
@@ -63,6 +63,7 @@ const spec = {
   configVersionId: cfg.versionId,
 };
 const releases = p + "/releases";
+const releasePage = p + "/deploy/records?kind=release";
 const requester = (await owner("/me")).user, reviewer = (await peer("/me")).user;
 assert.equal(requester.name, "环境验证-" + tag + "-op");
 assert.equal(reviewer.name, "环境验证-" + tag + "-ad");
@@ -76,7 +77,7 @@ assert.ok(
     emptyNodesErr.error.details.fields.some((f) => f?.field === "nodeIds" && typeof f?.message === "string" && f.message.length > 0),
   "empty nodeIds must report 422 details.fields entry for nodeIds",
 );
-assert.deepEqual(await reader(releases), { items: [], next: "" });
+assert.deepEqual(await reader(releasePage), { items: [] });
 
 async function agent(node, path, body = {}) {
   const response = await fetch(origin + "/agent/v1" + path, {
@@ -102,7 +103,7 @@ for (const [i, n] of nodes.entries()) {
   assert.equal(batch.nodes.length, 1, "repeated nodeIds must deduplicate to one node task");
   jobs.push(batch.id);
   assert.equal(batch.status, "queued");
-  assert.equal((await reader(releases)).items.length, jobs.length);
+  assert.equal((await reader(releasePage)).items.length, jobs.length);
   if (i === 0) assert.ok(!(await agent(nodes[1], "/claim")).work);
   const { work } = await agent(n, "/claim");
   assert.equal(work.releaseId, batch.id);
@@ -125,10 +126,10 @@ for (const [i, n] of nodes.entries()) {
 const outside = await manager("/system/environments", "POST",
   { name: "隔离对照-" + tag, class: "development" }, null, 201);
 const other = "/environments/" + outside.id;
-assert.deepEqual(await manager(other + "/releases"), { items: [], next: "" });
+assert.deepEqual(await manager(other + "/deploy/records?kind=release"), { items: [] });
 await manager(other + "/releases/" + jobs[0], "GET", undefined, null, 404);
-await reader(other + "/releases", "GET", undefined, null, 404);
-assert.equal((await reader(releases)).items.length, 2);
+await reader(other + "/deploy/records?kind=release", "GET", undefined, null, 404);
+assert.equal((await reader(releasePage)).items.length, 2);
 console.log("PASS releases: read-only 403, production name missing/wrong 422, empty nodes 422, duplicate nodes deduped, replay 200, changed intent 409, two synthetic HTTP receipts, other environment 404");
 
 // 主机台账：两人同时登记只有一个成功，在用的不能退役，退役的不能再发布。
@@ -160,7 +161,7 @@ assert.deepEqual((await reader(host + "/history")).items.map((x) => x.action),
   ["cmdb.host.retire", "cmdb.host.usage.return", "cmdb.host.usage.register", "cmdb.host.create"]);
 const retired = await owner(releases, "POST", { ...input, name: "退役节点复用" }, randomUUID(), 422);
 assert.ok(retired.error.message.includes(nodes[0].name + "（已退役）"));
-assert.equal((await reader(releases)).items.length, jobs.length);
+assert.equal((await reader(releasePage)).items.length, jobs.length);
 console.log("PASS hosts: concurrent registrations 201/409, returned, retired", found.id);
 const wf = p + "/workflows";
 const fmt = {
@@ -299,13 +300,13 @@ await saveApp(manager, "orders", { name: "重复登记" }, 409);
 assert.equal((await saveApp(manager, "orders", { name: "订单服务", revision: 1 })).revision, 2);
 await saveApp(manager, "orders", { name: "拿旧修订保存", revision: 1 }, 409);
 // 配置文件：同名只有一份，改一次多一个修订，拿旧修订保存要报冲突。
-const service = await owner(p + "/configs", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
-await owner(p + "/configs", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
-const revised = await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
-await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
-const history = (await reader(p + "/configs/" + service.id + "/versions")).items;
+const service = await owner(p + "/config-center/files", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
+await owner(p + "/config-center/files", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
+const revised = await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
+await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
+const history = (await reader(p + "/config-center/files/" + service.id + "/versions")).items;
 assert.deepEqual(history.map((v) => v.version).sort(), [1, 2]);
-const configs = (await reader(p + "/configs")).items;
+const configs = (await reader(p + "/config-center/files")).items;
 assert.equal(history.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
 assert.equal(configs.find((v) => v.versionId === revised.versionId).id, service.id);
 assert.ok(configs.every((v) => !Object.hasOwn(v, "content")));
@@ -335,19 +336,19 @@ for (const [method, path, body] of [
   ["POST", wf + "/runs", arg],
   ["POST", p + "/nodes", { name: "node-d", address: "192.0.2.14" }],
   ["PUT", p + "/applications/orders", { name: "维护中改名", revision: 2 }],
-  ["PUT", p + "/configs/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
+  ["PUT", p + "/config-center/files/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
 ]) {
   const refused = await manager(path, method, body, randomUUID(), 409);
   assert.equal(refused.error.code, "environment_maintenance", path);
 }
-assert.equal((await reader(releases)).items.length, 3);
+assert.equal((await reader(releasePage)).items.length, 3);
 await maintain(false);
 await saveApp(manager, "orders", { name: "订单", revision: 2 });
 console.log("PASS maintenance: reads stay open, release, workflow, node, application and configuration writes 409 until it ends");
-await reader(p + "/configs");
+await reader(p + "/config-center/files");
 const metrics = await reader(p + "/telemetry?hours=1");
 assert.ok(
-  metrics.routes.some((r) => r.route.includes("/configs") && r.calls > 0),
+  metrics.routes.some((r) => r.route.includes("/config-center/files") && r.calls > 0),
 );
 assert.ok(
   metrics.routes.every(
@@ -373,7 +374,7 @@ async function changeMembership(previous, level) {
 }
 const manifest = { ...confirmedInput, name: "受限发布", application: "limited" };
 const downgraded = await changeMembership(owner, "read");
-assert.equal((await downgraded(releases)).items.length, 3);
+assert.equal((await downgraded(releasePage)).items.length, 3);
 await downgraded(releases, "POST", manifest, randomUUID(), 403);
 await downgraded(memberURI, "PUT", { level: "operate" }, null, 404);
 const authorized = await changeMembership(downgraded, "operate");
@@ -388,7 +389,7 @@ const cancel = releases + "/" + issued.id + "/cancel";
 await reader(cancel, "POST", {}, null, 403);
 assert.equal((await authorized(cancel, "POST", {})).status, "cancelled");
 const removed = await changeMembership(authorized, null);
-await removed(releases, "GET", undefined, null, 404);
+await removed(releasePage, "GET", undefined, null, 404);
 await removed(releases, "POST", manifest, randomUUID(), 404);
 const journal = await reader(p + "/releases/" + issued.id + "/events");
 assert.ok(journal.items.length);
@@ -400,11 +401,11 @@ assert.equal(
     .items.length,
   0,
 );
-const page1 = await reader(p + "/releases?limit=1");
+const page1 = await reader(releasePage + "&limit=1");
 assert.equal(page1.items.length, 1);
-assert.ok(page1.next);
+assert.ok(page1.nextCursor);
 const page2 = await reader(
-  p + "/releases?limit=1&before=" + encodeURIComponent(page1.next),
+  releasePage + "&limit=1&before=" + encodeURIComponent(page1.nextCursor),
 );
 assert.equal(page2.items.length, 1);
 assert.equal(page1.items[0].id, issued.id);
@@ -412,7 +413,7 @@ assert.equal(page2.items[0].id, cancelledJob.id);
 assert.notEqual(page1.items[0].id, page2.items[0].id);
 const totals = await reader(p + "/overview?days=7&timezone=Asia%2FTokyo");
 // U01 keeps all-time release counts separate from the daily independent executions.
-const { items: published } = await reader(releases);
+const { items: published } = await reader(releasePage);
 assert.ok(published.every(r => r.nodeCount > 0 && !("nodes" in r) && !("events" in r)));
 assert.equal(totals.total, 4);
 assert.equal(totals.active, 0);

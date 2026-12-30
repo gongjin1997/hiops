@@ -1146,6 +1146,22 @@ func TestStackOperationAuditRollbackPostgres(t *testing.T) {
  CREATE TRIGGER stop_stack_event BEFORE INSERT ON audit_env_events
  FOR EACH ROW WHEN (NEW.action LIKE 'deploy.%') EXECUTE FUNCTION suppress_stack_event()`
 	const resume = "DROP TRIGGER stop_stack_event ON audit_env_events"
+	t.Run("inventory write", func(t *testing.T) {
+		f := commandFixture(t, 60)
+		f.svc.RecordCommandTx = func(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, job, cmd, actor string) error {
+			var queued bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM ops_jobs WHERE id=$1)", job).Scan(&queued); err != nil || !queued {
+				t.Fatal("not in queue transaction", err)
+			}
+			return fmt.Errorf("inventory unavailable")
+		}
+		binding := f.read(t, newURL)["commandBinding"].(string)
+		f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, binding), 500)
+		var jobs int
+		if err := f.db.QueryRow("SELECT count(*) FROM ops_jobs WHERE requester='operator'").Scan(&jobs); err != nil || jobs != 0 {
+			t.Fatal("untracked job committed", jobs, err)
+		}
+	})
 	t.Run("config and queue", func(t *testing.T) {
 		f := commandFixture(t, 60)
 		binding := f.read(t, newURL)["commandBinding"].(string)

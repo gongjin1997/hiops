@@ -1,8 +1,10 @@
-// 配置管理分组的路由（DESIGN.md「导航」、页面设计「配置管理」）：/console/env/{env}/config/…
+// 配置中心分组的路由（DESIGN.md「导航」、页面设计「配置中心」）：/console/env/{env}/config/…
 import { Navigate, Route, Routes, useLocation } from '@/lib/router'
+import { CertificatesPage } from './pages/CertificatesPage'
 import { ConfigCenterPage } from './pages/ConfigCenterPage'
 import { ConfigItemDetailPage } from './pages/ConfigItemDetailPage'
 import { ConfigItemFormPage } from './pages/ConfigItemFormPage'
+import { ContainerManifestsPage } from './pages/ContainerManifestsPage'
 import { ConfigFilesPage } from './pages/ConfigFilesPage'
 import { MasterDataPage } from './pages/MasterDataPage'
 import { DictionaryPage } from './pages/DictionaryPage'
@@ -19,8 +21,9 @@ export function Component() {
   return (
     <>
       <Routes location={background ?? location}>
+        <Route path="certificates" element={readItem(<CertificatesPage />)} />
         <Route path="items" element={readItem(<ConfigCenterPage />)} />
-        {/* 配置项只有 5 个字段，表单是对话框（DESIGN.md「弹出层」）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
+        {/* 表单是对话框（DESIGN.md「弹出层」）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
         <Route
           path="items/new"
           element={writeItem(
@@ -42,11 +45,8 @@ export function Component() {
         />
         <Route path="files" element={readFile(<ConfigFilesPage />)} />
         <Route path="files/:id" element={readFile(<ConfigFilesPage />)} />
-        <Route path="files/manifests" element={readFile(<ConfigFilesPage section="manifests" />)} />
-        <Route
-          path="files/manifests/:service"
-          element={readFile(<ConfigFilesPage section="manifests" />)}
-        />
+        <Route path="manifests" element={readFile(<ContainerManifestsPage />)} />
+        <Route path="manifests/:service" element={readFile(<ContainerManifestsPage />)} />
         <Route path="master-data" element={readItem(<MasterDataPage />)} />
         <Route path="dictionary" element={readItem(<DictionaryPage />)} />
         <Route index element={<Navigate to="items" replace />} />

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
@@ -15,7 +14,6 @@ import (
 	"hiops/internal/iam/totp"
 	"hiops/internal/notification"
 	"hiops/internal/ops"
-	"hiops/internal/recordformat"
 )
 
 // sealedColumn is one place that keeps sealed values. Rotation and
@@ -41,7 +39,6 @@ type textForm struct {
 var (
 	plainText  = &textForm{encoding: base64.StdEncoding}
 	sealedText = &textForm{prefix: "sealed:", encoding: base64.StdEncoding}
-	paramText  = &textForm{prefix: recordformat.ParameterPrefix, encoding: base64.RawStdEncoding}
 )
 
 var sealedColumns = []sealedColumn{
@@ -109,11 +106,6 @@ var sealedColumns = []sealedColumn{
 		name: "env_api_call_rules.credentials_encrypted", env: true, table: "env_api_call_rules", id: []string{"id"}, value: "credentials_encrypted",
 		text:  plainText,
 		owner: func(env string, c []string) string { return apicall.RuleSecretOwner(env, c[0]) },
-	},
-	{
-		name: "delivery_parameters.key_value", env: true, table: "delivery_parameters", id: []string{"id"}, value: "key_value",
-		where: "key_value LIKE '" + recordformat.ParameterPrefix + "%'", extra: []string{"parameter_type", "appid", "mapping", "key_name"}, text: paramText,
-		owner: func(_ string, c []string) string { return parameter.SecretOwner(c[1], c[2], c[3], c[4]) },
 	},
 	{
 		name: "config_items.secret", env: true, table: "config_items", id: []string{"id"}, value: "secret",

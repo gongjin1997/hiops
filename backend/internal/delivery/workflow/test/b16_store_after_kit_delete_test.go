@@ -821,7 +821,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Rollback()
-	if _, err := lock.ExecContext(ctx, "LOCK TABLE delivery_site_certificates,delivery_site_param_values IN ACCESS EXCLUSIVE MODE"); err != nil {
+	if _, err := lock.ExecContext(ctx, "LOCK TABLE config_certificates,delivery_site_param_values IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 	next := makePlan(short)

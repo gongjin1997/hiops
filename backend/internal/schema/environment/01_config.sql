@@ -44,7 +44,7 @@ CREATE TABLE config_master_data (
 );
 CREATE UNIQUE INDEX config_master_data_code ON config_master_data (parent_id, code) NULLS NOT DISTINCT WHERE code <> '';
 
--- 配置标签。没有标签的配置项算在默认标签里。
+-- 标签用于显式覆盖。服务参数和环境参数不带标签。
 CREATE TABLE config_labels (
  id text PRIMARY KEY,
  name text NOT NULL CONSTRAINT config_labels_name UNIQUE,
@@ -57,6 +57,7 @@ CREATE TABLE config_labels (
 CREATE TABLE config_items (
  id text PRIMARY KEY,
  label_id text REFERENCES config_labels ON DELETE RESTRICT,
+ service_name text NOT NULL DEFAULT '' CHECK (length(service_name)<=128 AND (service_name='' OR label_id IS NULL)),
  key text NOT NULL,
  value text NOT NULL DEFAULT '',
  secret bytea,
@@ -66,7 +67,7 @@ CREATE TABLE config_items (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK (CASE WHEN sensitive THEN value = '' AND secret IS NOT NULL ELSE secret IS NULL END),
- CONSTRAINT config_items_key UNIQUE NULLS NOT DISTINCT (label_id, key)
+ CONSTRAINT config_items_key UNIQUE NULLS NOT DISTINCT (label_id, service_name, key)
 );
 
 -- 配置项的每次修改，只能加不能改。敏感的值不进历史。
@@ -74,6 +75,7 @@ CREATE TABLE config_item_revisions (
  item_id text,
  revision integer CHECK (revision>0),
  label_name text NOT NULL,
+ service_name text NOT NULL,
  key text NOT NULL,
  value text NOT NULL,
  sensitive boolean NOT NULL CHECK (NOT sensitive OR value=''),

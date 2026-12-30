@@ -5,11 +5,13 @@ import type { ConfigItem, ConfigItemBatchRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { type Call, mountEnv, refuse } from '@/testing/env'
 import { fieldEl } from '@/testing/field'
+import { stubTableWidth } from '@/testing/table'
 import { Component } from '../routes'
 
 const T = msg.config
 const labels = {
-  defaultItemCount: 2,
+  serviceCount: 0,
+  environmentCount: 2,
   items: [{ id: 'l1', name: '数据库', description: '库地址', itemCount: 30 }],
 }
 const row = (id: string, more: Partial<ConfigItem> = {}): ConfigItem => ({
@@ -19,6 +21,7 @@ const row = (id: string, more: Partial<ConfigItem> = {}): ConfigItem => ({
   sensitive: false,
   description: '',
   labelId: 'l1',
+  serviceName: '',
   labelName: '数据库',
   revision: 3,
   updatedBy: 'user:ops',
@@ -66,6 +69,23 @@ it('标签、搜索和翻页都交给服务端，敏感值不显示', async () =
   await waitFor(() =>
     expect(page.lastQuery('/config-center/items')).toMatchObject({ q: 'pool', labelId: 'l1' }),
   )
+})
+
+it('空配置列表只有一个新建配置项按钮，1280 宽度下默认列放得下', async () => {
+  const pane = 733
+  stubTableWidth(pane)
+  mountEnv({
+    page: Component,
+    at: 'config/items',
+    perms: ['config.item:read', 'config.item:write'],
+    routes: {
+      '/config-center/labels': { environmentCount: 0, serviceCount: 0, items: [] },
+      '/config-center/items': { items: [], total: 0 },
+    },
+  })
+  await screen.findByText(T.items.emptyTitle)
+  expect(screen.getAllByRole('button', { name: T.items.create })).toHaveLength(1)
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(pane)
 })
 
 it('只能查看的人没有任何写入口', async () => {
@@ -125,6 +145,12 @@ it('批量粘贴先看改动再整批保存，带上预览的编号', async () =
       { key: 'port', action: 'same', before: '1' },
     ],
   }))
+  // 标签列表尚未返回时禁止提交，避免把用户选定的标签退回到环境范围。
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: T.paste.action }).hasAttribute('disabled')).toBe(
+      false,
+    ),
+  )
   await press(T.paste.action)
   await press(T.paste.preview)
   await screen.findByText(T.paste.required)
@@ -180,4 +206,26 @@ it('粘贴的内容和现在一样时没有保存按钮', async () => {
   await paste('a=1')
   await screen.findByText(T.paste.same)
   expect(screen.queryByRole('button', { name: /保存/ })).toBeNull()
+})
+
+it('按参数范围查询，服务批量预览和确认必须使用同一服务', async () => {
+  const page = open('config/items?label=service')
+  await screen.findByText('key.a')
+  expect(page.lastQuery('/config-center/items')).toMatchObject({ scope: 'service' })
+  page.answer('POST /config-center/items/batch', ({ body }: Call) => ({
+    previewId: 'svc',
+    saved: !!body.previewId,
+    items: [{ key: 'PORT', action: 'create', before: '' }],
+  }))
+  await press(T.paste.action)
+  await paste('PORT=9000')
+  await screen.findByText(T.itemForm.serviceRequired)
+  expect(page.writes()).toEqual([])
+  fireEvent.change(screen.getByLabelText(new RegExp(T.itemForm.service)), {
+    target: { value: 'orders' },
+  })
+  await press(T.paste.preview)
+  await press(T.paste.save(1))
+  await waitFor(() => expect(page.writes()).toHaveLength(2))
+  expect(page.writes().map((w) => w.body.serviceName)).toEqual(['orders', 'orders'])
 })

@@ -316,7 +316,7 @@ def verify_restored_version_api(
                 got.get("path") != exp["relPath"]
                 or got.get("checksum_sha256") != exp["sha256"]
                 or int(got.get("size") or 0) != int(exp["size"])
-                or got.get("storageLocation") != exp["storageLocation"]
+                or "storageLocation" in got
                 or not got.get("transferred")
             ):
                 raise AssertionError(f"restored version artifact metadata mismatch at {origin}: got={got} want={exp}")
