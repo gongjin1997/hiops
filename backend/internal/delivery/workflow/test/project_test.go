@@ -1241,7 +1241,7 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 	}
 	before := planState(t, h)
 	for _, tc := range []struct{ suffix, method string }{
-		{"", "PATCH"}, {"/plan", "POST"}, {"/plan", "POST"}, {"/actions/replan", "POST"},
+		{"", "PATCH"}, {"/plan", "POST"}, {"/actions/replan", "POST"},
 	} {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			body := map[string]any{"expectedProjectUpdatedAt": old.UpdatedAt, "forceReinstallServices": []string{"lab"}}

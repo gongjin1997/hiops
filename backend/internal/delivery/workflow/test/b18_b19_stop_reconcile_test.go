@@ -83,16 +83,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	// Start execution and wait until Agent starts the sleep script.
 	var started workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	sleepPID := waitFileInt(t, pidFile, 15*time.Second)
+	sleepPID := waitScriptPID(t, h, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(sleepPID, syscall.SIGKILL) })
 
 	// Abandoning a running project must not stop its active process.
@@ -206,7 +197,6 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.Execution
 	envDB := h.EnvDB()
 
 	tmpDir := t.TempDir()
@@ -249,16 +239,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	var startedA workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedA)
 
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	pidA := waitFileInt(t, pidFile, 15*time.Second)
+	pidA := waitScriptPID(t, h, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(pidA, syscall.SIGKILL) })
 
 	// Kill Agent while script is running, then stop project so dispatched target becomes unconfirmed!
@@ -339,16 +320,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB)
 	origRunID := startedB.ExecutionRunID
 
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	pidB := waitFileInt(t, pidFile, 15*time.Second)
+	pidB := waitScriptPID(t, h, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(pidB, syscall.SIGKILL) })
 
 	h.StopAgent(h.Agents[0])
@@ -407,10 +379,8 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 //  3. Skipping a pending/failed/cancelled depended-on service returns affectedDownstreamServices
 //     (direct + transitive) and annotates downstream plan items with "依赖的服务已跳过".
 func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
-	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.Execution
 
 	pidFile := filepath.Join(t.TempDir(), "b21.pid")
 	doneFlag := filepath.Join(t.TempDir(), "b21.done")
@@ -519,16 +489,7 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 	itemB2 := itemBySvc(planned2.Items, "svc-b")
 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	pid := waitFileInt(t, pidFile, 15*time.Second)
+	pid := waitScriptPID(t, h, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 
 	// While running: skipping running svc-a OR pending svc-b MUST return 409!

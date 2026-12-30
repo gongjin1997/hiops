@@ -45,14 +45,23 @@ func processAlive(pid int) bool {
 	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
-func waitFileInt(t *testing.T, path string, timeout time.Duration) int {
+// Keep advancing until the child actually starts, including when the node
+// needs another poll. Pass nil when dispatch is deliberately paused elsewhere.
+func waitScriptPID(t *testing.T, h *sampleproduct.ClusterHarness, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for ctx.Err() == nil {
+		if raw, err := os.ReadFile(path); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
 				return pid
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if h != nil {
+			if _, err := h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID); err != nil {
+				t.Fatalf("advance before child startup: %v", err)
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -119,16 +128,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started1)
 
 	// Advance kernel until the script step is actually dispatched and running on Agent (PID file appears).
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile1); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	sleepPID := waitFileInt(t, pidFile1, 15*time.Second)
+	sleepPID := waitScriptPID(t, h, pidFile1)
 	if !processAlive(sleepPID) {
 		t.Fatalf("Case 1: expected sleep child PID %d alive before cancel", sleepPID)
 	}
@@ -300,16 +300,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	var started3 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p3.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started3)
 
-	go func() {
-		for range 40 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile3); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	offPID := waitFileInt(t, pidFile3, 15*time.Second)
+	offPID := waitScriptPID(t, h, pidFile3)
 	t.Cleanup(func() { _ = syscall.Kill(offPID, syscall.SIGKILL) })
 
 	// Disconnect Agent process before cancelling!
@@ -612,16 +603,7 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
 	origRunID := started.ExecutionRunID
 
-	go func() {
-		for range 60 {
-			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
-			if _, err := os.Stat(pidFile); err == nil {
-				return
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}()
-	sleepPID := waitFileInt(t, pidFile, 15*time.Second)
+	sleepPID := waitScriptPID(t, h, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(sleepPID, syscall.SIGKILL) })
 	if !processAlive(sleepPID) {
 		t.Fatalf("expected net-a child PID %d alive before TCP cut", sleepPID)
@@ -923,7 +905,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	if !strings.HasPrefix(extRefA, "basic:") {
 		t.Fatalf("Case A: expected basic externalRef, got %q", extRefA)
 	}
-	pidA := waitFileInt(t, pidFileA, 15*time.Second)
+	pidA := waitScriptPID(t, nil, pidFileA)
 	if !processAlive(pidA) {
 		t.Fatalf("Case A: expected real agent child sleep PID %d alive before stop", pidA)
 	}
