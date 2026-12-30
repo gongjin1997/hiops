@@ -47,8 +47,13 @@ func ValidateAuditRetentionDays(days int) error {
 
 var auditPartitionNamePattern = regexp.MustCompile(`^(audit_platform_logs|audit_env_events)_y(\d{4})m(\d{2})$`)
 
+func monthStartUTC(t time.Time) time.Time {
+	year, month, _ := t.UTC().Date()
+	return time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
+}
+
 func withinPrecreatedMonthWindow(occurredAt, now time.Time) bool {
-	base := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	base := monthStartUTC(now)
 	end := base.AddDate(0, 3, 0)
 	ts := occurredAt.UTC()
 	return !ts.Before(base) && ts.Before(end)
@@ -70,13 +75,14 @@ func EnsureAuditMonthPartition(ctx context.Context, db DBExec, parentTable strin
 // and the next 3 months (covering >= current + next 2 months) for both unified audit tables.
 // It runs at startup, before anything is recorded, and in the periodic maintenance task.
 func EnsureUpcomingAuditPartitions(ctx context.Context, db DBExec, now time.Time) error {
-	base := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	base := monthStartUTC(now)
 	for _, parent := range []string{"audit_platform_logs", "audit_env_events"} {
-		for offset := 0; offset <= 3; offset++ {
-			var partName string
-			if err := db.QueryRowContext(ctx, `SELECT hiops_ensure_audit_month_partition($1, $2)`, parent, base.AddDate(0, offset, 0)).Scan(&partName); err != nil {
-				return err
-			}
+		// Batch each parent separately. Compute month boundaries in UTC even
+		// when the database session observes daylight saving time.
+		if _, err := db.ExecContext(ctx, `SELECT hiops_ensure_audit_month_partition($1,
+            (($2::timestamptz AT TIME ZONE 'UTC') + m * interval '1 month') AT TIME ZONE 'UTC')
+            FROM generate_series(0, 3) AS months(m)`, parent, base); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1,6 +1,8 @@
 package audit_test
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +50,53 @@ func TestAuditWriteFailsWhenTablesMissingInsteadOfSilentSkip(t *testing.T) {
 		Outcome:      "success",
 	}); err == nil {
 		t.Fatal("expected RecordEnv to return an error when audit_env_events does not exist")
+	}
+}
+
+type partitionCalls struct {
+	*sql.Tx
+	calls int
+}
+
+func (c *partitionCalls) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+	c.calls++
+	return c.Tx.ExecContext(ctx, q, args...)
+}
+
+func (c *partitionCalls) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	c.calls++
+	return c.Tx.QueryRowContext(ctx, q, args...)
+}
+
+func TestAuditPartitionWindowUTCPostgres(t *testing.T) {
+	ctx := t.Context()
+	tx, err := testkit.Platform(t).BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SET LOCAL TIME ZONE 'America/Los_Angeles'`); err != nil {
+		t.Fatal(err)
+	}
+	// Local January, UTC December. December starts in November in the SQL session.
+	now := time.Date(2033, 12, 31, 23, 57, 0, 0, time.UTC).In(time.FixedZone("UTC+8", 8*3600))
+	for range 2 {
+		db := partitionCalls{Tx: tx}
+		if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, &db, now); err != nil {
+			t.Fatal(err)
+		}
+		if db.calls != 2 {
+			t.Fatalf("expected one statement per parent, got %d calls", db.calls)
+		}
+	}
+	for _, parent := range []string{"audit_platform_logs", "audit_env_events"} {
+		var parts string
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(string_agg(right(c.relname,7),',' ORDER BY c.relname),'')
+            FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid
+            WHERE i.inhparent=$1::regclass AND right(c.relname,7) BETWEEN '2033m11' AND '2034m04'`, parent).Scan(&parts)
+		if err != nil || parts != "2033m12,2034m01,2034m02,2034m03" {
+			t.Fatalf("%s UTC window %q err=%v", parent, parts, err)
+		}
 	}
 }
 
