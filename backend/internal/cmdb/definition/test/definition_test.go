@@ -9,6 +9,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -335,7 +336,7 @@ func TestNamedAssetWritesPostgres(t *testing.T) {
 			skipped := func(verb, method, path string) {
 				t.Helper()
 				n := assettest.Audits(t, s.ClusterHarness, "cmdb.%")
-				resume := assettest.SkipWrite(t, s.EnvDB(), verb, tc.table)
+				resume := testkit.SkipWrite(t, s.EnvDB(), verb, tc.table)
 				status, _ := assettest.JSON(t, s.ClusterHarness, method, path, tc.fields)
 				resume()
 				if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.%") != n {

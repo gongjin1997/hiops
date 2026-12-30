@@ -3,7 +3,6 @@ package assettest
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -257,25 +257,10 @@ func RefuseSkippedDelete(t *testing.T, h *sampleproduct.ClusterHarness, path, ta
 	t.Helper()
 	db := h.EnvDB()
 	before := Audits(t, h, action)
-	resume := SkipWrite(t, db, "DELETE", table)
+	resume := testkit.SkipWrite(t, db, "DELETE", table)
 	status, _ := JSON(t, h, http.MethodDelete, path, nil)
 	resume()
 	if count := Audits(t, h, action) - before; status != http.StatusInternalServerError || count != 0 {
 		t.Errorf("skipped delete on %s: HTTP %d, extra audits %d", table, status, count)
-	}
-}
-
-// SkipWrite makes the test database skip a write until the returned function runs.
-func SkipWrite(t *testing.T, db *sql.DB, event, table string) func() {
-	t.Helper()
-	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION skip_asset_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER skip_asset_write BEFORE `+event+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_asset_write()`); err != nil {
-		t.Fatal(err)
-	}
-	return func() {
-		t.Helper()
-		if _, err := db.ExecContext(t.Context(), `DROP TRIGGER skip_asset_write ON `+table+`; DROP FUNCTION skip_asset_write()`); err != nil {
-			t.Fatal(err)
-		}
 	}
 }

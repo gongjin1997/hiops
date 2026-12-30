@@ -7,6 +7,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -238,7 +239,7 @@ func TestHostBatchPostgres(t *testing.T) {
 	skipUse := func(op, suffix string, body map[string]any) {
 		t.Helper()
 		before := assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%")
-		resume := assettest.SkipWrite(t, s.EnvDB(), op, "cmdb_host_uses")
+		resume := testkit.SkipWrite(t, s.EnvDB(), op, "cmdb_host_uses")
 		status, _ := assettest.JSON(t, s.ClusterHarness, http.MethodPost, s.env+"/hosts"+path+suffix, body)
 		resume()
 		if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%") != before {
@@ -428,7 +429,7 @@ func TestHostWriteAtomicPostgres(t *testing.T) {
 			if test.table == "node_agents" {
 				db = s.DB
 			}
-			resume := assettest.SkipWrite(t, db, "UPDATE", test.table)
+			resume := testkit.SkipWrite(t, db, "UPDATE", test.table)
 			status, _ := assettest.JSON(t, s.ClusterHarness, method, s.env+"/hosts"+path, body)
 			resume()
 			if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.host.%") != count {

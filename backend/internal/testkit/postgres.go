@@ -227,3 +227,18 @@ func SaveDeliveryFile(t testing.TB, db *sql.DB, key, content string) {
 		return library.Save(t.Context(), tx, "test", key, strings.NewReader(content), int64(len(content)))
 	})
 }
+
+// SkipWrite makes the test database skip a write until the returned function runs.
+func SkipWrite(t *testing.T, db *sql.DB, event, table string) func() {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION skip_test_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_test_write BEFORE `+event+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_test_write()`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), `DROP TRIGGER skip_test_write ON `+table+`; DROP FUNCTION skip_test_write()`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
