@@ -55,7 +55,7 @@ func (s *Service) rolloutInputs(ctx context.Context, p Project, items []PlanItem
 }
 
 func rolloutItem(it *PlanItem) bool {
-	return it.Action != ActionSkip && it.Action != ActionCheck && !(it.Action == ActionRemove && it.ScriptName == "")
+	return it.Action != ActionSkip && it.Action != ActionCheck && !it.manualRemoval()
 }
 
 func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) execution.StepPolicy {

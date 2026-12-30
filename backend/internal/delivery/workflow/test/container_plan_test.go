@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -37,6 +38,25 @@ data:
 		"product": "container-product", "name": "container-inputs", "scenario": "deploy", "targetVersionId": "container-v",
 	}, 201, &p)
 	return p
+}
+
+func TestPlanContainerWithoutScriptLockPostgres(t *testing.T) {
+	h, _ := containerPlanHarness(t)
+	p := seedContainerProject(t, h, 1)
+	lock, err := h.EnvDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if err := store.LockScripts(t.Context(), lock, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+	if err != nil || len(plan.Items) != 1 || plan.Items[0].RenderDigest == "" {
+		t.Fatalf("container plan blocked by unrelated script writer: items=%d err=%v", len(plan.Items), err)
+	}
 }
 
 func TestPlanContainerInputSnapshotPostgres(t *testing.T) {

@@ -14,12 +14,12 @@ import (
 	"github.com/lib/pq"
 )
 
-// PlanRegistration checks the actor before the workflow takes any row locks.
-// It is single-use and never accepts a task-supplied account.
+// PlanRegistration pins the caller and the set of host services in the project transaction.
 type PlanRegistration struct {
 	target registrationTarget
 	actor  registrationActor
 	tx     *sql.Tx
+	hosts  map[ServiceKey]bool
 }
 
 func planRegistryError(err error) error {
@@ -37,38 +37,36 @@ func planRegistryError(err error) error {
 	return &httpx.ReleaseError{Status: status, Message: "无法完成当前环境的版本脚本登记"}
 }
 
-func (s *Service) PreparePlanRegistration(ctx context.Context, env, actorID, actorName, actorType string) (*PlanRegistration, error) {
-	actor := registrationActor{actorID, actorName, actorType}
-	target, err := s.registrationTarget(ctx, env, actor, RegisterVersionScriptsRequest{})
-	if err != nil {
-		return nil, planRegistryError(err)
+// LockPlanVersions checks current permissions before the workflow locks the
+// project. Only a plan that dispatches host scripts needs the script registry.
+func LockPlanVersions(ctx context.Context, tx *sql.Tx, env string, caller httpx.Actor, execute bool, hosts map[ServiceKey]bool) (*PlanRegistration, error) {
+	if tx == nil || env == "" {
+		return nil, planRegistryError(errRegistrationConflict)
 	}
-	return &PlanRegistration{target: target, actor: actor}, nil
-}
-
-// LockTx serializes with native script writers and pins the live subject,
-// membership and storage mapping until the caller's transaction ends.
-func (p *PlanRegistration) LockTx(ctx context.Context, tx *sql.Tx, execute bool) error {
-	if p.tx != nil || tx == nil {
-		return planRegistryError(errRegistrationConflict)
-	}
-	if err := p.target.lock(ctx, tx, p.actor); err != nil {
-		return planRegistryError(err)
+	p := &PlanRegistration{
+		tx: tx, hosts: hosts, target: registrationTarget{env: env},
+		actor: registrationActor{caller.ID, caller.Username, caller.SubjectType},
 	}
 	permission := perm.PermDeliveryProjectWrite
 	if execute {
 		permission = perm.PermDeliveryProjectExecute
 	}
-	if err := p.actor.allow(ctx, tx, p.target.env, permission); err != nil {
-		return planRegistryError(err)
+	if len(hosts) > 0 {
+		if err := p.target.lock(ctx, tx, p.actor); err != nil {
+			return nil, planRegistryError(err)
+		}
+		if err := p.actor.allow(ctx, tx, env, permission); err != nil {
+			return nil, planRegistryError(err)
+		}
+	} else if err := p.actor.lock(ctx, tx, env, permission); err != nil {
+		return nil, planRegistryError(err)
 	}
-	p.tx = tx
-	return nil
+	return p, nil
 }
 
 // Resolve uses the workflow transaction exclusively. The caller rolls back on
 // any failure. Reusing an existing run only verifies its current registrations.
-func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []string, hosts map[ServiceKey]bool, verifyOnly bool) (map[string]ProductVersion, error) {
+func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []string, verifyOnly bool) (map[string]ProductVersion, error) {
 	if p.tx == nil {
 		return nil, planRegistryError(errRegistrationConflict)
 	}
@@ -93,9 +91,10 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 			return nil, planRegistryError(sql.ErrNoRows)
 		}
 		// 计划只登记本次主机服务的脚本。双模式选择容器后，节点脚本不参与容器发布。
-		if hosts != nil {
-			pv.Scripts = slices.DeleteFunc(slices.Clone(pv.Scripts), func(sc ScriptEntry) bool { return !hosts[ServiceKey{VersionID: id, Name: sc.Service}] })
+		if len(p.hosts) == 0 {
+			continue
 		}
+		pv.Scripts = slices.DeleteFunc(slices.Clone(pv.Scripts), func(sc ScriptEntry) bool { return !p.hosts[ServiceKey{VersionID: id, Name: sc.Service}] })
 		if len(pv.Scripts) > 0 {
 			scripted = append(scripted, pv)
 		}

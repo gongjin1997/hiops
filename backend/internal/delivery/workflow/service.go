@@ -552,7 +552,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 	}
 
 	// All preloaded inputs are compared again under the registry and project locks.
-	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "start", actor.ID, actor.Username, actor.SubjectType)
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, execItems, "start", actor)
 	if err != nil {
 		return Project{}, err
 	}
@@ -606,7 +606,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 	var kernelItems []PlanItem
 	var manualRemoveIDs []string
 	for _, it := range execItems {
-		if it.Action == ActionRemove && it.ScriptName == "" {
+		if it.manualRemoval() {
 			manualRemoveIDs = append(manualRemoveIDs, it.ID)
 		} else {
 			kernelItems = append(kernelItems, it)
@@ -1036,7 +1036,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
 		return Project{}, err
 	}
 	canReuseRun := inputs.previous != nil && !ov.UseLatestParams && !hasOverrides && !slices.ContainsFunc(preToRetry, func(it PlanItem) bool { return it.ExecutionID == "" })
-	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actor.ID, actor.Username, actor.SubjectType)
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, preToRetry, "retry", actor)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1260,7 +1260,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	if err := req.checkItemAttempt(it.AttemptCount); err != nil {
 		return Project{}, err
 	}
-	if it.Action == ActionRemove && it.ScriptName == "" && it.ExecutionStatus == execution.StatusSucceeded {
+	if it.manualRemoval() && it.ExecutionStatus == execution.StatusSucceeded {
 		// Already confirmed: a repeated click or retried request gets the same result.
 		if err := tx.Rollback(); err != nil {
 			return Project{}, err
@@ -1270,7 +1270,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	if err := req.checkProjectSnapshot(proj); err != nil {
 		return Project{}, err
 	}
-	if it.Action != ActionRemove || it.ExecutionStatus != ExecStatusPendingManualConfirm || it.ScriptName != "" {
+	if !it.manualRemoval() || it.ExecutionStatus != ExecStatusPendingManualConfirm {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}
 	}
 	if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {

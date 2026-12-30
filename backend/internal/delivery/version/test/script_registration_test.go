@@ -871,19 +871,17 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 	}
 	run := func(verify bool) error {
 		t.Helper()
-		batch, err := h.Server.Versions.PreparePlanRegistration(ctx, h.EnvID, "initial-admin", "tester", "")
-		if err != nil {
-			t.Fatal(err)
-		}
 		tx, err := h.DB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err := batch.LockTx(ctx, tx, true); err != nil {
+		hosts := map[version.ServiceKey]bool{{VersionID: "platform"}: true, {VersionID: "local"}: true, {VersionID: "other"}: true}
+		batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, httpx.Actor{ID: "initial-admin", Username: "tester"}, true, hosts)
+		if err != nil {
 			t.Fatal(err)
 		}
-		versions, err := batch.Resolve(ctx, "sample", []string{"platform", "empty", "local", "other", "platform"}, nil, verify)
+		versions, err := batch.Resolve(ctx, "sample", []string{"platform", "empty", "local", "other", "platform"}, verify)
 		if err != nil {
 			return err
 		}
@@ -928,20 +926,17 @@ func TestPlanSourceVersionLocksPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	ctx := t.Context()
-	batch, err := h.Server.Versions.PreparePlanRegistration(ctx, h.EnvID, "initial-admin", "tester", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	refs := version.Labels{"platform": "v2", "local": "v1"}
-	if batch.CheckSources(ctx, "sample", refs) == nil {
+	if new(version.PlanRegistration).CheckSources(ctx, "sample", refs) == nil {
 		t.Fatal("source check before registration lock")
 	}
-	if err := batch.LockTx(ctx, tx, false); err != nil {
+	batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, httpx.Actor{ID: "initial-admin", Username: "tester"}, false, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := batch.CheckSources(ctx, "sample", refs); err != nil {

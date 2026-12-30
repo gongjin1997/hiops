@@ -171,15 +171,19 @@ func planChanged() error {
 	return &GateError{Status: http.StatusConflict, Message: "工程或计划项已改变，请刷新后重试"}
 }
 
+func (it *PlanItem) manualRemoval() bool { return it.Action == ActionRemove && it.ScriptName == "" }
+
 // Acquire the registry lock before locking the project. A waiter must see
 // both authorization changes and edits made while it was waiting.
-func (s *Service) beginPlanChange(ctx context.Context, before Project, old []PlanItem, command, actorID, actorName, actorType string) (*sql.Tx, *version.PlanRegistration, error) {
+func (s *Service) beginPlanChange(ctx context.Context, before Project, old, work []PlanItem, command string, actor httpx.Actor) (*sql.Tx, *version.PlanRegistration, error) {
 	if s.VersionService == nil {
 		return nil, nil, registrationGate(nil)
 	}
-	batch, err := s.VersionService.PreparePlanRegistration(ctx, before.EnvID, actorID, actorName, actorType)
-	if err != nil {
-		return nil, nil, registrationGate(err)
+	hosts := map[version.ServiceKey]bool{}
+	for _, it := range work {
+		if it.TargetKind == "host" && needsExecution(it) && it.PlanIssue == "" && !it.manualRemoval() {
+			hosts[version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}] = true
+		}
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -191,7 +195,8 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 			tx.Rollback()
 		}
 	}()
-	if err := batch.LockTx(ctx, tx, command != "plan"); err != nil {
+	batch, err := version.LockPlanVersions(ctx, tx, before.EnvID, actor, command != "plan", hosts)
+	if err != nil {
 		return nil, nil, registrationGate(err)
 	}
 	locked, err := s.lockProjectRowTx(ctx, tx, before.EnvID, before.ID)
@@ -221,7 +226,6 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 // executable plan items select versions (including live removal sources).
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
-	hosts := map[version.ServiceKey]bool{}
 	var rollback []*PlanItem
 	manual := version.Labels{}
 	for i := range items {
@@ -233,7 +237,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		if it.EnvID != p.EnvID || it.ProjectID != p.ID || it.ToVersionID == "" {
 			return planChanged()
 		}
-		if it.Action == ActionRemove && it.ScriptName == "" {
+		if it.manualRemoval() {
 			// Manual removal is evidence only. Validate the live source even
 			// though it has no executable script to register.
 			if err := lockSourceTx(ctx, tx, p, *it, it.ToVersionID, it.ArtifactDigest); err != nil {
@@ -243,9 +247,6 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			continue
 		}
 		ids = append(ids, it.ToVersionID)
-		if it.TargetKind == "host" {
-			hosts[version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}] = true
-		}
 		if it.Action == ActionRollback && !isDatabaseRollback(*it) {
 			rollback = append(rollback, it)
 		}
@@ -256,7 +257,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if len(ids) == 0 {
 		return nil
 	}
-	versions, err := batch.Resolve(ctx, p.Product, ids, hosts, verifyOnly)
+	versions, err := batch.Resolve(ctx, p.Product, ids, verifyOnly)
 	if err != nil {
 		return registrationGate(err)
 	}
@@ -269,7 +270,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		}
 	}
 	for _, it := range items {
-		if !needsExecution(it) || it.PlanIssue != "" || it.Action == ActionRemove && it.ScriptName == "" {
+		if !needsExecution(it) || it.PlanIssue != "" || it.manualRemoval() {
 			continue
 		}
 		pv := versions[it.ToVersionID]

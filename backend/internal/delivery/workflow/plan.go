@@ -172,7 +172,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		p.planningDigest = site.PlanningRevision(pv.Services, bindings, p.SelectedServices)
 	}
 
-	tx, batch, err := s.beginPlanChange(ctx, before, old, command, actorID, actorName, actorType)
+	tx, batch, err := s.beginPlanChange(ctx, before, old, items, command, httpx.Actor{ID: actorID, Username: actorName, SubjectType: actorType})
 	if err != nil {
 		return DeliveryPlan{}, err
 	}

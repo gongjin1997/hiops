@@ -432,9 +432,12 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		t.Fatalf("expected synthetic product version with >=3 services, got %d", len(pv.Services))
 	}
 
-	// Bind every service in pv to a synthetic host so planning produces deterministic items for every service.
+	// Bind only host services. The database service uses its own connection.
 	bindings := make([]map[string]any, 0, len(pv.Services))
 	for i, sv := range pv.Services {
+		if !sv.Supports("host") {
+			continue
+		}
 		bindings = append(bindings, map[string]any{
 			"serviceName": sv.Name,
 			"hosts":       []string{"lab-node-" + string(rune('1'+i))},
@@ -688,7 +691,7 @@ func TestDeliveryProjectSelectionPermissionsAndCrossEnvPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
-	svcA := pv.Services[0].Name
+	svcA := "cfg-core"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
