@@ -431,10 +431,8 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
     retry: false,
   })
 
-// A version sync can create templates and pending revisions independently.
 export const versionSyncKeys = (env: string) =>
   [
-    [env, 'apps', 'templates'],
     [env, 'apps', 'step-types'],
     [env, 'config', 'k8s-manifests'],
     [env, 'home', 'attention'],

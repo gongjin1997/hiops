@@ -1263,10 +1263,8 @@ export interface DeployTemplateListItem {
   id: string;
   name: string;
   parameterCount: number;
-  readOnly: boolean;
   revision: string;
   runnable: boolean;
-  sourceVersionId?: string;
   stepCount: number;
   updatedAt: string;
   updatedByName?: string;
@@ -3998,7 +3996,6 @@ export interface StackLogs {
 
 export interface StackMember {
   key: string;
-  sourceVersionId?: string;
   templateId: string;
   templateName: string;
   templateRevision: string;
@@ -4109,7 +4106,6 @@ export interface StackRecord {
   runGroupName?: string;
   runGroupVersion?: string;
   serviceName?: string;
-  sourceVersionId?: string;
   startedAt?: string;
   status: string;
   templateId?: string;
@@ -4298,9 +4294,7 @@ export interface TemplateRecord {
   id: string;
   name: string;
   parameters: TemplateParam[];
-  readOnly: boolean;
   revision: string;
-  sourceVersionId?: string;
   steps: TemplateStep[];
   updatedAt: string;
   version: string;
@@ -4334,10 +4328,8 @@ export interface TemplateVersionRow {
   current: boolean;
   deployCount: number;
   description: string;
-  readOnly: boolean;
   revision: string;
   runGroups: RunGroupReference[];
-  sourceVersionId?: string;
   stepCount: number;
   updatedAt: string;
   updatedBy: string;

@@ -15,7 +15,4 @@ type Service struct {
 	CredentialKey string
 	// OpenEnvDB returns the pool on the tables of one environment.
 	OpenEnvDB func(ctx context.Context, env string) (*sql.DB, error)
-	// OnCreated runs in the transaction that creates an environment, after its
-	// tables.
-	OnCreated func(ctx context.Context, tx *sql.Tx, envID string) error
 }

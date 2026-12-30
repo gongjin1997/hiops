@@ -265,9 +265,9 @@ type VersionScriptsView struct {
 }
 
 // RegisterVersionScriptsRequest registers version scripts (Z5). SyncOnly
-// retries bundled templates and manifests without changing registration.
+// retries container manifest proposals without changing registration.
 type RegisterVersionScriptsRequest struct {
-	SyncOnly    bool   `json:"syncOnly,omitempty" label:"仅重试模板和清单同步"`
+	SyncOnly    bool   `json:"syncOnly,omitempty" label:"仅重试容器清单同步"`
 	Comment     string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 	ExecuteUser string `json:"executeUser,omitempty" label:"执行账号" maxLength:"32"`
 }

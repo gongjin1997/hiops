@@ -19,8 +19,6 @@ export type Draft = {
 }
 export type Selection = { version?: string; revision?: string }
 
-export const product = (row?: { readOnly?: boolean; sourceVersionId?: string }) =>
-  !!(row?.readOnly || row?.sourceVersionId)
 /** 至少有一个启用的步骤才能部署。 */
 export const runnable = (steps: TemplateStep[]) => steps.some((step) => !step.disable)
 

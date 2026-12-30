@@ -1,15 +1,11 @@
 package api
 
 import (
-	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hiops/internal/agentproto"
-	"maps"
 	"net/http"
 	"strings"
 
@@ -166,89 +162,6 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 	return true
 }
 
-func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
-	cfg := maps.Clone(src)
-	if cfg == nil {
-		cfg = map[string]any{}
-	}
-	if rawRef, ok := cfg["connectionRef"].(string); ok {
-		if m := contract.ParamReference.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
-			key := m[1]
-			def := c.definitions[key]
-			if def.Sensitive {
-				e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
-				return nil, false
-			}
-			if def.Type != contract.ParamTypeString {
-				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
-				return nil, false
-			}
-			cfg["connectionRef"] = strings.TrimSpace(c.values[key])
-		}
-	}
-	return cfg, true
-}
-
-type boundVersionSQL struct {
-	VersionID string `json:"versionId"`
-	SQLFile   string `json:"sqlFile"`
-	SHA256    string `json:"sha256"`
-}
-
-func loadVersionSQLDigest(ctx context.Context, controlDB *sql.DB, versionID, sqlFile string) (string, string, error) {
-	if controlDB == nil || strings.TrimSpace(versionID) == "" || strings.TrimSpace(sqlFile) == "" {
-		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
-	}
-	rows, err := controlDB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
-FROM delivery_version_files f
-JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready'
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($2, '/')
-LIMIT 2`, versionID, sqlFile)
-	if err != nil {
-		return "", "", err
-	}
-	defer rows.Close()
-	var storedSHA, content string
-	count := 0
-	for rows.Next() {
-		count++
-		if count > 1 {
-			return "", "来源产品版本中存在多个同名 SQL 文件，无法唯一确定", nil
-		}
-		if err := rows.Scan(&storedSHA, &content); err != nil {
-			return "", "", err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", "", err
-	}
-	if count != 1 {
-		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
-	}
-	sum := sha256.Sum256([]byte(content))
-	actual := hex.EncodeToString(sum[:])
-	if actual != storedSHA {
-		return "", "来源产品版本 SQL 文件摘要校验失败", nil
-	}
-	return actual, "", nil
-}
-
-func (c stepContext) verifyVersionSQLFile(e stepErrors, cfg map[string]any) {
-	sqlFile, _ := cfg["sqlFile"].(string)
-	if strings.TrimSpace(sqlFile) == "" || c.sourceVersionID == "" || c.controlDB == nil {
-		return
-	}
-	_, msg, err := loadVersionSQLDigest(c.ctx, c.controlDB, c.sourceVersionID, sqlFile)
-	if err != nil {
-		e.config("sqlFile", "无法核实来源产品版本中的已登记 SQL 文件")
-		return
-	}
-	if msg != "" {
-		e.config("sqlFile", msg)
-	}
-}
-
 func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
 	var out map[string]any
 	var err error
@@ -277,7 +190,6 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	// Templates that came with a product version are not checked when they are saved.
 	seenKeys := make(map[string]bool, len(tpl.Steps))
 	c.env = a.envID
-	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
@@ -295,40 +207,15 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if st.Disable {
 			continue
 		}
-		if st.Type == "sendFile" && c.sourceVersionID != "" {
-			e.config("repositoryFileId", "仓库文件仅适用于本环境的普通模板")
+		typ := st.Type
+		if typ == "sqlTool" && !st.checkSQLShape(st.Config, e) {
 			continue
 		}
-		var raw json.RawMessage
-		var err error
-		typ := st.Type
-		if typ == "sqlTool" {
-			cfg := st.Config
-			if c.sourceVersionID != "" {
-				resolved, ok := c.resolveVersionSQLConfig(e, cfg)
-				if !ok {
-					continue
-				}
-				cfg = resolved
-			}
-			raw, err = json.Marshal(cfg)
-			if err != nil {
-				return nil, err
-			}
-			if !st.checkSQLShape(cfg, e) {
-				continue
-			}
-			a.checkStep(fields, member, i, typ, raw)
-			if c.sourceVersionID != "" {
-				c.verifyVersionSQLFile(e, cfg)
-			}
-		} else {
-			raw, err = json.Marshal(st.Config)
-			if err != nil {
-				return nil, err
-			}
-			a.checkStep(fields, member, i, typ, raw)
+		raw, err := json.Marshal(st.Config)
+		if err != nil {
+			return nil, err
 		}
+		a.checkStep(fields, member, i, typ, raw)
 		switch typ {
 		case execution.APICallType:
 			raw = nil // only prepareAPISpecs can populate a sealed request

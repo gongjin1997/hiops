@@ -5,7 +5,7 @@ import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import { product, validVersion, type useVersions } from './requests'
+import { validVersion, type useVersions } from './requests'
 import L from './messages.json'
 import {
   type Column,
@@ -73,10 +73,9 @@ export function VersionSelect({
 const groupNames = (r: TemplateVersionRow) =>
   r.runGroups.map((g) => g.name + ' · ' + g.version).join(msg.common.listSep)
 
-/** 删除禁用的原因：当前版本、产品版本、被组合模板引用的版本不能删（页面设计「部署模板」）。 */
+/** 删除禁用的原因：当前版本和被组合模板引用的版本不能删（页面设计「部署模板」）。 */
 function deleteBlocked(r: TemplateVersionRow) {
   if (r.current) return L.deleteCurrent
-  if (product(r)) return L.deleteProduct
   return r.runGroups.length ? L.deleteReferenced + groupNames(r) : undefined
 }
 
@@ -99,7 +98,6 @@ export function VersionTable({
       <DescriptionList
         columns={2}
         items={[
-          { label: T.cols.source, value: product(r) ? T.sourceVersion : T.sourceLocal },
           { label: L.revision, value: <CopyText value={r.revision} head={12} /> },
           {
             label: msg.apps.editor.description,

@@ -89,7 +89,7 @@ it.each([
 it('一行写清版本、部署次数和更新时间，窄屏时不显示最后更新人', async () => {
   stubTableWidth(NARROW_TABLE)
   mount('apps/templates')
-  expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', T.sourceLocal, '7']))
+  expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', '7']))
   expect(screen.queryByRole('columnheader', { name: V.by })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: C.columnSettings }))
   const columns = within(await screen.findByRole('list', { name: C.columnSettings }))

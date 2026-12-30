@@ -28,7 +28,6 @@ const data = (version: string, revision: string, name: string) => ({
   revision,
   name,
   description: name + '说明',
-  readOnly: false,
   parameters: [
     { key: 'flag', label: name + '选项', type: 'bool', defaultValue: 'false' },
     { key: 'mode', label: name + '模式', type: 'string', defaultValue: version },
@@ -76,12 +75,7 @@ function delayedResponse() {
 }
 const writes = () => calls.filter((r) => r.method !== 'GET')
 const read = (path: string) => calls.filter((r) => r.method === 'GET' && r.path === path)
-function mount(
-  entry = edit,
-  reply?: Reply,
-  permissions = access,
-  head: typeof current & { sourceVersionId?: string } = current,
-) {
+function mount(entry = edit, reply?: Reply, permissions = access, head: typeof current = current) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   qc.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
   qc.setQueryData(envKeys.list, [{ id: 'a', name: '甲区', class: 'staging' }])
@@ -103,7 +97,7 @@ function mount(
     if (path === '/step-types')
       return json({ items: [{ type: 'startStep', available: true, displayName: '启动' }] })
     if (path === '/templates') {
-      const { id, name, version, revision, readOnly, sourceVersionId } = head
+      const { id, name, version, revision } = head
       return json({
         items: [
           {
@@ -111,8 +105,6 @@ function mount(
             name,
             version,
             revision,
-            readOnly,
-            sourceVersionId,
             stepCount: head.steps.length,
             parameterCount: head.parameters.length,
             runnable: true,
@@ -220,7 +212,6 @@ it('按真实版本列出引用、计数和更新人，历史只读，按版本�
   await choose('选择模板版本', 'v1')
   expect((await field(original.name)).disabled).toBe(true)
   expect(screen.queryByText('保存模板')).toBeNull()
-  expect(screen.queryByText(/该模板归属产品/)).toBeNull()
   await tab(/堆栈运维/)
   expect(read(tpl + '/stack-ops').map((c) => c.url.searchParams.get('version'))).toEqual([
     'v2',
@@ -349,19 +340,14 @@ it('保存返回 500 时显示请求短号，隐藏内部原因并保留草稿',
   expect(screen.queryByText('模板已保存')).toBeNull()
   expect(writes()).toHaveLength(1)
 })
-it('产品只能另存独立环境模板，精确指定源版本及修订', async () => {
-  mount(edit, (r) => (r.method === 'POST' ? fail(409, '未复制') : undefined), access, {
-    ...current,
-    readOnly: true,
-    sourceVersionId: 'product',
-  })
-  await field(current.name)
-  expect(screen.queryByText('保存模板') || screen.queryByText('另存为新版本')).toBeNull()
+it('历史模板另存独立副本，精确指定源版本及修订', async () => {
+  mount(history, (r) => (r.method === 'POST' ? fail(409, '未复制') : undefined))
+  await field(original.name)
   await click('另存为')
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0].path).toBe(tpl + '/save-as')
-  expect(writes()[0].url.searchParams.get('version')).toBe('v2')
-  expect(writes()[0].url.searchParams.get('revision')).toBe(current.revision)
+  expect(writes()[0].url.searchParams.get('version')).toBe('v1')
+  expect(writes()[0].url.searchParams.get('revision')).toBe(original.revision)
 })
 it('无写权不显示新版本与副本入口', async () => {
   mount(history, undefined, ['deploy.template:read'])

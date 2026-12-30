@@ -27,20 +27,18 @@ import (
 // The same projection runs at save time and at admission. Only the latter
 // supplies parameter values and resolves the file body for the existing adapter.
 type stepContext struct {
-	key, tokenID    string
-	env             string
-	ctx             context.Context
-	db              *sql.DB
-	controlDB       *sql.DB
-	actor           string
-	confirm         string
-	sourceVersionID string
-	sealedParams    map[string]bool
-	configTargets   map[string]bool
-	definitions     map[string]contract.TemplateParam
-	values          map[string]string
-	component       bool
-	run             bool
+	key, tokenID  string
+	env           string
+	ctx           context.Context
+	db            *sql.DB
+	actor         string
+	confirm       string
+	sealedParams  map[string]bool
+	configTargets map[string]bool
+	definitions   map[string]contract.TemplateParam
+	values        map[string]string
+	component     bool
+	run           bool
 }
 
 // hostToken is one reference to a host parameter, optionally with the picked positions.
@@ -139,38 +137,6 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 	})
 }
 
-func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error) {
-	if !c.run || c.sourceVersionID == "" || digest == "" || c.controlDB == nil || c.db == nil {
-		return "", nil
-	}
-	var inVersion bool
-	if err := c.controlDB.QueryRowContext(c.ctx, `SELECT EXISTS(
- SELECT 1 FROM delivery_version_scripts s
- JOIN delivery_product_versions v ON v.id = s.version_id
- WHERE s.version_id=$1 AND v.status='ready'
-   AND lower(s.sha256)=$2)`, c.sourceVersionID, digest).Scan(&inVersion); err != nil {
-		return "", err
-	}
-	if !inVersion {
-		return "", nil
-	}
-	var user string
-	err := c.db.QueryRowContext(c.ctx, `SELECT coalesce(execute_user,'')
- FROM ops_scripts WHERE script_status='approved' AND lower(sha256)=$1
- ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, digest).Scan(&user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	user = strings.TrimSpace(user)
-	if !contract.IACFileUserRegex.MatchString(user) {
-		return "", nil
-	}
-	return user, nil
-}
-
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	var in contract.ScriptInput
 	if !e.decode(&in) || !contract.CheckScriptParams(e.st.Config, e.config) {
@@ -189,13 +155,6 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		return nil, nil
 	}
 	typ, digest := in.Source(e.config)
-	if c.run && c.sourceVersionID != "" && strings.TrimSpace(in.User) == "" && validDigest(digest) {
-		resolvedUser, err := c.resolveVersionScriptExecUser(digest)
-		if err != nil {
-			return nil, err
-		}
-		in.User = resolvedUser
-	}
 	execUser(e, in.User)
 	params := in.Params
 	in.Params = make(map[string]string, len(params))

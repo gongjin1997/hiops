@@ -36,7 +36,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,v.source_version_id,v.updated_at,v.updated_by,
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,v.updated_at,v.updated_by,
  jsonb_array_length(v.steps),jsonb_array_length(v.parameters),
  EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $2 OFFSET $3`,
 		page.Query, page.PageSize, page.Offset())
@@ -51,12 +51,12 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		var editor string
 		var t DeployTemplateListItem
 		var updated time.Time
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &t.SourceVersionID, &updated, &editor,
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &updated, &editor,
 			&t.StepCount, &t.ParameterCount, &t.Runnable); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
-		t.UpdatedAt, t.ReadOnly = wireTime(updated), t.SourceVersionID != ""
+		t.UpdatedAt = wireTime(updated)
 		items = append(items, t)
 		ids, editors = append(ids, t.ID), append(editors, editor)
 	}
@@ -181,7 +181,6 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := source
-	t.SourceVersionID = ""
 	t.Name = orDefault(in.Name, source.Name+"-本地副本")
 	t.Version = orDefault(in.Version, source.Version)
 	t.Description = orDefault(in.Description, source.Description)
@@ -262,10 +261,6 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	current, err := readTemplate(r.Context(), scope.db, id, "", "")
 	if err != nil {
 		writeFailure(w, r, err)
-		return
-	}
-	if current.ReadOnly {
-		writeFailure(w, r, errReadOnly)
 		return
 	}
 	var in DeployTemplateUpdateRequest
@@ -354,17 +349,15 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 
 // TemplateVersionRow is one row of GET .../templates/{id}/versions.
 type TemplateVersionRow struct {
-	Version         string              `json:"version"`
-	Revision        string              `json:"revision"`
-	Description     string              `json:"description"`
-	StepCount       int                 `json:"stepCount"`
-	DeployCount     int64               `json:"deployCount"`
-	RunGroups       []RunGroupReference `json:"runGroups" required:"true"`
-	UpdatedBy       string              `json:"updatedBy"`
-	UpdatedAt       string              `json:"updatedAt"`
-	Current         bool                `json:"current"`
-	ReadOnly        bool                `json:"readOnly"`
-	SourceVersionID string              `json:"sourceVersionId,omitempty"`
+	Version     string              `json:"version"`
+	Revision    string              `json:"revision"`
+	Description string              `json:"description"`
+	StepCount   int                 `json:"stepCount"`
+	DeployCount int64               `json:"deployCount"`
+	RunGroups   []RunGroupReference `json:"runGroups" required:"true"`
+	UpdatedBy   string              `json:"updatedBy"`
+	UpdatedAt   string              `json:"updatedAt"`
+	Current     bool                `json:"current"`
 }
 
 type TemplateVersionList struct {
@@ -397,7 +390,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
- v.updated_by,v.updated_at,v.source_version_id,v.version=t.current_version`+templateSource+`
+ v.updated_by,v.updated_at,v.version=t.current_version`+templateSource+`
  WHERE t.id=$1 AND v.live ORDER BY v.created_at,v.seq`, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -408,11 +401,11 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		var v TemplateVersionRow
 		var updated time.Time
-		if err := rows.Scan(&v.Version, &v.Revision, &v.Description, &v.StepCount, &v.UpdatedBy, &updated, &v.SourceVersionID, &v.Current); err != nil {
+		if err := rows.Scan(&v.Version, &v.Revision, &v.Description, &v.StepCount, &v.UpdatedBy, &updated, &v.Current); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
-		v.UpdatedAt, v.ReadOnly = wireTime(updated), v.SourceVersionID != ""
+		v.UpdatedAt = wireTime(updated)
 		if v.Current {
 			out.CurrentVersion, out.Revision = v.Version, v.Revision
 		}
@@ -451,19 +444,15 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 	var name, savedRevision string
-	var readOnly, current bool
-	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.source_version_id<>'',v.version=t.current_version`+templateSource+`
- WHERE t.id=$1 AND v.version=$2 AND v.live`, id, version).Scan(&name, &savedRevision, &readOnly, &current)
+	var current bool
+	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.version=t.current_version`+templateSource+`
+ WHERE t.id=$1 AND v.version=$2 AND v.live`, id, version).Scan(&name, &savedRevision, &current)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
 	if revision != "" && revision != savedRevision {
 		writeFailure(w, r, errRevision)
-		return
-	}
-	if readOnly {
-		writeFailure(w, r, errReadOnly)
 		return
 	}
 	if current {

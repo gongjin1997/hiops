@@ -56,7 +56,7 @@ func (tpl *bundledTemplate) completeAction(m *ManifestV2, svc *ServiceSpec) (int
 }
 
 // 不把脚本正文复制到执行输入。模板与清单同时提供安装脚本时必须指向同一个摘要。
-func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptInput, m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition, defs map[string]contract.TemplateParam) error {
+func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptInput, m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) error {
 	var issue error
 	typ, digest := in.Source(func(_ string, msg string) { issue = errors.New(msg) })
 	if issue != nil {
@@ -101,8 +101,6 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 	// 执行只引用版本脚本，模板摘要通过脚本摘要覆盖正文变化。
 	delete(cfg, "scriptContent")
 	cfg["scriptType"], cfg["scriptDigest"], cfg["scriptName"] = kind, sc.SHA256, sc.Name
-	cfg["hosts"] = "${TARGET_HOSTS}"
-	tpl.addParam(defs, contract.TemplateParam{Key: "TARGET_HOSTS", Type: "host", Required: true, Description: "目标部署主机"})
 
 	params := in.Params
 	if params == nil {
@@ -115,7 +113,6 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 		if !ok || p.IsSensitive() {
 			return "", "脚本映射只能引用本服务可用的非敏感参数"
 		}
-		tpl.addParam(defs, contract.TemplateParam{Key: k, Type: bundledTemplateParamType(p.Type), Required: p.Required, DefaultValue: p.DefaultValue, Description: p.Description})
 		return "", ""
 	}
 	for _, k := range slices.Sorted(maps.Keys(visible)) {

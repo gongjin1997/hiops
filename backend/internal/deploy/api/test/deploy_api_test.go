@@ -23,13 +23,13 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres verifies P5-04:
+// TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres verifies P5-04:
 //   - GET /deploy/step-types dynamically lists registered execution.StepExecutors
-//   - Version-owned templates are strictly read-only (PUT 409) and save-as creates an editable local copy
+//   - Save-as creates an independent template
 //   - Template export/import, graph, component CRUD
 //   - Run group executes as a composite Execution Kernel DAG run
 //   - Stack creates, queries logs, and supports kernel retry/cancel actions.
-func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.T) {
+func TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
@@ -42,28 +42,20 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		t.Fatalf("expected >=5 implemented template step types, got %d", len(stepTypes.Items))
 	}
 
-	// 2) A template of a product version is read-only; save-as makes an editable copy.
-	roTpl := sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{
-		ID: "pv-order", Name: "erp-order-tpl", Version: "1.0.0", SourceVersionID: "ver-sample-100",
+	// 2) A copy has its own revision.
+	original := sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{
+		ID: "order", Name: "erp-order-tpl", Version: "1.0.0",
 		Steps: []deployapi.TemplateStep{
 			{Key: "s1", Name: "准备阶段", Type: "startStep"},
 			{Key: "s2", Name: "收尾阶段", Type: "startStep", DependsOn: []string{"s1"}},
 		},
 	})
 
-	badPut := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID, map[string]any{
-		"description": "试图原地修改版本只读模板",
-	}, nil)
-	_ = badPut.Body.Close()
-	if badPut.StatusCode != http.StatusConflict {
-		t.Fatalf("expected PUT on version-owned read-only template to return 409, got %d", badPut.StatusCode)
-	}
-
 	var localCopy deployapi.TemplateRecord
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID+"/save-as", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+original.ID+"/save-as", map[string]any{
 		"name": "erp-order-local",
 	}, http.StatusCreated, &localCopy)
-	if localCopy.ReadOnly || localCopy.SourceVersionID != "" || localCopy.ID == roTpl.ID {
+	if localCopy.ID == original.ID || localCopy.Revision == original.Revision {
 		t.Fatalf("expected editable env-local copy from save-as, got %+v", localCopy)
 	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID, map[string]any{
@@ -91,7 +83,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups", map[string]any{
 		"name": "全链路组合模板",
 		"members": []map[string]any{
-			{"key": "m1", "templateId": roTpl.ID},
+			{"key": "m1", "templateId": original.ID},
 			{"key": "m2", "templateId": localCopy.ID, "dependsOn": []string{"m1"}},
 		},
 	}, http.StatusCreated, &rg)

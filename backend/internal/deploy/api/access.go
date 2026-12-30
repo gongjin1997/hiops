@@ -36,7 +36,6 @@ type reader interface {
 
 var (
 	errRevision = errors.New("版本已变更")
-	errReadOnly = errors.New("产品模板")
 )
 
 func (s *Service) open(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, bool) {
@@ -159,8 +158,6 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Fail(w, 404, "当前环境中找不到指定的部署模板或版本")
 	case errors.Is(err, errRevision):
 		httpx.Fail(w, 409, "模板或组合模板已更改，请刷新后重试")
-	case errors.Is(err, errReadOnly):
-		httpx.FailGate(w, 409, "来自产品版本的模板只读，请另存为独立环境模板", []httpx.GateViolation{{Code: "version_template_readonly", Message: "不能修改产品来源模板"}})
 	default:
 		httpx.ReadError(w, r, err)
 	}

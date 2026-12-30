@@ -328,7 +328,7 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	}
 	if s.OnVersionImported != nil {
 		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
-			slog.Warn("产品版本已引入，但后续模板或清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
+			slog.Warn("产品版本已引入，但后续容器清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
 			failed := actor.event("", "product_version.post_import_sync_failed", verID, map[string]any{
 				"product": imported.Product,
 				"version": imported.Version,
@@ -338,7 +338,7 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 			if err := audit.RecordPlatform(ctx, s.DB, failed); err != nil {
 				slog.Warn("未能登记版本同步失败审计", "id", verID, "error", err)
 			}
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请在目标环境的版本详情中重试同步")
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境容器清单同步失败，请在目标环境的版本详情中重试同步")
 		}
 	}
 	return imported, nil

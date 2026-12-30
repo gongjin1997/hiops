@@ -154,14 +154,11 @@ it.each([
   expect(writes()).toEqual([])
 })
 
-it.each([{ perms: [read] }, { record: { readOnly: true } }])(
-  '只读时没有导入入口 %#',
-  async (opts) => {
-    mount(opts)
-    await versionTab()
-    expect(screen.queryByRole('button', { name: L.title })).toBeNull()
-  },
-)
+it('只读时没有导入入口', async () => {
+  mount({ perms: [read] })
+  await versionTab()
+  expect(screen.queryByRole('button', { name: L.title })).toBeNull()
+})
 
 it('有没保存的修改时先不让导入', async () => {
   mount()

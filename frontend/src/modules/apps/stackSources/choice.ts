@@ -58,7 +58,6 @@ function asTemplate(group: RunGroup): DeployTemplate | undefined {
     version: group.version,
     name: group.name,
     updatedAt: group.updatedAt,
-    readOnly: resolved.members.some((member) => !!member.sourceVersionId),
     revision: resolved.revision,
     parameters: resolved.parameters,
     steps: resolved.steps.map((step) => ({

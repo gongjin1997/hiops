@@ -1,10 +1,9 @@
-// 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。组合模板是“组合模板”菜单（D51）。
+// 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、复制与部署。
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useIntent } from '../intent'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
-import { hueOf } from '@/lib/kind'
 
 import { Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -19,7 +18,7 @@ import { parameterError } from '../parameters'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
 import { parseTemplateFile } from '../exportFile'
-import { deployHref, product, validVersion } from '../versions/requests'
+import { deployHref, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
   Button,
@@ -33,7 +32,6 @@ import {
   Notice,
   Person,
   RowActions,
-  Tag,
   Textarea,
   Time,
   TIME_WIDTH,
@@ -118,16 +116,6 @@ function Templates({ env }: { env: string }) {
       title: V.current + T.cols.version,
       width: 80,
       render: (_, r) => <Mono>{r.version}</Mono>,
-    },
-    {
-      key: 'src',
-      title: T.cols.source,
-      width: 112,
-      render: (_, r) => (
-        <Tag hue={hueOf('source', product(r) ? 'version' : 'local')}>
-          {product(r) ? T.sourceVersion : T.sourceLocal}
-        </Tag>
-      ),
     },
     {
       key: 'steps',

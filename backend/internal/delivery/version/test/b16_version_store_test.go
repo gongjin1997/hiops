@@ -503,6 +503,8 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		`{"steps":[{"type":"script","config":{"scriptContent":"echo ${MISSING}"}}]}`,
 		`{"steps":[{"key":"a","type":"startStep","dependsOn":["a"]}]}`,
 		`{"steps":[{"type":"script","config":{"scriptContent":"exit 0"}}],"parameters":[{"key":"TARGET_HOSTS","type":"bool"}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"exit 0","hosts":"${TARGET_HOSTS}"}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"exit 0"}}],"parameters":[{"key":"TARGET_HOSTS","type":"host"}]}`,
 		`{"steps":[{"type":"startStep"}],"parameters":[{"key":"p","type":"host"},{"key":"p","type":"string"}]}`,
 		`{"version":123,"steps":[{"type":"startStep"}]}`,
 		`{"version":"release/1","steps":[{"type":"startStep"}]}`,
@@ -515,7 +517,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 	}
 	importDoc(`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
 	var good bool
-	err := h.DB.QueryRow(`SELECT template_doc->'parameters' @> '[{"key":"ZONE","defaultValue":"service-region"},{"key":"TARGET_HOSTS","type":"host"}]'
+	err := h.DB.QueryRow(`SELECT NOT (template_doc ? 'parameters') AND NOT (template_doc#>'{steps,0,config}' ? 'hosts')
 	AND template_doc->>'version'='1.2' AND NOT (template_doc#>'{steps,0,config}' ? 'scriptContent')
 	AND template_doc#>>'{steps,0,config,params,ZONE}'='${ZONE}'
 	AND NOT (template_doc#>'{steps,0,config,params}' ? 'PRIVATE')

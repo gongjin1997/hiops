@@ -5,14 +5,13 @@ import { changes, forWrite } from '../hostOperations/accounts'
 import { useParams } from '@/lib/router'
 import { usePermissions } from '@/lib/auth'
 import { saveAsTemplate as copy, createTemplate, updateTemplate, type DeployTemplate } from '../api'
-import { product, useDetail, useVersions, validVersion, type Draft } from './requests'
+import { useDetail, useVersions, validVersion, type Draft } from './requests'
 import L from './messages.json'
 
 type Snapshot = {
   source: DeployTemplate
   expectedRevision?: string
   current: boolean
-  protectedSource: boolean
 }
 
 // 编辑器按环境、模板、版本和修订重新挂载。只在初次读取或自身写入成功后接纳并发凭据。
@@ -37,7 +36,6 @@ export function useTemplate(env: string, id?: string) {
       source: record,
       expectedRevision: verified ? head.revision : undefined,
       current: verified && selected === head && !revision,
-      protectedSource: product(record) || product(selected) || product(head),
     })
   }, [
     snapshot,
@@ -53,8 +51,8 @@ export function useTemplate(env: string, id?: string) {
 
   const expectedRevision = snapshot?.expectedRevision
   const stale = !!expectedRevision && !!list.data && expectedRevision !== list.data.revision
-  const canBranch = authorized && !!expectedRevision && !snapshot?.protectedSource && !revision
-  const readOnly = !authorized || !snapshot?.current || snapshot.protectedSource
+  const canBranch = authorized && !!expectedRevision && !revision
+  const readOnly = !authorized || !snapshot?.current
   const data = source && { ...source, readOnly }
 
   async function saveTemplate(draft: Draft) {
@@ -94,21 +92,13 @@ export function useTemplate(env: string, id?: string) {
     saveTemplate,
     saveAsTemplate,
     frozen: !!revision,
-    product: product(source),
-    readonlyNotice: revision
-      ? L.locked
-      : !expectedRevision
-        ? L.unverified
-        : !product(source)
-          ? L.history
-          : undefined,
+    readonlyNotice: revision ? L.locked : !expectedRevision ? L.unverified : L.history,
     accept: (saved: DeployTemplate) => {
       if (saved.id === id)
         setSnapshot({
           source: saved,
           expectedRevision: saved.revision,
           current: true,
-          protectedSource: product(saved),
         })
     },
     error: !source && detail.error,

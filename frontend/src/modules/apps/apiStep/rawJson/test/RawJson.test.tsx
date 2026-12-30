@@ -111,9 +111,8 @@ async function mount(patch: object, options: Options = {}) {
     code: 'demo',
     name: '普通模板',
     version: 'v1',
-    revision: options.component ? 1 : 'rev',
+    revision: options.component ? 1 : options.readOnly ? 'changed' : 'rev',
     parameters: [],
-    readOnly: !!options.readOnly,
     steps: [{ key: 's', type: 'sendAPI', name: '接口示例', config: { ...base, ...patch } }],
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {

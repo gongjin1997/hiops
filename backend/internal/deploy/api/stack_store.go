@@ -37,7 +37,7 @@ func (st *StackInfo) scan(row rowScanner, extra ...any) error {
 	return nil
 }
 
-func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord, versionSQL map[string]boundVersionSQL) error {
+func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord) error {
 	if st.Members == nil {
 		st.Members = []StackMember{}
 	}
@@ -52,18 +52,14 @@ func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord, versionSQL ma
 	if err != nil {
 		return err
 	}
-	bound, err := json.Marshal(versionSQL)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	st.CreatedAt = wireTime(now)
 	_, err = exactWriter{tx}.ExecContext(ctx, `INSERT INTO deploy_stacks
- (id,name,service_name,template_id,template_version,template_revision,template_name,source_version_id,run_group_id,run_group_version,
-  members,execution_run_id,parameters,version_sql,created_by,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.SourceVersionID, st.RunGroupID, st.RunGroupVersion,
-		string(members), st.ExecutionRunID, string(params), string(bound), st.CreatedBy, now)
+ (id,name,service_name,template_id,template_version,template_revision,template_name,run_group_id,run_group_version,
+  members,execution_run_id,parameters,created_by,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.RunGroupID, st.RunGroupVersion,
+		string(members), st.ExecutionRunID, string(params), st.CreatedBy, now)
 	return err
 }
 
@@ -92,7 +88,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 	}
 	var st StackRecord
 	var members, params []byte
-	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.source_version_id,d.members,d.parameters`+stackSource+` WHERE d.id=$2`, scope.env, r.PathValue("id")), &st.SourceVersionID, &members, &params)
+	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.members,d.parameters`+stackSource+` WHERE d.id=$2`, scope.env, r.PathValue("id")), &members, &params)
 	if !stackRunOK(w, r, st.ExecutionRunID, err) {
 		return scope, StackRecord{}, false
 	}

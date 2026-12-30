@@ -233,18 +233,18 @@ it('只读成员可查看三态，无编辑和另存入口', async () => {
     expect(screen.queryByText(title)).toBeNull()
 })
 
-it('版本模板只能以已存参数另存，另存错误保留字段路径', async () => {
+it('未核实修订时只能以已存参数另存，另存错误保留字段路径', async () => {
   mount(editor, (path) =>
     path === detail
-      ? json({ ...tpl, readOnly: true })
+      ? json({ ...tpl, revision: 'changed' })
       : path.endsWith('/save-as')
-        ? failure('declaredVars[0].defaultVal')
+        ? failure('parameters[0].defaultValue')
         : undefined,
   )
   await open()
   expect(screen.queryByText('保存模板')).toBeNull()
   await click('另存为')
-  await screen.findByText(/declaredVars\[0\].defaultVal/)
+  await screen.findByText(/parameters\[0\].defaultValue/)
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 

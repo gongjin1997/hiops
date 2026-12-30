@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"hiops/internal/cmdb/definition"
@@ -61,7 +60,6 @@ func (s *Server) EnvironmentService() *environment.Service {
 		Routes:        s.Routes,
 		CredentialKey: s.options.Delivery.CredentialKey,
 		OpenEnvDB:     s.Envs.Open,
-		OnCreated:     syncReadyVersionTemplatesTx,
 	}
 }
 
@@ -196,10 +194,10 @@ func (s *Server) newVersionService() *version.Service {
 		ActorAuth:    s.IAM.Actor,
 		ProjectAuth:  s.IAM.Project,
 		OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-			return errors.Join(k8s.ProposeManifestsOnVersionImport(ctx, s.DB, pv, actorID), s.syncVersionTemplatesOnImport(ctx, pv, actorID))
+			return k8s.ProposeManifestsOnVersionImport(ctx, s.DB, pv, actorID)
 		},
 		OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-			return errors.Join(k8s.ProposeManifestsForEnv(ctx, s.DB, envID, pv, actorID), s.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID))
+			return k8s.ProposeManifestsForEnv(ctx, s.DB, envID, pv, actorID)
 		},
 	})
 }

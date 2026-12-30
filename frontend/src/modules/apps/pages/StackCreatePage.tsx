@@ -29,7 +29,7 @@ import M from '../templatePicker/messages.json'
 import { useStackChoice, useStackDefinition } from '../stackSources/choice'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { deploymentGraph } from '../groupGraph'
-import { product, runnable, versionHref, validVersion } from '../versions/requests'
+import { runnable, versionHref, validVersion } from '../versions/requests'
 import L from '../versions/messages.json'
 import { fixPath, hostAction, stepType } from '../hostOperations/declarations'
 import { stepBlocked } from '../hostOperations/validate'
@@ -150,10 +150,9 @@ function StackRequest({
 
   const connections = useMemo(() => connectionParams(template?.steps ?? []), [template])
   const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides)
-  const ordinary = template && !product(template) ? template : undefined
   const sources = useStackSources(
     env,
-    blocked ? undefined : ordinary,
+    blocked ? undefined : template,
     permissions,
     inputs,
     serviceName.trim(),
@@ -310,10 +309,6 @@ function StackRequest({
                 columns={2}
                 items={[
                   { label: C.facts.version, value: template.version },
-                  {
-                    label: C.facts.source,
-                    value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal,
-                  },
                   { label: C.facts.params, value: C.countOf(template.parameters.length) },
                   { label: C.facts.updatedAt, value: formatTime(template.updatedAt) },
                 ]}
@@ -429,7 +424,7 @@ function StackRequest({
               </Field>
             </div>
           </div>
-          {!!ordinary?.parameters.length && (
+          {!!template?.parameters.length && (
             <SourceFields
               env={env}
               state={sources}

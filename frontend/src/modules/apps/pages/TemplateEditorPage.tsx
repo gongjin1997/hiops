@@ -99,7 +99,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
 
   const [paramsDirty, setParamsDirty] = useState(false)
 
-  const opsReadable = !!id && !query.product && !query.frozen && perms.has('deploy.template:read')
+  const opsReadable = !!id && !query.frozen && perms.has('deploy.template:read')
   const ops = useOpsDraft(env, id ?? '', query.data?.version ?? '', opsReadable && !!query.data)
   const [branchOpen, setBranchOpen] = useState(false)
   const intent = useIntent()
@@ -430,10 +430,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       }
     >
       <div className="flex flex-col gap-4">
-        {readOnly && query.data && !(opsFooter && query.product) && (
-          <Notice type="info">
-            {canWrite ? (query.readonlyNotice ?? E.readonlyNotice) : P.readonly}
-          </Notice>
+        {readOnly && query.data && (
+          <Notice type="info">{canWrite ? query.readonlyNotice : P.readonly}</Notice>
         )}
         {!readOnly && tab !== 'steps' && apiState.warning && (
           <Notice type="warning">{apiState.warning}</Notice>
@@ -559,19 +557,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                             ? msg.common.empty
                             : E.overview.count(ops.count),
                       },
-                      {
-                        label: E.overview.source,
-                        value: query.product ? E.overview.sourceVersion : E.overview.sourceLocal,
-                      },
-                      ...(query.data?.sourceVersionId
-                        ? [
-                            {
-                              label: L.source,
-                              value: <CopyText value={query.data.sourceVersionId} />,
-                              span: 'all' as const,
-                            },
-                          ]
-                        : []),
                       ...(query.data?.revision
                         ? [
                             {
@@ -795,8 +780,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         {tab === 'ops' &&
           (isNew ? (
             <Notice>{O.saveFirst}</Notice>
-          ) : query.product ? (
-            <Notice>{canWrite ? O.product : O.productView}</Notice>
           ) : query.frozen ? (
             <Notice>{O.separate}</Notice>
           ) : (

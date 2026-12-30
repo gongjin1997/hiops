@@ -1,14 +1,12 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"hiops/internal/deploy/api/stackparams"
@@ -27,7 +25,6 @@ type StackMember struct {
 	TemplateName     string `json:"templateName"`
 	TemplateVersion  string `json:"templateVersion"`
 	TemplateRevision string `json:"templateRevision"`
-	SourceVersionID  string `json:"sourceVersionId,omitempty"`
 }
 
 // stackPlan is a deployment that passed every check that needs no lock.
@@ -97,12 +94,6 @@ func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope env
 	}
 	if !sources {
 		return plan, preview, true
-	}
-	for _, t := range plan.templates {
-		if t.ReadOnly {
-			writeFailure(w, r, sql.ErrNoRows)
-			return
-		}
 	}
 	defs := make([]stackparams.Definition, 0, len(plan.params))
 	for _, p := range plan.params {
@@ -215,15 +206,6 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		action = "deploy.rungroup.execute"
 		binding = map[string]any{"runGroupId": st.RunGroupID, "runGroupVersion": st.RunGroupVersion, "members": st.Members}
 	}
-	versionSQL, field, message, err := s.bindVersionSQL(ctx, plan)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if message != "" {
-		httpx.FailField(w, field, message)
-		return
-	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
 			if err := hostaction.Recheck(ctx, tx, scope.env, scope.actor.ID, spec); err != nil {
@@ -252,7 +234,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		return
 	}
 	st.ID, st.ExecutionRunID, st.CreatedBy = store.UID(), run.ID, scope.actor.ID
-	if err := insertStack(ctx, tx, &st, versionSQL); err != nil {
+	if err := insertStack(ctx, tx, &st); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -293,48 +275,4 @@ func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx 
 		return ok
 	}
 	return true
-}
-
-// bindVersionSQL pins the SQL files that product templates run, by the digest
-// registered with the product version. It returns a field error for a file that
-// is not registered.
-func (s *Service) bindVersionSQL(ctx context.Context, plan stackPlan) (bound map[string]boundVersionSQL, field, message string, err error) {
-	bound = map[string]boundVersionSQL{}
-	for i, t := range plan.templates {
-		if !t.ReadOnly {
-			continue
-		}
-		prefix := ""
-		if plan.group != nil {
-			prefix = plan.members[i].Key + ":"
-		}
-		for n, spec := range plan.steps {
-			if spec.ExecutorType != "sqlTool" || !strings.HasPrefix(spec.Key, prefix) {
-				continue
-			}
-			var in struct {
-				SQLFile string `json:"sqlFile"`
-			}
-			if err := json.Unmarshal(spec.Input, &in); err != nil {
-				return nil, "", "", err
-			}
-			file := strings.TrimSpace(in.SQLFile)
-			if file == "" {
-				continue
-			}
-			digest, problem, err := loadVersionSQLDigest(ctx, s.DB, t.SourceVersionID, file)
-			if err != nil {
-				return nil, "", "", err
-			}
-			if problem != "" {
-				field = fmt.Sprintf("steps[%d].config.sqlFile", n)
-				if plan.group != nil {
-					field = fmt.Sprintf("members[%d].steps[0].config.sqlFile", i)
-				}
-				return nil, field, problem, nil
-			}
-			bound[spec.Key] = boundVersionSQL{VersionID: t.SourceVersionID, SQLFile: file, SHA256: digest}
-		}
-	}
-	return bound, "", "", nil
 }

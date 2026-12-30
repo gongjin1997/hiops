@@ -678,9 +678,7 @@ func TestRepositorySourceFieldsPostgres(t *testing.T) {
 		badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "invalid", "steps": []stepMap{step}}}, field)
 	}
 	unchangedVersions(t, h, before)
-	// A template of a product version brings its own files.
-	sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{ID: "product", Name: "product", Version: "1", SourceVersionID: "v1", Steps: []deployapi.TemplateStep{{Name: "note", Type: "sendFile", Config: good}}})
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": "product"}, field)
+
 }
 
 func TestRepositoryScopePostgres(t *testing.T) {

@@ -108,7 +108,6 @@ type Options = {
   perms?: string[]
   types?: DeployStepType[]
   component?: boolean
-  readOnly?: boolean
   rules?: (path: string) => Response | Promise<Response>
   put?: () => Response
 }
@@ -147,7 +146,6 @@ async function mount(steps: TemplateStep[], o: Options = {}) {
         revision: o.component ? 2 : 'read',
         parameters: params,
         steps,
-        readOnly: o.readOnly,
       })
     return page([])
   })

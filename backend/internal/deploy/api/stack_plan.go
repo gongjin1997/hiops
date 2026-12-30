@@ -43,7 +43,7 @@ func groupPlan(ctx context.Context, q reader, g RunGroupRecord) (stackPlan, erro
 	st := &plan.stack
 	st.Name, st.RunGroupID, st.RunGroupVersion, st.RunGroupName = g.Name, g.ID, g.Version, g.Name
 	for i, t := range plan.templates {
-		st.Members = append(st.Members, StackMember{Key: g.Members[i].Key, TemplateID: t.ID, TemplateName: t.Name, TemplateVersion: t.Version, TemplateRevision: t.Revision, SourceVersionID: t.SourceVersionID})
+		st.Members = append(st.Members, StackMember{Key: g.Members[i].Key, TemplateID: t.ID, TemplateName: t.Name, TemplateVersion: t.Version, TemplateRevision: t.Revision})
 	}
 	content, _ := json.Marshal([]any{g.ID, g.Version, g.Revision, st.Members})
 	plan.revision = store.TokenDigest(string(content))
@@ -69,7 +69,7 @@ func readStackPlan(ctx context.Context, tx *sql.Tx, id, version string, group bo
 	}
 	plan := stackPlan{templates: []TemplateRecord{t}, params: t.Parameters, revision: t.Revision,
 		members: []RunGroupMember{{TemplateID: t.ID, TemplateVersion: version}},
-		stack:   StackRecord{StackInfo: StackInfo{Name: t.Name, TemplateID: t.ID, TemplateName: t.Name, TemplateVersion: t.Version, TemplateRevision: t.Revision}, SourceVersionID: t.SourceVersionID},
+		stack:   StackRecord{StackInfo: StackInfo{Name: t.Name, TemplateID: t.ID, TemplateName: t.Name, TemplateVersion: t.Version, TemplateRevision: t.Revision}},
 	}
 	if len(t.Steps) == 0 {
 		plan.fields.Add("steps", "模板未包含任何步骤，不能创建部署堆栈")

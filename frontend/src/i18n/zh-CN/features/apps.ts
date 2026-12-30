@@ -28,7 +28,6 @@ export const apps = {
     cols: {
       name: '模板名称',
       version: '版本',
-      source: '来源',
       steps: '步骤数',
       params: '参数数',
       updatedAt: '更新时间',
@@ -42,8 +41,6 @@ export const apps = {
       updatedAt: '更新时间',
       actions: '操作',
     },
-    sourceVersion: '产品版本只读',
-    sourceLocal: '环境本地',
     deploy: '部署',
     edit: '编辑',
     view: '查看',
@@ -103,7 +100,6 @@ export const apps = {
 
   editor: {
     newTitle: '新建部署模板',
-    readonlyNotice: '产品模板只读。点击“另存为”可在当前环境创建可编辑的副本。',
     tabs: { basic: '基础信息', steps: '部署步骤', params: '模板参数', ops: '堆栈运维' },
     name: '模板名称',
     version: '版本号',
@@ -118,9 +114,6 @@ export const apps = {
       steps: '部署步骤',
       params: '模板参数',
       ops: '堆栈运维',
-      source: '来源',
-      sourceVersion: '产品版本引入（只读）',
-      sourceLocal: '本环境创建',
       updatedAt: '更新时间',
       count: (n: number) => `${n} 个`,
       unmet: (n: number) =>
@@ -388,9 +381,6 @@ export const apps = {
         `${n} 个步骤缺执行条件，部署会在这些步骤失败。先按提示配置好，再启动部署。`,
       facts: {
         version: '版本',
-        source: '来源',
-        sourceVersion: '产品版本引入',
-        sourceLocal: '本环境创建',
         params: '参数',
         updatedAt: '更新时间',
       },

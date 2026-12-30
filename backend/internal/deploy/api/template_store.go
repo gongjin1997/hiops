@@ -24,7 +24,6 @@ const (
 type rowScanner interface{ Scan(...any) error }
 
 func (t *TemplateRecord) decodeContent(params, steps []byte) error {
-	t.ReadOnly = t.SourceVersionID != ""
 	if err := json.Unmarshal(params, &t.Parameters); err != nil {
 		return fmt.Errorf("读取部署模板 %s 的参数: %w", t.ID, err)
 	}
@@ -43,7 +42,7 @@ func readMemberTemplates(ctx context.Context, q reader, members []RunGroupMember
 		ids[i], versions[i] = m.TemplateID, m.TemplateVersion
 	}
 	rows, err := q.QueryContext(ctx, `SELECT coalesce(t.id,''),coalesce(v.version,''),coalesce(v.revision,''),
- coalesce(v.name,''),coalesce(v.source_version_id,''),CASE WHEN $3 THEN v.parameters END,CASE WHEN $3 THEN v.steps END
+ coalesce(v.name,''),CASE WHEN $3 THEN v.parameters END,CASE WHEN $3 THEN v.steps END
  FROM unnest($1::text[],$2::text[]) WITH ORDINALITY m(id,version,pos)
  LEFT JOIN deploy_templates t ON t.id=m.id
  LEFT JOIN deploy_template_versions v ON v.template_id=t.id AND v.live AND v.version=coalesce(nullif(m.version,''),t.current_version)
@@ -56,7 +55,7 @@ func readMemberTemplates(ctx context.Context, q reader, members []RunGroupMember
 	for rows.Next() {
 		var t TemplateRecord
 		var params, steps []byte
-		if err := rows.Scan(&t.ID, &t.Version, &t.Revision, &t.Name, &t.SourceVersionID, &params, &steps); err != nil {
+		if err := rows.Scan(&t.ID, &t.Version, &t.Revision, &t.Name, &params, &steps); err != nil {
 			return nil, err
 		}
 		if content && t.Version != "" {
@@ -82,13 +81,13 @@ func wireTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // version was deleted, so a stack can still show what it was created from.
 func readTemplate(ctx context.Context, q reader, id, version, revision string) (TemplateRecord, error) {
 	row := q.QueryRowContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,
- v.source_version_id,v.parameters,v.steps,v.created_by,v.updated_at`+templateSource+`
+ v.parameters,v.steps,v.created_by,v.updated_at`+templateSource+`
  WHERE t.id=$1 AND v.version=CASE WHEN $2='' THEN t.current_version ELSE $2 END
  AND CASE WHEN $3='' THEN v.live ELSE v.revision=$3 END`, id, version, revision)
 	var t TemplateRecord
 	var params, steps []byte
 	var updated time.Time
-	err := row.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &t.SourceVersionID, &params, &steps, &t.CreatedBy, &updated)
+	err := row.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &params, &steps, &t.CreatedBy, &updated)
 	if err != nil {
 		return TemplateRecord{}, err
 	}
@@ -102,7 +101,7 @@ func readTemplate(ctx context.Context, q reader, id, version, revision string) (
 // templateRevision digests everything a deployment depends on, including the
 // identity of the version, so a copy never shares a revision with its source.
 func templateRevision(t TemplateRecord, params, steps []byte) string {
-	b, _ := json.Marshal([]any{t.ID, t.Version, t.Name, t.Description, t.SourceVersionID, json.RawMessage(params), json.RawMessage(steps)})
+	b, _ := json.Marshal([]any{t.ID, t.Version, t.Name, t.Description, json.RawMessage(params), json.RawMessage(steps)})
 	return store.TokenDigest(string(b))
 }
 
@@ -135,11 +134,11 @@ func SaveTemplate(ctx context.Context, tx *sql.Tx, actor string, t TemplateRecor
 	// The same content saved again brings its earlier row back.
 	revision := templateRevision(t, params, steps)
 	if _, err := write.ExecContext(ctx, `INSERT INTO deploy_template_versions
- (template_id,revision,version,name,description,source_version_id,parameters,steps,created_by,created_at,updated_by,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ (template_id,revision,version,name,description,parameters,steps,created_by,created_at,updated_by,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
  ON CONFLICT (template_id,revision) DO UPDATE SET live=true,created_by=excluded.created_by,created_at=excluded.created_at,
   updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
-		t.ID, revision, t.Version, t.Name, t.Description, t.SourceVersionID, string(params), string(steps), createdBy, createdAt, actor, now); err != nil {
+		t.ID, revision, t.Version, t.Name, t.Description, string(params), string(steps), createdBy, createdAt, actor, now); err != nil {
 		return t, err
 	}
 	return readTemplate(ctx, tx, t.ID, t.Version, revision)
@@ -216,8 +215,7 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, id, version, revision 
 	return host, steps, nil
 }
 
-// stackOpsTemplate reads a pinned environment template. Product templates
-// carry their own scripts and have no stack operations.
+// stackOpsTemplate reads a pinned environment template.
 func stackOpsTemplate(ctx context.Context, tx *sql.Tx, id, version, revision string) (TemplateRecord, bool, error) {
 	if version == "" || revision == "" {
 		return TemplateRecord{}, false, nil
@@ -226,7 +224,7 @@ func stackOpsTemplate(ctx context.Context, tx *sql.Tx, id, version, revision str
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, false, nil
 	}
-	return t, err == nil && !t.ReadOnly, err
+	return t, err == nil, err
 }
 
 // StackOpsSharedParams returns the values a stack was started with for the

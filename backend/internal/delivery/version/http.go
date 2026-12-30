@@ -158,7 +158,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsScriptWrite,
 		Scope:      httpx.ScopeEnvironment,
 		Idempotent: true,
-		Summary:    "按版本登记本环境脚本或仅重试同步模板和清单",
+		Summary:    "按版本登记本环境脚本或仅重试同步容器清单",
 		Request:    RegisterVersionScriptsRequest{},
 		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)

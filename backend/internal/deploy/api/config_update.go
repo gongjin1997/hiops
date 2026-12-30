@@ -101,7 +101,6 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	builder.run = true
 	builder.definitions = indexParams(tpl.Parameters, builder.definitions)
 	builder.key = s.CredentialKey
-	builder.controlDB = s.DB
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		if !st.Disable && (hoststep.Fields(st.Type) != nil || st.Type == configupdate.Type) {

@@ -190,9 +190,7 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	var b versionView
 	configHTTP(t, h, "POST", otherBase+"/templates", versionInput("other"), 201, &b, nil)
 	a := configSave(t, h, versionInput("local"))
-	p := configSave(t, h, versionInput("product"))
-	fromProduct(t, h, p)
-	path := base + "/templates/" + p
+	path := base + "/templates/" + a
 	var group struct{ ID string }
 	configHTTP(t, h, "POST", otherBase+"/run-groups", stepMap{"name": "hidden", "members": []stepMap{{"templateId": b.ID}}}, 201, &group, nil)
 	var stack versionStack
@@ -213,14 +211,7 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	configHTTP(t, h, "POST", base+"/templates/"+b.ID+"/versions", stepMap{"version": "new"}, 404, nil, nil)
 	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": b.ID, "templateVersion": "one"}, 404, nil, nil)
 	configHTTP(t, h, "GET", otherBase+"/templates/"+a+"/versions", nil, 404, nil, nil)
-	configHTTP(t, h, "PUT", path, stepMap{"readOnly": false}, 409, nil, nil)
-	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "new"}, 409, nil, nil)
 	unchangedVersions(t, h, before)
-	var cp versionView
-	configHTTP(t, h, "POST", path+"/save-as", stepMap{"name": "editable"}, 201, &cp, nil)
-	if cp.ID == p || cp.ReadOnly || cp.SourceVersionID != "" || !versionsOf(t, h, path, "one")["one"].ReadOnly {
-		t.Fatal("product ownership lost")
-	}
 	user, member := configUser(t, h)
 	configHTTP(t, h, "PUT", member, stepMap{"level": "read"}, 200, nil, nil)
 	before = versionState(t, h)
@@ -228,12 +219,6 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	configHTTP(t, user, "POST", base+"/templates/"+a+"/versions", stepMap{"version": "denied"}, 403, nil, nil)
 	configHTTP(t, user, "POST", base+"/stacks", stepMap{"templateId": a}, 403, nil, nil)
 	unchangedVersions(t, h, before)
-}
-
-// fromProduct marks a template as one that came with a product version.
-func fromProduct(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
-	t.Helper()
-	writeFixture(t, h.EnvDB(), `UPDATE deploy_template_versions SET source_version_id='product-source' WHERE template_id=$1`, id)
 }
 
 func TestTemplateVersionsRollbackPostgres(t *testing.T) {
