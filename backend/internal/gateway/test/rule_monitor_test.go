@@ -153,7 +153,7 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	}
 	get("main/gateway/rules/router/monitor", 404, nil)
 	get("main/gateway/rules/missing/monitor", 404, nil)
-	for _, q := range []string{"?from=invalid", "?to=invalid", "?to=2025-01-31T00:00:00Z&from=2025-02-01T00:00:00Z", period + "&to=2025-02-01T00:00:00Z"} {
+	for _, q := range []string{"?unknown=value", "?from=invalid", "?to=invalid", "?to=2025-01-31T00:00:00Z&from=2025-02-01T00:00:00Z", period + "&to=2025-02-01T00:00:00Z"} {
 		get(path+q, 400, nil)
 	}
 	zone("Asia/Shanghai")

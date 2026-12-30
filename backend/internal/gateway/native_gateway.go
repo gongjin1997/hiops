@@ -394,17 +394,20 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	q := r.URL.Query()
+	q, ok := httpx.ReadSingleQuery(w, r, "q", "tag", "appId", "method", "service", "needAuthorize", "enabled")
+	if !ok {
+		return
+	}
 	var preds []string
 	var args []any
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
-		args = append(args, "%"+v+"%")
-		n := len(args)
-		preds = append(preds, fmt.Sprintf("(name ILIKE $%[1]d OR description ILIKE $%[1]d OR fixed_path ILIKE $%[1]d OR app_key ILIKE $%[1]d)", n))
+		args = append(args, v)
+		preds = append(preds, `(strpos(lower(name),lower($1))>0 OR strpos(lower(description),lower($1))>0
+ OR strpos(lower(fixed_path),lower($1))>0 OR strpos(lower(app_key),lower($1))>0)`)
 	}
 	if q.Has("tag") {
 		tag := strings.TrimSpace(q.Get("tag"))
-		if len(q["tag"]) != 1 || !validRuleTag(tag) {
+		if !validRuleTag(tag) {
 			httpx.Fail(w, 400, "请提供单个有效标签")
 			return
 		}
@@ -423,17 +426,17 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("upstream_alias = $%d", len(args)))
 	}
-	if v := strings.TrimSpace(q.Get("needAuthorize")); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			args = append(args, b)
-			preds = append(preds, fmt.Sprintf("need_authorize = $%d", len(args)))
+	for _, filter := range []struct{ key, column string }{{"needAuthorize", "need_authorize"}, {"enabled", "enabled"}} {
+		if !q.Has(filter.key) {
+			continue
 		}
-	}
-	if v := strings.TrimSpace(q.Get("enabled")); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			args = append(args, b)
-			preds = append(preds, fmt.Sprintf("enabled = $%d", len(args)))
+		b, err := strconv.ParseBool(strings.TrimSpace(q.Get(filter.key)))
+		if err != nil {
+			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请提供有效的布尔筛选条件", map[string]any{"field": filter.key})
+			return
 		}
+		args = append(args, b)
+		preds = append(preds, fmt.Sprintf("%s = $%d", filter.column, len(args)))
 	}
 	where := ""
 	if len(preds) > 0 {
@@ -717,30 +720,9 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		if strings.Contains(r.URL.RawQuery, "before=") {
-			httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
-		} else {
-			httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
-		}
+	q, ok := httpx.ReadSingleQuery(w, r, "ruleId", "caller", "outcome", "status", "from", "to", "limit", "before")
+	if !ok {
 		return
-	}
-	for key, vals := range q {
-		switch key {
-		case "ruleId", "caller", "outcome", "status", "from", "to", "limit", "before":
-		default:
-			httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
-			return
-		}
-		if len(vals) != 1 || !utf8.ValidString(vals[0]) || strings.ContainsRune(vals[0], 0) {
-			if key == "before" {
-				httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
-			} else {
-				httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
-			}
-			return
-		}
 	}
 	var preds []string
 	var args []any
@@ -765,10 +747,8 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		args = append(args, code)
 		preds = append(preds, fmt.Sprintf("c.status = $%d", len(args)))
 	}
-	from, validFrom := monitorTime(q, "from")
-	to, validTo := monitorTime(q, "to")
-	if !validFrom || !validTo || (from != nil && to != nil && from.After(*to)) {
-		httpx.Fail(w, http.StatusBadRequest, "请使用带时区的起止时间，结束时间不能早于开始时间")
+	from, to, ok := monitorRange(w, q)
+	if !ok {
 		return
 	}
 	if from != nil {

@@ -58,7 +58,7 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 	}
 
 	if _, err = env.Exec(`INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('route','router','route','https','demo.invalid');
- INSERT INTO gateway_rules(id,rule_kind,name,description,query_keys) VALUES ('untagged','api','untagged','blue','{blue}')`); err != nil {
+ INSERT INTO gateway_rules(id,rule_kind,name,description,query_keys) VALUES ('untagged','api','untagged','blue 10%_done','{blue}')`); err != nil {
 		t.Fatal(err)
 	}
 	const rules = "gateway/rules"
@@ -75,6 +75,14 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 	}
 	want := []any{"blue", "100%_+"}
 	read(1, want)
+	for filter, wantTotal := range map[string]float64{"q=%25": 1, "q=_": 1, "q=10%25_DONE": 1, "enabled=false&tag=blue": 0, "needAuthorize=true&tag=blue": 0, "enabled=true&method=get&tag=blue": 1} {
+		if got := call("GET", rules+"?"+filter, nil, 200)["total"]; got != wantTotal {
+			t.Errorf("filter %s returned %v rules, want %v", filter, got, wantTotal)
+		}
+	}
+	for _, filter := range []string{"enabled=maybe", "needAuthorize=", "q=%ZZ", "method=GET&method=POST", "tag=blue&tag=x", "service=x%00", "unknown=x"} {
+		call("GET", rules+"?"+filter, nil, 400)
+	}
 	for k, n := range map[string]int{"blue": 1, "Blue": 0, "blu": 0, "100%_+": 1} {
 		if got := call("GET", rules+"?tag="+url.QueryEscape(k), nil, 200)["total"]; got != float64(n) {
 			t.Fatal("tag", k, got)

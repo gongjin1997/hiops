@@ -54,21 +54,32 @@ func monitorTime(q url.Values, key string) (*time.Time, bool) {
 		return nil, true
 	}
 	v, err := time.Parse(time.RFC3339, strings.TrimSpace(q.Get(key)))
-	if len(q[key]) != 1 || err != nil || v.Year() < 1 {
+	if err != nil || v.Year() < 1 {
 		return nil, false
 	}
 	return &v, true
+}
+
+func monitorRange(w http.ResponseWriter, q url.Values) (*time.Time, *time.Time, bool) {
+	from, validFrom := monitorTime(q, "from")
+	to, validTo := monitorTime(q, "to")
+	if !validFrom || !validTo || (from != nil && to != nil && from.After(*to)) {
+		httpx.Fail(w, http.StatusBadRequest, "请使用带时区的起止时间，结束时间不能早于开始时间")
+		return nil, nil, false
+	}
+	return from, to, true
 }
 
 func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	from, validFrom := monitorTime(q, "from")
-	to, validTo := monitorTime(q, "to")
-	if err != nil || !validFrom || !validTo || (from != nil && to != nil && from.After(*to)) {
-		httpx.Fail(w, http.StatusBadRequest, "请使用带时区的起止时间，结束时间不能早于开始时间")
+	q, ok := httpx.ReadSingleQuery(w, r, "from", "to")
+	if !ok {
+		return
+	}
+	from, to, ok := monitorRange(w, q)
+	if !ok {
 		return
 	}
 	ctx, id := r.Context(), r.PathValue("id")
