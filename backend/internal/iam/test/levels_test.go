@@ -38,7 +38,6 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 			perm.PermEnvMemberRead,
 			perm.PermDeliveryProjectRead,
 			perm.PermDeliveryParamRead,
-			perm.PermDeployRecordRead,
 			perm.PermFlowWorkflowRead,
 			perm.PermDeployTemplateRead,
 			perm.PermDeployRecordRead,

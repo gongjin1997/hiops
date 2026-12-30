@@ -166,7 +166,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"configcenter/items.go", "delivery/site/planning.go",
+		"configcenter/files.go", "configcenter/items.go", "delivery/site/planning.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}

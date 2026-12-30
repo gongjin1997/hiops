@@ -85,7 +85,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 
 	// 2. read sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
 	read := levelNav(perm.LevelRead)
-	if !read["overview"] || !read["delivery.projects"] || !read["delivery.versions"] || !read["ops.records"] {
+	if !read["overview"] || !read["delivery.projects"] || !read["delivery.versions"] || !read["ops.records"] ||
+		!read["deploy.records"] || !read["deploy.workflows"] || !read["deploy.schedules"] || !read["config.files"] {
 		t.Fatalf("read is missing read menus: %v", read)
 	}
 	if read["audit"] || read["approvals"] || read["ops.command"] || read["system"] {
@@ -98,11 +99,11 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		t.Fatalf("unexpected operate nav: %v", operate)
 	}
 
-	// 4. manage sees all 10 env menus including audit, still NOT approvals or system.
+	// 4. manage sees all 9 env menus including audit, still NOT approvals or system.
 	manage := perm.EnvPermissionsForLevel(perm.LevelManage)
 	tree := menu.ComputeNavigation(nil, manage, "main", nil)
-	if len(tree) != 10 || !keySet(tree)["audit"] {
-		t.Fatalf("expected 10 env top-level menus for manage, got %d", len(tree))
+	if len(tree) != 9 || !keySet(tree)["audit"] {
+		t.Fatalf("expected 9 env top-level menus for manage, got %d", len(tree))
 	}
 
 	// 5. Overrides control displayName, enabled, showOrder only.
@@ -110,7 +111,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		"audit":    {DisplayName: "安全审计", Enabled: true, ShowOrder: 1},
 		"overview": {DisplayName: "总览", Enabled: false, ShowOrder: 10},
 	})
-	if len(overridden) != 9 {
+	if len(overridden) != len(tree)-1 {
 		t.Fatalf("expected disabled overview to be hidden, got %d groups", len(overridden))
 	}
 	if overridden[0].Key != "audit" || overridden[0].Name != "安全审计" {
