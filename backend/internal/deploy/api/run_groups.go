@@ -168,40 +168,65 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata})
 }
 
-// runGroup reads the version named in the query string.
-func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupRecord, bool) {
+func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
-		return RunGroupRecord{}, false
+		return
 	}
 	q, ok := versionQuery(w, r, "version")
 	if !ok {
-		return RunGroupRecord{}, false
+		return
 	}
 	tx, err := scope.snapshot(r.Context())
 	if err != nil {
 		httpx.InternalError(w, err)
-		return RunGroupRecord{}, false
+		return
 	}
 	defer tx.Rollback()
 	plan, err := readGroupPlan(r.Context(), tx, r.PathValue("id"), q.Get("version"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "找不到这个运行组或版本")
-		return RunGroupRecord{}, false
+		return
 	}
 	if err != nil {
 		httpx.ReadError(w, r, err)
-		return RunGroupRecord{}, false
+		return
 	}
 	g := *plan.group
 	g.Deployment = plan.describe()
-	return g, true
+	httpx.WriteJSON(w, http.StatusOK, g)
 }
 
-func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
-	if g, ok := s.runGroup(w, r); ok {
-		httpx.WriteJSON(w, http.StatusOK, g)
+type RunGroupPreviewRequest struct {
+	Members []RunGroupMember `json:"members" label:"组合模板成员" required:"true"`
+}
+
+func (s *Service) handlePreviewRunGroup(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, perm.LevelRead)
+	if !ok {
+		return
 	}
+	var in RunGroupPreviewRequest
+	if !readBody(w, r, &in, false) {
+		return
+	}
+	var fields httpx.FieldErrors
+	checkGroupMembers(&fields, in.Members)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
+	}
+	plan, err := groupPlan(r.Context(), scope.db, RunGroupRecord{Members: in.Members})
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	deployment := plan.describe()
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, deployment)
 }
 
 func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
@@ -284,18 +309,17 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 // writeRunGroup saves checked content. Each member keeps the template version
 // that is current now unless it names one.
 func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, g RunGroupRecord, action string, status int) {
-	templates, err := readMemberTemplates(r.Context(), tx, g.Members, false)
+	plan, err := groupPlan(r.Context(), tx, g)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	var fields httpx.FieldErrors
-	checkMembers(&fields, templates)
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
+	plan.describe()
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
 		return
 	}
-	for i, t := range templates {
+	for i, t := range plan.templates {
 		g.Members[i].TemplateVersion = t.Version
 	}
 	saved, err := saveRunGroup(r.Context(), tx, s.actor.ID, g)

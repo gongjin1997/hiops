@@ -123,8 +123,7 @@
   color: hsl(var(--success));
 }
 .node[data-status='failed'],
-.node[data-status='timed_out'],
-.header[data-invalid='true'] {
+.node[data-status='timed_out'] {
   color: hsl(var(--destructive));
 }
 .fields {

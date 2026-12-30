@@ -95,11 +95,58 @@ func TestGroupParameterConflictsPostgres(t *testing.T) {
 		call(t, h, "POST", stacks(h), body, 202, nil, nil)
 	}
 	mismatch := seed(t, h, []obj{{"key": "port", "type": "bool"}})
-	id := createGroup(t, h, left, mismatch)
+	members := []obj{{"templateId": left.TemplateID}, {"templateId": mismatch.TemplateID}}
+	call(t, h, "POST", base(h)+"/run-groups/preview", obj{"members": members}, 422, nil, nil)
+	call(t, h, "POST", base(h)+"/run-groups", obj{"name": "invalid", "members": members}, 422, nil, nil)
+	// 已经保存的组合也可能因为某个成员被原地修改而变得不可部署。
+	id := createGroup(t, h, left, right)
+	call(t, h, "PUT", base(h)+"/templates/"+right.TemplateID, obj{"expectedRevision": right.TemplateRevision, "name": "fixture", "steps": []obj{{"key": "start", "type": "startStep"}}, "parameters": []obj{{"key": "port", "type": "bool"}}}, 200, nil, nil)
 	group, in := groupDefinition(t, h, id)
 	if len(group.Deployment.Issues) == 0 {
 		t.Fatal("missing type conflict")
 	}
 	call(t, h, "POST", endpoint(h), in, 422, nil, nil)
 	call(t, h, "POST", stacks(h), obj{"templateKind": "group", "templateId": id}, 422, nil, nil)
+}
+
+func TestGroupDraftAndLaunchUseSameStepsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := base(h) + "/run-groups"
+	tpl := obj{"name": "fork", "version": "v1", "steps": []obj{
+		{"key": "start", "type": "startStep", "name": "准备"},
+		{"key": "db", "type": "startStep", "name": "数据库"},
+		{"key": "mq", "type": "startStep", "name": "消息队列", "dependsOn": []string{"start"}},
+		{"key": "skip", "type": "startStep", "disable": true},
+	}}
+	var saved deployapi.TemplateRecord
+	call(t, h, "POST", base(h)+"/templates", tpl, 201, &saved, nil)
+	versions := []obj{{"key": "infra", "templateId": saved.ID, "templateVersion": "v1"}, {"key": "app", "templateId": saved.ID, "dependsOn": []string{"infra"}}}
+	before := count(t, h)
+	var preview deployapi.GroupDeployment
+	call(t, h, "POST", path+"/preview", obj{"members": versions}, 200, &preview, nil)
+	if len(preview.Steps) != 6 || !slices.Equal(preview.Steps[3].DependsOn, []string{"infra:db", "infra:mq"}) || preview.Members[1].TemplateVersion != "v1" {
+		t.Fatal("missing parallel prerequisites or wrong version")
+	}
+	for _, bad := range [][]obj{nil, {{"templateId": "gone"}}, {{"key": "x", "templateId": saved.ID, "dependsOn": []string{"x"}}}, {{"templateId": saved.ID, "templateVersion": "unknown"}}, {{"key": "x", "templateId": saved.ID}, {"key": "x", "templateId": saved.ID}}} {
+		call(t, h, "POST", path+"/preview", obj{"members": bad}, 422, nil, nil)
+	}
+	var n int
+	if err := h.EnvDB().QueryRow("SELECT count(*) FROM deploy_run_groups").Scan(&n); err != nil || n != 0 || before != count(t, h) {
+		t.Fatal("draft preview changed state", err)
+	}
+	var group deployapi.RunGroupRecord
+	call(t, h, "POST", path, obj{"name": "准备和验证", "members": versions}, 201, &group, nil)
+	plan, selected := groupDefinition(t, h, group.ID)
+	var stack deployapi.StackRecord
+	call(t, h, "POST", stacks(h), obj{"templateKind": "group", "templateId": group.ID, "templateVersion": "v1", "templateRevision": selected.TemplateRevision}, 202, &stack, nil)
+	if len(plan.Deployment.Steps) != len(preview.Steps) || len(stack.Run.Steps) != len(preview.Steps) {
+		t.Fatal("step count drift")
+	}
+	for i, s := range stack.Run.Steps {
+		draft := preview.Steps[i]
+		actual := plan.Deployment.Steps[i]
+		if draft.Key != actual.Key || draft.Key != s.StepKey || !slices.Equal(draft.DependsOn, actual.DependsOn) || !slices.Equal(draft.DependsOn, s.DependsOn) {
+			t.Fatal("steps differ at", i)
+		}
+	}
 }

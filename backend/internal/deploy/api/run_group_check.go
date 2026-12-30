@@ -18,6 +18,10 @@ func ValidateRunGroup(name string, members []RunGroupMember) []httpx.FieldError 
 	if strings.TrimSpace(name) == "" {
 		fields.Add("name", "请填写运行组名称")
 	}
+	checkGroupMembers(&fields, members)
+	return fields.List()
+}
+func checkGroupMembers(fields *httpx.FieldErrors, members []RunGroupMember) {
 	if len(members) == 0 {
 		fields.Add("members", "运行组至少需要一个模板成员")
 	}
@@ -63,7 +67,6 @@ func ValidateRunGroup(name string, members []RunGroupMember) []httpx.FieldError 
 		}
 		before[m.Key] = true
 	}
-	return fields.List()
 }
 
 func memberKeyProblem(key string) string {

@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
+import type { RunGroupMember } from '../../api'
 import { mountEnv, type Call } from '@/testing/env'
 import { Component } from '../../routes'
 import M from '../messages.json'
@@ -79,7 +80,25 @@ it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板�
 })
 
 it('运行组：两个成员可以用同一个模板的不同版本，只保存模板和版本号', async () => {
-  const { writes } = mount('apps/run-groups', { 'POST /deploy/run-groups': { id: 'g' } })
+  const { writes: requests, reads } = mount('apps/run-groups', {
+    'POST /deploy/run-groups/preview': ({ body }: Call) => {
+      const members = body.members as RunGroupMember[]
+      return {
+        revision: 'preview',
+        members: members.map((m) => ({ ...m, templateRevision: 'rev', templateName: '支付' })),
+        parameters: [],
+        parameterMembers: {},
+        steps: members.flatMap((m) =>
+          template(m.templateId, m.templateVersion).steps.map((s) => ({
+            ...s,
+            key: m.key + ':' + s.key,
+          })),
+        ),
+      }
+    },
+    'POST /deploy/run-groups': { id: 'g' },
+  })
+  const writes = () => requests().filter((r) => r.path === '/deploy/run-groups')
   fireEvent.click(await screen.findByRole('button', { name: T.addGroup }))
   const drawer = within(await screen.findByRole('dialog'))
   fireEvent.change(drawer.getAllByRole('textbox')[0], { target: { value: '两版' } })
@@ -97,6 +116,14 @@ it('运行组：两个成员可以用同一个模板的不同版本，只保存�
   expect(drawer.getAllByRole('combobox', { name: new RegExp(V.member) })).toHaveLength(2)
   fireEvent.click(drawer.getByRole('button', { name: msg.common.create }))
   await waitFor(() => expect(writes()).toHaveLength(1))
+  expect(reads('/deploy/templates/a/versions/v1') + reads('/deploy/templates/a/versions/v2')).toBe(
+    0,
+  )
+  expect(
+    requests()
+      .filter((r) => r.path.endsWith('/preview'))
+      .map((r) => r.body.members.length),
+  ).toEqual([1, 1, 2])
   expect(writes()[0].body.members).toEqual([
     { key: 'm1', templateId: 'a', templateVersion: 'v1', dependsOn: [] },
     { key: 'm2', templateId: 'a', templateVersion: 'v2', dependsOn: [] },

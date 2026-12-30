@@ -3452,6 +3452,10 @@ export interface RunGroupMember {
   templateVersion?: string;
 }
 
+export interface RunGroupPreviewRequest {
+  members: RunGroupMember[];
+}
+
 export interface RunGroupRecord {
   deployment?: GroupDeployment;
   description?: string;
@@ -4998,6 +5002,9 @@ export interface APIPaths {
   "/environments/{environment}/deploy/run-groups": {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/run-groups/preview": {
+    post: { operationId: "previewDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/run-groups/{id}": {
     delete: { operationId: "deleteDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };

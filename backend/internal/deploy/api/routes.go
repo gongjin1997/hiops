@@ -137,6 +137,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/preview", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "previewDeployRunGroup", Summary: "预览组合模板草稿的成员、参数和执行顺序", Request: RunGroupPreviewRequest{}, Response: GroupDeployment{}}, s.handlePreviewRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
 	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Response: struct {
@@ -147,7 +148,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: stackparams.Route, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Tag: "deploy",
-		OperationID: "previewDeployStackParameters", Summary: "预览普通模板建栈参数来源", Request: stackparams.StackParameterPreviewRequest{}, Response: stackparams.StackParameterPreview{},
+		OperationID: "previewDeployStackParameters", Summary: "预览部署参数来源", Request: stackparams.StackParameterPreviewRequest{}, Response: stackparams.StackParameterPreview{},
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)

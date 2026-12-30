@@ -29,9 +29,12 @@ func readGroupPlan(ctx context.Context, tx *sql.Tx, id, version string) (stackPl
 	if err != nil {
 		return plan, err
 	}
-	plan.group = &g
-	plan.members = g.Members
-	plan.templates, err = readMemberTemplates(ctx, tx, g.Members, true)
+	return groupPlan(ctx, tx, g)
+}
+
+func groupPlan(ctx context.Context, q reader, g RunGroupRecord) (stackPlan, error) {
+	templates, err := readMemberTemplates(ctx, q, g.Members, true)
+	plan := stackPlan{group: &g, members: g.Members, templates: templates}
 	if err != nil {
 		return plan, err
 	}
@@ -114,7 +117,9 @@ func (p *stackPlan) describe() *GroupDeployment {
 			out.ParameterMembers[param.Key] = append(out.ParameterMembers[param.Key], p.members[member-1].Key)
 		}
 		before := len(out.Steps)
-		for _, st := range t.Steps {
+		seen := make(map[string]bool, len(t.Steps))
+		for i, st := range t.Steps {
+			contract.CheckStep(seen, st.Key, st.DependsOn, st.Policy, atStep(&p.fields, &st, member, i).add)
 			key := prefix + st.Key
 			deps := g.Add(st.Key, key, st.DependsOn, st.Disable)
 			if st.Disable {

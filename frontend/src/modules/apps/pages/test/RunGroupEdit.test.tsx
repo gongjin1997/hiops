@@ -131,7 +131,10 @@ const calls: Request[] = []
 const writes = () => calls.filter((r) => r.method !== 'GET')
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
-function mount(reply?: (r: Request) => Response | undefined, permissions = access) {
+function mount(
+  reply?: (r: Request) => Response | Promise<Response> | undefined,
+  permissions = access,
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   qc.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
   qc.setQueryData(envKeys.list, [{ id: 'e', name: '测试区', class: 'staging' }])
@@ -352,4 +355,46 @@ it('只读权限隐藏空操作列；可写可执行时操作列留足宽度防�
   mount(undefined, ['deploy.template:read'])
   await groupRow()
   expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
+})
+
+it('编辑成员只重新预览当前草稿，过期错误不覆盖新响应', async () => {
+  let release: ((r: Response) => void) | undefined
+  const firstReply = new Promise<Response>((resolve) => {
+    release = resolve
+  })
+  mount((r) => {
+    if (r.path !== '/run-groups/preview') return
+    const next = r.body.members as typeof members
+    if (next[0].key === 'later') return firstReply
+    if (next[0].key === 'duplicate')
+      return json(
+        {
+          error: {
+            message: '校验失败',
+            details: { fields: [{ field: 'members[0].key', message: '成员标识不能重复' }] },
+          },
+        },
+        422,
+      )
+    return json(preview(next))
+  })
+  const d = await openEdit()
+  const key = d.getByDisplayValue('one')
+  fireEvent.change(key, { target: { value: 'duplicate' } })
+  expect(await d.findByText('成员标识不能重复')).toBeTruthy()
+  fireEvent.click(d.getByRole('button', { name: '保存' }))
+  expect(calls.filter((r) => r.method === 'PUT')).toHaveLength(0)
+  fireEvent.change(key, { target: { value: 'later' } })
+  await waitFor(() => expect(writes()).toHaveLength(2))
+  fireEvent.change(key, { target: { value: 'ready' } })
+  expect(await d.findByRole('img', { name: /运行组编排图/ })).toBeTruthy()
+  release?.(json({ error: { message: '过期错误' } }, 500))
+  await waitFor(() => expect(writes()).toHaveLength(3))
+  expect(writes().every((r) => r.path === '/run-groups/preview')).toBe(true)
+  expect(d.queryByText('过期错误')).toBeNull()
+  expect(d.getByDisplayValue('ready')).toBeTruthy()
+  expect(writes()[2].body.members).toEqual([
+    { ...members[0], key: 'ready' },
+    { ...members[1], dependsOn: ['ready'] },
+  ])
 })

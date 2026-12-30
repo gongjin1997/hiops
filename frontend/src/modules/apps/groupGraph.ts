@@ -1,6 +1,5 @@
 import type { StackMember, Step, GroupDeployment } from '@/api/schema'
-import type { DeployTemplate, RunGroupMember } from './api'
-import { hasDependencyCycle } from '@/lib/executions/dependencies'
+import type { RunGroupMember } from './api'
 import L from './groupText.json'
 
 export interface GraphStep {
@@ -17,7 +16,6 @@ export interface GraphColumn {
   label: string
   source: string
   steps: GraphStep[]
-  error?: string
 }
 
 export function renameMember(members: RunGroupMember[], index: number, key: string) {
@@ -43,72 +41,6 @@ export function nextMemberKey(members: RunGroupMember[]) {
   let i = members.length + 1
   while (keys.has('m' + i)) i++
   return 'm' + i
-}
-
-// Match stepContext.specs and OpenEnds: implicit dependencies join all open
-// branches. Disabled steps forward dependencies without consuming a branch.
-export function groupPreview(
-  members: (RunGroupMember & { template?: DeployTemplate })[],
-): GraphColumn[] {
-  const keys = new Set<string>()
-  const duplicate = new Set<string>()
-  for (const { key } of members) {
-    if (!key.trim() || key.includes(':') || key !== key.trim() || keys.has(key)) duplicate.add(key)
-    keys.add(key)
-  }
-  const cycle = duplicate.size === 0 && hasDependencyCycle(members, (m) => m.dependsOn)
-  const ends = new Map<string, string[]>()
-  return members.map((member, index) => {
-    const { key, templateId, template: tpl, dependsOn = [] } = member
-    const label = tpl?.name
-    const col: GraphColumn = {
-      key,
-      label: key || 'm' + (index + 1),
-      source: [label, member.templateVersion].filter(Boolean).join(' · '),
-      steps: [],
-    }
-    if (duplicate.has(key)) col.error = L.duplicate
-    else if (cycle) col.error = L.cyclic
-    else if (
-      new Set(dependsOn).size !== dependsOn.length ||
-      dependsOn.some((dep) => !ends.has(dep))
-    )
-      col.error = L.invalid
-    if (!tpl) return { ...col, error: col.error ?? (templateId ? L.missing : L.choose) }
-    const refs = new Map<string, string[]>()
-    const starts = new Set<string>()
-    const tails = new Set(dependsOn.flatMap((dep) => ends.get(dep) ?? []))
-    for (const step of tpl.steps) {
-      const local = step.key
-      const explicit = step.dependsOn ?? []
-      if (
-        refs.has(local) ||
-        new Set(explicit).size !== explicit.length ||
-        explicit.some((dep) => !refs.has(dep))
-      ) {
-        col.error ??= L.missingStep
-      }
-      const deps = explicit.length
-        ? [...new Set(explicit.flatMap((dep) => refs.get(dep) ?? []))]
-        : Array.from(tails)
-      if (step.disable) {
-        refs.set(local, deps)
-        continue
-      }
-      if (step.type === 'startStep' && step.name) {
-        if (starts.has(step.name)) col.error ??= L.duplicateStart
-        starts.add(step.name)
-      }
-      const id = key + ':' + local
-      col.steps.push({ id, key: id, label: step.name || local, type: step.type, status: '', deps })
-      for (const dep of deps) tails.delete(dep)
-      tails.add(id)
-      refs.set(local, [id])
-    }
-    if (col.steps.length) ends.set(key, Array.from(tails))
-    else col.error ??= L.empty
-    return col
-  })
 }
 
 // 草稿、已保存的定义和待提交表单都使用同一份步骤顺序与成员绑定。

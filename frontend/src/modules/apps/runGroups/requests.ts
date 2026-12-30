@@ -2,9 +2,12 @@
 import type {
   DeployRunGroupUpdateRequest,
   DeployRunGroupVersionCreateRequest,
+  GroupDeployment,
+  RunGroupMember,
   RunGroupVersionList,
 } from '@/api/schema'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useState, useEffect } from 'react'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { appsKeys, type RunGroup } from '../api'
@@ -51,3 +54,37 @@ export const createRunGroupVersion = (
 /** 删除运行组和它的全部版本；带上列表读到的修订，别人改过就不删 */
 export const deleteRunGroup = (env: string, id: string, revision: string) =>
   api.delete<{ deleted: boolean }>(path(env, id), { query: { revision } })
+
+/** 已保存的定义用详情带回的预览。修改成员时一次提交草稿，等待期间只能沿用相同版本的名称。 */
+export function useGroupDraft(env: string, members: RunGroupMember[], group?: RunGroup) {
+  const complete = members.length > 0 && members.every((m) => m.templateId && m.templateVersion)
+  const saved = members === group?.members ? group?.deployment : undefined
+  const [ready, setReady] = useState<RunGroupMember[]>()
+  const enabled = complete && !saved
+  useEffect(() => {
+    if (!enabled) return
+    const handle = setTimeout(() => setReady(members), 180)
+    return () => clearTimeout(handle)
+  }, [members, enabled])
+  const current = enabled && ready === members
+  const query = useQuery({
+    ...options,
+    queryKey: [env, 'apps', 'preview-group', ready],
+    enabled: current,
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      api.post<GroupDeployment>(path(env, 'preview'), { members: ready }, { signal }),
+  })
+  const labels = query.data?.members ?? group?.deployment?.members
+  return {
+    name: (member: RunGroupMember) =>
+      labels?.find(
+        (m) => m.templateId === member.templateId && m.templateVersion === member.templateVersion,
+      )?.templateName,
+    deployment:
+      saved ?? (current && !query.isPlaceholderData && !query.error ? query.data : undefined),
+    loading: enabled && (!current || query.isFetching),
+    error: current ? query.error : undefined,
+    retry: query.refetch,
+  }
+}
