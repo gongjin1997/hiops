@@ -79,7 +79,7 @@ func (c center) audits(action string) (n int) {
 
 func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 	c := newCenter(t)
-	for _, q := range []string{"scope=environment&labelId=other", "sensitive=true&sensitive=false", "q=%zz", "limit=9", "filter[labelId]=default"} {
+	for _, q := range []string{"scope=environment&scope=label", "sensitive=true&sensitive=false", "q=%zz", "limit=9", "filter[labelId]=default"} {
 		c.status(http.MethodGet, "/items?"+q, nil, http.StatusBadRequest)
 	}
 	label := c.label("支付")
@@ -409,7 +409,9 @@ func TestScopedConfigItemsAndBatchPostgres(t *testing.T) {
 	if labels.ServiceCount != 2 || labels.EnvironmentCount != 1 || labels.Items[0].ItemCount != 1 {
 		t.Fatal(labels)
 	}
-	c.refused(http.MethodGet, "/items?scope=environment&serviceName=orders", nil, "scope")
+	for _, q := range []string{"scope=other", "scope=environment&serviceName=orders", "scope=environment&labelId=other", "scope=service&labelId=other", "labelId=other&serviceName=orders"} {
+		c.refused(http.MethodGet, "/items?"+q, nil, "scope")
+	}
 	rows := []map[string]string{{"key": "PORT", "value": "9000"}}
 	body := map[string]any{"serviceName": "orders", "items": rows}
 	var preview configcenter.ConfigItemBatchResult

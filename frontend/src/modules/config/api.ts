@@ -85,10 +85,15 @@ export const configApi = {
 export type { ConfigFile }
 export type ConfigSummary = ConfigFileList['items'][number]
 
-export function useConfigFiles(env: string) {
+export function useConfigFiles(env: string, versionId?: string) {
   return useQuery({
-    queryKey: configKeys.files(env),
-    queryFn: () => api.get<ConfigFileList>(envApi(env, '/config-center/files')),
+    queryKey:
+      versionId === undefined ? configKeys.files(env) : [...configKeys.files(env), versionId],
+    queryFn: ({ signal }) =>
+      api.get<ConfigFileList>(envApi(env, '/config-center/files'), {
+        signal,
+        query: { versionId },
+      }),
   })
 }
 

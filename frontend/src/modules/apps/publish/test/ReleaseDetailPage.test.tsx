@@ -193,6 +193,9 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     const { container } = mount('succeeded')
 
     expect(await screen.findByText('订单服务回滚')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'cccccccc…cccc' }).getAttribute('href')).toBe(
+      '/console/env/lab/config/files?versionId=' + 'c'.repeat(32),
+    )
     // 终态不发起 SSE，也不显示“正在接收事件”
     expect(openSpy).not.toHaveBeenCalled()
     expect(screen.queryByText(L.live)).toBeNull()

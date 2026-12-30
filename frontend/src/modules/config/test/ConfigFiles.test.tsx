@@ -65,11 +65,16 @@ function mount(
     permissions: ['config.file:read', 'config.file:write'],
   })
   const posts: Record<string, unknown>[] = []
+  const reads: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
     if (init.method === 'GET') {
+      reads.push(url)
       if (path === root + '/config-center/files') {
-        const { id, name, application, version, versionId } = versions[0]
+        const target = new URL(url, 'http://fixture.invalid').searchParams.get('versionId')
+        const found = target ? versions.find((v) => v.versionId === target) : versions[0]
+        if (!found) return Response.json({ items: [] })
+        const { id, name, application, version, versionId } = found
         return Response.json({ items: [{ id, name, application, version, versionId }] })
       }
       if (path === root + '/settings') return Response.json(settings)
@@ -107,7 +112,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { posts, router }
+  return { posts, reads, router }
 }
 
 async function fillCreate(application?: string) {
@@ -210,6 +215,32 @@ it('标题行的修订下拉切换旧修订：只读提示、对比当前、选�
 
 const fileUrl = '/console/env/main/config/files/f1'
 const current = { ...bound, version: 2, versionId: 'r2', content: 'a: 2\n' }
+
+it('从部署回执按不可变编号打开当时的文件修订', async () => {
+  const { router } = mount(() => Response.json({}), '/console/env/main/config/files?versionId=r1', [
+    current,
+    bound,
+  ])
+  await screen.findByText(F.viewing(1))
+  expect(router.state.location.pathname).toBe(fileUrl)
+  expect(router.state.location.search).toBe('?rev=1')
+  expect((await screen.findByLabelText('orders.yaml', { selector: 'pre' })).textContent).toBe(
+    bound.content,
+  )
+  expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
+})
+
+it('回执修订不存在时不展示其他文件或读取其正文', async () => {
+  const { router, reads } = mount(
+    () => Response.json({}),
+    '/console/env/main/config/files?versionId=missing',
+    [current, bound],
+  )
+  await screen.findByText(msg.shell.states.objectGone(F.revisions))
+  expect(router.state.location.search).toBe('?versionId=missing')
+  expect(screen.queryByText(bound.name)).toBeNull()
+  expect(reads).toEqual([root + '/config-center/files?versionId=missing'])
+})
 
 it('零号修订提示找不到，不能选回', async () => {
   mount(() => Response.json({}), fileUrl + '?rev=0')

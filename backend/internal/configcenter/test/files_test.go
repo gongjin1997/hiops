@@ -74,7 +74,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 1. Initial save creates version 1 (original API numbering preserved).
+	// 1. Initial save creates version 1.
 	v1Content := "service.port=8080\nlog.level=info\n"
 	created := callAs(adminSession, http.MethodPost, "config-center/files", obj{
 		"name":        "p610-1221-app.yaml",
@@ -169,7 +169,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 				if _, ok := item["content"]; ok {
 					t.Fatal("configuration list included file contents")
 				}
-				if item["id"] != cfgID || item["versionId"] != ids[i] || item["version"] != float64(3-i) || item["application"] != "p610-1221-app" || item["name"] != "p610-1221-app.yaml" {
+				if item["id"] != cfgID || item["versionId"] != ids[i] || item["version"] != map[string]float64{v1VersionID: 1, v2["versionId"].(string): 2, v3["versionId"].(string): 3}[ids[i]] || item["application"] != "p610-1221-app" || item["name"] != "p610-1221-app.yaml" {
 					t.Fatalf("incorrect revision %d: %v", i, item)
 				}
 			}
@@ -177,7 +177,11 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		index("", v3["versionId"].(string))
 		index("?revisions=all&application=p610-1221-app", v3["versionId"].(string), v2["versionId"].(string), v1VersionID)
 		index("?revisions=all&application=other")
-		for _, q := range []string{"?revisions=latest", "?revisions=all&revisions=all", "?application=a&application=b"} {
+		index("?versionId="+v1VersionID, v1VersionID)
+		index("?versionId="+v2["versionId"].(string)+"&application=p610-1221-app", v2["versionId"].(string))
+		index("?versionId=" + v1VersionID + "&application=other")
+		index("?versionId=missing")
+		for _, q := range []string{"?versionId=", "?versionId=x&versionId=y", "?versionId=x&revisions=all", "?revisions=latest", "?revisions=all&revisions=all", "?application=a&application=b"} {
 			callAs(adminSession, http.MethodGet, "config-center/files"+q, nil, http.StatusBadRequest)
 		}
 		at := "config-center/files/" + cfgID + "/versions"
@@ -191,7 +195,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 				t.Fatal("指定修订读取错误")
 			}
 		}
-		for _, q := range []string{"?rev=0", "?rev=01", "?rev=1&rev=2", "?rev=2147483648", "?revisions=all"} {
+		for _, q := range []string{"?rev=0", "?rev=01", "?rev=1&rev=2", "?rev=2147483648", "?revisions=all", "?versionId=x"} {
 			callAs(adminSession, http.MethodGet, at+q, nil, http.StatusBadRequest)
 		}
 		callAs(adminSession, http.MethodGet, "config-center/files/missing/versions", nil, http.StatusNotFound)

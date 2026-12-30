@@ -1,3 +1,4 @@
+import { validSegment } from '@/lib/request/identifiers'
 // 配置文件按应用分组，修订对比、保存和恢复共用一个编辑区。
 import { useEffect, useMemo, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
@@ -51,7 +52,38 @@ const NAME_RULE = /\.(properties|ya?ml)$/i
 export function ConfigFilesPage() {
   const { env, can } = useEnvAccess()
   const canWrite = can('config.file:write')
+  const [search] = useSearchParams()
+  const versionId = search.get('versionId')
+  if (versionId !== null) return <RevisionTarget env={env} versionId={versionId} />
   return <ConfigFileList key={`${env}:${canWrite}`} env={env} canWrite={canWrite} />
+}
+
+// 从部署回执打开时先按不可变编号定位，避免列表自动选中另一个文件。
+function RevisionTarget({ env, versionId }: { env: string; versionId: string }) {
+  const lookup = useConfigFiles(env, versionId)
+  if (lookup.error) return <ErrorState error={lookup.error} onRetry={() => void lookup.refetch()} />
+  if (!lookup.data) return <PageLoading />
+  const rows = lookup.data.items
+  const item = rows.length === 1 ? rows[0] : undefined
+  if (
+    !validSegment(item?.id) ||
+    !versionId ||
+    item.versionId !== versionId ||
+    !Number.isSafeInteger(item.version) ||
+    item.version < 1
+  )
+    return (
+      <BlockState
+        icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
+        title={msg.shell.states.objectGone(F.revisions)}
+      />
+    )
+  return (
+    <Navigate
+      replace
+      to={envHref(env, `config/files/${encodeURIComponent(item.id)}?rev=${item.version}`)}
+    />
+  )
 }
 
 function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
@@ -294,7 +326,6 @@ function FileDetail({
 
   const cancelEdit = useCloseGuard(dirty, exitEdit)
   const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending && !versions.error
-  // 修订 0 是合法的旧修订，不能当空值处理
   const setRev = (v?: number) =>
     setSp(
       (p) => {

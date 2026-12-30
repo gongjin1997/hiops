@@ -1,3 +1,4 @@
+import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 import { type Key, useState } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -36,10 +37,12 @@ function Evidence({
   entry,
   env,
   canDeploy,
+  canReadConfig,
 }: {
   entry: LiveInventoryEntry
   env: string
   canDeploy: boolean
+  canReadConfig: boolean
 }) {
   const { project, installation: i } = entry
   return (
@@ -111,7 +114,12 @@ function Evidence({
                 },
                 { label: C.installationTime, value: <Time value={i.installedAt} /> },
                 { label: C.instanceCols.artifact, value: <CopyText value={i.artifactSha256} /> },
-                { label: C.configRevision, value: <CopyText value={i.configVersionId} /> },
+                {
+                  label: C.configRevision,
+                  value: (
+                    <ConfigRevisionLink env={env} id={i.configVersionId} canRead={canReadConfig} />
+                  ),
+                },
                 { label: C.configDigest, value: <CopyText value={i.configSha256} /> },
               ]}
             />
@@ -227,7 +235,12 @@ export function InventoryDrawer({
       onSubmit={close}
     >
       <div className="flex flex-col gap-3">
-        <Evidence env={env} entry={entry} canDeploy={canDeploy} />
+        <Evidence
+          env={env}
+          entry={entry}
+          canDeploy={canDeploy}
+          canReadConfig={perms.has('config.file:read')}
+        />
         <SectionTitle>{C.instanceCols.external}</SectionTitle>
         <p className="text-muted-foreground">{C.eventHint}</p>
         <DataTable<InventoryExternalEvent>

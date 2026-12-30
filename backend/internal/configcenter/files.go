@@ -24,6 +24,7 @@ func init() {
 		"GET /environments/{environment}/config-center/files": {QueryParameters: []map[string]any{
 			openapi.StringParameter("query", "application", "只返回绑定指定应用的配置文件", false),
 			openapi.StringParameter("query", "revisions", "留空只列当前修订，all 列全部修订，均不含正文", false),
+			openapi.StringParameter("query", "versionId", "按发布或安装回执记录的编号精确定位一个修订，不与 revisions 同用", false),
 		}},
 		"GET /environments/{environment}/config-center/files/{config}/versions": {QueryParameters: []map[string]any{
 			openapi.StringParameter("query", "application", "只查看绑定指定应用的文件", false),
@@ -118,16 +119,16 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, id := r.Context(), r.PathValue("config")
-	filter := "revisions"
+	filters := []string{"application", "revisions", "versionId"}
 	if id != "" {
-		filter = "rev"
+		filters = []string{"application", "rev"}
 	}
-	q, ok := httpx.ReadSingleQuery(w, r, "application", filter)
+	q, ok := httpx.ReadSingleQuery(w, r, filters...)
 	if !ok {
 		return
 	}
 	app := strings.TrimSpace(q.Get("application"))
-	revisions := q.Get("revisions")
+	revisions, versionID := q.Get("revisions"), q.Get("versionId")
 	rev := int64(0)
 	if q.Has("rev") {
 		raw := q.Get("rev")
@@ -138,7 +139,8 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		rev = n
 	}
-	if app != "" && !httpx.ValidSlug(app) || revisions != "" && revisions != "all" {
+	if app != "" && !httpx.ValidSlug(app) || revisions != "" && revisions != "all" ||
+		q.Has("versionId") && (q.Has("revisions") || versionID == "" || !httpx.ValidText(versionID, 128) || versionID != strings.TrimSpace(versionID)) {
 		httpx.Fail(w, http.StatusBadRequest, "配置筛选无效")
 		return
 	}
@@ -150,10 +152,14 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	const fields = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id`
 	if id == "" {
+		// 按发布回执定位时走不可变编号的唯一索引，找不到也不退回最新修订。
+		where, arg := `($2 OR r.revision=f.current_version) ORDER BY f.file_name,r.revision DESC`, any(revisions == "all")
+		if versionID != "" {
+			where, arg = `r.version_id=$2`, versionID
+		}
 		items, err := store.Rows(ctx, db, func(row *sql.Rows, v *ConfigFileRevision) error {
 			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
-		}, fields+configRevisions+`WHERE ($1='' OR f.application=$1) AND ($2 OR r.revision=f.current_version)
- ORDER BY f.file_name,r.revision DESC`, app, revisions == "all")
+		}, fields+configRevisions+`WHERE ($1='' OR f.application=$1) AND `+where, app, arg)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

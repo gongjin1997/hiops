@@ -103,6 +103,7 @@ function mount(
     cluster?: boolean
     reply?: Reply
     canReview?: boolean
+    config?: boolean
     review?: (body: unknown) => void
   } = {},
 ) {
@@ -115,6 +116,7 @@ function mount(
     'ops.record:read',
     'deploy.record:read',
   ]
+  if (opts.config) perms.push('config.file:read')
   if (opts.canReview) perms.push('delivery.project:execute')
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
@@ -329,6 +331,7 @@ it('实例详情分开展示验收工程、安装制品和配置修订，读者�
     '/console/env/lab/delivery/projects/prj/accept',
   )
   expect(dialog.getByText('pinned-17')).toBeTruthy()
+  expect(dialog.queryByRole('link', { name: 'pinned-17' })).toBeNull()
   expect(dialog.getByRole('link', { name: '软件发布' }).getAttribute('href')).toBe(
     '/console/env/lab/apps/records/releases/patch',
   )
@@ -342,8 +345,11 @@ it('实例详情分开展示验收工程、安装制品和配置修订，读者�
 
 it('只提交选中的变更，主机级记录在确认前说明共享范围', async () => {
   const review = vi.fn()
-  mount({ canReview: true, review })
+  mount({ canReview: true, review, config: true })
   const dialog = await openHost()
+  expect(dialog.getByRole('link', { name: 'pinned-17' }).getAttribute('href')).toBe(
+    '/console/env/lab/config/files?versionId=pinned-17',
+  )
   const row = dialog.getByText('主机配置变更').closest('tr')!
   fireEvent.click(within(row).getByRole('checkbox'))
   fireEvent.click(await dialog.findByRole('button', { name: '确认已核对' }))

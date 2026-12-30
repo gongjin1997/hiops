@@ -1,3 +1,4 @@
+import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 // 部署记录（页面设计「部署记录」）。列表和筛选只发一次请求，变更仍由对应的部署动作处理。
 import type { DeploymentRecord } from '@/api/schema'
 import { useNavigate } from '@/lib/router'
@@ -22,7 +23,6 @@ import { deployHref } from '../versions/requests'
 import {
   Button,
   ConfirmProvider,
-  CopyText,
   ForbiddenState,
   Notice,
   Tag,
@@ -207,8 +207,9 @@ function DeploymentList({ s }: { s: Access }) {
       title: L.configId,
       width: 136,
       showFrom: 1640,
-      render: (_, r) =>
-        r.configVersionId ? <CopyText value={r.configVersionId} head={6} /> : msg.common.empty,
+      render: (_, r) => (
+        <ConfigRevisionLink env={env} id={r.configVersionId} head={6} canRead={s.config} />
+      ),
     },
     {
       key: 'nodes',

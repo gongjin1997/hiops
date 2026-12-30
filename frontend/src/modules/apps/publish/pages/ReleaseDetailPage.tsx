@@ -1,3 +1,4 @@
+import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 // 发布详情（页面设计「发布记录」，执行详情模式）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from '@/lib/router'
@@ -19,7 +20,6 @@ import { eventsFor, nodeName, taskProgress } from '../nodeSelection/tasks'
 import {
   Button,
   ConfirmProvider,
-  CopyText,
   ErrorState,
   FailureNotice,
   ForbiddenState,
@@ -164,7 +164,12 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 label: D.facts.artifact,
                 value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono>,
               },
-              { label: L.configId, value: <CopyText value={rel.configVersionId} head={8} /> },
+              {
+                label: L.configId,
+                value: (
+                  <ConfigRevisionLink env={env} id={rel.configVersionId} canRead={access.config} />
+                ),
+              },
               { label: D.facts.op, value: labelOf(R.op, rel.operation, 'release.operation') },
               { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
             ]}
