@@ -939,11 +939,10 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		callID = store.UID()
-		_, err = tx.ExecContext(ctx, `
+		return store.RequireOne(tx.ExecContext(ctx, `
 INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_type, caller_id, app_id, method, request_path)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			callID, p, rule.ID, rule.Name, callerType, a.ID, p, r.Method, dest.EscapedPath())
-		return err
+			callID, p, rule.ID, rule.Name, callerType, a.ID, p, r.Method, dest.EscapedPath()))
 	})
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1002,22 +1001,14 @@ func (s *NativeService) finishGatewayCall(ctx context.Context, environment, call
 		if delivered && code >= 200 && code < 400 {
 			statusText = "success"
 		}
-		res, err := tx.ExecContext(ctx, `
+		return store.RequireOne(tx.ExecContext(ctx, `
 UPDATE gateway_calls
 SET ended_at = statement_timestamp(),
     status = $2,
     upstream_status = NULLIF($3, 0),
     elapsed_ms = greatest(0, extract(epoch from statement_timestamp() - created_at) * 1000)::bigint,
     outcome = $4
-WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err == nil && n != 1 {
-			return sql.ErrNoRows
-		}
-		return err
+WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText))
 	})
 	if err != nil {
 		return err

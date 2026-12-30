@@ -145,8 +145,16 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 	check("GET", "rules/not-present/monitor", "", 500)
 	exec(`ALTER TABLE private_marker RENAME TO gateway_rules`)
 	exec(`INSERT INTO env_integrations(scope,kind,config) VALUES('platform','upstream_defaults','{"items":[{"alias":"demo68","name":"测试","baseUrl":"https://fixture.invalid","timeoutMs":5000,"enabled":true}]}')`)
-	exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
- VALUES('fault','main','api','故障样例','demo68','GET','/sample')`)
+	exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,is_limit,per_minute)
+ VALUES('fault','main','api','故障样例','demo68','GET','/sample',true,10)`)
+	func() {
+		defer testkit.SkipWrite(t, h.db, "INSERT", "gateway_calls")()
+		check("GET", "invoke/fault", "", 500)
+	}()
+	var counters int
+	if err := h.db.QueryRow("SELECT count(*) FROM gateway_rate_counters WHERE rule_id='fault'").Scan(&counters); err != nil || counters != 0 || h.attempts != 0 {
+		t.Fatalf("missing call record: counters=%d attempts=%d err=%v", counters, h.attempts, err)
+	}
 	check("GET", "invoke/fault", "", 502)
 	if h.timeout <= 0 || h.timeout > 5*time.Second {
 		t.Fatalf("upstream timeout %v", h.timeout)
