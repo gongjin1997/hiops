@@ -397,7 +397,6 @@ export const delivery = {
       rollback: '回滚',
       remove: '下线',
     } as Record<string, string>,
-    noAutoRollback: '数据库不自动回退',
     removeSource: (from: string, script: string | undefined, pending: boolean) =>
       `现网版本 ${from}${script ? ` · 卸载脚本 ${script}` : pending ? ' · 无卸载脚本，需手工下线' : ''}`,
     log: '日志',

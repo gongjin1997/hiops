@@ -942,6 +942,15 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 	}
 }
 
+func TestPlanNoticesIgnoreDisplayText(t *testing.T) {
+	row := workflow.PlanItem{PlanInput: workflow.PlanInput{
+		ServiceName: "orders", TargetKind: "database", TargetKey: "database:orders", Action: workflow.ActionSkip,
+	}, Reason: "警告：数据库不自动回退：自定义说明"}
+	if db, warnings, _ := workflow.SummarizePlanNotices(workflow.ScenarioRollback, []workflow.PlanItem{row}); len(db)+len(warnings) != 0 {
+		t.Fatalf("display text changed plan notices: %v %v", db, warnings)
+	}
+}
+
 func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-all", workflow.ScenarioRollback)
@@ -964,7 +973,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	}
 	for _, svc := range []string{"db-current", "db-middle"} {
 		it := findPlanItem(t, plan.Items, svc, "database:"+svc)
-		if it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
+		if !it.ManualRollback || !findPlanItem(t, view.PlanItems, svc, "database:"+svc).ManualRollback || it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
 			t.Errorf("%s should skip entire rollback, got action=%s script=%q reason=%s", svc, it.Action, it.ScriptName, it.Reason)
 		}
 	}
@@ -1297,7 +1306,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 		t.Errorf("duplicate warnings %v", warnings)
 	}
 	for _, it := range plan.Items {
-		if strings.HasPrefix(it.ServiceName, "gone-") && it.Action != workflow.ActionSkip {
+		if strings.HasPrefix(it.ServiceName, "gone-") && (!it.Warning || it.Action != workflow.ActionSkip) {
 			t.Errorf("deleted service scheduled: %s %s", it.ServiceName, it.Action)
 		}
 	}

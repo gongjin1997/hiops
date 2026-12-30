@@ -208,11 +208,16 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 	return chain, nil
 }
 
+func (it *PlanItem) skipDatabaseRollback(reason string) {
+	it.ManualRollback = true
+	it.skip(databaseSkipPrefix + reason)
+}
+
 func (s *Service) planDatabaseRollback(ctx context.Context, it *PlanItem, live site.LiveInventoryEntry) {
 	it.TargetKind = "database"
 	chain, err := s.rollbackChain(ctx, live, it.ToVersionID)
 	if err != nil {
-		it.skip(databaseSkipPrefix + err.Error())
+		it.skipDatabaseRollback(err.Error())
 		it.ArtifactRef, it.ArtifactDigest = "", ""
 		return
 	}

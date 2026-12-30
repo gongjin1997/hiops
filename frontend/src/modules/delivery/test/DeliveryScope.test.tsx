@@ -443,7 +443,13 @@ it('目录外服务提示行不充当前置，也不改变选中范围', () => {
     selectedServices: ['a-view'],
     planItems: [
       item('a-view', 'z-core'),
-      { ...item('z-core'), action: 'skip', targetKind: 'external', targetKey: 'service:z-core' },
+      {
+        ...item('z-core'),
+        action: 'skip',
+        targetKind: 'external',
+        targetKey: 'service:z-core',
+        warning: true,
+      },
     ],
   })
   expect(screen.getByText(L.missingTitle)).toBeTruthy()

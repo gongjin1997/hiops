@@ -317,6 +317,8 @@ CREATE TABLE delivery_v2_plan_items (
  render_digest text NOT NULL DEFAULT '',
  template_version text NOT NULL DEFAULT '',
  plan_issue text NOT NULL DEFAULT '',
+ manual_rollback boolean NOT NULL DEFAULT false,
+ plan_warning boolean NOT NULL DEFAULT false,
  rollback_timeout_seconds integer NOT NULL DEFAULT 0 CHECK (rollback_timeout_seconds BETWEEN 0 AND 86400),
  UNIQUE (project_id, service_name, target_key)
 );

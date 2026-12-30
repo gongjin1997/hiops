@@ -387,6 +387,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					}
 					rbTargetPV = targetPV
 					if !deployed[instanceKey{svc.Name, tgt.key}] {
+						item.Warning = true
 						rbWarnPrefix = fmt.Sprintf("警告：未找到该实例成功部署版本 %s 的记录；", targetPV.Version)
 					}
 				} else {
@@ -400,7 +401,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevPV.ID) {
 							item.TargetKind = "database"
 							item.ToVersion, item.ToVersionID = "", ""
-							item.skip(databaseSkipPrefix + "上一版本不存在或无法唯一确定")
+							item.skipDatabaseRollback("上一版本不存在或无法唯一确定")
 							break
 						}
 						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
@@ -446,6 +447,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item := nextItem(base)
 				item.TargetKey, item.TargetKind, item.FromVersion = le.TargetKey, "host", le.Version
 				if proj.Scenario == ScenarioScaleOut {
+					item.Warning = true
 					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey))
 				} else {
 					removals = append(removals, len(items))
@@ -480,6 +482,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				ServiceName: le.ServiceName, TargetKey: "service:" + le.ServiceName, TargetKind: "external",
 				ToVersion: targetPV.Version, ToVersionID: targetPV.ID, Tier: "M3",
 			})
+			item.Warning = true
 			item.skip(missingServiceWarning(le.ServiceName))
 			items = append(items, item)
 		}
@@ -704,7 +707,7 @@ func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []strin
 	seenReinst := map[string]bool{}
 	for _, it := range items {
 		if scenario == ScenarioRollback && it.TargetKind == "database" && it.Action == ActionSkip &&
-			strings.Contains(it.Reason, databaseSkipPrefix) && !seenDB[it.ServiceName] {
+			it.ManualRollback && !seenDB[it.ServiceName] {
 			seenDB[it.ServiceName] = true
 			skippedDBs = append(skippedDBs, it.ServiceName)
 		}
@@ -715,11 +718,11 @@ func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []strin
 				reinstallItems = append(reinstallItems, label)
 			}
 		}
-		var warning string
-		switch {
-		case it.Action == ActionSkip && it.Reason == missingServiceWarning(it.ServiceName):
-			warning = it.Reason
-		case strings.HasPrefix(it.Reason, "警告："):
+		if !it.Warning {
+			continue
+		}
+		warning := it.Reason
+		if it.TargetKind != "external" || it.TargetKey != "service:"+it.ServiceName {
 			warning = fmt.Sprintf("%s [%s]：%s", it.ServiceName, it.TargetKey, strings.TrimPrefix(it.Reason, "警告："))
 		}
 		if warning != "" && !seenWarn[warning] {

@@ -2748,6 +2748,7 @@ export interface PlanItem {
   id: string;
   lastError?: string;
   manifestRevisionId?: string;
+  manualRollback?: boolean;
   pendingTransfer?: PendingTransfer;
   planIssue?: string;
   projectId: string;
@@ -2771,6 +2772,7 @@ export interface PlanItem {
   waived: boolean;
   waivedAt?: string;
   waivedBy?: string;
+  warning?: boolean;
 }
 
 export interface PlanItemAttempt {

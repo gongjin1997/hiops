@@ -9,6 +9,7 @@ import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
+import { planRows } from '../util'
 import { ProjectDetailPage } from '../pages/ProjectDetailPage'
 import { descValue } from '@/testing/descriptions'
 
@@ -64,6 +65,7 @@ const deletedService = item('legacy', {
   ...skip,
   targetKind: 'external',
   targetKey: 'service:legacy',
+  warning: true,
   reason: missing,
 })
 
@@ -451,8 +453,31 @@ describe('交付工程计划项', () => {
     }
   })
 
+  it('计划项按自身标记区分人工回退、普通不变和扩容跳过，不解析说明文字', () => {
+    const db = { ...skip, targetKind: 'database', serviceName: 'orders' }
+    const rows = planRows(
+      project(
+        [
+          item('a', { ...db, manualRollback: true, reason: '需要人工执行' }),
+          item('b', { ...db, reason: noRollback }),
+          item('c', { ...skip, warning: true, reason: '规划已移除实例' }),
+          item('d', { ...skip, targetKind: 'external', reason: missing }),
+        ],
+        { skippedRollbackDatabases: ['orders'], warnings: [missing] },
+      ),
+    )
+    expect(rows.map((r) => r.status)).toEqual(['skipped', 'unchanged', 'skipped', 'unchanged'])
+    expect(rows[3].target).toBe('node-d')
+  })
+
   it('逐项说明当前版本或跨版本链缺脚本，普通不变、取消和未开始各自计数', async () => {
-    const db = { ...skip, targetKind: 'database', fromVersion: '1.2.0', toVersion: '1.0.0' }
+    const db = {
+      ...skip,
+      targetKind: 'database',
+      manualRollback: true,
+      fromVersion: '1.2.0',
+      toVersion: '1.0.0',
+    }
     renderProject(
       project(
         [
@@ -559,7 +584,7 @@ describe('交付工程计划项', () => {
     renderProject(
       project(
         [
-          item('db', { ...skip, reason, targetKind: 'database' }),
+          item('db', { ...skip, reason, targetKind: 'database', manualRollback: true }),
           item('aborted', { executionStatus: 'cancelled' }),
           item('failed', { executionStatus: 'failed', lastError: '执行异常' }),
           item('skipped', { executionStatus: 'skipped', waived: true, checkStatus: 'waived' }),

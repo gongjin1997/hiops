@@ -201,6 +201,8 @@ type PlanItem struct {
 	TemplateVersion string   `json:"templateVersion,omitempty" label:"计划生成时的模板版本"`
 	ExecutionStatus string   `json:"executionStatus" label:"执行状态"`
 	CheckStatus     string   `json:"checkStatus" label:"检查状态"`
+	ManualRollback  bool     `json:"manualRollback,omitempty" label:"数据库需人工回退"`
+	Warning         bool     `json:"warning,omitempty" label:"计划项有警告"`
 	// The rollback chain digest already covers all hop timeouts.
 	rollbackTimeoutSeconds int
 	PlanIssue              string               `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`

@@ -183,17 +183,7 @@ function ProjectWorkspace({
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
   // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
   const rows = useMemo(
-    () =>
-      project
-        ? planRows(project).filter(
-            (row) =>
-              !(
-                row.action === 'skip' &&
-                row.targetKind === 'external' &&
-                row.targetKey === 'service:' + row.serviceName
-              ),
-          )
-        : [],
+    () => (project ? planRows(project).filter((row) => !row.missingService) : []),
     [project],
   )
   const dependencies = useMemo(() => outsideDependencies(rows), [rows])

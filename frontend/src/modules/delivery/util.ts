@@ -261,20 +261,15 @@ function planItemStatus(status: string): { label: string; tone: Tone } {
 
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
 export function planRows(project: DeliveryProject) {
-  const databases = new Set(project.skippedRollbackDatabases)
-  const notices = new Set(project.warnings)
   const items = (project.planItems ?? []).filter((item) => inProject(item, project))
   return items.map((item) => {
-    const skippedDB =
-      item.action === 'skip' &&
-      item.targetKind === 'database' &&
-      (databases.has(item.serviceName) || item.reason?.includes(run.noAutoRollback))
     const missingService =
       item.action === 'skip' &&
       item.targetKind === 'external' &&
-      (item.targetKey === `service:${item.serviceName}` || notices.has(item.reason ?? ''))
+      item.targetKey === `service:${item.serviceName}`
     let status = item.executionStatus
-    if (item.action === 'skip') status = skippedDB || missingService ? 'skipped' : 'unchanged'
+    if (item.action === 'skip')
+      status = item.manualRollback || item.warning ? 'skipped' : 'unchanged'
     const { label, tone } = planItemStatus(status)
     const actionLabel =
       item.action === 'skip' && status === 'skipped'
@@ -294,6 +289,7 @@ export function planRows(project: DeliveryProject) {
     const hexState = executionHexStates.get(status) ?? status
     return {
       ...item,
+      missingService,
       actionLabel,
       target,
       targetVersion,
