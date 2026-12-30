@@ -2,10 +2,10 @@
 import { useState } from 'react'
 import { Download, Play } from 'lucide-react'
 import { msg } from '@/i18n'
-import { Button, EmptyState, Notice, Panel } from '@/kit'
+import { Button, Notice } from '@/kit'
 import { useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { InspectForm } from '../inspection/InspectForm'
+import { InspectForm, InspectStart } from '../inspection/InspectForm'
 import { exportRun, Report } from '../inspection/Report'
 import { useInspection } from '../inspection/useInspection'
 
@@ -23,7 +23,7 @@ function Inspection({ env }: { env: string }) {
   const begin = (
     <Button onClick={() => setChoosing(true)}>
       <Play aria-hidden />
-      {run ? I.again : I.start}
+      {I.again}
     </Button>
   )
   const done = run?.rows.filter((r) => r.at).length ?? 0
@@ -63,9 +63,7 @@ function Inspection({ env }: { env: string }) {
           }
         />
       ) : (
-        <Panel>
-          <EmptyState title={I.empty} description={I.intro} action={begin} />
-        </Panel>
+        <InspectStart env={env} onStart={start} />
       )}
       {choosing && <InspectForm env={env} onClose={() => setChoosing(false)} onStart={start} />}
     </>

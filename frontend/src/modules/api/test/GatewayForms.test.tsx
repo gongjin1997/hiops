@@ -187,7 +187,7 @@ it('新增上游，拒绝原值回显，未知或畸形字段用一条提示，�
   fill('name', '库存查询')
   fill('baseUrl', 'https://inventory.example.test')
   fill('healthCheckPath', '/test')
-  click('创建')
+  click('登记')
   await focused('healthCheckPath')
   expect(screen.getByText(M.unknown)).toBeTruthy()
   expect(screen.getByText(M.invalid)).toBeTruthy()

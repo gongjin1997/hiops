@@ -87,19 +87,12 @@ function TreeView({ env }: { env: string }) {
                     </Button>
                   </ActionMenu>
                 )}
-                {selected?.business && actions.length > 0 ? (
+                {/* 新建节点在左栏底部，这里不再放一个 */}
+                {selected?.business && actions.length > 0 && (
                   <Button onClick={() => nodes.addHosts(selected.business!)}>
                     <Plus aria-hidden />
                     {B.addHosts}
                   </Button>
-                ) : (
-                  nodes.canWrite &&
-                  key === ALL && (
-                    <Button onClick={() => nodes.add()}>
-                      <Plus aria-hidden />
-                      {B.add}
-                    </Button>
-                  )
                 )}
               </>
             }

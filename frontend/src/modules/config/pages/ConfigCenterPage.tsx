@@ -274,6 +274,7 @@ function LabelEditor({
     <FormEditor<ConfigLabelInput>
       as="modal"
       title={label ? T.groups.editTitle(label.name) : T.groups.create}
+      submitText={label ? msg.common.save : msg.common.create}
       form={form}
       initial={{ name: label?.name, description: label?.description }}
       save={(values) => configApi.saveLabel(env, label?.id, values)}

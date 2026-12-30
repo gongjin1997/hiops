@@ -214,7 +214,7 @@ it('交付新建按父编码关联，分别保存取值和第一个扩展字段'
   })) {
     fireEvent.change(fieldEl(key, drawer)!, { target: { value } })
   }
-  fireEvent.click(within(drawer).getByRole('button', { name: '保存' }))
+  fireEvent.click(within(drawer).getByRole('button', { name: '创建' }))
   await waitFor(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({
     namespace: 'delivery',

@@ -99,7 +99,7 @@ describe('动态分组', () => {
     fireEvent.click(screen.getByRole('button', { name: G.add }))
     const form = await dialog(G.add)
     expect(form.getByText(G.previewWait)).toBeTruthy()
-    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    fireEvent.click(form.getByRole('button', { name: msg.common.create }))
     expect(await form.findByText(G.required)).toBeTruthy()
     expect(form.getByText(G.valueRequired)).toBeTruthy()
     expect(writes()).toEqual([])
@@ -107,7 +107,7 @@ describe('动态分组', () => {
     fireEvent.change(form.getByRole('textbox', { name: G.pattern }), { target: { value: 'free' } })
     expect(await form.findByText('host-free')).toBeTruthy()
     expect(form.getByText(G.matched(1))).toBeTruthy()
-    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    fireEvent.click(form.getByRole('button', { name: msg.common.create }))
     await closed()
     const conditions = [{ field: 'hostName', op: 'contains', value: 'free' }]
     expect(writes()).toEqual([

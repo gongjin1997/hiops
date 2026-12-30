@@ -93,6 +93,11 @@ const MORE_WIDTH = 124
 const GAP = 8
 /** “更新于 14:32:08”加上它右边的间距 */
 const UPDATED_WIDTH = 104
+/** 搜索框最窄能到多少 */
+const SEARCH_MIN = 112
+/** “查询”和“重置”带文字时的宽度；收成图标以后省下的就是和 QUERY_TIGHT 的差 */
+const QUERY_WIDTH = 154
+const QUERY_TIGHT = 72
 
 /** 边输边找的搜索框：选对象的弹窗、左栏列表用。列表页的条件用工具栏，点“查询”才生效。 */
 export function SearchInput({
@@ -253,18 +258,53 @@ const DirtyDot = () => (
   <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
 )
 
-/** “查询”和“重置”。compact：手机上“查询”只留图标，“重置”用得上时才出现。 */
+/**
+ * “查询”和“重置”。compact：手机上“查询”只留图标，“重置”用得上时才出现。
+ * tight：电脑上工具栏实在放不下时，两个都只留图标，名称写在提示里。
+ */
 function QueryButtons({
   conditions,
   compact,
+  tight,
   onReset,
 }: {
   conditions: Conditions
   compact?: boolean
+  tight?: boolean
   onReset?: () => void
 }) {
   const { dirty, resettable, submit, reset } = conditions
   const hint = React.useId()
+  const clear = () => {
+    reset()
+    onReset?.()
+  }
+  if (tight) {
+    return (
+      <>
+        <span className="relative shrink-0">
+          <IconButton
+            aria-describedby={dirty ? hint : undefined}
+            label={msg.common.query}
+            icon={<Search aria-hidden />}
+            onClick={submit}
+          />
+          {dirty && <DirtyDot />}
+        </span>
+        {dirty && (
+          <span hidden id={hint}>
+            {msg.common.queryDirty}
+          </span>
+        )}
+        <IconButton
+          label={msg.common.reset}
+          icon={<RotateCcw aria-hidden />}
+          disabled={!resettable}
+          onClick={clear}
+        />
+      </>
+    )
+  }
   return (
     <>
       <Button
@@ -290,10 +330,7 @@ function QueryButtons({
           size="sm"
           className="shrink-0"
           disabled={!resettable}
-          onClick={() => {
-            reset()
-            onReset?.()
-          }}
+          onClick={clear}
         >
           <RotateCcw aria-hidden />
           {msg.common.reset}
@@ -655,6 +692,10 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
       ? inlineFilters(room, filters, moreFields.length > 0)
       : filters.length
   const folded = filters.slice(inline)
+  // 条件都收起来、搜索框也缩到最窄还放不下，“查询”“重置”再收成图标，不压到右边的按钮
+  const more = folded.length > 0 || moreFields.length > 0 ? MORE_WIDTH + GAP : 0
+  const slack = search ? Math.max(0, (search.width ?? SEARCH_WIDTH) - SEARCH_MIN) : 0
+  const tight = !phone && !!width && room - more + slack < 0
   return (
     <div
       ref={bar}
@@ -698,13 +739,21 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
             )}
             {range && <TimeRangeFilter {...range} />}
             {conditions.any && (
-              <QueryButtons
-                conditions={conditions}
-                // “重置”点完就不可用了，焦点交给搜索框，接着输下一个
-                onReset={() =>
-                  left.current?.querySelector<HTMLElement>('input[type="search"]')?.focus()
-                }
-              />
+              // data-natural 固定按带文字的宽度算，收不收图标不影响量出来的宽度，不会来回跳
+              <span
+                data-natural={QUERY_WIDTH}
+                className="flex shrink-0 items-center gap-2"
+                style={tight ? { width: QUERY_TIGHT } : undefined}
+              >
+                <QueryButtons
+                  conditions={conditions}
+                  tight={tight}
+                  // “重置”点完就不可用了，焦点交给搜索框，接着输下一个
+                  onReset={() =>
+                    left.current?.querySelector<HTMLElement>('input[type="search"]')?.focus()
+                  }
+                />
+              </span>
             )}
             {children}
           </>
@@ -725,7 +774,7 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
           </span>
         )}
         {actions && !batch && (
-          <span className="flex items-center gap-2 [&>button]:h-8 [&>button]:text-13">
+          <span className="flex items-center gap-2 [&_button]:h-8 [&_button]:text-13">
             {actions}
           </span>
         )}

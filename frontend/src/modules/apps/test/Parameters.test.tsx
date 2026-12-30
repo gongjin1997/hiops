@@ -306,14 +306,7 @@ it('切换模板不沿用相同参数名的手填值', async () => {
   await screen.findByRole('group', { name: 'on' })
   fireEvent.click(row('on').getByRole('switch'))
   await click('更换部署模板')
-  const target = await screen.findByText('另一模板')
-  fireEvent.click(within(target.closest('tr')!).getByRole('button', { name: '选择' }))
-  await waitFor(() =>
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认选择' }).disabled).toBe(
-      false,
-    ),
-  )
-  await click('确认选择')
+  await click('选择 另一模板')
   const modal = within(await screen.findByRole('dialog'))
   fireEvent.click(modal.getByRole('button', { name: '更换模板' }))
   await waitFor(() => expect(router.state.location.search).toContain('templateId=t2'))

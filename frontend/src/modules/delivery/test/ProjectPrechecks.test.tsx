@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import { Link, MemoryRouter, Route, Routes } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
@@ -301,7 +302,10 @@ describe('工作台按版本检查', () => {
     mount(data, 'deploy_run')
     fireEvent.click(button('开始执行'))
     const dialog = within(await screen.findByRole('dialog'))
-    const [seconds, hosts] = dialog.getAllByRole('spinbutton') as HTMLInputElement[]
+    // 执行策略平时收着
+    expect(dialog.queryByRole('spinbutton')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: msg.delivery.detail.strategy }))
+    const [hosts, , , seconds] = dialog.getAllByRole('spinbutton') as HTMLInputElement[]
     expect(seconds.value).toBe('')
     expect(seconds.placeholder).toContain('5850')
     if (batch) {
@@ -684,9 +688,11 @@ describe('工程命令拒绝与服务端状态', () => {
       project({ id: 'p2', name: '新工程', planItems: [] }),
     )
     fireEvent.click(button('开始执行'))
-    const fields = within(await screen.findByRole('dialog')).getAllByRole('spinbutton')
-    fireEvent.change(fields[1], { target: { value: '3' } })
-    fireEvent.change(fields[3], { target: { value: '0' } })
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: msg.delivery.detail.strategy }))
+    const fields = dialog.getAllByRole('spinbutton')
+    fireEvent.change(fields[0], { target: { value: '3' } })
+    fireEvent.change(fields[2], { target: { value: '0' } })
     fireEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: '开始执行' }),
     )
@@ -907,7 +913,7 @@ describe('已验收回滚和封存报告', () => {
 
   it('已验收工程切到部署层级和场景确认时不提示重试或查询当前台账', async () => {
     mount(sealed, 'deploy_run')
-    fireEvent.click(screen.getByText('M2'))
+    fireEvent.click(screen.getByText('M2 核心'))
     expect(document.body.textContent).not.toContain('重试')
     fireEvent.click(screen.getByRole('link', { name: /scene_confirm/ }))
     await screen.findByRole('columnheader', { name: '回滚到' })

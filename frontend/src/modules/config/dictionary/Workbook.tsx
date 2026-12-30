@@ -177,9 +177,7 @@ export function Workbook({ access, disabled, reload, locate, onExportError }: Pr
               )
             ) : (
               <>
-                <Notice title={L.help}>{L.scope}</Notice>
-                {access.space === 'platform' && <Notice type="warning">{D.riskNotice}</Notice>}
-                <Form.Item label={L.file} required htmlFor="dictionary-workbook">
+                <Form.Item className="mb-0" label={L.file} required htmlFor="dictionary-workbook">
                   <FileField
                     id="dictionary-workbook"
                     ref={input}
@@ -194,6 +192,12 @@ export function Workbook({ access, disabled, reload, locate, onExportError }: Pr
                     }}
                   />
                 </Form.Item>
+                <div className="flex flex-col gap-1 text-13 text-muted-foreground">
+                  {L.rules.map((rule) => (
+                    <span key={rule}>{rule}</span>
+                  ))}
+                </div>
+                {access.space === 'platform' && <Notice type="warning">{D.riskNotice}</Notice>}
               </>
             )}
             {error && (

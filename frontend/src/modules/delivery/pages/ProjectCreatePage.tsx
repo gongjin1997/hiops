@@ -29,7 +29,6 @@ import {
   Form,
   FormPage,
   Input,
-  Notice,
   NumberedSteps,
   OptionCards,
   Select,
@@ -202,13 +201,6 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
         </>
       }
     >
-      <Notice
-        type="info"
-        action={<Link to={envHref(env, 'delivery/versions')}>{C.importVersion}</Link>}
-      >
-        {C.notice}
-      </Notice>
-
       <Form form={form} onFinish={submit} disabled={create.isPending}>
         <Form.Item label={C.scenario}>
           <OptionCards
@@ -246,6 +238,17 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
             name="targetVersionId"
             label={C.version}
             rules={[{ required: true, message: C.versionRequired }]}
+            extra={
+              <>
+                {C.versionHelp}{' '}
+                <Link
+                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+                  to={envHref(env, 'delivery/versions')}
+                >
+                  {C.importVersion}
+                </Link>
+              </>
+            }
           >
             <Select
               searchable

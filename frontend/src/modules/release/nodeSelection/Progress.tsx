@@ -118,6 +118,7 @@ export function NodeProgress({
             data={nodes}
             query={LOADED}
             rowKey={(n) => n.id}
+            current={(n) => n.id === active?.id}
             onRow={(n) => ({
               onClick: (e) => {
                 if (!(e.target as HTMLElement).closest('button, a')) toggle(n.id)
@@ -133,20 +134,19 @@ export function NodeProgress({
 
 /** 选中节点后在日志上方列出它的进度、尝试次数和说明；回到整次发布：再点一次高亮的节点，或日志范围下拉选“全部节点”。 */
 export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
-  // 节点名已经在左栏高亮、在日志范围里写着，这里不重复；六项排成两行三列。
+  // 节点名已经在左栏高亮、在日志范围里写着，这里不重复；排成一行，把高度留给日志
+  const status = taskStatus(task)
   return (
     <DescriptionList
-      columns={3}
+      layout="inline"
       items={[
-        {
-          label: D.nodeCols.status,
-          value: <Status domain="release" value={taskStatus(task)} />,
-        },
-        { label: D.nodeCols.progress, value: task.progress + '%' },
+        { label: D.nodeCols.status, value: <Status domain="release" value={status} /> },
+        status === 'running' && { label: D.nodeCols.progress, value: task.progress + '%' },
         { label: D.nodeCols.attempt, value: task.attempt },
         { label: D.nodeCols.updatedAt, value: <Time value={task.updatedAt} /> },
         { label: T.task, value: <CopyText value={task.id} /> },
-        { label: D.nodeCols.message, value: task.message || msg.common.empty },
+        // 上面的失败提示一行放不下时省略，完整的原因在这里
+        !!task.message && { label: D.nodeCols.message, value: task.message },
       ]}
     />
   )

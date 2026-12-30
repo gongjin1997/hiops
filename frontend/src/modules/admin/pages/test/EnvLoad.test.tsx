@@ -118,10 +118,15 @@ describe('环境列表的运行情况（P6-15）', () => {
 
     const prod = rowOf('生产环境')
     expect(await within(prod).findByText(E.load.queue(2, 1))).toBeTruthy()
-    expect(within(prod).getByText(E.load.maxWait('1 分 30 秒'))).toBeTruthy()
-    expect(within(prod).getByText(E.load.unconfirmed(1))).toBeTruthy()
-    expect(within(prod).getByText(E.load.manual(1))).toBeTruthy()
-    expect(within(prod).getByText(E.load.precheck(3))).toBeTruthy()
+    // 要人处理的合成一个数，分项和最长等待写在提示里
+    const summary = within(prod).getByText(E.load.attention(5)).closest('[title]')!
+    for (const part of [
+      E.load.unconfirmed(1),
+      E.load.manual(1),
+      E.load.precheck(3),
+      E.load.maxWait('1 分 30 秒'),
+    ])
+      expect(summary.getAttribute('title')).toContain(part)
 
     expect(within(rowOf('开发环境')).getByText(E.load.idle)).toBeTruthy()
     expect(within(rowOf('测试环境')).getByText(E.load.idle)).toBeTruthy()

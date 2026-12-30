@@ -37,36 +37,35 @@ import {
 const E = msg.admin.env
 const C = msg.admin.common
 
-/** 一个环境的运行情况：没有排队和要处理的就写“空闲”；有待推进的写出最长已等多久；要人处理的用警告色和错误色标签单列。 */
+/** 一个环境的运行情况，一行写完：要人处理的合成一个标签放最前面，后面是在跑和排队的；分项和最长等待写在提示里。 */
 function EnvLoad({ load }: { load?: EnvQueueBreakdown }) {
   const n = (v?: number) => v ?? 0
   const pending = n(load?.pendingExecutions)
   const running = n(load?.runningExecutions)
   const wait = n(load?.maxPendingWaitSeconds)
-  const flags = [
-    n(load?.unconfirmedCount) > 0 && (
-      <StatusTag key="u" tone="warning">
-        {E.load.unconfirmed(n(load?.unconfirmedCount))}
-      </StatusTag>
-    ),
-    n(load?.manualInterventionCount) > 0 && (
-      <StatusTag key="m" tone="error">
-        {E.load.manual(n(load?.manualInterventionCount))}
-      </StatusTag>
-    ),
-    n(load?.failedPrecheckCount) > 0 && (
-      <StatusTag key="p" tone="error">
-        {E.load.precheck(n(load?.failedPrecheckCount))}
-      </StatusTag>
-    ),
+  const unconfirmed = n(load?.unconfirmedCount)
+  const manual = n(load?.manualInterventionCount)
+  const precheck = n(load?.failedPrecheckCount)
+  const attention = unconfirmed + manual + precheck
+  if (!pending && !running && !attention) return <Hint>{E.load.idle}</Hint>
+  const detail = [
+    unconfirmed > 0 && E.load.unconfirmed(unconfirmed),
+    manual > 0 && E.load.manual(manual),
+    precheck > 0 && E.load.precheck(precheck),
+    pending > 0 && wait > 0 && E.load.maxWait(formatDuration(wait)),
   ].filter(Boolean)
-  if (!pending && !running && !flags.length) return <Hint>{E.load.idle}</Hint>
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {pending || running ? <span>{E.load.queue(pending, running)}</span> : null}
-      {pending > 0 && wait > 0 ? <Hint>{E.load.maxWait(formatDuration(wait))}</Hint> : null}
-      {flags}
-    </div>
+    <span
+      className="inline-flex items-center gap-2 whitespace-nowrap"
+      title={detail.join(msg.common.listSep) || undefined}
+    >
+      {attention > 0 && (
+        <StatusTag tone={manual || precheck ? 'error' : 'warning'}>
+          {E.load.attention(attention)}
+        </StatusTag>
+      )}
+      {(pending > 0 || running > 0) && <span>{E.load.queue(pending, running)}</span>}
+    </span>
   )
 }
 

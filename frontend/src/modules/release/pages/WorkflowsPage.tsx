@@ -48,8 +48,8 @@ import {
   Button,
   type Column,
   DataTable,
-  Field,
   Drawer,
+  Field,
   FormDrawer,
   FormGroup,
   Hint,
@@ -58,9 +58,10 @@ import {
   Mono,
   NameLink,
   Notice,
+  PaneSection,
   Person,
-  RowActions,
   RemoteSelect,
+  RowActions,
   Select,
   Status,
   Time,
@@ -853,7 +854,9 @@ function Workspace({ session }: { session: Session }) {
             {historyRevision.data && !historyRevision.error ? (
               <WorkflowSteps steps={historyRevision.data.spec.steps} />
             ) : (
-              <RevisionNotice query={historyRevision} />
+              <PaneSection>
+                <RevisionNotice query={historyRevision} />
+              </PaneSection>
             )}
             <WorkflowHistory key={runsOf.id} session={session} template={runsOf.id} />
           </>
@@ -864,6 +867,7 @@ function Workspace({ session }: { session: Session }) {
         submitDisabled={opening}
         dirty={!!drawer && ((!drawer.id && !!tplName) || steps !== drawer.initialSteps)}
         title={opening || drawer?.id ? W.editTemplate : W.createTemplate}
+        submitText={opening || drawer?.id ? msg.common.save : msg.common.create}
         size={720}
         submitting={busy}
         onClose={() => {
@@ -912,128 +916,134 @@ function Workspace({ session }: { session: Session }) {
                   )
                 }
               >
-                <div className="grid grid-cols-12 gap-x-6 gap-y-5">
-                  <div className="col-span-12 min-w-0 lg:col-span-6">
-                    <Field
-                      data-step={String(idx)}
-                      data-field="key"
-                      label={W.stepKey}
-                      required
-                      error={stepFieldError(idx, 'key')}
-                    >
-                      <Input
-                        aria-label={W.stepKey}
-                        value={st.key}
-                        aria-invalid={!!stepFieldError(idx, 'key')}
-                        onChange={(e) => {
+                <div className="flex flex-col gap-5">
+                  <div className="grid grid-cols-12 gap-x-6 gap-y-5">
+                    <div className="col-span-12 min-w-0 lg:col-span-6">
+                      <Field
+                        data-step={String(idx)}
+                        data-field="key"
+                        label={W.stepKey}
+                        required
+                        error={stepFieldError(idx, 'key')}
+                      >
+                        <Input
+                          aria-label={W.stepKey}
+                          value={st.key}
+                          aria-invalid={!!stepFieldError(idx, 'key')}
+                          onChange={(e) => {
+                            clearValidation()
+                            setSteps((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, key: e.target.value.trim() } : x,
+                              ),
+                            )
+                          }}
+                        />
+                      </Field>
+                    </div>
+                    <div className="col-span-12 min-w-0 lg:col-span-6">
+                      <Field
+                        data-step={String(idx)}
+                        data-field="kind"
+                        label={W.stepKind}
+                        required
+                        error={stepFieldError(idx, 'kind')}
+                      >
+                        <Select
+                          aria-label={W.stepKind}
+                          value={st.kind}
+                          aria-invalid={!!stepFieldError(idx, 'kind')}
+                          onChange={(kind) => {
+                            clearValidation()
+                            setSteps((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      kind,
+                                      release: kind === 'deploy' ? blank() : undefined,
+                                      deliveryProjectId: undefined,
+                                    }
+                                  : x,
+                              ),
+                            )
+                          }}
+                          options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map(
+                            (k) => ({
+                              value: k,
+                              label: W.stepKinds[k],
+                              disabled:
+                                (k === 'delivery_plan' && !session.read) ||
+                                (k === 'deploy' && !session.deploy),
+                              title:
+                                k === 'delivery_plan' && !session.read
+                                  ? M.denied
+                                  : k === 'deploy' && !session.deploy
+                                    ? D.denied
+                                    : undefined,
+                            }),
+                          )}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                  {drawer && st.kind === 'deploy' && (
+                    <div className="flex flex-col gap-4" data-deploy={idx}>
+                      {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
+                      <DeployFields
+                        session={session}
+                        busy={busy}
+                        value={st.release ?? blank()}
+                        groupError={stepFieldError(idx, 'release')}
+                        fieldErrors={deployStepFieldErrors(idx)}
+                        change={(release) => {
                           clearValidation()
                           setSteps((prev) =>
-                            prev.map((x, i) =>
-                              i === idx ? { ...x, key: e.target.value.trim() } : x,
-                            ),
+                            prev.map((x, i) => (i === idx ? { ...x, release } : x)),
                           )
                         }}
                       />
-                    </Field>
-                  </div>
-                  <div className="col-span-12 min-w-0 lg:col-span-6">
-                    <Field
-                      data-step={String(idx)}
-                      data-field="kind"
-                      label={W.stepKind}
-                      required
-                      error={stepFieldError(idx, 'kind')}
-                    >
-                      <Select
-                        aria-label={W.stepKind}
-                        value={st.kind}
-                        aria-invalid={!!stepFieldError(idx, 'kind')}
-                        onChange={(kind) => {
-                          clearValidation()
-                          setSteps((prev) =>
-                            prev.map((x, i) =>
-                              i === idx
-                                ? {
-                                    ...x,
-                                    kind,
-                                    release: kind === 'deploy' ? blank() : undefined,
-                                    deliveryProjectId: undefined,
-                                  }
-                                : x,
-                            ),
-                          )
-                        }}
-                        options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map((k) => ({
-                          value: k,
-                          label: W.stepKinds[k],
-                          disabled:
-                            (k === 'delivery_plan' && !session.read) ||
-                            (k === 'deploy' && !session.deploy),
-                          title:
-                            k === 'delivery_plan' && !session.read
-                              ? M.denied
-                              : k === 'deploy' && !session.deploy
-                                ? D.denied
-                                : undefined,
-                        }))}
-                      />
-                    </Field>
-                  </div>
-                </div>
-                {drawer && st.kind === 'deploy' && (
-                  <div className="flex flex-col gap-4" data-deploy={idx}>
-                    {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
-                    <DeployFields
+                    </div>
+                  )}
+                  {drawer && st.kind === 'delivery_plan' && (
+                    <ProjectSelect
                       session={session}
-                      busy={busy}
-                      value={st.release ?? blank()}
-                      groupError={stepFieldError(idx, 'release')}
-                      fieldErrors={deployStepFieldErrors(idx)}
-                      change={(release) => {
+                      id={st.deliveryProjectId}
+                      index={idx}
+                      error={
+                        stepFieldError(idx, 'deliveryProjectId') ??
+                        (issue?.index === idx ? issue.text : undefined)
+                      }
+                      change={(id) => {
                         clearValidation()
-                        setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, release } : x)))
+                        setSteps((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
+                        )
                       }}
                     />
-                  </div>
-                )}
-                {drawer && st.kind === 'delivery_plan' && (
-                  <ProjectSelect
-                    session={session}
-                    id={st.deliveryProjectId}
-                    index={idx}
-                    error={
-                      stepFieldError(idx, 'deliveryProjectId') ??
-                      (issue?.index === idx ? issue.text : undefined)
-                    }
-                    change={(id) => {
-                      clearValidation()
-                      setSteps((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
-                      )
-                    }}
-                  />
-                )}
-                <Field
-                  data-step={String(idx)}
-                  data-field="after"
-                  label={W.stepAfter}
-                  error={stepFieldError(idx, 'after')}
-                >
-                  <Select
-                    multiple
-                    aria-label={W.stepAfter}
-                    aria-invalid={!!stepFieldError(idx, 'after')}
-                    value={st.after ?? []}
-                    onChange={(keys) => {
-                      const after = keys.map(String)
-                      clearValidation()
-                      setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))
-                    }}
-                    options={steps
-                      .filter((_, i) => i !== idx)
-                      .map((x) => ({ value: x.key, label: x.key }))}
-                  />
-                </Field>
+                  )}
+                  <Field
+                    data-step={String(idx)}
+                    data-field="after"
+                    label={W.stepAfter}
+                    error={stepFieldError(idx, 'after')}
+                  >
+                    <Select
+                      multiple
+                      aria-label={W.stepAfter}
+                      aria-invalid={!!stepFieldError(idx, 'after')}
+                      value={st.after ?? []}
+                      onChange={(keys) => {
+                        const after = keys.map(String)
+                        clearValidation()
+                        setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))
+                      }}
+                      options={steps
+                        .filter((_, i) => i !== idx)
+                        .map((x) => ({ value: x.key, label: x.key }))}
+                    />
+                  </Field>
+                </div>
               </FormGroup>
             ))}
             <Button

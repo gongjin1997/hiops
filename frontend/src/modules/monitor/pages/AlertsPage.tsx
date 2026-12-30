@@ -37,6 +37,7 @@ import {
   RowActions,
   SectionTitle,
   Status,
+  StatusDot,
   Tag,
   Textarea,
   Time,
@@ -96,7 +97,9 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
-    return (incidents.data ?? []).filter((it) => {
+    // 待处理的在最前，处理中的其次，已经结束的在后；同一种里新的在前（接口就是这个顺序）
+    const order = (it: Incident) => (it.state === 'open' ? 0 : it.state === 'acknowledged' ? 1 : 2)
+    const matched = (incidents.data ?? []).filter((it) => {
       if (kind && it.kind !== kind) return false
       if (checkId && (it.kind !== 'service_check' || it.sourceId !== checkId)) return false
       if (state === 'active') {
@@ -105,7 +108,10 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
       if (!q) return true
       return incidentName(it).toLowerCase().includes(q) || it.sourceId.toLowerCase().includes(q)
     })
+    return matched.sort((a, b) => order(a) - order(b))
   }, [incidents.data, list.q, kind, state, checkId])
+
+  const pending = rows.filter((it) => it.state === 'open').length
 
   const columns: Column<Incident>[] = [
     {
@@ -143,15 +149,15 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     {
       key: 'duration',
       title: T.duration,
-      width: 136,
-      showFrom: 1100,
+      width: 132,
+      showFrom: 860,
       render: (_, r) => episodeDuration(r),
     },
     {
       key: 'handler',
       title: T.handler,
-      width: 112,
-      showFrom: 1200,
+      width: 104,
+      showFrom: 960,
       render: (_, r) => formatActorName(r.handler ?? '') || msg.common.empty,
     },
     {
@@ -217,6 +223,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
           )
         }
         columns={columns}
+        footExtra={pending > 0 && <StatusDot tone="error">{A.pending(pending)}</StatusDot>}
         rowKey={(r) => String(r.id)}
         {...localPage(list, !incidents.error && incidents.data ? rows : undefined)}
         query={incidents}
@@ -466,7 +473,7 @@ function IncidentActionModal({ env, item, current, readError, action, onClose }:
       submitting={busy}
       readOnly={readOnly}
       cancelText={readOnly ? T.back : undefined}
-      submitText={needsRead ? T.reread : action === 'ack' ? A.ack : A.close}
+      submitText={needsRead ? T.reread : action === 'ack' ? A.ackSubmit : A.closeSubmit}
       error={
         notice && (
           <div ref={alert} tabIndex={-1}>

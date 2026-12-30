@@ -17,10 +17,10 @@ import { broadcastAuthzSync, resetLastPermVersion } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
+import { deviceName } from '@/lib/format/device'
 import {
   accountApi,
   accountKeys,
-  deviceName,
   tokenState,
   useMfa,
   useSessions,
@@ -731,7 +731,6 @@ function Tokens() {
       {
         key: 'name',
         title: T.cols.name,
-        width: 144,
         ellipsis: true,
         render: (_, r) => <span className="font-medium">{r.name}</span>,
       },
@@ -758,7 +757,7 @@ function Tokens() {
       {
         key: 'used',
         title: T.cols.lastUsed,
-        width: 176,
+        width: 212,
         ellipsis: true,
         render: (_, r) =>
           r.lastUsedAt ? (
@@ -781,7 +780,7 @@ function Tokens() {
         title: T.cols.actions,
         width: 80,
         render: (_, r) =>
-          r.revokedAt ? null : (
+          !['active', 'expiring'].includes(tokenState(r)) ? null : (
             <RowActions
               actions={[
                 {
@@ -809,6 +808,7 @@ function Tokens() {
       <DataTable<TokenItem>
         id="account.tokens"
         variant="bare"
+        flexMinWidth={144}
         toolbar={{
           updatedAt: tokens.dataUpdatedAt,
           onRefresh: () => void tokens.refetch(),
@@ -898,7 +898,7 @@ function CreateTokenModal({ onClose }: { onClose: () => void }) {
       onClose={() => {
         if (!create.isPending) onClose()
       }}
-      submitText={T.newToken}
+      submitText={msg.common.create}
       submitting={create.isPending}
       error={error}
       onSubmit={() => form.submit()}

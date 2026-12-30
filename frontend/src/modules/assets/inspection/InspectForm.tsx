@@ -1,8 +1,20 @@
 // 开始巡检：选主机，要不要顺便核对一个文件。
+import { Play } from 'lucide-react'
 import type { InspectFile } from '@/api/schema'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
-import { Checkbox, Form, FormEditor, Hint, Input, Segmented } from '@/kit'
+import {
+  AsideSection,
+  Button,
+  Checkbox,
+  DescriptionList,
+  Form,
+  FormEditor,
+  FormPage,
+  Hint,
+  Input,
+  Segmented,
+} from '@/kit'
 import { labelOptions } from '@/lib/status'
 import { useHosts, type Host } from '@/lib/query/hosts'
 
@@ -28,35 +40,20 @@ const digestOf = (text: string) =>
     .toLowerCase()
     .replace(/^sha256:/, '')
 
-export function InspectForm({
-  env,
-  onClose,
-  onStart,
-}: {
-  env: string
-  onClose: () => void
-  onStart: (hosts: Host[], file?: InspectFile) => void
-}) {
+/** 填的东西和点了以后查哪些主机。第一次在页面上直接填，查过以后重新巡检在弹窗里填，两处是同一套。 */
+function useInspect(env: string, onStart: (hosts: Host[], file?: InspectFile) => void) {
   const [form] = Form.useForm<Values>()
   const hosts = useHosts(env)
   const usable = (hosts.data ?? []).filter((h) => h.lifecycleStatus !== 'retired')
   const withFile = Form.useWatch('withFile', form)
   const scope = Form.useWatch('scope', form)
-  return (
-    <FormEditor
-      as="modal"
-      title={I.start}
-      submitText={I.start}
-      form={form}
-      initial={{ scope: 'all', hostIds: [], withFile: false }}
-      save={async (v: Values) =>
-        onStart(
-          v.scope === 'all' ? usable : usable.filter((h) => v.hostIds.includes(h.id)),
-          v.withFile ? { path: v.path.trim(), sha256: digestOf(v.sha256) } : undefined,
-        )
-      }
-      onClose={onClose}
-    >
+  const begin = (v: Values) =>
+    onStart(
+      v.scope === 'all' ? usable : usable.filter((h) => v.hostIds.includes(h.id)),
+      v.withFile ? { path: v.path.trim(), sha256: digestOf(v.sha256) } : undefined,
+    )
+  const fields = (
+    <>
       <Form.Item
         name="scope"
         label={F.scope}
@@ -118,6 +115,75 @@ export function InspectForm({
         </>
       )}
       <Hint>{F.batches}</Hint>
+    </>
+  )
+  return { form, begin, fields }
+}
+
+const INITIAL: Partial<Values> = { scope: 'all', hostIds: [], withFile: false }
+
+/** 重新巡检：结果还在页面上，换条件在弹窗里填。 */
+export function InspectForm({
+  env,
+  onClose,
+  onStart,
+}: {
+  env: string
+  onClose: () => void
+  onStart: (hosts: Host[], file?: InspectFile) => void
+}) {
+  const { form, begin, fields } = useInspect(env, onStart)
+  return (
+    <FormEditor
+      as="modal"
+      title={I.again}
+      submitText={I.start}
+      form={form}
+      initial={INITIAL}
+      save={async (v: Values) => begin(v)}
+      onClose={onClose}
+    >
+      {fields}
     </FormEditor>
+  )
+}
+
+/** 还没查过：条件直接摆在页面上，右边写每种结果怎么办，不先给一页空白。 */
+export function InspectStart({
+  env,
+  onStart,
+}: {
+  env: string
+  onStart: (hosts: Host[], file?: InspectFile) => void
+}) {
+  const { form, begin, fields } = useInspect(env, onStart)
+  return (
+    <FormPage
+      actions={
+        <Button onClick={() => form.submit()}>
+          <Play aria-hidden />
+          {I.start}
+        </Button>
+      }
+      aside={
+        <AsideSection title={I.guide}>
+          <DescriptionList
+            columns={1}
+            items={[
+              { label: I.groups.offline, value: I.tips.offline },
+              { label: I.unregistered, value: I.tips.none },
+              { label: I.disabled, value: I.tips.disabled },
+              { label: I.groups.file, value: I.tips.file },
+            ]}
+          />
+          <Hint>{I.keep}</Hint>
+        </AsideSection>
+      }
+    >
+      <Hint>{I.intro}</Hint>
+      <Form form={form} initialValues={INITIAL as Values} onFinish={begin}>
+        {fields}
+      </Form>
+    </FormPage>
   )
 }

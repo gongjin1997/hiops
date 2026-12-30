@@ -272,11 +272,19 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         <NameLink to={envHref(env, `release/releases/${enc(r.id)}`)}>{r.name}</NameLink>
       ),
     },
-    { key: 'app', title: R.cols.app, width: 120, render: (_, r) => <Mono>{r.application}</Mono> },
+    {
+      key: 'app',
+      title: R.cols.app,
+      width: 128,
+      showFrom: 1360,
+      maxWidth: 220,
+      render: (_, r) => <Mono>{r.application}</Mono>,
+    },
     {
       key: 'art',
       title: R.cols.artifact,
-      width: 172,
+      width: 196,
+      maxWidth: 320,
       render: (_, r) => (
         <Mono>
           {r.artifactName}@{r.artifactVersion}
@@ -294,7 +302,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       key: 'op',
       title: R.cols.op,
       width: 88,
-      showFrom: 1040,
+      showFrom: 940,
       render: (_, r) => (
         <Tag hue={hueOf('action', r.operation)}>
           {labelOf(R.op, r.operation, 'release.operation')}
@@ -305,14 +313,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       key: 'cnt',
       title: R.cols.nodes,
       width: 72,
-      showFrom: 1040,
+      showFrom: 940,
       align: 'right',
       dataIndex: 'nodeCount',
     },
     {
       key: 'st',
       title: R.cols.status,
-      width: 108,
+      width: 124,
       render: (_, r) => <Status domain="release" value={r.status} />,
     },
     {

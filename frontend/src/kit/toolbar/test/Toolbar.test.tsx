@@ -155,3 +155,23 @@ it('在搜索框里回车等于点“查询”，“重置”清空已生效的�
   expect(calls.q).toHaveBeenLastCalledWith('')
   expect(calls.version).not.toHaveBeenCalled()
 })
+
+it('怎么让都放不下时，“查询”“重置”只留图标，名称和功能不变', () => {
+  const { container } = render(<div />)
+  const calls = conditions()
+  expect(button(msg.common.reset).textContent).toBe(msg.common.reset)
+  cleanup()
+  size.bar = 480
+  size.right = 370
+  size.calls = 0
+  render(
+    <Toolbar
+      search={{ value: 'old', onChange: calls.q, placeholder: '搜索主机' }}
+      onRefresh={calls.refresh}
+    />,
+    { container: document.body.appendChild(container) },
+  )
+  expect(button(msg.common.query).textContent).toBe('')
+  fireEvent.click(button(msg.common.reset))
+  expect(calls.q).toHaveBeenCalledWith('')
+})

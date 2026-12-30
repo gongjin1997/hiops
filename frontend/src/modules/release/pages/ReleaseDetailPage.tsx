@@ -243,11 +243,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
             filename={`release-${rel.id}.log`}
             ariaLabel={D.logsTitle}
             title={
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{D.logsTitle}</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="whitespace-nowrap font-medium">{D.logsTitle}</span>
                 <Select
                   size="sm"
-                  className="w-40"
+                  className="w-32"
                   aria-label={L.eventSource}
                   value={node}
                   onChange={setNode}

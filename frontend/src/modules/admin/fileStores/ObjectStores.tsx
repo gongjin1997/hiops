@@ -48,6 +48,8 @@ export function ObjectStores() {
     {
       key: 'name',
       title: L.name,
+      width: 116,
+      maxWidth: 240,
       render: (_, r) =>
         write ? (
           <NameLink onClick={() => setEditing({ record: r })}>{r.name}</NameLink>
@@ -58,15 +60,29 @@ export function ObjectStores() {
     {
       key: 'env',
       title: L.env,
-      width: 160,
+      width: 96,
+      maxWidth: 200,
       render: (_, r) => envs.data?.find((env) => env.id === r.envId)?.name ?? r.envId,
     },
-    { key: 'endpoint', title: L.endpoint, render: (_, r) => <Mono>{r.config.endpoint}</Mono> },
-    { key: 'bucket', title: L.bucket, width: 160, render: (_, r) => r.config.bucket },
+    {
+      key: 'endpoint',
+      title: L.endpoint,
+      width: 220,
+      maxWidth: 360,
+      render: (_, r) => <Mono>{r.config.endpoint}</Mono>,
+    },
+    {
+      key: 'bucket',
+      title: L.bucket,
+      width: 108,
+      maxWidth: 220,
+      render: (_, r) => r.config.bucket,
+    },
     {
       key: 'region',
       title: L.region,
-      width: 120,
+      width: 112,
+      showFrom: 960,
       render: (_, r) => r.config.region || msg.common.empty,
     },
   ]
@@ -74,7 +90,7 @@ export function ObjectStores() {
     columns.push({
       key: 'ops',
       title: C.actions,
-      width: 176,
+      width: 152,
       render: (_, r) => (
         <RowActions
           actions={[

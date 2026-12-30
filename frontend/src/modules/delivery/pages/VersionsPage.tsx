@@ -192,7 +192,7 @@ function VersionList({
                         label: V.disable,
                         onClick: () =>
                           void confirm({
-                            title: V.disable,
+                            title: V.disableTitle(`${r.product} ${r.version}`),
                             content: V.disableConfirm,
                             okText: V.disable,
                             onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),

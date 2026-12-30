@@ -264,7 +264,8 @@ function EnvironmentSchedules({
       // 时区是规则的补充：辅助色跟在规则后面，不单占一列（DESIGN.md「表格」）。
       key: 'rule',
       title: S.cols.rule,
-      width: 220,
+      width: 268,
+      maxWidth: 320,
       showFrom: 944,
       render: (_, r) => (
         <Tooltip content={S.firstAt(formatLocalStartDisplay(r.localStart), r.timezone)}>
@@ -307,6 +308,7 @@ function EnvironmentSchedules({
       key: 'tpl',
       title: S.cols.template,
       width: 160,
+      maxWidth: 300,
       showFrom: 1100,
       render: (_, r) => S.fixedRevision(r.templateName, r.revision),
     },
@@ -685,6 +687,7 @@ function ScheduleDrawer({
       dirty={dirty}
       size={720}
       title={editing ? S.editTitle(editing.name) : S.createTitle}
+      submitText={editing ? msg.common.save : msg.common.create}
       submitting={create.isPending}
       submitDisabled={unavailable}
       error={create.error ? errorText(create.error) : undefined}

@@ -135,6 +135,7 @@ export function GroupEditor({
       <FormDrawer
         open
         title={group ? T.editGroupTitle(group.name, group.version) : T.groupTitle}
+        submitText={group ? msg.common.save : msg.common.create}
         size={720}
         dirty={draft !== original}
         error={save.error ? errorText(save.error) : undefined}
@@ -189,46 +190,48 @@ export function GroupEditor({
                 )
               }
             >
-              <MemberTemplate
-                env={env}
-                member={member}
-                name={preview.members[index]?.template?.name}
-                onChange={(choice) => patchMember(index, choice)}
-              />
-              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
-                <div className="col-span-6 min-w-0">
-                  <Field label={T.groupMemberKey} data-member={String(index)}>
-                    <Input
-                      value={member.key}
-                      onChange={(e) => {
-                        const key = e.target.value.trim()
-                        setMembers((prev) => renameMember(prev, index, key))
-                      }}
-                    />
-                  </Field>
+              <div className="flex flex-col gap-5">
+                <MemberTemplate
+                  env={env}
+                  member={member}
+                  name={preview.members[index]?.template?.name}
+                  onChange={(choice) => patchMember(index, choice)}
+                />
+                <div className="grid grid-cols-12 gap-x-6 gap-y-5">
+                  <div className="col-span-6 min-w-0">
+                    <Field label={T.groupMemberKey} data-member={String(index)}>
+                      <Input
+                        value={member.key}
+                        onChange={(e) => {
+                          const key = e.target.value.trim()
+                          setMembers((prev) => renameMember(prev, index, key))
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  <div className="col-span-6 min-w-0">
+                    <Field label={T.groupMemberDepends}>
+                      <Select
+                        multiple
+                        value={member.dependsOn ?? []}
+                        onChange={(deps) => patchMember(index, { dependsOn: deps.map(String) })}
+                        options={members
+                          .slice(0, index)
+                          .filter((m) => m.key)
+                          .map((m) => ({ value: m.key, label: m.key }))}
+                      />
+                    </Field>
+                  </div>
                 </div>
-                <div className="col-span-6 min-w-0">
-                  <Field label={T.groupMemberDepends}>
-                    <Select
-                      multiple
-                      value={member.dependsOn ?? []}
-                      onChange={(deps) => patchMember(index, { dependsOn: deps.map(String) })}
-                      options={members
-                        .slice(0, index)
-                        .filter((m) => m.key)
-                        .map((m) => ({ value: m.key, label: m.key }))}
-                    />
-                  </Field>
-                </div>
+                {isApiError(error) &&
+                  error.fieldErrors
+                    .filter((f) => f.field.startsWith('members[' + index + ']'))
+                    .map((f) => (
+                      <Notice type="error" key={f.field}>
+                        {f.message}
+                      </Notice>
+                    ))}
               </div>
-              {isApiError(error) &&
-                error.fieldErrors
-                  .filter((f) => f.field.startsWith('members[' + index + ']'))
-                  .map((f) => (
-                    <Notice type="error" key={f.field}>
-                      {f.message}
-                    </Notice>
-                  ))}
             </FormGroup>
           ))}
           <Button

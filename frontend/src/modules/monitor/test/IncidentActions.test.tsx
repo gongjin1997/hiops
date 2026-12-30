@@ -99,12 +99,14 @@ function mount(
   return { router, writes, lists }
 }
 
+const submitOf = (label: string) => (label === A.ack ? A.ackSubmit : A.closeSubmit)
+
 async function open(label = A.ack) {
   fireEvent.click(await screen.findByText(label))
   const modal = within(await screen.findByRole('dialog'))
   const input = modal.getByRole('textbox') as HTMLTextAreaElement
   const fill = (value: string) => fireEvent.change(input, { target: { value } })
-  const send = () => fireEvent.click(modal.getByText(label))
+  const send = () => fireEvent.click(modal.getByText(submitOf(label)))
   return { modal, input, fill, send }
 }
 
@@ -201,7 +203,7 @@ it('无输入框对应的错误安全提示，修订校验后重新读取不发�
   send()
   await modal.findByText(T.revision)
   fireEvent.click(modal.getByText(T.reread))
-  await modal.findByText(A.ack)
+  await modal.findByText(A.ackSubmit)
   expect(input.value).toBe('处置说明')
   expect(writes).toHaveLength(2)
   expect(lists).toHaveLength(2)
@@ -218,7 +220,7 @@ it('E02 同短号换号，键盘复制完整编号，失败可手动复制，重
   const { modal, input, fill } = await open(A.close)
   fill('保留说明')
   for (const expected of [id, second]) {
-    await user.click(modal.getByText(A.close))
+    await user.click(modal.getByText(A.closeSubmit))
     const button = await modal.findByRole('button', { name: msg.common.errors.copyRequestId })
     await waitFor(() =>
       expect(document.activeElement === button.closest("[tabindex='-1']")).toBe(true),
@@ -286,7 +288,7 @@ it('冲突读取失败可再读，已接手后不允许再次接手', async () =
   await modal.findByText(T.blocked)
   expect(input.readOnly).toBe(true)
   expect(input.value).toBe('说明')
-  expect(modal.queryByText(A.ack)).toBeNull()
+  expect(modal.queryByText(A.ackSubmit)).toBeNull()
   expect(writes).toHaveLength(1)
 })
 
@@ -300,7 +302,7 @@ it.each([{ rows: [] }, { rows: [{ ...event, sourceId: 'other', revision: 4 }] }]
     await modal.findByText(T.unavailable)
     expect(input.value).toBe('保留说明')
     expect(input.readOnly).toBe(true)
-    expect(modal.queryByText(A.close)).toBeNull()
+    expect(modal.queryByText(A.closeSubmit)).toBeNull()
     expect(modal.getByText(T.back)).toBeTruthy()
     expect(writes).toHaveLength(1)
   },
@@ -323,7 +325,7 @@ it.each([403, 404, 200])('拒绝、消失或错误回执 %i 均保稿停写', as
   await modal.findByText(status === 403 ? T.denied : status === 404 ? T.unavailable : T.unknown)
   expect(input.value).toBe('保留说明')
   expect(input.readOnly).toBe(true)
-  expect(modal.queryByText(A.ack)).toBeNull()
+  expect(modal.queryByText(A.ackSubmit)).toBeNull()
   expect(screen.queryByText(A.acked)).toBeNull()
   expect(writes).toHaveLength(1)
 })

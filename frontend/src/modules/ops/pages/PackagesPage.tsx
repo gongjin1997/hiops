@@ -76,7 +76,8 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: 'sha',
       title: P.cols.digest,
-      width: 168,
+      width: 180,
+      showFrom: 1120,
       render: (_, r) => <CopyText value={r.sha256} />,
     },
     {

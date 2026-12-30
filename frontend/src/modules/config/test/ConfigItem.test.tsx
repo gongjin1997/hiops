@@ -59,11 +59,11 @@ it('在标签下新建：标签已经选好，保存后回到原来的列表', a
   await screen.findByText('db.host')
   await press(T.items.create)
   await screen.findByRole('dialog')
-  await press(msg.common.save)
+  await press(msg.common.create)
   await screen.findByText(F.keyRequired)
   fill('key', 'db.port')
   fill('value', '5432')
-  await press(msg.common.save)
+  await press(msg.common.create)
   await closed()
   expect(page.writes()).toEqual([
     {
@@ -81,7 +81,7 @@ it('新建敏感项必须填值；关掉敏感时已填的密码不变成明文'
   fill('key', 'token')
   fireEvent.click(fieldEl('sensitive')!)
   await waitFor(() => expect(fieldEl('value')!.type).toBe('password'))
-  await press(msg.common.save)
+  await press(msg.common.create)
   await screen.findByText(F.valueRequired)
   fill('value', '不能露出来')
   fireEvent.click(fieldEl('sensitive')!)

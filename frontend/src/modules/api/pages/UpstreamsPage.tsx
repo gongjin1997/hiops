@@ -67,7 +67,6 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: 'name',
       title: RT.upstreams.cols.name,
-      width: 196,
       render: (_, r) => (
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium" title={r.name}>
@@ -81,12 +80,14 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: 'alias',
       title: RT.upstreams.cols.alias,
       width: 128,
+      maxWidth: 200,
       render: (_, r) => <Mono>{r.alias}</Mono>,
     },
     {
       key: 'baseUrl',
       title: RT.upstreams.cols.baseUrl,
       width: 232,
+      maxWidth: 420,
       render: (_, r) => <Mono>{r.baseUrl}</Mono>,
     },
     {
@@ -98,7 +99,8 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: 'health',
       title: RT.upstreams.cols.healthPath,
-      width: 136,
+      width: 128,
+      maxWidth: 200,
       render: (_, r) => (r.healthCheckPath ? <Mono>{r.healthCheckPath}</Mono> : msg.common.empty),
     },
     {
@@ -230,7 +232,7 @@ function UpstreamDrawer({
       open
       {...save.drawerProps}
       title={item ? RT.upstreams.edit(item.name) : RT.upstreams.create}
-      submitText={item ? A.common.save : A.common.create}
+      submitText={item ? A.common.save : msg.common.register}
     >
       <Form
         {...save.formProps}

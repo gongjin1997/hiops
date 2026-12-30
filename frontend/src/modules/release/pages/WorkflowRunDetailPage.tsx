@@ -1,5 +1,5 @@
 // 编排运行详情（页面设计「编排流程」，执行详情模式）：展示各步骤状态、关联发布链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -15,6 +15,7 @@ import { useRunAccess, type RunAccess } from '../checkpoint/access'
 import { denied, useRun } from '../checkpoint/useRun'
 import { lastEvent, validRun, waiting } from '../checkpoint/rules'
 import { DecisionDialog } from '../checkpoint/DecisionDialog'
+import { WaitingSteps } from '../checkpoint/WaitingSteps'
 import L from '../checkpoint/messages.json'
 import { flowEventsToLogLines } from '../util'
 import { hueOf } from '@/lib/kind'
@@ -58,21 +59,6 @@ export function WorkflowRunDetailPage() {
   if (loading) return <PageLoading />
   if (!access) return <ForbiddenState description={L.denied} />
   return <RunDetail key={access.key} access={access} />
-}
-
-function LocatedStep({ step }: { step: string }) {
-  const target = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    target.current?.focus({ preventScroll: true })
-    target.current?.scrollIntoView?.({ block: 'center' })
-  }, [step])
-  return (
-    <span ref={target} tabIndex={-1}>
-      <Tag>
-        <Mono>{step}</Mono>
-      </Tag>
-    </span>
-  )
 }
 
 function RunDetail({ access }: { access: RunAccess }) {
@@ -125,9 +111,8 @@ function RunDetail({ access }: { access: RunAccess }) {
 
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined
   const hasLink = steps.some((row) => !!row.releaseId)
-  const hasActions = canExec && steps.some((row) => waiting(data, row.key))
-  // 标识、类型、状态、耗时和说明共 544 像素。没有对应任务或操作时不占列。
-  const baseWidth = 544 + (hasLink ? 128 : 0) + (hasActions ? 112 : 0)
+  // 标识、类型、状态、耗时和说明共 544 像素。没有对应任务时不占列。
+  const baseWidth = 544 + (hasLink ? 128 : 0)
   const kind = (row: FlowStepRow) => labelOf(W.stepKinds, row.kind, 'release.stepKind')
   const releaseLink = (id: string) => {
     const shown = middleEllipsis(id, 8, 4)
@@ -144,7 +129,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       title: D.stepCols.key,
       width: 112,
       render: (_, r) => {
-        const key = r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono>
+        const key = <Mono>{r.key}</Mono>
         // 卡片标题带上类型和发布链接，给状态、开始、耗时和说明留出四行。
         return phone ? (
           <span className="flex flex-wrap items-center gap-2">
@@ -204,38 +189,6 @@ function RunDetail({ access }: { access: RunAccess }) {
       render: (v) => (v ? String(v) : msg.common.empty),
     },
   ]
-
-  if (hasActions) {
-    stepCols.push({
-      key: 'actions',
-      width: 112,
-      title: L.action,
-      render: (_, row) =>
-        waiting(data, row.key) ? (
-          <div className="flex items-center gap-2">
-            {(['approve', 'reject'] as const).map((action) => (
-              <Button
-                variant={action === 'reject' ? 'link-destructive' : 'link'}
-                key={action}
-                disabled={locked}
-                onClick={() =>
-                  act.choose({
-                    action,
-                    key: row.key,
-                    revision: run.revision,
-                    since: lastEvent(data, row.key),
-                  })
-                }
-              >
-                {L[action]}
-              </Button>
-            ))}
-          </div>
-        ) : phone ? null : (
-          msg.common.empty
-        ),
-    })
-  }
 
   return (
     <>
@@ -310,6 +263,16 @@ function RunDetail({ access }: { access: RunAccess }) {
               {keys.length > 0 && !requested && !result && (
                 <Notice type="warning">{L.changed}</Notice>
               )}
+              {canExec && (
+                <WaitingSteps
+                  data={data}
+                  requested={requested}
+                  locked={locked}
+                  onChoose={(action, key) =>
+                    act.choose({ action, key, revision: run.revision, since: lastEvent(data, key) })
+                  }
+                />
+              )}
               <DataTable<FlowStepRow>
                 variant="inset"
                 noFoot
@@ -354,7 +317,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       )}
       <ReasonModal
         open={modal !== null}
-        title={modal?.label ?? ''}
+        title={modal ? D.actionTitle(modal.label, run.spec?.name || run.id) : ''}
         optional
         submitText={modal?.label ?? msg.common.ok}
         danger={modal?.action === 'cancel'}

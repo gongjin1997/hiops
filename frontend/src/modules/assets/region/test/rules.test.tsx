@@ -26,7 +26,7 @@ const type = (name: string, value: string) =>
 const row = async () => within((await screen.findByText(rule.name)).closest('tr')!)
 const open = async (title: string) => within(await screen.findByRole('dialog', { name: title }))
 const save = (form: ReturnType<typeof within>) =>
-  fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+  fireEvent.click(form.getByRole('button', { name: /^(创建|保存)$/ }))
 
 it('条件多时只写前几条，归类到哪写名称和全路径，不写编号', async () => {
   mount(READ)

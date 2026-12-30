@@ -1,4 +1,5 @@
 // 用户详情（页面设计「用户管理」，对象详情模式）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
+import { deviceName } from '@/lib/format/device'
 import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -223,7 +224,14 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
   })
 
   const columns: Column<AdminSessionView>[] = [
-    { key: 'ua', title: U.sessionCols.device, render: (_, r) => r.userAgent || msg.common.empty },
+    {
+      key: 'ua',
+      title: U.sessionCols.device,
+      // 和个人页写法一样：“Chrome · macOS”，原文放在提示里
+      render: (_, r) => (
+        <span title={r.userAgent}>{deviceName(r.userAgent ?? '') || msg.common.empty}</span>
+      ),
+    },
     {
       key: 'ip',
       title: U.sessionCols.ip,
@@ -234,6 +242,7 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
       key: 'created',
       title: U.sessionCols.createdAt,
       width: TIME_WIDTH,
+      showFrom: 900,
       render: (_, r) => <Time value={r.createdAt} />,
     },
     {
@@ -246,6 +255,7 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
       key: 'exp',
       title: U.sessionCols.expiresAt,
       width: TIME_WIDTH,
+      showFrom: 1080,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
     {

@@ -27,6 +27,7 @@ import { useProjectAction } from '../projectActions'
 import { useProjectScope, outsideDependencies, selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
+import { StepActionSlot } from '../sections/StepActions'
 import {
   awaitingManualRemoval,
   projectSteps,
@@ -116,6 +117,7 @@ function ProjectWorkspace({
   usePageCrumbs([project && { label: project.name }])
   const qc = useQueryClient()
   const [choice, setChoice] = useState<ExecutionChoice | 'expired' | null>(null)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
 
   const streaming =
     project?.status === 'running' ||
@@ -302,6 +304,8 @@ function ProjectWorkspace({
           {DT.actions.replan}
         </Button>
       )}
+      {/* 步骤自己的提交动作送到这里：主按钮始终在最右 */}
+      <span ref={setSlot} className="contents" />
       {canRetry && (
         <Button loading={act.isPending} onClick={() => openExecution('retry')}>
           {DT.actions.retry}
@@ -440,18 +444,20 @@ function ProjectWorkspace({
                 {!readOnly && <div>{L.missingHelp}</div>}
               </Notice>
             )}
-            <ProjectStepBody
-              scope={scope}
-              env={env}
-              project={project}
-              stepKey={activeKey}
-              prechecks={checks}
-              requestedItem={activeKey === 'deploy_run' ? item : undefined}
-              canWrite={canWrite}
-              canExec={canExec}
-              canRegisterScript={canRegisterScript}
-              primaryFree={!canRetry && !canStart}
-            />
+            <StepActionSlot value={slot}>
+              <ProjectStepBody
+                scope={scope}
+                env={env}
+                project={project}
+                stepKey={activeKey}
+                prechecks={checks}
+                requestedItem={activeKey === 'deploy_run' ? item : undefined}
+                canWrite={canWrite}
+                canExec={canExec}
+                canRegisterScript={canRegisterScript}
+                primaryFree={!canRetry && !canStart}
+              />
+            </StepActionSlot>
           </div>
         </Panel>
       </SplitPanel>

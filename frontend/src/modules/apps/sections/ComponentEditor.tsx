@@ -139,7 +139,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   const [code, setCode] = useState(original?.code ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [category, setCategory] = useState(initial?.category ?? '')
-  const [disabled, setDisabled] = useState(initial?.disabled ?? false)
+  const [disabled, setDisabled] = useState(original?.disabled ?? false)
   const [steps, setSteps] = useState<TemplateStep[]>(initial?.steps ?? [])
   const registry = useStepTypes(env)
   const apiState = useApiStep({
@@ -159,7 +159,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
     code !== (original?.code ?? '') ||
     category !== (initial?.category ?? '') ||
     description !== (initial?.description ?? '') ||
-    disabled !== !!initial?.disabled ||
+    disabled !== !!original?.disabled ||
     (initial ? steps !== initial.steps : steps.length > 0)
   const save = useAction(
     () =>
@@ -309,18 +309,21 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
               }}
             />
           </Field>
-          <div className="flex flex-wrap items-center gap-2">
-            <Switch
-              aria-label={T.disable}
-              checked={disabled}
-              onChange={(value) => {
-                setDisabled(value)
-                change()
-              }}
-            />
-            {T.disable}
-            <Hint>{C.stateHint}</Hint>
-          </div>
+          {/* 新建时没有“停用”这回事 */}
+          {original && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Switch
+                aria-label={T.disable}
+                checked={disabled}
+                onChange={(value) => {
+                  setDisabled(value)
+                  change()
+                }}
+              />
+              {T.disable}
+              <Hint>{C.stateHint}</Hint>
+            </div>
+          )}
           <span className="font-medium">{C.steps}</span>
           <div ref={feedback}>
             {issue && (

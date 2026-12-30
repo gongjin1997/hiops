@@ -228,6 +228,7 @@ function Registry({
           env={env}
           initial={editing === 'new' ? undefined : editing}
           latest={query.isError ? undefined : query.data}
+          refresh={() => void query.refetch()}
           close={() => setEditing(null)}
         />
       )}

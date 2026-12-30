@@ -1,17 +1,14 @@
-// 选部署模板和版本：创建堆栈、运行组成员共用。确认后才替换表单里的选择。
+// 选部署模板：创建堆栈、运行组成员共用。点“选择”就用它的当前版本，换版本在表单里的版本下拉。
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { usePagedTemplates } from '../api'
-import { VersionSelect } from '../versions/VersionControls'
-import { useVersions } from '../versions/requests'
 import M from './messages.json'
 import {
   Button,
   type Column,
   DataTable,
-  ErrorState,
   Modal,
   Mono,
   RefreshButton,
@@ -31,23 +28,18 @@ export function TemplatePicker({
   apply,
 }: {
   env: string
-  selected?: { id: string; version?: string }
+  selected?: { id: string }
   close: () => void
   apply: (choice: TemplateChoice) => void
 }) {
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [choice, setChoice] = useState<TemplateChoice & { name: string }>()
   const query = usePagedTemplates(env, { page, pageSize, q: q || undefined })
-  const versions = useVersions(env, choice?.id)
-  const known = versions.data?.items.some((v) => v.version === choice?.version)
   const search = (value: string) => {
     setQ(value.trim())
     setPage(1)
   }
-  const pick = ({ id, name, version }: DeployTemplateListItem) =>
-    setChoice({ id, name, version: (id === selected?.id && selected.version) || version })
   const columns: Column<DeployTemplateListItem>[] = [
     {
       key: 'name',
@@ -77,28 +69,18 @@ export function TemplatePicker({
         <Button
           variant="outline"
           size="sm"
-          aria-pressed={choice?.id === t.id}
-          onClick={() => pick(t)}
+          disabled={t.id === selected?.id}
+          aria-label={M.select + ' ' + t.name}
+          onClick={() => apply({ id: t.id, version: t.version })}
         >
-          {choice?.id === t.id ? M.selected : M.select}
+          {t.id === selected?.id ? M.selected : M.select}
         </Button>
       ),
     },
   ]
 
   return (
-    <Modal
-      open
-      title={M.choose}
-      width={800}
-      onClose={close}
-      cancelText={msg.common.cancel}
-      okText={M.confirm}
-      okDisabled={!known || versions.isFetching}
-      onOk={() => {
-        if (choice) apply({ id: choice.id, version: choice.version })
-      }}
-    >
+    <Modal open title={M.choose} width={800} onClose={close} footer={null}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SearchInput value={q} onChange={search} placeholder={M.search} />
@@ -123,24 +105,6 @@ export function TemplatePicker({
             noMatch={!!q && { title: T.noMatch, onClear: () => search('') }}
           />
         </div>
-        {!choice ? (
-          <span className="text-13 text-muted-foreground">{M.hint}</span>
-        ) : (
-          <div className="flex min-h-8 flex-wrap items-center gap-3">
-            <span className="min-w-0 flex-[1_1_10rem] truncate font-semibold" title={choice.name}>
-              {choice.name}
-            </span>
-            <VersionSelect
-              list={versions}
-              version={choice.version}
-              label={M.version}
-              onChange={(version) => setChoice({ ...choice, version })}
-            />
-          </div>
-        )}
-        {versions.error && (
-          <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
-        )}
       </div>
     </Modal>
   )

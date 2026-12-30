@@ -23,7 +23,7 @@ export function TimeSeries({
   unit?: string
   ariaLabel: string
   asTable?: boolean
-  height?: number
+  height?: number | string
 }) {
   const split = series.some((sr) => sr.lower)
   if (!x.length || !series.some((sr) => sr.data.some(Number.isFinite)))

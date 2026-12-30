@@ -218,14 +218,79 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         </>
       }
     >
-      <Field label={D.name}>
-        <Input
-          aria-label={D.name}
-          disabled={job.busy}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-1 text-13 font-medium">
+            {file ? L.source : D.content}
+            <span aria-hidden className="text-destructive">
+              *
+            </span>
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {file ? (
+              <Button variant="outline" size="sm" disabled={job.busy} onClick={() => repo.choose()}>
+                {L.back}
+              </Button>
+            ) : (
+              <FileButton
+                size="sm"
+                disabled={job.busy}
+                loading={reading}
+                icon={<Upload aria-hidden />}
+                onPick={(f) => void handleLoadFile(f)}
+              >
+                {D.loadFile}
+              </FileButton>
+            )}
+            {scope && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={job.busy || reading}
+                onClick={() => repo.setOpen(true)}
+              >
+                <FolderOpen aria-hidden />
+                {file ? L.replace : L.open}
+              </Button>
+            )}
+          </div>
+        </div>
+        {file ? (
+          <>
+            {!hidden && <FileSummary file={file} />}
+            {!hidden && content && <span className="text-13 text-muted-foreground">{L.draft}</span>}
+          </>
+        ) : (
+          <Textarea
+            aria-label={D.content}
+            aria-invalid={(tried && !!contentError) || undefined}
+            disabled={job.busy || reading}
+            rows={10}
+            value={content}
+            onChange={(e) => {
+              setContent(e.target.value)
+              setLocalError('')
+              clear('content')
+            }}
+            className="font-mono text-13"
+          />
+        )}
+        {!file && (localError || (tried && contentError)) && (
+          <Notice type="error">{localError || contentError}</Notice>
+        )}
+        {(issues.source || issues.form) && (
+          <Notice type="error">{issues.source || issues.form}</Notice>
+        )}
+        {repo.open && scope && (
+          <FilePicker
+            env={env}
+            scope={scope}
+            apply={repo.choose}
+            denied={repo.denied}
+            close={() => repo.setOpen(false)}
+          />
+        )}
+      </div>
 
       <Field label={D.hosts} required error={hostError}>
         <HostPicker
@@ -303,74 +368,14 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         {D.backup}
       </Checkbox>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-medium">{file ? L.source : D.content}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            {file ? (
-              <Button variant="outline" size="sm" disabled={job.busy} onClick={() => repo.choose()}>
-                {L.back}
-              </Button>
-            ) : (
-              <FileButton
-                size="sm"
-                disabled={job.busy}
-                loading={reading}
-                icon={<Upload aria-hidden />}
-                onPick={(f) => void handleLoadFile(f)}
-              >
-                {D.loadFile}
-              </FileButton>
-            )}
-            {scope && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={job.busy || reading}
-                onClick={() => repo.setOpen(true)}
-              >
-                <FolderOpen aria-hidden />
-                {file ? L.replace : L.open}
-              </Button>
-            )}
-          </div>
-        </div>
-        {file ? (
-          <>
-            {!hidden && <FileSummary file={file} />}
-            {!hidden && content && <span className="text-13 text-muted-foreground">{L.draft}</span>}
-          </>
-        ) : (
-          <Textarea
-            aria-label={D.content}
-            aria-invalid={(tried && !!contentError) || undefined}
-            disabled={job.busy || reading}
-            rows={14}
-            value={content}
-            onChange={(e) => {
-              setContent(e.target.value)
-              setLocalError('')
-              clear('content')
-            }}
-            className="font-mono text-13"
-          />
-        )}
-        {!file && (localError || (tried && contentError)) && (
-          <Notice type="error">{localError || contentError}</Notice>
-        )}
-        {(issues.source || issues.form) && (
-          <Notice type="error">{issues.source || issues.form}</Notice>
-        )}
-        {repo.open && scope && (
-          <FilePicker
-            env={env}
-            scope={scope}
-            apply={repo.choose}
-            denied={repo.denied}
-            close={() => repo.setOpen(false)}
-          />
-        )}
-      </div>
+      <Field label={D.name}>
+        <Input
+          aria-label={D.name}
+          disabled={job.busy}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </Field>
     </FormPage>
   )
 }

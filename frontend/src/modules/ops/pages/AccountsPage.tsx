@@ -355,6 +355,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       <FormDrawer
         open={open && canWrite && !denied}
         title={A.addTitle}
+        submitText={msg.common.create}
         dirty={draft.dirty}
         size={480}
         submitting={create.isPending}

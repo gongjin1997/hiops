@@ -88,6 +88,7 @@ function ItemEditor({
     <FormEditor<Values>
       as="modal"
       title={item ? F.editTitle(item.key) : T.items.create}
+      submitText={item ? msg.common.save : msg.common.create}
       form={form}
       initial={
         item

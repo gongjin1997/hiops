@@ -34,6 +34,7 @@ export function StoreEditor({ record, onClose }: { record?: FileStoreEntry; onCl
   return (
     <FormEditor
       title={record ? L.edit : L.add}
+      submitText={record ? msg.common.save : msg.common.register}
       form={form}
       initial={{
         envId: record?.envId,

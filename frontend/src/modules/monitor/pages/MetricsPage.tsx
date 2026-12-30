@@ -253,11 +253,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               ? `${formatNumber(Math.round((totals.errors * 10000) / totals.calls) / 100)}%`
               : msg.common.empty
           }
-          sub={
-            totals
-              ? `${K.hoursOptions[String(hours)]} · ${totals.errors} / ${totals.calls}`
-              : msg.common.empty
-          }
+          sub={totals ? K.errorSub(K.hoursOptions[String(hours)], totals.errors) : msg.common.empty}
           to={envHref(env, 'monitor/alerts?kind=api')}
         />
         <StatTile
@@ -265,13 +261,19 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           value={bm ? formatNumber(queueTotal) : msg.common.empty}
           unit={K.unitCount}
           sub={
-            bm
-              ? K.queueSub(
-                  bm.runningExecutions,
-                  bm.pendingExecutions,
-                  Math.round(bm.maxPendingWaitSeconds),
-                )
-              : msg.common.empty
+            bm ? (
+              <span
+                title={
+                  bm.pendingExecutions
+                    ? K.queueWait(Math.round(bm.maxPendingWaitSeconds))
+                    : undefined
+                }
+              >
+                {K.queueSub(bm.runningExecutions, bm.pendingExecutions)}
+              </span>
+            ) : (
+              msg.common.empty
+            )
           }
         />
         <StatTile
@@ -318,6 +320,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
             extra={
               <div className="flex flex-wrap items-center gap-1">
                 <Select
+                  size="sm"
                   className="w-28"
                   aria-label={T.hourly}
                   value={chart}
@@ -330,6 +333,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   ]}
                 />
                 <Select
+                  size="sm"
                   className="w-28"
                   aria-label={K.hoursLabel}
                   value={String(hours)}
@@ -366,7 +370,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   ariaLabel={apiTitle}
                   kind={apiChart.x.length === 1 ? 'bar' : 'line'}
                   asTable={view === 'table'}
-                  height={192}
+                  height="100%"
                 />
               )}
             </div>
@@ -412,6 +416,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               <div className="flex flex-wrap items-center gap-1">
                 {jobs && (
                   <Select
+                    size="sm"
                     className="w-32"
                     aria-label={T.daily}
                     value={daily}

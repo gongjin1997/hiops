@@ -11,7 +11,7 @@ import { formatTime } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import { useApiStep } from '../apiStep/useApiStep'
 import { hostIssues, stepBlocked } from '../hostOperations/validate'
-import { hostAction } from '../hostOperations/declarations'
+import { hostAction, stepType } from '../hostOperations/declarations'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import H from '../hostOperations/messages.json'
 import { changes, forWrite } from '../hostOperations/accounts'
@@ -612,40 +612,62 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                     />
                   )}
                 </AsideSection>
-                {!readOnly && (
-                  <AsideSection title={E.overview.next}>
+                {steps.length > 0 ? (
+                  <AsideSection
+                    title={E.overview.steps}
+                    extra={
+                      <Button variant="link" onClick={() => setTab('steps')}>
+                        {E.overview.goSteps}
+                      </Button>
+                    }
+                  >
                     <NumberedSteps
-                      items={[
-                        {
-                          key: 'steps',
-                          title: (
-                            <Button variant="link" onClick={() => setTab('steps')}>
-                              {E.tabs.steps}
-                            </Button>
-                          ),
-                          detail: E.overview.nextSteps,
-                        },
-                        {
-                          key: 'params',
-                          title: (
-                            <Button variant="link" onClick={() => setTab('params')}>
-                              {E.tabs.params}
-                            </Button>
-                          ),
-                          detail: E.overview.nextParams,
-                        },
-                        {
-                          key: 'ops',
-                          title: (
-                            <Button variant="link" onClick={() => setTab('ops')}>
-                              {E.tabs.ops}
-                            </Button>
-                          ),
-                          detail: E.overview.nextOps,
-                        },
-                      ]}
+                      items={steps.map((step) => {
+                        const type = stepType(registry, step.type)?.displayName ?? step.type
+                        return {
+                          key: step.key,
+                          title: step.name || type,
+                          detail: type === step.name ? undefined : type,
+                        }
+                      })}
                     />
                   </AsideSection>
+                ) : (
+                  !readOnly && (
+                    <AsideSection title={E.overview.next}>
+                      <NumberedSteps
+                        items={[
+                          {
+                            key: 'steps',
+                            title: (
+                              <Button variant="link" onClick={() => setTab('steps')}>
+                                {E.tabs.steps}
+                              </Button>
+                            ),
+                            detail: E.overview.nextSteps,
+                          },
+                          {
+                            key: 'params',
+                            title: (
+                              <Button variant="link" onClick={() => setTab('params')}>
+                                {E.tabs.params}
+                              </Button>
+                            ),
+                            detail: E.overview.nextParams,
+                          },
+                          {
+                            key: 'ops',
+                            title: (
+                              <Button variant="link" onClick={() => setTab('ops')}>
+                                {E.tabs.ops}
+                              </Button>
+                            ),
+                            detail: E.overview.nextOps,
+                          },
+                        ]}
+                      />
+                    </AsideSection>
+                  )
                 )}
               </>
             }

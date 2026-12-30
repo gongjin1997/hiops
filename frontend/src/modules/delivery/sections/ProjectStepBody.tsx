@@ -28,6 +28,8 @@ import {
 import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
+import { ServiceTarget } from './ServiceTarget'
+import { StepActions } from './StepActions'
 import { VersionPrecheck } from './VersionPrecheck'
 import { enc } from '@/lib/request/client'
 import {
@@ -68,6 +70,7 @@ import {
   EmptyState,
   ErrorState,
   errorContent,
+  FailureNotice,
   Field,
   Form,
   FormDrawer,
@@ -78,6 +81,7 @@ import {
   Mono,
   Notice,
   Person,
+  type RowActionDef,
   RowActions,
   SearchInput,
   SectionTitle,
@@ -280,7 +284,7 @@ function SceneConfirmStep({
       .filter((it) => it.rollbackTo)
     return (
       <div className="flex flex-col gap-4">
-        <Notice type="info">{D.scene.rollbackIntro}</Notice>
+        <Hint>{D.scene.rollbackIntro}</Hint>
         <DataTable
           variant="inset"
           columns={[
@@ -309,7 +313,7 @@ function SceneConfirmStep({
           empty={{ title: D.scene.rollbackNone }}
         />
         {canWrite && !project.readOnly && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <StepActions>
             <Button
               variant={main ? 'default' : 'outline'}
               loading={scope.generating}
@@ -318,7 +322,7 @@ function SceneConfirmStep({
             >
               {D.detail.actions.plan}
             </Button>
-          </div>
+          </StepActions>
         )}
       </div>
     )
@@ -326,10 +330,13 @@ function SceneConfirmStep({
 
   return (
     <div className="flex flex-col gap-4">
-      <Notice type="info">
-        {D.scene.intro}
-        {!saved?.length && scope.draft === null && <div>{L.defaultScope}</div>}
-      </Notice>
+      {(editable || (!saved?.length && scope.draft === null)) && (
+        <Hint>
+          {editable && D.scene.intro}
+          {!saved?.length && scope.draft === null && L.defaultScope}
+          {editable && selected.length > 0 && D.scene.consequence(selected.length)}
+        </Hint>
+      )}
       {scope.notice && (
         <Notice
           type={scope.error ? 'error' : 'info'}
@@ -427,33 +434,28 @@ function SceneConfirmStep({
       )}
 
       {editable && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-13 text-muted-foreground">
-            {selected.length > 0 && D.scene.consequence(selected.length)}
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {allNames.length > 0 && (
-              <Button
-                variant="outline"
-                loading={scope.saving}
-                disabled={!selected.length || scope.busy || scope.stale}
-                onClick={() =>
-                  scope.persist({ selectedServices: selected, forceReinstallServices: forced })
-                }
-              >
-                {D.scene.save}
-              </Button>
-            )}
+        <StepActions>
+          {allNames.length > 0 && (
             <Button
-              variant={main ? 'default' : 'outline'}
-              loading={scope.generating}
-              disabled={scope.blocked}
-              onClick={scope.plan}
+              variant="outline"
+              loading={scope.saving}
+              disabled={!selected.length || scope.busy || scope.stale}
+              onClick={() =>
+                scope.persist({ selectedServices: selected, forceReinstallServices: forced })
+              }
             >
-              {D.detail.actions.plan}
+              {D.scene.save}
             </Button>
-          </div>
-        </div>
+          )}
+          <Button
+            variant={main ? 'default' : 'outline'}
+            loading={scope.generating}
+            disabled={scope.blocked}
+            onClick={scope.plan}
+          >
+            {D.detail.actions.plan}
+          </Button>
+        </StepActions>
       )}
     </div>
   )
@@ -613,7 +615,7 @@ function checkFacts(summary: DeliveryProject['summary'], compact = false) {
   return [
     { label: labels.checksPassed, value: summary?.checksPassed ?? 0 },
     (!compact || failed > 0) && { label: labels.checksFailed, value: failed },
-    (!compact || unconfigured > 0) && { label: labels.checksUnconfigured, value: unconfigured },
+    unconfigured > 0 && { label: labels.checksUnconfigured, value: unconfigured },
     pending > 0 && { label: labels.checksPending, value: pending },
     skipped > 0 && { label: labels.checksSkipped, value: skipped },
     waived > 0 && { label: labels.checksWaived, value: waived },
@@ -649,26 +651,12 @@ const targetColumn: Column<PlanRow> = {
   render: (_, r) => <OneLine mono value={r.target} />,
 }
 
-// 服务和目标合在一列：目标用辅助色跟在服务名后面（DESIGN.md「表格」），给“说明”留出宽度
 const planColumns: Column<PlanRow>[] = [
   {
     key: 'svc',
     title: D.run.cols.serviceTarget,
     label: D.run.cols.serviceTarget,
-    render: (_, r) => (
-      <span
-        className="flex min-w-0 items-baseline gap-1"
-        title={r.target ? `${r.serviceName} ${r.target}` : r.serviceName}
-      >
-        <span className="truncate">{r.serviceName}</span>
-        {r.target && (
-          // 同服务往往只在节点末几位有区别，超长时保留后缀。文本本身仍从左向右读。
-          <Hint className="max-w-[60%] shrink-0 truncate [direction:rtl]">
-            <bdi dir="ltr">{r.target}</bdi>
-          </Hint>
-        )}
-      </span>
-    ),
+    render: (_, r) => <ServiceTarget service={r.serviceName} target={r.target} />,
   },
   {
     key: 'planAction',
@@ -722,7 +710,6 @@ function PrecheckStep({
   const unchanged = rows.filter((r) => r.status === 'unchanged').length
   const skipped = rows.filter((r) => r.status === 'skipped').length
 
-  const intro = canCheck && !missing.length && targets.length > 0
   const defaultScope =
     !readOnly &&
     !project.selectedServices?.length &&
@@ -756,15 +743,28 @@ function PrecheckStep({
     [policies],
   )
 
-  return (
-    <div className="flex flex-col gap-4">
-      {(intro || defaultScope) && (
-        <Notice type="info">
-          {intro && D.precheck.intro}
-          {intro && defaultScope && <br />}
-          {defaultScope && L.defaultScope}
-        </Notice>
-      )}
+  // 检查在计划之后做，但人是为了让检查通过才来这一步的：有了计划，结果排在计划前面
+  const checks = !readOnly && targets.length > 0 && (
+    <>
+      {targets.map((target, index) => (
+        <VersionPrecheck
+          key={target.versionId}
+          env={env}
+          projectId={project.id}
+          versionId={target.versionId}
+          label={D.precheck.versionResults(target.version, index + 1, targets.length)}
+          blocked={project.precheckPassed?.[target.versionId] === false}
+          canExec={canCheck && !missing.length}
+        />
+      ))}
+      <Hint>
+        {canCheck && !missing.length && D.precheck.intro}
+        {D.precheck.notCheckedNote}
+      </Hint>
+    </>
+  )
+  const plan = (
+    <>
       <SectionTitle
         extra={
           canWrite && projectAllows(project, 'plan') ? (
@@ -786,7 +786,10 @@ function PrecheckStep({
         <DescriptionList
           columns={4}
           items={[
-            { label: D.precheck.digest, value: <CopyText value={project.planDigest} /> },
+            {
+              label: D.precheck.digest,
+              value: <CopyText value={project.planDigest} head={8} tail={4} />,
+            },
             {
               label: D.precheck.executable,
               value:
@@ -797,18 +800,6 @@ function PrecheckStep({
             { label: msg.status.execution.skipped, value: skipped },
           ]}
         />
-      )}
-      <PlanWarnings project={project} />
-      {rows.some(openIssue) && (
-        <Notice type="error">{D.precheck.planIssueNotice(rows.filter(openIssue).length)}</Notice>
-      )}
-      {(project.reinstallItems ?? []).length > 0 && (
-        <Notice type="warning">
-          {D.detail.reinstallNotice(
-            (project.reinstallItems ?? []).length,
-            project.reinstallItems ?? [],
-          )}
-        </Notice>
       )}
       <DataTable<PlanRow>
         variant="inset"
@@ -823,7 +814,8 @@ function PrecheckStep({
             width: 136,
             render: (_, r) => <OneLine mono value={versionChange(r)} />,
           },
-          planColumns[2],
+          // 还没执行时状态都是“未开始”，宽度让给说明
+          ...(rows.some((r) => r.status !== 'pending') ? [planColumns[2]] : []),
           // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
           {
             ...planNote,
@@ -848,25 +840,32 @@ function PrecheckStep({
           description: readOnly ? undefined : D.precheck.planEmptyDesc,
         }}
       />
+    </>
+  )
 
+  return (
+    <div className="flex flex-col gap-4">
+      {defaultScope && <Notice type="info">{L.defaultScope}</Notice>}
+      <PlanWarnings project={project} />
+      {rows.some(openIssue) && (
+        <Notice type="error">{D.precheck.planIssueNotice(rows.filter(openIssue).length)}</Notice>
+      )}
+      {(project.reinstallItems ?? []).length > 0 && (
+        <Notice type="warning">
+          {D.detail.reinstallNotice(
+            (project.reinstallItems ?? []).length,
+            project.reinstallItems ?? [],
+          )}
+        </Notice>
+      )}
       {!readOnly &&
         project.scenario === 'rollback' &&
         !missing.length &&
         !targets.length &&
         rows.length > 0 && <Notice type="info">{D.precheck.noTargets}</Notice>}
-      {!readOnly &&
-        targets.map((target, index) => (
-          <VersionPrecheck
-            key={target.versionId}
-            env={env}
-            projectId={project.id}
-            versionId={target.versionId}
-            label={D.precheck.versionResults(target.version, index + 1, targets.length)}
-            blocked={project.precheckPassed?.[target.versionId] === false}
-            canExec={canCheck && !missing.length}
-          />
-        ))}
-      {!readOnly && targets.length > 0 && <Hint>{D.precheck.notCheckedNote}</Hint>}
+      {rows.length > 0 && checks}
+      {plan}
+      {rows.length === 0 && checks}
     </div>
   )
 }
@@ -887,9 +886,7 @@ function usePlanTier(items: PlanRow[]) {
       onChange={(v) => setTier(String(v))}
       options={[
         { value: 'ALL', label: D.run.allTiers },
-        { value: 'M1', label: 'M1' },
-        { value: 'M2', label: 'M2' },
-        { value: 'M3', label: 'M3' },
+        ...['M1', 'M2', 'M3'].map((value) => ({ value, label: D.run.tierShort[value] })),
       ]}
     />
   )
@@ -908,10 +905,16 @@ function DeployRunStep({
   const [view, setView] = useState<'table' | 'hex'>('table')
   const [hidden, setHidden] = useState<string[]>([])
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null)
+  const [state, setState] = useState<string>()
 
   const items = useMemo(() => planRows(project), [project])
   const { tier, filtered, tierControl } = usePlanTier(items)
   const progress = useMemo(() => planProgress(filtered), [filtered])
+  // 点图例只看一种状态；那种状态已经没有了就回到全部
+  const only = progress.some((p) => p.state === state) ? state : undefined
+  const rows = only ? filtered.filter((r) => r.hexState === only) : filtered
+  // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
+  const failures = items.filter((r) => r.hexState === 'err')
   const manualOnly = awaitingManualRemoval(project)
   const manual = (r: PlanItem) =>
     r.action === 'remove' &&
@@ -971,9 +974,36 @@ function DeployRunStep({
   const toggle = (state: string) =>
     setHidden((prev) => (prev.includes(state) ? prev.filter((x) => x !== state) : [...prev, state]))
   const expansion = useMemo(
-    () => planItemExpansion((row) => [{ label: D.run.cols.check, value: checkResult(row) }]),
+    () =>
+      planItemExpansion((row) => [
+        { label: D.run.cols.action, value: row.actionLabel },
+        { label: D.run.cols.check, value: checkResult(row) },
+      ]),
     [],
   )
+  // 等人核对的那几步排在日志前面，不收进“更多”
+  const rowActions = (r: PlanRow): (RowActionDef | false | undefined)[] => [
+    actionFor(r, 'reconcile'),
+    actionFor(r, 'confirm-succeeded'),
+    actionFor(r, 'confirm-removed'),
+    r.executionId
+      ? {
+          key: 'log',
+          label: D.run.log,
+          onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? '')}`)),
+        }
+      : false,
+    (r.attempts?.length ?? 0) > 0
+      ? {
+          key: 'attempts',
+          label: D.detail.attemptsAction,
+          onClick: () => setAttemptsItem(r),
+        }
+      : false,
+    actionFor(r, 'abandon-item'),
+    actionFor(r, 'skip'),
+    actionFor(r, 'waive'),
+  ]
 
   return (
     <div className="flex flex-col gap-4">
@@ -1012,30 +1042,28 @@ function DeployRunStep({
           </Button>
         </Notice>
       )}
-      {!manualOnly && !projectReadOnly(project) && tier !== 'ALL' && D.run.intro[tier] && (
-        <Notice type="info">{D.run.intro[tier]}</Notice>
-      )}
-      <PlanWarnings project={project} />
-      <DescriptionList
-        columns={4}
-        items={[
-          {
-            label: D.run.facts.mode,
-            value: manualOnly
-              ? msg.status.execution.pending_manual_confirm
-              : tier === 'M3'
-                ? D.run.mode.parallel
-                : D.run.mode.serial,
-          },
-          { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
-          { label: D.run.facts.items, value: filtered.length },
-          {
-            label: D.run.facts.attempts,
-            value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
-          },
-        ]}
+      <FailureNotice
+        items={failures.map((r) => ({
+          id: r.id,
+          name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
+          reason: r.remark,
+        }))}
+        onSelect={(id) => {
+          const item = failures.find((r) => r.id === id)
+          if (item?.executionId) navigate(envHref(env, `ops/runs/${enc(item.executionId)}`))
+          else if (item?.attempts?.length) setAttemptsItem(item)
+          else setState('err')
+        }}
       />
-      {progress.length > 0 && <SegmentBar parts={progress} legend={view === 'table'} />}
+      <PlanWarnings project={project} />
+      {progress.length > 0 && (
+        <SegmentBar
+          parts={progress.map((p) => ({ ...p, key: p.state }))}
+          legend={view === 'table'}
+          selected={only}
+          onSelect={setState}
+        />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         {tierControl}
@@ -1050,6 +1078,9 @@ function DeployRunStep({
         />
       </div>
 
+      {!manualOnly && !projectReadOnly(project) && tier !== 'ALL' && D.run.intro[tier] && (
+        <Hint>{D.run.intro[tier]}</Hint>
+      )}
       {view === 'hex' ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1">
@@ -1096,44 +1127,27 @@ function DeployRunStep({
           expansion={expansion}
           flexMinWidth={112}
           columns={[
-            ...planColumns,
+            planColumns[0],
+            // 右栏窄时动作写在展开行里，宽度留给服务名和失败原因
+            { ...planColumns[1], showFrom: 760 },
+            planColumns[2],
             durationColumn(false, project.status),
             planNote,
-            {
-              key: 'ops',
-              title: D.run.cols.actions,
-              width: 136,
-              render: (_, r) => (
-                <RowActions
-                  max={2}
-                  actions={[
-                    r.executionId
-                      ? {
-                          key: 'log',
-                          label: D.run.log,
-                          onClick: () =>
-                            navigate(envHref(env, `ops/runs/${enc(r.executionId ?? '')}`)),
-                        }
-                      : false,
-                    (r.attempts?.length ?? 0) > 0
-                      ? {
-                          key: 'attempts',
-                          label: D.detail.attemptsAction,
-                          onClick: () => setAttemptsItem(r),
-                        }
-                      : false,
-                    actionFor(r, 'reconcile'),
-                    actionFor(r, 'confirm-succeeded'),
-                    actionFor(r, 'abandon-item'),
-                    actionFor(r, 'confirm-removed'),
-                    actionFor(r, 'skip'),
-                    actionFor(r, 'waive'),
-                  ]}
-                />
-              ),
-            },
+            // 没有一行有可做的操作时不留空列
+            ...(rows.some((r) => rowActions(r).some(Boolean))
+              ? [
+                  {
+                    key: 'ops',
+                    title: D.run.cols.actions,
+                    width: 104,
+                    render: (_: unknown, r: PlanRow) => (
+                      <RowActions max={2} actions={rowActions(r)} />
+                    ),
+                  },
+                ]
+              : []),
           ]}
-          data={filtered}
+          data={rows}
           rowKey={(r) => r.id}
           rowClassName={(r) => (r.id === selected?.id ? s.locatedItem : '')}
           onRow={(r) =>
@@ -1143,6 +1157,30 @@ function DeployRunStep({
           empty={{ title: D.run.empty, description: D.run.emptyDesc }}
         />
       )}
+
+      {/* 执行方式、摘要这些对照用的放在最后，第一屏留给失败、进度和明细 */}
+      <DescriptionList
+        columns={4}
+        items={[
+          {
+            label: D.run.facts.mode,
+            value: manualOnly
+              ? msg.status.execution.pending_manual_confirm
+              : tier === 'M3'
+                ? D.run.mode.parallel
+                : D.run.mode.serial,
+          },
+          { label: D.run.facts.items, value: filtered.length },
+          {
+            label: D.run.facts.attempts,
+            value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
+          },
+          {
+            label: D.run.facts.digest,
+            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+          },
+        ]}
+      />
 
       {dialog}
 
@@ -1440,20 +1478,36 @@ function VerifyStep({
 
   return (
     <div className="flex flex-col gap-4">
-      <Notice
-        type="info"
-        action={<Link to={envHref(env, 'delivery/service-catalog')}>{D.run.viewChecks}</Link>}
-      >
-        {D.verify.intro}
-      </Notice>
-
+      {canVerify && (
+        <StepActions>
+          <Button
+            variant={main ? 'default' : 'outline'}
+            loading={verify.isPending}
+            onClick={() => verify.mutate()}
+          >
+            {D.detail.actions.verify}
+          </Button>
+        </StepActions>
+      )}
+      <FailureNotice
+        items={items
+          .filter((r) => checkState(r) === 'err')
+          .map((r) => ({
+            id: r.id,
+            name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
+            reason: checkRemark(r),
+          }))}
+        onSelect={checks.open}
+      />
       <DescriptionList
-        columns={4}
+        layout="inline"
         items={[
           { label: D.verify.passRate, value: rate },
           ...checkFacts(project.summary),
-          dialing && { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
-          dialing && { label: D.run.facts.items, value: items.length },
+          dialing && {
+            label: D.run.facts.digest,
+            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+          },
           dialing && {
             label: D.run.facts.attempts,
             value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
@@ -1464,25 +1518,20 @@ function VerifyStep({
       {dialing && <PlanWarnings project={project} />}
       <SectionTitle
         extra={
-          (checks.switcher || canVerify) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {checks.switcher}
-              {canVerify && (
-                <Button
-                  variant={main ? 'default' : 'outline'}
-                  size="sm"
-                  loading={verify.isPending}
-                  onClick={() => verify.mutate()}
-                >
-                  {D.detail.actions.verify}
-                </Button>
-              )}
-            </div>
-          )
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to={envHref(env, 'delivery/service-catalog')}
+              className="text-sm underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+            >
+              {D.run.viewChecks}
+            </Link>
+            {checks.switcher}
+          </div>
         }
       >
         {D.verify.details}
       </SectionTitle>
+      <Hint>{D.verify.intro}</Hint>
       {dialing && <div>{tierControl}</div>}
       {checks.drawer}
       {dialog}
@@ -1599,7 +1648,7 @@ function AcceptStep({
       )}
 
       {canAccept && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <StepActions>
           <Button
             variant={main ? 'default' : 'outline'}
             loading={accept.isPending}
@@ -1614,7 +1663,14 @@ function AcceptStep({
           >
             {D.accept.accept}
           </Button>
-        </div>
+        </StepActions>
+      )}
+      {canSign && (
+        <StepActions>
+          <Button variant={main ? 'default' : 'outline'} onClick={() => setSignOpen(true)}>
+            {D.accept.signoff}
+          </Button>
+        </StepActions>
       )}
 
       {report.error && <ErrorState error={report.error} onRetry={() => void report.refetch()} />}
@@ -1637,15 +1693,6 @@ function AcceptStep({
                   {D.accept.openCatalog}
                 </Link>
                 <AcceptanceReportExportButton env={env} projectId={project.id} />
-                {canSign && (
-                  <Button
-                    variant={main ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => setSignOpen(true)}
-                  >
-                    {D.accept.signoff}
-                  </Button>
-                )}
               </div>
             }
           >

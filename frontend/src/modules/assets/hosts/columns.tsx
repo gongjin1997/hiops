@@ -36,6 +36,7 @@ export function hostColumns({
       key: 'node',
       title: msg.assets.places.node,
       width: 148,
+      maxWidth: 280,
       showFrom: 860,
       render: (_, r) =>
         r.topologyNodeId ? (
@@ -58,7 +59,14 @@ export function hostColumns({
       showFrom: 1480,
       render: (_, r) => or(r.securityZoneName),
     },
-    { key: 'os', title: C.os, width: 160, showFrom: 1260, render: (_, r) => or(r.osInfo) },
+    {
+      key: 'os',
+      title: C.os,
+      width: 160,
+      maxWidth: 220,
+      showFrom: 1260,
+      render: (_, r) => or(r.osInfo),
+    },
     {
       key: 'spec',
       title: C.spec,
