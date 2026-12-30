@@ -2,7 +2,12 @@ package workflow_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,13 +16,76 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	deploy "hiops/internal/deploy/api"
+	"hiops/internal/execution"
+	"hiops/internal/ops"
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// 从版本包引入到节点执行。模板只声明一次安装脚本，准备脚本故意在第一次执行失败。
+// 与页面“从脚本生成”产出同一份普通模板。合成安装只在临时目录写入地址，
+// 就绪检查第一次失败，重试时不可重装或提前发布地址。
+func prepareDatabaseAddress(t *testing.T, h *sampleproduct.ClusterHarness) {
+	t.Helper()
+	env := snapshotPath(h)
+	who, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "installed")
+	type obj = map[string]any
+	script := func(name, cmd string) obj {
+		t.Helper()
+		var reg ops.ScriptRecord
+		h.API("POST", env+"/ops/scripts", obj{
+			"scriptName": name, "executeUser": who.Username, "type": "shell",
+			"content":    fmt.Sprintf("set -eu\npath=%q\n%s\n", file, cmd),
+			"paramRules": map[string]string{"DB_HOST": "^[a-z][a-z0-9.-]{1,63}$"},
+		}, 201, &reg)
+		return obj{"key": name, "type": "script", "name": name, "config": obj{
+			"scriptId": reg.ID, "scriptDigest": reg.Digest, "execUser": reg.ExecuteUser,
+			"hosts": "${db.hosts}", "params": obj{"DB_HOST": "${DB_HOST}"},
+		}}
+	}
+	install := script("install", `test ! -e "$path"
+echo "$DB_HOST" >"$path"`)
+	check := script("check", `test "$(cat "$path")" = "$DB_HOST"
+if test ! -f "$path.attempt"; then touch "$path.attempt"; exit 1; fi`)
+	check["dependsOn"] = []string{"install"}
+	publish := obj{"key": "register", "type": "updateConfig", "name": "登记环境参数", "dependsOn": []string{"check"}, "config": obj{"configs": []obj{{"parameter": "DB_HOST"}}}}
+	var tpl deploy.TemplateRecord
+	h.API("POST", env+"/deploy/templates", obj{
+		"name": "合成数据库准备", "parameters": []obj{
+			{"key": "db.hosts", "type": "host", "required": true},
+			{"key": "DB_HOST", "type": "string", "required": true},
+		}, "steps": []obj{install, check, publish},
+	}, 201, &tpl)
+	var stack deploy.StackRecord
+	base := env + "/deploy/stacks"
+	h.API("POST", base, obj{"templateId": tpl.ID, "parameters": obj{"db.hosts": h.AgentNames(), "DB_HOST": "db.demo"}}, 202, &stack)
+	if run := h.WaitJob(stack.ExecutionRunID); run.Status != execution.StatusFailed || run.ConfigChanges() != nil || len(run.Steps) != 3 || run.Steps[1].Status != execution.StatusFailed {
+		t.Fatalf("expected check to block output: status %s, %s", run.Status, run.ErrorMessage)
+	}
+	var n int
+	if err := h.EnvDB().QueryRow("SELECT count(*) FROM config_items WHERE key='DB_HOST'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("premature parameter: count=%d err=%v", n, err)
+	}
+	path := base + "/" + stack.ID
+	h.API("POST", path+"/actions/retry", obj{}, 200, &stack)
+	if run := h.WaitJob(stack.ExecutionRunID); run.Status != execution.StatusSucceeded {
+		t.Fatalf("environment retry: %s %s", run.Status, run.ErrorMessage)
+	}
+	var done deploy.StackRecord
+	h.API("GET", path, nil, 200, &done)
+	if done.ConfigChanges == nil || !slices.Equal(done.ConfigChanges.ParameterNames, []string{"DB_HOST"}) || done.ConfigChanges.Changed != 1 {
+		t.Fatalf("environment receipt: %+v", done.ConfigChanges)
+	}
+}
+
+// 从环境准备、参数采用到真实节点上的产品安装。模板准备脚本故意在第一次执行失败。
 func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	env := "/api/v1/environments/" + h.EnvID
+	prepareDatabaseAddress(t, h)
 	v := importDualVersion(t, h)
 	var detail version.ProductVersion
 	h.API(http.MethodGet, "/api/v1/system/product-versions/"+v.ID, nil, 200, &detail)
@@ -31,10 +99,18 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 		}
 	}
 	product := v.Product
-	h.API(http.MethodPut, env+"/site/plan", map[string]any{
-		"product": product, "versionId": v.ID,
-		"bindings":   []map[string]any{{"serviceName": "api", "hosts": []string{h.Agents[0].Name}, "replicas": 1}},
-		"parameters": []map[string]any{{"key": "DB_HOST", "scope": "service", "service": "api", "value": "db.demo"}},
+	var project workflow.Project
+	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
+	var view site.SitePlanView
+	h.API("GET", env+"/site/plan?product="+product+"&versionId="+v.ID+"&projectId="+project.ID, nil, 200, &view)
+	if len(view.Suggestions) != 1 || view.Suggestions[0].Key != "DB_HOST" || view.Suggestions[0].Value != "db.demo" {
+		t.Fatalf("missing environment parameter: %+v", view.Suggestions)
+	}
+	choice := view.Suggestions[0]
+	h.API(http.MethodPut, env+"/site/plan", site.SavePlanRequest{
+		ProjectID: project.ID, Product: product, VersionID: v.ID,
+		Bindings:   []site.ServiceBinding{{ServiceName: "api", TargetKind: "host", Hosts: h.AgentNames(), Replicas: 1}},
+		Parameters: []site.ParamValueInput{{Key: choice.Key, Scope: choice.Scope, Service: choice.Service, ConfigSource: &choice.ConfigSource}},
 	}, 200, nil)
 	var proposed bool
 	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_k8s_manifest_revisions WHERE service_name='api')`).Scan(&proposed); err != nil || proposed {
@@ -47,8 +123,6 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	if !pre.GateSatisfied {
 		t.Fatalf("precheck %+v", pre.Items)
 	}
-	var project workflow.Project
-	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
 	url := env + "/delivery/projects/" + project.ID
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
@@ -98,18 +172,46 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 		}
 		t.Errorf("expected one installation with snapshot references only: %v steps %s, live %d", err, evidence, live)
 	}
+	if done.Summary == nil || done.Summary.CanAccept || done.Summary.ChecksPending != 1 {
+		t.Fatalf("product health must be checked independently: %+v", done.Summary)
+	}
+	h.API("POST", url+"/actions/accept", map[string]any{}, 422, nil)
+	checked := verifyAndWaitSettled(t, h, project.ID, 30*time.Second)
+	if checked.Summary == nil || !checked.Summary.CanAccept || checked.Summary.ChecksPassed != 1 {
+		t.Fatalf("verification: %+v", checked.Summary)
+	}
+	var report workflow.AcceptanceReport
+	h.API("POST", url+"/actions/accept", map[string]any{}, 200, &report)
+	if report.ManifestDigest != v.ManifestSHA256 || report.PlanDigest != plan.PlanDigest {
+		t.Fatalf("accepted a different version or plan")
+	}
+	var accepted workflow.Project
+	h.API("GET", url, nil, 200, &accepted)
+	if accepted.Status != workflow.StatusAccepted {
+		t.Fatalf("final status %s", accepted.Status)
+	}
 }
 
 func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.ProductVersion {
 	t.Helper()
 	product := "order-demo"
+	h.AllowLocalOutbound()
+	ready := filepath.Join(t.TempDir(), "ready")
+	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(ready); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("order-ready"))
+	}))
+	t.Cleanup(svc.Close)
 	prelude := "set -eu\ncd \"$HIOPS_ARTIFACT_DIR\"\n"
 	makeScript := func(key, name, body string) map[string]any {
 		return map[string]any{"key": key, "name": name, "type": "script", "config": map[string]any{"scriptContent": prelude + body + "\n"}}
 	}
 	setup := makeScript("setup", "准备目录", "test -s app.jar\ntest ! -e setup\necho ready >setup")
 	check := makeScript("check", "检查环境", "test -f setup\nif [ ! -f tried ]; then touch tried; exit 5; fi")
-	install := makeScript("install", "安装订单", "test -f tried\ntest ! -e installed\ntest \"$ENDPOINT\" = 'http://db.demo:5432'\ntouch installed")
+	install := makeScript("install", "安装订单", fmt.Sprintf("test -f tried\ntest ! -e installed\ntest \"$ENDPOINT\" = 'http://db.demo:5432'\ntouch installed %q", ready))
 	install["config"].(map[string]any)["params"] = map[string]string{"ENDPOINT": "http://${DB_HOST}:5432"}
 	install["policy"] = map[string]any{"timeoutSeconds": 90}
 	raw, err := json.Marshal(map[string]any{
@@ -122,7 +224,9 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.Pr
 	const payload = "package fixture\n"
 	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
 		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
-		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"}}},
+		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"},
+			"checks": []version.CheckSpec{{Name: "订单健康", Kind: "http", Execution: "platform", Target: svc.URL, ExpectedCode: 200, ExpectedContent: "order-ready", TimeoutSeconds: 5}},
+		}},
 		"artifactory": []map[string]any{
 			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
 			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
