@@ -541,11 +541,10 @@ func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor,
 		return "", err
 	}
 	id := store.UID()
-	_, err := tx.ExecContext(ctx, `INSERT INTO release_records
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_records
 (id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format,max_concurrent_downloads,max_concurrent_installs,flow_run_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),$16,NULLIF($17,''),$18,$19,$20,$21,NULLIF($22,''))`, id, project, input.Name, input.Application, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
-		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat, input.MaxConcurrentDownloads, input.MaxConcurrentInstalls, payload.FlowRunID)
-	if err != nil {
+		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat, input.MaxConcurrentDownloads, input.MaxConcurrentInstalls, payload.FlowRunID)); err != nil {
 		return "", err
 	}
 	// queue_seq determines rollout order. Preserve it when inserting the entire batch.
@@ -560,11 +559,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),$16,NULLIF
 			maintenance = append(maintenance, target.Name)
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id)
+	result, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id)
  SELECT task_id,$1,node_id,node_name,NULLIF(expected,'') FROM unnest($2::text[],$3::text[],$4::text[],$5::text[])
  WITH ORDINALITY AS batch(task_id,node_id,node_name,expected,ord) ORDER BY ord`,
 		id, pq.Array(taskIDs), pq.Array(nodeIDs), pq.Array(names), pq.Array(expected))
-	if err != nil {
+	if err := store.RequireRows(result, err, len(targets)); err != nil {
 		return "", err
 	}
 	if err := addReleaseEvent(ctx, tx, id, "", "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
@@ -662,9 +661,8 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 }
 
 func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind, status string, progress int, message string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message)
-	return err
+	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
+VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message))
 }
 
 // bindApplication ensures an application slug exists under project p and is not archived.

@@ -230,10 +230,15 @@ func SaveDeliveryFile(t testing.TB, db *sql.DB, key, content string) {
 }
 
 // SkipWrite makes the test database skip a write until the returned function runs.
-func SkipWrite(t *testing.T, db *sql.DB, event, table string) func() {
+// Use only SQL literals from the test. Predicates restrict the omitted rows.
+func SkipWrite(t *testing.T, db *sql.DB, event, table string, predicates ...string) func() {
 	t.Helper()
+	when := strings.Join(predicates, ") AND (")
+	if when != "" {
+		when = " WHEN (" + when + ")"
+	}
 	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION skip_test_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER skip_test_write BEFORE `+event+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_test_write()`); err != nil {
+ CREATE TRIGGER skip_test_write BEFORE `+event+` ON `+table+` FOR EACH ROW`+when+` EXECUTE FUNCTION skip_test_write()`); err != nil {
 		t.Fatal(err)
 	}
 	return func() {

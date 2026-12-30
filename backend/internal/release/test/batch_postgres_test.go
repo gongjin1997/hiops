@@ -3,6 +3,7 @@ package release_test
 import (
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -58,6 +59,35 @@ func newHostBatch(t testing.TB) hostBatch {
 	return hostBatch{db, env, s.ReleaseService(), input, payload, ids, hosts}
 }
 
+func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
+	batch := newHostBatch(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ name, table, condition string }{
+		{"release", "release_records", ""},
+		{"second-task", "release_tasks", "NEW.node_id='node-2'"},
+		{"created", "release_events", "NEW.kind='deploy'"},
+		{"maintenance", "release_events", "NEW.kind='release.maintenance'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer testkit.SkipWrite(t, batch.db, "INSERT", tc.table, tc.condition)()
+			tx, err := batch.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids[:2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			targets[0].Maintenance = true
+			id, err := batch.svc.InsertRelease(ctx, tx, "main", "initial-admin", "", "", "deploy", "", batch.input, batch.payload, targets)
+			if !errors.Is(err, store.ErrWriteCount) || id != "" {
+				t.Fatalf("accepted incomplete deployment or misreported the error: id=%s err=%v", id, err)
+			}
+		})
+	}
+}
+
 func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 	batch := newHostBatch(t)
 	ctx := t.Context()
@@ -94,7 +124,7 @@ func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 		}
 	}
 	if record.Nodes[0].NodeName != `first, "one"	wo` {
-		t.Fatal("name did not survive array encoding")
+		t.Fatal("name did not survive batch encoding")
 	}
 }
 
