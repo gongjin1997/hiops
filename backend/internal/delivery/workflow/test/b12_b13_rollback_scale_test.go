@@ -38,28 +38,28 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	art100 := "b12-1.0.0\n"
 	sc100 := "#!/bin/sh\nset -eu\necho ok-1.0.0\n"
 	sql100 := "CREATE TABLE IF NOT EXISTS b12_items (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b12_items(id, tag) VALUES(1, 'v100') ON CONFLICT DO NOTHING;\n"
-	rel100 := writeManifestFixture(t, h.KitRoot, "b12/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b12/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.0.0", "path": "/upg.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sql100), "size": len(sql100)},
+			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.0.0", "path": "upg.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "init.sql", "checksum_sha256": sampleproduct.Checksum(sql100), "size": len(sql100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b12-upg-inst", "service": "svc-upg", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc100)},
+			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b12-upg-inst", "service": "svc-upg", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc100)},
 		},
-	}, map[string]string{"/stay.conf": art100, "/upg.conf": art100, "/init.sql": sql100, "/run.sh": sc100})
+	}, map[string]string{"stay.conf": art100, "upg.conf": art100, "init.sql": sql100, "run.sh": sc100})
 
 	// 1.1.0 upgrades svc-upg, db-no-rb (no sqlRollbackFile), and db-with-rb (WITH sqlRollbackFile); svc-stay is unchanged!
 	art110 := "b12-1.1.0\n"
@@ -67,32 +67,32 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql110NoRB := "INSERT INTO b12_items(id, tag) VALUES(2, 'v110-norb') ON CONFLICT DO NOTHING;\n"
 	sql110WithRB := "INSERT INTO b12_items(id, tag) VALUES(3, 'v110-withrb') ON CONFLICT DO NOTHING;\n"
 	sql110Rollback := "DELETE FROM b12_items WHERE id = 3;\n"
-	rel110 := writeManifestFixture(t, h.KitRoot, "b12/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b12/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{
-			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.1.0", "path": "/upg.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
-			{"id": "a-sql-norb", "type": "sql", "name": "upg_norb.sql", "service_name": "db-no-rb", "version": "1.1.0", "path": "/upg_norb.sql", "checksum_sha256": sha256Hex(sql110NoRB), "size": len(sql110NoRB)},
-			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "/upg_rb.sql", "checksum_sha256": sha256Hex(sql110WithRB), "size": len(sql110WithRB)},
+			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.1.0", "path": "upg.conf", "checksum_sha256": sampleproduct.Checksum(art110), "size": len(art110)},
+			{"id": "a-sql-norb", "type": "sql", "name": "upg_norb.sql", "service_name": "db-no-rb", "version": "1.1.0", "path": "upg_norb.sql", "checksum_sha256": sampleproduct.Checksum(sql110NoRB), "size": len(sql110NoRB)},
+			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "upg_rb.sql", "checksum_sha256": sampleproduct.Checksum(sql110WithRB), "size": len(sql110WithRB)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "upg_rb.sql", "sqlRollbackFile": "rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run100.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b12-upg-inst-110", "service": "svc-upg", "action": "install", "type": "shell", "path": "/run110.sh", "sha256": sha256Hex(sc110)},
+			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "run100.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b12-upg-inst-110", "service": "svc-upg", "action": "install", "type": "shell", "path": "run110.sh", "sha256": sampleproduct.Checksum(sc110)},
 		},
 	}, map[string]string{
-		"/stay.conf": art100, "/upg.conf": art110, "/upg_norb.sql": sql110NoRB,
-		"/upg_rb.sql": sql110WithRB, "/rollback_rb.sql": sql110Rollback,
-		"/run100.sh": sc100, "/run110.sh": sc110,
+		"stay.conf": art100, "upg.conf": art110, "upg_norb.sql": sql110NoRB,
+		"upg_rb.sql": sql110WithRB, "rollback_rb.sql": sql110Rollback,
+		"run100.sh": sc100, "run110.sh": sc110,
 	})
 
 	var v100, v110 version.ProductVersion
@@ -167,7 +167,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	if bySvc["db-no-rb"].Action != workflow.ActionSkip || !strings.Contains(bySvc["db-no-rb"].Reason, "数据库不自动回退：版本未提供回退脚本") {
 		t.Fatalf("B12 Case 2: expected db-no-rb skipped with DB no-rollback reason, got %+v", bySvc["db-no-rb"])
 	}
-	if bySvc["db-with-rb"].Action != workflow.ActionRollback || bySvc["db-with-rb"].ScriptName != "/rollback_rb.sql" {
+	if bySvc["db-with-rb"].Action != workflow.ActionRollback || bySvc["db-with-rb"].ScriptName != "rollback_rb.sql" {
 		t.Fatalf("B12 Case 3: expected db-with-rb rollback with /rollback_rb.sql, got %+v", bySvc["db-with-rb"])
 	}
 
@@ -219,14 +219,14 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	scUninst := "#!/bin/sh\nset -eu\necho b13-uninstall\n"
 
 	// Version 1.0.0 WITHOUT uninstall script.
-	rel100 := writeManifestFixture(t, h.KitRoot, "b13/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b13/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b13-prod",
 		"name":          "重装与缩容测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.0.0",
-			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "app.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
@@ -234,29 +234,29 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		}},
 		"scripts": []map[string]any{{
 			"name": "b13-inst-100", "service": "web-svc", "action": "install", "type": "shell",
-			"path": "/inst.sh", "sha256": sha256Hex(scInst),
+			"path": "inst.sh", "sha256": sampleproduct.Checksum(scInst),
 		}},
-	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst})
+	}, map[string]string{"app.conf": artBody, "inst.sh": scInst})
 
 	// Version 1.1.0 WITH uninstall script.
-	rel110 := writeManifestFixture(t, h.KitRoot, "b13/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b13/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b13-prod",
 		"name":          "重装与缩容测试产品",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.1.0",
-			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "app.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 		"scripts": []map[string]any{
-			{"name": "b13-inst-110", "service": "web-svc", "action": "install", "type": "shell", "path": "/inst.sh", "sha256": sha256Hex(scInst)},
-			{"name": "b13-uninst-110", "service": "web-svc", "action": "uninstall", "type": "shell", "path": "/uninst.sh", "sha256": sha256Hex(scUninst)},
+			{"name": "b13-inst-110", "service": "web-svc", "action": "install", "type": "shell", "path": "inst.sh", "sha256": sampleproduct.Checksum(scInst)},
+			{"name": "b13-uninst-110", "service": "web-svc", "action": "uninstall", "type": "shell", "path": "uninst.sh", "sha256": sampleproduct.Checksum(scUninst)},
 		},
-	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst, "/uninst.sh": scUninst})
+	}, map[string]string{"app.conf": artBody, "inst.sh": scInst, "uninst.sh": scUninst})
 
 	var v100, v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
@@ -517,7 +517,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	// Helper to import a single-DB-service version.
 	importDBVer := func(product, verStr, svcName, sqlVer, sqlBody string, timeoutSec int) version.ProductVersion {
 		t.Helper()
-		rel := writeManifestFixture(t, h.KitRoot, product+"/"+verStr, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, product+"/"+verStr, map[string]any{
 			"formatVersion": 2,
 			"connections":   sqlFixtureConnections(),
 			"product":       product,
@@ -525,10 +525,10 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 			"version":       verStr,
 			"artifactory": []map[string]any{{
 				"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": svcName,
-				"version": verStr, "path": "/mig.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
+				"version": verStr, "path": "mig.sql", "checksum_sha256": sampleproduct.Checksum(sqlBody), "size": len(sqlBody),
 			}},
 			"services": []map[string]any{{
-				"name": svcName, "app": product, "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"name": svcName, "app": product, "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "mig.sql", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
 			"parameters": []map[string]any{
@@ -536,7 +536,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 				{"key": "DB_USERNAME", "scope": "environment", "type": "string", "required": true},
 				{"key": "DB_PASSWORD", "scope": "environment", "type": "secret", "required": true},
 			},
-		}, map[string]string{"/mig.sql": sqlBody})
+		}, map[string]string{"mig.sql": sqlBody})
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
 		return pv
@@ -588,8 +588,8 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Fatalf("B23 Case 2: expected digest conflict to FAIL project, got status=%q items=%+v", sConflict.Status, sConflict.PlanItems)
 	}
 	if !strings.Contains(sConflict.PlanItems[0].LastError, "SQL 版本 V1_INIT 已执行过且内容不同") ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlV1))) ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlTampered))) {
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlV1))) ||
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlTampered))) {
 		t.Fatalf("B23 Case 2: expected digest mismatch error mentioning old & new digests, got %q", sConflict.PlanItems[0].LastError)
 	}
 	var cnt int
@@ -819,11 +819,11 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 		files := map[string]string{}
 		var specs, arts []map[string]any
 		for _, svc := range services {
-			up := "/" + svc + "-" + v + ".sql"
-			down := "/undo-" + svc + "-" + v + ".sql"
+			up := svc + "-" + v + ".sql"
+			down := "undo-" + svc + "-" + v + ".sql"
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
-			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
+			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sampleproduct.Checksum(files[up]), "size": len(files[up])})
 			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
 			if idx == 0 && svc == "db-ok" {
 				spec["failurePolicy"] = map[string]any{"failureTolerancePercent": 25}
@@ -837,7 +837,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			}
 			specs = append(specs, spec)
 		}
-		rel := writeManifestFixture(t, h.KitRoot, "b12-chain/"+v, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "b12-chain/"+v, map[string]any{
 			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退",
 			"connections": sqlFixtureConnections(),
 			"services":    specs, "artifactory": arts,
@@ -938,7 +938,7 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 		for j, hop := range in.RollbackChain {
 			idx := 2 - j
 			v := pv[idx]
-			if hop.VersionID != v.ID || hop.SQLFile != "/undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 1500+idx {
+			if hop.VersionID != v.ID || hop.SQLFile != "undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 1500+idx {
 				t.Errorf("wrong SQL source/order at %d: %+v", j, hop)
 			}
 		}
@@ -1158,25 +1158,25 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	for i, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
 		artifact := "pkg-" + v
 		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
-		files := map[string]string{"/app.txt": v + "\n", "/install.sh": "#!/bin/sh\nexit 0\n"}
-		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])}}
+		files := map[string]string{"app.txt": v + "\n", "install.sh": "#!/bin/sh\nexit 0\n"}
+		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(files["install.sh"])}}
 		if mixed || i > 0 {
 			body := fmt.Sprintf("#!/bin/sh\nset -eu\ntest \"$HIOPS_ACTION\" = uninstall\ntest \"$HIOPS_VERSION\" = '%s'\ntest \"$(cat \"$HIOPS_ARTIFACT_DIR/app.txt\")\" = '%s'\n", v, v)
 			if i == 1 {
 				body += fmt.Sprintf("test -e %q\n", allow)
 			}
-			files["/uninstall.sh"] = body
-			scripts = append(scripts, map[string]any{"name": "remove-" + v, "service": "web", "action": "uninstall", "type": "shell", "path": "/uninstall.sh", "sha256": sha256Hex(body)})
+			files["uninstall.sh"] = body
+			scripts = append(scripts, map[string]any{"name": "remove-" + v, "service": "web", "action": "uninstall", "type": "shell", "path": "uninstall.sh", "sha256": sampleproduct.Checksum(body)})
 		}
 		svcs := []map[string]any{svc}
 		if i == 0 {
 			for _, gone := range []string{"gone-b", "gone-a"} {
 				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}})
-				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])})
+				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(files["install.sh"])})
 			}
 		}
-		rel := writeManifestFixture(t, h.KitRoot, "b13-up/"+v, map[string]any{"formatVersion": 2, "product": "b13-up", "name": "混版缩容", "version": v, "services": svcs, "scripts": scripts,
-			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "/app.txt", "service_name": "web", "version": v, "size": len(files["/app.txt"]), "checksum_sha256": sha256Hex(files["/app.txt"])}},
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "b13-up/"+v, map[string]any{"formatVersion": 2, "product": "b13-up", "name": "混版缩容", "version": v, "services": svcs, "scripts": scripts,
+			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "app.txt", "service_name": "web", "version": v, "size": len(files["app.txt"]), "checksum_sha256": sampleproduct.Checksum(files["app.txt"])}},
 		}, files)
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)

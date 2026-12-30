@@ -63,21 +63,21 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	failSc := "#!/bin/sh\nset -eu\necho boom >&2\nexit 1\n"
 
 	// ---- Case 1: Execution has failed item -> VerifyProject returns HTTP 409 ----
-	relFail := writeManifestFixture(t, h.KitRoot, "b17/fail-1.0.0", map[string]any{
+	relFail := sampleproduct.WriteManifest(t, h.KitRoot, "b17/fail-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b17-fail",
 		"name":          "验证前置检查测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "bad-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "bad-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "bad-svc", "app": "b17-fail", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
-			{"name": "b17-bad-inst", "service": "bad-svc", "action": "install", "type": "shell", "path": "/fail.sh", "sha256": sha256Hex(failSc)},
+			{"name": "b17-bad-inst", "service": "bad-svc", "action": "install", "type": "shell", "path": "fail.sh", "sha256": sampleproduct.Checksum(failSc)},
 		},
-	}, map[string]string{"/app.conf": art, "/fail.sh": failSc})
+	}, map[string]string{"app.conf": art, "fail.sh": failSc})
 	var vFail version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relFail}, http.StatusCreated, &vFail)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -102,13 +102,13 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	}
 
 	// ---- Case 2: Real Agent process check for nonexistent process fails with real Agent message ----
-	relProc := writeManifestFixture(t, h.KitRoot, "b17/proc-1.0.0", map[string]any{
+	relProc := sampleproduct.WriteManifest(t, h.KitRoot, "b17/proc-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b17-proc",
 		"name":          "节点进程检查测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "proc-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "proc-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{
@@ -120,9 +120,9 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 			},
 		},
 		"scripts": []map[string]any{
-			{"name": "b17-proc-inst", "service": "proc-svc", "action": "install", "type": "shell", "path": "/ok.sh", "sha256": sha256Hex(okSc)},
+			{"name": "b17-proc-inst", "service": "proc-svc", "action": "install", "type": "shell", "path": "ok.sh", "sha256": sampleproduct.Checksum(okSc)},
 		},
-	}, map[string]string{"/app.conf": art, "/ok.sh": okSc})
+	}, map[string]string{"app.conf": art, "ok.sh": okSc})
 	var vProc version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relProc}, http.StatusCreated, &vProc)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -162,24 +162,24 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 
 	// ---- Case 3: Container service with process check fails "容器服务不支持该检查种类" ----
 	k8sYAML := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-k8s\n"
-	relK8s := writeManifestFixture(t, h.KitRoot, "b17/k8s-1.0.0", map[string]any{
+	relK8s := sampleproduct.WriteManifest(t, h.KitRoot, "b17/k8s-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b17-k8s",
 		"name":          "容器不支持检查种类测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-dummy", "type": "package", "name": "dummy.conf", "service_name": "web-k8s", "version": "1.0.0", "path": "/dummy.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a-dummy", "type": "package", "name": "dummy.conf", "service_name": "web-k8s", "version": "1.0.0", "path": "dummy.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{
 				"name": "web-k8s", "app": "b17-k8s", "tier": "M3", "deployMode": "container",
-				"containerManifest": "/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 60,
+				"containerManifest": "web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 60,
 				"checks": []map[string]any{
 					{"name": "bad-container-proc", "kind": "process", "execution": "node", "target": "nginx", "timeoutSeconds": 10},
 				},
 			},
 		},
-	}, map[string]string{"/dummy.conf": art, "/web.yaml": k8sYAML})
+	}, map[string]string{"dummy.conf": art, "web.yaml": k8sYAML})
 	var vK8s version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relK8s}, http.StatusCreated, &vK8s)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_kind,target_key,version_id,version)
@@ -196,13 +196,13 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	failedCheck(vK8sRes, "不支持该检查种类")
 
 	// ---- Cases 4 & 5: Service-scope ${ORDER_PORT} overrides env-scope AND delayed service passes on 3rd retry after StartAfterSeconds ----
-	relRetry := writeManifestFixture(t, h.KitRoot, "b17/retry-1.0.0", map[string]any{
+	relRetry := sampleproduct.WriteManifest(t, h.KitRoot, "b17/retry-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b17-retry",
 		"name":          "延迟重试与服务参数检查测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "order.conf", "service_name": "order-svc", "version": "1.0.0", "path": "/order.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "order.conf", "service_name": "order-svc", "version": "1.0.0", "path": "order.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"parameters": []map[string]any{
 			{"key": "ORDER_PORT", "scope": "environment", "type": "int", "required": false, "defaultValue": "1"},
@@ -229,9 +229,9 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 			},
 		},
 		"scripts": []map[string]any{
-			{"name": "b17-order-inst", "service": "order-svc", "action": "install", "type": "shell", "path": "/ok.sh", "sha256": sha256Hex(okSc)},
+			{"name": "b17-order-inst", "service": "order-svc", "action": "install", "type": "shell", "path": "ok.sh", "sha256": sampleproduct.Checksum(okSc)},
 		},
-	}, map[string]string{"/order.conf": art, "/ok.sh": okSc})
+	}, map[string]string{"order.conf": art, "ok.sh": okSc})
 	var vRetry version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relRetry}, http.StatusCreated, &vRetry)
 	// Env-scope ORDER_PORT points to invalid port 1, while service-scope ORDER_PORT points to the real httptest server!

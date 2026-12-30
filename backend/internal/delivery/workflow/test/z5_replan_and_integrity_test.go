@@ -797,20 +797,20 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 			body = "# shared synthetic body\n"
 		}
 		art := "fixture-" + ver
-		sc := map[string]any{"name": "install-" + ver, "service": "lab", "type": "shell", "action": "install", "sha256": sha256Hex(body), "path": "/sample.sh"}
+		sc := map[string]any{"name": "install-" + ver, "service": "lab", "type": "shell", "action": "install", "sha256": sampleproduct.Checksum(body), "path": "sample.sh"}
 		if sharedDigest && i == 1 {
 			sc["params"] = []string{"LAB_OPTION"}
 		}
 		scripts := []map[string]any{sc}
-		files := map[string]string{"/sample.sh": body, "/pkg.txt": art}
+		files := map[string]string{"sample.sh": body, "pkg.txt": art}
 		if i == 2 {
-			files["/removed.sh"] = "# synthetic removal\n"
-			scripts = append(scripts, map[string]any{"name": "remove-lab", "service": "lab", "type": "shell", "action": "uninstall", "sha256": sha256Hex(files["/removed.sh"]), "path": "/removed.sh"})
+			files["removed.sh"] = "# synthetic removal\n"
+			scripts = append(scripts, map[string]any{"name": "remove-lab", "service": "lab", "type": "shell", "action": "uninstall", "sha256": sampleproduct.Checksum(files["removed.sh"]), "path": "removed.sh"})
 		}
-		rel := writeManifestFixture(t, h.KitRoot, product+"/"+ver, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, product+"/"+ver, map[string]any{
 			"formatVersion": 2, "product": product, "version": ver, "name": "合成登记",
 			"services":    []map[string]any{{"name": "lab", "app": product, "tier": "M3", "deployMode": "host", "artifactRefs": []string{"pkg"}}},
-			"artifactory": []map[string]any{{"id": "pkg", "name": "pkg.txt", "service_name": "lab", "type": "package", "version": ver, "path": "/pkg.txt", "size": len(art), "checksum_sha256": sha256Hex(art)}},
+			"artifactory": []map[string]any{{"id": "pkg", "name": "pkg.txt", "service_name": "lab", "type": "package", "version": ver, "path": "pkg.txt", "size": len(art), "checksum_sha256": sampleproduct.Checksum(art)}},
 			"scripts":     scripts,
 		}, files)
 		var pv version.ProductVersion

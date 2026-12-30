@@ -40,41 +40,41 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	sql110 := "INSERT INTO b16_kitfree(id, ver) VALUES(2, '1.1.0') ON CONFLICT DO NOTHING;\n"
 	sql110RB := "DELETE FROM b16_kitfree WHERE id = 2;\n"
 
-	rel100 := writeManifestFixture(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
-	}, map[string]string{"/app.conf": art100, "/init.sql": sql100, "/run.sh": sc})
+	}, map[string]string{"app.conf": art100, "init.sql": sql100, "run.sh": sc})
 
-	rel110 := writeManifestFixture(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art110), "size": len(art110)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "/upg.sql", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "upg.sql", "sqlRollbackFile": "rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
-	}, map[string]string{"/app.conf": art110, "/upg.sql": sql110, "/rb.sql": sql110RB, "/run.sh": sc})
+	}, map[string]string{"app.conf": art110, "upg.sql": sql110, "rb.sql": sql110RB, "run.sh": sc})
 
 	var v100, v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
@@ -194,28 +194,28 @@ spec:
 	k8sV2 := strings.Replace(k8sV1, `banner: "old"`, `banner: "new"`, 1)
 
 	mkVer := func(ver, sqlBody, k8sBody string, params ...string) string {
-		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
+		return sampleproduct.WriteManifest(t, h.KitRoot, "b14/"+ver, map[string]any{
 			"formatVersion": 2,
 			"connections":   sqlFixtureConnections(),
 			"product":       "b14-prod",
 			"name":          "内容摘要差异测试",
 			"version":       ver,
 			"artifactory": []map[string]any{
-				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 			},
 			"services": []map[string]any{
-				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "connection": "test", "sqlFile": "/db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "connection": "test", "sqlFile": "db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 				{"name": "svc-stay", "app": "b14-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			},
 			"scripts": []map[string]any{
-				{"name": "b14-stay-inst", "params": params, "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+				{"name": "b14-stay-inst", "params": params, "service": "svc-stay", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 			},
 		}, map[string]string{
-			"/stay.conf":    art,
-			"/db/init.sql":  sqlBody,
-			"/k8s/web.yaml": k8sBody,
-			"/run.sh":       sc,
+			"stay.conf":    art,
+			"db/init.sql":  sqlBody,
+			"k8s/web.yaml": k8sBody,
+			"run.sh":       sc,
 		})
 	}
 
@@ -235,12 +235,12 @@ spec:
 	}
 	if dbDiff := diffBySvc["db-svc"]; dbDiff.Action != "changed" || !slices.Equal(dbDiff.Categories, []string{"SQL 内容"}) {
 		t.Fatalf("expected db-svc changed with category 'SQL 内容', got %+v", dbDiff)
-	} else if len(dbDiff.Changes) != 1 || dbDiff.Changes[0].Category != "SQL 内容" || dbDiff.Changes[0].FromDigest != sha256Hex(sqlV1) || dbDiff.Changes[0].ToDigest != sha256Hex(sqlV2) {
-		t.Fatalf("expected db-svc old/new SQL digests (%s -> %s), got %+v", sha256Hex(sqlV1), sha256Hex(sqlV2), dbDiff.Changes)
+	} else if len(dbDiff.Changes) != 1 || dbDiff.Changes[0].Category != "SQL 内容" || dbDiff.Changes[0].FromDigest != sampleproduct.Checksum(sqlV1) || dbDiff.Changes[0].ToDigest != sampleproduct.Checksum(sqlV2) {
+		t.Fatalf("expected db-svc old/new SQL digests (%s -> %s), got %+v", sampleproduct.Checksum(sqlV1), sampleproduct.Checksum(sqlV2), dbDiff.Changes)
 	}
 	if k8sDiff := diffBySvc["web-k8s"]; k8sDiff.Action != "changed" || !slices.Equal(k8sDiff.Categories, []string{"容器清单"}) {
 		t.Fatalf("expected web-k8s changed with category '容器清单', got %+v", k8sDiff)
-	} else if len(k8sDiff.Changes) != 1 || k8sDiff.Changes[0].Category != "容器清单" || k8sDiff.Changes[0].FromDigest != sha256Hex(k8sV1) || k8sDiff.Changes[0].ToDigest != sha256Hex(k8sV2) {
+	} else if len(k8sDiff.Changes) != 1 || k8sDiff.Changes[0].Category != "容器清单" || k8sDiff.Changes[0].FromDigest != sampleproduct.Checksum(k8sV1) || k8sDiff.Changes[0].ToDigest != sampleproduct.Checksum(k8sV2) {
 		t.Fatalf("expected web-k8s old/new manifest digests, got %+v", k8sDiff.Changes)
 	}
 	if stayDiff := diffBySvc["svc-stay"]; stayDiff.Action != "unchanged" || len(stayDiff.Categories) != 0 || len(stayDiff.Changes) != 0 {
@@ -323,7 +323,7 @@ spec:
 	}
 	proposal := revisions.Items[0]
 	if proposal.ID == "" || proposal.Status != k8s.RevisionStatusPending || proposal.SourceVersionID != v2.ID ||
-		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sha256Hex(k8sV2) {
+		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sampleproduct.Checksum(k8sV2) {
 		t.Fatal("expected the pending web-k8s revision from the 1.0.1 version store")
 	}
 	// D-12: a pending proposal does not block by itself; with no adopted
@@ -406,25 +406,25 @@ func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersi
 			continue
 		}
 		ref := "tpl-" + name
-		path := "/" + ref + ".json"
+		path := ref + ".json"
 		files[path] = doc
 		artifacts = append(artifacts, map[string]any{
 			"id": "art-" + ref, "type": "file", "name": ref + ".json", "service_name": name,
-			"version": "8.8.8", "path": path, "size": len(doc), "checksum_sha256": sha256Hex(doc),
+			"version": "8.8.8", "path": path, "size": len(doc), "checksum_sha256": sampleproduct.Checksum(doc),
 		})
 		services = append(services, map[string]any{
 			"name": name, "app": "snap", "tier": "M2", "templateRef": ref,
 			"artifactRefs": []string{"art-" + ref}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		})
 		body := "#!/bin/sh\n# synthetic " + name + "\nexit 0\n"
-		files["/"+name+".sh"] = body
+		files[name+".sh"] = body
 		scripts = append(scripts, map[string]any{
-			"name": "snap-" + name, "service": name, "action": "install", "type": "shell", "path": "/" + name + ".sh", "sha256": sha256Hex(body),
+			"name": "snap-" + name, "service": name, "action": "install", "type": "shell", "path": name + ".sh", "sha256": sampleproduct.Checksum(body),
 		})
 	}
 	if container {
-		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "/worker.yaml", "artifactRefs": []string{"img-worker"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120})
-		files["/worker.yaml"] = `apiVersion: apps/v1
+		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "worker.yaml", "artifactRefs": []string{"img-worker"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120})
+		files["worker.yaml"] = `apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: worker
@@ -439,13 +439,13 @@ spec:
         - name: worker
           image: registry.invalid/worker:1.0.0
 `
-		manifest := files["/worker.yaml"]
+		manifest := files["worker.yaml"]
 		artifacts = append(artifacts, map[string]any{
 			"id": "img-worker", "type": "image", "name": "worker", "service_name": "worker",
-			"version": "1.0.0", "path": "/worker.yaml", "checksum_sha256": sha256Hex(manifest), "size": len(manifest),
+			"version": "1.0.0", "path": "worker.yaml", "checksum_sha256": sampleproduct.Checksum(manifest), "size": len(manifest),
 		})
 	}
-	path := writeManifestFixture(t, h.KitRoot, "snap/"+productVersion, map[string]any{
+	path := sampleproduct.WriteManifest(t, h.KitRoot, "snap/"+productVersion, map[string]any{
 		"formatVersion": 2, "product": "snap", "version": productVersion, "name": "逐项快照",
 		"services": services, "artifactory": artifacts, "scripts": scripts,
 	}, files)

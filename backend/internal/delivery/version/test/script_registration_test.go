@@ -553,9 +553,7 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
    SELECT 'other-script','conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(func() {
-				execVersionFixture(t, h.EnvDB(), `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
-			})
+			defer execVersionFixture(t, h.EnvDB(), `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
 			execVersionFixture(t, h.EnvDB(), tc.statement, first.Items[i].OpsScriptID)
 			before := registrationSnapshot(t, h)
 			var view registeredView

@@ -33,7 +33,7 @@ const version = {
       tier: 'M2',
       deployMode: 'dual',
       templateRef: 'order-setup',
-      containerManifest: '/order.yml',
+      containerManifest: 'order.yml',
       artifactRefs: ['order.jar'],
       defaultReplicas: 1,
       deployTimeoutSeconds: 600,
@@ -412,6 +412,6 @@ it('版本内核对双模式服务的主机模板和容器清单，步骤直接�
   expect(screen.getByText('order-setup')).toBeTruthy()
   expect(screen.getByText(/准备目录.*启动应用/)).toBeTruthy()
   expect(screen.getByText('order.jar')).toBeTruthy()
-  expect(screen.getByText('/order.yml')).toBeTruthy()
+  expect(screen.getByText('order.yml')).toBeTruthy()
   expect(inventories).toEqual([])
 })

@@ -25,11 +25,11 @@ const recoveryProduct = "b16-process"
 
 func recoveryManifest(t *testing.T, kit, ver string) version.ImportRequest {
 	t.Helper()
-	rel := writeB16Fixture(t, kit, recoveryProduct+"/"+ver, map[string]any{
+	rel := sampleproduct.WriteManifest(t, kit, recoveryProduct+"/"+ver, map[string]any{
 		"formatVersion": 2, "product": recoveryProduct, "name": "引入恢复", "version": ver,
 		"artifactory": []map[string]any{
-			{"id": "first", "type": "package", "path": "one", "checksum_sha256": sha256Hex("one")},
-			{"id": "second", "type": "package", "path": "two", "checksum_sha256": sha256Hex("two")},
+			{"id": "first", "type": "package", "path": "one", "checksum_sha256": sampleproduct.Checksum("one")},
+			{"id": "second", "type": "package", "path": "two", "checksum_sha256": sampleproduct.Checksum("two")},
 		},
 		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
 	}, map[string]string{"one": "one", "two": "two"})

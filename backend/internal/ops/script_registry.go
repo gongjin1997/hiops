@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	MaxScriptBytes       = 64 << 10
 	ScriptStatusApproved = "approved"
 	ScriptStatusRevoked  = "revoked"
 )
@@ -120,7 +121,7 @@ func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	if in.Type != "shell" && in.Type != "python" {
 		fe.Add("type", "脚本类型仅支持 shell 或 python")
 	}
-	if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, '\x00') {
+	if strings.TrimSpace(in.Content) == "" || len(in.Content) > MaxScriptBytes || strings.ContainsRune(in.Content, '\x00') {
 		fe.Add("content", "脚本内容不能为空且不超过 64KB")
 	}
 	in.ExecuteUser = strings.TrimSpace(in.ExecuteUser)

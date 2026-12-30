@@ -30,14 +30,14 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 
 	artBody := "b08-atomic-payload\n"
 	scBody := "#!/bin/sh\nset -eu\necho b08-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b08/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b08/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b08-prod",
 		"name":          "原子台账测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-atom", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "svc-atom", "app": "b08-prod", "tier": "M3", "deployMode": "host",
@@ -46,9 +46,9 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 		}},
 		"scripts": []map[string]any{{
 			"name": "svc-atom-install", "service": "svc-atom", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.conf": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.conf": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
@@ -142,7 +142,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	sqlBody := "SELECT pg_sleep(30);\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b07/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b07/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b07-prod",
@@ -150,13 +150,13 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "sql1", "type": "sql", "name": "sleep.sql", "service_name": "db-sleep", "version": "1.0.0",
-			"path": "/sleep.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
+			"path": "sleep.sql", "checksum_sha256": sampleproduct.Checksum(sqlBody), "size": len(sqlBody),
 		}},
 		"services": []map[string]any{{
-			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
+			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "sleep.sql", "sqlVersion": "1.0.0",
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
-	}, map[string]string{"/sleep.sql": sqlBody})
+	}, map[string]string{"sleep.sql": sqlBody})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
@@ -315,7 +315,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	cfgScript := "#!/bin/sh\nset -eu\necho cfg-core-ok\n"
 	rwScript := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then echo 'QA_INJECTED_FAILURE' >&2; exit 37; fi\necho report-worker-ok\n", failMarker)
 
-	rel := writeManifestFixture(t, h.KitRoot, "p522-retry-race/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-retry-race/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-race",
 		"name":          "P5-22 重试竞态验证产品",
@@ -323,11 +323,11 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		"artifactory": []map[string]any{
 			{
 				"id": "a-cfg", "type": "package", "name": "cfg.conf", "service_name": "cfg-core", "version": "1.0.0",
-				"path": "/cfg.conf", "checksum_sha256": sha256Hex(cfgArt), "size": len(cfgArt),
+				"path": "cfg.conf", "checksum_sha256": sampleproduct.Checksum(cfgArt), "size": len(cfgArt),
 			},
 			{
 				"id": "a-rw", "type": "package", "name": "rw.bin", "service_name": "report-worker", "version": "1.0.0",
-				"path": "/rw.bin", "checksum_sha256": sha256Hex(rwArt), "size": len(rwArt),
+				"path": "rw.bin", "checksum_sha256": sampleproduct.Checksum(rwArt), "size": len(rwArt),
 			},
 		},
 		"services": []map[string]any{
@@ -346,18 +346,18 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		"scripts": []map[string]any{
 			{
 				"name": "cfg-core-install", "service": "cfg-core", "action": "install", "type": "shell",
-				"path": "/cfg-install.sh", "sha256": sha256Hex(cfgScript),
+				"path": "cfg-install.sh", "sha256": sampleproduct.Checksum(cfgScript),
 			},
 			{
 				"name": "report-worker-install", "service": "report-worker", "action": "install", "type": "shell",
-				"path": "/rw-install.sh", "sha256": sha256Hex(rwScript),
+				"path": "rw-install.sh", "sha256": sampleproduct.Checksum(rwScript),
 			},
 		},
 	}, map[string]string{
-		"/cfg.conf":       cfgArt,
-		"/rw.bin":         rwArt,
-		"/cfg-install.sh": cfgScript,
-		"/rw-install.sh":  rwScript,
+		"cfg.conf":       cfgArt,
+		"rw.bin":         rwArt,
+		"cfg-install.sh": cfgScript,
+		"rw-install.sh":  rwScript,
 	})
 
 	var ver version.ProductVersion
@@ -518,14 +518,14 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 	}
 	artBody := "p522-guard-payload\n"
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then echo 'FAIL_ONCE' >&2; exit 42; fi\necho ok\n", failMarker)
-	rel := writeManifestFixture(t, h.KitRoot, "p522-guard/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-guard/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-guard",
 		"name":          "P5-22 并发护栏验证产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.bin", "service_name": "guard-svc", "version": "1.0.0",
-			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.bin", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "guard-svc", "app": "p522-guard", "tier": "M3", "deployMode": "host",
@@ -534,9 +534,9 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		}},
 		"scripts": []map[string]any{{
 			"name": "guard-svc-install", "service": "guard-svc", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.bin": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
@@ -756,14 +756,14 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	}
 	artBody := "p522-lockorder-payload\n"
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then exit 29; fi\necho ok\n", failMarker)
-	rel := writeManifestFixture(t, h.KitRoot, "p522-lockorder/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-lockorder/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-lockorder",
 		"name":          "P5-22 反向加锁交错验证产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.bin", "service_name": "lock-svc", "version": "1.0.0",
-			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.bin", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "lock-svc", "app": "p522-lockorder", "tier": "M3", "deployMode": "host",
@@ -772,9 +772,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}},
 		"scripts": []map[string]any{{
 			"name": "lock-svc-install", "service": "lock-svc", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.bin": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)

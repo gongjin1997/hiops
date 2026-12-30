@@ -37,17 +37,17 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	}, http.StatusOK, nil)
 
 	inlineYAML := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: bad-inline\ndata:\n  k: v\n"
-	relInline := writeK8sManifestFixture(t, h.KitRoot, "p520-4a-inline/1.0.0", map[string]any{
+	relInline := sampleproduct.WriteManifest(t, h.KitRoot, "p520-4a-inline/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p520-4a-inline",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-1", "type": "image", "name": "svc-inline", "service_name": "svc-inline", "version": "1.0.0", "path": "/svc.yaml", "checksum_sha256": shaHex(inlineYAML), "size": len(inlineYAML)},
+			{"id": "img-1", "type": "image", "name": "svc-inline", "service_name": "svc-inline", "version": "1.0.0", "path": "svc.yaml", "checksum_sha256": sampleproduct.Checksum(inlineYAML), "size": len(inlineYAML)},
 		},
 		"services": []map[string]any{
 			{"name": "svc-inline", "app": "p520-4a-inline", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-1"}, "containerManifest": inlineYAML},
 		},
-	}, map[string]string{"/svc.yaml": inlineYAML})
+	}, map[string]string{"svc.yaml": inlineYAML})
 	rBad, bBad := doJSON(t, h, http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relInline})
 	if rBad.StatusCode < 400 || rBad.StatusCode >= 500 || !strings.Contains(string(bBad), "相对文件路径") {
 		t.Fatalf("P5-20 #4a: expected 4xx rejecting inline YAML containerManifest, got %d: %s", rBad.StatusCode, bBad)
@@ -64,17 +64,17 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	mA2 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: shared-web-cfg\ndata:\n  ver: \"a2\"\n"
 	mB1 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: shared-web-cfg\ndata:\n  ver: \"b1\"\n"
 	importProd := func(relDir, prod, ver, body string) version.ProductVersion {
-		rel := writeK8sManifestFixture(t, h.KitRoot, relDir, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, relDir, map[string]any{
 			"formatVersion": 2,
 			"product":       prod,
 			"version":       ver,
 			"artifactory": []map[string]any{
-				{"id": "img", "type": "image", "name": "shared-web", "service_name": "shared-web", "version": ver, "path": "/web.yaml", "checksum_sha256": shaHex(body), "size": len(body)},
+				{"id": "img", "type": "image", "name": "shared-web", "service_name": "shared-web", "version": ver, "path": "web.yaml", "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)},
 			},
 			"services": []map[string]any{
-				{"name": "shared-web", "app": prod, "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img"}, "containerManifest": "/web.yaml"},
+				{"name": "shared-web", "app": prod, "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img"}, "containerManifest": "web.yaml"},
 			},
-		}, map[string]string{"/web.yaml": body})
+		}, map[string]string{"web.yaml": body})
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
 		return pv
@@ -271,22 +271,22 @@ spec:
   minReplicas: 1
   maxReplicas: 5
 `
-	imgDigest := shaHex(all12Manifest)
-	rel := writeK8sManifestFixture(t, h.KitRoot, "p520-all12/2.0.0", map[string]any{
+	imgDigest := sampleproduct.Checksum(all12Manifest)
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p520-all12/2.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p520-all12",
 		"version":       "2.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-all12", "type": "image", "name": "all12", "service_name": "all12", "version": "2.0.0", "path": "/all12.yaml", "checksum_sha256": imgDigest, "size": len(all12Manifest)},
+			{"id": "img-all12", "type": "image", "name": "all12", "service_name": "all12", "version": "2.0.0", "path": "all12.yaml", "checksum_sha256": imgDigest, "size": len(all12Manifest)},
 		},
 		"services": []map[string]any{
-			{"name": "all12", "app": "p520-all12", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-all12"}, "defaultReplicas": 3, "deployTimeoutSeconds": 3, "containerManifest": "/all12.yaml"},
+			{"name": "all12", "app": "p520-all12", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-all12"}, "defaultReplicas": 3, "deployTimeoutSeconds": 3, "containerManifest": "all12.yaml"},
 		},
 		"parameters": []map[string]any{
 			{"key": "ALL12_BANNER", "scope": "environment", "type": "string", "required": true},
 			{"key": "ALL12_SECRET", "scope": "service", "service": "all12", "type": "secret", "required": true},
 		},
-	}, map[string]string{"/all12.yaml": all12Manifest})
+	}, map[string]string{"all12.yaml": all12Manifest})
 
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)

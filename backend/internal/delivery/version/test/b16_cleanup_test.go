@@ -185,7 +185,7 @@ func TestB16N01ImportErrorsPostgres(t *testing.T) {
 }
 
 func TestB16ArtifactIDIsAFileNamePrefix(t *testing.T) {
-	raw := []byte(`{"formatVersion":2,"product":"b16","version":"1","artifactory":[{"id":"a/b","path":"one","checksum_sha256":"` + sha256Hex("one") + `"}],"services":[{"name":"catalog","deployMode":"none"}]}`)
+	raw := []byte(`{"formatVersion":2,"product":"b16","version":"1","artifactory":[{"id":"a/b","path":"one","checksum_sha256":"` + sampleproduct.Checksum("one") + `"}],"services":[{"name":"catalog","deployMode":"none"}]}`)
 	if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); err == nil || !strings.Contains(err.Error(), "id") {
 		t.Fatalf("invalid artifact id: %v", err)
 	}

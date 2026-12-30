@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	deliveryversion "hiops/internal/delivery/version"
+	"hiops/internal/store"
 )
 
 const (
@@ -62,19 +63,18 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	writeText := func(relPath, content string) (string, int64, error) {
-		full := filepath.Join(prodDir, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+		full := filepath.Join(prodDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return "", 0, err
 		}
 		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 			return "", 0, err
 		}
-		sum := sha256.Sum256([]byte(content))
-		return hex.EncodeToString(sum[:]), int64(len(content)), nil
+		return Checksum(content), int64(len(content)), nil
 	}
 
 	writeStreamingBinary := func(relPath string, size int64, seed byte) (string, int64, error) {
-		full := filepath.Join(prodDir, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+		full := filepath.Join(prodDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return "", 0, err
 		}
@@ -150,22 +150,22 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	// 1. SQL file for db-init (M1)
-	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "/db-init/1.0.0/001_init.sql", dbSQLContent); err != nil {
+	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "db-init/1.0.0/001_init.sql", dbSQLContent); err != nil {
 		return nil, err
 	}
 	// 2. Packages for cfg-core (unchanged in 1.1.0), auth-svc (changed in 1.1.0), order-api (changed in 1.1.0)
-	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "/cfg-core/1.0.0/cfg-core.conf", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
+	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "cfg-core/1.0.0/cfg-core.conf", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "/auth-svc/"+authVer+"/auth-svc.conf", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
+	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "auth-svc/"+authVer+"/auth-svc.conf", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "/order-api/"+orderVer+"/order-api.conf", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
+	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "order-api/"+orderVer+"order-api.conf", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
 		return nil, err
 	}
 
 	// 3. Large artifact for report-worker (M3, unchanged in 1.1.0) streamed O(1) RAM
-	largeRel := "/report-worker/1.0.0/report-worker.bin"
+	largeRel := "report-worker/1.0.0/report-worker.bin"
 	largeSHA, largeSize, err := writeStreamingBinary(largeRel, opts.LargeArtifactBytes, 17)
 	if err != nil {
 		return nil, err
@@ -183,10 +183,10 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 
 	// 4. Scripts with SHA-256 digests
 	scriptDefs := []deliveryversion.ScriptEntry{
-		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "/scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
-		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "/scripts/auth-svc-deploy.sh", Content: authScriptBody},
-		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "/scripts/order-api-deploy.sh", Content: orderScriptBody},
-		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "/scripts/report-worker-deploy.sh", Content: reportScriptBody},
+		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
+		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "scripts/auth-svc-deploy.sh", Content: authScriptBody},
+		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "scripts/order-api-deploy.sh", Content: orderScriptBody},
+		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "scripts/report-worker-deploy.sh", Content: reportScriptBody},
 	}
 	scriptsMap := make(map[string]deliveryversion.ScriptEntry, len(scriptDefs))
 	for i := range scriptDefs {
@@ -206,7 +206,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			"steps": []map[string]any{{"name": title, "type": kind, "config": cfg}},
 		}
 	}
-	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "/db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
+	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
 	addScript := func(service, v, title string) {
 		script := scriptsMap[service+"-deploy"]
 		addTemplate(service, v, title, "script", map[string]any{"scriptName": script.Name, "scriptContent": script.Content})
@@ -219,7 +219,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 		if err != nil {
 			return nil, err
 		}
-		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "/templates/"+tplRef+".json", string(raw)); err != nil {
+		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "templates/"+tplRef+".json", string(raw)); err != nil {
 			return nil, err
 		}
 	}
@@ -257,7 +257,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultSpec:          map[string]string{"cpu": "1", "memory": "512Mi"},
 			DeployTimeoutSeconds: 600,
 			Connection:           "erp",
-			SQLFile:              "/db-init/1.0.0/001_init.sql",
+			SQLFile:              "db-init/1.0.0/001_init.sql",
 			SQLVersion:           "1.0.0",
 			FailurePolicy:        deliveryversion.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
 		},
@@ -352,7 +352,7 @@ spec:
               cpu: "1000m"
               memory: "1Gi"
 `, version)
-		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "/gateway-k8s/"+version+"/gateway-k8s.yaml", k8sManifest); err != nil {
+		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "gateway-k8s/"+version+"/gateway-k8s.yaml", k8sManifest); err != nil {
 			return nil, err
 		}
 		services = append(services, deliveryversion.ServiceSpec{
@@ -365,7 +365,7 @@ spec:
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"},
 			DeployTimeoutSeconds: 600,
-			ContainerManifest:    "/gateway-k8s/" + version + "/gateway-k8s.yaml",
+			ContainerManifest:    "gateway-k8s/" + version + "/gateway-k8s.yaml",
 		})
 	}
 
@@ -477,3 +477,6 @@ func DiffServiceChanges(from, to deliveryversion.ManifestV2) []string {
 	}
 	return changed
 }
+
+// Checksum 返回清单中脚本或制品的内容摘要。
+func Checksum(body string) string { return store.SHA256Hex([]byte(body)) }

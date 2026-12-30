@@ -267,21 +267,21 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, release st
 		t.Fatal(err)
 	}
 	const payload = "package fixture\n"
-	services := []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"},
+	services := []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"},
 		"checks": []version.CheckSpec{{Name: "订单健康", Kind: "http", Execution: "platform", Target: svc.URL, ExpectedCode: 200, ExpectedContent: "order-ready", TimeoutSeconds: 5}},
 	}}
 	if withAuth {
 		services[0]["dependsOn"] = []string{"auth"}
-		services = append(services, map[string]any{"name": "auth", "app": "auth", "tier": "M1", "containerManifest": "/auth.yml"})
+		services = append(services, map[string]any{"name": "auth", "app": "auth", "tier": "M1", "containerManifest": "auth.yml"})
 	}
-	rel := writeManifestFixture(t, h.KitRoot, "order/"+release, map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "order/"+release, map[string]any{
 		"formatVersion": 2, "product": product, "version": release, "name": "订单服务",
 		"services": services,
 		"artifactory": []map[string]any{
-			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
-			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
+			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "init.json", "size": len(raw), "checksum_sha256": sampleproduct.Checksum(string(raw))},
+			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "app.jar", "size": len(payload), "checksum_sha256": sampleproduct.Checksum(payload)},
 		},
-	}, map[string]string{"/auth.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: auth}\n", "/app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "/app.jar": payload, "/init.json": string(raw)})
+	}, map[string]string{"auth.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: auth}\n", "app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "app.jar": payload, "init.json": string(raw)})
 	var v version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
 	if len(v.Services) != len(services) || !slices.ContainsFunc(v.Services, func(svc version.ServiceSpec) bool { return svc.Name == "api" && svc.DeployMode == "dual" }) || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" || v.Parameters[0].TargetKind != "host" {

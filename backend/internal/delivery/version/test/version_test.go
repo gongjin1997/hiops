@@ -235,7 +235,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 			"formatVersion": 2,
 			"product": "d4-erp",
 			"version": "1.0.0",
-			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"pkg.tgz","checksum_sha256":"` + sha + `"}],
 			"services": ` + servicesJSON + `
 		}`)
 	}
@@ -294,11 +294,11 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 		"formatVersion": 2,
 		"product": "b03-dup",
 		"version": "1.0.0",
-		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"pkg.tgz","checksum_sha256":"` + sha + `"}],
 		"services": [{"name":"auth-svc","tier":"M2","deployMode":"host","artifactRefs":["a1"]}],
 		"scripts": [
-			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"/s1.sh","sha256":"` + sha + `"},
-			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"/s2.sh","sha256":"` + sha + `"}
+			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"s1.sh","sha256":"` + sha + `"},
+			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"s2.sh","sha256":"` + sha + `"}
 		]
 	}`)
 	if _, _, _, err := version.ParseAndValidateManifestV2(dupRaw, nil, false); err == nil || !strings.Contains(err.Error(), "最多一个脚本") {
@@ -388,4 +388,40 @@ func TestServiceOrderMergedVersions(t *testing.T) {
 			t.Errorf("order of independent services (reverse=%v): %v", reverse, err)
 		}
 	}
+}
+
+func TestVersionSourceLimitsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "demo", map[string]any{
+		"formatVersion": 2, "product": "demo", "version": "v1",
+		"services": []map[string]any{{"name": "web", "containerManifest": "web.yaml"}},
+		"scripts":  []map[string]string{{"name": "install", "service": "web", "type": "shell", "path": "start.sh", "sha256": sampleproduct.Checksum("exit 0")}},
+	}, map[string]string{"web.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n", "start.sh": "exit 0"})
+	for _, tc := range []struct {
+		name, limit string
+		size        int64
+	}{
+		{"manifest-v2.json", "8192 KiB", 8<<20 + 1},
+		{"web.yaml", "8192 KiB", 8<<20 + 1},
+		{"start.sh", "64 KiB", 64<<10 + 1},
+	} {
+		path := filepath.Join(h.KitRoot, "demo", tc.name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Truncate(path, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"manifestRelPath": rel}, nil)
+		msg, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), tc.limit) || !strings.Contains(string(msg), tc.name) {
+			t.Fatalf("missing file limit for %q: HTTP %d, %s", tc.name, resp.StatusCode, msg)
+		}
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.API(http.MethodPost, n06System+"/import", map[string]any{"manifestRelPath": rel}, 201, nil)
 }

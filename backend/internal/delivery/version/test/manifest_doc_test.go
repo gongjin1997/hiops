@@ -99,7 +99,7 @@ func TestResourceSpecMatchesQuantities(t *testing.T) {
 }
 
 func TestDeclaredServiceConnections(t *testing.T) {
-	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"/init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
+	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
 	for _, tc := range []struct {
 		name, from, to string
 		ok             bool
@@ -277,12 +277,12 @@ func TestDeploymentModesFollowVersionInputs(t *testing.T) {
 		bad                              bool
 	}{
 		{"host", "", "", "", "app", "host", false},
-		{"database", "", "", "/db.sql", "", "database", false},
-		{"container", "", "/app.yaml", "", "", "container", false},
-		{"both", "", "/app.yaml", "", "app", "dual", false},
-		{"explicit", "dual", "/app.yaml", "", "app", "dual", false},
-		{"incomplete", "dual", "/app.yaml", "", "", "", true},
-		{"mixed", "host", "/app.yaml", "", "app", "", true},
+		{"database", "", "", "db.sql", "", "database", false},
+		{"container", "", "app.yaml", "", "", "container", false},
+		{"both", "", "app.yaml", "", "app", "dual", false},
+		{"explicit", "dual", "app.yaml", "", "app", "dual", false},
+		{"incomplete", "dual", "app.yaml", "", "", "", true},
+		{"mixed", "host", "app.yaml", "", "app", "", true},
 		{"legacy template", "template", "", "", "app", "", true},
 		{"legacy release", "release", "", "", "app", "", true},
 	} {
@@ -329,7 +329,7 @@ func TestDeploymentModesParameterScope(t *testing.T) {
 		}
 		svc := version.ServiceSpec{Name: "api", TemplateRef: "install"}
 		if tc.dual {
-			svc.ContainerManifest = "/api.yaml"
+			svc.ContainerManifest = "api.yaml"
 		}
 		m := version.ManifestV2{FormatVersion: 2, Product: "erp", Version: "1", Services: []version.ServiceSpec{svc}, Parameters: []version.ParamDefinition{p}}
 		raw, err := json.Marshal(m)
@@ -339,5 +339,41 @@ func TestDeploymentModesParameterScope(t *testing.T) {
 		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.valid {
 			t.Errorf("%+v: %v", tc, err)
 		}
+	}
+}
+
+func TestKitPaths(t *testing.T) {
+	const name = "src/v1..2/订单"
+	digest := strings.Repeat("a", 64)
+	for _, field := range []string{"package", "script", "sqlFile", "sqlRollbackFile", "containerManifest"} {
+		t.Run(field, func(t *testing.T) {
+			m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "1", Connections: []version.ConnectionSpec{{Name: "orders"}},
+				Services:    []version.ServiceSpec{{Name: "web", ArtifactRefs: []string{"jar"}}, {Name: "db", Connection: "orders", SQLFile: "init.sql", SQLVersion: "1"}},
+				Artifactory: []version.ArtifactEntry{{ID: "jar", Type: "package", Path: "package.jar", ChecksumSHA256: digest}},
+				Scripts:     []version.ScriptEntry{{Name: "start", Service: "web", Path: "start.sh", Type: "shell", SHA256: digest}},
+			}
+			for _, path := range []string{name, "/x", "x/../y", "./x", "x/./y", "x//y", "x\\y", "x\ty", "x/\u200by", "x:/y", "x/ y"} {
+				switch field {
+				case "package":
+					m.Artifactory[0].Path = path
+				case "script":
+					m.Scripts[0].Path = path
+				case "sqlFile":
+					m.Services[1].SQLFile = path
+				case "sqlRollbackFile":
+					m.Services[1].SQLRollbackFile = path
+				case "containerManifest":
+					m.Services[0].ContainerManifest = path
+				}
+				body, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, _, err = version.ParseAndValidateManifestV2(body, nil, false)
+				if (err == nil) != (path == name) {
+					t.Errorf("path %q, err=%v", path, err)
+				}
+			}
+		})
 	}
 }

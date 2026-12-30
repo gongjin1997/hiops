@@ -40,21 +40,21 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	// First run sleeps 120s (so we can test stop + cancel-while-running); on retry after flagFile exists, exits 0 immediately!
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then\n  echo \"b18-retry-ok\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", flagFile, pidFile)
 
-	rel := writeManifestFixture(t, h.KitRoot, "b18/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b18/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b18-prod",
 		"name":          "B18 停止执行测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b18-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b18-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "b18-svc", "app": "b18-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b18-inst", "service": "b18-svc", "action": "install", "type": "shell", "path": "/b18.sh", "sha256": sha256Hex(scBody)},
+			{"name": "b18-inst", "service": "b18-svc", "action": "install", "type": "shell", "path": "b18.sh", "sha256": sampleproduct.Checksum(scBody)},
 		},
-	}, map[string]string{"/app.conf": art, "/b18.sh": scBody})
+	}, map[string]string{"app.conf": art, "b18.sh": scBody})
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -206,21 +206,21 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	art := "b19-art\n"
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\necho x >> %q\nif [ -f %q ]; then\n  echo \"b19-recovered\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", countFile, okFlag, pidFile)
 
-	rel := writeManifestFixture(t, h.KitRoot, "b19/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b19/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b19-prod",
 		"name":          "B19 核对与重试测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b19-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b19-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "b19-svc", "app": "b19-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b19-inst", "service": "b19-svc", "action": "install", "type": "shell", "path": "/b19.sh", "sha256": sha256Hex(scBody)},
+			{"name": "b19-inst", "service": "b19-svc", "action": "install", "type": "shell", "path": "b19.sh", "sha256": sampleproduct.Checksum(scBody)},
 		},
-	}, map[string]string{"/app.conf": art, "/b19.sh": scBody})
+	}, map[string]string{"app.conf": art, "b19.sh": scBody})
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -390,13 +390,13 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 	b21ScriptCOK := "#!/bin/sh\necho c-ok\n"
 
 	art := "b21-art\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b21/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b21/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b21-prod",
 		"name":          "B21 跳过与豁免守卫测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "svc-a", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "svc-a", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "svc-a", "app": "b21-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1},
@@ -404,11 +404,11 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 			{"name": "svc-c", "app": "b21-prod", "tier": "M2", "deployMode": "host", "dependsOn": []string{"svc-b"}, "defaultReplicas": 1},
 		},
 		"scripts": []map[string]any{
-			{"name": "a-deploy", "service": "svc-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(b21ScriptA)},
-			{"name": "b-deploy", "service": "svc-b", "action": "install", "type": "shell", "path": "/b.sh", "sha256": sha256Hex(b21ScriptBFail)},
-			{"name": "c-deploy", "service": "svc-c", "action": "install", "type": "shell", "path": "/c.sh", "sha256": sha256Hex(b21ScriptCOK)},
+			{"name": "a-deploy", "service": "svc-a", "action": "install", "type": "shell", "path": "a.sh", "sha256": sampleproduct.Checksum(b21ScriptA)},
+			{"name": "b-deploy", "service": "svc-b", "action": "install", "type": "shell", "path": "b.sh", "sha256": sampleproduct.Checksum(b21ScriptBFail)},
+			{"name": "c-deploy", "service": "svc-c", "action": "install", "type": "shell", "path": "c.sh", "sha256": sampleproduct.Checksum(b21ScriptCOK)},
 		},
-	}, map[string]string{"/app.conf": art, "/a.sh": b21ScriptA, "/b.sh": b21ScriptBFail, "/c.sh": b21ScriptCOK})
+	}, map[string]string{"app.conf": art, "a.sh": b21ScriptA, "b.sh": b21ScriptBFail, "c.sh": b21ScriptCOK})
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

@@ -18,7 +18,7 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES('container-v','container-product','1.0','sample')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
- SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
+ SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','config.yaml' FROM generate_series(1,$1::int) n`, count)
 	// 版本基线与已有修订完全相同，不能因重新生成计划而多出提议。
 	planExec(t, h.DB, `WITH files AS (SELECT id,version_id,service_name,container_manifest,
  'apiVersion: v1

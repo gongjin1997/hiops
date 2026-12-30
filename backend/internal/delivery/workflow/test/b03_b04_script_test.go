@@ -34,24 +34,24 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 			"version":       verStr,
 			"artifactory": []map[string]any{{
 				"id": "art-auth", "type": "package", "name": "auth.conf", "service_name": "auth-svc",
-				"version": verStr, "path": "/auth.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+				"version": verStr, "path": "auth.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 			}},
 			"services": []map[string]any{{
 				"name": "auth-svc", "app": "b03-prod", "tier": "M2", "deployMode": "host",
 				"artifactRefs": []string{"art-auth"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			}},
 			"scripts": []map[string]any{
-				{"name": "auth-svc-install", "service": "auth-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(installSc)},
-				{"name": "auth-svc-upgrade", "service": "auth-svc", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(upgradeSc)},
+				{"name": "auth-svc-install", "service": "auth-svc", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(installSc)},
+				{"name": "auth-svc-upgrade", "service": "auth-svc", "action": "upgrade", "type": "shell", "path": "upgrade.sh", "sha256": sampleproduct.Checksum(upgradeSc)},
 			},
 		}
 		if len(upgradeFrom) > 0 {
 			m["upgradeFrom"] = upgradeFrom
 		}
-		return writeManifestFixture(t, h.KitRoot, "b03/"+verStr, m, map[string]string{
-			"/auth.conf":  artBody,
-			"/install.sh": installSc,
-			"/upgrade.sh": upgradeSc,
+		return sampleproduct.WriteManifest(t, h.KitRoot, "b03/"+verStr, m, map[string]string{
+			"auth.conf":  artBody,
+			"install.sh": installSc,
+			"upgrade.sh": upgradeSc,
 		})
 	}
 
@@ -131,14 +131,14 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 	slowScript := "#!/bin/sh\nset -eu\nsleep 15\necho b04-never\n"
 
 	// 1. Service with deployTimeoutSeconds=200 (verifies >120s is passed verbatim & kernel gets 260s).
-	rel200 := writeManifestFixture(t, h.KitRoot, "b04-200/1.0.0", map[string]any{
+	rel200 := sampleproduct.WriteManifest(t, h.KitRoot, "b04-200/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b04-200",
 		"name":          "超时透传测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-200", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "svc-200", "app": "b04-200", "tier": "M3", "deployMode": "host",
@@ -147,9 +147,9 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 		}},
 		"scripts": []map[string]any{{
 			"name": "svc-200-install", "service": "svc-200", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(okScript),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(okScript),
 		}},
-	}, map[string]string{"/svc.conf": artBody, "/install.sh": okScript})
+	}, map[string]string{"svc.conf": artBody, "install.sh": okScript})
 
 	var v200 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel200}, http.StatusCreated, &v200)
@@ -178,14 +178,14 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 	}
 
 	// 2. Service with deployTimeoutSeconds=2 and script sleeping 15s -> must fail cleanly with "脚本执行超时（2 秒）" (NOT unconfirmed!).
-	relSlow := writeManifestFixture(t, h.KitRoot, "b04-slow/1.0.0", map[string]any{
+	relSlow := sampleproduct.WriteManifest(t, h.KitRoot, "b04-slow/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b04-slow",
 		"name":          "脚本超时测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-slow", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
 			"name": "svc-slow", "app": "b04-slow", "tier": "M3", "deployMode": "host",
@@ -194,9 +194,9 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 		}},
 		"scripts": []map[string]any{{
 			"name": "svc-slow-install", "service": "svc-slow", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(slowScript),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(slowScript),
 		}},
-	}, map[string]string{"/svc.conf": artBody, "/install.sh": slowScript})
+	}, map[string]string{"svc.conf": artBody, "install.sh": slowScript})
 
 	var vSlow version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relSlow}, http.StatusCreated, &vSlow)

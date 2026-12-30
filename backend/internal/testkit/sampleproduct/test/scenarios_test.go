@@ -322,7 +322,7 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	if largeArt.Size != artifactBytes {
 		t.Fatalf("large artifact size = %d, want %d", largeArt.Size, artifactBytes)
 	}
-	fullPath := filepath.Join(built.ProductDir, filepath.FromSlash(strings.TrimPrefix(largeArt.Path, "/")))
+	fullPath := filepath.Join(built.ProductDir, filepath.FromSlash(largeArt.Path))
 	f, err := os.Open(fullPath)
 	if err != nil {
 		t.Fatal(err)

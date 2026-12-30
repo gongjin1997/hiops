@@ -2,13 +2,9 @@ package k8s_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,37 +16,6 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-func shaHex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
-func writeK8sManifestFixture(t *testing.T, kitRoot, relDir string, manifest map[string]any, files map[string]string) string {
-	t.Helper()
-	dir := filepath.Join(kitRoot, filepath.FromSlash(relDir))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range files {
-		p := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mp := filepath.Join(dir, "manifest-v2.json")
-	if err := os.WriteFile(mp, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
-}
 
 // TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres verifies
 // EVERY completion criterion of P5-20 #4 and Taskbook B24 against a Fake K8s API Server + real PostgreSQL:
@@ -159,24 +124,24 @@ spec:
         - name: web-b
           image: vendor.io/team/web-b:1.0.0
 `
-	rel100 := writeK8sManifestFixture(t, h.KitRoot, "b24/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b24/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b24-prod",
 		"name":          "B24 容器专项",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-a", "type": "image", "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "/web-a.yaml", "checksum_sha256": shaHex(manifestA1), "size": len(manifestA1)},
-			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "/web-b.yaml", "checksum_sha256": shaHex(manifestB1), "size": len(manifestB1)},
+			{"id": "img-a", "type": "image", "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "web-a.yaml", "checksum_sha256": sampleproduct.Checksum(manifestA1), "size": len(manifestA1)},
+			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "web-b.yaml", "checksum_sha256": sampleproduct.Checksum(manifestB1), "size": len(manifestB1)},
 		},
 		"services": []map[string]any{
-			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "/web-a.yaml"},
-			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": "/web-b.yaml"},
+			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "web-a.yaml"},
+			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": "web-b.yaml"},
 		},
 		"parameters": []map[string]any{
 			{"key": "APP_BANNER", "scope": "environment", "type": "string", "required": true},
 			{"key": "API_SECRET", "scope": "service", "service": "web-a", "type": "secret", "required": true},
 		},
-	}, map[string]string{"/web-a.yaml": manifestA1, "/web-b.yaml": manifestB1})
+	}, map[string]string{"web-a.yaml": manifestA1, "web-b.yaml": manifestB1})
 
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)

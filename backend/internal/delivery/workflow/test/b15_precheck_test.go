@@ -38,7 +38,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	sqlBody := "CREATE TABLE IF NOT EXISTS b15_orders (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b15_orders(id, tag) VALUES(1, 'orders-db-ok') ON CONFLICT DO NOTHING;\n"
 
 	// Manifest declares custom connection "orders-db" with NON-DB_* parameter names!
-	rel := writeManifestFixture(t, h.KitRoot, "b15/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b15/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b15-orders",
 		"name":          "自定义连接预检测试",
@@ -53,7 +53,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 			},
 		},
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "orders-app", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "orders-app", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"parameters": []map[string]any{
 			{"key": "ORDERS_PG_URL", "scope": "environment", "type": "string", "required": true},
@@ -67,7 +67,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 				"app":                  "b15-orders",
 				"tier":                 "M1",
 				"connection":           "orders-db",
-				"sqlFile":              "/init.sql",
+				"sqlFile":              "init.sql",
 				"sqlVersion":           "orders-1.0.0",
 				"defaultReplicas":      1,
 				"deployTimeoutSeconds": 120,
@@ -86,12 +86,12 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 			},
 		},
 		"scripts": []map[string]any{
-			{"name": "b15-app-inst", "service": "orders-app", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "b15-app-inst", "service": "orders-app", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
 	}, map[string]string{
-		"/app.conf": art,
-		"/init.sql": sqlBody,
-		"/run.sh":   sc,
+		"app.conf": art,
+		"init.sql": sqlBody,
+		"run.sh":   sc,
 	})
 
 	var pv version.ProductVersion
@@ -278,13 +278,13 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sha256Hex(sc)},
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
 		"artifactory": []map[string]any{
-			{"id": "art-app", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "artifacts/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "art-app", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "artifacts/app.bin", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 	}
-	rel := writeManifestFixture(t, h.KitRoot, "b15-audit-1.0.0", manifest, map[string]string{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b15-audit-1.0.0", manifest, map[string]string{
 		"scripts/install.sh": sc,
 		"artifacts/app.bin":  art,
 	})
@@ -335,13 +335,13 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	src := "CREATE TABLE d26_product(n int); INSERT INTO d26_product VALUES(42);"
-	rel := writeManifestFixture(t, h.KitRoot, "d26/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "d26/1.0.0", map[string]any{
 		"formatVersion": 2, "product": "d26", "version": "1.0.0", "name": "名称连接",
 		"connections": []map[string]string{{"name": "业务库", "type": "postgres"}, {"name": "报表库"}},
-		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "/mig.sql", "checksum_sha256": sha256Hex(src), "size": len(src)}},
-		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": "d26-init",
+		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "mig.sql", "checksum_sha256": sampleproduct.Checksum(src), "size": len(src)}},
+		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "mig.sql", "sqlVersion": "d26-init",
 			"checks": []map[string]any{{"name": "业务连通", "kind": "connection", "execution": "platform", "timeoutSeconds": 5}}}},
-	}, map[string]string{"/mig.sql": src})
+	}, map[string]string{"mig.sql": src})
 	var pv version.ProductVersion
 	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": rel}, 201, &pv)
 	if len(pv.Connections) != 2 {
@@ -423,7 +423,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 
 	art := "scale-artifact\n"
 	sc := "#!/bin/sh\nset -eu\necho scale-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "term-freeze/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "term-freeze/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "term-freeze-prod",
 		"version":       "1.0.0",
@@ -442,13 +442,13 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}},
 		"scripts": []map[string]any{{
 			"name": "cache-install", "service": "cache-node", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(sc),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(sc),
 		}},
 		"artifactory": []map[string]any{{
 			"id": "art-cache", "type": "package", "name": "cache.tgz", "service_name": "cache-node",
-			"version": "1.0.0", "path": "/cache.tgz", "checksum_sha256": sha256Hex(art), "size": len(art),
+			"version": "1.0.0", "path": "cache.tgz", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art),
 		}},
-	}, map[string]string{"/cache.tgz": art, "/install.sh": sc})
+	}, map[string]string{"cache.tgz": art, "install.sh": sc})
 
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)

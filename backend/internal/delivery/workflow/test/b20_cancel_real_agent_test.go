@@ -95,21 +95,21 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	offlineScript := fmt.Sprintf("#!/bin/sh\nset -eu\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", pidFile3)
 
 	// ---- Case 1: sleep 120 stopped -> unconfirmed first -> process disappears within 10s -> cancelled ----
-	rel1 := writeManifestFixture(t, h.KitRoot, "b20/case1-1.0.0", map[string]any{
+	rel1 := sampleproduct.WriteManifest(t, h.KitRoot, "b20/case1-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b20-sleep",
 		"name":          "B20 停止运行中脚本测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "sleep-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "sleep-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "sleep-svc", "app": "b20-sleep", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b20-sleep-inst", "service": "sleep-svc", "action": "install", "type": "shell", "path": "/sleep.sh", "sha256": sha256Hex(sleepScript)},
+			{"name": "b20-sleep-inst", "service": "sleep-svc", "action": "install", "type": "shell", "path": "sleep.sh", "sha256": sampleproduct.Checksum(sleepScript)},
 		},
-	}, map[string]string{"/app.conf": art, "/sleep.sh": sleepScript})
+	}, map[string]string{"app.conf": art, "sleep.sh": sleepScript})
 	var v1 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel1}, http.StatusCreated, &v1)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -179,21 +179,21 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	}
 
 	// ---- Case 2: Script finishes cleanly BEFORE next 5s heartbeat -> writes back succeeded & updates live inventory ----
-	rel2 := writeManifestFixture(t, h.KitRoot, "b20/case2-1.0.0", map[string]any{
+	rel2 := sampleproduct.WriteManifest(t, h.KitRoot, "b20/case2-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b20-race",
 		"name":          "B20 完成竞态测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "race-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "race-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "race-svc", "app": "b20-race", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
-			{"name": "b20-race-inst", "service": "race-svc", "action": "install", "type": "shell", "path": "/race.sh", "sha256": sha256Hex(raceScript)},
+			{"name": "b20-race-inst", "service": "race-svc", "action": "install", "type": "shell", "path": "race.sh", "sha256": sampleproduct.Checksum(raceScript)},
 		},
-	}, map[string]string{"/app.conf": art, "/race.sh": raceScript})
+	}, map[string]string{"app.conf": art, "race.sh": raceScript})
 	var v2 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel2}, http.StatusCreated, &v2)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -268,21 +268,21 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	}
 
 	// ---- Case 3: Agent disconnected before stop -> target stays unconfirmed ----
-	rel3 := writeManifestFixture(t, h.KitRoot, "b20/case3-1.0.0", map[string]any{
+	rel3 := sampleproduct.WriteManifest(t, h.KitRoot, "b20/case3-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b20-offline",
 		"name":          "B20 断网待核对测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a3", "type": "package", "name": "app.conf", "service_name": "off-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a3", "type": "package", "name": "app.conf", "service_name": "off-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "off-svc", "app": "b20-offline", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a3"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b20-off-inst", "service": "off-svc", "action": "install", "type": "shell", "path": "/off.sh", "sha256": sha256Hex(offlineScript)},
+			{"name": "b20-off-inst", "service": "off-svc", "action": "install", "type": "shell", "path": "off.sh", "sha256": sampleproduct.Checksum(offlineScript)},
 		},
-	}, map[string]string{"/app.conf": art, "/off.sh": offlineScript})
+	}, map[string]string{"app.conf": art, "off.sh": offlineScript})
 	var v3 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel3}, http.StatusCreated, &v3)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -562,24 +562,24 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 	scriptA := fmt.Sprintf("#!/bin/sh\nset -eu\necho run >> %q\nif [ -f %q ]; then\n  echo \"b22-a-ok\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", countFile, okFlag, pidFile)
 	scriptB := "#!/bin/sh\nset -eu\necho \"b22-b-ok\"\n"
 
-	rel := writeManifestFixture(t, h.KitRoot, "b22/disconnect-1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b22/disconnect-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b22-net",
 		"name":          "B22 断网核对与恢复测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "a.conf", "service_name": "net-a", "version": "1.0.0", "path": "/a.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
-			{"id": "a2", "type": "package", "name": "b.conf", "service_name": "net-b", "version": "1.0.0", "path": "/b.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "a.conf", "service_name": "net-a", "version": "1.0.0", "path": "a.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
+			{"id": "a2", "type": "package", "name": "b.conf", "service_name": "net-b", "version": "1.0.0", "path": "b.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "net-a", "app": "b22-net", "tier": "M1", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 			{"name": "net-b", "app": "b22-net", "tier": "M2", "deployMode": "host", "dependsOn": []string{"net-a"}, "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b22-a-inst", "service": "net-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(scriptA)},
-			{"name": "b22-b-inst", "service": "net-b", "action": "install", "type": "shell", "path": "/b.sh", "sha256": sha256Hex(scriptB)},
+			{"name": "b22-a-inst", "service": "net-a", "action": "install", "type": "shell", "path": "a.sh", "sha256": sampleproduct.Checksum(scriptA)},
+			{"name": "b22-b-inst", "service": "net-b", "action": "install", "type": "shell", "path": "b.sh", "sha256": sampleproduct.Checksum(scriptB)},
 		},
-	}, map[string]string{"/a.conf": art, "/b.conf": art, "/a.sh": scriptA, "/b.sh": scriptB})
+	}, map[string]string{"a.conf": art, "b.conf": art, "a.sh": scriptA, "b.sh": scriptB})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
@@ -842,21 +842,21 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	okFlagA := filepath.Join(tmpDir, "mid-sleep.ok")
 	sleepOrOkScript := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then\n  echo \"retry-ok\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", okFlagA, pidFileA)
 
-	relA := writeManifestFixture(t, h.KitRoot, "b20-mid/case-a-1.0.0", map[string]any{
+	relA := sampleproduct.WriteManifest(t, h.KitRoot, "b20-mid/case-a-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b20-mid-sleep",
 		"name":          "B20 下发中停止实测",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "mid-sleep-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "mid-sleep-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "mid-sleep-svc", "app": "b20-mid-sleep", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
-			{"name": "b20-mid-sleep-inst", "service": "mid-sleep-svc", "action": "install", "type": "shell", "path": "/sleep.sh", "sha256": sha256Hex(sleepOrOkScript)},
+			{"name": "b20-mid-sleep-inst", "service": "mid-sleep-svc", "action": "install", "type": "shell", "path": "sleep.sh", "sha256": sampleproduct.Checksum(sleepOrOkScript)},
 		},
-	}, map[string]string{"/app.conf": art, "/sleep.sh": sleepOrOkScript})
+	}, map[string]string{"app.conf": art, "sleep.sh": sleepOrOkScript})
 	var vA version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relA}, http.StatusCreated, &vA)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -1002,21 +1002,21 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 
 	// ---- Case B: Real delivery StopExecution mid-dispatch while real Agent already finished -> late completion writes back succeeded + B08 inventory + releases lock ----
 	fastScript := "#!/bin/sh\nset -eu\necho \"mid-dispatch-already-done\"\n"
-	relB := writeManifestFixture(t, h.KitRoot, "b20-mid/case-b-1.0.0", map[string]any{
+	relB := sampleproduct.WriteManifest(t, h.KitRoot, "b20-mid/case-b-1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b20-mid-done",
 		"name":          "B20 下发中完工实测",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "mid-done-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "mid-done-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "mid-done-svc", "app": "b20-mid-done", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
-			{"name": "b20-mid-done-inst", "service": "mid-done-svc", "action": "install", "type": "shell", "path": "/done.sh", "sha256": sha256Hex(fastScript)},
+			{"name": "b20-mid-done-inst", "service": "mid-done-svc", "action": "install", "type": "shell", "path": "done.sh", "sha256": sampleproduct.Checksum(fastScript)},
 		},
-	}, map[string]string{"/app.conf": art, "/done.sh": fastScript})
+	}, map[string]string{"app.conf": art, "done.sh": fastScript})
 	var vB version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relB}, http.StatusCreated, &vB)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -1132,20 +1132,20 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	t.Cleanup(func() { execSvc.Registry.MustRegister(realSQL) })
 
 	sqlScript := "CREATE TABLE IF NOT EXISTS b20_mid_sql_ok (id int PRIMARY KEY, note text NOT NULL);\nINSERT INTO b20_mid_sql_ok(id, note) VALUES (42, 'committed-before-stop') ON CONFLICT DO NOTHING;\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b20-sql/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b20-sql/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b20-sql-sync",
 		"name":          "B20 同步 SQL 提交竞态测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sqlScript), "size": len(sqlScript)},
+			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "init.sql", "checksum_sha256": sampleproduct.Checksum(sqlScript), "size": len(sqlScript)},
 		},
 		"services": []map[string]any{
-			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{},
-	}, map[string]string{"/init.sql": sqlScript})
+	}, map[string]string{"init.sql": sqlScript})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)

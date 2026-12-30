@@ -1681,7 +1681,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 	for i := range services {
 		services[i].DeployMode = "host"
 		name := services[i].Name
-		product.Scripts = append(product.Scripts, version.ScriptEntry{Name: name, Service: name, Type: "shell", Action: "install", Path: "/" + name + ".sh", SHA256: sha256Hex("echo " + name)})
+		product.Scripts = append(product.Scripts, version.ScriptEntry{Name: name, Service: name, Type: "shell", Action: "install", Path: name + ".sh", SHA256: sampleproduct.Checksum("echo " + name)})
 	}
 	data, err := json.Marshal(product)
 	if err != nil {
@@ -1939,7 +1939,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	artBody := "p604-linkage-artifact-v1\n"
 	tplDoc := `{"version":"tpl-v2.3","steps":[{"type":"startStep"}]}`
 	scBody := "#!/bin/sh\nset -eu\necho p604-install-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p604-link-prod",
 		"name":          "同版本关联验收产品",
@@ -1950,11 +1950,11 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"artifactory": []map[string]any{
 			{
 				"id": "art-api", "type": "package", "name": "orders.tar.gz", "service_name": "orders-api", "version": "1.2.0",
-				"path": "/orders.tar.gz", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+				"path": "orders.tar.gz", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 			},
 			{
 				"id": "art-tpl-orders-api", "type": "file", "name": "tpl-orders-api.json", "service_name": "orders-api", "version": "1.2.0",
-				"path": "/tpl-orders-api.json", "checksum_sha256": sha256Hex(tplDoc), "size": len(tplDoc),
+				"path": "tpl-orders-api.json", "checksum_sha256": sampleproduct.Checksum(tplDoc), "size": len(tplDoc),
 			},
 		},
 		"services": []map[string]any{{
@@ -1969,10 +1969,10 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"scripts": []map[string]any{
 			{
 				"name": "orders-install", "service": "orders-api", "action": "install", "type": "shell",
-				"path": "/install.sh", "sha256": sha256Hex(scBody),
+				"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 			},
 		},
-	}, map[string]string{"/orders.tar.gz": artBody, "/tpl-orders-api.json": tplDoc, "/install.sh": scBody})
+	}, map[string]string{"orders.tar.gz": artBody, "tpl-orders-api.json": tplDoc, "install.sh": scBody})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)

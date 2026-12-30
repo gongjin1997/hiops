@@ -1,6 +1,9 @@
 package sampleproduct
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"hiops/internal/delivery/k8s"
@@ -32,4 +35,31 @@ func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, version
 		t.Fatal(err)
 	}
 	return rev
+}
+
+// WriteManifest 用同一份相对路径写入清单和它引用的文件。
+func WriteManifest(t *testing.T, rootDir, relDir string, manifest map[string]any, files map[string]string) string {
+	t.Helper()
+	base := filepath.Join(rootDir, filepath.FromSlash(relDir))
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range files {
+		full := filepath.Join(base, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mPath := filepath.Join(base, "manifest-v2.json")
+	if err := os.WriteFile(mPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
 }

@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -26,8 +25,6 @@ import (
 
 	"github.com/lib/pq"
 )
-
-const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / template / container manifest file (B16)
 
 // Options configures the Product Version service (P5-16).
 type Options struct {
@@ -56,11 +53,11 @@ func cleanManifestRelPath(raw string) (string, string) {
 	if trimmed == "" {
 		return "", "请填写产品版本清单相对路径"
 	}
-	rel := strings.TrimPrefix(filepath.ToSlash(trimmed), "/")
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-		return "", "清单相对路径无效，不能包含上级目录或非法字符"
+	if !kitPath(trimmed) || utf8.RuneCountInString(trimmed) > 512 {
+		return "", "清单相对路径无效，请填写交付源目录中 512 字以内的文件路径"
 	}
-	return rel, ""
+	return trimmed, ""
+
 }
 
 func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, httpx.FieldErrors) {
@@ -105,7 +102,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 	defer kitRoot.Close()
 
-	rawManifest, err := kitRoot.ReadFile(filepath.FromSlash(relManifest))
+	rawManifest, err := readKitText(kitRoot, relManifest, maxVersionFileBytes)
 	if err != nil {
 		return ProductVersion{}, fmt.Errorf("读取清单文件 %s 失败: %w", relManifest, err)
 	}
@@ -116,78 +113,16 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	// Open product directory strictly confined inside KitRoot.
-	prodRelDir := filepath.ToSlash(filepath.Dir(relManifest))
-	prodRoot, err := kitRoot.OpenRoot(filepath.FromSlash(prodRelDir))
+	prodRoot, err := kitRoot.OpenRoot(filepath.Dir(filepath.FromSlash(relManifest)))
 	if err != nil {
 		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
 	}
 	defer prodRoot.Close()
 
-	// Pre-validate scripts and service files (SQL, rollback SQL, container manifest <= 8 MiB)
-	// BEFORE reserving DB row or touching disk (B16 #4).
-	for i := range manifest.Scripts {
-		sc := &manifest.Scripts[i]
-		rel := strings.TrimPrefix(filepath.ToSlash(sc.Path), "/")
-		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
-		if rerr != nil {
-			return ProductVersion{}, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, rerr)
-		}
-		sum := sha256.Sum256(data)
-		gotSHA := hex.EncodeToString(sum[:])
-		if gotSHA != sc.SHA256 {
-			return ProductVersion{}, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, gotSHA)
-		}
-		sc.Content = string(data)
-	}
-
-	readVersionFile := func(svcName, kind, relPath string) (VersionFile, error) {
-		rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
-		if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件路径无效: %q", svcName, kind, relPath)
-		}
-		info, serr := prodRoot.Stat(filepath.FromSlash(rel))
-		if serr != nil {
-			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, serr)
-		}
-		if info.IsDir() {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 路径 %s 是目录而非文件", svcName, kind, relPath)
-		}
-		if info.Size() > maxVersionFileBytes {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件 %s 超过 8 MiB 上限", svcName, kind, relPath)
-		}
-		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
-		if rerr != nil {
-			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, rerr)
-		}
-		sum := sha256.Sum256(data)
-		return VersionFile{
-			ID:          store.UID(),
-			ServiceName: svcName,
-			Kind:        kind,
-			RelPath:     relPath,
-			SHA256:      hex.EncodeToString(sum[:]),
-			SizeBytes:   len(data),
-			Content:     string(data),
-		}, nil
-	}
-	var versionFiles []VersionFile
-	for i := range manifest.Services {
-		svc := &manifest.Services[i]
-		for _, ref := range svc.files() {
-			if ref.path == "" {
-				continue
-			}
-			vf, err := readVersionFile(svc.Name, ref.kind, ref.path)
-			if err != nil {
-				return ProductVersion{}, err
-			}
-			if ref.kind == "container_manifest" {
-				if _, err := ParseContainerManifest(vf.Content); err != nil {
-					return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", svc.Name, ref.path))
-				}
-			}
-			versionFiles = append(versionFiles, vf)
-		}
+	// 引入时读取清单旁的脚本、SQL 和容器清单。之后只使用版本库中冻结的内容。
+	versionFiles, err := manifest.loadFiles(prodRoot)
+	if err != nil {
+		return ProductVersion{}, err
 	}
 
 	actor := registrationActor{actorID, actorName, actorType}
@@ -451,8 +386,7 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 }
 
 func checkVersionFileDigest(relPath, kind, content, digest string) (string, error) {
-	sum := sha256.Sum256([]byte(content))
-	got := hex.EncodeToString(sum[:])
+	got := store.SHA256Hex([]byte(content))
 	if !strings.EqualFold(got, strings.TrimSpace(digest)) {
 		return "", fmt.Errorf("版本库文件 %s（%s）摘要校验失败（期望 %s，实际 %s）", relPath, kind, digest, got)
 	}
@@ -536,8 +470,7 @@ func (s ServiceSpec) TemplateDigest() string {
 		return ""
 	}
 	data, _ := json.Marshal([2]string{ref, doc})
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return store.SHA256Hex(data)
 }
 
 // 文件摘要来自已核对的版本库记录。版本号独立参与比较，不能代替文件内容。
@@ -559,8 +492,7 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 	// JSON 保留字段边界并按键排序，规格值中的换行也属于值本身。
 	digest := func(v any) string {
 		data, _ := json.Marshal(v)
-		sum := sha256.Sum256(data)
-		return hex.EncodeToString(sum[:])
+		return store.SHA256Hex(data)
 	}
 	out := make(map[string]ServiceComponentDigests, len(pv.Services))
 	for _, sv := range pv.Services {

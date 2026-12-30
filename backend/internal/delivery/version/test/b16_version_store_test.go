@@ -2,8 +2,6 @@ package version_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,36 +15,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
-func writeB16Fixture(t *testing.T, kitRoot, subDir string, manifest map[string]any, files map[string]string) string {
-	t.Helper()
-	dir := filepath.Join(kitRoot, filepath.FromSlash(subDir))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range files {
-		full := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "manifest-v2.json"), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.ToSlash(filepath.Join(subDir, "manifest-v2.json"))
-}
 
 // TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres verifies B16:
 //  1. Duplicate import of an existing version fails BEFORE copying anything and never alters the first version's artifact SHA-256;
@@ -81,31 +49,31 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	k8s1 := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n"
 	sc1 := "#!/bin/sh\necho ok\n"
 
-	relV1 := writeB16Fixture(t, h.KitRoot, "b16/1.0.0", map[string]any{
+	relV1 := sampleproduct.WriteManifest(t, h.KitRoot, "b16/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   []version.ConnectionSpec{{Name: "store"}},
 		"product":       "b16-prod",
 		"name":          "原子引入测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app1.conf", "checksum_sha256": sha256Hex(art1), "size": len(art1)},
-			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
+			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app1.conf", "checksum_sha256": sampleproduct.Checksum(art1), "size": len(art1)},
+			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app2.conf", "checksum_sha256": sampleproduct.Checksum(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "connection": "store", "sqlFile": "/db/init.sql", "sqlRollbackFile": "/db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "connection": "store", "sqlFile": "db/init.sql", "sqlRollbackFile": "db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "web-k8s", "app": "b16-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "web-k8s", "app": "b16-prod", "tier": "M3", "deployMode": "container", "containerManifest": "k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc1)},
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc1)},
 		},
 	}, map[string]string{
-		"/app1.conf":       art1,
-		"/app2.conf":       art2,
-		"/db/init.sql":     sql1,
-		"/db/rollback.sql": rb1,
-		"/k8s/web.yaml":    k8s1,
-		"/install.sh":      sc1,
+		"app1.conf":       art1,
+		"app2.conf":       art2,
+		"db/init.sql":     sql1,
+		"db/rollback.sql": rb1,
+		"k8s/web.yaml":    k8s1,
+		"install.sh":      sc1,
 	})
 
 	// 1. First import succeeds and stores SQL, rollback SQL, and container manifest in delivery_version_files.
@@ -123,9 +91,9 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	for _, f := range v1.Files {
 		fileDigests[f.ServiceName+":"+f.Kind] = f.SHA256
 	}
-	if fileDigests["db-svc:sql"] != sha256Hex(sql1) ||
-		fileDigests["db-svc:sql_rollback"] != sha256Hex(rb1) ||
-		fileDigests["web-k8s:container_manifest"] != sha256Hex(k8s1) {
+	if fileDigests["db-svc:sql"] != sampleproduct.Checksum(sql1) ||
+		fileDigests["db-svc:sql_rollback"] != sampleproduct.Checksum(rb1) ||
+		fileDigests["web-k8s:container_manifest"] != sampleproduct.Checksum(k8s1) {
 		t.Fatalf("unexpected version file digests: %+v", fileDigests)
 	}
 
@@ -138,32 +106,32 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	if err != nil {
 		t.Fatalf("read stored artifact %s: %v", storedPath, err)
 	}
-	if sha256Hex(string(origDiskBytes)) != sha256Hex(art1) {
-		t.Fatalf("stored artifact digest mismatch: got %s want %s", sha256Hex(string(origDiskBytes)), sha256Hex(art1))
+	if sampleproduct.Checksum(string(origDiskBytes)) != sampleproduct.Checksum(art1) {
+		t.Fatalf("stored artifact digest mismatch: got %s want %s", sampleproduct.Checksum(string(origDiskBytes)), sampleproduct.Checksum(art1))
 	}
 
 	// Rewrite the kit source with modified bytes for the SAME product+version and try to re-import:
 	// MUST fail BEFORE touching disk, leaving storedPath's SHA-256 completely intact!
 	art1Modified := "TAMPERED-OVERWRITE-ATTEMPT-V1\n"
-	relV1Dup := writeB16Fixture(t, h.KitRoot, "b16/1.0.0-dup", map[string]any{
+	relV1Dup := sampleproduct.WriteManifest(t, h.KitRoot, "b16/1.0.0-dup", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-prod",
 		"name":          "原子引入测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app1.conf", "checksum_sha256": sha256Hex(art1Modified), "size": len(art1Modified)},
-			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
+			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app1.conf", "checksum_sha256": sampleproduct.Checksum(art1Modified), "size": len(art1Modified)},
+			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app2.conf", "checksum_sha256": sampleproduct.Checksum(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
 			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc1)},
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc1)},
 		},
 	}, map[string]string{
-		"/app1.conf":  art1Modified,
-		"/app2.conf":  art2,
-		"/install.sh": sc1,
+		"app1.conf":  art1Modified,
+		"app2.conf":  art2,
+		"install.sh": sc1,
 	})
 	dupResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relV1Dup}, nil)
 	_ = dupResp.Body.Close()
@@ -174,8 +142,8 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sha256Hex(string(afterDiskBytes)) != sha256Hex(art1) {
-		t.Fatalf("duplicate import overwrote existing artifact on disk! got %s want %s", sha256Hex(string(afterDiskBytes)), sha256Hex(art1))
+	if sampleproduct.Checksum(string(afterDiskBytes)) != sampleproduct.Checksum(art1) {
+		t.Fatalf("duplicate import overwrote existing artifact on disk! got %s want %s", sampleproduct.Checksum(string(afterDiskBytes)), sampleproduct.Checksum(art1))
 	}
 
 	// 2. Direct service tests: empty ArtifactStoreRoot, fault injection on 2nd artifact, and leftover target dir.
@@ -185,25 +153,25 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	}
 
 	storeRoot := t.TempDir()
-	relV2 := writeB16Fixture(t, h.KitRoot, "b16/2.0.0", map[string]any{
+	relV2 := sampleproduct.WriteManifest(t, h.KitRoot, "b16/2.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-prod",
 		"name":          "原子引入测试产品",
 		"version":       "2.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "2.0.0", "path": "/app1.conf", "checksum_sha256": sha256Hex(art1), "size": len(art1)},
-			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "2.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
+			{"id": "a1", "type": "package", "name": "app1.conf", "service_name": "app-svc", "version": "2.0.0", "path": "app1.conf", "checksum_sha256": sampleproduct.Checksum(art1), "size": len(art1)},
+			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "2.0.0", "path": "app2.conf", "checksum_sha256": sampleproduct.Checksum(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
 			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc1)},
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc1)},
 		},
 	}, map[string]string{
-		"/app1.conf":  art1,
-		"/app2.conf":  art2,
-		"/install.sh": sc1,
+		"app1.conf":  art1,
+		"app2.conf":  art2,
+		"install.sh": sc1,
 	})
 	faultSvc := version.NewService(version.Options{
 		DB:                h.DB,
@@ -267,14 +235,14 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	}
 
 	// 4. Missing SQL file path fails import!
-	relBadSQL := writeB16Fixture(t, h.KitRoot, "b16/bad-sql", map[string]any{
+	relBadSQL := sampleproduct.WriteManifest(t, h.KitRoot, "b16/bad-sql", map[string]any{
 		"formatVersion": 2,
 		"connections":   []version.ConnectionSpec{{Name: "store"}},
 		"product":       "b16-badsql",
 		"name":          "缺失SQL测试",
 		"version":       "1.0.0",
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "/does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
 	badSQLResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadSQL}, nil)
@@ -284,7 +252,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	}
 
 	// 5. Missing template artifact for a service with templateRef fails import!
-	relBadTpl := writeB16Fixture(t, h.KitRoot, "b16/bad-tpl", map[string]any{
+	relBadTpl := sampleproduct.WriteManifest(t, h.KitRoot, "b16/bad-tpl", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-badtpl",
 		"name":          "缺失模板制品测试",
@@ -313,23 +281,23 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 
 	art := "b16-recovery-artifact-1.0.0\n"
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
-	rel := writeB16Fixture(t, h.KitRoot, "b16-recover/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b16-recover/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-recover-prod",
 		"name":          "中断恢复测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "art-1", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "art-1", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "app.bin", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"services": []map[string]any{
 			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-inst", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc)},
+			{"name": "app-inst", "service": "app-svc", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
 	}, map[string]string{
-		"/app.bin":    art,
-		"/install.sh": sc,
+		"app.bin":    art,
+		"install.sh": sc,
 	})
 
 	// 1. Simulate a crashed import from 2 hours ago leaving status='importing', staging dir, and target dir.
@@ -373,18 +341,18 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	}
 
 	// 锁文件能证明预留行属于当前制品库时，不必等超时就能重试。
-	rel2 := writeB16Fixture(t, h.KitRoot, "b16-recover/2.0.0", map[string]any{
+	rel2 := sampleproduct.WriteManifest(t, h.KitRoot, "b16-recover/2.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-recover-prod",
 		"name":          "正在引入测试",
 		"version":       "2.0.0",
 		"artifactory": []map[string]any{
-			{"id": "art-1", "type": "package", "path": "/app.bin", "checksum_sha256": sha256Hex(art)},
+			{"id": "art-1", "type": "package", "path": "app.bin", "checksum_sha256": sampleproduct.Checksum(art)},
 		},
 		"services": []map[string]any{
 			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "none", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
-	}, map[string]string{"/app.bin": art})
+	}, map[string]string{"app.bin": art})
 	freshID := "fresh-importing-row-2"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, status, manifest_sha256, manifest_json, created_by, created_at
@@ -439,17 +407,17 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 	const script = "echo $ZONE $PRIVATE"
 	importDoc := func(doc string, status int) {
 		t.Helper()
-		path := writeB16Fixture(t, h.KitRoot, "bundle", map[string]any{
+		path := sampleproduct.WriteManifest(t, h.KitRoot, "bundle", map[string]any{
 			"formatVersion": 2, "product": "orders", "name": "订单", "version": "1.0",
 			"services":    []map[string]any{{"name": "api", "app": "orders", "tier": "M2", "templateRef": "install", "artifactRefs": []string{"art-install"}}},
-			"artifactory": []map[string]any{{"id": "art-install", "name": "install.json", "type": "file", "service_name": "api", "version": "1", "path": "/install.json", "size": len(doc), "checksum_sha256": sha256Hex(doc)}},
+			"artifactory": []map[string]any{{"id": "art-install", "name": "install.json", "type": "file", "service_name": "api", "version": "1", "path": "install.json", "size": len(doc), "checksum_sha256": sampleproduct.Checksum(doc)}},
 			"parameters": []map[string]any{
 				{"key": "ZONE", "scope": "environment", "type": "string", "defaultValue": "region"},
 				{"key": "ZONE", "scope": "service", "service": "api", "type": "string", "defaultValue": "service-region"},
 				{"key": "PRIVATE", "scope": "service", "service": "api", "type": "secret", "defaultValue": "hidden-value"},
 			},
-			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(script)}},
-		}, map[string]string{"/install.json": doc, "/install.sh": script})
+			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(script)}},
+		}, map[string]string{"install.json": doc, "install.sh": script})
 		var raw json.RawMessage
 		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{ManifestRelPath: path}, status, &raw)
 		if status != http.StatusCreated {
@@ -463,7 +431,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			var pv version.ProductVersion
 			if err := json.Unmarshal(raw, &pv); err != nil || pv.ID == "" ||
 				len(pv.Services) != 1 || pv.Services[0].TemplateRef != "install" ||
-				len(pv.Scripts) != 1 || pv.Scripts[0].SHA256 != sha256Hex(script) ||
+				len(pv.Scripts) != 1 || pv.Scripts[0].SHA256 != sampleproduct.Checksum(script) ||
 				len(pv.Artifacts) != 1 || pv.Artifacts[0].Size == 0 {
 				t.Fatalf("%s lost version metadata: %v", endpoint, err)
 			}
@@ -495,7 +463,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		`{"steps":[]}`,
 		`{"steps":[{"stepType":"script","script":"echo hidden"}]}`,
 		`{"steps":[{"type":"serviceCheck"}]}`,
-		`{"steps":[{"type":"sqlTool","config":{"sqlFile":"/init.sql","password":"hidden"}}]}`,
+		`{"steps":[{"type":"sqlTool","config":{"sqlFile":"init.sql","password":"hidden"}}]}`,
 		`{"steps":[{"type":"script","config":{"scriptContent":"echo ready","params":{"count":1}}}]}`,
 		`{"steps":[{"type":"sleepStep","config":{"seconds":-1}}]}`,
 		`{"steps":[{"type":"startStep","policy":{"retryIntervalSeconds":-1}}]}`,
@@ -541,10 +509,10 @@ func TestArtifactNamesDistinctPostgres(t *testing.T) {
 	var artifacts []map[string]string
 	files := map[string]string{}
 	for _, c := range cases {
-		artifacts = append(artifacts, map[string]string{"id": c.id, "type": "package", "path": c.file, "checksum_sha256": sha256Hex(c.content)})
+		artifacts = append(artifacts, map[string]string{"id": c.id, "type": "package", "path": c.file, "checksum_sha256": sampleproduct.Checksum(c.content)})
 		files[c.file] = c.content
 	}
-	rel := writeB16Fixture(t, h.KitRoot, "distinct", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "distinct", map[string]any{
 		"formatVersion": 2, "product": "example", "version": "1.0.0", "name": "独立存储", "artifactory": artifacts,
 		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
 	}, files)
@@ -568,7 +536,7 @@ func TestVersionComponentIdentity(t *testing.T) {
 	if d := digest(); d.SQLDigest != "" || d.SQLRollbackDigest != "" || d.ContainerManifestDigest != "" {
 		t.Error("a file name is not a content digest")
 	}
-	v.Files = []version.VersionFile{{ServiceName: "api", Kind: "sql", RelPath: "db.sql", SHA256: sha256Hex("SELECT 1")}}
+	v.Files = []version.VersionFile{{ServiceName: "api", Kind: "sql", RelPath: "db.sql", SHA256: sampleproduct.Checksum("SELECT 1")}}
 	before := digest()
 	service.SQLVersion = "2"
 	if next := digest(); next.SQLDigest != before.SQLDigest || next.Combined == before.Combined || len(next.ChangesFrom(before)) != 1 {
@@ -591,7 +559,7 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 	files := []struct{ kind, name, path string }{{"sql", "db", "init.sql"}, {"sql_rollback", "db", "undo.sql"}, {"container_manifest", "web", "web.yaml"}}
 	for _, f := range files {
 		run(`INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- VALUES($1,'v',$2,$1,$3,$4,'test')`, f.kind, f.name, f.path, sha256Hex("test"))
+ VALUES($1,'v',$2,$1,$3,$4,'test')`, f.kind, f.name, f.path, sampleproduct.Checksum("test"))
 	}
 	load := func() error { _, err := h.Server.Versions.GetReadyVersion(t.Context(), "v"); return err }
 	if err := load(); err != nil {
@@ -606,7 +574,7 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 		if load() == nil {
 			t.Errorf("empty %s digest accepted", f.kind)
 		}
-		run(`UPDATE delivery_version_files SET sha256=$2 WHERE kind=$1`, f.kind, sha256Hex("test"))
+		run(`UPDATE delivery_version_files SET sha256=$2 WHERE kind=$1`, f.kind, sampleproduct.Checksum("test"))
 	}
 	run(`DELETE FROM delivery_version_files WHERE kind='sql_rollback'`)
 	if load() == nil {
@@ -618,9 +586,9 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 func TestInvalidContainerManifestBeforeImportPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	body := map[string]any{"formatVersion": 2, "product": "early", "version": "1.0.0",
-		"services": []map[string]any{{"name": "orders", "app": "early", "tier": "M3", "deployMode": "container", "containerManifest": "/svc.yaml"}}}
+		"services": []map[string]any{{"name": "orders", "app": "early", "tier": "M3", "deployMode": "container", "containerManifest": "svc.yaml"}}}
 	for _, content := range []string{"", "kind: ConfigMap", "kind: Namespace\nmetadata: {name: cluster}", "kind: Secret\nstringData: {password: fixture-private}\n---\nmetadata: ["} {
-		rel := writeB16Fixture(t, h.KitRoot, "early/1", body, map[string]string{"/svc.yaml": content})
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "early/1", body, map[string]string{"svc.yaml": content})
 		resp := h.DoRaw("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
 		raw, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -629,6 +597,6 @@ func TestInvalidContainerManifestBeforeImportPostgres(t *testing.T) {
 		}
 	}
 	const good = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: example}\ndata: {url: '${URL}'}\n---\nkind: Service\nmetadata: {name: orders}\n"
-	rel := writeB16Fixture(t, h.KitRoot, "early/1", body, map[string]string{"/svc.yaml": good})
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "early/1", body, map[string]string{"svc.yaml": good})
 	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, nil)
 }

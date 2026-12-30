@@ -404,9 +404,9 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	h := sitePlanVersions(t)
 	ctx := t.Context()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest,default_replicas,default_spec)
- VALUES('s-api','next','api','dual','/api.yaml',3,'{"cpu":"200m"}'),('s-sql','next','sql','database','',1,'{}');
+ VALUES('s-api','next','api','dual','api.yaml',3,'{"cpu":"200m"}'),('s-sql','next','sql','database','',1,'{}');
  INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT 'api-file','next','api','container_manifest','/api.yaml',encode(sha256(convert_to(content,'UTF8')),'hex'),content
+ SELECT 'api-file','next','api','container_manifest','api.yaml',encode(sha256(convert_to(content,'UTF8')),'hex'),content
  FROM (VALUES (E'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n')) f(content);
  INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,required,default_value)
  VALUES('prod','next','service','api','PROD_USER','secret',true,'hidden-default'),
@@ -430,7 +430,7 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	req := site.SavePlanRequest{ProjectID: "demo", Product: "app", VersionID: "next", Bindings: []site.ServiceBinding{{ServiceName: "api", TargetKind: "container", Replicas: 4}}, Parameters: []site.ParamValueInput{{Key: "PORT", Value: "8090"}}}
 	v = site.SitePlanView{}
 	h.API("PUT", url, req, 200, &v)
-	if len(v.ValidationErrors) != 0 || len(v.Services) != 1 || v.Services[0].TargetKind != "container" || v.Services[0].ContainerManifest != "/api.yaml" || v.Bindings[0].Replicas != 4 {
+	if len(v.ValidationErrors) != 0 || len(v.Services) != 1 || v.Services[0].TargetKind != "container" || v.Services[0].ContainerManifest != "api.yaml" || v.Bindings[0].Replicas != 4 {
 		t.Fatalf("save lost project scope services=%+v issues=%v bindings=%d", v.Services, v.ValidationErrors, len(v.Bindings))
 	}
 	req.Parameters = []site.ParamValueInput{{Key: "DB_ONLY", Scope: "service", Service: "sql", Value: "never"}}

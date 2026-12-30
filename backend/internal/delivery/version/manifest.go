@@ -26,6 +26,7 @@ import (
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 var (
@@ -213,7 +214,7 @@ var BuiltinPlanningParams = map[string]bool{
 // 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
 // optional Ed25519 signature (Decision D3 & D4).
 func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
-	if len(raw) == 0 || len(raw) > 8<<20 {
+	if len(raw) == 0 || len(raw) > maxVersionFileBytes {
 		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
 	var m ManifestV2
@@ -252,7 +253,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		a.ID = strings.TrimSpace(a.ID)
 		a.Type = strings.ToLower(strings.TrimSpace(a.Type))
 		a.ServiceName = strings.TrimSpace(a.ServiceName)
-		a.Path = strings.TrimSpace(a.Path)
 		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 		if a.ID == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
@@ -260,7 +260,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if strings.ContainsAny(a.ID, "/\\\x00") {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
-		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
+		if !kitPath(a.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
@@ -306,9 +306,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
-		s.SQLFile = strings.TrimSpace(s.SQLFile)
-		s.SQLRollbackFile = strings.TrimSpace(s.SQLRollbackFile)
-		s.ContainerManifest = strings.TrimSpace(s.ContainerManifest)
 		s.Connection = strings.TrimSpace(s.Connection)
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
 		if s.Name == "" {
@@ -350,9 +347,9 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			}
 			templateRefs[s.TemplateRef] = true
 		}
-		if cm := strings.TrimSpace(s.ContainerManifest); cm != "" {
-			if strings.ContainsAny(cm, "\r\n\x00\\") || strings.Contains(cm, "apiVersion:") || strings.Contains(cm, "..") {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 containerManifest 必须是版本包内的相对文件路径，不支持直接内联 YAML", s.Name))
+		for _, ref := range s.files() {
+			if ref.path != "" && !kitPath(ref.path) {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 必须是版本包内的相对文件路径", s.Name, ref.kind))
 			}
 		}
 		if s.DefaultReplicas <= 0 {
@@ -397,7 +394,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if !sha256HexPattern.MatchString(sc.SHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
 		}
-		if sc.Path == "" || strings.Contains(sc.Path, "..") || strings.ContainsAny(sc.Path, "\x00\\") {
+		if !kitPath(sc.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
 		}
 	}
@@ -417,8 +414,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
 	}
 
-	sum := sha256.Sum256(raw)
-	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+	return m, store.SHA256Hex(raw), signedVerified, nil
 }
 
 func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error {
@@ -674,7 +670,7 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 // Only the owning import can publish this directory. On failure the owner
 // removes the entire stage, including any interrupted file.
 func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
-	rel := filepath.FromSlash(strings.TrimPrefix(a.Path, "/"))
+	rel := filepath.FromSlash(a.Path)
 	f, err := src.Open(rel)
 	if err != nil {
 		return fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)

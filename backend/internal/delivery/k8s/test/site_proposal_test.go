@@ -32,10 +32,10 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	for _, id := range []string{"shared", "latest", "other", "pending"} {
 		for _, name := range []string{"web", "api", "unbound", "corrupt"} {
 			source := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {value: " + id + "}\n"
-			digest := shaHex(source)
+			digest := sampleproduct.Checksum(source)
 			if name == "corrupt" {
 				// 元数据格式正常，只有读取正文时才能发现内容不符。
-				digest = shaHex(source + "# changed\n")
+				digest = sampleproduct.Checksum(source + "# changed\n")
 			}
 			exec(`INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
  VALUES($1,$2,$3,'container','manifest.yaml')`, id+"-"+name, id, name)
@@ -113,13 +113,13 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	var artifacts, services []map[string]any
 	files := map[string]string{}
 	for _, name := range []string{"web", "cache", "unplanned"} {
-		path := "/" + name + ".yaml"
+		path := name + ".yaml"
 		body := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {mode: local}\n"
 		files[path] = body
-		artifacts = append(artifacts, map[string]any{"id": name, "type": "image", "name": name, "service_name": name, "version": "1.0.0", "path": path, "checksum_sha256": shaHex(body), "size": len(body)})
+		artifacts = append(artifacts, map[string]any{"id": name, "type": "image", "name": name, "service_name": name, "version": "1.0.0", "path": path, "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)})
 		services = append(services, map[string]any{"name": name, "app": "proposal", "tier": "M3", "deployMode": "container", "artifactRefs": []string{name}, "containerManifest": path})
 	}
-	rel := writeK8sManifestFixture(t, h.KitRoot, "proposal/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "proposal/1.0.0", map[string]any{
 		"formatVersion": 2, "product": "proposal", "version": "1.0.0", "artifactory": artifacts, "services": services,
 	}, files)
 	var pv version.ProductVersion
