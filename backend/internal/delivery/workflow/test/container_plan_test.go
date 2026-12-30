@@ -18,16 +18,18 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
  VALUES('container-v','container-product','1.0','sample')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
  SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
-	planExec(t, h.DB, `INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256('kind: ConfigMap'::bytea),'hex'),'kind: ConfigMap'
- FROM delivery_version_services WHERE version_id='container-v'`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'active-'||n,$1,'svc-'||n,1,'active',
+	// 版本基线与已有修订完全相同，不能因重新生成计划而多出提议。
+	planExec(t, h.DB, `WITH files AS (SELECT id,version_id,service_name,container_manifest,
  'apiVersion: v1
 kind: ConfigMap
-metadata: {name: config-'||n||'}
+metadata: {name: config-'||position||'}
 data:
-  title: "${TITLE}"','fixture' FROM generate_series(1,$2::int) n`, h.EnvID, count)
+  title: "${TITLE}"' AS content FROM delivery_version_services WHERE version_id='container-v')
+ INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256(content::bytea),'hex'),content FROM files`)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
+ SELECT replace(service_name,'svc-','active-'),$1,service_name,1,'active',content,sha256
+ FROM delivery_version_files WHERE version_id='container-v'`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
 	var p workflow.Project

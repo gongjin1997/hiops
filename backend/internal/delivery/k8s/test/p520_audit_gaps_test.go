@@ -21,8 +21,7 @@ import (
 
 // TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres verifies P5-20 #4a:
 //   - ParseAndValidateManifestV2 and HTTP version import reject inline YAML (\n or apiVersion:) in containerManifest;
-//   - ProposeManifestsOnVersionImport creates pending proposals ONLY for environments planning that product+service
-//     (no cross-product collision);
+//   - Only a site plan for the selected product and version may propose an update.
 //   - IgnoreProposal clears the pending precheck block while preserving the active revision.
 func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -96,9 +95,14 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		t.Fatalf("P5-20 #4a: unrelated product changed proposal state: active=%s pending=%d", afterBeta.ID, afterBeta.Pending)
 	}
 
-	// Importing prod-alpha 1.1.0 creates a pending proposal. D-12: with activeA1 adopted the
-	// precheck only warns; ignoring the proposal clears the warning and keeps activeA1.
+	// 引入新版本不触碰环境清单。保存该版本的目标后，已采用的修订仍然有效。
 	vA2 := importProd("p520-4a-a2", "prod-alpha", "1.1.0", mA2)
+	if rev := readPlanRevision(t, h, envID, "shared-web"); rev.Pending != 0 || rev.ID != activeA1.ID {
+		t.Fatal("import modified the environment")
+	}
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
+		"product": "prod-alpha", "versionId": vA2.ID, "bindings": []map[string]any{{"serviceName": "shared-web", "replicas": 1}},
+	}, http.StatusOK, nil)
 	rPCWarn, bPCWarn := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": vA2.ID})
 	if rPCWarn.StatusCode != http.StatusCreated || !strings.Contains(string(bPCWarn), `"gateSatisfied":true`) || !strings.Contains(string(bPCWarn), "待确认的修订提议") {
 		t.Fatalf("expected a passing precheck that warns about the pending 1.1.0 proposal, got (%d): %s", rPCWarn.StatusCode, bPCWarn)

@@ -23,12 +23,13 @@ type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []str
 
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
-	ProjectServices func(context.Context, *sql.Tx, string, PlanSelection, bool) ([]string, error)
-	DB              *sql.DB
-	CredentialKey   string
-	VersionService  *version.Service
-	PrecheckMaxAge  time.Duration
-	Routes          *httpx.RouteRegistry
+	ProposeManifests func(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error)
+	ProjectServices  func(context.Context, *sql.Tx, string, PlanSelection, bool) ([]string, error)
+	DB               *sql.DB
+	CredentialKey    string
+	VersionService   *version.Service
+	PrecheckMaxAge   time.Duration
+	Routes           *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
@@ -39,7 +40,6 @@ type Options struct {
 // Service owns environment deployment planning, prechecks, and live inventory ledger.
 type Service struct {
 	Options
-	OnSitePlanSaved func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
 
 // NewService creates a Site Service instance.
@@ -202,6 +202,19 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if err != nil {
 		return SitePlanView{}, err
 	}
+	if pv != nil && s.ProposeManifests != nil {
+		var containers []string
+		for _, b := range req.Bindings {
+			if b.TargetKind == "container" {
+				containers = append(containers, b.ServiceName)
+			}
+		}
+		if len(containers) != 0 {
+			if _, err := s.ProposeManifests(ctx, tx, envID, req.Product, req.VersionID, containers, actorID); err != nil {
+				return SitePlanView{}, fmt.Errorf("准备现场容器清单失败: %w", err)
+			}
+		}
+	}
 	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
 		"product":   req.Product,
 		"versionId": req.VersionID,
@@ -212,9 +225,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	}
 	if err := tx.Commit(); err != nil {
 		return SitePlanView{}, err
-	}
-	if s.OnSitePlanSaved != nil {
-		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
 	if pv != nil {
 		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)

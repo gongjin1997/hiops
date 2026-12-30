@@ -795,41 +795,18 @@ func TestVersionRegistrationSameDigestDifferentRulesPostgres(t *testing.T) {
 	}
 }
 
-func TestVersionRegistrationSyncOnlyPostgres(t *testing.T) {
+func TestVersionRegistrationRejectUnknownFieldsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	var pv version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
 	path := n06Scripts(h.EnvID, pv.ID) + "/register"
-	req := map[string]any{"syncOnly": true}
-	reader, _ := n06Account(t, h, "sync-reader", h.EnvID, "read")
 	before := registrationSnapshot(t, h)
-	registrationAPI(t, reader.h, "POST", path, req, 403, nil)
-	registrationAPI(t, h, "POST", path, req, 409, nil) // Still pending. A stale UI cannot register in recovery mode.
-	registrationAPI(t, h, "POST", path, map[string]any{"syncOnly": true, "executeUser": "sample-runner"}, 422, nil)
-	registrationAPI(t, h, "POST", path, map[string]any{"syncOnly": true, "comment": "test"}, 422, nil)
-	for _, raw := range []string{`{"syncOnly":null}`, `{"syncOnly":true,"SyncOnly":false}`} {
+	for _, raw := range []string{`{"unknown":true}`, `{"comment":null}`, `{"comment":"a","Comment":"b"}`} {
 		registrationAPI(t, h, "POST", path, json.RawMessage(raw), 400, nil)
 	}
 	if before != registrationSnapshot(t, h) {
-		t.Fatal("a rejected retry changed script registration")
-	}
-	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 200, nil)
-	// A matching live script is reusable even before an explicit version link
-	// exists. Retrying template/manifest sync must not recreate this link.
-	if _, err := h.DB.ExecContext(t.Context(), `DELETE FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
-		t.Fatal(err)
-	}
-	before = registrationSnapshot(t, h)
-	for range 2 {
-		var got registeredView
-		registrationAPI(t, h, "POST", path, req, 200, &got)
-		if !got.AllApproved || len(got.Items) != 4 || got.Items[0].ExecuteUser == nil || *got.Items[0].ExecuteUser != "sample-runner" {
-			t.Fatal("retry returned a changed identity")
-		}
-	}
-	if before != registrationSnapshot(t, h) {
-		t.Fatal("retry modified approval, script, registry revision or registration audit")
+		t.Fatal("a rejected request changed script registration")
 	}
 }
 

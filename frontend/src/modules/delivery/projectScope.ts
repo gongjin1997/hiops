@@ -1,3 +1,4 @@
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { useState } from 'react'
 import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
@@ -75,7 +76,7 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
     id,
     () => generateProjectPlan(env, id, { expectedProjectUpdatedAt: updatedAt || undefined }),
     {
-      invalidate,
+      invalidate: [...invalidate, ...manifestInvalidations(env)],
       success: msg.delivery.detail.actionDone.plan,
     },
   )

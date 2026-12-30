@@ -100,13 +100,6 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
 	svc := *h.Server.Sites
-	var callbacks int
-	svc.OnSitePlanSaved = func(_ context.Context, env, product, _ string, bindings []site.ServiceBinding, _ string) {
-		callbacks++
-		if env != h.EnvID || product != "local" || len(bindings) != 1 || bindings[0].ServiceName != "api" || bindings[0].Replicas != 2 {
-			t.Error("callback must use the saved service identity and replica count")
-		}
-	}
 	req := site.SavePlanRequest{
 		Product:  " local ",
 		Bindings: []site.ServiceBinding{{ServiceName: " api ", Hosts: []string{"a", "b"}}},
@@ -123,8 +116,8 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	if req.Bindings[0].ServiceName != " api " || req.Bindings[0].Replicas != 0 || req.Parameters[0].Key != " PORT " || req.Parameters[1].Scope != " service " {
 		t.Fatal("save mutated input")
 	}
-	if callbacks != 1 || len(view.Bindings) != 1 || view.Bindings[0].ServiceName != "api" || view.Bindings[0].Replicas != 2 {
-		t.Fatalf("callbacks=%d bindings=%d", callbacks, len(view.Bindings))
+	if len(view.Bindings) != 1 || view.Bindings[0].ServiceName != "api" || view.Bindings[0].Replicas != 2 {
+		t.Fatalf("bindings=%v", view.Bindings)
 	}
 	values, err := readSavedValues(t, h, "local")
 	if err != nil || values["environment||PORT"] != "global" || values["service|api|PORT"] != "local-1" || values["service|worker|PORT"] != "local-2" {
@@ -135,7 +128,6 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	svc.OnSitePlanSaved = nil
 	seed := sitePlanInput("app")
 	initial, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
 	if err != nil {
@@ -208,8 +200,6 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 func TestSitePlanBatchShortPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	calls := 0
-	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 	for _, check := range []struct{ name, event, table, condition string }{
 		{"bindings", "UPDATE", "delivery_site_service_bindings", "NEW.service_name='web'"},
 		{"params", "UPDATE", "delivery_site_param_values", "NEW.param_key='SECOND'"},
@@ -222,12 +212,11 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 			if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
 				t.Fatal(err)
 			}
-			before := calls
 			defer testkit.SkipWrite(t, h.DB, check.event, check.table, check.condition)()
 			req.Bindings[0].Replicas, req.Bindings[1].Replicas = 5, 6
 			req.Parameters[0].Value, req.Parameters[1].Value = "updated", "updated"
 			view, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
-			if err == nil || view.EnvID != "" || calls != before {
+			if err == nil || view.EnvID != "" {
 				t.Fatal("incomplete write reported as saved")
 			}
 			var changes, events int
@@ -254,7 +243,6 @@ func waitForPlanWriter(t *testing.T, tx *sql.Tx) {
 func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	svc.OnSitePlanSaved = nil
 	req := sitePlanInput("waiting")
 	if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
 		t.Fatal(err)

@@ -468,10 +468,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A pending proposal cannot become active merely by previewing it.
-	pending, added, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "local", "platform-72", "v3", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")
-	if err != nil || !added {
-		t.Fatalf("create proposal: %v", err)
-	}
+	pending := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "platform-72", "v3", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")
 	var member struct {
 		Account           struct{ ID string }
 		TemporaryPassword string

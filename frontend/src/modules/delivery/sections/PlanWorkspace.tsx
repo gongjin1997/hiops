@@ -1,3 +1,4 @@
+import { ServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
@@ -372,7 +373,17 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                   case 'database':
                     return <Mono>{P.databaseTarget(r.connection ?? '', r.sqlFile ?? '')}</Mono>
                   case 'container':
-                    return <Mono>{r.containerManifest || P.containerTarget}</Mono>
+                    return (
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Mono>{r.containerManifest || P.containerTarget}</Mono>
+                        <ServiceManifest
+                          env={env}
+                          service={r.name}
+                          version={activeVersionId}
+                          readOnly={!!project?.planFrozen}
+                        />
+                      </div>
+                    )
                   case 'external':
                     return msg.common.empty
                   default:

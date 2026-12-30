@@ -12,7 +12,7 @@ import (
 // submittedPlan 对照本次请求的下标。只拒绝本次提交的无效引用，允许修正其他字段。
 type submittedPlan struct{ bindings, parameters map[string]int }
 
-// Read, write and post-commit callbacks must all use the same identity.
+// The saved targets and manifest proposals must use the same identity.
 // Normalize copies so callers can reuse their drafts, including after errors.
 func normalizePlanInputs(envID string, req *SavePlanRequest, pv *version.SitePlanVersion, fe *httpx.FieldErrors) submittedPlan {
 	req.Bindings = slices.Clone(req.Bindings)

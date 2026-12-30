@@ -15,7 +15,6 @@ import {
   importPlatformVersion,
   setVersionDisabled,
   useVersionPage,
-  versionSyncKeys,
   type ProductVersionListItem,
 } from '../api'
 import {
@@ -286,7 +285,7 @@ function ImportDialog({
       })
     },
     {
-      invalidate: [deliveryKeys.envVersions(env), ...versionSyncKeys(env), [env, 'ops', 'scripts']],
+      invalidate: [deliveryKeys.envVersions(env), [env, 'ops', 'scripts']],
       form,
       errorToast: false,
       success: (pv) => (pv.notice ? '' : R.imported),

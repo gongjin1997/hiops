@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+
 	"hiops/internal/store"
-	"log/slog"
 
 	"github.com/lib/pq"
 )
@@ -145,41 +146,25 @@ type ManifestBaseline struct {
 	VersionID, Version, ServiceName, Content string
 }
 
-// SitePlanManifests selects one visible version before filtering its services.
-// Omitting the version means the latest visible version of this product,
-// not an older release that happens to have a matching file.
-func SitePlanManifests(ctx context.Context, db *sql.DB, product, versionID string, services []string) ([]ManifestBaseline, error) {
-	if product == "" || len(services) == 0 {
+// SitePlanManifests 只读取当前规划点名的版本和容器服务。
+func SitePlanManifests(ctx context.Context, tx *sql.Tx, product, versionID string, services []string) ([]ManifestBaseline, error) {
+	if product == "" || versionID == "" || len(services) == 0 {
 		return nil, nil
 	}
-	var files []ManifestBaseline
-	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
-		var file ManifestBaseline
+	return store.Rows(ctx, tx, func(rows *sql.Rows, file *ManifestBaseline) error {
 		var path, digest string
 		if err := rows.Scan(&file.VersionID, &file.Version, &file.ServiceName, &path, &file.Content, &digest); err != nil {
 			return err
 		}
 		if _, err := checkVersionFileDigest(path, "container_manifest", file.Content, digest); err != nil {
-			// A damaged file must not suppress another service's valid proposal.
-			slog.WarnContext(ctx, "ignoring inconsistent container baseline", "versionId", file.VersionID, "service", file.ServiceName)
-			return nil
+			return fmt.Errorf("服务 %s 的产品清单校验失败: %w", file.ServiceName, err)
 		}
-		files = append(files, file)
 		return nil
-	}, `WITH selected AS (
- SELECT id,version FROM delivery_product_versions
- WHERE `+readyVersion+` AND product=$1 AND ($2='' OR id=$2)
- ORDER BY created_at DESC,id DESC LIMIT 1
-)
- SELECT v.id,v.version,s.service_name,f.rel_path,f.content,f.sha256
- FROM selected v JOIN delivery_version_services s ON s.version_id=v.id
+	}, `SELECT v.id,v.version,s.service_name,f.rel_path,f.content,f.sha256
+ FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
  JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest'
- WHERE s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
+ WHERE v.product=$1 AND v.id=$2 AND `+readyVersion+` AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
-	if err != nil {
-		return nil, err
-	}
-	return files, nil
 }
 
 // ServiceKey identifies a service in an imported version. One project

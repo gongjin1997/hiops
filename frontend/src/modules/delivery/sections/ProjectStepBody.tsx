@@ -1,3 +1,4 @@
+import { ServiceManifest } from './ServiceManifest'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -711,16 +712,29 @@ function PrecheckStep({
           {
             ...planNote,
             title: D.precheck.planCols.reason,
-            render: (_, r) =>
-              openIssue(r) ? (
-                <span className="text-destructive">
-                  <OneLine value={D.precheck.planIssue(r.planIssue ?? '')} />
-                </span>
-              ) : (
-                <OneLine
-                  value={remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : '')}
-                />
-              ),
+            render: (_, r) => (
+              <div className="flex min-w-0 items-center gap-2">
+                {r.targetKind === 'container' && r.action !== 'remove' && r.action !== 'skip' && (
+                  <ServiceManifest
+                    env={env}
+                    service={r.serviceName}
+                    version={r.toVersionId}
+                    readOnly={readOnly || project.planFrozen || scope.blocked}
+                  />
+                )}
+                {openIssue(r) ? (
+                  <span className="min-w-0 text-destructive">
+                    <OneLine value={D.precheck.planIssue(r.planIssue ?? '')} />
+                  </span>
+                ) : (
+                  <OneLine
+                    value={
+                      remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : '')
+                    }
+                  />
+                )}
+              </div>
+            ),
           },
         ]}
         data={rows}

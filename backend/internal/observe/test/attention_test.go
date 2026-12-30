@@ -83,10 +83,7 @@ func enableOverviewCluster(t *testing.T, h *sampleproduct.ClusterHarness, env st
 func propose(t *testing.T, h *sampleproduct.ClusterHarness, env, ver string) k8s.ManifestRevision {
 	t.Helper()
 	source := "apiVersion: v1\nkind: Secret\nmetadata: {name: sample}\nstringData: {example: fixture-private-" + ver + "}\n"
-	rev, _, err := k8s.CreateVersionProposal(t.Context(), h.DB, env, "网关-a", ver, ver, source, "initial-admin")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rev := sampleproduct.SeedManifestProposal(t, h, env, "网关-a", ver, ver, source, "initial-admin")
 	return rev
 }
 

@@ -1,0 +1,93 @@
+package k8s
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/store"
+
+	"github.com/lib/pq"
+)
+
+// 人工编辑、采用和两种规划操作对同一服务使用同一把锁。统一按锁键排序，
+// 等待结束后用下一条语句读出新的修订和人工决定。
+func lockServices(ctx context.Context, tx *sql.Tx, env string, names []string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(k) FROM (
+ SELECT DISTINCT hashtext('k8s_manifest:' || $1 || ':' || name) AS k
+ FROM unnest($2::text[]) AS t(name) ORDER BY k) locks`, env, pq.Array(names))
+	return err
+}
+
+// ProposeBaselinesTx 只随当前环境的现场规划或工程计划提交，不改变已采用的修订。
+func ProposeBaselinesTx(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error) {
+	files, err := version.SitePlanManifests(ctx, tx, product, versionID, services)
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	return AddProposalsTx(ctx, tx, env, files, actor)
+}
+
+// AddProposalsTx 对已有相同内容和同版本已处理的提议幂等。只查修订号和摘要，
+// 不读取现场清单正文。每批每个服务只能有一个目标版本。
+func AddProposalsTx(ctx context.Context, tx *sql.Tx, env string, files []version.ManifestBaseline, actor string) (map[string]int, error) {
+	if strings.TrimSpace(env) == "" {
+		return nil, errors.New("生成容器清单提议需要指定环境")
+	}
+	names, digests, versions := make([]string, len(files)), make([]string, len(files)), make([]string, len(files))
+	byName := make(map[string]int, len(files))
+	for i, file := range files {
+		if _, ok := byName[file.ServiceName]; ok || file.ServiceName == "" || file.VersionID == "" {
+			return nil, errors.New("容器清单提议需要唯一的服务和明确的版本")
+		}
+		byName[file.ServiceName] = i
+		names[i], digests[i], versions[i] = file.ServiceName, sha256String(file.Content), file.VersionID
+	}
+	if err := lockServices(ctx, tx, env, names); err != nil {
+		return nil, err
+	}
+	type next struct {
+		name     string
+		revision int
+	}
+	// 同一次读取同时决定新提议和计划行上的待确认数量。
+	pending := make(map[string]int, len(files))
+	var add []next
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var it next
+		var count int
+		var exists bool
+		if err := row.Scan(&it.name, &it.revision, &count, &exists); err != nil {
+			return err
+		}
+		if !exists {
+			add = append(add, it)
+			count++
+		}
+		pending[it.name] = count
+		return nil
+	}, `SELECT f.name,coalesce(max(r.revision),0)+1,count(*) FILTER (WHERE r.status='pending'),
+ count(*) FILTER (WHERE r.content_sha256=f.sha AND (r.status IN ('active','pending') OR r.source_version_id=f.version_id))>0
+ FROM unnest($2::text[],$3::text[],$4::text[]) AS f(name,sha,version_id)
+ LEFT JOIN delivery_k8s_manifest_revisions r ON r.environment_id=$1 AND r.service_name=f.name
+ GROUP BY f.name ORDER BY f.name`, env, pq.Array(names), pq.Array(digests), pq.Array(versions))
+	if err != nil {
+		return nil, err
+	}
+	err = store.CopyRows(ctx, tx, "delivery_k8s_manifest_revisions", []string{
+		"id", "environment_id", "service_name", "revision", "status", "content", "content_sha256",
+		"source_kind", "source_version_id", "source_version", "summary", "created_by",
+	}, add, func(_ int, it next) ([]any, error) {
+		idx := byName[it.name]
+		file := files[idx]
+		if _, err := ValidateManifestYAML([]byte(file.Content)); err != nil {
+			return nil, fmt.Errorf("服务 %s 的容器清单无效: %w", it.name, err)
+		}
+		return []any{store.UID(), env, it.name, it.revision, RevisionStatusPending, file.Content, digests[idx],
+			"version_baseline", file.VersionID, file.Version, fmt.Sprintf("产品版本 %s 基线容器清单提议（待环境确认）", file.Version), actor}, nil
+	})
+	return pending, err
+}

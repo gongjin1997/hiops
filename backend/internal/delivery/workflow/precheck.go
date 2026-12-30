@@ -129,6 +129,13 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			return projectGate{issues: []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}}
 		}
 		check(p.TargetVersionID, p.TargetVersion)
+		if reviewParams && (!p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped) {
+			if changed, err := changedManifest(ctx, tx, p); err != nil {
+				result.issues = append(result.issues, precheckReadError()...)
+			} else if changed {
+				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Message: "生效容器清单已变化，请重新生成计划"})
+			}
+		}
 		return result
 	}
 	refs := version.Labels{}

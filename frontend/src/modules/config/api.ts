@@ -21,13 +21,10 @@ import type {
   ConfigLabel,
   ConfigLabelInput,
   EnvironmentSettings,
-  ManifestRevision,
   MasterDataCreateRequest,
   MasterDataInput,
   MasterDataItem,
-  SaveManifestRevisionRequest,
 } from '@/api/schema'
-import { manifestPath } from '@/domain/Manifests/requests'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -155,17 +152,6 @@ export const fileApi = {
     api.post<ConfigFile>(envApi(env, '/config-center/files'), body),
   update: (env: string, id: string, body: { expectedVersion: number; content: string }) =>
     api.put<ConfigFile>(envApi(env, `/config-center/files/${enc(id)}`), body),
-}
-
-// ---------- 容器清单修订（P5-20 第 4 项 / B24） ----------
-
-export const k8sManifestApi = {
-  create: (env: string, service: string, body: SaveManifestRevisionRequest) =>
-    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
-  adopt: (env: string, service: string, id: string) =>
-    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
-  ignore: (env: string, service: string, id: string) =>
-    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/ignore`, {}),
 }
 
 // ---------- 基础数据 ----------

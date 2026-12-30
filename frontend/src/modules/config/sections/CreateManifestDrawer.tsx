@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { CodeEditor } from '@/domain/Code/Code'
-import { manifestKeys } from '@/domain/Manifests/requests'
+import { manifestInvalidations, k8sManifestApi } from '@/domain/Manifests/requests'
 import { VersionChoice } from '@/domain/VersionChoice/VersionChoice'
 import { msg } from '@/i18n'
 import { serviceHref } from '@/lib/env/product'
@@ -12,7 +12,6 @@ import { errorText, useAction } from '@/lib/query/action'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { Link } from '@/lib/router'
-import { k8sManifestApi } from '../api'
 import { containsMask } from '../util'
 import {
   Button,
@@ -65,7 +64,7 @@ export function CreateManifestDrawer({
     ({ serviceName, summary, content }: Values) =>
       k8sManifestApi.create(env, serviceName, { content, summary: summary?.trim() }),
     {
-      invalidate: [manifestKeys.list(env)],
+      invalidate: manifestInvalidations(env),
       errorToast: false,
       form,
       fieldMap: (field) => (field === 'service' ? 'serviceName' : field),

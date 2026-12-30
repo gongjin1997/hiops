@@ -1,5 +1,7 @@
 import type {
   ManifestServiceList,
+  ManifestRevision,
+  SaveManifestRevisionRequest,
   ManifestRevisionList,
   ManifestPreview,
   ManifestPreviewRequest,
@@ -7,6 +9,8 @@ import type {
   ManifestPreviewVersions,
 } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
+import { useAction } from '@/lib/query/action'
+import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 
@@ -14,6 +18,9 @@ export const manifestKeys = {
   list: (env: string) => [env, 'config', 'k8s-manifests'] as const,
   revisions: (env: string, service: string) => [...manifestKeys.list(env), service] as const,
 }
+
+export const manifestInvalidations = (env: string) =>
+  [manifestKeys.list(env), [env, 'home', 'attention']] as const
 
 export const manifestPath = (env: string, service: string) =>
   envApi(env, '/k8s/manifests/' + enc(service))
@@ -59,3 +66,24 @@ export const readPreviewSnapshots = (
 
 export const previewManifest = (env: string, service: string, body: ManifestPreviewRequest) =>
   api.post<ManifestPreview>(manifestPath(env, service) + '/preview', body)
+
+export const k8sManifestApi = {
+  create: (env: string, service: string, body: SaveManifestRevisionRequest) =>
+    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
+  adopt: (env: string, service: string, id: string) =>
+    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
+  ignore: (env: string, service: string, id: string) =>
+    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/ignore`, {}),
+}
+
+export function useAdoptManifest(env: string, service: string, onSuccess: () => void) {
+  return useAction((id: string) => k8sManifestApi.adopt(env, service, id), {
+    invalidate: [
+      ...manifestInvalidations(env),
+      [env, 'delivery', 'project'],
+      [env, 'delivery', 'precheck'],
+    ],
+    success: msg.config.files.manifests.adopted,
+    onSuccess,
+  })
+}

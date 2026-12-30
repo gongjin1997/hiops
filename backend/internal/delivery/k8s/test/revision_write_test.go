@@ -18,10 +18,7 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 	h.API("POST", path, body, http.StatusCreated, &first)
 	propose := func(label string) string {
 		t.Helper()
-		rev, created, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "web", label, label, manifestV1+"\n# "+label, "actor")
-		if err != nil || !created {
-			t.Fatalf("%s proposal: created=%v err=%v", label, created, err)
-		}
+		rev := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", label, label, manifestV1+"\n# "+label, "actor")
 		return rev.ID
 	}
 	adopt, ignore := propose("one"), propose("two")

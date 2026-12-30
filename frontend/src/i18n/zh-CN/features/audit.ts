@@ -146,7 +146,6 @@ export const audit = {
     'product_version.import': '引入产品版本',
     'product_version.import_v1': '引入产品版本',
     'product_version.register_artifacts': '登记产品版本的制品',
-    'product_version.post_import_sync_failed': '产品版本引入后同步未完成',
     'delivery.archive.image.publish': '推送交付镜像',
     'delivery.service.deploy_mode.update': '更新服务的部署方式',
     'environment.registry.update': '更新环境镜像仓库',

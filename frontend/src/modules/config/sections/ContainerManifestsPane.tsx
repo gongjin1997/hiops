@@ -12,9 +12,14 @@ import { usePageCrumbs } from '@/lib/page/meta'
 import { errorText, useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
-import { manifestKeys, useManifestRevisions, useManifests } from '@/domain/Manifests/requests'
+import {
+  manifestInvalidations,
+  k8sManifestApi,
+  useAdoptManifest,
+  useManifestRevisions,
+  useManifests,
+} from '@/domain/Manifests/requests'
 import type { ManifestRevision } from '@/api/schema'
-import { k8sManifestApi } from '../api'
 import { isApiError } from '@/lib/request/errors'
 import { containsMask } from '../util'
 import { CreateManifestDrawer } from './CreateManifestDrawer'
@@ -229,7 +234,7 @@ function ManifestServiceDetail({
   const masked = containsMask(draft)
   const canSave = dirty && !masked && !!draft.trim()
 
-  const invalidate = [manifestKeys.list(env)]
+  const invalidate = manifestInvalidations(env)
   const save = useAction(() => k8sManifestApi.create(env, service, { content: draft }), {
     invalidate,
     errorToast: false,
@@ -241,21 +246,15 @@ function ManifestServiceDetail({
       setViewing(null)
     },
   })
-  const adopt = useAction((id: string) => k8sManifestApi.adopt(env, service, id), {
-    invalidate,
-    success: M.adopted,
-    onSuccess: () => {
-      setViewing(null)
-      setTab('content')
-    },
-  })
+  const showActive = () => {
+    setViewing(null)
+    setTab('content')
+  }
+  const adopt = useAdoptManifest(env, service, showActive)
   const ignore = useAction((id: string) => k8sManifestApi.ignore(env, service, id), {
     invalidate,
     success: M.ignored,
-    onSuccess: () => {
-      setViewing(null)
-      setTab('content')
-    },
+    onSuccess: showActive,
   })
 
   const confirmAdopt = (r: ManifestRevision) =>

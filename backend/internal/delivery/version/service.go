@@ -42,13 +42,9 @@ type Options struct {
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
-	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
-	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
-	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
-	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
 }
 
-// Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
+// Service manages immutable platform-scoped product versions,
 // streaming artifact verification/transfer, version diffing, unified software_artifacts
 // registration, and automatic environment script registration (Z5).
 type Service struct{ Options }
@@ -319,27 +315,12 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	if err := lock.root.Remove(filepath.Join(manifest.Product, manifest.Version, lock.marker(verID))); err != nil {
 		slog.Warn("版本已引入，移除暂存标记失败", "id", verID, "error", err)
 	}
-	lock.close() // Return the connection before hooks or reads from the pool.
+	lock.close()
 	if cleanedStale {
 		imported.Notice = "上次引入未完成，已清理"
 	}
 	if len(imported.Scripts) > 0 && len(targets) == 0 {
 		imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，未找到可用的环境脚本库，脚本未登记")
-	}
-	if s.OnVersionImported != nil {
-		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
-			slog.Warn("产品版本已引入，但后续容器清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
-			failed := actor.event("", "product_version.post_import_sync_failed", verID, map[string]any{
-				"product": imported.Product,
-				"version": imported.Version,
-				"stage":   "post_import_sync",
-			})
-			failed.Outcome = "failure"
-			if err := audit.RecordPlatform(ctx, s.DB, failed); err != nil {
-				slog.Warn("未能登记版本同步失败审计", "id", verID, "error", err)
-			}
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境容器清单同步失败，请在目标环境的版本详情中重试同步")
-		}
 	}
 	return imported, nil
 }

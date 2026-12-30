@@ -1,3 +1,4 @@
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
   CreateProjectRequest,
@@ -431,17 +432,10 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
     retry: false,
   })
 
-export const versionSyncKeys = (env: string) =>
-  [
-    [env, 'apps', 'step-types'],
-    [env, 'config', 'k8s-manifests'],
-    [env, 'home', 'attention'],
-  ] as const
-
 export const registerVersionScripts = (
   env: string,
   versionId: string,
-  body: Pick<RegisterVersionScriptsRequest, 'executeUser' | 'syncOnly'> = {},
+  body: Pick<RegisterVersionScriptsRequest, 'executeUser'> = {},
 ) =>
   api.post<VersionScriptsView>(
     envApi(env, `/product-versions/${enc(versionId)}/scripts/register`),
@@ -488,6 +482,7 @@ export const useSitePlan = (
 // 两个入口修改同一份规划，核对结果和工程可执行动作也要同步刷新。
 export function planInvalidations(env: string, product: string, projectId?: string) {
   return [
+    ...manifestInvalidations(env),
     [env, 'delivery', 'site-plan', product],
     [env, 'delivery', 'param-history'],
     ...(projectId

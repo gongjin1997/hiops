@@ -146,16 +146,19 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
-	items, pv, err := s.buildPlanItems(ctx, p, live, bindings)
+	items, versions, err := s.buildPlanItems(ctx, p, live, bindings)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
+	pv := versions[p.TargetVersionID]
 	if len(kept) > 0 {
 		items = retainPlanHistory(kept, items)
 	}
-	if p.TargetVersionID == "" && pv.ID != "" && p.Scenario != ScenarioRollback && p.Scenario != ScenarioDialingTest {
-		p.TargetVersionID, p.TargetVersion = pv.ID, pv.Version
+	containers, err := s.planContainers(ctx, p, items[len(kept):], versions)
+	if err != nil {
+		return DeliveryPlan{}, err
 	}
+	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
 	p.CurrentStep = "prepare"
 	if p.Scenario == ScenarioDialingTest {
 		p.CurrentStep = "execute"
@@ -165,7 +168,6 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	if len(kept) == 0 {
 		p.ParamSnapshotID = ""
 	}
-	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
 	if p.plansTargets() {
 		p.planningDigest = site.PlanningRevision(pv.Services, bindings, p.SelectedServices)
 	}
@@ -186,6 +188,9 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		if revision != p.planningDigest {
 			return DeliveryPlan{}, planChanged()
 		}
+	}
+	if err := containers.proposeTx(ctx, tx, p, actorID); err != nil {
+		return DeliveryPlan{}, err
 	}
 	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
 		return DeliveryPlan{}, err
@@ -224,7 +229,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	if err := tx.Commit(); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
-	return s.planView(ctx, p, items, map[string]version.ProductVersion{pv.ID: pv}), nil
+	return s.planView(ctx, p, items, versions), nil
 }
 
 // Retain the original order and sequence of successful rows, including

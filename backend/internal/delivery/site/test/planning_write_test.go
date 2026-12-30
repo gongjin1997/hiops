@@ -44,8 +44,6 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(part.name, func(t *testing.T) {
 			svc := *h.Server.Sites
-			calls := 0
-			svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 			req := sitePlanInput(part.name)
 			if part.table != "" {
 				defer testkit.SkipWrite(t, h.DB, "INSERT", part.table, part.condition)()
@@ -65,8 +63,8 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 				h.EnvID, req.Product).Scan(&remaining); err != nil {
 				t.Fatal(err)
 			}
-			if saveErr == nil || got.EnvID != "" || remaining != 0 || calls != 0 {
-				t.Fatalf("incomplete save: err=%v remaining=%d callbacks=%d", saveErr, remaining, calls)
+			if saveErr == nil || got.EnvID != "" || remaining != 0 {
+				t.Fatalf("incomplete save: err=%v remaining=%d", saveErr, remaining)
 			}
 		})
 	}
@@ -99,13 +97,11 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	}
 	// Model another edit immediately after commit and a different one
 	// between the reader's bindings and parameters queries.
-	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) {
-		write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE environment_id=$1 AND product=$2")
-	}
 	saved, err := svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user")
 	if err != nil || len(saved.Bindings) != 1 || saved.Bindings[0].Replicas != 2 || len(saved.Bindings[0].TargetHosts()) != 2 {
 		t.Errorf("save returned another writer's binding: err=%v bindings=%v", err, saved.Bindings)
 	}
+	write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE environment_id=$1 AND product=$2")
 	saving = false
 	view, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: req.Product, VersionID: ""})
 	if err != nil || len(view.Bindings) != 1 || view.Bindings[0].Replicas != 9 || len(view.Parameters) != 1 || view.Parameters[0].Value != "8080" {

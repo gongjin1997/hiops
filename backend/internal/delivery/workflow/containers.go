@@ -7,12 +7,35 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 )
+
+// 详情也要指出必须重新规划。仅有待确认提议不改变生效修订，
+// 重新规划保留的成功项不再部署，不和后来采用的清单比较。
+func changedManifest(ctx context.Context, tx *sql.Tx, p Project) (bool, error) {
+	var services, planned []string
+	for _, it := range p.PlanItems {
+		if it.TargetKind == "container" && it.Action != ActionRemove && needsExecution(it) {
+			services = append(services, it.ServiceName)
+			planned = append(planned, it.ManifestRevisionID)
+		}
+	}
+	if len(services) == 0 {
+		return false, nil
+	}
+	var changed bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT FROM unnest($2::text[],$3::text[]) p(name,revision)
+ LEFT JOIN delivery_k8s_manifest_revisions r ON r.service_name=p.name AND r.environment_id=$1 AND r.status='active'
+ WHERE p.revision<>coalesce(r.id,''))`, p.EnvID, pq.Array(services), pq.Array(planned)).Scan(&changed)
+	return changed, err
+}
 
 // Both a first dispatch and a retry must still use the adopted revision
 // and reproduce the planned rendering with the exact snapshot they submit.

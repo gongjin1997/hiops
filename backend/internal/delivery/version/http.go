@@ -158,7 +158,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsScriptWrite,
 		Scope:      httpx.ScopeEnvironment,
 		Idempotent: true,
-		Summary:    "按版本登记本环境脚本或仅重试同步容器清单",
+		Summary:    "按版本登记本环境脚本",
 		Request:    RegisterVersionScriptsRequest{},
 		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)
@@ -370,10 +370,6 @@ func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 		httpx.FailField(w, field, errIdentity.Error())
 	case errRegistrationComment:
 		httpx.FailField(w, "comment", errRegistrationComment.Error())
-	case errSyncOptions:
-		httpx.FailField(w, "syncOnly", errSyncOptions.Error())
-	case errSyncPending:
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errSyncPending.Error(), nil)
 	case errRegistrationDenied:
 		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, errRegistrationDenied.Error(), nil)
 	case errRegistrationConflict:

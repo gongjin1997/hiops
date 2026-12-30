@@ -50,10 +50,7 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web", content, "original", httpx.Actor{ID: "actor"}); err != nil {
 		t.Fatal(err)
 	}
-	proposal, created, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
-	if err != nil || !created {
-		t.Fatalf("propose: created=%t err=%v", created, err)
-	}
+	proposal := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
 	// The probe callback needs this very connection. No open transaction
 	// should be waiting for a network response.
 	previous := s.DB.Stats().MaxOpenConnections

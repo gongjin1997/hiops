@@ -105,13 +105,13 @@ func (p Project) plansTargets() bool {
 	return p.Scenario == ScenarioDeploy || p.Scenario == ScenarioUpgrade || p.Scenario == ScenarioScaleOut
 }
 
-func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings []site.ServiceBinding) ([]PlanItem, version.ProductVersion, error) {
+func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings []site.ServiceBinding) ([]PlanItem, map[string]version.ProductVersion, error) {
 	hasExplicitSelection := len(proj.SelectedServices) > 0
 	selectedSet := toStringSet(proj.SelectedServices)
 	if hasExplicitSelection && len(selectedSet) == 0 {
 		var fe httpx.FieldErrors
 		fe.Add("selectedServices", "已选服务列表不包含有效服务名称，无法生成计划")
-		return nil, version.ProductVersion{}, fe.Err()
+		return nil, nil, fe.Err()
 	}
 	forceSet := toStringSet(proj.ForceReinstall)
 
@@ -136,15 +136,15 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 	}
 	versions, err := s.VersionService.ReadyVersions(ctx, ids)
 	if err != nil {
-		return nil, version.ProductVersion{}, versionReadError()
+		return nil, nil, versionReadError()
 	}
 	targetPV := versions[proj.TargetVersionID]
 	if explicitTarget {
 		if targetPV.ID == "" {
-			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", sql.ErrNoRows)
+			return nil, nil, fmt.Errorf("目标产品版本不存在: %w", sql.ErrNoRows)
 		}
 		if targetPV.Product != proj.Product || targetPV.Version != proj.TargetVersion {
-			return nil, version.ProductVersion{}, &GateError{
+			return nil, nil, &GateError{
 				Status:  http.StatusConflict,
 				Message: "工程产品或版本与目标版本不一致，请重新核对工程",
 			}
@@ -174,7 +174,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 	if explicitTarget && proj.Scenario == ScenarioRollback {
 		deployed, err = s.deployedRollbackTargets(ctx, proj, liveEntries, selectedSet)
 		if err != nil {
-			return nil, targetPV, err
+			return nil, nil, err
 		}
 	}
 
@@ -215,7 +215,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 
 	orderedServices, err := version.OrderServices(candidateServices, proj.Scenario == ScenarioRollback)
 	if err != nil {
-		return nil, targetPV, err
+		return nil, nil, err
 	}
 	digests := versionDigests{}
 	target := digests.of(targetPV)
@@ -273,7 +273,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		planned := proj.plansTargets()
 		if planned && len(targets) == 0 && (hasExplicitSelection || len(liveInstances) != 0) {
 			// 空分组、未绑定或未填完的草稿不能把整组现网主机变成下线指令。
-			return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("服务 %s 尚无目标主机，请在工程参数中选择主机或调整服务范围", svc.Name)}
+			return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("服务 %s 尚无目标主机，请在工程参数中选择主机或调整服务范围", svc.Name)}
 		}
 		svcDigest := target[svc.Name].Combined
 		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
@@ -348,13 +348,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					if len(entries) == 0 || slices.ContainsFunc(entries, func(e site.LiveInventoryEntry) bool {
 						return e.VersionID != targetPV.ID || e.Version != targetPV.Version
 					}) {
-						return nil, targetPV, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
+						return nil, nil, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
 					}
 				}
 			case ScenarioDialingTest:
 				pv, ok := versions[live.VersionID]
 				if !hasLive || !ok || pv.Product != proj.Product || pv.Version != live.Version {
-					return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: "服务调测需要有效的现网版本，请核对实例台账"}
+					return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "服务调测需要有效的现网版本，请核对实例台账"}
 				}
 				item.Action, item.ExecutionStatus = ActionCheck, "skipped"
 				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
@@ -391,7 +391,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 							item.skipDatabaseRollback("上一版本不存在或无法唯一确定")
 							break
 						}
-						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
+						return nil, nil, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
 					}
 					rbTargetPV = prevPV
 				}
@@ -467,7 +467,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 	if hasExplicitSelection && matchedSelectedServices == 0 {
 		var fe httpx.FieldErrors
 		fe.Add("selectedServices", "所选服务均不在当前版本或现网服务范围内，无法生成计划")
-		return nil, targetPV, fe.Err()
+		return nil, nil, fe.Err()
 	}
 
 	// The selector only lists target services. Missing services cannot be
@@ -493,7 +493,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 	}
 
 	if len(items) == 0 {
-		return nil, targetPV, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
+		return nil, nil, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
 	}
 
 	// 全量部署只在主机移出规划时读取其现网卸载脚本。
@@ -506,7 +506,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		}
 		old, err := s.VersionService.ReadyVersions(ctx, oldIDs)
 		if err != nil {
-			return nil, targetPV, versionReadError()
+			return nil, nil, versionReadError()
 		}
 		maps.Copy(versions, old)
 	}
@@ -514,13 +514,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		it := &items[n]
 		live := liveByKey[instanceKey{it.ServiceName, it.TargetKey}]
 		if err := bindRemoval(it, live, versions[it.ToVersionID], digests); err != nil {
-			return nil, targetPV, err
+			return nil, nil, err
 		}
 	}
 
 	// 在预览前核对可执行项的部署方式和脚本。
 	issues := map[string]string{}
-	var containers []*PlanItem
 	for i := range items {
 		it := &items[i]
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.Action == ActionRemove {
@@ -544,18 +543,11 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			issues[it.ServiceName] = fmt.Sprintf("服务 %s 的版本不支持计划中的目标类型", it.ServiceName)
 			continue
 		}
-		if it.TargetKind == "container" {
-			containers = append(containers, it)
-			continue
-		}
 		if it.TargetKind == "host" {
 			if sc := itemPV.ScriptForPlan(it.ServiceName, it.Action); sc != nil {
 				it.ScriptName = sc.Name
 			}
 		}
-	}
-	if err := s.planContainers(ctx, proj, containers, versions, issues); err != nil {
-		return nil, targetPV, err
 	}
 	for i := range items {
 		if msg, ok := issues[items[i].ServiceName]; ok && items[i].Action != ActionSkip && items[i].Action != ActionCheck && items[i].Action != ActionRemove {
@@ -563,7 +555,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		}
 	}
 	snapshotPlanTemplates(proj, items, versions)
-	return items, targetPV, nil
+	return items, versions, nil
 }
 
 // Bind only after rollback and removal have selected their per-instance

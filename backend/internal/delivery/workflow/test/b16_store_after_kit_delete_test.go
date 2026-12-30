@@ -305,7 +305,11 @@ spec:
 	}
 	rejectPlan("尚未在当前环境建立已采用的容器清单修订")
 
-	// Binding the service proposes the target version's stored manifest. Only adoption activates it.
+	// 即使没有重新保存已有绑定，生成工程计划也为目标版本准备了提议。再次保存不会重复生成。
+	var countPending int
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name='web-k8s' AND source_version_id=$2 AND status='pending'`, h.EnvID, v2.ID).Scan(&countPending); err != nil || countPending != 1 {
+		t.Fatalf("pending after plan: got %d err=%v", countPending, err)
+	}
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "b14-prod", "versionId": v2.ID,
 		"bindings": []map[string]any{{"serviceName": "web-k8s", "replicas": 1}},
@@ -324,22 +328,31 @@ spec:
 	// D-12: a pending proposal does not block by itself; with no adopted
 	// revision yet the row names the missing revision and the proposal.
 	rejectPlan("待确认提议")
+	checkReplan := func(want bool) {
+		t.Helper()
+		var current workflow.Project
+		h.API("GET", base+"/delivery/projects/"+pUpg.ID, nil, http.StatusOK, &current)
+		if current.NeedsReplan != want {
+			t.Fatalf("needsReplan=%v want %v", current.NeedsReplan, want)
+		}
+	}
+	checkReplan(false)
 	var adopted k8s.ManifestRevision
 	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
 	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {
 		t.Fatal("the target version's manifest was not activated")
 	}
+	checkReplan(true)
 	var pre site.PrecheckRun
 	h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v2.ID}, http.StatusCreated, &pre)
 	if !pre.GateSatisfied {
 		t.Fatalf("expected passing precheck after adoption, got %d failed checks", pre.FailedCount)
 	}
 	// D-12: a newer pending proposal next to the adopted revision does not block the plan.
-	if _, added, err := k8s.CreateVersionProposal(t.Context(), h.DB, h.EnvID, "web-k8s", v2.ID, "1.0.1-next", k8sV2+"\n# next\n", "test"); err != nil || !added {
-		t.Fatalf("seed a second proposal: added=%v err=%v", added, err)
-	}
+	sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web-k8s", v2.ID, "1.0.1-next", k8sV2+"\n# next\n", "test")
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &plan)
+	checkReplan(false)
 	webNoted := false
 	for _, it := range plan.Items {
 		if it.ServiceName == "web-k8s" {

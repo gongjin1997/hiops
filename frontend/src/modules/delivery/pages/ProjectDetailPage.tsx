@@ -1,3 +1,4 @@
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台（页面设计「工程详情」，分阶段流程模式）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from 'react'
@@ -157,7 +158,11 @@ function ProjectWorkspace({
       return executeProjectAction(env, id, action, body)
     },
     {
-      invalidate: [deliveryKeys.projects(env), deliveryKeys.prechecks(env, id)],
+      invalidate: [
+        deliveryKeys.projects(env),
+        deliveryKeys.prechecks(env, id),
+        ...manifestInvalidations(env),
+      ],
       errorToast: false,
       onSuccess: () => setChoice(null),
     },

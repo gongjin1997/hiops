@@ -444,52 +444,18 @@ it('关闭再打开引入表单不复用旧账号', async () => {
   expect(posts[0].body).not.toHaveProperty('scriptRegistration')
 })
 
-it.each([true, false])(
-  '版本脚本页重试同步时只补本环境容器清单，无脚本 %s',
-  async (emptyScripts) => {
-    const view = { versionId: 'v', allApproved: true, items: emptyScripts ? [] : [bound] }
-    mount({
-      detail: true,
-      emptyScripts,
-      scripts: () => Response.json(view),
-      write: () => Response.json(view),
-    })
-    fireEvent.click(await screen.findByRole('button', { name: '重试同步容器清单' }))
-    await waitFor(() => expect(calls.filter((u) => u.pathname === scriptPath)).toHaveLength(2))
-    expect(posts).toEqual([{ path: scriptPath + '/register', body: { syncOnly: true } }])
-    expect(candidates()).toHaveLength(0)
-    expect(screen.queryByText('一键登记全部脚本')).toBeNull()
-    if (!emptyScripts) expect(await screen.findByText('qa-actual')).toBeTruthy()
-  },
-)
-
-it.each([409, 500])('同步返回 %s 后重新核对一次，不能自动登记', async (status) => {
-  mount({
-    detail: true,
-    scripts: () =>
-      Response.json(posts.length ? pending : { ...pending, allApproved: true, items: [bound] }),
-    write: () => fail(status, '请先核对脚本登记状态'),
-  })
-  fireEvent.click(await screen.findByText('重试同步容器清单'))
-  await screen.findByText('一键登记全部脚本')
-  expect(calls.filter((u) => u.pathname === scriptPath)).toHaveLength(2)
-  expect(screen.queryByText('重试同步容器清单')).toBeNull()
-  expect(posts).toEqual([{ path: scriptPath + '/register', body: { syncOnly: true } }])
-  expect(candidates()).toHaveLength(0)
-})
-
 it.each([
   { name: '只读', permissions: ['ops.record:read'], row: bound, text: 'qa-actual' },
   { name: '摘要不一致', permissions, row: { ...bound, sha256: 'changed' }, text: R.statusUnknown },
   { name: '状态不一致', permissions, row: item, text: '未登记' },
-])('$name 时不能重试同步', async ({ permissions, row, text }) => {
+])('$name 时不能自动登记', async ({ permissions, row, text }) => {
   mount({
     detail: true,
     permissions,
     scripts: () => Response.json({ ...pending, allApproved: true, items: [row] }),
   })
   await screen.findByText(text)
-  expect(screen.queryByText('重试同步容器清单')).toBeNull()
+  expect(screen.queryByText('一键登记全部脚本')).toBeNull()
   expect(posts).toHaveLength(0)
 })
 
@@ -499,11 +465,10 @@ it.each([
   { name: '旧驳回状态', row: { ...item, status: 'rejected' }, text: R.statusUnknown },
   { name: '未知状态', row: { ...item, status: 'other' }, text: R.statusUnknown },
   { name: '脚本类型与清单不同', row: { ...item, type: 'python' }, text: R.statusUnknown },
-])('$name 时不能重复登记或同步', async ({ row, text }) => {
+])('$name 时不能重复登记', async ({ row, text }) => {
   mount({ detail: true, scripts: () => Response.json({ ...pending, items: [row] }) })
   await screen.findByText(text)
   expect(screen.queryByText('一键登记全部脚本')).toBeNull()
-  expect(screen.queryByText(R.retrySync)).toBeNull()
   expect(posts).toHaveLength(0)
   expect(candidates()).toHaveLength(0)
 })
@@ -528,7 +493,7 @@ it('1280 宽版本详情的默认脚本列放在可用宽度内', async () => {
   width.mockRestore()
 })
 
-it.each([true, false])('脚本为空时明确提示且不显示账号说明，允许同步 %s', async (writable) => {
+it.each([true, false])('脚本为空时明确提示且不显示账号说明，可写权限 %s', async (writable) => {
   mount({
     detail: true,
     emptyScripts: true,
@@ -537,6 +502,4 @@ it.each([true, false])('脚本为空时明确提示且不显示账号说明，�
   })
   await screen.findByText('这个版本没有脚本')
   expect(screen.queryByText(R.intro, { exact: false })).toBeNull()
-  expect(!!screen.queryByText(R.retrySync)).toBe(writable)
-  expect(!!screen.queryByText(R.retryHelp, { exact: false })).toBe(writable)
 })

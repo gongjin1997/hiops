@@ -264,10 +264,8 @@ type VersionScriptsView struct {
 	Items         []VersionScriptStatus `json:"items" required:"true"`
 }
 
-// RegisterVersionScriptsRequest registers version scripts (Z5). SyncOnly
-// retries container manifest proposals without changing registration.
+// RegisterVersionScriptsRequest 在所选环境登记本版本的脚本。
 type RegisterVersionScriptsRequest struct {
-	SyncOnly    bool   `json:"syncOnly,omitempty" label:"仅重试容器清单同步"`
 	Comment     string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 	ExecuteUser string `json:"executeUser,omitempty" label:"执行账号" maxLength:"32"`
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"net/http"
 	"strings"
 
 	"hiops/internal/delivery/k8s"
@@ -56,39 +58,47 @@ func (s *Service) containerInputs(ctx context.Context, p Project, names []string
 	return in, nil
 }
 
-// D-11/D-12: invalid services keep a local plan issue. A newer proposal
-// is advisory whenever the service has an adopted revision.
-func (s *Service) planContainers(ctx context.Context, p Project, items []*PlanItem, versions map[string]version.ProductVersion, issues map[string]string) error {
-	if len(items) == 0 {
-		return nil
+// 预览从一个快照绑定执行输入，写计划时只补充待确认数量。提议不参与渲染和执行摘要。
+type containerPlan struct {
+	names   []string
+	items   []*PlanItem
+	pending map[string]int
+}
+
+func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanItem, versions map[string]version.ProductVersion) (containerPlan, error) {
+	var c containerPlan
+	for i := range fresh {
+		it := &fresh[i]
+		if it.TargetKind == "container" && it.PlanIssue == "" && it.Action != ActionRemove && needsExecution(*it) {
+			c.items = append(c.items, it)
+			c.names = append(c.names, it.ServiceName)
+		}
 	}
-	names := make([]string, len(items))
-	for i, it := range items {
-		names[i] = it.ServiceName
+	if len(c.items) == 0 {
+		return c, nil
 	}
-	in, err := s.containerInputs(ctx, p, names)
+	in, err := s.containerInputs(ctx, p, c.names)
 	if err != nil {
-		return err
+		return c, err
 	}
+	c.pending = make(map[string]int, len(c.items))
 	byVersion := make(map[string]map[string]string)
-	for _, it := range items {
+	for _, it := range c.items {
 		name := it.ServiceName
 		rev := in.revisions[name]
+		c.pending[name] = rev.Pending
 		if rev.ID == "" {
-			missing := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
-			if rev.Pending > 0 {
-				missing += fmt.Sprintf("，请先采用 %d 条待确认提议中的一条", rev.Pending)
-			}
-			issues[name] = missing
+			it.PlanIssue = fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
 			continue
 		}
+		it.ManifestRevisionID = rev.ID
 		if !in.configured {
-			issues[name] = fmt.Sprintf("容器服务 %s 所在环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", name)
+			it.PlanIssue = fmt.Sprintf("容器服务 %s 所在环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", name)
 			continue
 		}
 		pv, ok := versions[it.ToVersionID]
 		if !ok {
-			return planChanged()
+			return c, planChanged()
 		}
 		values, ok := byVersion[pv.ID]
 		if !ok {
@@ -102,17 +112,38 @@ func (s *Service) planContainers(ctx context.Context, p Project, items []*PlanIt
 			Params: site.ParamsForService(values, "", name, "container"), VersionArtifacts: pv.Artifacts,
 		})
 		if err != nil {
-			issues[name] = fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", name, err)
+			it.PlanIssue = fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", name, err)
 			continue
 		}
-		it.ManifestRevisionID = rev.ID
 		it.RenderDigest = bundle.RenderDigest
 		it.ArtifactDigest = bundle.RenderDigest
-		if rev.Pending > 0 {
+	}
+	return c, nil
+}
+
+func (c containerPlan) proposeTx(ctx context.Context, tx *sql.Tx, p Project, actor string) error {
+	if len(c.items) == 0 {
+		return nil
+	}
+	if p.plansTargets() {
+		pending, err := k8s.ProposeBaselinesTx(ctx, tx, p.EnvID, p.Product, p.TargetVersionID, c.names, actor)
+		if err != nil {
+			return &GateError{Status: http.StatusConflict, Message: "未能准备所选服务的容器清单，请核对产品版本后重新生成计划"}
+		}
+		maps.Copy(c.pending, pending)
+	}
+	for _, it := range c.items {
+		n := c.pending[it.ServiceName]
+		if n == 0 {
+			continue
+		}
+		if it.ManifestRevisionID == "" {
+			it.PlanIssue += fmt.Sprintf("，请先采用 %d 条待确认提议中的一条", n)
+		} else if it.PlanIssue == "" {
 			if strings.TrimSpace(it.Reason) != "" {
 				it.Reason += "；"
 			}
-			it.Reason += fmt.Sprintf("另有 %d 条待确认的容器清单修订提议，本计划按已采用的修订执行", rev.Pending)
+			it.Reason += fmt.Sprintf("另有 %d 条待确认的容器清单修订提议，本计划按已采用的修订执行", n)
 		}
 	}
 	return nil

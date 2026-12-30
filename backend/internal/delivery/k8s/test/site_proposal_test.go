@@ -23,7 +23,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Use the latest completed version of this product, ignoring unrelated and pending imports.
+	// Only the explicitly selected version can create a proposal.
 	exec(`INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,created_at) VALUES
  ('shared','app','1','ready',repeat('a',64),now()-interval '3 hours'),
  ('latest','app','2','ready',repeat('b',64),now()-interval '2 hours'),
@@ -66,28 +66,27 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		}
 		return id
 	}
-	save("", "web", "corrupt")
+	save("", "web")
+	check("web", "", 0)
+	save("latest", "web")
 	web := check("web", "latest", 1)
 	check("unbound", "", 0)
-	check("corrupt", "", 0)
-	save("shared", "api")
-	check("api", "shared", 1)
 	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "web", web, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	save("shared", "web")
+	save("latest", "web")
 	check("web", "latest", 1)
-	latest, err := h.Server.Versions.GetReadyVersion(ctx, "latest")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, latest, "actor"); err == nil || !strings.Contains(err.Error(), "同步") {
-		t.Fatalf("damaged planned file not reported: %v", err)
-	}
-	check("web", "latest", 1)
-	check("corrupt", "", 0)
-	// The latest API proposal coexists with the first version.
+	save("shared", "api")
+	check("api", "shared", 1)
+	// 新版本有不同内容才产生新的提议。
+	save("latest", "api")
 	check("api", "latest", 2)
+	req := site.SavePlanRequest{Product: "app", VersionID: "latest", Bindings: []site.ServiceBinding{{ServiceName: "corrupt"}, {ServiceName: "unbound"}}}
+	if _, err := h.Server.Sites.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user"); err == nil || !strings.Contains(err.Error(), "校验失败") {
+		t.Fatalf("damaged file accepted: %v", err)
+	}
+	check("corrupt", "", 0)
+	check("unbound", "", 0)
 	// 格式本身损坏时，读取版本即应拒绝。
 	exec(`UPDATE delivery_version_files SET sha256='missing' WHERE version_id='latest' AND service_name='corrupt'`)
 	if _, err := h.Server.Versions.GetReadyVersion(ctx, "latest"); err == nil {
@@ -125,12 +124,8 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	}, files)
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
-	if !strings.Contains(pv.Notice, "同步失败") || strings.Contains(pv.Notice, "sql:") || strings.Contains(pv.Notice, "重启") {
-		t.Errorf("missing safe partial sync notice: %q", pv.Notice)
-	}
-	var audits int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed' AND outcome='failure' AND detail->>'stage'='post_import_sync'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
-		t.Errorf("partial sync audits=%d err=%v", audits, err)
+	if pv.Notice != "" {
+		t.Fatalf("unexpected import notice %q", pv.Notice)
 	}
 	check := func(env, name string, pending, total int) string {
 		t.Helper()
@@ -145,28 +140,49 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		}
 		return id
 	}
+	// Import and script registration are independent of container planning.
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+pv.ID+"/scripts/register", map[string]any{}, http.StatusOK, nil)
 	check(h.EnvID, "web", 0, 0)
+	check(h.EnvID, "cache", 0, 0)
+	check(secondary.ID, "web", 0, 0)
+	save := func(env string, names ...string) error {
+		t.Helper()
+		req := site.SavePlanRequest{Product: "proposal", VersionID: pv.ID}
+		for _, name := range names {
+			req.Bindings = append(req.Bindings, site.ServiceBinding{ServiceName: name, Replicas: 3})
+		}
+		_, err := h.Server.Sites.SaveSitePlan(ctx, env, req, "actor", "actor", "user")
+		return err
+	}
+	if err := save(h.EnvID, "cache", "web"); err == nil {
+		t.Fatal("suppressed proposal reported a successful plan")
+	}
+	check(h.EnvID, "web", 0, 0)
+	check(h.EnvID, "cache", 0, 0)
+	var changes int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product='proposal' AND replicas=3`, h.EnvID).Scan(&changes); err != nil || changes != 0 {
+		t.Fatalf("bindings escaped rollback count=%d err=%v", changes, err)
+	}
+	restore()
+	if err := save(h.EnvID, " cache ", "web"); err != nil {
+		t.Fatal(err)
+	}
 	cache := check(h.EnvID, "cache", 1, 1)
 	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "cache", cache, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	restore()
-	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, "", pv, "actor"); err == nil {
-		t.Fatal("accepted an unscoped retry")
-	}
-	check(h.EnvID, "web", 0, 0)
-	sync := func(env string, syncOnly bool) {
-		t.Helper()
-		h.API(http.MethodPost, "/api/v1/environments/"+env+"/product-versions/"+pv.ID+"/scripts/register", map[string]any{"syncOnly": syncOnly}, http.StatusOK, nil)
-	}
-	for i := range 2 {
-		sync(h.EnvID, i == 0)
+	for range 2 {
+		if err := save(h.EnvID, "web", "cache"); err != nil {
+			t.Fatal(err)
+		}
 		check(h.EnvID, "web", 1, 1)
 		check(h.EnvID, "cache", 0, 1)
 		check(h.EnvID, "unplanned", 0, 0)
 		check(secondary.ID, "web", 0, 0)
 	}
-	sync(secondary.ID, true)
+	if err := save(secondary.ID, "web"); err != nil {
+		t.Fatal(err)
+	}
 	check(secondary.ID, "web", 1, 1)
 	check(secondary.ID, "cache", 0, 0)
 	check(h.EnvID, "cache", 0, 1)

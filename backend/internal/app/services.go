@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"fmt"
 
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/delivery/engineering"
@@ -30,7 +29,6 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 	"hiops/internal/upgrade"
-	"log/slog"
 	"strings"
 )
 
@@ -193,25 +191,20 @@ func (s *Server) newVersionService() *version.Service {
 		AccountAdmin: s.IAM.AccountAdmin,
 		ActorAuth:    s.IAM.Actor,
 		ProjectAuth:  s.IAM.Project,
-		OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-			return k8s.ProposeManifestsOnVersionImport(ctx, s.DB, pv, actorID)
-		},
-		OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-			return k8s.ProposeManifestsForEnv(ctx, s.DB, envID, pv, actorID)
-		},
 	})
 }
 
 func (s *Server) newSiteService() *site.Service {
-	sites := site.NewService(site.Options{
-		ProjectServices: workflow.PlanningServicesTx,
-		DB:              s.DB,
-		CredentialKey:   s.options.Delivery.CredentialKey,
-		VersionService:  s.Versions,
-		PrecheckMaxAge:  s.options.Delivery.PrecheckMaxAge,
-		Routes:          s.Routes,
-		ProjectAuth:     s.IAM.Project,
-		OpenEnvDB:       s.Envs.Open,
+	return site.NewService(site.Options{
+		ProposeManifests: k8s.ProposeBaselinesTx,
+		ProjectServices:  workflow.PlanningServicesTx,
+		DB:               s.DB,
+		CredentialKey:    s.options.Delivery.CredentialKey,
+		VersionService:   s.Versions,
+		PrecheckMaxAge:   s.options.Delivery.PrecheckMaxAge,
+		Routes:           s.Routes,
+		ProjectAuth:      s.IAM.Project,
+		OpenEnvDB:        s.Envs.Open,
 		GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
 			var hosts map[string][]string
 			err := store.InEnvironment(ctx, tx, envID, func() error {
@@ -222,25 +215,6 @@ func (s *Server) newSiteService() *site.Service {
 			return hosts, err
 		},
 	})
-	sites.OnSitePlanSaved = s.proposeBoundManifests
-	return sites
-}
-
-// proposeBoundManifests proposes the container manifests that come with a
-// product version for the services that a saved site plan binds.
-func (s *Server) proposeBoundManifests(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
-	if len(bindings) == 0 {
-		return
-	}
-	services := make([]string, 0, len(bindings))
-	for _, b := range bindings {
-		if b.TargetKind != "host" {
-			services = append(services, strings.TrimSpace(b.ServiceName))
-		}
-	}
-	if err := k8s.ProposeInitialManifests(ctx, s.DB, envID, product, versionID, services, actorID); err != nil {
-		slog.WarnContext(ctx, "could not propose initial container manifests", "environment", envID, "product", product, "errorType", fmt.Sprintf("%T", err))
-	}
 }
 
 func (s *Server) newWorkflowService() *workflow.Service {
