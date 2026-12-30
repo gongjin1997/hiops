@@ -1,46 +1,26 @@
-import type { CheckConfig as WireConfig } from '@/api/schema'
+import type { CheckConfig } from '@/api/schema'
 import type { CheckDefinition, CheckInput } from '../api'
 import L from './messages.json'
-
-export interface CheckFormValues {
-  name: string
-  checkType: 'http' | 'tcp' | 'process' | 'script'
-  executor: 'platform' | 'node'
-  status: string
-  targetHosts?: string[]
-  url?: string
-  method?: string
-  expectStatusMin?: number
-  expectStatusMax?: number
-  expectBodyContains?: string
-  host?: string
-  port?: number
-  processName?: string
-  processPattern?: string
-  minInstances?: number
-  scriptId?: string
-  executeUser?: string
-  periodSeconds: number
-  attempts: number
-  intervalSeconds: number
-  timeoutSeconds: number
-  alertAfterFailures: number
-  passThresholdPercent: number
-}
 
 export const configFields = {
   http: ['method', 'url', 'expectStatusMin', 'expectStatusMax', 'expectBodyContains'],
   tcp: ['host', 'port'],
   process: ['processName', 'processPattern', 'minInstances'],
   script: ['scriptId', 'executeUser'],
-} as const
-export type CheckKind = keyof typeof configFields
+} as const satisfies Record<CheckDefinition['checkType'], readonly (keyof CheckConfig)[]>
+export type CheckKind = CheckDefinition['checkType']
+
+export type CheckFormValues = Omit<
+  CheckInput,
+  'config' | 'scopeId' | 'scopeType' | 'stage' | 'startupDelaySeconds'
+> &
+  Pick<CheckConfig, 'targetHosts' | (typeof configFields)[CheckKind][number]>
 
 export function initialCheck(item?: CheckDefinition): CheckFormValues {
   return {
     name: item?.name ?? '',
-    checkType: (item?.checkType as CheckFormValues['checkType']) ?? 'http',
-    executor: (item?.executor as CheckFormValues['executor']) ?? 'platform',
+    checkType: item?.checkType ?? 'http',
+    executor: item?.executor ?? 'platform',
     status: item?.status ?? 'active',
     targetHosts: Array.isArray(item?.config?.targetHosts)
       ? item.config.targetHosts.filter((h) => typeof h === 'string')
@@ -75,13 +55,11 @@ function stringMap(value: unknown): value is Record<string, string> {
   )
 }
 
-// The shared list type models only the editable subset. PUT replaces the full config.
-type StoredConfig = Omit<WireConfig, 'method'> & { method?: string }
 type Result = { body: CheckInput; error?: never } | { error: string; body?: never }
 
 export function checkRequest(v: CheckFormValues, item?: CheckDefinition): Result {
   if (!Object.hasOwn(configFields, v.checkType)) return { error: L.badType }
-  const old = (item?.config ?? {}) as StoredConfig
+  const old = item?.config ?? {}
   if (
     (old.headers !== undefined && !stringMap(old.headers)) ||
     (old.scriptArgs !== undefined && !stringMap(old.scriptArgs))
@@ -96,7 +74,7 @@ export function checkRequest(v: CheckFormValues, item?: CheckDefinition): Result
   const executor = v.checkType === 'process' || v.checkType === 'script' ? 'node' : v.executor
   const same = item?.checkType === v.checkType
   // Never transfer request headers or script arguments to a different type.
-  const config: StoredConfig = same
+  const config: CheckConfig = same
     ? { ...old }
     : executor === 'node' && old.targetHosts
       ? { targetHosts: old.targetHosts }

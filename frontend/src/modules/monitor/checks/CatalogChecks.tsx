@@ -5,7 +5,8 @@ import { useQuery } from '@tanstack/react-query'
 import type {
   ProductVersionCandidate,
   ProductVersionCandidates,
-  ProductVersionListItem,
+  CheckSpec,
+  ProductVersion,
 } from '@/api/schema'
 import { api, enc } from '@/lib/request/client'
 import {
@@ -26,15 +27,6 @@ import { labelOf } from '@/lib/status'
 import T from '../incidentMessages.json'
 
 const C = msg.delivery.catalog
-interface CheckSpec {
-  name: string
-  kind: string
-  execution: string
-  target: string
-}
-interface ProductVersion extends Pick<ProductVersionListItem, 'id' | 'product' | 'version'> {
-  services?: { name: string; checks?: CheckSpec[] }[]
-}
 type Row = CheckSpec & { service: string; key: string }
 const columns: Column<Row>[] = [
   { key: 'service', title: C.cols.name, dataIndex: 'service' },

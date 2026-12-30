@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import type {
-  CheckConfig as WireConfig,
+  CheckDefinition as Check,
   CheckMetricsReport,
   CheckRun,
   CheckRunList,
@@ -15,39 +15,30 @@ import type {
 } from '@/api/schema'
 export type { IncidentSummary as Incident } from '@/api/schema'
 
-export type CheckConfig = Omit<WireConfig, 'method' | 'targetHosts'> & {
-  method?: string
-  targetHosts?: unknown
-}
+// 表单写入归一化的配置，不提交检查编号和服务端维护的运行历史。
+export type CheckInput = Pick<Check, 'scopeId' | 'stage'> &
+  Required<
+    Pick<
+      Check,
+      | 'name'
+      | 'scopeType'
+      | 'checkType'
+      | 'executor'
+      | 'status'
+      | 'config'
+      | 'startupDelaySeconds'
+      | 'attempts'
+      | 'intervalSeconds'
+      | 'timeoutSeconds'
+      | 'passThresholdPercent'
+      | 'periodSeconds'
+      | 'alertAfterFailures'
+    >
+  >
 
-export interface CheckDefinition {
-  id: string
-  envId: string
-  scopeType: 'periodic' | 'service' | 'stack'
-  scopeId?: string
-  stage?: string
-  name: string
-  checkType: 'http' | 'tcp' | 'process' | 'script' | string
-  executor: 'platform' | 'node' | string
-  status: string
-  config: CheckConfig
-  startupDelaySeconds: number
-  attempts: number
-  intervalSeconds: number
-  timeoutSeconds: number
-  passThresholdPercent: number
-  periodSeconds: number
-  alertAfterFailures: number
-  consecutiveFailures: number
-  lastVerdict?: string
-  lastRunAt?: string | null
-  updatedAt?: string
-}
-
-export type CheckInput = Omit<
-  CheckDefinition,
-  'id' | 'envId' | 'consecutiveFailures' | 'lastVerdict' | 'lastRunAt' | 'updatedAt'
->
+export type CheckDefinition = Check &
+  CheckInput &
+  Required<Pick<Check, 'id' | 'envId' | 'consecutiveFailures'>>
 
 export const monitorKeys = {
   incidents: (env: string) => [env, 'monitor', 'incidents'] as const,

@@ -13,7 +13,12 @@ import { ApiError } from '@/lib/request/errors'
 import type { CheckConfig as WireConfig } from '@/api/schema'
 import { monitorKeys, type CheckDefinition } from '../api'
 import { ChecksPage } from '../pages/ChecksPage'
-import { checkRequest, initialCheck, type CheckKind } from '../checks/definition'
+import {
+  checkRequest,
+  initialCheck,
+  type CheckFormValues,
+  type CheckKind,
+} from '../checks/definition'
 import { checkIssues } from '../checks/feedback'
 import L from '../checks/messages.json'
 
@@ -315,7 +320,7 @@ const variants: { kind: CheckKind; cfg: WireConfig }[] = [
 ]
 
 it('更换脚本后不沿用原登记的隐藏参数和退出码', () => {
-  const current = {
+  const current: CheckDefinition = {
     ...rule,
     checkType: 'script',
     config: { scriptId: 'first', scriptArgs: { arg: hidden }, expectExitCode: 2 },
@@ -407,9 +412,22 @@ it.each(['headers', 'scriptArgs'])('不安全的 %s 在抽屉内留稿、无请�
   clean()
 })
 
+it('节点目标按首次出现顺序去重，空白主机阻止提交', () => {
+  const values: CheckFormValues = {
+    ...initialCheck(rule),
+    executor: 'node',
+    targetHosts: [' b ', 'a', 'b'],
+  }
+  expect(checkRequest(values, rule).body?.config.targetHosts).toEqual(['b', 'a'])
+  expect(checkRequest({ ...values, targetHosts: ['b', ' '] }, rule)).toEqual({
+    error: L.invalidTargets,
+  })
+})
+
 it('拒绝错误的目标数组，切换检查类型时不带出其他类型的配置', () => {
   for (const targetHosts of [null, true, 'abc', [3], [{}]]) {
-    const row = { ...rule, config: { ...config, targetHosts } }
+    // 模拟接口返回的错误数据，页面必须拦截。
+    const row = { ...rule, config: { ...config, targetHosts } } as unknown as CheckDefinition
     expect(checkRequest(initialCheck(row), row)).toEqual({ error: L.invalidTargets })
   }
   const row = {
@@ -428,7 +446,7 @@ it('拒绝错误的目标数组，切换检查类型时不带出其他类型的�
 })
 
 it('实际修改 HTTP 条件只覆盖对应字段，空正文明确清除，原请求头不变', () => {
-  const row = { ...rule, checkType: 'http', config: variants[0].cfg }
+  const row: CheckDefinition = { ...rule, checkType: 'http', config: variants[0].cfg }
   const next = checkRequest(
     { ...initialCheck(row), expectBodyContains: '', expectStatusMax: 299 },
     row,
