@@ -8,8 +8,9 @@ import type {
   WorkflowRunDetail,
   WorkflowRunID,
   ScheduleDetailPage,
-  ScheduleListItem,
-  ScheduleOccurrence as ScheduleOccurrenceDto,
+  SchedulePage,
+  ScheduleRecord,
+  ScheduleOccurrence,
   ReleaseEvent,
   ReleaseNode,
   ReleaseRecord,
@@ -20,7 +21,7 @@ import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 
 // U-03: release records use the types generated from the Go structs.
-export type { ReleaseEvent, ReleaseRecord }
+export type { ReleaseEvent, ReleaseRecord, ScheduleOccurrence, ScheduleRecord }
 export type {
   ReleaseCreateRequest,
   ReleaseInput,
@@ -155,16 +156,8 @@ export function workflowRunAction(
 
 // ───────────── 定时任务 ─────────────
 
-// 表单总是提交 bindings。没有下次执行时间或手动触发没有计划时间时，接口返回 null。
+// 表单总是提交 bindings。
 export type ScheduleInput = Required<FlowScheduleCreateRequest>
-export type ScheduleRecord = Omit<ScheduleListItem, 'bindings' | 'nextRunAt'> & {
-  bindings: ScheduleInput['bindings']
-  nextRunAt?: string | null
-}
-export type ScheduleOccurrence = Omit<ScheduleOccurrenceDto, 'scheduledAt'> & {
-  scheduledAt?: string | null
-}
-
 export const useSchedules = (
   env: string,
   params: Record<string, string | number>,
@@ -176,17 +169,14 @@ export const useSchedules = (
     staleTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const page = await api.get<{ items: ScheduleRecord[]; total: number }>(
-        envApi(env, '/schedules'),
-        {
-          query: params,
-          signal,
-          expectedStatus: 200,
-          get skipAuthRedirect() {
-            return signal.aborted
-          },
+      const page = await api.get<SchedulePage>(envApi(env, '/schedules'), {
+        query: params,
+        signal,
+        expectedStatus: 200,
+        get skipAuthRedirect() {
+          return signal.aborted
         },
-      )
+      })
       if (
         !Number.isSafeInteger(page?.total) ||
         page.total < 0 ||
@@ -200,35 +190,40 @@ export const useSchedules = (
     },
   })
 
+export async function readScheduleDetail(
+  env: string,
+  id: string,
+  signal: AbortSignal,
+  before?: string,
+) {
+  const data = await api.get<ScheduleDetailPage>(envApi(env, `/schedules/${enc(id)}`), {
+    signal,
+    expectedStatus: 200,
+    query: before ? { before } : undefined,
+    get skipAuthRedirect() {
+      return signal.aborted
+    },
+  })
+  const previous = data?.previousScheduleId
+  if (
+    (previous !== undefined &&
+      (typeof previous !== 'string' || !previous.trim() || previous === id)) ||
+    data?.schedule?.id !== id ||
+    data.schedule.projectId !== env ||
+    !Array.isArray(data.occurrences) ||
+    data.occurrences.some((item) => item.scheduleId !== id)
+  )
+    throw new Error()
+  return data
+}
+
 export const useScheduleDetail = (env: string, id: string, scope: string, before?: string) =>
   useQuery({
     queryKey: [...releaseKeys.schedule(env, id), scope, before ?? ''],
     gcTime: 0,
     staleTime: 0,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const data = await api.get<
-        Pick<ScheduleDetailPage, 'previousScheduleId' | 'nextCursor'> & {
-          schedule: ScheduleRecord
-          occurrences: ScheduleOccurrence[]
-        }
-      >(envApi(env, `/schedules/${enc(id)}`), {
-        signal,
-        expectedStatus: 200,
-        query: before ? { before } : undefined,
-      })
-      const previous = data?.previousScheduleId
-      if (
-        (previous !== undefined &&
-          (typeof previous !== 'string' || !previous.trim() || previous === id)) ||
-        data?.schedule?.id !== id ||
-        data.schedule.projectId !== env ||
-        !Array.isArray(data.occurrences) ||
-        data.occurrences.some((item) => item.scheduleId !== id)
-      )
-        throw new Error()
-      return data
-    },
+    queryFn: ({ signal }) => readScheduleDetail(env, id, signal, before),
   })
 
 /** 修改定时任务（R-08）：服务端取消原计划并按新定义建立计划，原触发记录保留。 */

@@ -3515,13 +3515,13 @@ export interface ScenarioDefinition {
 
 export interface ScheduleDetailPage {
   nextCursor?: string;
-  occurrences?: ScheduleOccurrence[];
+  occurrences: ScheduleOccurrence[];
   previousScheduleId?: string;
   schedule: ScheduleRecord;
 }
 
 export interface ScheduleListItem {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowScheduleBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3529,11 +3529,11 @@ export interface ScheduleListItem {
   localStart: string;
   missedPolicy: "skip" | "latest";
   name: string;
-  nextRunAt?: string;
+  nextRunAt: string | null;
   ownerId: string;
   projectId: string;
   revision: number;
-  state: string;
+  state: "active" | "paused" | "completed" | "cancelled";
   templateId: string;
   templateName: string;
   timezone: string;
@@ -3548,32 +3548,32 @@ export interface ScheduleOccurrence {
   requestedBy: string;
   runState?: string;
   scheduleId: string;
-  scheduledAt?: string;
+  scheduledAt: string | null;
   skippedThrough?: string;
-  state: string;
-  trigger: string;
+  state: "started" | "skipped" | "blocked";
+  trigger: "scheduled" | "manual";
   updatedAt: string;
   workflowRunId?: string;
 }
 
 export interface SchedulePage {
-  items?: ScheduleListItem[];
+  items: ScheduleListItem[];
   total: number;
 }
 
 export interface ScheduleRecord {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowScheduleBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
   name: string;
-  nextRunAt?: string;
+  nextRunAt: string | null;
   ownerId: string;
   projectId: string;
   revision: number;
-  state: string;
+  state: "active" | "paused" | "completed" | "cancelled";
   templateId: string;
   templateName: string;
   timezone: string;
@@ -3584,7 +3584,7 @@ export interface ScheduleResult {
   createdAt: string;
   id: string;
   runState?: string;
-  state: string;
+  state: "started" | "skipped" | "blocked";
   workflowRunId?: string;
 }
 

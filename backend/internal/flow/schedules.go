@@ -28,7 +28,7 @@ type FlowScheduleCreateRequest struct {
 	Timezone     string                         `json:"timezone" label:"IANA 时区" required:"true" minLength:"1" maxLength:"100" desc:"明确 IANA 时区名称，例如 Asia/Shanghai，不能为 Local"`
 	LocalStart   string                         `json:"localStart" label:"首次当地执行时间" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" desc:"精确到分钟的当地时间，格式 YYYY-MM-DDTHH:MM"`
 	MissedPolicy string                         `json:"missedPolicy" label:"错过触发处理策略" required:"true" enum:"skip,latest"`
-	Bindings     map[string]FlowScheduleBinding `json:"bindings" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
+	Bindings     map[string]FlowScheduleBinding `json:"bindings" present:"true" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
 }
 
 type ScheduleRecord struct {
@@ -37,8 +37,8 @@ type ScheduleRecord struct {
 	ProjectID     string     `json:"projectId"`
 	OwnerID       string     `json:"ownerId"`
 	TemplateName  string     `json:"templateName"`
-	State         string     `json:"state"`
-	NextRunAt     *time.Time `json:"nextRunAt"`
+	State         string     `json:"state" enum:"active,paused,completed,cancelled"`
+	NextRunAt     *time.Time `json:"nextRunAt" present:"true" nullable:"true"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	UpdatedAt     time.Time  `json:"updatedAt"`
 	executionSpec []byte
@@ -49,10 +49,10 @@ type ScheduleOccurrence struct {
 	ID             string     `json:"id"`
 	ScheduleID     string     `json:"scheduleId"`
 	RequestedBy    string     `json:"requestedBy"`
-	Trigger        string     `json:"trigger"`
-	ScheduledAt    *time.Time `json:"scheduledAt"`
+	Trigger        string     `json:"trigger" enum:"scheduled,manual"`
+	ScheduledAt    *time.Time `json:"scheduledAt" present:"true" nullable:"true"`
 	SkippedThrough *time.Time `json:"skippedThrough,omitempty"`
-	State          string     `json:"state"`
+	State          string     `json:"state" enum:"started,skipped,blocked"`
 	WorkflowRunID  string     `json:"workflowRunId,omitempty"`
 	RunState       string     `json:"runState,omitempty" label:"编排执行结果"`
 	Reason         string     `json:"reason"`
@@ -66,7 +66,7 @@ type ScheduleOccurrence struct {
 type ScheduleDetailPage struct {
 	PreviousScheduleID string               `json:"previousScheduleId,omitempty" label:"上一版计划编号"`
 	Schedule           ScheduleRecord       `json:"schedule"`
-	Occurrences        []ScheduleOccurrence `json:"occurrences"`
+	Occurrences        []ScheduleOccurrence `json:"occurrences" present:"true"`
 	NextCursor         string               `json:"nextCursor,omitempty"`
 }
 

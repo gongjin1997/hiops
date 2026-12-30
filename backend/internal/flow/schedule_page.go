@@ -13,7 +13,7 @@ import (
 type ScheduleResult struct {
 	ID            string    `json:"id" label:"触发记录编号"`
 	CreatedAt     time.Time `json:"createdAt" label:"触发时间"`
-	State         string    `json:"state" label:"触发结果"`
+	State         string    `json:"state" label:"触发结果" enum:"started,skipped,blocked"`
 	WorkflowRunID string    `json:"workflowRunId,omitempty" label:"编排运行编号"`
 	RunState      string    `json:"runState,omitempty" label:"编排执行状态"`
 }
@@ -24,7 +24,7 @@ type ScheduleListItem struct {
 }
 
 type SchedulePage struct {
-	Items []ScheduleListItem `json:"items" label:"定时任务"`
+	Items []ScheduleListItem `json:"items" label:"定时任务" present:"true"`
 	Total int                `json:"total" label:"匹配任务总数"`
 }
 

@@ -634,6 +634,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
         return Response.json({
           id: 'occ-m1',
           scheduleId,
+          scheduledAt: null,
           requestedBy: 'operator',
           trigger: 'manual',
           state: 'started',
@@ -647,6 +648,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
         const started: ScheduleOccurrence = {
           id: 'occ-m1',
           scheduleId,
+          scheduledAt: null,
           requestedBy: 'operator',
           trigger: 'manual',
           state: 'started',
@@ -661,6 +663,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
       const blocked: ScheduleOccurrence = {
         id: 'occ-m2',
         scheduleId,
+        scheduledAt: null,
         requestedBy: 'operator',
         trigger: 'manual',
         state: 'blocked',

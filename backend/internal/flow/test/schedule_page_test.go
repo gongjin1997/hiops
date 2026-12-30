@@ -66,6 +66,24 @@ func TestSchedulePagesPostgres(t *testing.T) {
 	if p := read("page=100"); p.Total != 307 || len(p.Items) != 0 {
 		t.Fatalf("empty %+v", p)
 	}
+	// A completed or cancelled schedule has no next run. Empty collections
+	// and explicit null times must agree with the published response types.
+	var empty struct {
+		Schedule struct {
+			Next     json.RawMessage `json:"nextRunAt"`
+			Bindings json.RawMessage `json:"bindings"`
+		}
+		Occurrences json.RawMessage
+	}
+	if err := json.Unmarshal(f.request("cancelled", "GET", base+"/sch-000", nil, 200), &empty); err != nil || string(empty.Schedule.Next) != "null" || string(empty.Schedule.Bindings) != "{}" || string(empty.Occurrences) != "[]" {
+		t.Fatalf("unexpected cancelled detail fields: %+v %v", empty, err)
+	}
+	var manual struct {
+		Occurrences []struct{ ScheduledAt json.RawMessage }
+	}
+	if err := json.Unmarshal(f.request("manual", "GET", base+"/sch-306", nil, 200), &manual); err != nil || len(manual.Occurrences) != 1 || string(manual.Occurrences[0].ScheduledAt) != "null" {
+		t.Fatalf("manual occurrence did not return a null planned time: %+v %v", manual, err)
+	}
 	var cursor string
 	total := 0
 	for {

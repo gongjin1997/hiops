@@ -1,6 +1,6 @@
 // 修改计划会建立新的任务，触发记录仍归原来的计划。
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
-import type { WorkflowRevisionOption } from '@/api/schema'
+import type { ScheduleListItem, WorkflowRevisionOption } from '@/api/schema'
 import { useRevisionOptions, useWorkflowRevision } from '../revisions'
 import { Link } from '@/lib/router'
 import { Plus } from 'lucide-react'
@@ -9,7 +9,7 @@ import { useBootstrapInfo, useMe, usePermissions, useSiteTimezone } from '@/lib/
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useDisplayedPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
-import { enc, newIdempotencyKey } from '@/lib/request/client'
+import { newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import {
   cancelSchedule,
@@ -17,6 +17,7 @@ import {
   updateSchedule,
   pauseSchedule,
   releaseKeys,
+  readScheduleDetail,
   replayScheduleOccurrence,
   resumeSchedule,
   runScheduleNow,
@@ -44,8 +45,6 @@ import {
   type ScheduleFormValues,
 } from '../schedule'
 import { useQueryClient } from '@tanstack/react-query'
-import { api } from '@/lib/request/client'
-import { envApi } from '@/lib/env'
 import { current as sameActor, type Session } from '../flowProjects/lookup'
 import {
   effective,
@@ -249,7 +248,7 @@ function EnvironmentSchedules({
     setRunTarget(next)
   }
 
-  const cols: Column<ScheduleRecord>[] = [
+  const cols: Column<ScheduleListItem>[] = [
     {
       key: 'name',
       title: S.cols.name,
@@ -381,7 +380,7 @@ function EnvironmentSchedules({
 
   return (
     <>
-      <DataTable<ScheduleRecord>
+      <DataTable<ScheduleListItem>
         flexMinWidth={132}
         id="release.schedules"
         toolbar={{
@@ -579,15 +578,7 @@ function ScheduleDrawer({
         : await createSchedule(env, body, attempt.current.key, ctrl.signal)
       if (!valid() || !receipt(env, body, record)) throw new Error(S.missingReceipt)
       if (rows.length) {
-        const result = await api
-          .get<{ schedule: ScheduleRecord }>(envApi(env, '/schedules/' + enc(record.id)), {
-            signal: ctrl.signal,
-            expectedStatus: 200,
-            get skipAuthRedirect() {
-              return ctrl.signal.aborted
-            },
-          })
-          .catch(() => undefined)
+        const result = await readScheduleDetail(env, record.id, ctrl.signal).catch(() => undefined)
         if (!valid() || !result || !receipt(env, body, result.schedule, record.id))
           throw new Error(D.unconfirmed)
       }

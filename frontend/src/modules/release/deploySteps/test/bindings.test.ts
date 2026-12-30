@@ -42,6 +42,7 @@ const record: ScheduleRecord = {
   projectId: 'env',
   templateName: template.name,
   state: 'active',
+  nextRunAt: '2028-02-06T10:15:00Z',
   ownerId: 'owner',
   createdAt: '',
   updatedAt: '',
