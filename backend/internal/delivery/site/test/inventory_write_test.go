@@ -33,11 +33,30 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 	record("host-1", "v2", "c", "v2", "b")
 	record("host-1", "v2-renamed", "c", "v2", "b")
 	record("host-1", "v3", "d", "v2-renamed", "c")
-	// A historical row may have a label but no version ID. Do not pair
-	// its label with the earlier version's ID when the next receipt arrives.
-	record("legacy", "v1", "a", "", "")
-	record("legacy", "v2", "", "v1", "a")
-	record("legacy", "v3", "c", "v2", "")
+	for _, e := range []site.LiveInventoryEntry{{Version: "v4"}, {VersionID: "e"}} {
+		e.EnvID, e.ServiceName, e.TargetKey, e.Product = h.EnvID, "api", "host-1", "sample"
+		if err := svc.RecordExecutionSuccess(ctx, e); err == nil {
+			t.Fatal("accepted a partial version identity")
+		}
+	}
+	record("host-1", "v3", "d", "v2-renamed", "c")
+	// Standalone manifests have no version. They must not create a fictitious
+	// rollback target, nor carry an old product's version into a new one.
+	for _, tc := range []struct{ product, version, id, previous, previousID string }{
+		{"sample", "v1", "a", "", ""}, {"", "", "", "v1", "a"}, {"", "", "", "v1", "a"},
+		{"sample", "v2", "b", "v1", "a"}, {"other", "v3", "c", "", ""},
+	} {
+		entry := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKind: "container", TargetKey: "container:api",
+			Product: tc.product, Version: tc.version, VersionID: tc.id, PreviousVersion: "forged", PreviousVersionID: "bogus",
+		}
+		if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+		var previous, id string
+		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key='container:api'`, h.EnvID).Scan(&previous, &id); err != nil || previous != tc.previous || id != tc.previousID {
+			t.Fatalf("%+v got %q/%q err=%v", tc, previous, id, err)
+		}
+	}
 }
 
 func TestInventoryWriteAtomicPostgres(t *testing.T) {
@@ -173,7 +192,14 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 	if err := svc.RecordExecutionSuccess(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"replay", "new release", "same label", "legacy", "reinstall", "different product", "fresh result", "partial result", "batch"} {
+	var absent bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT last_check_status='' AND last_check_at IS NULL FROM delivery_live_inventory WHERE environment_id=$1 AND target_key='node'`, h.EnvID).Scan(&absent); err != nil || !absent {
+		t.Fatal("receipt supplied its own check", err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_live_inventory SET last_check_status='passed',last_check_at=$2 WHERE environment_id=$1 AND target_key='node'`, h.EnvID, checked); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"replay", "new release", "same label", "reinstall", "different product", "stale result", "batch"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -191,21 +217,13 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 				next.Version, next.VersionID = "v2", "two"
 			case "same label":
 				next.VersionID = "two"
-			case "legacy":
-				next.Version, next.VersionID = "v2", ""
 			case "reinstall", "batch":
 				next.LastExecutionID = "r2"
 			case "different product":
 				next.Product = "other"
-			case "fresh result", "partial result":
-				next.Version, next.VersionID = "v2", "two"
+			case "stale result":
 				next.LastCheckStatus = "failed"
-				wantStatus = "failed"
-				if name == "fresh result" {
-					later := checked.Add(time.Minute)
-					next.LastCheckAt = &later
-					wantAt = &later
-				}
+				wantStatus, wantAt = first.LastCheckStatus, first.LastCheckAt
 			}
 			if name == "batch" {
 				other := first

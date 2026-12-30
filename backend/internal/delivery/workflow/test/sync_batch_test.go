@@ -138,8 +138,9 @@ func completedReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n int) (ex
 	h.BindReceiptSnapshot(id)
 	exec(`UPDATE delivery_v2_plan_items SET to_version='v2',to_version_id='two',template_ref='script',template_version='2',artifact_digest='digest',spec='{"key":"value"}' WHERE project_id=$1`)
 	exec(`UPDATE exec_targets SET status='succeeded',finished_at=started_at+interval '1.234 seconds' WHERE run_id=$1`)
-	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id)
- SELECT environment_id,service_name,target_key,'v1','one' FROM delivery_v2_plan_items WHERE project_id=$1 ON CONFLICT DO NOTHING`)
+	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id)
+ SELECT i.environment_id,i.service_name,i.target_key,p.product,'v1','one'
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id WHERE p.id=$1 ON CONFLICT DO NOTHING`)
 	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, id)
 	if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != n {
 		t.Fatalf("fixture n=%d: %v", n, err)

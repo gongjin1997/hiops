@@ -809,9 +809,11 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 		f.versions = append(f.versions, pv)
 	}
 	for i, name := range []string{"lab-a", "lab-b"} {
-		entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: product, TargetKey: name, ServiceName: "lab", VersionID: f.versions[2].ID, Version: "2.0", PreviousVersion: f.versions[i].Version, PreviousVersionID: f.versions[i].ID}
-		if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), entry); err != nil {
-			t.Fatal(err)
+		for _, v := range []version.ProductVersion{f.versions[i], f.versions[2]} {
+			entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: product, TargetKey: name, ServiceName: "lab", VersionID: v.ID, Version: v.Version}
+			if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), entry); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"

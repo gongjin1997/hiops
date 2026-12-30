@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -15,34 +14,29 @@ import (
 	"hiops/internal/store"
 )
 
+// Only a recorded deployment can become the rollback target. Health results
+// are written by verification, never by a deployment receipt.
 const inventoryInsert = `INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version, version_id,
- previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec,
- last_execution_id, last_check_status, last_check_at, updated_at
+ template_ref, template_version, artifact_digest, param_snapshot_digest,
+ running_replicas, running_spec, last_execution_id, updated_at
 ) `
 
-// Read both rollback fields from the same locked row. Compare identities
-// when available. Replaying a receipt must keep the prior pair.
-const inventoryVersionChanged = `(CASE WHEN delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>''
-        THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
-        ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
-
-// A check and its time describe one deployment. A new install, including
-// a reinstall of the same version, starts without the previous result.
-// Replaying the original receipt must preserve a later health check.
-const replaceInventoryCheck = `(EXCLUDED.last_check_status<>'' OR EXCLUDED.last_check_at IS NOT NULL
- OR EXCLUDED.target_kind<>delivery_live_inventory.target_kind
- OR (EXCLUDED.product<>'' AND EXCLUDED.product<>delivery_live_inventory.product)
- OR (EXCLUDED.last_execution_id<>'' AND EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)
- OR ` + inventoryVersionChanged + `)`
+// A standalone manifest has no version. Keep the last known rollback pair
+// within this product, even across repeated unversioned deployments.
+const inventorySourceChanged = `(EXCLUDED.target_kind<>delivery_live_inventory.target_kind
+ OR (EXCLUDED.product<>'' AND EXCLUDED.product<>delivery_live_inventory.product))`
+const inventoryVersionChanged = `(delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>delivery_live_inventory.version_id)`
+const replaceInventoryCheck = `(` + inventorySourceChanged + `
+ OR EXCLUDED.version_id<>delivery_live_inventory.version_id
+ OR EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)`
 
 const inventoryConflict = `
 ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  target_kind=EXCLUDED.target_kind,
  product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
- previous_version=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
- previous_version_id=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
+ previous_version=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
+ previous_version_id=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
  version=EXCLUDED.version,
  version_id=EXCLUDED.version_id,
  template_ref=EXCLUDED.template_ref,
@@ -52,13 +46,16 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  running_replicas=EXCLUDED.running_replicas,
  running_spec=EXCLUDED.running_spec,
  last_execution_id=EXCLUDED.last_execution_id,
- last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
- last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
+ last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN '' ELSE delivery_live_inventory.last_check_status END,
+ last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN NULL ELSE delivery_live_inventory.last_check_at END,
  updated_at=now()`
 
 func prepareInventoryEntry(entry *LiveInventoryEntry) error {
 	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
 		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
+	}
+	if (entry.Version != "" || entry.VersionID != "") && (strings.TrimSpace(entry.Version) == "" || strings.TrimSpace(entry.VersionID) == "") {
+		return errors.New("现网台账的版本与版本编号必须同时填写")
 	}
 	if entry.TargetKind != "container" {
 		entry.TargetKind = "host"
@@ -77,11 +74,11 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 	}
 	// Avoid encoding one-element PostgreSQL arrays for a single receipt.
 	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
- $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,now())`+inventoryConflict,
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,now())`+inventoryConflict,
 		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
-		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
+		entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec),
-		entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt)
+		entry.LastExecutionID)
 	return store.RequireOne(result, err)
 }
 
@@ -98,33 +95,27 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	column := func() pq.StringArray { return make(pq.StringArray, len(entries)) }
 	envs, services, keys, kinds := column(), column(), column(), column()
 	products, versions, versionIDs := column(), column(), column()
-	previous, previousIDs, templates, templateVersions := column(), column(), column(), column()
-	artifacts, params, specs := column(), column(), column()
-	runs, checks := column(), column()
+	templates, templateVersions := column(), column()
+	artifacts, params, specs, runs := column(), column(), column(), column()
 	replicas := make(pq.Int64Array, len(entries))
-	checkTimes := make([]*time.Time, len(entries))
 	for i, entry := range entries {
 		if err := prepareInventoryEntry(&entry); err != nil {
 			return err
 		}
 		envs[i], services[i], keys[i], kinds[i] = entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind
 		products[i], versions[i], versionIDs[i] = entry.Product, entry.Version, entry.VersionID
-		previous[i], previousIDs[i] = entry.PreviousVersion, entry.PreviousVersionID
 		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
 		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
 		replicas[i] = int64(entry.RunningReplicas)
 		specs[i], runs[i] = inventoryMapJSON(entry.RunningSpec), entry.LastExecutionID
-		checks[i], checkTimes[i] = entry.LastCheckStatus, entry.LastCheckAt
 	}
 
 	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
  $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
- $8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::text[],$14::int[],
- $15::jsonb[],$16::text[],$17::text[],$18::timestamptz[]
+ $8::text[],$9::text[],$10::text[],$11::text[],$12::int[],$13::jsonb[],$14::text[]
 ) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
-		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
-		specs, runs, checks, pq.Array(checkTimes))
+		templates, templateVersions, artifacts, params, replicas, specs, runs)
 	return store.RequireRows(result, err, len(entries))
 }
 

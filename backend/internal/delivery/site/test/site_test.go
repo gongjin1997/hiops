@@ -298,6 +298,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 		TargetKind:      "host",
 		Product:         sampleproduct.ProductCode,
 		Version:         "1.0.0",
+		VersionID:       "v1",
 		LastExecutionID: "delivery-exec-1",
 	}); err != nil {
 		t.Fatalf("RecordExecutionSuccess: %v", err)
