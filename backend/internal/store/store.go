@@ -57,6 +57,14 @@ func LockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return err
 }
 
+// LockActiveEnvironment 在删除环境使用的同一把事务锁下确认环境仍可写入。
+func LockActiveEnvironment(ctx context.Context, tx *sql.Tx, id string) error {
+	if err := LockReleaseProject(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.QueryRowContext(ctx, `SELECT id FROM env_environments WHERE id=$1 AND deleted_at IS NULL FOR KEY SHARE`, id).Scan(&id)
+}
+
 // EnvironmentNamespace names the PostgreSQL schema that holds the tables of
 // the environment id, for a platform whose own tables are in schema base.
 func EnvironmentNamespace(base, id string) string {

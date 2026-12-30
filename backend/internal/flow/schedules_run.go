@@ -227,18 +227,16 @@ VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING c
 	return audit.Record(ctx, tx, project, x.RequestedBy, "schedule."+x.Trigger+"."+x.State, x.ID)
 }
 
-// liveScheduleEnvironment keeps the schedules of a deleted environment (P6-15)
-// from firing. They stay as they were; they are just never due again.
-const liveScheduleEnvironment = `
- AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.environment_id AND gone.deleted_at IS NOT NULL)`
-
 func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
+	// 从调度队列取出后可能已经删了环境。此时直接完成旧任务，不推进指针或重试。
+	if err := store.LockActiveEnvironment(ctx, tx, project); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	schedule, err := lockSchedule(ctx, tx, project, id)

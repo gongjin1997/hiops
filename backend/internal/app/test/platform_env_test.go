@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
@@ -313,6 +314,14 @@ FROM flow_versions v CROSS JOIN slot WHERE v.environment_id=$1 AND v.template='r
 		t.Fatalf("deleted environment row: by=%q members=%d audits=%d err=%v", deletedBy, members, audits, err)
 	}
 
+	// 已入队的计划可能在删除事务提交后才拿到环境锁。任务正常结束，不推进计划。
+	if err := s.FlowService().ExecuteDueSchedule(ctx, env.ID, "due", time.Time{}); err != nil {
+		t.Fatalf("task queued before deletion: %v", err)
+	}
+	var active bool
+	if err := s.DB.QueryRow(`SELECT state='active' AND next_run_at IS NOT NULL FROM flow_schedules WHERE environment_id=$1 AND id='due'`, env.ID).Scan(&active); err != nil || !active {
+		t.Fatalf("deleted environment's queued schedule advanced: active=%t err=%v", active, err)
+	}
 	// Background work: the due schedule does not fire.
 	runner := s.SchedulerRunner()
 	if worked, err := runner.ProcessKindOnceForTest(ctx, flow.KindFlowSchedule); err != nil || worked {

@@ -275,14 +275,6 @@ func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]FlowScheduleBi
 	}
 }
 
-func lockScheduleProject(ctx context.Context, tx *sql.Tx, project string) error {
-	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
-		return err
-	}
-	var id string
-	return tx.QueryRowContext(ctx, `SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE`, project).Scan(&id)
-}
-
 func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
@@ -321,9 +313,6 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 		return empty, false, err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return empty, false, err
-	}
 	if err := release.AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return empty, false, err
 	}
@@ -482,7 +471,7 @@ func (s *Service) beginScheduleChange(ctx context.Context, project, id, actor st
 	if err != nil {
 		return nil, schedule, err
 	}
-	if err = lockScheduleProject(ctx, tx, project); err == nil {
+	if err = store.LockActiveEnvironment(ctx, tx, project); err == nil {
 		schedule, err = lockSchedule(ctx, tx, project, id)
 	}
 	if err == nil {

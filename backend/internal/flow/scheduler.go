@@ -40,7 +40,8 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			return scheduler.EnqueueReady(ctx, db, KindFlowSchedule, `SELECT environment_id,'sched:'||id,jsonb_build_object('scheduleId',id),next_run_at
- FROM flow_schedules WHERE state='active' AND next_run_at<=statement_timestamp()`+liveScheduleEnvironment)
+ FROM flow_schedules WHERE state='active' AND next_run_at<=statement_timestamp()
+ AND EXISTS(SELECT 1 FROM env_environments e WHERE e.id=flow_schedules.environment_id AND e.deleted_at IS NULL)`)
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			var p schedulePayload
