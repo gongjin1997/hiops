@@ -11,7 +11,7 @@ afterEach(cleanup)
 
 type Values = { name: string; note: string }
 
-function mount(save: (v: Values) => Promise<unknown>) {
+function mount(save: (v: Values) => Promise<unknown>, as: 'modal' | 'drawer' = 'drawer') {
   const client = new QueryClient()
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const onClose = vi.fn()
@@ -19,6 +19,7 @@ function mount(save: (v: Values) => Promise<unknown>) {
     const [form] = Form.useForm<Values>()
     return (
       <FormEditor<Values, unknown>
+        as={as}
         title="编辑"
         form={form}
         initial={{ name: '甲', note: '' }}
@@ -97,4 +98,36 @@ it('改过没保存就关，先问一句', async () => {
   expect(onClose).not.toHaveBeenCalled()
   fireEvent.click(within(ask).getByRole('button', { name: msg.common.leave }))
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+})
+
+const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+it.each(['modal', 'drawer'] as const)(
+  '保存成功后即使路由还没卸载 %s，也不再保护这份草稿',
+  async (as) => {
+    const { onClose } = mount(async (values) => values, as)
+    fireEvent.change(input(), { target: { value: '已提交' } })
+    expect(canLeave()).toBe(false)
+    click(msg.common.save)
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox')?.hasAttribute('disabled')).not.toBe(true),
+    )
+    expect(canLeave()).toBe(true)
+  },
+)
+
+it('保存失败仍拦截离开，明确放弃后等路由返回时不再重复询问', async () => {
+  const { onClose } = mount(async () => {
+    throw invalid([{ field: 'name', message: '名称冲突' }])
+  }, 'modal')
+  fireEvent.change(input(), { target: { value: '新名称' } })
+  click(msg.common.save)
+  await screen.findByText('名称冲突')
+  expect(canLeave()).toBe(false)
+  click(msg.common.cancel)
+  const ask = await screen.findByRole('dialog', { name: msg.common.leaveTitle })
+  fireEvent.click(within(ask).getByRole('button', { name: msg.common.leave }))
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  expect(canLeave()).toBe(true)
 })

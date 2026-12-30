@@ -203,6 +203,20 @@ it('演示刷新时只在表体显示进度，表行和外部操作仍在原处'
   expect(table.querySelector('tr[data-row-key]')?.getAttribute('data-row-key')).toBe(first)
 })
 
+it('编辑记录保存后关闭，再次打开显示已保存的值', async () => {
+  mount()
+  const open = screen.getByRole('button', { name: T.objects.editor })
+  fireEvent.click(open)
+  const editor = within(await screen.findByRole('dialog', { name: T.objects.editor }))
+  fireEvent.change(editor.getByRole('textbox', { name: T.objects.name }), {
+    target: { value: '已保存的工程' },
+  })
+  fireEvent.click(editor.getByRole('button', { name: msg.common.save }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(open)
+  expect(await screen.findByDisplayValue('已保存的工程')).toBeTruthy()
+})
+
 it('抽屉记录用户输入，继续编辑保留草稿，确认放弃后重新打开为空', async () => {
   mount()
   const open = screen.getByRole('button', { name: T.overlay.drawer })

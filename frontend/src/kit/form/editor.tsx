@@ -59,6 +59,12 @@ export function FormEditor<V extends object, R = unknown>({
 }: FormEditorProps<V, R>) {
   const client = useQueryClient()
   const { dirty, markDirty } = useDraftChanges()
+  const [open, setOpen] = React.useState(true)
+  const close = () => {
+    // 路由后退可能晚于请求结束。先关闭本层，避免重新登记已保存或已放弃的草稿。
+    setOpen(false)
+    onClose()
+  }
   const reread = () => {
     for (const queryKey of invalidate ?? []) void client.invalidateQueries({ queryKey })
   }
@@ -79,16 +85,16 @@ export function FormEditor<V extends object, R = unknown>({
     onSuccess: (result, values) => {
       reread()
       onSaved?.(result, values)
-      onClose()
+      close()
     },
   })
   const props = {
-    open: true,
+    open,
     title,
     submitText,
     submitting: action.isPending,
     dirty,
-    onClose,
+    onClose: close,
     onSubmit: () => !action.isPending && form.submit(),
     error: rest(form, action.error),
     children: (
