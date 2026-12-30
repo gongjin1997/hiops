@@ -54,7 +54,9 @@ func init() {
 			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
 				textParam("scenario", "交付场景"), textParam("status", "工程状态，in_progress 包含执行中和验证中"),
-				textParam("precheckId", "最近一次覆盖工程服务范围的预检编号"),
+				textParam("precheckId", "按游标读取候选时，只取这次预检仍覆盖的工程"),
+				{"name": "page", "in": "query", "description": "工程列表页码，不能与游标参数混用", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000}},
+				{"name": "pageSize", "in": "query", "description": "工程列表每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": deliveryListLimit}},
 				textParam("cursor", "同一主体、环境、场景、状态、预检和检索条件的上一页 nextCursor"),
 			}},
@@ -169,7 +171,7 @@ type deliveryCursor struct {
 
 type deliveryList struct {
 	route, subject, actor, env, product, version, scenario, status, search, precheckID string
-	limit                                                                              int
+	limit, page                                                                        int
 	after                                                                              deliveryCursor
 }
 
@@ -185,6 +187,15 @@ func readDeliveryList(w http.ResponseWriter, r *http.Request, actor httpx.Actor,
 	fields := []string{"scenario", "product", "version"}
 	switch route {
 	case projectsPath:
+		// 工程列表支持按页码定位。编排和预检选择器用游标连续取候选。
+		if params := r.URL.Query(); params.Has("page") || params.Has("pageSize") {
+			p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "scenario", "status")
+			if !ok {
+				return deliveryList{}, false
+			}
+			return deliveryList{env: r.PathValue("environment"), search: p.Query, scenario: strings.TrimSpace(p.Values.Get("scenario")),
+				status: strings.TrimSpace(p.Values.Get("status")), page: p.Page, limit: p.PageSize}, true
+		}
 		fields = []string{"scenario", "status", "precheckId"}
 	case platformLedgerPath:
 		fields = append(fields, "envId")

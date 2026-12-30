@@ -10,7 +10,7 @@ import { msg } from '@/i18n'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState, useCursorPager } from '@/lib/list'
+import { useListState, useLastPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
@@ -53,7 +53,7 @@ export function ProjectsPage() {
   const [abandonTarget, setAbandonTarget] = useState<DeliveryProjectItem | null>(null)
 
   const projects = useProjects(env, list)
-  const pager = useCursorPager(list, projects.data?.nextCursor)
+  useLastPage(list, projects.data?.total)
 
   const client = useQueryClient()
   const abandon = useAction(
@@ -226,7 +226,10 @@ export function ProjectsPage() {
         variant="bare"
         columns={projectCols}
         data={projects.isError ? undefined : projects.data?.items}
-        cursor={pager}
+        total={projects.data?.total}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
         noFoot={!projects.isSuccess}
         rowKey={(r) => r.id}
         query={projects}

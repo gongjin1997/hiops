@@ -1118,6 +1118,7 @@ export interface DeliveryProjectOverview {
 export interface DeliveryProjectPage {
   items: DeliveryProjectItem[];
   nextCursor?: string;
+  total?: number;
 }
 
 export interface DeployRunGroupCreateRequest {

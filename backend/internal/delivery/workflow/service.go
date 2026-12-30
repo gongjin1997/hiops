@@ -306,6 +306,7 @@ func (s *Service) projectOverview(ctx context.Context, env string) (DeliveryProj
 }
 
 type DeliveryProjectPage struct {
+	Total      *int                  `json:"total,omitempty" label:"页码查询的匹配工程总数"`
 	Items      []DeliveryProjectItem `json:"items" required:"true"`
 	NextCursor string                `json:"nextCursor,omitempty"`
 }
@@ -331,8 +332,15 @@ func (p Project) canAbandon() bool {
 }
 
 func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
-	after, limit := q.after, q.limit
-	items, next, err := store.CursorPage(ctx, s.DB, limit, func(row *sql.Rows, it *DeliveryProjectItem) error {
+	const filter = ` FROM delivery_v2_projects p
+ WHERE environment_id=$1 AND ($2='' OR scenario=$2)
+ AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($5,$6)))
+ AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
+      OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)`
+	const query = `SELECT ` + projectListColumns + `, execution_run_id, verify_run_id,` + projectClosureColumns + filter
+	const order = ` ORDER BY created_at DESC,id DESC LIMIT $7`
+	args := []any{q.env, q.scenario, q.status, q.search, StatusRunning, StatusVerifying}
+	scan := func(row *sql.Rows, it *DeliveryProjectItem) error {
 		var p Project
 		var report, deployment, verification string
 		if err := row.Scan(append(p.listFields(), &p.ExecutionRunID, &p.VerifyRunID, &report, &deployment, &verification)...); err != nil {
@@ -345,20 +353,29 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
 		}
 		*it = p.DeliveryProjectItem
 		return nil
-	}, func(last *DeliveryProjectItem) string { return q.cursor(last.ID, last.CreatedAt) }, `SELECT `+projectListColumns+`, execution_run_id, verify_run_id,`+projectClosureColumns+`
-FROM delivery_v2_projects p
-WHERE environment_id=$1
- AND ($2='' OR scenario=$2)
- AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($8,$9)))
- AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
-      OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)
- AND ($5='' OR (created_at,id)<($6,$5))
+	}
+	if q.page > 0 {
+		var page DeliveryProjectPage
+		err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+			var total int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*)"+filter, args...).Scan(&total); err != nil {
+				return err
+			}
+			page.Total = &total
+			var err error
+			page.Items, err = store.Rows(ctx, tx, scan, query+order+" OFFSET $8", append(args, q.limit, (q.page-1)*q.limit)...)
+			return err
+		})
+		return page, err
+	}
+	items, next, err := store.CursorPage(ctx, s.DB, q.limit, scan,
+		func(last *DeliveryProjectItem) string { return q.cursor(last.ID, last.CreatedAt) }, query+`
+ AND ($8='' OR (created_at,id)<($9,$8))
  AND ($10='' OR p.id IN (
    SELECT covered.id FROM delivery_precheck_runs latest
    CROSS JOIN LATERAL (SELECT p.id`+precheck.CoveredProjects+`) covered
    WHERE latest.environment_id=$1 AND latest.id=$10
- ))
-ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1, StatusRunning, StatusVerifying, q.precheckID)
+ ))`+order, append(args, q.limit+1, q.after.ID, q.after.At, q.precheckID)...)
 	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }
 

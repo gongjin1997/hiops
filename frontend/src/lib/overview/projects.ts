@@ -22,14 +22,9 @@ const validRows = (env: string, items: DeliveryProjectItem[]) =>
 
 export const projectListKey = (env: string) => [env, 'delivery', 'projects'] as const
 
-type ProjectSearch = {
-  limit: number
-  cursor?: string
-  q?: string
-  scenario?: string
-  status?: string
-  precheckId?: string
-}
+type ProjectSearch =
+  | { page: number; pageSize: number; q: string; scenario?: string; status?: string }
+  | { limit: number; cursor?: string; q?: string; precheckId?: string }
 
 function projectRequest(signal: AbortSignal, current?: () => boolean, query?: ProjectSearch) {
   return {
@@ -122,26 +117,25 @@ export function useProjects(env: string, list: ListState) {
     q: list.q.trim(),
     scenario,
     status,
-    limit: list.pageSize,
-    cursor: list.before || undefined,
+    page: list.page,
+    pageSize: list.pageSize,
   }
   return useProjectQuery(
     env,
     query,
     async (signal, current) => {
       const data = await readProjectPage(env, query, signal, current)
-      const { items, nextCursor } = data
+      const { items, total } = data
       if (
         signal.aborted ||
         !current() ||
         !Array.isArray(items) ||
-        items.length > query.limit ||
-        !validRows(env, items) ||
-        (nextCursor !== undefined &&
-          (typeof nextCursor !== 'string' ||
-            !nextCursor.trim() ||
-            !items.length ||
-            nextCursor === query.cursor))
+        typeof total !== 'number' ||
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        items.length !==
+          Math.min(list.pageSize, Math.max(0, total - (list.page - 1) * list.pageSize)) ||
+        !validRows(env, items)
       )
         throw new Error(L.invalid)
       return data

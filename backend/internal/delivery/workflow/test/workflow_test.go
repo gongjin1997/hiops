@@ -1075,7 +1075,11 @@ func TestLedgerPagingPostgres(t *testing.T) {
 func TestDeliveryListQueryPostgres(t *testing.T) {
 	f := setupLedger(t)
 	for _, route := range []string{envLedgerPath, allLedgerPath, candidatesPath} {
-		for _, suffix := range []string{"limit=0", "limit=201", "limit=bad", "limit=10&limit=1", "cursor=%zz", "q=%zz&cursor=abc", "page=1", "pageSize=1", "before=abc", "wrong=x", "q=%FF", "scenario=%00"} {
+		if route != candidatesPath {
+			f.read("ledger page", route+"?page=1", 400)
+			f.read("ledger page size", route+"?pageSize=1", 400)
+		}
+		for _, suffix := range []string{"limit=0", "limit=201", "limit=bad", "limit=10&limit=1", "cursor=%zz", "q=%zz&cursor=abc", "page=0", "pageSize=201", "limit=10&page=2", "pageSize=10&cursor=x", "page=1&page=2", "before=abc", "wrong=x", "q=%FF", "scenario=%00"} {
 			b := f.read("invalid", route+"?"+suffix, 400)
 			if suffix == "cursor=%zz" && !bytes.Contains(b, []byte(`"field":"cursor"`)) {
 				t.Fatal("游标错误位置")
@@ -1296,6 +1300,39 @@ func TestProjectInProgressPagesPostgres(t *testing.T) {
 		if len(page.Items) != 1 || "status="+page.Items[0].Status != filter {
 			t.Fatal("status mismatch", filter, page)
 		}
+	}
+}
+
+func TestProjectNumberedPagesPostgres(t *testing.T) {
+	f := setupLedger(t)
+	f.sql(`UPDATE delivery_v2_projects SET scenario='deploy',status=CASE WHEN id<'project-101' THEN 'running' ELSE 'verifying' END,created_at='2026-11-01'::timestamptz`)
+	type page struct {
+		Items      []workflow.DeliveryProjectItem
+		Total      *int
+		NextCursor string
+	}
+	for _, tc := range []struct {
+		query string
+		total int
+		first string
+		size  int
+	}{
+		{"page=1", 221, "project-221", 20},
+		{"page=3&pageSize=100", 221, "project-021", 21},
+		{"page=2&pageSize=50&q=PROJECT-&scenario=deploy&status=in_progress", 221, "project-171", 50},
+		{"page=2&pageSize=10&status=running", 100, "project-090", 10},
+		{"pageSize=10&status=verifying", 121, "project-221", 10},
+		{"page=6&pageSize=50", 221, "", 0},
+		{"page=1&q=project-other", 0, "", 0},
+	} {
+		var got page
+		body := f.read("numbered", candidatesPath+"?"+tc.query, 200)
+		if err := json.Unmarshal(body, &got); err != nil || got.Total == nil || *got.Total != tc.total || got.Items == nil || len(got.Items) != tc.size || got.NextCursor != "" || tc.size > 0 && got.Items[0].ID != tc.first {
+			t.Fatal("numbered project page", tc, err)
+		}
+	}
+	if body := f.read("candidate cursor", candidatesPath+"?limit=2", 200); bytes.Contains(body, []byte(`"total"`)) || !bytes.Contains(body, []byte(`"nextCursor"`)) {
+		t.Fatal("candidate page should use its cursor only")
 	}
 }
 

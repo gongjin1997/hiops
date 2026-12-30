@@ -53,7 +53,9 @@ function mount(
     if (path.includes('/delivery/scenarios')) requests.push({ path, body: null })
     if (path.includes('/delivery/projects?'))
       return Response.json(
-        page ? page(new URL(path, 'http://hiops.local').searchParams) : { items },
+        page
+          ? page(new URL(path, 'http://hiops.local').searchParams)
+          : { items, total: items.length },
       )
     if (init.method === 'POST') {
       requests.push({ path, body: JSON.parse(String(init.body)) })
@@ -114,32 +116,44 @@ it('工程列表直接展示当前阶段，不再请求场景目录', async () =
   expect(requests).toEqual([])
 })
 
-it('进行中的工程按条件只取当前页，翻页带上游标，返回第一页移除游标', async () => {
+it('按地址还原工程筛选与页码，翻页只读当页并保留总数', async () => {
   const queries: URLSearchParams[] = []
-  mount([], true, false, '?scenario=deploy&status=in_progress&q=demo', (params) => {
-    queries.push(params)
-    return params.get('cursor')
-      ? { items: [{ ...ready, id: 'p2', name: '下一批工程', status: 'running' }] }
-      : { items: [{ ...ready, status: 'verifying' }], nextCursor: 'next-1' }
-  })
-  await screen.findByText('候选工程')
+  mount(
+    [],
+    true,
+    false,
+    '?scenario=deploy&status=in_progress&q=demo&page=3&pageSize=10',
+    (params) => {
+      queries.push(params)
+      const start = (Number(params.get('page')) - 1) * 10
+      return {
+        total: 21,
+        items: Array.from({ length: start === 20 ? 1 : 10 }, (_, i) => ({
+          ...ready,
+          id: 'p' + (start + i),
+          name: '工程第' + (start + i + 1) + '项',
+          status: 'verifying',
+        })),
+      }
+    },
+  )
+  await screen.findByText('工程第21项')
   expect(queries).toHaveLength(1)
-  expect(queries[0].get('cursor')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
-  await screen.findByText('下一批工程')
-  expect(screen.queryByText('候选工程')).toBeNull()
-  expect(queries[1].get('cursor')).toBe('next-1')
   fireEvent.click(screen.getByRole('button', { name: '上一页' }))
-  await screen.findByText('候选工程')
-  expect(queries).toHaveLength(3)
-  expect(queries[2].get('cursor')).toBeNull()
-  for (const query of queries)
-    expect(Object.fromEntries(query)).toMatchObject({
+  await screen.findByText('工程第11项')
+  expect(screen.queryByText('工程第21项')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByText('工程第21项')
+  expect(queries.map((q) => q.get('page'))).toEqual(['3', '2', '3'])
+  for (const q of queries) {
+    expect(Object.fromEntries(q)).toMatchObject({
       q: 'demo',
       scenario: 'deploy',
       status: 'in_progress',
-      limit: '20',
+      pageSize: '10',
     })
+    expect(q.has('cursor') || q.has('limit')).toBe(false)
+  }
 })
 
 const abandonButton = () => screen.queryAllByRole('button', { name: '放弃工程' })
