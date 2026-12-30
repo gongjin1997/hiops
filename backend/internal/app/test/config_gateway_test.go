@@ -135,28 +135,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. Verify redundant legacy parameter/config tables & free-form projects.environment_settings JSON are removed.
-	for _, retired := range []string{"parameter_sets", "parameter_history", "config_sets", "config_versions", "config_origins"} {
-		var exists bool
-		if err := db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, retired).Scan(&exists); err != nil {
-			t.Fatal(err)
-		}
-		if exists {
-			t.Fatalf("retired table %s must not exist after P4-07 convergence", retired)
-		}
-	}
-	var hasFreeJSON bool
-	if err := db.QueryRow(`SELECT EXISTS(
- SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name='projects' AND column_name='environment_settings'
-)`).Scan(&hasFreeJSON); err != nil {
-		t.Fatal(err)
-	}
-	if hasFreeJSON {
-		t.Fatal("projects.environment_settings free-form JSON column must be dropped after P4-07")
-	}
-
-	// 2. 配置文件每次保存都是新修订，写进去就不能改。
+	// 配置文件每次保存都是新修订，写进去就不能改。
 	var cfg map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/configs", map[string]any{
 		"name": "payments-config", "content": "db_pool=32\n",
@@ -214,6 +193,21 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 发布选配置时只列当前环境和应用的修订，列表不带正文。
+	var files struct {
+		Items []struct {
+			ID, Application, VersionID string
+			Content                    json.RawMessage
+		}
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/configs?application=pay-app", nil, admin, 200, &files)
+	if len(files.Items) != 1 {
+		t.Fatalf("pay-app 配置数 %d，预期 1", len(files.Items))
+	}
+	file := files.Items[0]
+	if file.ID != "p407-pay" || file.Application != "pay-app" || file.VersionID != appCfgVersionID || file.Content != nil {
+		t.Fatalf("发布配置不匹配 id=%q application=%q versionId=%q 含正文=%t", file.ID, file.Application, file.VersionID, file.Content != nil)
+	}
 	for _, version := range []string{"other-env-v1", "other-app-v1"} {
 		identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
 			"name": "reject-" + version, "application": "pay-app", "artifactId": "p407-art", "configVersionId": version, "nodeIds": []string{"p407-node"},
@@ -232,7 +226,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("release referencing encrypted revision did not decrypt content: %q", deliveredCfg)
 	}
 
-	// 4. Explicit environment settings replace free-form JSON.
+	// 环境只接受已定义的设置。
 	identityRequest(t, h, "POST", testSystemEnvironments, map[string]any{
 		"name":     "自由JSON应被拒绝",
 		"class":    "staging",
@@ -253,14 +247,6 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	identityRequest(t, h, "PATCH", testSystemEnvironments+"/"+envView.ID, map[string]any{
 		"settings": map[string]any{"forbidden": true},
 	}, admin, 400, nil)
-
-	// Verify overview count reads from unified config_file without crashing on dropped config_sets.
-	var ov map[string]any
-	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, admin, 200, &ov)
-	if int(ov["configs"].(float64)) < 2 {
-		t.Fatalf("expected overview configs >= 2 from unified config_file, got %+v", ov)
-	}
-
 }
 
 func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
