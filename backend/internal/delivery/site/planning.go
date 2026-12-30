@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -66,27 +65,10 @@ func validateParamValues(defs []version.ParamDefinition, values map[string]strin
 			name = d.Service + " 的服务参数 " + d.Key
 		}
 		val, _ := parameterValue(values[k], d)
-		v := strings.TrimSpace(val)
-		if v == "" {
-			if d.Required {
-				addErr(k, "缺少"+name)
-			}
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(d.Type)) {
-		case "int", "integer":
-			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-				addErr(k, name+" 需要填写整数")
-			}
-		case "bool", "boolean":
-			if v != "true" && v != "false" && v != "1" && v != "0" {
-				addErr(k, name+" 需要填写 true、false、1 或 0")
-			}
-		case "jdbc":
-			lv := strings.ToLower(v)
-			if !strings.HasPrefix(lv, "jdbc:postgresql://") && !strings.HasPrefix(lv, "postgres://") && !strings.HasPrefix(lv, "postgresql://") {
-				addErr(k, name+" 需要填写 PostgreSQL 连接串")
-			}
+		if d.Required && strings.TrimSpace(val) == "" {
+			addErr(k, "缺少"+name)
+		} else if issue := d.ValueIssue(val); issue != "" {
+			addErr(k, name+" "+issue)
 		}
 	}
 	return pending, fe.Err()

@@ -190,6 +190,7 @@ func (b versionBatch) parameters(ctx context.Context, tx *sql.Tx) error {
 		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
 			return err
 		}
+		p.Type = strings.ToLower(strings.TrimSpace(p.Type))
 		p.Sensitive = p.IsSensitive()
 		b.byID[id].Parameters = append(b.byID[id].Parameters, p)
 		return nil

@@ -186,21 +186,22 @@ func TestManifestStagedArtifactNames(t *testing.T) {
 	}
 }
 
-func TestManifestParameterScope(t *testing.T) {
-	parse := func(params ...version.ParamDefinition) (version.ManifestV2, error) {
-		m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "v1",
-			Artifactory: []version.ArtifactEntry{{ID: "zip", Path: "app.zip", ChecksumSHA256: strings.Repeat("a", 64)}},
-			Services:    []version.ServiceSpec{{Name: "api", DeployMode: "none"}}, Parameters: params}
-		b, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, _, _, err = version.ParseAndValidateManifestV2(b, nil, false)
-		return m, err
+func parseParameters(t *testing.T, params ...version.ParamDefinition) (version.ManifestV2, error) {
+	m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "v1",
+		Artifactory: []version.ArtifactEntry{{ID: "zip", Path: "app.zip", ChecksumSHA256: strings.Repeat("a", 64)}},
+		Services:    []version.ServiceSpec{{Name: "api", DeployMode: "none"}}, Parameters: params}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
 	}
+	m, _, _, err = version.ParseAndValidateManifestV2(b, nil, false)
+	return m, err
+}
+
+func TestManifestParameterScope(t *testing.T) {
 	env := version.ParamDefinition{Key: "ZONE", Scope: "environment", Type: "string"}
 	local := version.ParamDefinition{Key: " ZONE ", Scope: "service", Service: " api ", Type: " secret ", DefaultValue: "private-default"}
-	m, err := parse(env, local)
+	m, err := parseParameters(t, env, local)
 	if err != nil || len(m.Parameters) != 2 || m.Parameters[1].Service != "api" || m.Parameters[1].Type != "secret" || !m.Parameters[1].IsSensitive() {
 		t.Errorf("same key in different scopes: %v", err)
 	}
@@ -217,9 +218,42 @@ func TestManifestParameterScope(t *testing.T) {
 		"duplicateLocal":     {Key: "ZONE", Scope: "service", Service: "api", Type: "port"},
 		"unknownType":        {Key: "OTHER", Scope: "environment", Type: "secrt"},
 	} {
-		p.DefaultValue = "private-default"
-		if _, err := parse(env, local, p); err == nil || strings.Contains(err.Error(), p.DefaultValue) {
+		if _, err := parseParameters(t, env, local, p); err == nil || strings.Contains(err.Error(), local.DefaultValue) {
 			t.Errorf("%s should reject without quoting the value", name)
+		}
+	}
+}
+
+func TestManifestParameterValues(t *testing.T) {
+	for _, tc := range []struct{ typ, good, bad string }{
+		{"bool", "true", "1"},
+		{"bool", "false", "0"},
+		{"int", "-123456789012345678", "1234567890123456789"},
+		{"int", "0", "+4"},
+		{"int", "-1", " 77 "},
+		{"port", "65535", "65536"},
+		{"port", "1", "0"},
+		{"host_list", "one-1,db.example:80,::1", "one, two"},
+		{"jdbc", "jdbc:postgresql://db/app", "postgres://"},
+		{"jdbc", "postgres://db/app", "http://db"},
+		{"string", "  title  ", "v\x00x"},
+		{"secret", "line 1\nline 2", "a\x00b"},
+	} {
+		p := version.ParamDefinition{Key: "PARAM", Scope: "environment", Type: tc.typ, Required: true, Sensitive: true}
+		for _, value := range []string{"", tc.good, tc.bad} {
+			p.DefaultValue = value
+			_, err := parseParameters(t, p)
+			if (err != nil) != (value == tc.bad) || err != nil && !strings.Contains(err.Error(), "PARAM") {
+				t.Errorf("wrong default validation for %s %q: %v", tc.typ, value, err)
+			}
+		}
+		for _, required := range []bool{true, false} {
+			p.Required = required
+			rules := version.ComputeScriptParamRules(version.ScriptEntry{Params: []string{p.Key}}, []version.ParamDefinition{p})
+			valid := regexp.MustCompile("^(?:" + rules[p.Key] + ")$")
+			if !valid.MatchString(tc.good) || valid.MatchString("") == required || (tc.typ != "port" && tc.typ != "jdbc" && valid.MatchString(tc.bad)) {
+				t.Errorf("inconsistent %s rule for required=%t", tc.typ, required)
+			}
 		}
 	}
 }

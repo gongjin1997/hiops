@@ -16,9 +16,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
@@ -56,30 +58,56 @@ func ValidScriptParamKey(key string) bool {
 	return envParamKeyRegex.MatchString(key) && !IsReservedEnvKey(key)
 }
 
-// ParamRuleRegex returns a Go-RE2-compatible validation regex for a Manifest v2 parameter definition (B01).
-// Note: Go regexp rejects repeat bounds > 1000; Agent enforces len(value) <= 2048 in code.
-func ParamRuleRegex(paramType string, required bool) string {
-	var base string
-	switch strings.ToLower(strings.TrimSpace(paramType)) {
-	case "int":
-		base = `-?[0-9]{1,18}`
-	case "bool":
-		base = `true|false`
-	case "port":
-		base = `[0-9]{1,5}`
-	case "host_list":
-		if required {
-			return `[A-Za-z0-9.:,_-]+`
-		}
-		return `[A-Za-z0-9.:,_-]*`
-	default:
-		if required {
-			return `[^\x00]+`
-		}
-		return `[^\x00]*`
+// 导入默认值、现场保存和脚本登记共用同一组格式。节点按完整字符串匹配。
+type paramFormat struct {
+	expression string
+	match      *regexp.Regexp
+	hint       string
+}
+
+func newParamFormat(expression, hint string) paramFormat {
+	return paramFormat{expression, regexp.MustCompile("^(?:" + expression + ")$"), hint}
+}
+
+var paramFormats = map[string]paramFormat{
+	"string":    newParamFormat(`[^\x00]+`, "不能包含空字符"),
+	"secret":    newParamFormat(`[^\x00]+`, "不能包含空字符"),
+	"int":       newParamFormat(`-?[0-9]{1,18}`, "需要填写不超过 18 位的整数"),
+	"bool":      newParamFormat(`true|false`, "需要填写 true 或 false"),
+	"port":      newParamFormat(`[0-9]{1,5}`, "需要填写 1 到 65535 之间的端口"),
+	"host_list": newParamFormat(`[A-Za-z0-9.:,_-]+`, "只能使用英文、数字、点、冒号、逗号、下划线和连字符"),
+	"jdbc":      newParamFormat(`[^\x00]+`, "需要填写 PostgreSQL 连接串"),
+}
+
+// ValueIssue validates a value without quoting it. Callers handle missing required inputs.
+func (p ParamDefinition) ValueIssue(value string) string {
+	rule, ok := paramFormats[p.Type]
+	if !ok {
+		return "的类型不在清单允许的范围内"
 	}
+	if value == "" {
+		return ""
+	}
+	if !rule.match.MatchString(value) {
+		return rule.hint
+	}
+	switch p.Type {
+	case "port":
+		if port, err := strconv.ParseUint(value, 10, 16); err != nil || port == 0 {
+			return rule.hint
+		}
+	case "jdbc":
+		if _, err := sqlstep.TargetDSN(value, "", ""); err != nil {
+			return rule.hint
+		}
+	}
+	return ""
+}
+
+func (p ParamDefinition) scriptRule(required bool) string {
+	base := paramFormats[p.Type].expression
 	if !required {
-		return `(?:` + base + `)?`
+		return "(?:" + base + ")?"
 	}
 	return base
 }
@@ -143,7 +171,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 				continue
 			}
 			if def, ok := visible[k]; ok {
-				rules[k] = ParamRuleRegex(def.Type, def.Required)
+				rules[k] = def.scriptRule(def.Required)
 			} else {
 				rules[k] = `[^\x00]*`
 			}
@@ -156,7 +184,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 			continue
 		}
 		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
-		rules[k] = ParamRuleRegex(def.Type, required)
+		rules[k] = def.scriptRule(required)
 	}
 	return rules
 }
@@ -408,10 +436,8 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 		default:
 			return httpx.Rejection("参数 " + p.Key + " 的 scope 只能是 environment 或 service")
 		}
-		switch p.Type {
-		case "string", "int", "bool", "port", "host_list", "secret", "jdbc":
-		default:
-			return httpx.Rejection("参数 " + p.Key + " 的类型不在清单允许的范围内")
+		if issue := p.ValueIssue(p.DefaultValue); issue != "" {
+			return httpx.Rejection("参数 " + p.Key + " " + issue)
 		}
 		id := paramKey{p.Service, p.Key}
 		if defined[id] {

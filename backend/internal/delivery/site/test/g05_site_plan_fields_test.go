@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -114,4 +115,38 @@ func TestSitePlanG05FieldErrorsPostgres(t *testing.T) {
 		}
 	}
 	t.Fatalf("incomplete plan must fail parameter precheck: %+v", run)
+}
+
+func TestSitePlanTypedValuesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES
+ ('typed','app','1','one');
+ INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,required,default_value) VALUES
+ ('i','typed','COUNT','environment','','int',true,'-1'),
+ ('b','typed','ENABLED','environment','','bool',false,''),
+ ('h','typed','PEERS','environment','','host_list',true,''),
+ ('p','typed','PORT','environment','','port',true,''),
+ ('d','typed','DATABASE','environment','','jdbc',true,'')`); err != nil {
+		t.Fatal(err)
+	}
+	url := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	req := site.SavePlanRequest{VersionID: "typed", Parameters: []site.ParamValueInput{
+		{Key: "PORT", Value: "70001"}, {Key: "COUNT", Value: "+43"}, {Key: "ENABLED", Value: "1"},
+		{Key: "PEERS", Value: "db, db-2"}, {Key: "DATABASE", Value: "postgresql://"},
+	}}
+	fields := decodeG05Fields(t, h.DoRaw(http.MethodPut, url, req, nil), http.StatusUnprocessableEntity)
+	if len(fields) != len(req.Parameters) {
+		t.Errorf("incomplete validation: %v", fields)
+	}
+	for i, v := range []string{"65535", "", "false", "db,db-2", "postgresql://db/app"} {
+		if field := fields[fmt.Sprintf("parameters[%d].value", i)]; !strings.Contains(field, req.Parameters[i].Key) {
+			t.Errorf("wrong field %d: %s", i, field)
+		}
+		req.Parameters[i].Value = v
+	}
+	var plan site.SitePlanView
+	h.API(http.MethodPut, url, req, http.StatusOK, &plan)
+	if len(plan.ValidationErrors) != 0 || len(plan.Parameters) != len(req.Parameters) {
+		t.Errorf("valid typed values or defaults rejected: %v", plan.ValidationErrors)
+	}
 }
