@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,8 +18,7 @@ var errInstalledServiceBinding = errors.New("无法确认固定服务使用当�
 type installedServiceController interface {
 	UnitController
 	start(context.Context, string) error
-	installedState(context.Context, string, string) (installedUnitState, error)
-	resetFailed(context.Context, string) error
+	installedState(context.Context, string, string) (string, error)
 }
 
 func (a *Manager) HasInstalledServicePolicies() bool {
@@ -64,13 +62,13 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 	}
 
 	app := filepath.Join(a.Opts.Root, policy.Application)
-	readState := func(ctx context.Context) (installedUnitState, error) {
+	readState := func(ctx context.Context) (string, error) {
 		state, err := controller.installedState(ctx, policy.Unit, executable)
 		if err != nil {
-			return installedUnitState{}, err
+			return "", err
 		}
 		if key, err := CurrentInstallKey(app); err != nil || key != item.Installed.TaskID {
-			return installedUnitState{}, errInstalledServiceBinding
+			return "", errInstalledServiceBinding
 		}
 		return state, nil
 	}
@@ -78,20 +76,20 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 	if err != nil {
 		return fail(agentproto.ReasonServiceUnavailable)
 	}
-	out.State, out.Health = before.state, installedStateHealth(before.state)
-	if item.Action == "status" && before.state != "active" {
+	out.State, out.Health = before, installedStateHealth(before)
+	if item.Action == "status" && before != "active" {
 		out.Success = true
 		return out
 	}
-	if item.Action == "stop" && before.state == "inactive" {
+	if item.Action == "stop" && before == "inactive" {
 		out.Success = true
 		return out
 	}
-	if item.Action == "stop" && before.state == "failed" {
+	if item.Action == "stop" && before == "failed" {
 		return fail(agentproto.ReasonServiceUnavailable)
 	}
 
-	dispatched := item.Action == "restart" || (item.Action == "start" && before.state != "active")
+	dispatched := item.Action == "restart" || (item.Action == "start" && before != "active")
 	if item.Action == "stop" || dispatched {
 		action, cancel := context.WithTimeout(ctx, policy.restartTimeout())
 		defer cancel()
@@ -101,7 +99,7 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 		}
 		switch item.Action {
 		case "stop":
-			return stopInstalledService(action, controller, policy, before, readState, item.Lease)
+			return stopInstalledService(action, controller, policy.Unit, readState, item.Lease)
 		case "start":
 			err = controller.start(action, policy.Unit)
 		case "restart":
@@ -127,8 +125,8 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 			out.State, out.Health = "", agentproto.HealthUnknown
 			return fail(agentproto.ReasonServiceUnavailable)
 		}
-		out.State, out.Health, out.Success = state.state, installedStateHealth(state.state), true
-		if state.state == "active" {
+		out.State, out.Health, out.Success = state, installedStateHealth(state), true
+		if state == "active" {
 			out.Health, out.Reason = installedHealthResult(ready)
 		}
 		return out
@@ -137,8 +135,8 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 	for {
 		ready := client != nil && probeServiceHealth(health, client, policy, authorization)
 		state, err := readState(health)
-		if err == nil && state.state == "active" && ready {
-			out.State, out.Health, out.Success = state.state, agentproto.HealthHealthy, true
+		if err == nil && state == "active" && ready {
+			out.State, out.Health, out.Success = state, agentproto.HealthHealthy, true
 			return out
 		}
 		if client == nil || !waitForServiceHealth(health) {
@@ -149,8 +147,8 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 	// A healthy process and a completed systemd action are independent
 	// observations. Preserve a reliably observed process state on health failure.
 	if state, err := readState(ctx); err == nil {
-		out.State, out.Health = state.state, installedStateHealth(state.state)
-		if state.state == "active" {
+		out.State, out.Health = state, installedStateHealth(state)
+		if state == "active" {
 			out.Health = agentproto.HealthUnhealthy
 			return fail(agentproto.ReasonHealthCheckFailed)
 		}
@@ -165,23 +163,16 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 	return fail(agentproto.ReasonServiceUnavailable)
 }
 
-func stopInstalledService(ctx context.Context, controller installedServiceController, policy ServicePolicy, before installedUnitState,
-	observe func(context.Context) (installedUnitState, error), lease string) agentproto.LifecycleResult {
-	stopped := controller.stop(ctx, policy.Unit) == nil
+func stopInstalledService(ctx context.Context, controller installedServiceController, unit string,
+	observe func(context.Context) (string, error), lease string) agentproto.LifecycleResult {
+	stopped := controller.stop(ctx, unit) == nil
 	for {
 		after, err := observe(ctx)
 		if err == nil {
-			switch after.state {
+			switch after {
 			case "inactive":
 				return agentproto.LifecycleResult{Lease: lease, State: "inactive", Health: agentproto.HealthNotRunning, Success: true}
 			case "failed":
-				if stopped && policy.Package.Format == SoftwareElasticTar && after.elasticShutdownOf(before) {
-					stopped = false
-					// The vendor launcher may exit with 128+SIGTERM after a
-					// successful graceful stop if the unit predates SuccessExitStatus=143.
-					_ = controller.resetFailed(ctx, policy.Unit)
-					continue
-				}
 				return agentproto.LifecycleResult{Lease: lease, State: "failed", Health: agentproto.HealthNotRunning, Reason: agentproto.ReasonServiceUnavailable}
 			}
 		}
@@ -189,18 +180,6 @@ func stopInstalledService(ctx context.Context, controller installedServiceContro
 			return UnconfirmedInstalledService(lease)
 		}
 	}
-}
-
-type installedUnitState struct {
-	state, result        string
-	mainPID, exitPID     string
-	exitCode, exitStatus string
-}
-
-func (state installedUnitState) elasticShutdownOf(before installedUnitState) bool {
-	pid, err := strconv.Atoi(before.mainPID)
-	return before.state == "active" && err == nil && pid > 0 && state.exitPID == before.mainPID &&
-		state.mainPID == "0" && state.result == "exit-code" && state.exitCode == "1" && state.exitStatus == "143"
 }
 
 func installedStateHealth(state string) string {
@@ -299,29 +278,23 @@ func trustedInstalledPath(root, path string) bool {
 	}
 }
 
-func (s SystemdController) resetFailed(ctx context.Context, unit string) error {
-	_, err := s.call(ctx, "reset-failed", "--", unit)
-	return err
-}
-
-func (s SystemdController) installedState(ctx context.Context, unit, executable string) (installedUnitState, error) {
+func (s SystemdController) installedState(ctx context.Context, unit, executable string) (string, error) {
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output, err := s.call(check, "show", "--all",
-		"--property=Id,LoadState,ActiveState,ExecStart,FragmentPath,DropInPaths,NeedDaemonReload,RootDirectory,RootImage,"+
-			"MainPID,Result,ExecMainPID,ExecMainCode,ExecMainStatus",
+		"--property=Id,LoadState,ActiveState,ExecStart,FragmentPath,DropInPaths,NeedDaemonReload,RootDirectory,RootImage",
 		"--", unit)
 	if err != nil {
-		return installedUnitState{}, errInstalledServiceBinding
+		return "", errInstalledServiceBinding
 	}
 	values := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
-			return installedUnitState{}, errInstalledServiceBinding
+			return "", errInstalledServiceBinding
 		}
 		if _, duplicate := values[key]; duplicate {
-			return installedUnitState{}, errInstalledServiceBinding
+			return "", errInstalledServiceBinding
 		}
 		values[key] = value
 	}
@@ -329,17 +302,14 @@ func (s SystemdController) installedState(ctx context.Context, unit, executable 
 	if values["Id"] != unit || values["LoadState"] != "loaded" || !agentproto.ValidLifecycleState("status", values["ActiveState"]) ||
 		values["NeedDaemonReload"] != "no" || values["RootDirectory"] != "" || values["RootImage"] != "" ||
 		!strings.HasPrefix(start, "{ path="+executable+" ; argv[]=") || strings.Count(start, "{ path=") != 1 {
-		return installedUnitState{}, errInstalledServiceBinding
+		return "", errInstalledServiceBinding
 	}
 	for _, path := range append([]string{values["FragmentPath"]}, strings.Fields(values["DropInPaths"])...) {
 		if !trustedUnitFile(path) {
-			return installedUnitState{}, errInstalledServiceBinding
+			return "", errInstalledServiceBinding
 		}
 	}
-	return installedUnitState{
-		state: values["ActiveState"], result: values["Result"], mainPID: values["MainPID"],
-		exitPID: values["ExecMainPID"], exitCode: values["ExecMainCode"], exitStatus: values["ExecMainStatus"],
-	}, nil
+	return values["ActiveState"], nil
 }
 
 func trustedUnitFile(path string) bool {

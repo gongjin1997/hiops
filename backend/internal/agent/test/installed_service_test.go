@@ -23,29 +23,23 @@ import (
 	"hiops/internal/agentproto"
 )
 
-type fixtureUnitState struct {
-	state, mainPID, result, exitPID, exitCode, exitStatus string
-}
-
 type installedServiceFixture struct {
-	agent           *swAgent
-	policy          servicePolicy
-	work            agentproto.LifecycleWork
-	env             string
-	dir             string
-	receipt         string
-	fragment        string
-	executable      string
-	state           string
-	execStart       string
-	dropIn          string
-	reload          bool
-	noState         bool
-	unconfirmed     bool
-	mutations       []string
-	unitState       fixtureUnitState
-	stopOutcome     *fixtureUnitState
-	resetNotApplied bool
+	agent       *swAgent
+	policy      servicePolicy
+	work        agentproto.LifecycleWork
+	env         string
+	dir         string
+	receipt     string
+	fragment    string
+	executable  string
+	state       string
+	execStart   string
+	dropIn      string
+	reload      bool
+	noState     bool
+	unconfirmed bool
+	mutations   []string
+	failStop    bool
 }
 
 func newInstalledServiceFixture(t *testing.T, format string, healthURL string, healthFiles ...string) *installedServiceFixture {
@@ -153,9 +147,13 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 				return nil, errors.New("manager unavailable")
 			}
 			start := fmt.Sprintf("{ path=%s ; argv[]=%s -fixture %s ; ignore_errors=no ; }", f.execStart, f.execStart, filepath.Join(f.env, "current", "config"))
-			return fmt.Appendf(nil, "Id=%s\nLoadState=loaded\nActiveState=%s\nExecStart=%s\nFragmentPath=%s\nDropInPaths=%s\nNeedDaemonReload=%s\nRootDirectory=\nRootImage=\nMainPID=%s\nResult=%s\nExecMainPID=%s\nExecMainCode=%s\nExecMainStatus=%s\n",
-				policy.Unit, f.state, start, f.fragment, f.dropIn, map[bool]string{false: "no", true: "yes"}[f.reload],
-				f.unitState.mainPID, f.unitState.result, f.unitState.exitPID, f.unitState.exitCode, f.unitState.exitStatus), nil
+			// 即使读到主进程因 SIGTERM 退出，仍以管理器报告的服务状态为准。
+			process := "MainPID=12345"
+			if f.state == "failed" {
+				process = "MainPID=0\nResult=exit-code\nExecMainPID=12345\nExecMainCode=1\nExecMainStatus=143"
+			}
+			return fmt.Appendf(nil, "Id=%s\nLoadState=loaded\nActiveState=%s\nExecStart=%s\nFragmentPath=%s\nDropInPaths=%s\nNeedDaemonReload=%s\nRootDirectory=\nRootImage=\n%s\n",
+				policy.Unit, f.state, start, f.fragment, f.dropIn, map[bool]string{false: "no", true: "yes"}[f.reload], process), nil
 		case "start", "restart", "stop":
 			if len(args) != 6 {
 				t.Fatalf("unexpected command arguments %v", args)
@@ -168,20 +166,10 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 			f.state = "active"
 			if action == "stop" {
 				f.state = "inactive"
-				if f.stopOutcome != nil {
-					f.state, f.unitState = f.stopOutcome.state, *f.stopOutcome
+				if f.failStop {
+					f.state = "failed"
 				}
 			}
-			return nil, nil
-		case "reset-failed":
-			if len(args) != 6 {
-				t.Fatalf("unexpected reset arguments %v", args)
-			}
-			f.mutations = append(f.mutations, action)
-			if f.resetNotApplied {
-				return nil, errors.New("reset-failed refused")
-			}
-			f.state = "inactive"
 			return nil, nil
 		default:
 			t.Fatalf("unexpected local command %v", args)
@@ -579,38 +567,20 @@ func TestInstalledServiceLinkedUnitOwnership(t *testing.T) {
 	}
 }
 
-func TestInstalledServiceLegacyElasticStop(t *testing.T) {
+func TestInstalledServiceStopUsesUnitState(t *testing.T) {
 	failed := agentproto.LifecycleResult{State: "failed", Health: agentproto.HealthNotRunning, Reason: agentproto.ReasonServiceUnavailable}
 	stopped := agentproto.LifecycleResult{State: "inactive", Health: agentproto.HealthNotRunning, Success: true}
-	for _, test := range []struct {
-		name      string
-		format    string
-		change    func(*installedServiceFixture)
-		want      agentproto.LifecycleResult
-		mutations []string
-	}{
-		{"old Elasticsearch unit", softwareElasticTar, nil, stopped, []string{"stop", "reset-failed"}},
-		{"ordinary executable exit 143", softwareExecutable, nil, failed, []string{"stop"}},
-		{"pre-existing failed unit", softwareElasticTar, func(f *installedServiceFixture) { f.state = "failed" }, failed, nil},
-		{"different process exit", softwareElasticTar, func(f *installedServiceFixture) { f.stopOutcome.exitPID = "12346" }, failed, []string{"stop"}},
-		{"missing initial PID", softwareElasticTar, func(f *installedServiceFixture) { f.unitState.mainPID = "" }, failed, []string{"stop"}},
-		{"other exit code", softwareElasticTar, func(f *installedServiceFixture) { f.stopOutcome.exitStatus = "78" }, failed, []string{"stop"}},
-		{"ongoing main process", softwareElasticTar, func(f *installedServiceFixture) { f.stopOutcome.mainPID = "12345" }, failed, []string{"stop"}},
-		{"unit timeout", softwareElasticTar, func(f *installedServiceFixture) { f.stopOutcome.result = "timeout" }, failed, []string{"stop"}},
-		{"signal rather than normal exit", softwareElasticTar, func(f *installedServiceFixture) { f.stopOutcome.exitCode = "2" }, failed, []string{"stop"}},
-		{"reset refused", softwareElasticTar, func(f *installedServiceFixture) { f.resetNotApplied = true }, failed, []string{"stop", "reset-failed"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := newInstalledServiceFixture(t, test.format, "http://127.0.0.1:8080/ready")
+	for _, format := range []string{softwareElasticTar, softwareExecutable} {
+		t.Run(format, func(t *testing.T) {
+			f := newInstalledServiceFixture(t, format, "http://127.0.0.1:8080/ready")
 			f.state = "active"
-			f.unitState = fixtureUnitState{mainPID: "12345"}
-			f.stopOutcome = &fixtureUnitState{state: "failed", mainPID: "0", exitPID: "12345", exitCode: "1", exitStatus: "143", result: "exit-code"}
-			if test.change != nil {
-				test.change(f)
-			}
-			f.action(t, "stop", test.want)
-			if !slices.Equal(f.mutations, test.mutations) {
-				t.Fatalf("got %v, want %v", f.mutations, test.mutations)
+			f.action(t, "stop", stopped)
+			f.action(t, "stop", stopped)
+			f.state, f.failStop = "active", true
+			f.action(t, "stop", failed)
+			f.action(t, "stop", failed)
+			if !slices.Equal(f.mutations, []string{"stop", "stop"}) {
+				t.Fatalf("unexpected commands: %v", f.mutations)
 			}
 		})
 	}
