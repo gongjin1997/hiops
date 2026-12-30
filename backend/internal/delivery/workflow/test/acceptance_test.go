@@ -13,6 +13,7 @@ import (
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
+	"github.com/lib/pq"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -327,7 +328,15 @@ func TestReportArtifactEvidencePostgres(t *testing.T) {
  SELECT x,'target',x,'文件','web','1.0','file',repeat('a',64),100,'fixture-'||x FROM unnest(ARRAY['file','extra']) x`)
 	expectRefusal() // 不在清单中的额外记录
 	planExec(t, h.DB, `DELETE FROM delivery_version_artifacts WHERE id='extra'`)
-	for _, change := range []string{"sha256=repeat('b',64)", "name='其他'", "size_bytes=-1", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {
+	// 制品表直接拒绝无效大小和空存储位置。其他可写入的来源错配必须由验收拒绝。
+	for _, invalid := range []string{"size_bytes=-1", "size_bytes=10737418241", "storage_location='  '"} {
+		_, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_version_artifacts SET "+invalid+" WHERE id='file'")
+		var dbErr *pq.Error
+		if !errors.As(err, &dbErr) || dbErr.Code != "23514" {
+			t.Fatalf("artifact %s: %v", invalid, err)
+		}
+	}
+	for _, change := range []string{"sha256=repeat('b',64)", "name='其他'", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {
 		planExec(t, h.DB, "UPDATE delivery_version_artifacts SET "+change+" WHERE id='file'")
 		expectRefusal()
 		planExec(t, h.DB, `UPDATE delivery_version_artifacts SET artifact_id='file',name='文件',service_name='web',artifact_version='1.0',sha256=repeat('a',64),size_bytes=100 WHERE id='file'`)

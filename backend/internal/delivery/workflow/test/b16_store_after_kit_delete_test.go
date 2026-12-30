@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hiops/internal/app"
 	"hiops/internal/openapi"
@@ -794,6 +795,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 		return result{plan, err}
 	}
+	initial := planState(t, h)
 	// Block the second read. The transaction reading the bindings must
 	// still own the inventory snapshot while the binding is being edited.
 	tx, err := h.DB.BeginTx(ctx, nil)
@@ -822,8 +824,10 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := <-done
-	if !same || first.err != nil || len(first.plan.Items) != 1 || first.plan.Items[0].TargetKey != "synthetic-host" {
-		t.Errorf("plan mixed inventory and binding reads: same transaction=%t, err=%v", same, first.err)
+	// 同一快照读取目标。提交前还要核对最新绑定，发现并发修改时不能落下旧计划。
+	var gate *workflow.GateError
+	if !same || !errors.As(first.err, &gate) || gate.Status != http.StatusConflict || len(first.plan.Items) != 0 || initial != planState(t, h) {
+		t.Errorf("stale plan or writes after changed targets: same transaction=%t, err=%v", same, first.err)
 	}
 
 	// No container is being rendered. A certificate edit or an unavailable
