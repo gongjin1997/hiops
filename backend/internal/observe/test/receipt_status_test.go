@@ -146,7 +146,7 @@ func TestReleaseOptionsAcrossViewsPostgres(t *testing.T) {
 	u01Exec(t, db, `UPDATE node_agents SET disabled_at=now() WHERE id='failed'`)
 	check(false, true, "")
 	u01Exec(t, db, `UPDATE release_installations SET queue_seq=queue_seq+10 WHERE node_id='success'`)
-	check(false, false, "节点当前安装已改变")
+	check(false, false, "无法确认这是节点当前安装的版本")
 	u01Exec(t, db, `UPDATE release_installations SET queue_seq=queue_seq-10 WHERE node_id='success'`)
 	u01Exec(t, db, `UPDATE release_tasks SET result_uncertain=true WHERE id='old'`)
 	check(false, false, "缺少可回滚的上一版本")
@@ -157,4 +157,6 @@ func TestReleaseOptionsAcrossViewsPostgres(t *testing.T) {
 	check(true, false, "节点已有更新的同应用发布")
 	u01Exec(t, db, `UPDATE release_tasks SET result_uncertain=true WHERE id='other'`)
 	check(false, false, "节点已有更新的同应用发布")
+	u01Exec(t, db, `UPDATE release_tasks SET status='succeeded' WHERE id='recent'`)
+	check(false, false, "无法确认这是节点当前安装的版本")
 }

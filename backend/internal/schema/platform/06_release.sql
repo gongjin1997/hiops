@@ -153,13 +153,13 @@ CREATE VIEW release_task_options AS
         CASE WHEN n.id IS NULL THEN '节点不存在'
              WHEN n.blocked_reason<>'' THEN n.blocked_reason
              WHEN r.status NOT IN ('succeeded','failed','cancelled') THEN ''
+             WHEN t.status='succeeded' AND i.task_id IS NULL THEN '无法确认这是节点当前安装的版本'
              WHEN EXISTS (
                SELECT FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
                WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq
                  AND qr.environment_id=r.environment_id AND qr.application=r.application
                  AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain)
              ) THEN '节点已有更新的同应用发布'
-             WHEN t.status='succeeded' AND i.task_id IS NULL THEN '节点当前安装已改变'
              WHEN t.status='succeeded' AND i.previous_release_id IS NULL THEN '缺少可回滚的上一版本'
              ELSE '' END AS blocked_reason
  FROM release_tasks t

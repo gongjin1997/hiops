@@ -143,15 +143,18 @@ const recordsSQL = `WITH page AS MATERIALIZED (
  ORDER BY created_at DESC,seq DESC,id DESC LIMIT $10
 )
 SELECT page.*,
- choice.total,
- CASE WHEN kind='release' THEN choice.retry
+ coalesce(choice.total,0),
+ CASE WHEN kind='release' THEN coalesce(choice.retry,false)
  WHEN status IN ` + retryableStates + `
  THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=page.run_id AND x.status IN ` + retryableStates + `)
  AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=page.run_id AND x.status IN ('unconfirmed','manual_intervention'))
- ELSE false END,choice.rollback
- FROM page CROSS JOIN LATERAL (
-   SELECT count(*) AS total,
-     count(*) FILTER (WHERE operation='retry' AND blocked_reason='')>0 AS retry,
-     count(*) FILTER (WHERE operation='rollback' AND blocked_reason='')>0 AS rollback
-   FROM release_task_options t WHERE page.kind='release' AND t.environment_id=$1 AND t.release_id=page.id
- ) choice ORDER BY created_at DESC,seq DESC,id DESC`
+ ELSE false END,coalesce(choice.rollback,false)
+ FROM page LEFT JOIN (
+   SELECT t.release_id,count(*) AS total,
+     count(*) FILTER (WHERE t.operation='retry' AND t.blocked_reason='')>0 AS retry,
+     count(*) FILTER (WHERE t.operation='rollback' AND t.blocked_reason='')>0 AS rollback
+   FROM page p JOIN release_task_options t ON t.release_id=p.id
+   WHERE p.kind='release' AND t.environment_id=$1
+   GROUP BY t.release_id
+ ) choice ON page.kind='release' AND page.id=choice.release_id
+ ORDER BY created_at DESC,seq DESC,id DESC`

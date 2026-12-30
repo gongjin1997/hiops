@@ -215,7 +215,17 @@ func TestDeploymentRecordSourcesAndScopePostgres(t *testing.T) {
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,requested_by,created_at)
  SELECT id,env,'release','billing','file','agent archive','v1','agent','sha',1,'rev',repeat('a',64),'failed','op',created FROM (VALUES
  ('same','lab','2026-01-01'::timestamptz),('z','lab','2026-01-01'),('newest','lab','2026-01-02'),('hidden','other','2026-01-03')
- ) t(id,env,created)`)
+ ) t(id,env,created);
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('failed-node','lab','app1','192.0.2.1','init');
+ INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES ('retry','same','failed-node','app1','failed')`)
+	// 同页同号时只有发布有节点，空发布仍可列出。
+	mixed := listStackPage(t, mux, "", "newest", "same", "z", "same")
+	for i, count := range []int{0, 0, 0, 1} {
+		row := mixed.Items[i]
+		if row.CanRetry != (count > 0) || row.CanRollback || row.NodeCount != count {
+			t.Fatalf("部署操作或节点数混入其他记录 %+v", row)
+		}
+	}
 	next := ""
 	for _, want := range []struct{ id, kind string }{{"newest", "release"}, {"same", "template"}, {"z", "release"}, {"same", "release"}} {
 		page := listStackPage(t, mux, "limit=1&status=failed&before="+next, want.id)
