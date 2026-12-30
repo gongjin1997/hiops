@@ -61,7 +61,7 @@ export const delivery = {
     unavailable: '所选版本未就绪或已停用，请选择其他版本。',
     suggestedName: (target: string, scenario: string, at: string) =>
       `${target} · ${scenario} · ${at}`,
-    versionHelp: '只列已引入并校验通过的版本。没有要的版本时，先',
+    versionHelp: '只列已引入并校验通过的版本。',
     name: '工程名称',
     nameRequired: '请输入工程名称',
     nameTooLong: '工程名称不能超过 256 个字',
@@ -75,7 +75,7 @@ export const delivery = {
     unsigned: '未签名',
     importedAt: (t: string) => `引入于 ${t}`,
     cannotUpgrade: '不能从现网版本升级',
-    importVersion: '引入版本',
+    askAdmin: '如需引入其他版本，请联系平台管理员。',
     description: '描述',
     submit: '创建工程',
     created: '工程已创建',
@@ -605,10 +605,8 @@ export const delivery = {
     },
     version: '产品版本',
     selectVersion: '先选择要规划的产品版本',
-    noVersionTitle: '这个环境还没有可用的产品版本',
-    noVersionDesc:
-      '部署规划、环境参数和服务参数都按产品版本的服务清单展开。先在“产品版本”里引入一个版本，这里就会列出它的服务。',
-    goVersions: '去引入版本',
+    noVersionTitle: '还没有可用的产品版本',
+    noVersionDesc: '引入版本后，可按服务清单规划部署目标和参数。',
     planCols: {
       service: '服务',
       tier: '层级',

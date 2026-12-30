@@ -527,8 +527,29 @@ describe('工程参数的部署规划与服务候选', () => {
       cleanup()
       mount({ tab, withVersion: false })
       expect(await screen.findByText(P.noVersionTitle)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: msg.delivery.versions.import })).toBeNull()
+      expect(screen.getByText(msg.delivery.create.askAdmin)).toBeTruthy()
     },
   )
+  it('新环境在现场规划引入产品后保留服务参数页签，按编号定位，不创建工程', async () => {
+    const V = msg.delivery.versions
+    const { router, writes, reads } = mount({
+      tab: 'service',
+      withVersion: false,
+      grants: ['delivery.param:read', 'delivery.project:read', 'system.integration:write'],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: V.import }))
+    fireEvent.change(await screen.findByLabelText(V.manifestPath), {
+      target: { value: 'order/manifest.json' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: V.startImport }))
+    await waitFor(() => expect(router.state.location.search).toBe('?versionId=saved-1'))
+    expect(router.state.location.pathname).toMatch(/planning\/service$/)
+    await waitFor(() => expect(reads.some((s) => s.includes('versionId=saved-1'))).toBe(true))
+    expect(writes.map((w) => w.path)).toEqual(['/api/v1/system/product-versions/import'])
+    expect(await screen.findByText(msg.delivery.sitePlan.unavailable)).toBeTruthy()
+  })
+
   it('主机和端口留在部署规划，服务参数只显示版本声明的字段', async () => {
     const { qc } = mount({ tab: 'service' })
     await act(async () => {

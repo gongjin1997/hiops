@@ -122,7 +122,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Pattern:    "/environments/{environment}/product-versions",
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
+		Summary:    "查看产品版本及其在当前环境的部署情况",
 		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
 

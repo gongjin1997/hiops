@@ -1,7 +1,8 @@
 // 新建交付工程（页面设计「新建工程」，整页表单模式）：选择场景、目标产品版本与工程信息，创建后进入步骤工作台。
 // 两栏（D25）：右边摘要栏写这个场景会经过哪些步骤、选中的版本里有什么（服务分层、制品、参数、签名）。
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from '@/lib/router'
+import { useVersionImport } from '../sections/useVersionImport'
+import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { VersionField } from '../sections/VersionField'
@@ -144,6 +145,11 @@ function CreateForm({
     form,
   })
 
+  const importer = useVersionImport(env, {
+    inline: true,
+    disabled: create.isPending,
+    onImported: (id) => form.setFieldValue('targetVersionId', id),
+  })
   const submit = (values: CreateFormValues) => {
     if (!scenario || failed || loading || invalid || create.isPending) return
     if (needsVersion && (!selected || !details || selected.id !== values.targetVersionId)) {
@@ -217,7 +223,10 @@ function CreateForm({
                         </StatusDot>
                       ),
                     },
-                    { label: C.versionFacts.importedAt, value: formatTime(picked.data.createdAt) },
+                    {
+                      label: C.versionFacts.importedAt,
+                      value: formatTime(picked.data.createdAt),
+                    },
                     {
                       label: C.versionFacts.services,
                       value: tierCounts.length
@@ -300,13 +309,13 @@ function CreateForm({
             extra={
               <>
                 {blocked && <Notice type="warning">{blocked}</Notice>}
-                {C.versionHelp}{' '}
-                <Link
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                  to={envHref(env, 'delivery/versions')}
-                >
-                  {C.importVersion}
-                </Link>
+                {importer.button ? (
+                  <>
+                    {C.versionHelp} {importer.button}
+                  </>
+                ) : (
+                  C.askAdmin
+                )}
               </>
             }
           >
@@ -343,6 +352,7 @@ function CreateForm({
           <Textarea rows={3} />
         </Form.Item>
       </Form>
+      {needsVersion && importer.dialog}
     </FormPage>
   )
 }

@@ -2,7 +2,8 @@
 import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
-import { planHref, projectCreateHref, serviceHref } from '@/lib/env/product'
+import { useVersionImport } from '../sections/useVersionImport'
+import { planHref, projectCreateHref } from '@/lib/env/product'
 import { usePermissions } from '@/lib/auth'
 import { VersionField } from '../sections/VersionField'
 import { useRequiredEnvId } from '@/lib/env'
@@ -146,7 +147,12 @@ function ParamHistory({ env }: { env: string }) {
 
 export function PlanningPage({ tab = 'plan' }: { tab?: string }) {
   const env = useRequiredEnvId()
+  return <Planning key={env} env={env} tab={tab} />
+}
+
+function Planning({ env, tab }: { env: string; tab: string }) {
   const [query, setQuery] = useSearchParams()
+  const importer = useVersionImport(env, { onImported: (versionId) => setQuery({ versionId }) })
   const id = query.get('versionId') ?? ''
   const panel = useSectionPanel(env, 'delivery.projects', 'planning')
   const navigate = useNavigate()
@@ -162,12 +168,11 @@ export function PlanningPage({ tab = 'plan' }: { tab?: string }) {
   const choices = !history && (!!id || !!page?.items.length)
   const D = msg.delivery.sitePlan
   return (
-    <Panel key={env} padding="none" {...panel}>
+    <Panel padding="none" {...panel}>
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
         {choices && (
           <div className="w-60 max-w-full">
             <VersionField
-              key={env}
               env={env}
               aria-label={P.version}
               placeholder={P.version}
@@ -211,13 +216,14 @@ export function PlanningPage({ tab = 'plan' }: { tab?: string }) {
         ) : (
           <EmptyState
             title={P.noVersionTitle}
-            description={P.noVersionDesc}
-            action={<Button onClick={() => navigate(serviceHref(env))}>{P.goVersions}</Button>}
+            description={importer.button ? P.noVersionDesc : msg.delivery.create.askAdmin}
+            action={importer.button}
           />
         )
       ) : (
         <PlanWorkspace env={env} tab={tab} selected={selected} versions={versions} />
       )}
+      {importer.dialog}
     </Panel>
   )
 }

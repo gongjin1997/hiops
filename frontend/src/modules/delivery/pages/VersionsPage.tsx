@@ -1,36 +1,24 @@
 // 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
-import { useState } from 'react'
-import { Plus } from 'lucide-react'
-import type { ImportRequest } from '@/api/schema'
+import { useVersionImport } from '../sections/useVersionImport'
 import { msg } from '@/i18n'
-import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { isApiError } from '@/lib/request/errors'
 import { useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
-import { errorText, useAction } from '@/lib/query/action'
+import { useAction } from '@/lib/query/action'
 import {
   deliveryKeys,
-  importPlatformVersion,
   setVersionDisabled,
   useVersionPage,
   type ProductVersionListItem,
 } from '../api'
 import { VersionDeployment } from '../sections/VersionDeployment'
-import R from '../registrationMessages.json'
 import L from '../versionDeployment.json'
 import {
-  Button,
-  Checkbox,
   type Column,
-  ConfirmProvider,
   DataTable,
-  Form,
-  FormModal,
   Hint,
-  Input,
   Mono,
   NameLink,
   Notice,
@@ -40,33 +28,23 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
-  toast,
   useConfirm,
 } from '@/kit'
 
 const V = msg.delivery.versions
 
-function hasImportDraft(values: Partial<ImportRequest>): boolean {
-  return Boolean(
-    values.manifestRelPath?.length || values.publicKeyBase64?.length || values.requireSignature,
-  )
-}
-
 export function VersionsPage() {
   const env = useRequiredEnvId()
-  const perms = usePermissions(env)
-  const isAdmin = !perms.error && perms.has('system.integration:write')
-  return <VersionList key={JSON.stringify([env, isAdmin])} env={env} isAdmin={isAdmin} />
+  return <VersionList key={env} env={env} />
 }
 
-function VersionList({ env, isAdmin }: { env: string; isAdmin: boolean }) {
+function VersionList({ env }: { env: string }) {
   const list = useListState()
   const [search] = useSearchParams()
   const requested = search.get('view')
   const view = requested === 'checks' || requested === 'instances' ? requested : undefined
   const service = search.get('service') || undefined
-  const [importOpen, setImportOpen] = useState(false)
-  const [importSession, setImportSession] = useState(0)
+  const importer = useVersionImport(env)
   const query = useVersionPage(env, list.q, list.before)
   const pager = useCursorPager(list, query.data?.nextCursor)
 
@@ -153,7 +131,7 @@ function VersionList({ env, isAdmin }: { env: string; isAdmin: boolean }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    ...(isAdmin
+    ...(importer.canManage
       ? [
           {
             key: 'ops',
@@ -208,106 +186,10 @@ function VersionList({ env, isAdmin }: { env: string; isAdmin: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: isAdmin ? (
-            <Button
-              onClick={() => {
-                if (importOpen) return
-                setImportSession((n) => n + 1)
-                setImportOpen(true)
-              }}
-            >
-              <Plus />
-              {V.import}
-            </Button>
-          ) : undefined,
+          actions: importer.button,
         }}
       />
-      {isAdmin && importSession > 0 && (
-        <ConfirmProvider key={importSession}>
-          <ImportDialog open={importOpen} env={env} onClose={() => setImportOpen(false)} />
-        </ConfirmProvider>
-      )}
+      {importer.dialog}
     </>
-  )
-}
-
-function ImportDialog({ open, env, onClose }: { open: boolean; env: string; onClose: () => void }) {
-  const [dirty, setDirty] = useState(false)
-  const [form] = Form.useForm<ImportRequest>()
-
-  const doImport = useAction(
-    (v: ImportRequest) =>
-      importPlatformVersion({
-        manifestRelPath: v.manifestRelPath.trim(),
-        publicKeyBase64: (v.publicKeyBase64 ?? '').trim() || undefined,
-        requireSignature: !!v.requireSignature,
-      }),
-    {
-      invalidate: [deliveryKeys.envVersions(env)],
-      form,
-      errorToast: false,
-      success: (pv) => (pv.notice ? '' : R.imported),
-      onSuccess: (pv) => {
-        onClose()
-        if (pv?.notice) {
-          toast.info(pv.notice)
-        }
-      },
-    },
-  )
-
-  return (
-    <FormModal
-      open={open}
-      width={800}
-      title={V.importTitle}
-      submitText={V.startImport}
-      submitting={doImport.isPending}
-      dirty={dirty}
-      onClose={() => {
-        if (!doImport.isPending) onClose()
-      }}
-      error={
-        doImport.error && !(isApiError(doImport.error) && doImport.error.fieldErrors.length)
-          ? errorText(doImport.error)
-          : undefined
-      }
-      onSubmit={() => form.submit()}
-    >
-      <Form
-        form={form}
-        initialValues={{ requireSignature: false }}
-        disabled={doImport.isPending}
-        onValuesChange={() => {
-          setDirty(hasImportDraft(form.getFieldsValue(true)))
-          doImport.reset()
-        }}
-        onFinish={(v) => {
-          if (!doImport.isPending) doImport.mutate(v)
-        }}
-      >
-        <div className="grid grid-cols-12 gap-x-6">
-          <div className="col-span-12 min-w-0 lg:col-span-6">
-            <Form.Item
-              name="manifestRelPath"
-              label={V.manifestPath}
-              extra={V.manifestPathHelp}
-              rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
-            >
-              <Input />
-            </Form.Item>
-          </div>
-          <div className="col-span-12 min-w-0 lg:col-span-6">
-            <Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
-              <Input />
-            </Form.Item>
-          </div>
-        </div>
-        <Form.Item name="requireSignature" valuePropName="checked">
-          <Checkbox>{V.requireSignature}</Checkbox>
-        </Form.Item>
-        <Notice type="info">{R.importHelp}</Notice>
-      </Form>
-    </FormModal>
   )
 }

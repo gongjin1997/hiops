@@ -5,12 +5,17 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import { fieldEl } from '@/testing/field'
+import { authKeys } from '@/lib/auth'
 import { deliveryKeys } from '../../api'
 import { ProjectCreatePage } from '../ProjectCreatePage'
 
 const C = msg.delivery.create
 
-function mount(empty = false, initial = '', state?: 'disabled' | 'mismatch' | 'missing') {
+function mount(
+  empty = false,
+  initial = '',
+  state?: 'disabled' | 'mismatch' | 'missing' | 'import',
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -32,13 +37,25 @@ function mount(empty = false, initial = '', state?: 'disabled' | 'mismatch' | 'm
   }
   client.setQueryData(deliveryKeys.version('v'), version)
   client.setQueryData(deliveryKeys.versionPage('lab'), { items: [version] })
+  client.setQueryData(authKeys.navigation('lab'), {
+    permissions: state === 'import' ? ['system.integration:write'] : [],
+  })
+  const imported = { ...version, id: 'pv-2', product: 'order', version: '3.0.1' }
+  const imports: unknown[] = []
   const reads: string[] = []
   const versionReads: string[] = []
   const writes: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = new URL(url, location.origin).pathname
+    if (path.endsWith('/product-versions/import')) {
+      imports.push(JSON.parse(String(init?.body)))
+      return Response.json(imported, { status: 201 })
+    }
+    if (path.endsWith('/product-versions/pv-2')) return Response.json(imported)
     if (path.endsWith('/product-versions')) {
       versionReads.push(url)
+      if (new URL(url, location.origin).searchParams.get('versionId') === imported.id)
+        return Response.json({ items: [imported] })
       return Response.json({
         items:
           state === 'missing'
@@ -71,7 +88,7 @@ function mount(empty = false, initial = '', state?: 'disabled' | 'mismatch' | 'm
       </QueryClientProvider>
     </TestShell>,
   )
-  return { writes, reads, versionReads }
+  return { writes, reads, versionReads, imports }
 }
 afterEach(() => {
   cleanup()
@@ -134,3 +151,40 @@ it.each(['disabled', 'missing', 'mismatch'] as const)(
     expect(writes).toEqual([])
   },
 )
+
+it('在新建工程内引入产品，重读新版本，保留手填名称和描述，等待用户创建', async () => {
+  const V = msg.delivery.versions
+  const { imports, writes, versionReads } = mount(false, '?versionId=v', 'import')
+  await waitFor(() => expect(fieldEl('name')?.value).toMatch(/^erp/))
+  fireEvent.change(fieldEl('name')!, { target: { value: '汉得产品交付' } })
+  fireEvent.change(fieldEl('description')!, { target: { value: '测试环境' } })
+  fireEvent.click(screen.getByRole('button', { name: V.import }))
+  await screen.findByRole('dialog', { name: V.importTitle })
+  fireEvent.change(screen.getByLabelText(V.manifestPath), {
+    target: { value: ' order/manifest.json ' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: V.startImport }))
+  await waitFor(() => expect(versionReads.some((url) => url.includes('versionId=pv-2'))).toBe(true))
+  expect(imports).toEqual([{ manifestRelPath: 'order/manifest.json', requireSignature: false }])
+  expect(await screen.findByText('order')).toBeTruthy()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        name: '汉得产品交付',
+        description: '测试环境',
+        scenario: 'deploy',
+        targetVersionId: 'pv-2',
+      },
+    ]),
+  )
+})
+
+it('无版本引入权限时留在工程页选择已有版本', () => {
+  mount()
+  expect(screen.queryByRole('button', { name: msg.delivery.versions.import })).toBeNull()
+  expect(screen.queryByRole('link', { name: msg.delivery.versions.import })).toBeNull()
+  expect(screen.getByText(/请联系平台管理员/)).toBeTruthy()
+})
