@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 
 	"hiops/internal/agent"
+	"hiops/internal/agent/provision"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/iam/perm"
@@ -132,8 +133,8 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	agentCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- agent.RunSupervisor(agentCtx, agent.SupervisorOptions{StateDir: state, ReleasesDir: releases, TrustFile: policy,
-			Agent: agent.Options{ServerURL: server.URL, NodeID: "provision-fixture", Token: secret, Root: root, PollInterval: 100 * time.Millisecond}})
+		done <- provision.RunSupervisor(agentCtx, provision.SupervisorOptions{StateDir: state, ReleasesDir: releases, TrustFile: policy,
+			Agent: transport.Options{ServerURL: server.URL, NodeID: "provision-fixture", Token: secret, Root: root, PollInterval: 100 * time.Millisecond}})
 	}()
 	defer func() {
 		stop()
@@ -352,7 +353,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	}
 	agents, stopAgents := context.WithCancel(ctx)
 	done := make(chan error, 2)
-	for _, options := range []agent.Options{
+	for _, options := range []transport.Options{
 		{ServerURL: api.URL, NodeID: "peer-source", Token: sourceToken, Root: rootSource, PeerChecksFile: policyFile, PollInterval: 30 * time.Millisecond},
 		{ServerURL: api.URL, NodeID: "peer-target", Token: targetToken, Root: rootTarget, PollInterval: 30 * time.Millisecond},
 	} {
@@ -524,7 +525,7 @@ func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
 	}
 	agents, stopAgents := context.WithCancel(ctx)
 	done := make(chan error, 2)
-	for _, options := range []agent.Options{
+	for _, options := range []transport.Options{
 		{ServerURL: api.URL, NodeID: "service-node", Token: serviceToken, Root: t.TempDir(), ServicesFile: policyFile, PollInterval: 30 * time.Millisecond},
 		{ServerURL: api.URL, NodeID: "plain-node", Token: plainToken, Root: t.TempDir(), PollInterval: 30 * time.Millisecond},
 	} {

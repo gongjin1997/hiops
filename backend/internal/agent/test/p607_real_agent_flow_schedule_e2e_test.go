@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/flow"
@@ -346,7 +347,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		agentWG.Add(1)
 		go func(nc nodeCred, dir string) {
 			defer agentWG.Done()
-			_ = agent.Run(agentCtx, agent.Options{
+			_ = agent.Run(agentCtx, transport.Options{
 				ServerURL:         ts.URL,
 				NodeID:            nc.ID,
 				Token:             nc.Token,

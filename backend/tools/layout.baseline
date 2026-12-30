@@ -5,14 +5,10 @@
 # alias <目录> <跨包别名数> [# 原因]：跨包别名（type/const/var X = pkg.Y），只能缩减，不可新增。
 # forwarder <目录> <一行转发数> [# 原因]：一行转发函数，只能缩减，不可新增。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md「目录规则」。
-alias backend/internal/agent 3
-alias backend/internal/agent/software 1
 alias backend/internal/deploy/apicall 2
 alias backend/internal/flow 1
 alias backend/internal/store 1
 forwarder backend/cmd/hiops/cli 1
-forwarder backend/internal/agent 1
-forwarder backend/internal/agent/enroll 1
 forwarder backend/internal/agentproto 7
 forwarder backend/internal/audit 2
 forwarder backend/internal/deploy/apicall 1

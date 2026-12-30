@@ -78,7 +78,7 @@ func DigestText(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func readTicket(name string, stdin io.Reader, allowHTTP bool) (agentproto.EnrollTicket, error) {
+func ReadTicket(name string, stdin io.Reader, allowHTTP bool) (agentproto.EnrollTicket, error) {
 	var t agentproto.EnrollTicket
 	const bound = 16 << 10
 	var raw []byte

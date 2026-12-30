@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"hiops/internal/agent"
+	"hiops/internal/agent/enroll"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
@@ -107,18 +109,18 @@ func TestAgentHeartbeatWhileBusy(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"work":null,"pending":[]}`)
 	}))
 	defer api.Close()
-	p, err := enrollmentDirectory(filepath.Join(t.TempDir(), "enrolled"))
+	p, err := enroll.Directory(filepath.Join(t.TempDir(), "enrolled"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-busy", NodeID: "busy-node",
+	profile := enroll.Profile{Version: 1, Phase: "online", ID: "enroll-busy", NodeID: "busy-node",
 		Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 		Server: api.URL, Credential: credential}
-	if err := saveEnrollmentProfile(p, profile); err != nil {
+	if err := enroll.SaveProfile(p, profile); err != nil {
 		t.Fatal(err)
 	}
 	off := false
-	if err := Run(ctx, Options{
+	if err := agent.Run(ctx, transport.Options{
 		EnrollmentDir: p, PollInterval: 10 * time.Millisecond, HeartbeatInterval: interval, ReportInventory: &off,
 	}); err != nil {
 		t.Fatal(err)

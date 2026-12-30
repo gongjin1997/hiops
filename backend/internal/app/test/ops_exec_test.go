@@ -112,7 +112,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	defer stopAgent()
 	agentDone := make(chan error, 1)
 	go func() {
-		agentDone <- agent.Run(agentCtx, agent.Options{
+		agentDone <- agent.Run(agentCtx, transport.Options{
 			Root:              agentRoot,
 			ServerURL:         ts.URL,
 			NodeID:            nodeID,
@@ -384,7 +384,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		agentDone <- agent.Run(agentCtx, agent.Options{
+		agentDone <- agent.Run(agentCtx, transport.Options{
 			Root:         agentRoot,
 			ServerURL:    ts.URL,
 			NodeID:       nodeID,

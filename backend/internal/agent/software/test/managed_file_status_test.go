@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"hiops/internal/agent/software"
 )
 
 func TestManagedFileStatusUsesActiveInstallation(t *testing.T) {
 	root := t.TempDir()
 	const key = "fixture"
-	if got := managedFileStatus(root, key); got.Status != "absent" {
+	if got := software.ManagedFileStatus(root, key); got.Status != "absent" {
 		t.Fatalf("missing installation: %+v", got)
 	}
 	path := filepath.Join(root, key)
@@ -25,7 +27,7 @@ func TestManagedFileStatusUsesActiveInstallation(t *testing.T) {
 	if err := os.Symlink("versions/task-1", filepath.Join(path, "current")); err != nil {
 		t.Fatal(err)
 	}
-	got := managedFileStatus(root, key)
+	got := software.ManagedFileStatus(root, key)
 	if got.Status != "present" || got.ArtifactBytes != 7 || got.ConfigurationBytes != 11 {
 		t.Fatalf("managed files: %+v", got)
 	}
@@ -35,13 +37,13 @@ func TestManagedFileStatusUsesActiveInstallation(t *testing.T) {
 	if err := os.Symlink("config", filepath.Join(revision, "payload")); err != nil {
 		t.Fatal(err)
 	}
-	if got := managedFileStatus(root, key); got.Status != "unavailable" {
+	if got := software.ManagedFileStatus(root, key); got.Status != "unavailable" {
 		t.Fatalf("linked payload treated as a managed file: %+v", got)
 	}
 	if err := os.Symlink("fixture", filepath.Join(root, "foreign")); err != nil {
 		t.Fatal(err)
 	}
-	if got := managedFileStatus(root, "foreign"); got.Status != "unavailable" {
+	if got := software.ManagedFileStatus(root, "foreign"); got.Status != "unavailable" {
 		t.Fatalf("linked application directory: %+v", got)
 	}
 }

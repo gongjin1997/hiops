@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/agent/transport"
 	"hiops/internal/delivery/wire"
 	"io"
 	"net/http"
@@ -333,7 +334,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		agentWG.Add(1)
 		go func(nc nodeCred, dir string) {
 			defer agentWG.Done()
-			_ = agent.Run(agentCtx, agent.Options{
+			_ = agent.Run(agentCtx, transport.Options{
 				ServerURL:         ts.URL,
 				NodeID:            nc.ID,
 				Token:             nc.Token,

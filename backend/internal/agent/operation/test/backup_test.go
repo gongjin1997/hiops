@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -19,7 +21,7 @@ func TestSendFileBackupSurvivesRetry(t *testing.T) {
 	root, wanted := t.TempDir(), []byte("new\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(wanted) }))
 	defer server.Close()
-	a := newTestAgent(Options{Root: root}, server.URL, server.Client())
+	a := operation.NewRunnerForTest(transport.Options{Root: root}, server.URL, server.Client())
 	digest := sha256.Sum256(wanted)
 	work := &agentproto.OperationWork{ID: "target-1", Lease: strings.Repeat("1", 64), Kind: "sendfile", Environment: "zone",
 		Path: "/opt/hiops/files/a.conf", Size: int64(len(wanted)), SHA256: hex.EncodeToString(digest[:]), Mode: 0600, Backup: true, Timeout: 30}

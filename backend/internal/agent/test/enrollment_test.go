@@ -39,20 +39,20 @@ func TestEnrollmentProtectsTicketAndLocalBinding(t *testing.T) {
 	if err := os.WriteFile(file, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketForTest(file, nil, false); err != nil {
+	if _, err := enroll.ReadTicket(file, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(file, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketForTest(file, nil, false); err == nil {
+	if _, err := enroll.ReadTicket(file, nil, false); err == nil {
 		t.Fatal("read shared token file")
 	}
 	link := filepath.Join(dir, "ticket-link")
 	if err := os.Symlink(file, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketForTest(link, nil, false); err == nil {
+	if _, err := enroll.ReadTicket(link, nil, false); err == nil {
 		t.Fatal("followed token symlink")
 	}
 	for _, host := range []string{"https://actor@site.invalid", "https://site.invalid?q=1", "https://site.invalid/path", "http://192.0.2.11", "https://site.invalid/#", "file:///tmp/credential"} {
@@ -69,7 +69,7 @@ func TestEnrollmentProtectsTicketAndLocalBinding(t *testing.T) {
 	if err := enroll.VerifyHost(tkt.Name, tkt.Address); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketForTest("-", strings.NewReader(string(body)+string(body)), false); err == nil {
+	if _, err := enroll.ReadTicket("-", strings.NewReader(string(body)+string(body)), false); err == nil {
 		t.Fatal("accepted two ticket objects")
 	}
 }
@@ -162,7 +162,7 @@ func TestEnrollmentLostClaimAndConfirmedFirstBoot(t *testing.T) {
 	defer cancel()
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- agent.Run(ctx, agent.Options{EnrollmentDir: state, PollInterval: 50 * time.Millisecond})
+		stopped <- agent.Run(ctx, transport.Options{EnrollmentDir: state, PollInterval: 50 * time.Millisecond})
 	}()
 	select {
 	case <-seenAgent:

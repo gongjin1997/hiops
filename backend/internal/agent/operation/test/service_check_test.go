@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -76,7 +78,7 @@ func TestNodeServiceCheckHTTPAndTCP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	a := newTestAgent(Options{}, "", nil)
+	a := operation.NewRunnerForTest(transport.Options{}, "", nil)
 	// HTTP pass
 	out := a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
 		Kind:    "check",
@@ -186,7 +188,7 @@ func TestNodeServiceCheckProcess(t *testing.T) {
 	mkProc("103", "Z", "order-svc", []string{"/opt/app/order-svc", "--port=8082"})
 
 	res := &agentproto.ServiceCheckResult{CheckType: "process"}
-	runNodeProcessCheck(context.Background(), proc, &agentproto.ServiceCheckWork{
+	operation.RunNodeProcessCheck(context.Background(), proc, &agentproto.ServiceCheckWork{
 		CheckType:      "process",
 		ProcessName:    "order-svc",
 		ProcessPattern: `--port=808[01]`,
@@ -197,7 +199,7 @@ func TestNodeServiceCheckProcess(t *testing.T) {
 	}
 
 	res2 := &agentproto.ServiceCheckResult{CheckType: "process"}
-	runNodeProcessCheck(context.Background(), proc, &agentproto.ServiceCheckWork{
+	operation.RunNodeProcessCheck(context.Background(), proc, &agentproto.ServiceCheckWork{
 		CheckType:    "process",
 		ProcessName:  "order-svc",
 		MinInstances: 3,

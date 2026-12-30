@@ -43,12 +43,10 @@ type SoftwarePackagePolicy struct {
 	CacheDir string `json:"cacheDir,omitempty"`
 }
 
-type ElasticPackage = agentproto.SoftwareManifest
-
 type installedSoftware struct {
-	Format  string          `json:"format"`
-	Package ElasticPackage  `json:"package,omitempty"`
-	Entries []softwareEntry `json:"entries"`
+	Format  string                      `json:"format"`
+	Package agentproto.SoftwareManifest `json:"package,omitempty"`
+	Entries []softwareEntry             `json:"entries"`
 }
 
 type softwareEntry struct {
@@ -103,8 +101,8 @@ func SoftwareExecutablePaths(format string) []string {
 	return nil
 }
 
-func decodeElasticPackage(path string) (ElasticPackage, error) {
-	var result ElasticPackage
+func decodeElasticPackage(path string) (agentproto.SoftwareManifest, error) {
+	var result agentproto.SoftwareManifest
 	raw, err := transport.ReadManagedFile(path, 4096)
 	if err != nil {
 		return result, errSoftwareInput
@@ -367,7 +365,7 @@ func (r softwareReader) Read(p []byte) (int, error) {
 	return r.source.Read(p)
 }
 
-func unpackElasticPackage(ctx context.Context, cache, output string, info ElasticPackage) error {
+func unpackElasticPackage(ctx context.Context, cache, output string, info agentproto.SoftwareManifest) error {
 	file, err := openSoftwareCache(cache, info.SHA512)
 	if err != nil {
 		return errSoftwareCache

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -25,7 +27,7 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	sum := sha256.Sum256(data)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(data) }))
 	defer server.Close()
-	a := newTestAgent(Options{Root: dir, NodeID: "node", Token: "fixture"}, server.URL, server.Client())
+	a := operation.NewRunnerForTest(transport.Options{Root: dir, NodeID: "node", Token: "fixture"}, server.URL, server.Client())
 	file := filepath.Join(dir, "delivery", "sub", "file.txt")
 	work := agentproto.OperationWork{Kind: "sendfile", Environment: "stage", ID: "job", Path: file, Mode: 0640, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Lease: strings.Repeat("x", 64)}
 	run := func(ok bool) {

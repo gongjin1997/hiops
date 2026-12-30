@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -42,15 +43,15 @@ func TestSoftwarePackageExecutable(t *testing.T) {
 	if err := os.WriteFile(payload, contents, 0600); err != nil {
 		t.Fatal(err)
 	}
-	policy := &softwarePackagePolicy{Format: softwareExecutable}
-	if err := stageSoftwarePackage(t.Context(), stage, policy); err != nil {
+	policy := &software.SoftwarePackagePolicy{Format: software.SoftwareExecutable}
+	if err := software.StageSoftwarePackage(t.Context(), stage, policy); err != nil {
 		t.Fatal(err)
 	}
 	program := filepath.Join(stage, "software", "program")
 	if output, err := exec.Command(program, "-test.run=^$").CombinedOutput(); err != nil {
 		t.Fatalf("installed executable did not start: %s: %v", output, err)
 	}
-	if err := verifySoftwarePackage(stage, policy); err != nil {
+	if err := software.VerifySoftwarePackage(stage, policy); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(program); err != nil {
@@ -59,7 +60,7 @@ func TestSoftwarePackageExecutable(t *testing.T) {
 	if err := os.WriteFile(program, []byte("changed"), 0555); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifySoftwarePackage(stage, policy); !errors.Is(err, errSoftwareTree) {
+	if err := software.VerifySoftwarePackage(stage, policy); !errors.Is(err, software.ErrSoftwareTree) {
 		t.Fatal("a changed executable passed recovery validation")
 	}
 }
@@ -129,12 +130,12 @@ func TestSoftwarePackageElasticTarSecureExtraction(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(cache, hexDigest+".tar.gz"), data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			manifest, _ := json.Marshal(elasticPackage{Kind: "elasticsearch", Version: "8.17.0", SHA512: hexDigest})
+			manifest, _ := json.Marshal(agentproto.SoftwareManifest{Kind: "elasticsearch", Version: "8.17.0", SHA512: hexDigest})
 			if err := os.WriteFile(filepath.Join(stage, "payload"), manifest, 0600); err != nil {
 				t.Fatal(err)
 			}
-			policy := &softwarePackagePolicy{Format: softwareElasticTar, CacheDir: cache}
-			err := stageSoftwarePackage(context.Background(), stage, policy)
+			policy := &software.SoftwarePackagePolicy{Format: software.SoftwareElasticTar, CacheDir: cache}
+			err := software.StageSoftwarePackage(context.Background(), stage, policy)
 			if test.name != "valid" {
 				if err == nil {
 					t.Fatal("accepted an invalid offline archive")
@@ -144,7 +145,7 @@ func TestSoftwarePackageElasticTarSecureExtraction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifySoftwarePackage(stage, policy); err != nil {
+			if err := software.VerifySoftwarePackage(stage, policy); err != nil {
 				t.Fatal(err)
 			}
 			if value, err := os.ReadFile(filepath.Join(stage, "software/jdk/bin/linked")); err != nil || string(value) != "fixture" {
@@ -155,7 +156,7 @@ func TestSoftwarePackageElasticTarSecureExtraction(t *testing.T) {
 }
 
 func TestSoftwareSystemdScope(t *testing.T) {
-	system, env, err := systemdLaunchEnvironment(func(string) string { return "" })
+	system, env, err := software.SystemdLaunchEnvironment(func(string) string { return "" })
 	if err != nil || system != "--system" || len(env) != 3 {
 		t.Fatal("system-wide default changed", err)
 	}
@@ -164,12 +165,12 @@ func TestSoftwareSystemdScope(t *testing.T) {
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1234/bus", "LD_PRELOAD": "fixture",
 	}
 	getenv := func(key string) string { return settings[key] }
-	scope, env, err := systemdLaunchEnvironment(getenv)
+	scope, env, err := software.SystemdLaunchEnvironment(getenv)
 	if err != nil || scope != "--user" || len(env) != 5 || env[4] != "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1234/bus" {
 		t.Fatal("user-scoped systemctl did not receive the restricted environment", err)
 	}
 	called := false
-	unit := newSystemd(scope, func(_ context.Context, args ...string) ([]byte, error) {
+	unit := software.NewSystemdControllerForTest(scope, func(_ context.Context, args ...string) ([]byte, error) {
 		called = true
 		if len(args) != 6 || args[0] != "--user" || args[3] != "restart" || args[5] != "fixture.service" {
 			t.Fatal("unexpected systemctl invocation")
@@ -180,33 +181,33 @@ func TestSoftwareSystemdScope(t *testing.T) {
 		t.Fatal("registered user unit was not invoked", err)
 	}
 	settings["DBUS_SESSION_BUS_ADDRESS"] = "tcp:host=fixture"
-	if _, _, err := systemdLaunchEnvironment(getenv); err == nil {
+	if _, _, err := software.SystemdLaunchEnvironment(getenv); err == nil {
 		t.Fatal("accepted an external systemd bus")
 	}
 }
 
 func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
 	const app = "fixture"
-	registered := servicePolicy{Application: app, Unit: "fixture.service",
-		Package: &softwarePackagePolicy{Format: softwareExecutable}}
-	node := software.NewManagerForTest(Options{}, "", nil, map[string]servicePolicy{app: registered}, nil, nil)
+	registered := software.ServicePolicy{Application: app, Unit: "fixture.service",
+		Package: &software.SoftwarePackagePolicy{Format: software.SoftwareExecutable}}
+	node := software.NewManagerForTest(transport.Options{}, "", nil, map[string]software.ServicePolicy{app: registered}, nil, nil)
 	old := &agentproto.ReleaseWork{Application: app}
 	if policy, err := node.SoftwarePolicyFor(old); policy != nil || err != nil {
 		t.Fatal("legacy release enabled software package processing", err)
 	}
 	for _, w := range []agentproto.ReleaseWork{
-		{Application: "other", PackageFormat: softwareExecutable},
-		{Application: app, PackageFormat: softwareElasticTar},
+		{Application: "other", PackageFormat: software.SoftwareExecutable},
+		{Application: app, PackageFormat: software.SoftwareElasticTar},
 		{Application: app, PackageFormat: "unregistered"},
 	} {
-		if _, err := node.Stage(t.Context(), &w); !errors.Is(err, errSoftwarePolicy) {
+		if _, err := node.Stage(t.Context(), &w); !errors.Is(err, software.ErrSoftwarePolicy) {
 			t.Fatal("mismatched task passed the stage policy gate", err)
 		}
-		if err := node.Install(t.Context(), &w, "otherwise-valid-stage"); !errors.Is(err, errSoftwarePolicy) {
+		if err := node.Install(t.Context(), &w, "otherwise-valid-stage"); !errors.Is(err, software.ErrSoftwarePolicy) {
 			t.Fatal("mismatched task passed the install policy gate", err)
 		}
 	}
-	current := &agentproto.ReleaseWork{Application: app, PackageFormat: softwareExecutable}
+	current := &agentproto.ReleaseWork{Application: app, PackageFormat: software.SoftwareExecutable}
 	if policy, err := node.SoftwarePolicyFor(current); policy != registered.Package || err != nil {
 		t.Fatal("matching software policy was rejected", err)
 	}

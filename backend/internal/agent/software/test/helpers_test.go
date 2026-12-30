@@ -1,65 +1,14 @@
 package software_test
 
 import (
-	"context"
-	"io"
-	"net/http"
-
 	"hiops/internal/agent/software"
 	"hiops/internal/agent/transport"
-	"hiops/internal/agentproto"
 )
 
-const (
-	softwareElasticTar = software.SoftwareElasticTar
-	softwareExecutable = software.SoftwareExecutable
-)
-
-var (
-	errSoftwarePolicy = software.ErrSoftwarePolicy
-	errSoftwareTree   = software.ErrSoftwareTree
-)
-
-type (
-	Options               = transport.Options
-	agent                 = software.Manager
-	servicePolicy         = software.ServicePolicy
-	softwarePackagePolicy = software.SoftwarePackagePolicy
-	elasticPackage        = software.ElasticPackage
-	activationResult      = software.ActivationResult
-)
-
-func newAgent(opts Options) (*agent, error) {
+func newAgent(opts transport.Options) (*software.Manager, error) {
 	c, err := transport.NewClient(opts)
 	if err != nil {
 		return nil, err
 	}
 	return software.NewManager(c, opts.ServicesFile)
-}
-
-func newSystemd(scope string, run func(context.Context, ...string) ([]byte, error)) software.SystemdController {
-	return software.NewSystemdControllerForTest(scope, run)
-}
-
-func validateWork(w *agentproto.ReleaseWork) error { return software.ValidateWork(w) }
-func savePayload(path string, reader io.Reader, size int64, expect string) error {
-	return software.SavePayload(path, reader, size, expect)
-}
-func currentInstallKey(env string) (string, error) { return software.CurrentInstallKey(env) }
-func readServicePolicies(file string) (map[string]servicePolicy, error) {
-	return software.ReadServicePolicies(file)
-}
-func validateServicePolicy(p *servicePolicy) error { return software.ValidateServicePolicy(p) }
-func localHealthClient() *http.Client              { return software.LocalHealthClient() }
-func managedFileStatus(root string, key string) agentproto.ManagedFiles {
-	return software.ManagedFileStatus(root, key)
-}
-func stageSoftwarePackage(ctx context.Context, dir string, policy *softwarePackagePolicy) error {
-	return software.StageSoftwarePackage(ctx, dir, policy)
-}
-func verifySoftwarePackage(dir string, policy *softwarePackagePolicy) error {
-	return software.VerifySoftwarePackage(dir, policy)
-}
-func systemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
-	return software.SystemdLaunchEnvironment(getenv)
 }

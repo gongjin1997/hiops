@@ -4,70 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"context"
-	"net/http"
 	"testing"
-
-	"hiops/internal/agent"
-	"hiops/internal/agent/enroll"
-	"hiops/internal/agent/software"
-	"hiops/internal/agent/transport"
-	"hiops/internal/agentproto"
 )
-
-const (
-	softwareElasticTar = software.SoftwareElasticTar
-	softwareExecutable = software.SoftwareExecutable
-)
-
-type (
-	Options = transport.Options
-
-	swAgent = software.Manager
-
-	manifest              = software.Manifest
-	servicePolicy         = software.ServicePolicy
-	softwarePackagePolicy = software.SoftwarePackagePolicy
-	elasticPackage        = software.ElasticPackage
-	activationResult      = software.ActivationResult
-	activationReceipt     = software.ActivationReceipt
-	enrollmentProfile     = enroll.Profile
-)
-
-func Run(ctx context.Context, opts Options) error { return agent.Run(ctx, opts) }
-
-func newSwAgent(opts Options, base string, httpClient *http.Client, services map[string]servicePolicy, units software.UnitController, health *http.Client) *swAgent {
-	return software.NewManagerForTest(opts, base, httpClient, services, units, health)
-}
-
-func newSystemd(scope string, run func(context.Context, ...string) ([]byte, error)) software.SystemdController {
-	return software.NewSystemdControllerForTest(scope, run)
-}
-
-func policyHash(p servicePolicy) string { return software.PolicyHash(p) }
-func activationReceiptPath(env, task string, create bool) (string, error) {
-	return software.ActivationReceiptPath(env, task, create)
-}
-func readActivationJSON(path string, into any) error  { return transport.ReadJSON(path, into) }
-func writeActivationJSON(path string, data any) error { return transport.WriteJSON(path, data) }
-func writeFileSynced(path string, data []byte) error  { return transport.WriteFileSynced(path, data) }
-func switchCurrent(ctx context.Context, env, key string) error {
-	return software.SwitchCurrent(ctx, env, key)
-}
-func localHealthClient() *http.Client              { return software.LocalHealthClient() }
-func validateServicePolicy(p *servicePolicy) error { return software.ValidateServicePolicy(p) }
-func stageSoftwarePackage(ctx context.Context, dir string, policy *softwarePackagePolicy) error {
-	return software.StageSoftwarePackage(ctx, dir, policy)
-}
-func stageElasticConfiguration(ctx context.Context, dir, raw string) error {
-	return software.StageElasticConfiguration(ctx, dir, raw)
-}
-func softwareExecutablePaths(format string) []string { return software.SoftwareExecutablePaths(format) }
-func unconfirmedInstalledService(lease string) agentproto.LifecycleResult {
-	return software.UnconfirmedInstalledService(lease)
-}
-func enrollmentDirectory(raw string) (string, error)              { return enroll.Directory(raw) }
-func saveEnrollmentProfile(dir string, p enrollmentProfile) error { return enroll.SaveProfile(dir, p) }
 
 type softwareFixtureTarEntry struct {
 	path, target string

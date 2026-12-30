@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -42,7 +44,7 @@ func TestNodeFileCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
-	a := newTestAgent(Options{Root: root}, "http://127.0.0.1:0", nil)
+	a := operation.NewRunnerForTest(transport.Options{Root: root}, "http://127.0.0.1:0", nil)
 	check := func(ctx context.Context, path, sum string) agentproto.OperationResult {
 		return a.RunServiceCheck(ctx, &agentproto.OperationWork{Kind: "check", Environment: "zone", Timeout: 20,
 			ServiceCheck: &agentproto.ServiceCheckWork{CheckID: "c", CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: 5}})

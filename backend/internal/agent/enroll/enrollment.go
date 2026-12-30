@@ -37,7 +37,7 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	if opts.System && (os.Geteuid() != 0 || opts.Foreground) {
 		return errors.New("--system 用于本机 root 安装系统单元，不能与 --foreground 合用")
 	}
-	ticket, err := readTicket(opts.TicketFile, input, opts.AllowHTTP)
+	ticket, err := ReadTicket(opts.TicketFile, input, opts.AllowHTTP)
 	if err != nil {
 		return err
 	}

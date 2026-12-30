@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 
 	"golang.org/x/sys/unix"
@@ -69,7 +71,7 @@ func TestCollectionRegisteredRoot(t *testing.T) {
 				_ = json.NewEncoder(out).Encode(agentproto.OperationResult{Success: true, FileUser: w.User, SHA256: digest})
 			}))
 			defer srv.Close()
-			node := newTestAgent(Options{Root: private, ExchangeRoot: exchange}, srv.URL, srv.Client())
+			node := operation.NewRunnerForTest(transport.Options{Root: private, ExchangeRoot: exchange}, srv.URL, srv.Client())
 			result, uploaded := node.ApplyBasicOperation(t.Context(), &w)
 			var expected int32
 			if want != "" {

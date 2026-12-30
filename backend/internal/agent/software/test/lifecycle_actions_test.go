@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 )
 
 func TestPolicyBoundServiceLifecycle(t *testing.T) {
 	const unit = "fixture-application.service"
 	state := "inactive"
 	var mutations []string
-	controller := newSystemd("", func(_ context.Context, args ...string) ([]byte, error) {
+	controller := software.NewSystemdControllerForTest("", func(_ context.Context, args ...string) ([]byte, error) {
 		if args[len(args)-1] != unit {
 			t.Fatalf("unexpected local unit: %v", args)
 		}
@@ -31,7 +32,7 @@ func TestPolicyBoundServiceLifecycle(t *testing.T) {
 		}
 		return nil, nil
 	})
-	a := software.NewManagerForTest(Options{}, "", nil, map[string]servicePolicy{"fixture": {
+	a := software.NewManagerForTest(transport.Options{}, "", nil, map[string]software.ServicePolicy{"fixture": {
 		Application: "fixture", Unit: unit, RestartSeconds: 1,
 	}}, controller, nil)
 	for _, test := range []struct{ action, want string }{

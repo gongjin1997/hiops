@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -47,7 +48,7 @@ func TestLifecycleTransportReportsLocalServiceResult(t *testing.T) {
 
 	reloads := 0
 	rejectAfterDispatch := false
-	controller := newSystemd("", func(_ context.Context, args ...string) ([]byte, error) {
+	controller := software.NewSystemdControllerForTest("", func(_ context.Context, args ...string) ([]byte, error) {
 		if args[len(args)-1] != localUnit {
 			return nil, fmt.Errorf("unexpected service unit: %v", args)
 		}
@@ -65,14 +66,14 @@ func TestLifecycleTransportReportsLocalServiceResult(t *testing.T) {
 		}
 	})
 	client := software.NewManagerForTest(
-		Options{NodeID: "fixture-node", Token: token},
+		transport.Options{NodeID: "fixture-node", Token: token},
 		server.URL, server.Client(),
-		map[string]servicePolicy{"fixture": {Unit: localUnit, RestartSeconds: 1}},
+		map[string]software.ServicePolicy{"fixture": {Unit: localUnit, RestartSeconds: 1}},
 		controller, nil,
 	)
 	cases := []struct {
 		name                string
-		controls            map[string]servicePolicy
+		controls            map[string]software.ServicePolicy
 		rejectAfterDispatch bool
 		want                agentproto.LifecycleResult
 	}{

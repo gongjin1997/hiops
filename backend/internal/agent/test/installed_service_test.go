@@ -20,12 +20,16 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent"
+	"hiops/internal/agent/enroll"
+	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
 type installedServiceFixture struct {
-	agent       *swAgent
-	policy      servicePolicy
+	agent       *software.Manager
+	policy      software.ServicePolicy
 	work        agentproto.LifecycleWork
 	env         string
 	dir         string
@@ -53,15 +57,15 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	policy := servicePolicy{
-		Application: "fixture", Unit: "fixture.service", Package: &softwarePackagePolicy{Format: format},
+	policy := software.ServicePolicy{
+		Application: "fixture", Unit: "fixture.service", Package: &software.SoftwarePackagePolicy{Format: format},
 		HealthURL: healthURL, RestartSeconds: 1, HealthSeconds: 1,
 	}
 	if len(healthFiles) > 0 {
 		policy.HealthCAFile, policy.HealthAuthorizationFile = healthFiles[0], healthFiles[1]
 	}
 	const config = "fixture: configured\n"
-	if format == softwareElasticTar {
+	if format == software.SoftwareElasticTar {
 		const prefix = "elasticsearch-8.17.0/"
 		raw := softwareFixtureArchive(t, []softwareFixtureTarEntry{
 			{path: prefix + "bin/elasticsearch", kind: tar.TypeReg, content: []byte("#!/bin/sh\nexit 0\n")},
@@ -74,21 +78,21 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 		if err := os.WriteFile(cache, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		payload, err = json.Marshal(elasticPackage{Kind: "elasticsearch", Version: "8.17.0", SHA512: digest})
+		payload, err = json.Marshal(agentproto.SoftwareManifest{Kind: "elasticsearch", Version: "8.17.0", SHA512: digest})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := validateServicePolicy(&policy); err != nil {
+	if err := software.ValidateServicePolicy(&policy); err != nil {
 		t.Fatal(err)
 	}
-	m := manifest{
+	m := software.Manifest{
 		PackageFormat: format, TaskID: "task-v85", ReleaseID: "release-v85", ArtifactID: "artifact-v85",
 		ArtifactSHA: fmt.Sprintf("%x", sha256.Sum256(payload)),
 		ConfigSHA:   fmt.Sprintf("%x", sha256.Sum256([]byte(config))), Size: int64(len(payload)),
 	}
 	f := &installedServiceFixture{
-		agent:  newSwAgent(Options{Root: root}, "", nil, map[string]servicePolicy{policy.Application: policy}, nil, localHealthClient()),
+		agent:  software.NewManagerForTest(transport.Options{Root: root}, "", nil, map[string]software.ServicePolicy{policy.Application: policy}, nil, software.LocalHealthClient()),
 		policy: policy, env: filepath.Join(root, policy.Application),
 		fragment: filepath.Join(t.TempDir(), policy.Unit), state: "inactive",
 		work: agentproto.LifecycleWork{ID: "fixture-operation", Lease: strings.Repeat("a", 64), Application: policy.Application,
@@ -96,21 +100,21 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 				ConfigSHA256: m.ConfigSHA, PackageFormat: m.PackageFormat}},
 	}
 	f.dir = filepath.Join(f.env, "versions", m.TaskID)
-	f.executable = filepath.Join(f.env, "current", "software", softwareExecutablePaths(format)[0])
+	f.executable = filepath.Join(f.env, "current", "software", software.SoftwareExecutablePaths(format)[0])
 	if err := os.MkdirAll(f.dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileSynced(filepath.Join(f.dir, "payload"), payload); err != nil {
+	if err := transport.WriteFileSynced(filepath.Join(f.dir, "payload"), payload); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileSynced(filepath.Join(f.dir, "config"), []byte(config)); err != nil {
+	if err := transport.WriteFileSynced(filepath.Join(f.dir, "config"), []byte(config)); err != nil {
 		t.Fatal(err)
 	}
-	if err := stageSoftwarePackage(t.Context(), f.dir, policy.Package); err != nil {
+	if err := software.StageSoftwarePackage(t.Context(), f.dir, policy.Package); err != nil {
 		t.Fatal(err)
 	}
-	if format == softwareElasticTar {
-		if err := stageElasticConfiguration(t.Context(), f.dir, config); err != nil {
+	if format == software.SoftwareElasticTar {
+		if err := software.StageElasticConfiguration(t.Context(), f.dir, config); err != nil {
 			t.Fatal(err)
 		}
 		// Service actions must work after the offline archive has been pruned.
@@ -118,26 +122,26 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 			t.Fatal(err)
 		}
 	}
-	if err := writeActivationJSON(filepath.Join(f.dir, "manifest.json"), m); err != nil {
+	if err := transport.WriteJSON(filepath.Join(f.dir, "manifest.json"), m); err != nil {
 		t.Fatal(err)
 	}
-	f.receipt, err = activationReceiptPath(f.env, m.TaskID, true)
+	f.receipt, err = software.ActivationReceiptPath(f.env, m.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeActivationJSON(f.receipt, activationReceipt{
-		Task: m, Policy: policyHash(policy), Result: activationResult{Status: "succeeded", Message: "activated by existing installer"}, CompletedAt: time.Now(),
+	if err := transport.WriteJSON(f.receipt, software.ActivationReceipt{
+		Task: m, Policy: software.PolicyHash(policy), Result: software.ActivationResult{Status: "succeeded", Message: "activated by existing installer"}, CompletedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := switchCurrent(t.Context(), f.env, m.TaskID); err != nil {
+	if err := software.SwitchCurrent(t.Context(), f.env, m.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(f.fragment, []byte("[Service]\nExecStart="+f.executable+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f.execStart = f.executable
-	f.agent.Units = newSystemd("--user", func(_ context.Context, args ...string) ([]byte, error) {
+	f.agent.Units = software.NewSystemdControllerForTest("--user", func(_ context.Context, args ...string) ([]byte, error) {
 		if args[0] != "--user" || args[len(args)-2] != "--" || args[len(args)-1] != policy.Unit {
 			t.Fatalf("unexpected unit selection %v", args)
 		}
@@ -199,7 +203,7 @@ func TestInstalledServiceLifecycleExecutable(t *testing.T) {
 	}))
 	defer health.Close()
 
-	f := newInstalledServiceFixture(t, softwareExecutable, health.URL)
+	f := newInstalledServiceFixture(t, software.SoftwareExecutable, health.URL)
 	down := agentproto.LifecycleResult{State: "inactive", Health: agentproto.HealthNotRunning, Success: true}
 	up := agentproto.LifecycleResult{State: "active", Health: agentproto.HealthHealthy, Success: true}
 	sick := agentproto.LifecycleResult{State: "active", Health: agentproto.HealthUnhealthy, Reason: agentproto.ReasonHealthCheckFailed}
@@ -222,7 +226,7 @@ func TestInstalledServiceLifecycleExecutable(t *testing.T) {
 	f.action(t, "stop", down)
 	f.action(t, "stop", down)
 	f.unconfirmed = true
-	f.action(t, "start", unconfirmedInstalledService(f.work.Lease))
+	f.action(t, "start", software.UnconfirmedInstalledService(f.work.Lease))
 	f.action(t, "status", agentproto.LifecycleResult{Health: agentproto.HealthUnknown, Reason: agentproto.ReasonServiceUnavailable})
 	if !slices.Equal(f.mutations, []string{"start", "restart", "restart", "stop", "start"}) {
 		t.Fatalf("unexpected mutations %+v", f.mutations)
@@ -250,7 +254,7 @@ func TestInstalledServiceElasticsearchTLSAndHealth(t *testing.T) {
 	if err := os.WriteFile(authorization, []byte("Basic Zml4dHVyZQ==\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f := newInstalledServiceFixture(t, softwareElasticTar, health.URL+"/_cluster/health", ca, authorization)
+	f := newInstalledServiceFixture(t, software.SoftwareElasticTar, health.URL+"/_cluster/health", ca, authorization)
 	ready := agentproto.LifecycleResult{State: "active", Health: agentproto.HealthHealthy, Success: true}
 	f.action(t, "start", ready)
 	for _, answer := range []string{`{"status":"green","timed_out":false}`, `{"status":"yellow","timed_out":false}`} {
@@ -278,29 +282,29 @@ func TestInstalledServiceRejectsChangedLocalOwnership(t *testing.T) {
 			delete(f.agent.Services, f.policy.Application)
 		}, agentproto.ReasonPolicyUnavailable},
 		{"changed current pointer", func(t *testing.T, f *installedServiceFixture) {
-			if err := switchCurrent(t.Context(), f.env, "different-task"); err != nil {
+			if err := software.SwitchCurrent(t.Context(), f.env, "different-task"); err != nil {
 				t.Fatal(err)
 			}
 		}, agentproto.ReasonInstallationChanged},
 		{"failed activation receipt", func(t *testing.T, f *installedServiceFixture) {
-			var receipt activationReceipt
-			if err := readActivationJSON(f.receipt, &receipt); err != nil {
+			var receipt software.ActivationReceipt
+			if err := transport.ReadJSON(f.receipt, &receipt); err != nil {
 				t.Fatal(err)
 			}
 			receipt.Result.Status = "failed"
-			if err := writeActivationJSON(f.receipt, receipt); err != nil {
+			if err := transport.WriteJSON(f.receipt, receipt); err != nil {
 				t.Fatal(err)
 			}
 		}, agentproto.ReasonInstallationChanged},
 		{"forged release manifest", func(t *testing.T, f *installedServiceFixture) {
-			var m manifest
+			var m software.Manifest
 			path := filepath.Join(f.dir, "manifest.json")
-			if err := readActivationJSON(path, &m); err != nil {
+			if err := transport.ReadJSON(path, &m); err != nil {
 				t.Fatal(err)
 			}
 			m.ReleaseID = "forged-release"
 			f.work.Installed.ReleaseID = m.ReleaseID
-			if err := writeActivationJSON(path, m); err != nil {
+			if err := transport.WriteJSON(path, m); err != nil {
 				t.Fatal(err)
 			}
 		}, agentproto.ReasonInstallationChanged},
@@ -340,7 +344,7 @@ func TestInstalledServiceRejectsChangedLocalOwnership(t *testing.T) {
 		}, agentproto.ReasonServiceUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newInstalledServiceFixture(t, softwareExecutable, "http://127.0.0.1:8080/ready")
+			f := newInstalledServiceFixture(t, software.SoftwareExecutable, "http://127.0.0.1:8080/ready")
 			test.change(t, f)
 			for _, action := range []string{"status", "start", "stop", "restart"} {
 				f.action(t, action, agentproto.LifecycleResult{Health: agentproto.HealthUnknown, Reason: test.reason})
@@ -353,14 +357,14 @@ func TestInstalledServiceRejectsChangedLocalOwnership(t *testing.T) {
 }
 
 func TestInstalledServiceUsesRestoredInstallation(t *testing.T) {
-	f := newInstalledServiceFixture(t, softwareExecutable, "http://127.0.0.1:8080/ready")
+	f := newInstalledServiceFixture(t, software.SoftwareExecutable, "http://127.0.0.1:8080/ready")
 	restore := *f.work.Installed
 	const other = "newer-task"
-	if err := switchCurrent(t.Context(), f.env, other); err != nil {
+	if err := software.SwitchCurrent(t.Context(), f.env, other); err != nil {
 		t.Fatal(err)
 	}
 	f.action(t, "status", agentproto.LifecycleResult{Health: agentproto.HealthUnknown, Reason: agentproto.ReasonInstallationChanged})
-	if err := switchCurrent(t.Context(), f.env, restore.TaskID); err != nil {
+	if err := software.SwitchCurrent(t.Context(), f.env, restore.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	f.work.Installed.TaskID = other
@@ -370,7 +374,7 @@ func TestInstalledServiceUsesRestoredInstallation(t *testing.T) {
 }
 
 func TestInstalledServiceTransportSeparatesClaims(t *testing.T) {
-	f := newInstalledServiceFixture(t, softwareExecutable, "http://127.0.0.1:8080/ready")
+	f := newInstalledServiceFixture(t, software.SoftwareExecutable, "http://127.0.0.1:8080/ready")
 	type input struct {
 		work *agentproto.LifecycleWork
 		path string
@@ -482,14 +486,14 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 			}))
 			defer api.Close()
 			root := t.TempDir()
-			p, err := enrollmentDirectory(filepath.Join(root, "enrolled"))
+			p, err := enroll.Directory(filepath.Join(root, "enrolled"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-fixture", NodeID: "enrolled-node",
+			profile := enroll.Profile{Version: 1, Phase: "online", ID: "enroll-fixture", NodeID: "enrolled-node",
 				Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 				Server: api.URL, Credential: credential}
-			if err := saveEnrollmentProfile(p, profile); err != nil {
+			if err := enroll.SaveProfile(p, profile); err != nil {
 				t.Fatal(err)
 			}
 			policy := ""
@@ -500,7 +504,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := Run(ctx, Options{EnrollmentDir: p, ServicesFile: policy, PollInterval: 10 * time.Millisecond}); err != nil {
+			if err := agent.Run(ctx, transport.Options{EnrollmentDir: p, ServicesFile: policy, PollInterval: 10 * time.Millisecond}); err != nil {
 				t.Fatal(err)
 			}
 			if claims.Load() < 2 {
@@ -514,7 +518,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 }
 
 func TestInstalledServiceLinkedUnitOwnership(t *testing.T) {
-	f := newInstalledServiceFixture(t, softwareExecutable, "http://127.0.0.1:8080/ready")
+	f := newInstalledServiceFixture(t, software.SoftwareExecutable, "http://127.0.0.1:8080/ready")
 	private := t.TempDir()
 	shared := filepath.Join(private, "systemd")
 	if err := os.Mkdir(shared, 0775); err != nil {
@@ -570,7 +574,7 @@ func TestInstalledServiceLinkedUnitOwnership(t *testing.T) {
 func TestInstalledServiceStopUsesUnitState(t *testing.T) {
 	failed := agentproto.LifecycleResult{State: "failed", Health: agentproto.HealthNotRunning, Reason: agentproto.ReasonServiceUnavailable}
 	stopped := agentproto.LifecycleResult{State: "inactive", Health: agentproto.HealthNotRunning, Success: true}
-	for _, format := range []string{softwareElasticTar, softwareExecutable} {
+	for _, format := range []string{software.SoftwareElasticTar, software.SoftwareExecutable} {
 		t.Run(format, func(t *testing.T) {
 			f := newInstalledServiceFixture(t, format, "http://127.0.0.1:8080/ready")
 			f.state = "active"

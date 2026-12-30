@@ -11,6 +11,9 @@ import (
 	"strings"
 
 	"hiops/internal/agent"
+	"hiops/internal/agent/enroll"
+	"hiops/internal/agent/provision"
+	"hiops/internal/agent/transport"
 	"hiops/internal/conf"
 )
 
@@ -38,9 +41,9 @@ func (e *ExitError) Unwrap() error {
 type Runners struct {
 	LoadConfig    func(configPath string) (conf.Config, conf.Secrets, error)
 	ReadSecret    func(name, path string) (string, error)
-	RunAgent      func(ctx context.Context, opts agent.Options) error
-	RunSupervisor func(ctx context.Context, opts agent.SupervisorOptions) error
-	Enroll        func(ctx context.Context, opts agent.EnrollmentOptions, stdin io.Reader, stdout io.Writer) error
+	RunAgent      func(ctx context.Context, opts transport.Options) error
+	RunSupervisor func(ctx context.Context, opts provision.SupervisorOptions) error
+	Enroll        func(ctx context.Context, opts enroll.EnrollmentOptions, stdin io.Reader, stdout io.Writer) error
 }
 
 // Run executes the hiops-agent CLI using production loaders and runtime runners.
@@ -49,7 +52,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		LoadConfig:    conf.LoadDefault,
 		ReadSecret:    conf.ReadSecretFile,
 		RunAgent:      agent.Run,
-		RunSupervisor: agent.RunSupervisor,
+		RunSupervisor: provision.RunSupervisor,
 		Enroll:        agent.Enroll,
 	}
 	return RunWith(ctx, args, stdin, stdout, runners)
@@ -67,7 +70,7 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		runners.RunAgent = agent.Run
 	}
 	if runners.RunSupervisor == nil {
-		runners.RunSupervisor = agent.RunSupervisor
+		runners.RunSupervisor = provision.RunSupervisor
 	}
 	if runners.Enroll == nil {
 		runners.Enroll = agent.Enroll
@@ -91,8 +94,8 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		}
 	}
 
-	var options agent.Options
-	var supervisor agent.SupervisorOptions
+	var options transport.Options
+	var supervisor provision.SupervisorOptions
 	var tokenFile string
 	var cfg conf.Config
 	fs := flag.NewFlagSet("hiops-agent", flag.ContinueOnError)
@@ -224,7 +227,7 @@ func runEnroll(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	}
 	flags := flag.NewFlagSet("hiops-agent enroll", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var opt agent.EnrollmentOptions
+	var opt enroll.EnrollmentOptions
 	flags.StringVar(&opt.TicketFile, "ticket-file", "", "私密接入票据 JSON 文件路径（0600）；省略或传 - 时从标准输入管道读取")
 	flags.StringVar(&opt.StateDir, "state-dir", "", "保存本机节点身份、代理程序与运行状态的私有目录")
 	flags.BoolVar(&opt.System, "system", false, "以 root 安装系统级 systemd 单元（默认安装用户单元，不可与 --foreground 合用）")

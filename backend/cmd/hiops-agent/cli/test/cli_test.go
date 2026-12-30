@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"hiops/cmd/hiops-agent/cli"
-	"hiops/internal/agent"
+	"hiops/internal/agent/enroll"
+	"hiops/internal/agent/provision"
+	"hiops/internal/agent/transport"
 	"hiops/internal/conf"
 	"hiops/internal/httpx"
 )
@@ -30,15 +32,15 @@ func forbidSideEffects(t *testing.T) cli.Runners {
 			t.Fatal("unexpected ReadSecret call during offline CLI invocation")
 			return "", errors.New("unexpected ReadSecret")
 		},
-		RunAgent: func(context.Context, agent.Options) error {
+		RunAgent: func(context.Context, transport.Options) error {
 			t.Fatal("unexpected RunAgent call during offline CLI invocation")
 			return errors.New("unexpected RunAgent")
 		},
-		RunSupervisor: func(context.Context, agent.SupervisorOptions) error {
+		RunSupervisor: func(context.Context, provision.SupervisorOptions) error {
 			t.Fatal("unexpected RunSupervisor call during offline CLI invocation")
 			return errors.New("unexpected RunSupervisor")
 		},
-		Enroll: func(context.Context, agent.EnrollmentOptions, io.Reader, io.Writer) error {
+		Enroll: func(context.Context, enroll.EnrollmentOptions, io.Reader, io.Writer) error {
 			t.Fatal("unexpected Enroll call during offline CLI invocation")
 			return errors.New("unexpected Enroll")
 		},
@@ -287,13 +289,13 @@ func TestConfigPathPrecedence(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotConfigPath string
-			var gotOpts agent.Options
+			var gotOpts transport.Options
 			runners := cli.Runners{
 				LoadConfig: func(path string) (conf.Config, conf.Secrets, error) {
 					gotConfigPath = path
 					return conf.Config{Agent: conf.AgentConfig{Server: "https://loaded.example"}}, conf.Secrets{}, nil
 				},
-				RunAgent: func(_ context.Context, opts agent.Options) error {
+				RunAgent: func(_ context.Context, opts transport.Options) error {
 					gotOpts = opts
 					return nil
 				},
@@ -315,7 +317,7 @@ func TestConfigPathPrecedence(t *testing.T) {
 func TestRootFlagPreservationAndDefaults(t *testing.T) {
 	t.Run("defaults from config without re-reading unchanged token file", func(t *testing.T) {
 		var gotConfigPath string
-		var gotOpts agent.Options
+		var gotOpts transport.Options
 		readSecretCalled := false
 		runAgentCalled := false
 
@@ -343,12 +345,12 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 				readSecretCalled = true
 				return "override", nil
 			},
-			RunAgent: func(_ context.Context, opts agent.Options) error {
+			RunAgent: func(_ context.Context, opts transport.Options) error {
 				runAgentCalled = true
 				gotOpts = opts
 				return nil
 			},
-			RunSupervisor: func(context.Context, agent.SupervisorOptions) error {
+			RunSupervisor: func(context.Context, provision.SupervisorOptions) error {
 				t.Fatal("unexpected RunSupervisor call when supervisor-state is empty")
 				return nil
 			},
@@ -379,13 +381,13 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			gotOpts.PollInterval != 0 ||
 			gotOpts.Token != "secret-from-config" ||
 			gotOpts.ReportInventory == nil || !*gotOpts.ReportInventory {
-			t.Fatalf("unexpected default agent.Options: %+v", gotOpts)
+			t.Fatalf("unexpected default transport.Options: %+v", gotOpts)
 		}
 	})
 
 	t.Run("all root flags override defaults and route to supervisor when supervisor-state set", func(t *testing.T) {
 		var gotSecretName, gotSecretPath string
-		var gotSup agent.SupervisorOptions
+		var gotSup provision.SupervisorOptions
 		runSupCalled := false
 
 		runners := cli.Runners{
@@ -402,11 +404,11 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 				gotSecretName, gotSecretPath = name, path
 				return "new-token", nil
 			},
-			RunAgent: func(context.Context, agent.Options) error {
+			RunAgent: func(context.Context, transport.Options) error {
 				t.Fatal("unexpected RunAgent call when supervisor-state is set")
 				return nil
 			},
-			RunSupervisor: func(_ context.Context, opts agent.SupervisorOptions) error {
+			RunSupervisor: func(_ context.Context, opts provision.SupervisorOptions) error {
 				runSupCalled = true
 				gotSup = opts
 				return nil
@@ -465,11 +467,11 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			LoadConfig: func(string) (conf.Config, conf.Secrets, error) {
 				return conf.Config{}, conf.Secrets{}, nil
 			},
-			RunAgent: func(context.Context, agent.Options) error {
+			RunAgent: func(context.Context, transport.Options) error {
 				t.Fatal("unexpected RunAgent on invalid root arguments")
 				return nil
 			},
-			RunSupervisor: func(context.Context, agent.SupervisorOptions) error {
+			RunSupervisor: func(context.Context, provision.SupervisorOptions) error {
 				t.Fatal("unexpected RunSupervisor on invalid root arguments")
 				return nil
 			},
@@ -559,9 +561,9 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 
 func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 	t.Run("default state-dir for system mode", func(t *testing.T) {
-		var got agent.EnrollmentOptions
+		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
-		runners.Enroll = func(_ context.Context, opts agent.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
+		runners.Enroll = func(_ context.Context, opts enroll.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
 			got = opts
 			return nil
 		}
@@ -576,9 +578,9 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 
 	t.Run("default state-dir uses XDG_DATA_HOME when set", func(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "/tmp/xdg-data")
-		var got agent.EnrollmentOptions
+		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
-		runners.Enroll = func(_ context.Context, opts agent.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
+		runners.Enroll = func(_ context.Context, opts enroll.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
 			got = opts
 			return nil
 		}
@@ -596,9 +598,9 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 		fakeHome := t.TempDir()
 		t.Setenv("XDG_DATA_HOME", "")
 		t.Setenv("HOME", fakeHome)
-		var got agent.EnrollmentOptions
+		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
-		runners.Enroll = func(_ context.Context, opts agent.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
+		runners.Enroll = func(_ context.Context, opts enroll.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
 			got = opts
 			return nil
 		}
@@ -613,9 +615,9 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 	})
 
 	t.Run("explicit state-dir preserved", func(t *testing.T) {
-		var got agent.EnrollmentOptions
+		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
-		runners.Enroll = func(_ context.Context, opts agent.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
+		runners.Enroll = func(_ context.Context, opts enroll.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
 			got = opts
 			return nil
 		}

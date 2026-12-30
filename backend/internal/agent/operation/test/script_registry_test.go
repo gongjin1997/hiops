@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -32,7 +34,7 @@ func randomAgentTestKey(t *testing.T) []byte {
 
 func writeTestKeyFile(t *testing.T, root, nodeID string, key []byte, version int) {
 	t.Helper()
-	raw, err := json.Marshal(persistedScriptSigningKey{
+	raw, err := json.Marshal(operation.PersistedScriptSigningKey{
 		NodeID:     nodeID,
 		KeyVersion: version,
 		KeyHex:     hex.EncodeToString(key),
@@ -40,7 +42,7 @@ func writeTestKeyFile(t *testing.T, root, nodeID string, key []byte, version int
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, scriptSigningKeyFilename), raw, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, operation.ScriptSigningKeyFilename), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -127,7 +129,7 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	defer srv.Close()
 
 	root := t.TempDir()
-	a, err := newAgent(Options{
+	a, err := newAgent(transport.Options{
 		ServerURL:         srv.URL,
 		NodeID:            nodeID,
 		Token:             token,
@@ -198,7 +200,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	scriptBody := "#!/bin/sh\necho ok\n"
 	digest := agentproto.ScriptContentDigest(scriptBody)
 
-	makeAgent := func(t *testing.T, key []byte, keyVer int, reg agentproto.SignedScriptRegistry) *agent {
+	makeAgent := func(t *testing.T, key []byte, keyVer int, reg agentproto.SignedScriptRegistry) *operation.Runner {
 		t.Helper()
 		root := t.TempDir()
 		writeTestKeyFile(t, root, nodeID, key, keyVer)
@@ -206,10 +208,10 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, signedScriptRegistryFilename), raw, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, operation.SignedScriptRegistryFilename), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		a, err := newAgent(Options{
+		a, err := newAgent(transport.Options{
 			ServerURL:         "http://127.0.0.1:1",
 			NodeID:            nodeID,
 			Token:             token,
@@ -291,7 +293,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	defer forgedSrv.Close()
 	forgedRoot := t.TempDir()
 	writeTestKeyFile(t, forgedRoot, nodeID, keyV1, 1)
-	a4, err := newAgent(Options{
+	a4, err := newAgent(transport.Options{
 		ServerURL:         forgedSrv.URL,
 		NodeID:            nodeID,
 		Token:             token,
@@ -353,10 +355,10 @@ func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawRevoked, _ := json.Marshal(revokedBundle)
-	if err := os.WriteFile(filepath.Join(rootA, signedScriptRegistryFilename), rawRevoked, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(rootA, operation.SignedScriptRegistryFilename), rawRevoked, 0600); err != nil {
 		t.Fatal(err)
 	}
-	agentA, err := newAgent(Options{
+	agentA, err := newAgent(transport.Options{
 		ServerURL:         "http://127.0.0.1:1",
 		NodeID:            nodeID,
 		Token:             token,
@@ -399,7 +401,7 @@ func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 		}
 	}))
 	defer emptySrv.Close()
-	agentC, err := newAgent(Options{
+	agentC, err := newAgent(transport.Options{
 		ServerURL:         emptySrv.URL,
 		NodeID:            nodeID,
 		Token:             token,
@@ -458,7 +460,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	a, err := newAgent(Options{ServerURL: srv.URL, NodeID: nodeID, Token: "sample-token", Root: t.TempDir(), AllowInsecureHTTP: true})
+	a, err := newAgent(transport.Options{ServerURL: srv.URL, NodeID: nodeID, Token: "sample-token", Root: t.TempDir(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}

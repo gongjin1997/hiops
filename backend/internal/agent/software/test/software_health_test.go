@@ -12,10 +12,11 @@ import (
 	"testing"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 )
 
 func softwareHealthUnit() software.SystemdController {
-	return newSystemd("", func(_ context.Context, args ...string) ([]byte, error) {
+	return software.NewSystemdControllerForTest("", func(_ context.Context, args ...string) ([]byte, error) {
 		for _, a := range args {
 			if a == "show" {
 				return []byte("Id=search.service\nLoadState=loaded\nActiveState=active\n"), nil
@@ -45,13 +46,13 @@ func TestSoftwareHealthTLSAndClusterState(t *testing.T) {
 	if err := os.WriteFile(authorization, []byte("Bearer synthetic-fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := servicePolicy{Application: "search", Unit: "search.service",
+	p := software.ServicePolicy{Application: "search", Unit: "search.service",
 		HealthURL: station.URL + "/_cluster/health", HealthCAFile: ca, HealthAuthorizationFile: authorization,
-		RestartSeconds: 1, HealthSeconds: 1, Package: &softwarePackagePolicy{Format: softwareElasticTar, CacheDir: dir}}
-	if err := validateServicePolicy(&p); err != nil {
+		RestartSeconds: 1, HealthSeconds: 1, Package: &software.SoftwarePackagePolicy{Format: software.SoftwareElasticTar, CacheDir: dir}}
+	if err := software.ValidateServicePolicy(&p); err != nil {
 		t.Fatal(err)
 	}
-	node := software.NewManagerForTest(Options{}, "", nil, nil, softwareHealthUnit(), localHealthClient())
+	node := software.NewManagerForTest(transport.Options{}, "", nil, nil, softwareHealthUnit(), software.LocalHealthClient())
 	for _, tc := range []struct {
 		payload string
 		healthy bool
@@ -76,7 +77,7 @@ func TestSoftwareHealthTLSAndClusterState(t *testing.T) {
 		t.Fatal("accepted a readable credential")
 	}
 	p.HealthURL = strings.Replace(station.URL, "https:", "http:", 1)
-	if err := validateServicePolicy(&p); err == nil {
+	if err := software.ValidateServicePolicy(&p); err == nil {
 		t.Fatal("sent an HTTPS credential to HTTP")
 	}
 }

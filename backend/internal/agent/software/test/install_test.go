@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -43,12 +44,12 @@ func TestInstallAndReplay(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a, err := newAgent(Options{ServerURL: server.URL, Root: t.TempDir(), NodeID: "n1", Token: "test"})
+	a, err := newAgent(transport.Options{ServerURL: server.URL, Root: t.TempDir(), NodeID: "n1", Token: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, job := range []*agentproto.ReleaseWork{fixture("t1", "first", "value=1"), fixture("t2", "second", "value=2"), fixture("t1", "first", "value=1")} {
-		if err := validateWork(job); err != nil {
+		if err := software.ValidateWork(job); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -74,16 +75,16 @@ func TestInstallAndReplay(t *testing.T) {
 func TestRejectArchivePathsAndDigestMismatch(t *testing.T) {
 	w := fixture("t1", "first", "value=1")
 	w.Application = "../other"
-	if validateWork(w) == nil {
+	if software.ValidateWork(w) == nil {
 		t.Fatal("accepted invalid application")
 	}
 	w = fixture("t1", "first", "value=1")
 	w.Config = "changed"
-	if validateWork(w) == nil {
+	if software.ValidateWork(w) == nil {
 		t.Fatal("accepted invalid configuration digest")
 	}
 	path := filepath.Join(t.TempDir(), "payload")
-	if savePayload(path, strings.NewReader("wrong"), 5, sum("first")) == nil {
+	if software.SavePayload(path, strings.NewReader("wrong"), 5, sum("first")) == nil {
 		t.Fatal("accepted invalid payload digest")
 	}
 }
@@ -94,7 +95,7 @@ func TestRejectOutsideDirectoryLink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "catalog")); err != nil {
 		t.Fatal(err)
 	}
-	a := software.NewManagerForTest(Options{Root: root}, "", nil, nil, nil, nil)
+	a := software.NewManagerForTest(transport.Options{Root: root}, "", nil, nil, nil, nil)
 	if _, _, err := a.Locations(fixture("t1", "first", "value=1")); err == nil {
 		t.Fatal("followed installation directory link")
 	}

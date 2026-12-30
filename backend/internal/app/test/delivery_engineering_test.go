@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/testkit"
 	"sync/atomic"
 
@@ -103,7 +104,7 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	agentCtx, stopAgent := context.WithCancel(ctx)
 	agentDone := make(chan error, 1)
 	go func() {
-		agentDone <- agent.Run(agentCtx, agent.Options{
+		agentDone <- agent.Run(agentCtx, transport.Options{
 			Root:         agentRoot,
 			ServerURL:    api.URL,
 			NodeID:       "check-node-1",
@@ -228,7 +229,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	agentCtx, stopAgent := context.WithCancel(ctx)
 	agentDone := make(chan error, 1)
 	go func() {
-		agentDone <- agent.Run(agentCtx, agent.Options{
+		agentDone <- agent.Run(agentCtx, transport.Options{
 			Root:         agentRoot,
 			ServerURL:    api.URL,
 			NodeID:       agentNodeID,

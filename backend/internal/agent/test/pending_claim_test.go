@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent"
+	"hiops/internal/agent/enroll"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -62,18 +65,18 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 			if err := os.WriteFile(peers, []byte(`{"targets":[{"targetNode":"peer-b","address":"127.0.0.1","port":8443}]}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			p, err := enrollmentDirectory(filepath.Join(dir, "enrolled"))
+			p, err := enroll.Directory(filepath.Join(dir, "enrolled"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-pending", NodeID: "pending-node",
+			profile := enroll.Profile{Version: 1, Phase: "online", ID: "enroll-pending", NodeID: "pending-node",
 				Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 				Server: api.URL, Credential: strings.Repeat("e", 64)}
-			if err := saveEnrollmentProfile(p, profile); err != nil {
+			if err := enroll.SaveProfile(p, profile); err != nil {
 				t.Fatal(err)
 			}
 			off := false
-			if err := Run(ctx, Options{EnrollmentDir: p, PollInterval: time.Millisecond, PeerChecksFile: peers, ReportInventory: &off}); err != nil {
+			if err := agent.Run(ctx, transport.Options{EnrollmentDir: p, PollInterval: time.Millisecond, PeerChecksFile: peers, ReportInventory: &off}); err != nil {
 				t.Fatal(err)
 			}
 			if n := claims.Load(); n != rounds+1 {

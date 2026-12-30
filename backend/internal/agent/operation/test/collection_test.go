@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"hiops/internal/agent/operation"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 
 	"golang.org/x/sys/unix"
@@ -48,7 +49,7 @@ func TestCollectionCapabilityAnnouncesAccount(t *testing.T) {
 				w.Write([]byte(`{"work":null}`))
 			}))
 			defer server.Close()
-			node := newTestAgent(Options{Root: base, ExchangeRoot: tc.path, ExchangePrefix: tc.prefix}, server.URL, server.Client())
+			node := operation.NewRunnerForTest(transport.Options{Root: base, ExchangeRoot: tc.path, ExchangePrefix: tc.prefix}, server.URL, server.Client())
 			if err := node.ServeBasicOperation(t.Context()); err != nil || calls.Load() != 1 {
 				t.Fatal("claim flow failed")
 			}
@@ -156,7 +157,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 			}
 			server, checks, uploads := collectionServer(t, &work, tc.name, nil)
 			defer server.Close()
-			node := newTestAgent(Options{ExchangeRoot: root}, server.URL, server.Client())
+			node := operation.NewRunnerForTest(transport.Options{ExchangeRoot: root}, server.URL, server.Client())
 			out, uploaded := node.ApplyBasicOperation(t.Context(), &work)
 			if out.Success || uploaded || out.Message == "" || strings.Contains(out.Message, root) || uploads.Load() != 0 || (checks.Load() == 1) != tc.readCheck {
 				t.Fatalf("invalid handoff, upload, or error disclosure: %q", out.Message)
@@ -209,7 +210,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 			var body []byte
 			server, checks, uploads := collectionServer(t, &work, "", &body)
 			defer server.Close()
-			node := newTestAgent(Options{ExchangeRoot: root}, server.URL, server.Client())
+			node := operation.NewRunnerForTest(transport.Options{ExchangeRoot: root}, server.URL, server.Client())
 			out, uploaded := node.ApplyBasicOperation(t.Context(), &work)
 			if !uploaded || checks.Load() != 1 || uploads.Load() != 1 || string(body) != tc.want {
 				t.Fatalf("not collected: %q uploaded=%t body=%q", out.Message, uploaded, body)

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
 	deployapi "hiops/internal/deploy/api"
@@ -390,7 +391,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		agentWG.Add(1)
 		go func(nc nodeCred, dir, exDir string) {
 			defer agentWG.Done()
-			_ = agent.Run(agentCtx, agent.Options{
+			_ = agent.Run(agentCtx, transport.Options{
 				ServerURL:         ts.URL,
 				NodeID:            nc.ID,
 				Token:             nc.Token,

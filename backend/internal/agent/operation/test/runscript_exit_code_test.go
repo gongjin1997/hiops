@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -97,7 +98,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	a, err := newAgent(Options{
+	a, err := newAgent(transport.Options{
 		ServerURL: srv.URL, NodeID: nodeID, Token: token,
 		Root: t.TempDir(), AllowInsecureHTTP: true,
 	})

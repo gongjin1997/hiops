@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"hiops/internal/agent/transport"
 )
 
 // Local filesystem errors during staging (such as EACCES/ENOSPC/EROFS wrapped in *os.PathError
@@ -55,7 +57,7 @@ func TestHandleReportsPermanentFailureOnReadOnlyVersionsDir(t *testing.T) {
 	}))
 	defer server.Close()
 
-	mgr, err := newAgent(Options{ServerURL: server.URL, Root: root, NodeID: "n1", Token: "test"})
+	mgr, err := newAgent(transport.Options{ServerURL: server.URL, Root: root, NodeID: "n1", Token: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestHandleKeepsTransientNetworkErrorNonTerminal(t *testing.T) {
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := newAgent(Options{ServerURL: srv.URL, Root: root, NodeID: "n1", Token: "test"})
+	mgr, err := newAgent(transport.Options{ServerURL: srv.URL, Root: root, NodeID: "n1", Token: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +160,7 @@ func TestHandleCancelsPromptlyWhenArtifactRejectedByCancel(t *testing.T) {
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := newAgent(Options{ServerURL: srv.URL, Root: root, NodeID: "n1", Token: "test"})
+	mgr, err := newAgent(transport.Options{ServerURL: srv.URL, Root: root, NodeID: "n1", Token: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

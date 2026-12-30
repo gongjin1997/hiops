@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -30,7 +31,7 @@ func TestReadServicePolicies(t *testing.T) {
 		}
 	}
 	write(good)
-	policies, err := readServicePolicies(path)
+	policies, err := software.ReadServicePolicies(path)
 	if p := policies["catalog"]; err != nil || p.RestartSeconds != 10 || p.HealthSeconds != 15 {
 		t.Fatalf("unexpected policy/default: %+v, %v", p, err)
 	}
@@ -41,7 +42,7 @@ func TestReadServicePolicies(t *testing.T) {
 		strings.Replace(good, `"healthURL":`, `"healthTimeoutSeconds":45,"healthURL":`, 1),
 	} {
 		write(relaxed)
-		if _, err := readServicePolicies(path); err != nil {
+		if _, err := software.ReadServicePolicies(path); err != nil {
 			t.Fatalf("rejected a relaxed policy %s: %v", relaxed, err)
 		}
 	}
@@ -59,7 +60,7 @@ func TestReadServicePolicies(t *testing.T) {
 		"null",
 	} {
 		write(mutated)
-		if _, err := readServicePolicies(path); err == nil {
+		if _, err := software.ReadServicePolicies(path); err == nil {
 			t.Fatalf("accepted an invalid policy: %s", mutated)
 		}
 	}
@@ -67,14 +68,14 @@ func TestReadServicePolicies(t *testing.T) {
 	if err := os.Chmod(path, 0660); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readServicePolicies(path); err == nil {
+	if _, err := software.ReadServicePolicies(path); err == nil {
 		t.Fatal("accepted group-writable policy")
 	}
 	link := filepath.Join(filepath.Dir(path), "link.json")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readServicePolicies(link); err == nil {
+	if _, err := software.ReadServicePolicies(link); err == nil {
 		t.Fatal("accepted policy symlink")
 	}
 }
@@ -93,7 +94,7 @@ func TestHealthDoesNotFollowRedirect(t *testing.T) {
 		http.Redirect(w, r, redirected.URL, http.StatusFound)
 	}))
 	defer initial.Close()
-	resp, err := localHealthClient().Get(initial.URL)
+	resp, err := software.LocalHealthClient().Get(initial.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestIsolatedNodeServiceProcess(t *testing.T) {
 type activationAPI struct {
 	mu         sync.Mutex
 	downloads  int
-	terminals  []activationResult
+	terminals  []software.ActivationResult
 	cancelFrom int
 	denyFrom   int
 }
@@ -246,7 +247,7 @@ func (f *activationAPI) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if payload.Status != "running" {
-		f.terminals = append(f.terminals, activationResult{Status: payload.Status, Message: payload.Message})
+		f.terminals = append(f.terminals, software.ActivationResult{Status: payload.Status, Message: payload.Message})
 	}
 	_ = json.NewEncoder(w).Encode(agentproto.ReleaseReportReply{Accepted: true, CancelRequested: f.cancelFrom != 0 && payload.Progress >= f.cancelFrom, LeaseSeconds: 75})
 }
@@ -264,7 +265,7 @@ func (f *activationAPI) terminal(t *testing.T, status, contains string) {
 	}
 }
 
-func activationFixture(t *testing.T) (*agent, *isolatedUnit, *activationAPI, servicePolicy) {
+func activationFixture(t *testing.T) (*software.Manager, *isolatedUnit, *activationAPI, software.ServicePolicy) {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {
@@ -280,15 +281,15 @@ func activationFixture(t *testing.T) (*agent, *isolatedUnit, *activationAPI, ser
 	api := &activationAPI{}
 	server := httptest.NewServer(http.HandlerFunc(api.handler))
 	t.Cleanup(server.Close)
-	a, err := newAgent(Options{ServerURL: server.URL, Root: t.TempDir(), NodeID: "n1", Token: "fixture"})
+	a, err := newAgent(transport.Options{ServerURL: server.URL, Root: t.TempDir(), NodeID: "n1", Token: "fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := servicePolicy{Application: "catalog", Unit: "isolated.service", HealthURL: "http://" + address + "/readyz", RestartSeconds: 10, HealthSeconds: 1}
+	policy := software.ServicePolicy{Application: "catalog", Unit: "isolated.service", HealthURL: "http://" + address + "/readyz", RestartSeconds: 10, HealthSeconds: 1}
 	unit := &isolatedUnit{listener: fd, config: filepath.Join(a.Opts.Root, "catalog", "current", "config")}
 	t.Cleanup(unit.kill)
-	a.Services = map[string]servicePolicy{policy.Application: policy}
-	a.Units = newSystemd("", unit.run)
+	a.Services = map[string]software.ServicePolicy{policy.Application: policy}
+	a.Units = software.NewSystemdControllerForTest("", unit.run)
 	a.ActivationHeartbeat = 20 * time.Millisecond
 	return a, unit, api, policy
 }
@@ -344,7 +345,7 @@ func TestFirstInstallFailureStopsCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := currentInstallKey(env); err != nil || got != "" {
+	if got, err := software.CurrentInstallKey(env); err != nil || got != "" {
 		t.Fatalf("first-install current: %q, %v", got, err)
 	}
 }
@@ -502,7 +503,7 @@ func TestServicePoliciesReloadWithoutRestart(t *testing.T) {
 	if err := os.WriteFile(path, []byte(one), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := software.NewManagerForTest(Options{}, "http://127.0.0.1:1", nil, nil, nil, nil)
+	m := software.NewManagerForTest(transport.Options{}, "http://127.0.0.1:1", nil, nil, nil, nil)
 	m.WatchServicesFileForTest(path)
 	if got := m.Policies(); len(got) != 1 {
 		t.Fatalf("first read %d policies", len(got))

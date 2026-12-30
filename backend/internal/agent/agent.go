@@ -22,12 +22,6 @@ import (
 	"hiops/internal/agentproto"
 )
 
-type (
-	Options           = transport.Options
-	EnrollmentOptions = enroll.EnrollmentOptions
-	SupervisorOptions = provision.SupervisorOptions
-)
-
 type agent struct {
 	*transport.Client
 	sw            *software.Manager
@@ -35,15 +29,11 @@ type agent struct {
 	peerEndpoints map[peerEndpoint]bool
 }
 
-func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output io.Writer) error {
+func Enroll(ctx context.Context, opts enroll.EnrollmentOptions, input io.Reader, output io.Writer) error {
 	return enroll.Enroll(ctx, opts, input, output, Run)
 }
 
-func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
-	return provision.RunSupervisor(ctx, options)
-}
-
-func Run(ctx context.Context, opts Options) error {
+func Run(ctx context.Context, opts transport.Options) error {
 	if os.Getenv(transport.ProvisionExecFD) == "3" && agentproto.ValidProvisionDigest(os.Getenv(transport.ProvisionBootNonce)) {
 		syscall.CloseOnExec(3)
 	}
@@ -89,7 +79,7 @@ func Run(ctx context.Context, opts Options) error {
 		reportInventory = *opts.ReportInventory
 	} else if raw := strings.TrimSpace(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY")); raw != "" {
 		// 独立节点进程选项回退：cmd/hiops-agent 默认经 internal/conf 注入 opts.ReportInventory；
-		// 仅当外部调用方直接构造 agent.Options 未显式赋值时回退到节点环境变量。
+		// 仅当外部调用方直接构造 transport.Options 未显式赋值时回退到节点环境变量。
 		reportInventory = raw == "1" || strings.EqualFold(raw, "true")
 	}
 	inventoryInterval := opts.InventoryInterval
@@ -188,7 +178,7 @@ func PollDelay(interval time.Duration, failures int, rnd float64) time.Duration 
 	return time.Duration(float64(delay) * (0.8 + 0.4*rnd))
 }
 
-func newAgent(opts Options) (*agent, error) {
+func newAgent(opts transport.Options) (*agent, error) {
 	client, err := transport.NewClient(opts)
 	if err != nil {
 		return nil, err
