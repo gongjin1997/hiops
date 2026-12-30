@@ -3,9 +3,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
 import { Checkbox, CheckboxGroup, Notice, useConfirm } from '@/kit'
-import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
 import { useNavigate } from '@/lib/router'
 import { isTerminal } from '@/lib/status'
 import { releaseAction, releaseKeys, type ReleaseNodeTask, type ReleaseRecord } from '../api'
@@ -115,7 +115,7 @@ export function useReleaseActions(access: Access) {
       onSuccess: (res, vars) => {
         intent.reset()
         if (active() && vars.action !== 'cancel' && res?.id && res.id !== vars.id)
-          navigate(envHref(env, 'apps/records/releases/' + enc(res.id)))
+          navigate(deploymentRecordHref(env, 'release', res.id))
       },
     },
   )

@@ -1576,6 +1576,7 @@ export interface ExecutionRecordView {
   id: string;
   name: string;
   object: string;
+  stackId?: string;
   startedAt: string;
   status: string;
   summary?: string;

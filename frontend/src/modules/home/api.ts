@@ -1,5 +1,5 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
-import type { AttentionItem, OverviewAttention } from '@/api/schema'
+import type { AttentionItem, OverviewAttention, ExecutionRecordView } from '@/api/schema'
 import { taskKinds } from './taskTypes'
 export { useHomeIncidents, type HomeIncident } from '@/lib/overview/health'
 import { msg } from '@/i18n'
@@ -7,16 +7,18 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 
-export interface HomeExecution {
-  detailPath: string
-  id: string
-  type: string
-  typeLabel: string
-  name: string
-  object: string
-  status: string
-  startedAt: string
-}
+export type HomeExecution = Pick<
+  ExecutionRecordView,
+  | 'id'
+  | 'detailPath'
+  | 'type'
+  | 'typeLabel'
+  | 'name'
+  | 'object'
+  | 'status'
+  | 'startedAt'
+  | 'stackId'
+>
 
 export const homeKeys = {
   executions: (env: string) => [env, 'home', 'executions'] as const,

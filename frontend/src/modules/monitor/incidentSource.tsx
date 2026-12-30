@@ -1,7 +1,12 @@
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { enc } from '@/lib/request/client'
-import { validRunId, workflowRunHref, jobRecordHref } from '@/lib/executions/links'
+import {
+  deploymentRecordHref,
+  validRunId,
+  workflowRunHref,
+  jobRecordHref,
+} from '@/lib/executions/links'
 import { formatDuration, secondsBetween } from '@/lib/format'
 import { incidentName } from '@/lib/overview/incidentName'
 import { msg } from '@/i18n'
@@ -34,7 +39,7 @@ export function incidentHref(env: string, item: Incident, has: (key: string) => 
   }
   const release = item.kind === 'release' ? id : item.kind === 'uncertain' ? item.releaseId : null
   if (release && validRunId(release) && has('deploy.record:read')) {
-    return envHref(env, 'apps/records/releases/' + enc(release))
+    return deploymentRecordHref(env, 'release', release)
   }
 }
 

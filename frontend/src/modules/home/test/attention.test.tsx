@@ -94,6 +94,20 @@ const sources = {
 }
 
 describe('同环境待办合并', () => {
+  it('待核对的堆栈回到部署详情，无部署查看权限时只显示名称', () => {
+    const item = {
+      ...run('r'),
+      type: 'deploy_stack',
+      stackId: 's',
+      detailPath: '/api/v1/environments/lab/deploy/stacks/s',
+    }
+    const data = { ...sources, executions: [{ items: [item], total: 1 }] }
+    const rows = (f: typeof has) => mergeAttention(env, f, data).rows
+    expect(rows((p) => p === 'deploy.record:read' || has(p))[0].to).toBe(
+      '/console/env/lab/apps/records/stacks/s',
+    )
+    expect(rows(has)[0].to).toBeUndefined()
+  })
   it('先按对象去重，再按微秒和稳定键排序，保留同号跨类、同服务多修订和同工程多主机', () => {
     const tasks = [
       page([manifest('a'), manifest('b'), removal('a'), removal('b'), removal('b')], 2, 2),

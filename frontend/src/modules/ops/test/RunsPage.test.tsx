@@ -260,6 +260,46 @@ it('未知详情来源不回退到内核', async () => {
   expect(calls).toHaveLength(0)
 })
 
+const stack = {
+  ...check,
+  name: '部署',
+  type: 'deploy_stack',
+  stackId: 's1',
+  detailPath: base + '/deploy/stacks/s1',
+}
+it('同一模板部署按堆栈编号打开，独立执行仍显示运行回执', async () => {
+  mount(
+    '',
+    [
+      stack,
+      {
+        ...check,
+        id: 'r2',
+        type: 'deploy_stack',
+        name: '独立执行',
+        detailPath: base + '/executions/r2',
+      },
+    ],
+    [read, 'deploy.record:read'],
+  )
+  expect((await screen.findByRole('link', { name: '部署' })).getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/stacks/s1',
+  )
+  expect(screen.getByRole('link', { name: '独立执行' }).getAttribute('href')).toBe(page + '/r2')
+})
+it.each([
+  [stack, [read]],
+  [{ ...stack, stackId: 's2' }, [read, 'deploy.record:read']],
+  [{ ...stack, detailPath: base + '/executions/r1' }, [read, 'deploy.record:read']],
+  [
+    { ...stack, detailPath: base.replace('lab', 'other') + '/deploy/stacks/s1' },
+    [read, 'deploy.record:read'],
+  ],
+  [{ ...stack, type: 'ops_job' }, [read, 'deploy.record:read']],
+])('不从无权限或不一致的堆栈记录跳转 %#', async (row, access) => {
+  mount('', [row], access)
+  expect((await screen.findByText('部署')).closest('a')).toBeNull()
+})
 it('相同标识的内核、检查和原生作业具有不同详情，发布原链接保留', async () => {
   mount(
     '',

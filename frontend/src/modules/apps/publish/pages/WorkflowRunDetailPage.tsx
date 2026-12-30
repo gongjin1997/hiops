@@ -9,6 +9,7 @@ import { WorkflowDuration } from '../WorkflowDuration'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { envHref, productionConfirmMeta, useRequiredEnvId } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { validSegment } from '@/lib/request/identifiers'
 import { enc } from '@/lib/request/client'
 import type { FlowStepRow } from '../api'
@@ -114,11 +115,14 @@ function RunDetail({ access }: { access: RunAccess }) {
   const kind = (row: FlowStepRow) => labelOf(W.stepKinds, row.kind, 'release.stepKind')
   const releaseLink = (id: string) => {
     const shown = middleEllipsis(id, 8, 4)
-    const link = (
-      <Link to={envHref(env, `apps/records/releases/${enc(id)}`)}>
+    const link =
+      access.deploy && validSegment(id) ? (
+        <Link to={deploymentRecordHref(env, 'release', id)}>
+          <Mono>{shown}</Mono>
+        </Link>
+      ) : (
         <Mono>{shown}</Mono>
-      </Link>
-    )
+      )
     return shown !== id ? <Tooltip content={id}>{link}</Tooltip> : link
   }
   const reference = (step: FlowStepRow) => {

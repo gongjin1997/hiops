@@ -10,9 +10,9 @@ import { msg } from '@/i18n'
 import { TargetHostList } from '@/domain/HostPicker/HostPicker'
 import { useNavigation } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { appsKeys, createStack, useStepTypes, type TemplateStep } from '../api'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
@@ -219,7 +219,7 @@ function StackRequest({
   // 等提交成功状态解除草稿离开保护后再进入回执页。
   const savedId = submitMutation.data?.id
   useEffect(() => {
-    if (savedId) navigate(envHref(env, `apps/records/stacks/${enc(savedId)}`))
+    if (savedId) navigate(deploymentRecordHref(env, 'stack', savedId))
   }, [env, navigate, savedId])
 
   const changeTemplate = async (choice: TemplateChoice) => {

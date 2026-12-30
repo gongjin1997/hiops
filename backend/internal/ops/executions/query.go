@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/deploy/binding"
 )
 
 // 各来源只提供本环境的独立记录。总览、总数和翻页共用同一投影。
@@ -134,7 +136,7 @@ func (s TrendService) readRecords(ctx context.Context, tx *sql.Tx, q recordQuery
 		return errors.New("执行记录查询未配置或环境为空")
 	}
 	base, args := q.records(s.CheckJobPrefix)
-	if q.host != "" || q.includes(ExecTypeOpsJob) {
+	if q.host != "" || q.includes(ExecTypeOpsJob) || q.includes(ExecTypeDeployStack) {
 		return s.InEnvironment(ctx, tx, q.env, func() error { return read(base, args) })
 	}
 	return read(base, args)
@@ -179,6 +181,16 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return err
 		}
+		var runs []string
+		for _, item := range rows {
+			if item.Source == "kernel" && item.Type == ExecTypeDeployStack {
+				runs = append(runs, item.ID)
+			}
+		}
+		stacks, err := binding.StackIDs(ctx, tx, q.env, runs)
+		if err != nil {
+			return err
+		}
 		prefix := "/api/v1/environments/" + url.PathEscape(q.env)
 		p.Items = make([]ExecutionRecordView, 0, n)
 		for _, item := range rows {
@@ -192,7 +204,12 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 			if !ok {
 				return errors.New("未知的执行记录来源")
 			}
-			row.DetailPath = prefix + path + url.PathEscape(row.ID)
+			id := row.ID
+			if item.Source == "kernel" && stacks[id] != "" {
+				row.StackID = stacks[id]
+				path, id = "/deploy/stacks/", row.StackID
+			}
+			row.DetailPath = prefix + path + url.PathEscape(id)
 			row.TypeLabel = validExecutionTypes[row.Type]
 			switch item.Kind {
 			case "service_check":

@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import type { RecentDeployments } from '@/api/schema'
 import { msg } from '@/i18n'
-import { envApi, envHref } from '@/lib/env'
+import { envApi } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { calendarDay } from '@/lib/format/calendar'
 import { REFRESH } from '@/lib/query'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
 import { statusOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import M from './deploymentMessages.json'
@@ -63,7 +64,7 @@ export function recentDeployments(env: string, data: RecentDeployments) {
         service: present(item.serviceName) ? item.serviceName : msg.common.empty,
         label: info.label,
         tone: info.tone,
-        to: envHref(env, `apps/records/${release ? 'releases' : 'stacks'}/${enc(id)}`),
+        to: deploymentRecordHref(env, item.kind, id),
       },
     ]
   })

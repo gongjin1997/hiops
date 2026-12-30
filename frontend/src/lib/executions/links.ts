@@ -1,7 +1,16 @@
+import type { DeploymentRecord, ExecutionRecordView } from '@/api/schema'
 import { envApi, envHref } from '@/lib/env'
 import { apiUrl, enc } from '@/lib/request/client'
 
 const executionTypes = ['ops_job', 'workflow_run', 'delivery_plan', 'deploy_stack', 'release']
+
+export function deploymentRecordHref(
+  env: string,
+  kind: DeploymentRecord['kind'] | 'stack',
+  id: string,
+) {
+  return envHref(env, `apps/records/${kind === 'release' ? 'releases' : 'stacks'}/${enc(id)}`)
+}
 
 export function workflowRunHref(env: string, id: string, step?: string) {
   const path = envHref(env, `apps/workflows/runs/${enc(id)}`)
@@ -19,11 +28,24 @@ export function validRunId(id: string) {
 // 地址中只保存可枚举的来源，绝不把服务端路径直接用作页面地址或请求地址。
 export function executionHref(
   env: string,
-  { type, id, detailPath }: { type: string; id: string; detailPath: string },
+  {
+    type,
+    id,
+    detailPath,
+    stackId,
+  }: Pick<ExecutionRecordView, 'type' | 'id' | 'detailPath' | 'stackId'>,
   has: (permission: string) => boolean,
 ): string | undefined {
   if (!has('ops.record:read') || !validRunId(id) || !executionTypes.includes(type)) return
-  const matches = (path: string) => detailPath === apiUrl(envApi(env, `/${path}/${enc(id)}`))
+  const matches = (path: string, ref = id) =>
+    detailPath === apiUrl(envApi(env, `/${path}/${enc(ref)}`))
+  if (stackId != null)
+    return type === 'deploy_stack' &&
+      validRunId(stackId) &&
+      matches('deploy/stacks', stackId) &&
+      has('deploy.record:read')
+      ? deploymentRecordHref(env, 'stack', stackId)
+      : undefined
   const link = envHref(env, `ops/runs/${enc(id)}`)
   if (type === 'workflow_run')
     return matches('workflows/runs') && has('flow.workflow:read')
@@ -34,5 +56,5 @@ export function executionHref(
   if (type === 'ops_job' && matches('check-runs'))
     return has('observe.metric:read') ? link + '?source=check' : undefined
   if (type === 'release' && matches('releases'))
-    return has('deploy.record:read') ? envHref(env, `apps/records/releases/${enc(id)}`) : undefined
+    return has('deploy.record:read') ? deploymentRecordHref(env, 'release', id) : undefined
 }

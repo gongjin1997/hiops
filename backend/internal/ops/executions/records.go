@@ -73,6 +73,7 @@ type ExecutionRecordView struct {
 	Actor      string     `json:"actor"`
 	Summary    string     `json:"summary,omitempty"`
 	DetailPath string     `json:"detailPath"`
+	StackID    string     `json:"stackId,omitempty" label:"已核对的堆栈编号"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }

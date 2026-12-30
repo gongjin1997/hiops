@@ -11,8 +11,10 @@ function identify(env: string, id: string, me?: Me, nav?: Navigation, list?: Env
   if (!has('flow.workflow:read')) return
   const execute = !!has('flow.workflow:execute')
   const project = !!has('delivery.project:read')
+  const deploy = !!has('deploy.record:read')
   return {
     project,
+    deploy,
     env,
     id,
     current,
@@ -26,6 +28,7 @@ function identify(env: string, id: string, me?: Me, nav?: Navigation, list?: Env
       id,
       execute,
       project,
+      deploy,
     ]),
   }
 }

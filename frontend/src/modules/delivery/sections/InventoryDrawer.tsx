@@ -3,6 +3,7 @@ import { type Key, useState } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
@@ -103,7 +104,7 @@ function Evidence({
                 {
                   label: C.package,
                   value: canDeploy ? (
-                    <NameLink to={envHref(env, `apps/records/releases/${enc(i.releaseId)}`)}>
+                    <NameLink to={deploymentRecordHref(env, 'release', i.releaseId)}>
                       {i.artifactName} {i.artifactVersion}
                     </NameLink>
                   ) : (
@@ -180,9 +181,9 @@ export function InventoryDrawer({
   const source = (e: InventoryExternalEvent) => {
     const text = labelOf(C.externalSource, e.sourceKind, 'delivery.externalSource')
     let path = ''
-    if (e.stackId && canDeploy) path = `apps/records/stacks/${enc(e.stackId)}`
+    if (e.stackId && canDeploy) path = deploymentRecordHref(env, 'stack', e.stackId)
     else if (e.sourceKind === 'release' && e.runId && canDeploy)
-      path = `apps/records/releases/${enc(e.runId)}`
+      path = deploymentRecordHref(env, 'release', e.runId)
     else if (
       (e.sourceKind === 'ops_job' ||
         e.sourceKind === 'deploy_stack' ||
@@ -190,8 +191,8 @@ export function InventoryDrawer({
       e.runId &&
       perms.has('ops.record:read')
     )
-      path = `ops/runs/${enc(e.runId)}`
-    return path ? <NameLink to={envHref(env, path)}>{text}</NameLink> : text
+      path = envHref(env, `ops/runs/${enc(e.runId)}`)
+    return path ? <NameLink to={path}>{text}</NameLink> : text
   }
   const columns: Column<InventoryExternalEvent>[] = [
     { key: 'src', title: C.eventSource, width: 108, render: (_, r) => source(r) },

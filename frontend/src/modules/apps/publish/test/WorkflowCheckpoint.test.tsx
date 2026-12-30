@@ -18,7 +18,7 @@ import { ConfirmProvider } from '@/kit'
 
 const read = 'flow.workflow:read'
 const execute = 'flow.workflow:execute'
-const nav = (id = 'a', permissions = [read, execute]) => ({
+const nav = (id = 'a', permissions = [read, execute, 'deploy.record:read']) => ({
   environmentId: id,
   permissions,
   envPermissions: permissions,
@@ -177,6 +177,14 @@ it('不具备工程读取权限时不显示工程入口', async () => {
   mount()
   await screen.findByText('scheduled')
   expect(screen.queryByRole('link', { name: '打开交付工程' })).toBeNull()
+})
+
+it('没有部署记录查看权限时保留发布编号，隐藏详情入口', async () => {
+  const detail = data()
+  detail.steps[2] = { ...step('scheduled', 'deploy', 'failed'), releaseId: 'release-1' }
+  detail.run.spec.steps[2].kind = 'deploy'
+  mount(() => Response.json(detail), nav('a', [read, execute]))
+  expect((await screen.findByText('release-1')).closest('a')).toBeNull()
 })
 
 it('手机直接显示关联发布、操作依据和时间，查看和审批无需先展开卡片', async () => {

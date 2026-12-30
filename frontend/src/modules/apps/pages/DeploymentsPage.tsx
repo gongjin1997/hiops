@@ -7,10 +7,10 @@ import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { formatActorName } from '@/lib/format'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
-import { enc } from '@/lib/request/client'
 import { isRunning, releaseActive, retryableRelease } from '@/lib/executions/state'
 import { useRecords } from '../records'
 import { useAccess, type Access } from '../publish/catalog/access'
@@ -178,14 +178,7 @@ function DeploymentList({ s }: { s: Access }) {
         r.status === 'unavailable' ? (
           r.name
         ) : (
-          <NameLink
-            to={envHref(
-              env,
-              `apps/records/${r.kind === 'release' ? 'releases' : 'stacks'}/${enc(r.id)}`,
-            )}
-          >
-            {r.name}
-          </NameLink>
+          <NameLink to={deploymentRecordHref(env, r.kind, r.id)}>{r.name}</NameLink>
         ),
     },
     {

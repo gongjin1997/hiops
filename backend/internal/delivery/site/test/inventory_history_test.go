@@ -249,13 +249,21 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	if db := row("database"); db.Project != nil || db.Installation != nil || db.ExternalChanges != 0 {
 		t.Fatalf("other service attributed to same host: %+v", db)
 	}
-	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at) VALUES('stack','instance','tpl','run',now())`); err != nil {
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status,inputs_json)
+ VALUES('run',$1,'template','tpl','initial-admin','succeeded','{"templateId":"tpl","templateVersion":"1","templateRevision":"rev"}')`, h.EnvID)
+	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
+ VALUES('stack','instance','tpl','1','rev','run','initial-admin',now())`); err != nil {
 		t.Fatal(err)
 	}
 	record(site.ExternalSource{Kind: "deploy_stack", RunID: "run", ServiceName: "database"})
 	page, err := h.Server.Sites.ListInventoryChanges(t.Context(), h.EnvID, "database", "app-01", false, httpx.PageParams{Page: 1, PageSize: 20})
 	if err != nil || page.Total != 1 || page.Items[0].StackID != "stack" {
 		t.Fatalf("wrong stack link: %+v %v", page, err)
+	}
+	exec(`UPDATE exec_runs SET actor='other' WHERE id='run'`)
+	page, err = h.Server.Sites.ListInventoryChanges(t.Context(), h.EnvID, "database", "app-01", false, httpx.PageParams{Page: 1, PageSize: 20})
+	if err != nil || len(page.Items) != 1 || page.Items[0].StackID != "" {
+		t.Fatalf("unverified association exposed: %+v %v", page, err)
 	}
 	// 查询显式过滤到单一服务也不能让共用应用被误认为归属唯一。
 	entry.ServiceName = "sync"
