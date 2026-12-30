@@ -153,7 +153,8 @@ func TestDeliveryCheckReplayPostgres(t *testing.T) {
 		}
 		return evidence
 	}
-	if apply() != apply() {
+	first := apply()
+	if replay := apply(); replay != first {
 		t.Fatal("replaying an identical check changed the timestamp, result or event count")
 	}
 	var n int
