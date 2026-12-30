@@ -252,8 +252,8 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	saveParams("29999")
 
 	settled := waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if settled.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("Case 2: expected project pending_acceptance, got %s (%+v)", settled.Status, settled.Summary)
+	if settled.Status != workflow.StatusPendingVerification {
+		t.Fatalf("Case 2: expected project pending_verification, got %s (%+v)", settled.Status, settled.Summary)
 	}
 
 	// Case 3: Check exec_steps.input_json contains NO plaintext param values or passwords!
@@ -382,7 +382,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	var startedRetry workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projRetry.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedRetry)
 	oldSnapID := startedRetry.ParamSnapshotID
-	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingAcceptance || oldSnapID == "" {
+	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingVerification || oldSnapID == "" {
 		t.Fatalf("Case 4: expected successful initial execution with a snapshot, got %s", done.Status)
 	}
 
@@ -431,7 +431,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if retried.ParamSnapshotID == "" || retried.ParamSnapshotID == oldSnapID || retried.ExecutionRunID == startedRetry.ExecutionRunID {
 		t.Fatalf("Case 4: expected new paramSnapshotId after retry with useLatestParams=true, old=%q new=%q", oldSnapID, retried.ParamSnapshotID)
 	}
-	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingAcceptance {
+	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
 	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, retried.ParamSnapshotID)

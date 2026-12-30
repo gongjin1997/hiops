@@ -307,7 +307,7 @@ module.exports = ({ cfg, query, check, readInventory, details, write, clean }) =
           label + ' successful run and changed inventory sources',
         )
       }
-      check(p.status === 'pending_acceptance', label + ' waiting for acceptance')
+      check(p.status === (n === 4 ? 'pending_acceptance' : 'pending_verification'), label + ' next action after deployment')
     }
     if (n <= 5) {
       const actions = a.hosts.attempts.slice(b.hosts.attempts.length)

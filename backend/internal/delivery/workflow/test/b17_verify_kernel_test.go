@@ -136,7 +136,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	}, http.StatusCreated, &pProc)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pProc.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pProc.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Case 2 deploy failed: %s", s.Status)
 	}
 	vProcRes := verifyAndWaitSettled(t, h, pProc.ID, 30*time.Second)
@@ -250,7 +250,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	}, http.StatusCreated, &pRetry)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pRetry.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pRetry.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Cases 4/5 deploy failed: %s", s.Status)
 	}
 

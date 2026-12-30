@@ -58,7 +58,9 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 	// waiting on other writers. Releasing the lock must not be necessary.
 	insert(2, 67)
 	// 工程保存了执行编号并不能证明归属，执行也必须指回这个工程。
-	exec(`UPDATE exec_runs SET status='succeeded',source_ref=CASE id
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
+ VALUES('ready','project-065',$1,'api','host-65','install','succeeded','pending')`, h.EnvID)
+	exec(`UPDATE exec_runs SET status='succeeded' ,source_ref=CASE id
   WHEN 'run-66' THEN '' WHEN 'run-67' THEN 'project-065' ELSE source_ref END
   WHERE id IN ('run-65','run-66','run-67')`)
 	tx, err := h.DB.BeginTx(ctx, nil)
@@ -79,7 +81,7 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 		t.Fatalf("来源未填写或不属于本工程的执行改变了工程状态，仍在运行 %d 条，错误 %v", unrelated, err)
 	}
 	var status string
-	if err := h.DB.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM sync_probe) FROM delivery_v2_projects WHERE id='project-065'`).Scan(&status, &writes); err != nil || status != workflow.StatusPendingAcceptance || writes != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM sync_probe) FROM delivery_v2_projects WHERE id='project-065'`).Scan(&status, &writes); err != nil || status != workflow.StatusPendingVerification || writes != 1 {
 		t.Fatalf("last page status=%s writes=%d err=%v", status, writes, err)
 	}
 }

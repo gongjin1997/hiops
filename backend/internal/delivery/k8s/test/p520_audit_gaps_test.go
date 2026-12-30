@@ -327,8 +327,8 @@ spec:
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, proj.ID), map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, proj.ID), map[string]any{}, http.StatusAccepted, nil)
 	settled := advanceUntilProjectSettled(t, h, envID, proj.ID, 10*time.Second)
-	if settled["status"] != workflow.StatusPendingAcceptance {
-		t.Fatalf("P5-20 #4b: expected all-12 deploy pending_acceptance, got %+v", settled)
+	if settled["status"] != workflow.StatusPendingVerification {
+		t.Fatalf("P5-20 #4b: expected all-12 deploy pending_verification, got %+v", settled)
 	}
 
 	// Verify ALL 12 objects exist in Fake K8s with ownership labels & SSA fieldManager=hiops.

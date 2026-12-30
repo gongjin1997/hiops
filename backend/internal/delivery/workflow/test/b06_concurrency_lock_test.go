@@ -27,6 +27,7 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		workflow.StatusStopped,
 		workflow.StatusVerifying,
 		workflow.StatusVerifyFailed,
+		workflow.StatusPendingVerification,
 		workflow.StatusPendingAcceptance,
 		workflow.StatusAccepted,
 		workflow.StatusFailed,
@@ -35,12 +36,12 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 	expectedAllowed := map[string]map[string]bool{
 		"plan":    {workflow.StatusDraft: true, workflow.StatusPlanned: true},
 		"start":   {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
-		"retry":   {workflow.StatusFailed: true, workflow.StatusStopped: true, workflow.StatusPendingAcceptance: true},
-		"skip":    {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"waive":   {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true},
-		"verify":  {workflow.StatusPlanned: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
-		"abandon": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
-		"accept":  {workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusFailed: true},
+		"retry":   {workflow.StatusFailed: true, workflow.StatusStopped: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},
+		"skip":    {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},
+		"waive":   {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},
+		"verify":  {workflow.StatusPlanned: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
+		"abandon": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
+		"accept":  {workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusFailed: true},
 		"replan":  {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
 		"stop":    {workflow.StatusRunning: true, workflow.StatusVerifying: true},
 	}
@@ -159,8 +160,8 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 		t.Fatalf("Case 1: expected exactly 1 exec_runs row for project %s, got %d err=%v", proj1.ID, runCount, err)
 	}
 	settled1 := waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if settled1.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("Case 1: expected pending_acceptance after settle, got %s", settled1.Status)
+	if settled1.Status != workflow.StatusPendingVerification {
+		t.Fatalf("Case 1: expected pending_verification after settle, got %s", settled1.Status)
 	}
 
 	// ---- Case 2: While running, GeneratePlan / Accept / Skip running item / Approve all return 409 ----

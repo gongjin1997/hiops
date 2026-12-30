@@ -14,7 +14,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 type verificationChanges struct {
@@ -52,25 +51,6 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)
 }
 
-// Count one outcome per plan item. Only actual successful checks contribute
-// to the pass rate. A waiver or exclusion can settle a gate on its own.
-func (s *ProjectSummary) countChecks(action, status, check string, waived bool, n int) {
-	switch {
-	case skipsCheck(action, status, check, waived) || action == ActionRemove && check == "skipped":
-		s.ChecksSkipped += n
-	case check == "failed":
-		s.ChecksFailed += n
-	case check == "waived" && waived:
-		s.ChecksWaived += n
-	case check == "unconfigured":
-		s.ChecksUnconfig += n
-	case check == "passed" && action != ActionRemove:
-		s.ChecksPassed += n
-	default:
-		s.ChecksPending += n
-	}
-}
-
 func (s ProjectSummary) verificationResult() (string, map[string]any) {
 	message := fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待调测 %d，跳过 %d，豁免 %d，待配置 %d",
 		s.ChecksPassed, s.ChecksFailed, s.ChecksPending, s.ChecksSkipped, s.ChecksWaived, s.ChecksUnconfig)
@@ -80,28 +60,6 @@ func (s ProjectSummary) verificationResult() (string, map[string]any) {
 	}
 }
 
-// Read a bounded number of groups instead of loading full items and check
-// details in a terminal callback. Use the same rules as project detail.
-func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (ProjectSummary, error) {
-	var sum ProjectSummary
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var action, status, check string
-		var waived bool
-		var n int
-		if err := rows.Scan(&action, &status, &check, &waived, &n); err != nil {
-			return err
-		}
-		sum.TotalItems += n
-		sum.countChecks(action, status, check, waived, n)
-		return nil
-	}, `SELECT action,execution_status,check_status,waived,count(*)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
- GROUP BY action,execution_status,check_status,waived`, envID, projectID)
-	return sum, err
-}
-
-// A dialing test has a single execution step. Other scenarios place
-// health checks on a child step below deployment and verification.
 func (p *Project) verificationStep() string {
 	if p.Scenario == ScenarioDialingTest {
 		return "execute"

@@ -208,7 +208,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settled := waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if settled.Status != workflow.StatusPendingAcceptance {
+	if settled.Status != workflow.StatusPendingVerification {
 		t.Fatalf("B15 Case 4: expected deploy with orders-db connection to succeed, got status=%s items=%+v", settled.Status, settled.PlanItems)
 	}
 	var cnt int
@@ -398,7 +398,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	}
 	probe(0)
 	h.API("POST", projectPath+"/actions/start", map[string]any{}, 202, nil)
-	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatal("named SQL execution failed", p.Status)
 	}
 	var n int

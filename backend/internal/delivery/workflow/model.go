@@ -17,16 +17,17 @@ const (
 )
 
 const (
-	StatusDraft             = "draft"
-	StatusPlanned           = "planned"
-	StatusRunning           = "running"
-	StatusStopped           = "stopped"
-	StatusVerifying         = "verifying"
-	StatusVerifyFailed      = "verify_failed"
-	StatusPendingAcceptance = "pending_acceptance"
-	StatusAccepted          = "accepted"
-	StatusFailed            = "failed"
-	StatusAbandoned         = "abandoned"
+	StatusDraft               = "draft"
+	StatusPlanned             = "planned"
+	StatusRunning             = "running"
+	StatusStopped             = "stopped"
+	StatusVerifying           = "verifying"
+	StatusVerifyFailed        = "verify_failed"
+	StatusPendingVerification = "pending_verification"
+	StatusPendingAcceptance   = "pending_acceptance"
+	StatusAccepted            = "accepted"
+	StatusFailed              = "failed"
+	StatusAbandoned           = "abandoned"
 )
 
 const (
@@ -146,23 +147,24 @@ type ServiceRolloutSummary struct {
 
 // ProjectSummary summarizes plan execution & check progress derived purely from evidence.
 type ProjectSummary struct {
-	TotalItems       int    `json:"totalItems"`
-	ExecutableItems  int    `json:"executableItems"`
-	SkippedItems     int    `json:"skippedItems"`
-	SucceededItems   int    `json:"succeededItems"`
-	FailedItems      int    `json:"failedItems"`
-	CancelledItems   int    `json:"cancelledItems"`
-	RunningItems     int    `json:"runningItems"`
-	UnconfirmedItems int    `json:"unconfirmedItems"`
-	WaivedItems      int    `json:"waivedItems"`
-	ChecksPassed     int    `json:"checksPassed"`
-	ChecksFailed     int    `json:"checksFailed"`
-	ChecksPending    int    `json:"checksPending"`
-	ChecksUnconfig   int    `json:"checksUnconfigured"`
-	ChecksSkipped    int    `json:"checksSkipped"`
-	ChecksWaived     int    `json:"checksWaived"`
-	CanAccept        bool   `json:"canAccept"`
-	AcceptBlocker    string `json:"acceptBlocker,omitempty"`
+	manualConfirmation bool
+	TotalItems         int    `json:"totalItems"`
+	ExecutableItems    int    `json:"executableItems"`
+	SkippedItems       int    `json:"skippedItems"`
+	SucceededItems     int    `json:"succeededItems"`
+	FailedItems        int    `json:"failedItems"`
+	CancelledItems     int    `json:"cancelledItems"`
+	RunningItems       int    `json:"runningItems"`
+	UnconfirmedItems   int    `json:"unconfirmedItems"`
+	WaivedItems        int    `json:"waivedItems"`
+	ChecksPassed       int    `json:"checksPassed"`
+	ChecksFailed       int    `json:"checksFailed"`
+	ChecksPending      int    `json:"checksPending"`
+	ChecksUnconfig     int    `json:"checksUnconfigured"`
+	ChecksSkipped      int    `json:"checksSkipped"`
+	ChecksWaived       int    `json:"checksWaived"`
+	CanAccept          bool   `json:"canAccept"`
+	AcceptBlocker      string `json:"acceptBlocker,omitempty"`
 }
 
 // The database uses separate columns. A separator inside a name or target

@@ -54,7 +54,7 @@ func TestDeliveryProjectStatusPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const insert = `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES($1,'e',$1,'sample','deploy',$1)`
-	for _, status := range []string{"draft", "planned", "running", "stopped", "verifying", "verify_failed", "pending_acceptance", "accepted", "failed", "abandoned"} {
+	for _, status := range []string{"draft", "planned", "running", "stopped", "pending_verification", "verifying", "verify_failed", "pending_acceptance", "accepted", "failed", "abandoned"} {
 		if _, err := db.ExecContext(t.Context(), insert, status); err != nil {
 			t.Fatalf("%s: %v", status, err)
 		}

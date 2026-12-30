@@ -15,12 +15,12 @@ import (
 var commandAllowedStatuses = map[string]map[string]bool{
 	"plan":    {StatusDraft: true, StatusPlanned: true},
 	"start":   {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
-	"retry":   {StatusFailed: true, StatusStopped: true, StatusPendingAcceptance: true},
-	"skip":    {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
-	"verify":  {StatusPlanned: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
-	"abandon": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept":  {StatusPendingAcceptance: true, StatusPlanned: true, StatusFailed: true},
+	"retry":   {StatusFailed: true, StatusStopped: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
+	"skip":    {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
+	"waive":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
+	"verify":  {StatusPlanned: true, StatusPendingVerification: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
+	"abandon": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"accept":  {StatusPendingVerification: true, StatusPendingAcceptance: true, StatusPlanned: true, StatusFailed: true},
 	"replan":  {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
 	"stop":    {StatusRunning: true, StatusVerifying: true},
 }
@@ -345,10 +345,8 @@ func prefixStopped(ec EvalContext, reason string) string {
 
 const manualRemovalReason = "下线实例待人工确认，请核实后确认已下线"
 
-func pendingRemoval(items []PlanItem) bool {
-	return slices.ContainsFunc(items, func(it PlanItem) bool {
-		return it.Action == ActionRemove && it.ExecutionStatus == ExecStatusPendingManualConfirm && !it.Waived
-	})
+func (it PlanItem) pendingRemoval() bool {
+	return it.Action == ActionRemove && it.ExecutionStatus == ExecStatusPendingManualConfirm && !it.Waived
 }
 
 // EvaluateStepTree evaluates the scenario's step tree purely from backend evidence.
@@ -483,7 +481,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = fmt.Sprintf("仍有 %d 个服务实例在执行中", ec.Summary.RunningItems)
 		case ec.Summary.hasExecutionBlocker():
 			ec.blockExecution(node)
-		case pendingRemoval(ec.PlanItems):
+		case ec.Summary.manualConfirmation:
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
 		case ec.Summary.ExecutableItems > 0 && execDone:
@@ -519,7 +517,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项服务检查失败，请修复重测或带理由豁免", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems)))
 		} else if ec.Project.Status == StatusVerifyFailed {
 			node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
-		} else if pendingRemoval(ec.PlanItems) {
+		} else if ec.Summary.manualConfirmation {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
 		} else {

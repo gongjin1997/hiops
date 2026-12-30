@@ -163,7 +163,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h.TakeFileDownloads()
 	h.API(http.MethodPost, url+"/actions/retry", map[string]any{}, 202, nil)
 	done := waitProjectSettled(t, h, project.ID, 45*time.Second)
-	if done.Status != workflow.StatusPendingAcceptance || done.ExecutionRunID != first.ExecutionRunID || h.TakeFileDownloads() != 0 {
+	if done.Status != workflow.StatusPendingVerification || done.ExecutionRunID != first.ExecutionRunID || h.TakeFileDownloads() != 0 {
 		t.Fatalf("unexpected retry outcome %s original=%t %+v", done.Status, done.ExecutionRunID == first.ExecutionRunID, done.PlanItems)
 	}
 	var valid bool
@@ -180,12 +180,12 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 		}
 		t.Errorf("expected one installation with snapshot references only: %v steps %s, live %d", err, evidence, live)
 	}
-	if done.Summary == nil || done.Summary.CanAccept || done.Summary.ChecksPending != 1 {
+	if done.CurrentStep != "verify" || !slices.Contains(done.AllowedActions, "verify") || slices.Contains(done.AllowedActions, "accept") || done.Summary == nil || done.Summary.CanAccept || done.Summary.ChecksPending != 1 {
 		t.Fatalf("product health must be checked independently: %+v", done.Summary)
 	}
 	h.API("POST", url+"/actions/accept", map[string]any{}, 422, nil)
 	checked := verifyAndWaitSettled(t, h, project.ID, 30*time.Second)
-	if checked.Summary == nil || !checked.Summary.CanAccept || checked.Summary.ChecksPassed != 1 {
+	if checked.Status != workflow.StatusPendingAcceptance || checked.CurrentStep != "accept" || checked.Summary == nil || !checked.Summary.CanAccept || checked.Summary.ChecksPassed != 1 {
 		t.Fatalf("verification: %+v", checked.Summary)
 	}
 	var report workflow.AcceptanceReport

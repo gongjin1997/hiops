@@ -104,7 +104,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatalf("Z5: expected plan frozen atomically on StartExecution, got frozen=%v digest=%q", proj1.PlanFrozen, proj1.PlanDigest)
 	}
 	settled1 := waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if settled1.Status != workflow.StatusPendingAcceptance || settled1.Summary == nil || settled1.Summary.SucceededItems != 5 {
+	if settled1.Status != workflow.StatusPendingVerification || settled1.Summary == nil || settled1.Summary.SucceededItems != 5 {
 		t.Fatalf("Z5: expected all 5 services deployed without approval, got status=%s summary=%+v", settled1.Status, settled1.Summary)
 	}
 
@@ -216,7 +216,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projUpg.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projUpg.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settledUpg := waitProjectSettled(t, h, projUpg.ID, 30*time.Second)
-	if settledUpg.Status != workflow.StatusPendingAcceptance {
+	if settledUpg.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Z5: expected 1.1.0 upgrade with changed script digest to succeed, got %s summary=%+v", settledUpg.Status, settledUpg.Summary)
 	}
 

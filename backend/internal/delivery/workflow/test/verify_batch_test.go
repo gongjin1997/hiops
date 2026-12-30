@@ -304,9 +304,12 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 				if _, err := tx.ExecContext(ctx, "UPDATE delivery_v2_plan_items SET target_kind=$1,target_key=$2 WHERE id='i'", name, r.Target.TargetKey); err != nil {
 					t.Fatal(err)
 				}
-				// Site inventory represents all non-container entries as hosts.
-				if _, err := tx.ExecContext(ctx, `UPDATE delivery_live_inventory SET
- target_kind=CASE WHEN $1='container' THEN 'container' ELSE 'host' END,target_key=$2 WHERE service_name='svc'`, name, r.Target.TargetKey); err != nil {
+				// 数据库是独立的现网目标。外部依赖没有实例，不能更新同名主机。
+				live := name
+				if live == "external" {
+					live = "host"
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE delivery_live_inventory SET target_kind=$1,target_key=$2 WHERE service_name='svc'`, live, r.Target.TargetKey); err != nil {
 					t.Fatal(err)
 				}
 				valid = true
@@ -326,8 +329,9 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p') FROM delivery_v2_plan_items WHERE id='i'`).Scan(&updated, &stamped, &events); err != nil {
 				t.Fatal(err)
 			}
-			if updated != valid || stamped != valid || valid && events != 1 || !valid && events != 0 {
-				t.Fatalf("updated=%t stamped=%t events=%d want=%t", updated, stamped, events, valid)
+			stamp := valid && name != "external"
+			if updated != valid || stamped != stamp || valid && events != 1 || !valid && events != 0 {
+				t.Fatalf("updated=%t stamped=%t events=%d want update=%t stamp=%t", updated, stamped, events, valid, stamp)
 			}
 		})
 	}

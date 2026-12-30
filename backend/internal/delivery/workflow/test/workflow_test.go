@@ -355,7 +355,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		t.Fatalf("expected editing frozen project to return 409, got %d", frozenMut.StatusCode)
 	}
 	proj1 = waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if proj1.Status != workflow.StatusPendingAcceptance || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
+	if proj1.Status != workflow.StatusPendingVerification || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
 		t.Fatalf("expected all 6 services to succeed on real agents+PG, got status=%s summary=%+v items=%+v", proj1.Status, proj1.Summary, proj1.PlanItems)
 	}
 
@@ -516,7 +516,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj2)
 	proj2 = waitProjectSettled(t, h, proj2.ID, 30*time.Second)
-	if proj2.Status != workflow.StatusPendingAcceptance {
+	if proj2.Status != workflow.StatusPendingVerification {
 		t.Fatalf("expected Scenario 2 upgrade to succeed, got %+v", proj2)
 	}
 	proj2 = verifyAndWaitSettled(t, h, proj2.ID, 30*time.Second)
@@ -712,7 +712,7 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 		plan := makeRegressionPlan(t, h, pv, name, scenario)
 		runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
-		if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingVerification {
 			t.Fatalf("%s failed: %s", scenario, p.Status)
 		}
 	}
@@ -1935,8 +1935,8 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	// Execute via kernel + real agent, then verify and accept.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj)
 	proj = waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if proj.Status != workflow.StatusPendingAcceptance || proj.ExecutionRunID == "" {
-		t.Fatalf("expected pending_acceptance with executionRunId, got status=%s run=%q", proj.Status, proj.ExecutionRunID)
+	if proj.Status != workflow.StatusPendingVerification || proj.ExecutionRunID == "" {
+		t.Fatalf("expected pending_verification with executionRunId, got status=%s run=%q", proj.Status, proj.ExecutionRunID)
 	}
 	proj = verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	if proj.Summary == nil || !proj.Summary.CanAccept {

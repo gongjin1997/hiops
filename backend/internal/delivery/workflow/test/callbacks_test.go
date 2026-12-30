@@ -39,7 +39,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 	for _, run := range []execution.Run{plan, verify} {
 		t.Run(run.Kind, func(t *testing.T) {
 			ctx := t.Context()
-			for _, status := range []string{workflow.StatusStopped, workflow.StatusAbandoned, workflow.StatusAccepted, workflow.StatusPendingAcceptance} {
+			for _, status := range []string{workflow.StatusStopped, workflow.StatusAbandoned, workflow.StatusAccepted, workflow.StatusPendingVerification, workflow.StatusPendingAcceptance} {
 				planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, status)
 				tx, err := h.DB.BeginTx(ctx, nil)
 				if err != nil {

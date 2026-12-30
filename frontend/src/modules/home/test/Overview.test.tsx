@@ -49,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('进行中与停止、待验收及验证失败分开', () => {
+it('进行中与停止、待调测、待验收及调测失败分开', () => {
   expect(
     [
       'running',
@@ -59,6 +59,7 @@ it('进行中与停止、待验收及验证失败分开', () => {
       'verify_failed',
       'planned',
       'draft',
+      'pending_verification',
       'pending_acceptance',
       'accepted',
       'abandoned',
@@ -370,7 +371,7 @@ it.each([
   [4, 3, 'stopped', 2, false, false],
   [4, 3, 'failed', 2, true, false],
   [4, 3, 'verify_failed', 2, true, false],
-  [4, 3, 'pending_acceptance', 2, false, false],
+  [4, 3, 'pending_verification', 2, false, false],
   [4, 4, 'pending_acceptance', 3, false, false],
   [4, 4, 'accepted', 4, false, true],
   [3, 2, 'planned', 1, false, false],

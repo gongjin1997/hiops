@@ -186,15 +186,15 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 		(run.Status != execution.StatusSucceeded && run.Status != execution.StatusSucceededWithWarnings) {
 		return nil
 	}
-	var ready bool
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_and(waived OR execution_status IN ('succeeded','succeeded_with_warnings')),false)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND action NOT IN ('skip','check')`, proj.EnvID, proj.ID).Scan(&ready); err != nil || !ready {
+	summary, err := projectSummaryTx(ctx, tx, proj.EnvID, proj.ID)
+	if err != nil || summary.ExecutableItems == 0 || !summary.deploymentComplete() {
 		return err
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='verify',updated_at=now()
- WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusPendingAcceptance, proj.Status, run.ID); err != nil {
+	status, step := summary.afterDeployment()
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step=$6,updated_at=now()
+ WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, status, proj.Status, run.ID, step); err != nil {
 		return err
 	}
-	proj.Status = StatusPendingAcceptance
+	proj.Status, proj.CurrentStep = status, step
 	return nil
 }

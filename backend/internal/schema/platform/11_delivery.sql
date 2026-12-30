@@ -231,7 +231,7 @@ CREATE TABLE delivery_v2_projects (
  scenario text NOT NULL CHECK (scenario IN ('deploy','upgrade','scaleOut','dialingTest','rollback')),
  target_version_id text NOT NULL DEFAULT '',
  target_version text NOT NULL DEFAULT '',
- status text NOT NULL CHECK (status IN ('draft','planned','running','stopped','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned')),
+ status text NOT NULL CHECK (status IN ('draft','planned','running','stopped','pending_verification','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned')),
  current_step text NOT NULL DEFAULT 'scene_confirm',
  selected_services delivery_text_list NOT NULL,
  force_reinstall_services delivery_text_list NOT NULL,

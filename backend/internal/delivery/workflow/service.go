@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/precheck"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -541,7 +540,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 	if err := checkPlanIssues(preItems); err != nil {
 		return Project{}, err
 	}
-	if pendingRemoval(preItems) {
+	if slices.ContainsFunc(preItems, PlanItem.pendingRemoval) {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: manualRemovalReason}
 	}
 	var execItems []PlanItem
@@ -632,7 +631,8 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 	event, step, status := "execution.started", "deploy_run", StatusRunning
 	if len(kernelItems) == 0 {
 		if len(manualRemoveIDs) == 0 {
-			event, step, status = "execution.terminal", "verify", StatusPendingAcceptance
+			event = "execution.terminal"
+			status, step = computeProjectSummary(proj, items).afterDeployment()
 		}
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
@@ -797,32 +797,9 @@ func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wa
 
 	// Derive project status purely from evidence (never direct client override!).
 	if proj.Status == StatusRunning {
-		nextStatus := proj.Status
-		nextStep := proj.CurrentStep
-		switch run.Status {
-		case execution.StatusPending, execution.StatusRunning:
-			nextStatus = StatusRunning
-			nextStep = "deploy_run"
-		case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
-			var hasManualConfirm bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
-				return err
-			}
-			if hasManualConfirm {
-				nextStatus = StatusRunning
-				nextStep = "deploy_run"
-			} else {
-				nextStatus = StatusPendingAcceptance
-				nextStep = "verify"
-			}
-		case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
-			nextStatus = StatusFailed
-			// The kernel deadline starts before SSA. A container receipt can
-			// still be polling or rolling back when the run becomes unconfirmed.
-			if k8s.HasPendingRollout(run) {
-				nextStatus = StatusRunning
-			}
-			nextStep = "deploy_run"
+		nextStatus, nextStep, err := deploymentOutcomeTx(ctx, tx, run)
+		if err != nil {
+			return err
 		}
 		// The clock on an idle project must reflect a real change, not a
 		// dashboard refresh or the periodic safety-net poll.
@@ -862,25 +839,12 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	if proj.ExecutionRunID != run.ID || (proj.Status != StatusRunning && proj.Status != StatusFailed) {
 		return nil
 	}
-	var nextStatus, nextStep string
-	switch run.Status {
-	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
-		var hasManualConfirm bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
-			return err
-		}
-		if hasManualConfirm {
-			nextStatus = StatusRunning
-			nextStep = "deploy_run"
-		} else {
-			nextStatus = StatusPendingAcceptance
-			nextStep = "verify"
-		}
-	case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
-		nextStatus = StatusFailed
-		nextStep = "deploy_run"
-	default:
+	if !execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention && run.Status != execution.StatusUnconfirmed {
 		return nil
+	}
+	nextStatus, nextStep, err := deploymentOutcomeTx(ctx, tx, run)
+	if err != nil {
+		return err
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
@@ -917,7 +881,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	}
 	// Once the run ends, an unfinished check is a missing result, even if
 	// the kernel reports success. Match computeProjectSummary for exemptions.
-	summary, err := verificationSummaryTx(ctx, tx, run.EnvID, projectID)
+	summary, err := projectSummaryTx(ctx, tx, run.EnvID, projectID)
 	if err != nil {
 		return err
 	}
@@ -1297,15 +1261,14 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 		return Project{}, err
 	}
 
-	var unfinished bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM delivery_v2_plan_items
- WHERE project_id=$1 AND environment_id=$2 AND action NOT IN ('skip','check') AND waived=false
-   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','skipped'))`, projectID, envID).Scan(&unfinished); err != nil {
+	summary, err := projectSummaryTx(ctx, tx, envID, projectID)
+	if err != nil {
 		return Project{}, err
 	}
-	if !unfinished {
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
- WHERE environment_id=$1 AND id=$2 AND status=$4`, envID, projectID, StatusPendingAcceptance, proj.Status); err != nil {
+	if summary.deploymentComplete() {
+		status, step := summary.afterDeployment()
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step=$5,updated_at=now()
+ WHERE environment_id=$1 AND id=$2 AND status=$4`, envID, projectID, status, proj.Status, step); err != nil {
 			return Project{}, err
 		}
 	}
@@ -1525,67 +1488,6 @@ func (s *Service) projectEvents(ctx context.Context, envID, projectID string, af
 FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
 }
 
-func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
-	sum := ProjectSummary{TotalItems: len(items)}
-	for i := range items {
-		it := &items[i]
-		sum.countChecks(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived, 1)
-		if it.Action == ActionSkip {
-			sum.SkippedItems++
-			continue
-		}
-		if it.Action != ActionCheck {
-			sum.ExecutableItems++
-			if it.executionWaived() {
-				sum.WaivedItems++
-			} else {
-				switch it.ExecutionStatus {
-				case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
-					sum.SucceededItems++
-				case execution.StatusRunning:
-					sum.RunningItems++
-				case execution.StatusUnconfirmed, execution.StatusManualIntervention:
-					sum.UnconfirmedItems++
-				case execution.StatusFailed:
-					sum.FailedItems++
-				case execution.StatusCancelled:
-					sum.CancelledItems++
-				}
-			}
-		}
-	}
-
-	switch {
-	case len(items) == 0 || proj.PlanDigest == "":
-		sum.AcceptBlocker = "尚未生成交付计划"
-	case proj.Status == StatusVerifying:
-		sum.AcceptBlocker = "服务验证正在内核中执行"
-	case proj.Scenario == ScenarioRollback && !proj.PlanFrozen:
-		sum.AcceptBlocker = "尚未启动回滚并冻结交付计划"
-	case sum.RunningItems > 0:
-		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
-	case sum.hasExecutionBlocker():
-		sum.AcceptBlocker = sum.executionBlocker(items)
-	case pendingRemoval(items):
-		sum.AcceptBlocker = manualRemovalReason
-	case !sum.deploymentComplete():
-		sum.AcceptBlocker = "存在尚未执行的服务计划项"
-	case sum.ChecksFailed > 0:
-		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
-	case sum.ChecksPending > 0:
-		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务尚未执行健康检查（请先运行调测）", sum.ChecksPending)
-	case proj.Status == StatusVerifyFailed:
-		sum.AcceptBlocker = failedVerification
-	case missingExecutionSnapshot(proj, items):
-		sum.AcceptBlocker = "未找到执行时的参数快照，不能验收"
-	case proj.hasUnsettledRun:
-		sum.AcceptBlocker = "工程关联的执行或调测尚未结束或记录不完整"
-	default:
-		sum.CanAccept = true
-	}
-	return sum
-}
-
 func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []string {
 	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return []string{}
@@ -1600,7 +1502,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	hasPlan := proj.PlanDigest != "" && len(proj.PlanItems) != 0
 	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)
 	if hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
-		!pendingRemoval(proj.PlanItems) && (proj.Scenario != ScenarioDialingTest || canVerify) {
+		!sum.manualConfirmation && (proj.Scenario != ScenarioDialingTest || canVerify) {
 		actions = append(actions, "start")
 	}
 	if canVerify && commandAllowedStatuses["verify"][proj.Status] {

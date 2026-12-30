@@ -303,7 +303,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		if done {
-			if state != workflow.StatusPendingAcceptance || step != "verify" || item != "succeeded" || live != 0 || archive != 1 || events != 1 || audit != 1 {
+			if state != workflow.StatusPendingAcceptance || step != "accept" || item != "succeeded" || live != 0 || archive != 1 || events != 1 || audit != 1 {
 				t.Fatalf("incomplete confirmation: %s/%s/%s live=%d archive=%d events=%d audit=%d", state, step, item, live, archive, events, audit)
 			}
 		} else if state != workflow.StatusRunning || step != "deploy_run" || item != workflow.ExecStatusPendingManualConfirm || live != 1 || archive != 0 || events != 0 || audit != 0 {
@@ -887,7 +887,7 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"retained", "attempted", "verifying", "verify_failed", "pending_acceptance", "running", "failed", "stopped", "bound"} {
+	for _, mode := range []string{"retained", "attempted", "pending_verification", "verifying", "verify_failed", "pending_acceptance", "running", "failed", "stopped", "bound"} {
 		t.Run(mode, func(t *testing.T) {
 			id, path := seed(t)
 			switch mode {

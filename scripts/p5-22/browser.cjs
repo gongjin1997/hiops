@@ -206,7 +206,7 @@ async function settle() {
   await wait(
     () =>
       (latest &&
-        ['pending_acceptance', 'accepted', 'failed', 'stopped'].includes(latest.status) &&
+        ['pending_verification', 'pending_acceptance', 'accepted', 'failed', 'stopped'].includes(latest.status) &&
         (!verifyStart || latest.summary?.canAccept || latest.status === 'failed')) ||
       (latest?.planItems?.some((i) => i.executionStatus === 'pending_manual_confirm') &&
         latest?.planItems?.every((i) => !['running', 'pending'].includes(i.executionStatus))),
@@ -215,6 +215,7 @@ async function settle() {
   if (latest.status === 'failed' || latest.status === 'stopped')
     throw Error('unexpected ' + latest.status + ' in ' + phase)
   check(
+    latest.status === 'pending_verification' ||
     latest.status === 'pending_acceptance' ||
       latest.planItems?.some((i) => i.executionStatus === 'pending_manual_confirm'),
     'execution settled as expected',
@@ -998,7 +999,7 @@ async function retryCase() {
   await delay(380)
   await save('retry-confirm')
   await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
-  await waitForDetail((p) => p.status === 'pending_acceptance', 95000)
+  await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('retry-after')
   const immediate = await observe.frame(project, 'retry-first-read')
   const firstRows = await rendered(immediate.project, 1)
@@ -1158,7 +1159,7 @@ async function disconnectCase() {
   await button('重试失败项', dlg()).waitFor()
   await delay(350)
   await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
-  await waitForDetail((p) => p.status === 'pending_acceptance', 95000)
+  await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('disconnect-recovered')
 
   return {
@@ -1192,7 +1193,7 @@ function negativeChecks(a, extra) {
   } else if (mode === 'disconnect') {
     const cfg = p.plan.find((x) => x.serviceName === 'cfg-core')
     check(
-      p.status === 'pending_acceptance' &&
+      p.status === 'pending_verification' &&
         p.plan.length === 6 &&
         p.plan.every((i) => i.executionStatus === 'succeeded') &&
         a.inventory.length === 6 &&
@@ -1220,7 +1221,7 @@ function negativeChecks(a, extra) {
     const first = fail.project.plan.find(report),
       last = p.plan.find(report)
     check(
-      p.status === 'pending_acceptance' &&
+      p.status === 'pending_verification' &&
         p.plan.length === 6 &&
         p.plan.every((i) => i.executionStatus === 'succeeded') &&
         a.inventory.length === 6 &&
@@ -1261,7 +1262,7 @@ function negativeChecks(a, extra) {
 
 // Capture the rendered table independently of the JSON backing the page.
 async function rendered(p, n) {
-  const labels = { pending_acceptance: '待验收', accepted: '已验收', failed: '失败', stopped: '已停止' }
+  const labels = { pending_verification:'待调测',pending_acceptance: '待验收', accepted: '已验收', failed: '失败', stopped: '已停止' }
   const body = await text()
   const out = { status: labels[p.status], rows: [] }
   check(!!out.status && body.includes(out.status), 'visible project status ' + out.status)

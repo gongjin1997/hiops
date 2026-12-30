@@ -182,8 +182,8 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	var retried workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, &retried)
 	finalProj := waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if finalProj.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("B18: expected project to succeed into pending_acceptance after retry from stopped, got %q", finalProj.Status)
+	if finalProj.Status != workflow.StatusPendingVerification {
+		t.Fatalf("B18: expected project to succeed into pending_verification after retry from stopped, got %q", finalProj.Status)
 	}
 }
 
@@ -360,9 +360,9 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatalf("B19 Case 3: expected retry to reuse original run %q via RetryRun, got new run %q", origRunID, retriedB.ExecutionRunID)
 	}
 	settledB := waitProjectSettled(t, h, projB.ID, 30*time.Second)
-	if settledB.Status != workflow.StatusPendingAcceptance {
+	if settledB.Status != workflow.StatusPendingVerification {
 		raw, _ := json.Marshal(settledB.PlanItems)
-		t.Fatalf("B19 Case 3: expected pending_acceptance after retry, got %q items=%s", settledB.Status, string(raw))
+		t.Fatalf("B19 Case 3: expected pending_verification after retry, got %q items=%s", settledB.Status, string(raw))
 	}
 	if len(settledB.PlanItems[0].Attempts) < 2 {
 		t.Fatalf("B19 Case 3: expected >= 2 attempts recorded in history on reused run, got %+v", settledB.PlanItems[0].Attempts)

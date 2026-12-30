@@ -30,6 +30,7 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
       'planned',
       'running',
       'stopped',
+      'pending_verification',
       'verifying',
       'verify_failed',
       'pending_acceptance',
@@ -38,6 +39,11 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
       'abandoned',
     ])
     expect(statusOf('project', 'planned')).toEqual({ tone: 'neutral', label: '已生成计划' })
+    expect(statusOf('project', 'pending_verification')).toEqual({
+      tone: 'warning',
+      label: '待调测',
+    })
+    expect(statusOf('project', 'pending_acceptance')).toEqual({ tone: 'warning', label: '待验收' })
     expect(statusOf('project', 'accepted')).toEqual({ tone: 'success', label: '已验收' })
   })
 

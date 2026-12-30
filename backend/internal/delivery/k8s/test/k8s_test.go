@@ -618,8 +618,8 @@ users:
 			t.Fatalf("start %s failed (%d): %s", name, r.StatusCode, b)
 		}
 		out := advanceUntilProjectSettled(t, h, envID, proj.ID, 15*time.Second)
-		if out["status"] != "pending_acceptance" {
-			t.Fatalf("expected project %s status=pending_acceptance after async K8s deploy, got %v", name, out["status"])
+		if out["status"] != "pending_verification" {
+			t.Fatalf("expected project %s status=pending_verification after async K8s deploy, got %v", name, out["status"])
 		}
 		return out
 	}

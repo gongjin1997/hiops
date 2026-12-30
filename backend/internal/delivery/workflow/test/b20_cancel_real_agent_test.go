@@ -707,9 +707,9 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 		t.Fatalf("expected retry to reuse original executionRunId %q, got %q", origRunID, retried.ExecutionRunID)
 	}
 	settled := waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if settled.Status != workflow.StatusPendingAcceptance || settled.ExecutionRunID != origRunID {
+	if settled.Status != workflow.StatusPendingVerification || settled.ExecutionRunID != origRunID {
 		raw, _ := json.Marshal(settled.PlanItems)
-		t.Fatalf("expected pending_acceptance on reused run %q, got status=%q run=%q items=%s",
+		t.Fatalf("expected pending_verification on reused run %q, got status=%q run=%q items=%s",
 			origRunID, settled.Status, settled.ExecutionRunID, string(raw))
 	}
 	if len(findItem(settled.PlanItems, "net-a").Attempts) < 2 {
@@ -993,8 +993,8 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 		t.Fatalf("Case A: retry should reuse original run %q, got %q", runA, retriedA.ExecutionRunID)
 	}
 	settledA := waitProjectSettled(t, h, pA.ID, 25*time.Second)
-	if settledA.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("Case A: expected pending_acceptance after retry, got %q", settledA.Status)
+	if settledA.Status != workflow.StatusPendingVerification {
+		t.Fatalf("Case A: expected pending_verification after retry, got %q", settledA.Status)
 	}
 	if lockCount(runA) != 0 {
 		t.Fatalf("Case A: lock leaked after retry completion: %d", lockCount(runA))

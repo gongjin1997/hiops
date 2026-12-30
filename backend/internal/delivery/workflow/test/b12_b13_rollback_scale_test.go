@@ -118,7 +118,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	}, http.StatusCreated, &pDeploy)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pDeploy.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pDeploy.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pDeploy.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pDeploy.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("deploy 1.0.0 failed: %+v", s.PlanItems)
 	}
 
@@ -130,7 +130,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	}, http.StatusCreated, &pUpg)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pUpg.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pUpg.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("upgrade 1.1.0 failed: %+v", s.PlanItems)
 	}
 
@@ -171,7 +171,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 
 	// Execute rollback!
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("rollback failed: %+v", s.PlanItems)
 	}
 
@@ -203,7 +203,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 //   - scaleOut emits a warning without removing it;
 //   - full deploy generates 1 ActionRemove item; without uninstall script it enters pending_manual_confirm,
 //     confirm-removed (reason optional) archives a delivery_remove event, deletes from delivery_live_inventory
-//     (count 3 -> 2), and advances the project to pending_acceptance;
+//     (count 3 -> 2), and advances the project to pending_verification;
 //
 // 3) The target version's uninstall must never run on a host still on 1.0.0.
 func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
@@ -272,7 +272,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}, http.StatusCreated, &pInit)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pInit.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+	if s := waitProjectSettled(t, h, pInit.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("init deploy failed: %+v", s.PlanItems)
 	}
 
@@ -376,13 +376,13 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}
 
 	// Confirm removed without a reason (the reason is optional) -> inventory drops 3 -> 2,
-	// delivery_remove event archived, project -> pending_acceptance!
+	// delivery_remove event archived, project -> pending_verification!
 	var afterConfirm workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
 		"planItemId": remItemID, "reason": "",
 	}, http.StatusOK, &afterConfirm)
-	if afterConfirm.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("B13 Case 2: expected pending_acceptance after confirming removal, got %s", afterConfirm.Status)
+	if afterConfirm.Status != workflow.StatusPendingVerification {
+		t.Fatalf("B13 Case 2: expected pending_verification after confirming removal, got %s", afterConfirm.Status)
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
 		"planItemId": remItemID, "reason": "重复确认",
@@ -487,7 +487,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	var done workflow.Project
 	h.API(http.MethodGet, base, nil, http.StatusOK, &done)
 	removed := findPlanItem(t, done.PlanItems, "web-svc", hosts[1])
-	if done.Status != workflow.StatusPendingAcceptance || removed.ExecutionStatus != execution.StatusSucceeded ||
+	if done.Status != workflow.StatusPendingVerification || removed.ExecutionStatus != execution.StatusSucceeded ||
 		strings.Contains(removed.Reason, "请") || strings.Contains(removed.Reason, "需人工") || len(done.Warnings) != 0 {
 		t.Errorf("confirmation still actionable: status=%s item=%s reason=%s warnings=%v", done.Status, removed.ExecutionStatus, removed.Reason, done.Warnings)
 	}
@@ -561,7 +561,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s1 := waitProjectSettled(t, h, p1.ID, 20*time.Second)
-	if s1.Status != workflow.StatusPendingAcceptance {
+	if s1.Status != workflow.StatusPendingVerification {
 		t.Fatalf("B23 Case 1: initial SQL deploy failed: %+v", s1.PlanItems)
 	}
 	if len(s1.PlanItems) != 1 || !strings.Contains(s1.PlanItems[0].Reason, "影响 2 行") || !strings.Contains(s1.PlanItems[0].Reason, "耗时") {
@@ -677,7 +677,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	sConcA := waitProjectSettled(t, h, pConcA.ID, 20*time.Second)
 	sConcB := waitProjectSettled(t, h, pConcB.ID, 20*time.Second)
 	wg.Wait()
-	if sConcA.Status != workflow.StatusPendingAcceptance || sConcB.Status != workflow.StatusPendingAcceptance {
+	if sConcA.Status != workflow.StatusPendingVerification || sConcB.Status != workflow.StatusPendingVerification {
 		t.Fatalf("B23 Case 3: expected both concurrent SQL projects to succeed, got A=%q(%s) B=%q(%s)",
 			sConcA.Status, sConcA.PlanItems[0].LastError, sConcB.Status, sConcB.PlanItems[0].LastError)
 	}
@@ -859,7 +859,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 		}
 		plan := makeRegressionPlan(t, h, v, "apply-"+v.Version, action, sel...)
 		runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
-		if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingVerification {
 			t.Fatalf("deploy %s: %s, %v", v.Version, p.Status, p.PlanItems)
 		}
 	}
@@ -989,7 +989,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
 	checkBudget("start", started.SuggestedTimeoutSeconds, started.RolloutPolicies)
 	checkRollbackInputs(t, h, started.ExecutionRunID, pv)
-	if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatalf("rollback: %s %v", p.Status, p.PlanItems)
 	}
 	checkRollbackState(t, h, schema, pv, true)
@@ -1048,7 +1048,7 @@ func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 		t.Errorf("fresh snapshot did not rebuild SQL inputs")
 	}
 	checkRollbackInputs(t, h, retry.ExecutionRunID, pv)
-	if p = waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	if p = waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatalf("retry: %s %v", p.Status, p.PlanItems)
 	}
 	checkRollbackState(t, h, schema, pv, true)
@@ -1344,7 +1344,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	retry := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": true})
 	checkRegistration(pv[1])
 	checkRemovalInputs(t, h, retry.ExecutionRunID, map[string]version.ProductVersion{hosts[2]: pv[1]})
-	if p = waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	if p = waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatalf("retry status=%s warnings=%v items=%v", p.Status, p.Warnings, p.PlanItems)
 	}
 	if !slices.Equal(p.Warnings, want) {
@@ -1746,7 +1746,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 			t.Errorf("kernel step for version %s used wrong policy: %+v", v.Version, policy)
 		}
 	}
-	if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatalf("multi-version rollback failed: %s", p.Status)
 	}
 	for i, v := range []version.ProductVersion{pv[0], pv[0], pv[1]} {
