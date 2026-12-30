@@ -19,9 +19,9 @@ import { DeployFields } from '../deploySteps/Fields'
 import { StartWorkflow } from '../StartWorkflow'
 import { WorkflowSteps, RevisionNotice } from '../WorkflowSteps'
 import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from '../deploySteps/model'
-import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useRequiredEnvId } from '@/lib/env'
 import { useCursorPager, useDisplayedPage, useListState, localPage } from '@/lib/list'
-import { enc } from '@/lib/request/client'
+import { workflowRunHref } from '@/lib/executions/links'
 import { compact } from '@/lib/utils'
 import {
   releaseKeys,
@@ -85,14 +85,13 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
   const page = useDisplayedPage(scope, current, query.isFetching && !query.error)
   const pager = useCursorPager({ before: before ?? '', setBefore }, current?.nextCursor)
   const stale = !current
-  const runHref = (id: string) => envHref(env, `apps/workflows/runs/${enc(id)}`)
   const runCols: Column<FlowRunRow>[] = [
     {
       key: 'at',
       title: W.runCols.createdAt,
       width: TIME_WIDTH,
       render: (_, r) => (
-        <NameLink disabled={stale} to={runHref(r.id)}>
+        <NameLink disabled={stale} to={workflowRunHref(env, r.id)}>
           <Time value={r.createdAt} />
         </NameLink>
       ),
@@ -462,7 +461,7 @@ function Workspace({ session }: { session: Session }) {
         return run ? (
           <span className="inline-flex items-center gap-2">
             <Status domain="workflowRun" value={run.state} />
-            <NameLink to={envHref(env, `apps/workflows/runs/${enc(run.id)}`)}>
+            <NameLink to={workflowRunHref(env, run.id)}>
               <Time value={run.createdAt} />
             </NameLink>
           </span>

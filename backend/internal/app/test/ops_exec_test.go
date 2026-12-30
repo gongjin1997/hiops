@@ -15,6 +15,7 @@ import (
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
+	"hiops/internal/deploy/flow"
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
 
@@ -711,30 +712,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host=nobody", nil, viewerCookie, 404, nil)
 
-	// 作业和编排按类型打开；发布在发布记录里看，内核里的运行只凭编号。
-	for _, probe := range []struct{ typ, id string }{
-		{executions.ExecTypeOpsJob, "exec-ops-1"},
-		{executions.ExecTypeWorkflowRun, "exec-flow-1"},
-	} {
-		var det map[string]any
-		identityRequest(t, h, "GET", "/api/v1/environments/main/executions/"+probe.typ+"/"+probe.id, nil, viewerCookie, 200, &det)
-		if det["id"] != probe.id || det["type"] != probe.typ {
-			t.Fatalf("unexpected detail for %s/%s: %+v", probe.typ, probe.id, det)
-		}
-		if det["actor"] != "initial-admin" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
-			t.Errorf("missing shared fields or unfiltered detail for %s: %+v", probe.id, det)
-		}
-		if probe.typ == executions.ExecTypeOpsJob {
-			if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {
-				t.Errorf("job metadata and log: %+v", det)
-			}
-		} else if det["name"] != "夜间编排 #r1" || det["endedAt"] != nil || det["revision"] != float64(1) {
-			t.Errorf("workflow without a recorded end: %+v", det)
-		}
+	const jobsPath = "/api/v1/environments/main/ops/jobs/"
+	const workflowsPath = "/api/v1/environments/main/workflows/runs/"
+	var det map[string]any
+	identityRequest(t, h, "GET", jobsPath+"exec-ops-1", nil, viewerCookie, 200, &det)
+	if det["envId"] != "main" || det["id"] != "exec-ops-1" || det["type"] != executions.ExecTypeOpsJob || det["actor"] != "initial-admin" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
+		t.Errorf("missing metadata or unfiltered job: %+v", det)
 	}
-
-	for _, path := range []string{"/release/exec-rel-1", "/ops_job/exec-ops-1?follow=false", "/workflow_run/exec-flow-1?after=1", "/ops_job/exec-ops-1?bad=%ZZ"} {
-		identityRequest(t, h, "GET", executionsPath+path, nil, viewerCookie, 400, nil)
+	if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {
+		t.Errorf("job metadata and log: %+v", det)
+	}
+	for _, suffix := range []string{"?follow=false", "?after=1", "?bad=%ZZ"} {
+		identityRequest(t, h, "GET", jobsPath+"exec-ops-1"+suffix, nil, viewerCookie, 400, nil)
+	}
+	var finalFlow flow.WorkflowRunDetail
+	identityRequest(t, h, "GET", workflowsPath+"exec-flow-1", nil, viewerCookie, 200, &finalFlow)
+	if finalFlow.Run.Spec.Name != "夜间编排" || finalFlow.Run.EndedAt != nil || finalFlow.Run.Revision != 1 {
+		t.Fatalf("workflow: %+v", finalFlow.Run)
+	}
+	for _, old := range []string{"/release/exec-rel-1", "/ops_job/exec-ops-1", "/workflow_run/exec-flow-1"} {
+		identityRequest(t, h, "GET", executionsPath+old, nil, viewerCookie, 404, nil)
 	}
 
 	for _, id := range []string{"exec-stack-1", "exec-eng-1"} {
@@ -755,9 +752,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		('main','exec-waiting','exec-flow-tpl',1,'initial-admin','running','ik-exec-3','fp-exec-3')`)
 	execSQL(`INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES
 		('main','exec-waiting','approve','checkpoint','waiting')`)
-	var workflow executions.ExecutionRecordDetail
-	identityRequest(t, h, "GET", executionsPath+"/workflow_run/exec-waiting", nil, viewerCookie, 200, &workflow)
-	if steps := workflow.Steps; len(steps) != 1 || steps[0].Status != "waiting" {
+	var workflow flow.WorkflowRunDetail
+	identityRequest(t, h, "GET", workflowsPath+"exec-waiting", nil, viewerCookie, 200, &workflow)
+	if steps := workflow.Steps; len(steps) != 1 || steps[0].State != "waiting" {
 		t.Errorf("waiting checkpoint lost its status: %+v", steps)
 	}
 	for status, want := range map[string]string{

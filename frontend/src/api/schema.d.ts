@@ -1561,35 +1561,12 @@ export interface ExecutionCreateStep {
   stepKey: string;
 }
 
-export interface ExecutionRecordDetail {
-  actor: string;
-  endedAt?: string;
-  id: string;
-  jobGroup?: string;
-  name: string;
-  revision?: number;
-  runningLog?: string;
-  startedAt: string;
-  status: string;
-  steps?: ExecutionRecordStep[];
-  template?: string;
-  type: string;
-}
-
 export interface ExecutionRecordPage {
   countsByType?: Record<string, number>;
   items?: ExecutionRecordView[];
   limit: number;
   offset: number;
   total: number;
-}
-
-export interface ExecutionRecordStep {
-  key: string;
-  kind: string;
-  reason: string;
-  releaseId?: string;
-  status: string;
 }
 
 export interface ExecutionRecordView {
@@ -2206,6 +2183,19 @@ export interface InventoryProject {
   name: string;
   signedAt?: string;
   status: string;
+}
+
+export interface JobRecordDetail {
+  actor: string;
+  endedAt?: string;
+  envId: string;
+  id: string;
+  jobGroup?: string;
+  name: string;
+  runningLog?: string;
+  startedAt: string;
+  status: string;
+  type: string;
 }
 
 export interface K8sDriftCheckRequest {
@@ -5121,8 +5111,8 @@ export interface APIPaths {
   "/environments/{environment}/executions/{id}/actions/{action}": {
     post: { operationId: "postEnvironmentsEnvironmentExecutionsIdActionsAction"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/executions/{type}/{id}": {
-    get: { operationId: "getEnvironmentsEnvironmentExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions/{id}/events": {
+    get: { operationId: "getEnvironmentsEnvironmentExecutionsIdEvents"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/calls": {
     get: { operationId: "getEnvironmentsEnvironmentGatewayCalls"; scope: "environment"; error: ErrorEnvelope };
@@ -5374,6 +5364,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/jobs/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentOpsJobsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/scripts": {
     get: { operationId: "getEnvironmentsEnvironmentOpsScripts"; scope: "environment"; error: ErrorEnvelope };

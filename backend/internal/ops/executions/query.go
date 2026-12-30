@@ -18,13 +18,13 @@ import (
 const kernelRows = `SELECT id,
  CASE WHEN kind='template' THEN 'deploy_stack'
       WHEN kind IN ('delivery_plan','delivery_verify') THEN 'delivery_plan' ELSE 'ops_job' END,
- kind,'/executions/', status, COALESCE(started_at,created_at), finished_at, name,
+ kind,'kernel', status, COALESCE(started_at,created_at), finished_at, name,
  COALESCE(NULLIF(service_name,''),name), actor,
  COALESCE(NULLIF(manual_reason,''),NULLIF(error_message,''),NULLIF(summary_json::text,'{}'),'')
  FROM `
 
 const jobStatus = `CASE status WHEN 'success' THEN 'succeeded' WHEN 'fail' THEN 'failed' ELSE status END`
-const jobRows = `SELECT id,'ops_job','','/executions/ops_job/',` + jobStatus + `,
+const jobRows = `SELECT id,'ops_job','','job',` + jobStatus + `,
  started_at,finished_at,name,kind,requester,kind
  FROM `
 
@@ -33,26 +33,33 @@ func standaloneJobs(prefixArg string) string {
 	return `run_id IS NULL AND NOT starts_with(fingerprint,` + prefixArg + `)`
 }
 
-const checkRows = `SELECT r.id,'ops_job','service_check','/check-runs/',
+const checkRows = `SELECT r.id,'ops_job','service_check','check',
  CASE r.status WHEN 'passed' THEN 'succeeded' WHEN 'timeout' THEN 'failed' ELSE r.status END,
  r.started_at,r.finished_at,COALESCE(NULLIF(c.name,''),NULLIF(r.check_id,''),r.id),
  COALESCE(NULLIF(r.trigger_ref,''),r.check_id,''),r.started_by,r.summary
  FROM observe_check_runs r LEFT JOIN observe_checks c ON c.environment_id=r.environment_id AND c.id=r.check_id
  WHERE r.environment_id=$1 AND r.trigger_type IN ('manual','periodic','stack')`
 
-const flowName = `COALESCE(t.name,r.template)||' #r'||r.revision`
-const flowFrom = `FROM flow_runs r LEFT JOIN flow_templates t ON t.environment_id=r.environment_id AND t.id=r.template
+const workflowRows = `SELECT r.id,'workflow_run','','workflow',r.state,
+ r.created_at,r.ended_at,t.name||' #r'||r.revision,r.template,r.owner_id,'编排版本 r'||r.revision
+ FROM flow_runs r JOIN flow_templates t ON t.environment_id=r.environment_id AND t.id=r.template
  WHERE r.environment_id=$1`
-const workflowRows = `SELECT r.id,'workflow_run','','/executions/workflow_run/',r.state,
- r.created_at,r.ended_at,` + flowName + `,r.template,r.owner_id,'编排版本 r'||r.revision ` + flowFrom
 
-const releaseRows = `SELECT id,'release','','/releases/',
+const releaseRows = `SELECT id,'release','','release',
  CASE WHEN status IN ('queued','running') AND id IN
   (SELECT release_id FROM release_tasks WHERE result_uncertain)
  THEN 'unconfirmed' ELSE status END,created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at END,
  name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
  FROM release_records WHERE environment_id=$1`
+
+var detailPaths = map[string]string{
+	"kernel":   "/executions/",
+	"workflow": "/workflows/runs/",
+	"job":      "/ops/jobs/",
+	"release":  "/releases/",
+	"check":    "/check-runs/",
+}
 
 type recordQuery struct {
 	env             string
@@ -120,7 +127,7 @@ func (q recordQuery) records(prefix string) (string, []any) {
 	}
 	match(q.object, "id", "name", "object")
 	match(q.keyword, "id", "name", "object", "actor", "summary")
-	return common + `sources(id,typ,kind,route,status,started,finished,name,object,actor,summary) AS NOT MATERIALIZED (` +
+	return common + `sources(id,typ,kind,source,status,started,finished,name,object,actor,summary) AS NOT MATERIALIZED (` +
 		strings.Join(parts, "\nUNION ALL\n") + `), matching AS NOT MATERIALIZED (SELECT * FROM sources WHERE ` + where + `) `, args
 }
 
@@ -142,14 +149,14 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		p.CountsByType[typ] = 0
 	}
 	err := s.readRecords(ctx, tx, q, func(base string, args []any) error {
-		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按路由关联。
-		stmt := base + `, keys AS (SELECT id,typ,started,route FROM matching), batch AS (
- SELECT id,route FROM keys ORDER BY started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC
+		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按来源关联。
+		stmt := base + `, keys AS (SELECT id,typ,started,source FROM matching), batch AS (
+ SELECT id,source FROM keys ORDER BY started DESC,id COLLATE "C" DESC,source COLLATE "C" DESC
  LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2) + `), page AS (
- SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,actor,summary
- FROM batch JOIN sources USING(id,route))
+ SELECT id,typ AS type,kind,source,status,started AS "startedAt",finished AS "finishedAt",name,object,actor,summary
+ FROM batch JOIN sources USING(id,source))
  SELECT (SELECT COALESCE(json_object_agg(typ,n),'{}') FROM (SELECT typ,count(*) n FROM keys GROUP BY typ) totals),
- (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC),'[]') FROM page)`
+ (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,source COLLATE "C" DESC),'[]') FROM page)`
 		if q.host != "" {
 			stmt += " FROM selected_host"
 		}
@@ -169,7 +176,7 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		n := min(limit, p.Total-offset)
 		rows := make([]struct {
 			ExecutionRecordView
-			Kind, Route string
+			Kind, Source string
 		}, 0, n)
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return err
@@ -183,7 +190,11 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 				finish := row.FinishedAt.UTC()
 				row.FinishedAt = &finish
 			}
-			row.DetailPath = prefix + item.Route + url.PathEscape(row.ID)
+			path, ok := detailPaths[item.Source]
+			if !ok {
+				return errors.New("未知的执行记录来源")
+			}
+			row.DetailPath = prefix + path + url.PathEscape(row.ID)
 			row.TypeLabel = validExecutionTypes[row.Type]
 			switch item.Kind {
 			case "service_check":

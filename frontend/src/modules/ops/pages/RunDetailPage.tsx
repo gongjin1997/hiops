@@ -20,8 +20,8 @@ import {
 } from '../api'
 import { hostAction } from '@/lib/executions/hostActions'
 import { canRetryRun, isRunning, needsResolution } from '@/lib/executions/state'
-import { isRecordType, validRunId } from '@/lib/executions/links'
-import { CheckDetail, RecordDetail } from './RecordDetail'
+import { validRunId } from '@/lib/executions/links'
+import { CheckDetail, JobDetail } from './RecordDetail'
 import { collectionRows, isCollection } from '../collection'
 import { CollectionResults } from '../CollectionResults'
 import T from '../i18n/zh-CN/collect.json'
@@ -81,8 +81,7 @@ export function RunDetailPage() {
       </RequirePerm>
     )
   }
-  if (!isRecordType(source)) return <NotFound />
-  return <RecordDetail env={env} id={id} type={source} />
+  return source === 'ops_job' ? <JobDetail env={env} id={id} /> : <NotFound />
 }
 
 function KernelDetail({ env, id }: { env: string; id: string }) {

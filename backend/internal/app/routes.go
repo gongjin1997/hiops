@@ -166,11 +166,10 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		Trends:       observeSvc.Trends,
-		DB:           s.DB,
-		Routes:       s.Routes,
-		ProjectAuth:  iamSvc.Project,
-		KernelEvents: execSvc.ServeEventsSSE,
+		Trends:      observeSvc.Trends,
+		DB:          s.DB,
+		Routes:      s.Routes,
+		ProjectAuth: iamSvc.Project,
 	}.RegisterRoutes(m)
 	ops.ScriptRegistryAPI{
 		Ops:         s.OpsService(),

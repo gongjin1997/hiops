@@ -63,7 +63,7 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 			retrySQL(t, s, "INSERT INTO exec_events(seq,run_id,environment_id,event_type) VALUES (1211,'r','other','foreign')")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			req := httptest.NewRequestWithContext(ctx, "GET", "/events"+tc.query, nil)
+			req := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/environments/test/executions/r/events"+tc.query, nil)
 			if tc.last != "" {
 				req.Header.Set("Last-Event-ID", tc.last)
 			}
@@ -75,7 +75,9 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 				}
 			}
 			count.calls.Store(0)
-			s.ServeEventsSSE(w, req, "test", "r")
+			mux := http.NewServeMux()
+			s.RegisterRoutes(mux)
+			mux.ServeHTTP(w, req)
 			if w.Code != 200 || !w.Flushed || ctx.Err() != nil {
 				t.Fatalf("status=%d flush=%v err=%v", w.Code, w.Flushed, ctx.Err())
 			}
@@ -189,12 +191,14 @@ func TestExecutionEventQueryPostgres(t *testing.T) {
 	for _, tc := range []struct{ query, last string }{
 		{"?after=-1", ""}, {"?afterSeq=1", ""}, {"?after=2&after=3", ""}, {"?after=1", "bad"}, {"?after=0", "-1"}, {"?follow=oops", ""},
 	} {
-		req := httptest.NewRequest("GET", "/events"+tc.query, nil)
+		req := httptest.NewRequest("GET", "/api/v1/environments/test/executions/r/events"+tc.query, nil)
 		if tc.last != "" {
 			req.Header.Set("Last-Event-ID", tc.last)
 		}
 		w := httptest.NewRecorder()
-		s.ServeEventsSSE(w, req, "test", "r")
+		mux := http.NewServeMux()
+		s.RegisterRoutes(mux)
+		mux.ServeHTTP(w, req)
 		if w.Code != 400 || w.Flushed || strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
 			t.Errorf("无效续读条件 %v 未在写事件流前返回 400，状态 %d", tc, w.Code)
 		}

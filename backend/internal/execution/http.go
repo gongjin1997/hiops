@@ -49,6 +49,13 @@ func init() {
 				Summary:        "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
 				ResponseSchema: "ExecutionRun",
 			},
+			"GET /environments/{environment}/executions/{id}/events": {
+				QueryParameters: []map[string]any{
+					openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),
+					openapi.StringParameter("query", "after", "上次收到的事件编号，Last-Event-ID 优先", false),
+					openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
+				},
+			},
 			"POST /environments/{environment}/executions/{id}/actions/{action}": {
 				Summary:        "执行控制命令（cancel / retry / reconcile / confirm-succeeded / abandon）",
 				ResponseSchema: "CommandResult",
@@ -58,8 +65,6 @@ func init() {
 }
 
 // RegisterRoutes mounts execution kernel HTTP routes onto mux.
-// Note: GET /environments/{environment}/executions and GET /environments/{environment}/executions/{type}/{id}
-// (including .../events SSE delegation) are served cooperatively with internal/ops/executions.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
@@ -77,6 +82,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		Summary:    "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
 	}, s.handleGetRun)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: "/environments/{environment}/executions/{id}/events", StreamSSE: true,
+		Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "订阅执行事件",
+	}, s.streamEvents)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
@@ -303,9 +312,10 @@ func (s *Service) runEventPosition(ctx context.Context, envID, runID string) (st
 	return status, last, err
 }
 
-// ServeEventsSSE streams append-only execution events over text/event-stream,
+// streamEvents streams append-only execution events over text/event-stream,
 // supporting Last-Event-ID (or ?after=) resume after disconnect (P5-01 / P5-15).
-func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project, runID string) {
+func (s *Service) streamEvents(w http.ResponseWriter, r *http.Request) {
+	project, runID := r.PathValue("environment"), r.PathValue("id")
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}

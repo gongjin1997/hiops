@@ -6,7 +6,7 @@ import type {
   CheckRun,
   ExecutionAccountPage,
   ExecutionAccountView,
-  ExecutionRecordDetail,
+  JobRecordDetail,
   ExecutionRecordPage,
   FileCollectRequest,
   FileDispatchRequest,
@@ -23,7 +23,7 @@ import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
-import { validRunId, type RecordType } from '@/lib/executions/links'
+import { validRunId } from '@/lib/executions/links'
 import { detailInterval, listInterval } from '@/lib/executions/state'
 
 export const opsKeys = {
@@ -103,7 +103,7 @@ export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: s
     refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
   })
 
-type RunResources = { 'check-runs': CheckRun; executions: KernelRun }
+type RunResources = { 'check-runs': CheckRun; executions: KernelRun; 'ops/jobs': JobRecordDetail }
 
 async function readRun<K extends keyof RunResources>(
   env: string,
@@ -112,7 +112,12 @@ async function readRun<K extends keyof RunResources>(
   signal: AbortSignal,
 ) {
   const run = await api.get<RunResources[K]>(envApi(env, `/${resource}/${enc(id)}`), { signal })
-  if (run?.id !== id || run.envId !== env) throw new Error(msg.ops.runs.mismatch)
+  if (
+    run?.id !== id ||
+    run.envId !== env ||
+    (resource === 'ops/jobs' && (!('type' in run) || run.type !== 'ops_job'))
+  )
+    throw new Error(msg.ops.runs.mismatch)
   return run
 }
 
@@ -124,18 +129,12 @@ export function useCheckDetail(env: string, id: string) {
   })
 }
 
-export function useRecordDetail(env: string, type: RecordType, id: string) {
+export function useJobRecord(env: string, id: string) {
   return useQuery({
-    queryKey: [env, 'ops', 'record', type, id],
+    queryKey: [env, 'ops', 'job', id],
     staleTime: 0,
-    queryFn: async ({ signal }) => {
-      const record = await api.get<ExecutionRecordDetail>(
-        envApi(env, `/executions/${type}/${enc(id)}`),
-        { signal },
-      )
-      if (record?.id !== id || record.type !== type) throw new Error(msg.ops.runs.mismatch)
-      return record
-    },
+    queryFn: ({ signal }) => readRun(env, 'ops/jobs', id, signal),
+    refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
 }
 

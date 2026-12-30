@@ -3,7 +3,7 @@ import type { Check } from './taskTypes'
 import L from './taskMessages.json'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { executionHref } from '@/lib/executions/links'
+import { executionHref, workflowRunHref } from '@/lib/executions/links'
 import { enc } from '@/lib/request/client'
 import { incidentName } from '@/lib/overview/incidentName'
 import { labelOf } from '@/lib/status'
@@ -55,7 +55,7 @@ export function taskHref(env: string, item: AttentionItem) {
       item.key !== `workflow_checkpoint:${item.runId}:${item.stepKey}`
     )
       return
-    return envHref(env, `apps/workflows/runs/${enc(item.runId)}?step=${enc(item.stepKey)}`)
+    return workflowRunHref(env, item.runId, item.stepKey)
   }
   if (!segment(item.serviceName)) return
   if (item.type === 'manifest_revision' && item.revisionId) {

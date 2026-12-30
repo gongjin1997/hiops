@@ -191,7 +191,7 @@ func (f *jobFixture) inspect(t *testing.T, w *httptest.ResponseRecorder) executi
 		t.Fatal("unsafe detail")
 	}
 	events := httptest.NewRecorder()
-	f.kernel.ServeEventsSSE(events, httptest.NewRequest("GET", url+"/events?follow=false", nil), "main", ack.ID)
+	f.mux.ServeHTTP(events, httptest.NewRequest("GET", url+"/events?follow=false", nil))
 	if !strings.Contains(events.Body.String(), "run.created") || strings.Contains(events.Body.String(), "PRIVATE_MARK") {
 		t.Fatal("unsafe event")
 	}

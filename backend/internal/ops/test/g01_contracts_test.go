@@ -26,7 +26,8 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	doc.Operation("GET /environments/{environment}/executions")
-	doc.Operation("GET /environments/{environment}/executions/{type}/{id}")
+	doc.Operation("GET /environments/{environment}/ops/jobs/{id}")
+	doc.Operation("GET /environments/{environment}/executions/{id}/events")
 	doc.Operation("GET /environments/{environment}/ops/scripts")
 	doc.Operation("GET /environments/{environment}/ops/scripts/candidates")
 	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/deploy/flow"
 	"hiops/internal/execution"
 	"hiops/internal/ops/executions"
 	"hiops/internal/testkit/sampleproduct"
@@ -98,7 +99,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 			}
 		}
 		// Removing a transport row from the list must not remove its direct detail.
-		h.API(http.MethodGet, base+"/executions/ops_job/sub-pass", nil, 200, nil)
+		h.API(http.MethodGet, base+"/ops/jobs/sub-pass", nil, 200, nil)
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/check-runs/manual", nil, 404, nil)
 	})
 
@@ -136,9 +137,9 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	t.Run("WorkflowDetailAndCrossTypeChildren", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "n02-flow")
 		u01Exec(t, h.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'tpl','sample',1)`, env)
-		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
+		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{"name":"sample","steps":[{"key":"step","kind":"deploy","release":{"name":"子发布","application":"u01-app","artifactId":"art-sub-release","configVersionId":"cfg-sub-release","nodeIds":["n1"]}}]}')`, env)
 		u01Exec(t, h.DB, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
- VALUES($1,'wf','tpl',1,'initial-admin','succeeded','wf','a',$2)`, env, at)
+ VALUES($1,'wf','tpl',1,'initial-admin','failed','wf','a',$2)`, env, at)
 		u01SeedRelease(t, h.DB, env, "sub-release", "failed", "wf", at)
 		u01Exec(t, h.DB, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state,release_id)
  VALUES($1,'wf','step','deploy','failed','sub-release')`, env)
@@ -148,16 +149,19 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		if len(p.Items) != 1 {
 			return
 		}
-		if !strings.HasSuffix(p.Items[0].DetailPath, "/executions/workflow_run/wf") {
+		if !strings.HasSuffix(p.Items[0].DetailPath, "/workflows/runs/wf") {
 			t.Errorf("wrong workflow path %q", p.Items[0].DetailPath)
 		}
-		var detail struct {
-			ID, Name, Actor string
-			Steps           []struct{ Key, Status, ReleaseID string }
-		}
+		var detail flow.WorkflowRunDetail
 		h.API("GET", p.Items[0].DetailPath, nil, 200, &detail)
-		if detail.ID != "wf" || detail.Name != p.Items[0].Name || detail.Actor != p.Items[0].Actor || len(detail.Steps) != 1 || detail.Steps[0].Key != "step" || detail.Steps[0].Status != "failed" || detail.Steps[0].ReleaseID != "sub-release" {
-			t.Errorf("workflow detail mismatch: %+v", detail)
+		run := detail.Run
+		if run.ID != "wf" || run.Spec.Name != "sample" || run.Revision != 1 || run.Owner == "" || run.State != "failed" ||
+			len(run.Spec.Steps) != 1 || run.Spec.Steps[0].Key != "step" || len(detail.Steps) != 1 {
+			t.Fatalf("workflow revision mismatch: %+v", run)
+		}
+		step := detail.Steps[0]
+		if step.Key != "step" || step.State != "failed" || step.ReleaseID == nil || *step.ReleaseID != "sub-release" {
+			t.Errorf("missing workflow child: %+v", step)
 		}
 	})
 
@@ -253,7 +257,7 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 		query := n02Window(t, h, env, 7, 3, 1)
 		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "shared")
 		base := "/api/v1/environments/" + env
-		for offset, suffix := range []string{"/executions/shared", "/executions/ops_job/shared", "/check-runs/shared"} {
+		for offset, suffix := range []string{"/executions/shared", "/ops/jobs/shared", "/check-runs/shared"} {
 			p := n02List(t, h, env, query+fmt.Sprintf("&offset=%d&limit=1", offset))
 			if p.Total != 3 || len(p.Items) != 1 || p.Items[0].DetailPath != base+suffix {
 				t.Fatalf("unstable page %d: %+v", offset, p)
@@ -261,7 +265,7 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 			h.API("GET", base+suffix, nil, 200, nil)
 		}
 		var detail map[string]any
-		h.API("GET", base+"/executions/ops_job/older", nil, 200, &detail)
+		h.API("GET", base+"/ops/jobs/older", nil, 200, &detail)
 		if _, set := detail["endedAt"]; set || detail["name"] != "older" || detail["status"] != "succeeded" {
 			t.Fatalf("unexpected job detail without finish time: %+v", detail)
 		}

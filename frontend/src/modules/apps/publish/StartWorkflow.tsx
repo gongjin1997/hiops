@@ -3,9 +3,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { WorkflowRevisionOption, WorkflowTemplateSummary } from '@/api/schema'
 import { msg } from '@/i18n'
 import { Field, FormDrawer, RemoteSelect, useConfirm } from '@/kit'
-import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { errorText, useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
+import { workflowRunHref } from '@/lib/executions/links'
 import { isApiError } from '@/lib/request/errors'
 import { useNavigate } from '@/lib/router'
 import { useIntent } from '../intent'
@@ -110,7 +110,7 @@ export function StartWorkflow({
       onSuccess: (res) => {
         intent.reset()
         if (!current(client, session)) return
-        navigate(envHref(env, `apps/workflows/runs/${enc(res.id)}`))
+        navigate(workflowRunHref(env, res.id))
       },
     },
   )
