@@ -390,6 +390,12 @@ export const apps = {
       tabs: { execution: '执行与日志', ops: '堆栈运维', params: '执行参数' },
       runTitle: '执行情况',
       stepsTitle: '步骤列表',
+      deliver: '继续交付产品',
+      viewConfig: '查看配置中心',
+      configSummary: (count: number, changed: number) =>
+        `已处理 ${count} 项配置，变更 ${changed} 项。`,
+      configNames: (names: string[]) =>
+        `本次核对了环境参数 ${names.join('、')}。工程按产品声明读取配置中心的当前值。`,
       logsTitle: '执行事件与日志',
       facts: {
         service: '关联服务',

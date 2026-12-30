@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
+	"hiops/internal/execution"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
@@ -73,18 +74,19 @@ type rowError struct {
 
 func (e rowError) Error() string { return fmt.Sprintf("第 %d 行：%s", e.index+1, e.reason) }
 
-// Apply 在执行引擎的事务里改完一批配置项，写历史和审计，返回处理行数。
-func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.RawMessage, runID, stepID, targetID string) (int, error) {
+// Apply 在执行引擎的事务里改完一批配置项，写历史和审计，只返回处理数、写入数和明确登记的参数名。
+func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.RawMessage, runID, stepID, targetID string) (execution.ConfigChanges, error) {
 	if err := lockAuthority(ctx, tx, b); err != nil {
-		return 0, err
+		return execution.ConfigChanges{}, err
 	}
 	batch, err := open(key, b, input)
 	if err != nil {
-		return 0, err
+		return execution.ConfigChanges{}, err
 	}
 	if err = checkToken(ctx, tx, b.Actor, batch.TokenID, true); err != nil {
-		return 0, err
+		return execution.ConfigChanges{}, err
 	}
+	result := execution.ConfigChanges{Count: len(batch.Rows)}
 	ids := make([]string, 0, len(batch.Rows))
 	if err = store.InEnvironment(ctx, tx, b.Env, func() error {
 		now, err := current(ctx, tx, batch.Rows, true)
@@ -103,6 +105,7 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 		for i, row := range batch.Rows {
 			id := row.ItemID
 			if row.Parameter != "" {
+				result.ParameterNames = append(result.ParameterNames, row.Parameter)
 				if now[i].ID != "" {
 					continue
 				}
@@ -123,11 +126,12 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 		}
 		return configcenter.KeepRevision(ctx, tx, ids...)
 	}); err != nil {
-		return 0, err
+		return execution.ConfigChanges{}, err
 	}
-	return len(batch.Rows), audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
+	result.Changed = len(ids)
+	return result, audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
 		Action: "deploy.config.update", ResourceType: "config", ResourceID: targetID, Outcome: "success",
-		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": len(batch.Rows), "changed": len(ids)}})
+		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": result.Count, "changed": result.Changed}})
 }
 
 // ValidateSnapshot 在重试前核对这一批还能不能执行。

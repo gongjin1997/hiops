@@ -766,6 +766,12 @@ export interface Components {
   securitySchemes?: Record<string, unknown>;
 }
 
+export interface ConfigChanges {
+  changed: number;
+  count: number;
+  parameterNames?: string[];
+}
+
 export interface ConfigDictionaryCreateRequest {
   code: string;
   description?: string;
@@ -4087,6 +4093,7 @@ export interface StackRecord {
   canConfirm: boolean;
   canReconcile: boolean;
   canRetry: boolean;
+  configChanges?: ConfigChanges;
   createdAt: string;
   createdBy?: string;
   executionRunId: string;

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
+import { configChangeKeys } from '@/lib/query/config'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { ConfirmProvider } from '@/kit'
@@ -28,7 +29,10 @@ function mount(
     canReconcile?: boolean
     canConfirm?: boolean
     canAbandon?: boolean
+    configChanges?: { count: number; changed: number; parameterNames?: string[] }
+    runGroupId?: string
   } = {},
+  grants: string[] = [],
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -37,8 +41,9 @@ function mount(
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: ['deploy.record:read', 'deploy.stack:execute'],
+    permissions: ['deploy.record:read', 'deploy.stack:execute', ...grants],
   })
+  for (const key of configChangeKeys('lab')) client.setQueryData([...key, 'seed'], {})
   const posts: { path: string; body: unknown }[] = []
   const stack = {
     id: 'stk-1',
@@ -120,6 +125,51 @@ function mount(
   )
   return { posts, client, stack, logs }
 }
+
+const granted = ['delivery.project:read', 'delivery.project:write', 'config.item:read']
+it.each([undefined, 'bundle'])(
+  '成功后列出已提交环境参数，继续交付只带环境，组合 %s',
+  async (runGroupId) => {
+    const { posts, client } = mount(
+      'succeeded',
+      'succeeded',
+      {
+        runGroupId,
+        configChanges: { count: 3, changed: 2, parameterNames: ['DB_HOST', 'MQ_HOST'] },
+      },
+      granted,
+    )
+    expect(
+      (await screen.findByRole('link', { name: S.detailPage.deliver })).getAttribute('href'),
+    ).toBe('/console/env/lab/delivery/projects/new')
+    expect(screen.getByRole('link', { name: S.detailPage.viewConfig }).getAttribute('href')).toBe(
+      '/console/env/lab/config/items',
+    )
+    expect(screen.getByText(S.detailPage.configSummary(3, 2))).toBeTruthy()
+    expect(screen.getByText(/DB_HOST、MQ_HOST/)).toBeTruthy()
+    for (const key of configChangeKeys('lab'))
+      expect(client.getQueryState([...key, 'seed'])?.isInvalidated).toBe(true)
+    expect(posts).toHaveLength(0)
+  },
+)
+
+it.each(['failed', 'unconfirmed', 'cancelled', 'running', 'succeeded'])(
+  '未全成功或无创建权限时不引导发起交付 %s',
+  async (status) => {
+    const { posts, client } = mount(
+      status,
+      status,
+      { configChanges: { count: 2, changed: 0, parameterNames: ['DB_PORT'] } },
+      status === 'succeeded' ? [] : granted,
+    )
+    await screen.findByText(/DB_PORT/)
+    expect(screen.queryByRole('link', { name: S.detailPage.deliver })).toBeNull()
+    if (status === 'succeeded') expect(screen.queryByText(S.detailPage.viewConfig)).toBeNull()
+    for (const key of configChangeKeys('lab'))
+      expect(client.getQueryState([...key, 'seed'])?.isInvalidated).toBe(false)
+    expect(posts).toHaveLength(0)
+  },
+)
 
 it('待核对的堆栈直接给出核对、确认成功、确认失败，确认理由选填（P-08）', async () => {
   const { posts } = mount('unconfirmed', 'unconfirmed', {

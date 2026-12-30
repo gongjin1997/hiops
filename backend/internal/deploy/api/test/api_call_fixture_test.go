@@ -54,8 +54,8 @@ func newAPIFixture(t *testing.T) *apiFixture {
 
 func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 	reg := execution.NewRegistry()
-	execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{UpdateConfig: func(context.Context, *sql.Tx, execution.DispatchRequest) (int, error) {
-		return 0, errors.New("unrelated executor")
+	execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{UpdateConfig: func(context.Context, *sql.Tx, execution.DispatchRequest) (execution.ConfigChanges, error) {
+		return execution.ConfigChanges{}, errors.New("unrelated executor")
 	}})
 	reg.MustRegister(f.platform)
 	routes := httpx.NewRouteRegistry(nil)

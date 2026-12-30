@@ -101,6 +101,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 
 func (s *Service) attachRun(st *StackRecord, run execution.Run) {
 	st.ResolutionOptions = s.ExecutionService.AvailableResolutions(run)
+	st.ConfigChanges = run.ConfigChanges()
 	st.Run, st.Status, st.CanRetry = &run, run.Status, run.CanRetry()
 }
 

@@ -1,14 +1,17 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import type { Target } from '@/api/schema'
-import { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { configChangeKeys } from '@/lib/query/config'
+import { projectCreateHref } from '@/lib/env/product'
+import { useEffect, useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { useParams } from '@/lib/router'
+import { Link, useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
-import { useRequiredEnvId } from '@/lib/env'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatActorName, middleEllipsis } from '@/lib/format'
 import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
@@ -34,6 +37,7 @@ import {
   LOADED,
   Loading,
   Mono,
+  Notice,
   ObjectSummary,
   Panel,
   PaneSection,
@@ -83,6 +87,16 @@ export function StackDetailPage() {
 
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
+  const client = useQueryClient()
+  const changes =
+    !stackQuery.error && stack?.id === id && stack?.run?.id === stack?.executionRunId
+      ? stack?.configChanges
+      : undefined
+  const changed = changes?.changed
+  useEffect(() => {
+    if (changed)
+      for (const queryKey of configChangeKeys(env)) void client.invalidateQueries({ queryKey })
+  }, [client, env, id, stack?.executionRunId, changed])
   usePageCrumbs([stack && { label: stack.name }])
   const running = isRunning(stack?.status)
   const logsQuery = useStackLogs(env, !stackQuery.error && tab === 'execution' ? stack : undefined)
@@ -284,6 +298,13 @@ export function StackDetailPage() {
         title={D.runTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
+            {stack.status === 'succeeded' &&
+              !perms.error &&
+              perms.all('delivery.project:read', 'delivery.project:write') && (
+                <Button asChild>
+                  <Link to={projectCreateHref(env)}>{D.deliver}</Link>
+                </Button>
+              )}
             {canExec && stack.canReconcile && (
               <Button
                 variant="outline"
@@ -339,6 +360,19 @@ export function StackDetailPage() {
       >
         {tab === 'execution' && (
           <div className="flex flex-col gap-4">
+            {changes && (
+              <Notice
+                type="info"
+                title={D.configSummary(changes.count, changes.changed)}
+                action={
+                  !perms.error && perms.has('config.item:read') ? (
+                    <Link to={envHref(env, 'config/items')}>{D.viewConfig}</Link>
+                  ) : undefined
+                }
+              >
+                {!!changes.parameterNames?.length && D.configNames(changes.parameterNames)}
+              </Notice>
+            )}
             {stack.runGroupId && (
               <>
                 <SectionTitle>{L.members}</SectionTitle>

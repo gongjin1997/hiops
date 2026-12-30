@@ -109,6 +109,7 @@ type StackInfo struct {
 // StackRecord 是建栈、操作和详情使用的完整堆栈。
 type StackRecord struct {
 	StackInfo
+	ConfigChanges *execution.ConfigChanges `json:"configChanges,omitempty" label:"已提交的配置变更"`
 	execution.ResolutionOptions
 	Members    []StackMember     `json:"members,omitempty"`
 	Parameters map[string]string `json:"parameters,omitempty"`

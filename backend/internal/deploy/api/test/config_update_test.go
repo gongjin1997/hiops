@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -463,6 +464,9 @@ func TestUpdateConfigGroupAndComponentPostgres(t *testing.T) {
 	if st.Status != execution.StatusSucceeded || st.Run == nil || len(st.Run.Steps) != 1 || !strings.HasPrefix(st.Run.Steps[0].StepKey, "left:") {
 		t.Fatal("group did not commit the prepared member")
 	}
+	if st.ConfigChanges == nil || st.ConfigChanges.Count != 1 || st.ConfigChanges.Changed != 1 || len(st.ConfigChanges.ParameterNames) != 0 {
+		t.Fatalf("existing configuration must not advertise new parameters: %+v", st.ConfigChanges)
+	}
 	assertConfigRow(t, db, "first", "false", 1)
 }
 
@@ -638,11 +642,21 @@ func TestTemplateOutputsToSitePlanPostgres(t *testing.T) {
 	id := configSave(t, h, b)
 	writeFixture(t, db, `INSERT INTO config_items(id,service_name,key,value) VALUES ('other','legacy','DB_JDBC_URL','other')`)
 	run := stepMap{"templateId": id, "parameters": stepMap{"DB_JDBC_URL": endpoint}}
-	for range 2 {
+	for _, changed := range []int{3, 0} {
 		var stack api.StackRecord
 		configHTTP(t, h, "POST", base+"/stacks", run, 202, &stack, nil)
 		if stack.Status != execution.StatusSucceeded {
 			t.Fatalf("preparation failed: %s", stack.Status)
+		}
+		var detail api.StackRecord
+		configHTTP(t, h, "GET", base+"/stacks/"+stack.ID, nil, 200, &detail, nil)
+		for _, receipt := range []*execution.ConfigChanges{stack.ConfigChanges, detail.ConfigChanges} {
+			if receipt == nil || receipt.Count != 3 || receipt.Changed != changed || !slices.Equal(receipt.ParameterNames, []string{"DB_JDBC_URL", "MQ_ENABLED", "SERVICE_PORT_BASE"}) {
+				t.Fatalf("unexpected committed changes: %+v", receipt)
+			}
+		}
+		if stack.Run == nil || len(stack.Run.Steps) != 1 || len(stack.Run.Steps[0].Targets) != 1 || bytes.Contains(stack.Run.Steps[0].Targets[0].Receipt, []byte(endpoint)) {
+			t.Fatal("missing receipt or parameter value in receipt")
 		}
 	}
 	var ok bool
@@ -705,8 +719,8 @@ func TestTemplateOutputsGuardAndRollbackPostgres(t *testing.T) {
  CREATE TRIGGER fail_insert BEFORE INSERT ON config_item_revisions FOR EACH ROW EXECUTE FUNCTION reject_first()`)
 	id := configSave(t, h, prepare(0, configRow("existing", "new"), publish))
 	stack := configStack(t, h, id)
-	if stack.Status != execution.StatusFailed {
-		t.Fatalf("expected failed step, got %s", stack.Status)
+	if stack.Status != execution.StatusFailed || stack.ConfigChanges != nil {
+		t.Fatalf("expected failed step without published parameters, got %s", stack.Status)
 	}
 	assertConfigRow(t, db, "existing", "old", 0)
 	var count int
@@ -717,6 +731,9 @@ func TestTemplateOutputsGuardAndRollbackPostgres(t *testing.T) {
 	configHTTP(t, h, "POST", base+"/stacks/"+stack.ID+"/actions/retry", nil, 200, &stack, nil)
 	if stack.Status != execution.StatusSucceeded {
 		t.Fatalf("retry failed: %s", stack.Status)
+	}
+	if stack.ConfigChanges == nil || stack.ConfigChanges.Changed != 2 || !slices.Equal(stack.ConfigChanges.ParameterNames, []string{"MQ_HOST"}) {
+		t.Fatalf("retry did not distinguish updates from new parameters: %+v", stack.ConfigChanges)
 	}
 	assertConfigRow(t, db, "existing", "new", 1)
 	var inserted string
