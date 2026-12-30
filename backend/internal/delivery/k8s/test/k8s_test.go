@@ -403,7 +403,7 @@ func preparedDatabase(t *testing.T, h *sampleproduct.ClusterHarness, verID, endp
 }
 
 // 依次替换执行器输入、实际生效的清单和集群回退标记。未能确认交付结果时不能封存报告。
-func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarness, projectID, acceptPath string) {
+func withInconsistentContainerReceipts(t *testing.T, h *sampleproduct.ClusterHarness, projectID string, blocked func()) {
 	t.Helper()
 	var step, target, input, output string
 	if err := h.DB.QueryRow(`SELECT s.id,t.id,s.input_json,t.output_json
@@ -422,7 +422,7 @@ func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarnes
 		t.Helper()
 		for _, patch := range patches {
 			update(q, id, original, patch)
-			h.API("POST", acceptPath, map[string]any{}, http.StatusUnprocessableEntity, nil)
+			blocked()
 		}
 		update(q, id, original, "{}")
 	}
@@ -430,6 +430,11 @@ func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarnes
 		`{"managedByWorkflow":false}`, `{"product":"other-product"}`, `{"manifestRevisionId":"other"}`, `{"expectedRenderDigest":"other"}`)
 	check(`UPDATE exec_targets SET output_json=$2::jsonb || $3::jsonb WHERE id=$1`, target, output,
 		`{"revisionId":"other"}`, `{"renderDigest":"other"}`, `{"rolledBack":true}`)
+}
+
+func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarness, projectID, acceptPath string) {
+	t.Helper()
+	withInconsistentContainerReceipts(t, h, projectID, func() { h.API("POST", acceptPath, map[string]any{}, 422, nil) })
 	var reports int
 	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_acceptance_reports WHERE project_id=$1`, projectID).Scan(&reports); err != nil || reports != 0 {
 		t.Fatalf("inconsistent rollback generated %d reports: %v", reports, err)
@@ -660,6 +665,7 @@ users:
 	}
 	runAndPassPrecheck(v100ID, "")
 
+	var scaleID string
 	runContainerWorkflow := func(name, scenario, verID string) map[string]any {
 		payload := map[string]any{
 			"name":             name,
@@ -686,7 +692,17 @@ users:
 			if len(preview.Items) != 1 || preview.Items[0].TargetKind != "container" || preview.Items[0].Replicas != 4 || preview.Items[0].Spec["cpu"] != "2" || preview.Items[0].Spec["memory"] != "2Gi" || preview.Items[0].Spec["image"] != "" {
 				t.Fatal("rollback lost running container size or carried over the current image")
 			}
+			if preview.Items[0].ManifestRevisionID != rev100.ID || !strings.Contains(preview.Items[0].Reason, "R"+fmt.Sprint(rev100.Revision)) {
+				t.Fatal("rollback ignored the last successful manifest revision for this version")
+			}
 			runAndPassPrecheck(v100ID, proj.ID)
+			// 最近一次交付这个版本的是扩容，不能退而引用初次安装或现行清单。
+			withInconsistentContainerReceipts(t, h, scaleID, func() {
+				r, b := doJSON(t, h, "POST", strings.TrimSuffix(planPath, "/plan")+"/actions/start", map[string]any{})
+				if r.StatusCode != 409 || !bytes.Contains(b, []byte("K8S_HISTORY_UNAVAILABLE")) {
+					t.Fatalf("invalid previous deployment evidence did not block rollback: %d", r.StatusCode)
+				}
+			})
 			// 预检结束后有人扩容或调整规格，旧计划不能把容量改回去。
 			for _, change := range []struct {
 				n   int
@@ -778,7 +794,8 @@ users:
 	}
 	runAndPassPrecheck(v100ID, "")
 	scaled := runContainerWorkflow("k8s-scaleout-4", "scaleOut", "")
-	if scaled["targetVersionId"] != v100ID {
+	scaleID, _ = scaled["id"].(string)
+	if scaled["targetVersionId"] != v100ID || scaleID == "" {
 		t.Fatalf("扩容没有沿用在用的网关版本，得到 %v", scaled["targetVersionId"])
 	}
 
@@ -801,16 +818,19 @@ users:
 		t.Fatalf("expected upgraded image 1.1.0 in K8s Deployment, got: %s", rawDep110)
 	}
 
-	// Adopt rev100 back and execute Scenario ⑤ rollback (back to 1.0.0)!
-	rAdoptOld, bAdoptOld := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/gateway-k8s/revisions/%s/adopt", envID, rev100.ID), map[string]any{})
-	if rAdoptOld.StatusCode != http.StatusOK {
-		t.Fatalf("adopt rev100 failed (%d): %s", rAdoptOld.StatusCode, bAdoptOld)
+	// 目标版本上次成功下发的修订已变成历史，回滚无需切换现场当前采用的修订。
+	activeBefore := readPlanRevision(t, h, envID, "gateway-k8s")
+	if activeBefore.ID == "" || activeBefore.ID == rev100.ID {
+		t.Fatal("expected a different adopted revision after upgrade")
 	}
 	// 下次计划选主机，只装一个实例。当前版本回退仍要检查集群、保留现网四个副本。
 	h.API("PUT", fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
 		"product": "sample-erp", "versionId": v100ID, "bindings": []map[string]any{{"serviceName": "gateway-k8s", "targetKind": "host", "hosts": []string{"next-jar"}, "replicas": 1}},
 	}, 200, nil)
 	runContainerWorkflow("k8s-rollback-1.0.0", "rollback", "")
+	if activeAfter := readPlanRevision(t, h, envID, "gateway-k8s"); activeAfter.ID != activeBefore.ID {
+		t.Fatal("rollback changed adopted manifest for future deployments")
+	}
 	depBack100 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
 	rawBack100, _ := json.Marshal(depBack100)
 	if !bytes.Contains(rawBack100, []byte("harbor.site.local/prod/gateway-k8s:1.0.0")) {

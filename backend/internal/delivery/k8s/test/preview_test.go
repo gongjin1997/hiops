@@ -18,14 +18,14 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, service string) k8s.PlanRevision {
+func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, service string) site.PlanRevision {
 	t.Helper()
 	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	revisions, err := k8s.PlanRevisionsTx(t.Context(), tx, env, []string{service})
+	revisions, err := (site.RevisionSelection{Services: []string{service}}).Read(t.Context(), tx, env)
 	if err != nil {
 		t.Fatal(err)
 	}

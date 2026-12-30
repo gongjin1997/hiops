@@ -312,6 +312,9 @@ CREATE TABLE delivery_v2_plan_items (
  UNIQUE (project_id, service_name, target_key)
 );
 CREATE INDEX ON delivery_v2_plan_items (project_id, seq, id);
+-- 按同一实例上次成功交付的目标版本定位清单。只索引已有容器回执的成功计划项。
+CREATE INDEX ON delivery_v2_plan_items (environment_id, service_name, target_key, to_version_id, finished_at DESC NULLS LAST, id DESC)
+ WHERE target_kind='container' AND execution_status IN ('succeeded','succeeded_with_warnings');
 
 -- 步骤的豁免。
 CREATE TABLE delivery_v2_step_waivers (

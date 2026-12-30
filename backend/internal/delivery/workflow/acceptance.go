@@ -129,13 +129,7 @@ func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []
    WHEN 'host' THEN t.target_kind=i.target_kind AND s.executor_type='script'
      AND s.input_json->>'envId'=r.environment_id AND s.input_json->>'action'='rollback'
      AND s.input_json->>'versionId'=i.to_version_id AND s.input_json->>'version'=i.to_version
-   WHEN 'container' THEN t.target_kind=i.target_kind AND s.executor_type='containerDeploy'
-     AND s.input_json->'managedByWorkflow'='true'::jsonb AND s.input_json->>'product'=r.service_name
-     AND s.input_json->>'versionId'=i.to_version_id AND s.input_json->>'version'=i.to_version
-     AND i.manifest_revision_id<>'' AND s.input_json->>'manifestRevisionId'=i.manifest_revision_id
-     AND i.render_digest<>'' AND s.input_json->>'expectedRenderDigest'=i.render_digest
-     AND t.output_json->>'revisionId'=i.manifest_revision_id AND t.output_json->>'renderDigest'=i.render_digest
-     AND coalesce(t.output_json->'rolledBack','false'::jsonb)='false'::jsonb
+   WHEN 'container' THEN `+containerReceiptSQL+`
    ELSE false END
  ORDER BY r.id,s.id,t.id FOR SHARE OF i,r,s,t NOWAIT
 ) AS receipts`, ids, keys, p.EnvID, p.ID, execution.KindDeliveryPlan, p.Product).Scan(&matched)

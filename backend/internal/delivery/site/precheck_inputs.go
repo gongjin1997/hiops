@@ -52,13 +52,9 @@ type precheckPlan struct {
 	bindings     []ServiceBinding
 	params       map[string]string
 	certificates []configcenter.Certificate
+	pins         map[string]string
 	containers   []string
 	databases    map[string]dbconn.Connection
-}
-
-type manifestCheck struct {
-	active  int
-	pending int
 }
 
 type precheckInputs struct {
@@ -68,7 +64,7 @@ type precheckInputs struct {
 	cluster    environment.ResolvedK8sCluster
 	configured bool
 	clusterErr error
-	manifests  map[string]manifestCheck
+	manifests  map[string]PlanRevision
 	digest     string
 }
 
@@ -188,12 +184,13 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 // 回滚按目标版本检查计划里的实例。现场可能已为下一次部署改选其他方式。
 // 双模式服务的旧主机和容器可以同时在用，必须同时检查两种方式和各自的参数。
 func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env, project, versionID string) error {
+	p.pins = map[string]string{}
 	actual := map[string]DeploymentTarget{}
 	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
-		var name, key, kind string
+		var name, key, kind, revision string
 		var replicas int
 		var spec []byte
-		if err := row.Scan(&name, &kind, &key, &replicas, &spec); err != nil {
+		if err := row.Scan(&name, &kind, &key, &replicas, &spec, &revision); err != nil {
 			return err
 		}
 		t, ok := actual[name]
@@ -207,10 +204,12 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 		}
 		if kind == "host" {
 			t.Hosts = append(t.Hosts, key)
+		} else if revision != "" {
+			p.pins[name] = revision
 		}
 		actual[name] = t
 		return nil
-	}, `SELECT service_name,target_kind,target_key,replicas,spec FROM delivery_v2_plan_items
+	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id FROM delivery_v2_plan_items
  WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container')
  ORDER BY seq`, env, project, versionID)
 	if err != nil {
@@ -258,7 +257,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]manifestCheck, error) {
+func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]PlanRevision, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	if len(scope) == 0 {
@@ -314,31 +313,17 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		return "", nil, err
 	}
 
-	// 报告和摘要用同一批清单修订，避免采用新版本后两者不一致。
-	manifests := make(map[string]manifestCheck)
-	err = store.EachRow(ctx, q, func(rows *sql.Rows) error {
-		var svcName, st, sha string
-		var rev int
-		if err := rows.Scan(&svcName, &rev, &st, &sha); err != nil {
-			return err
-		}
-		check := manifests[svcName]
-		if st == "active" {
-			check.active = rev
-		} else {
-			check.pending++
-		}
-		manifests[svcName] = check
-		_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
-		return nil
-	}, `SELECT service_name, revision, status, content_sha256
-FROM delivery_k8s_manifest_revisions
-WHERE environment_id=$1 AND service_name=ANY($2) AND status IN ('active','pending')
-ORDER BY service_name, revision`, envID, pq.Array(plan.containers))
+	// 待确认提议只提醒，不改变下发内容。历史修订与当前修订同样核对内容摘要。
+	manifests, err := (RevisionSelection{Services: plan.containers, Pinned: plan.pins}).read(ctx, q, envID, false)
 	if err != nil {
 		return "", nil, err
 	}
-
+	for _, name := range plan.containers {
+		r := manifests[name]
+		if err := enc.Encode([]any{"k8s_manifest", name, r.ID, r.Revision, r.Digest}); err != nil {
+			return "", nil, err
+		}
+	}
 	return hex.EncodeToString(h.Sum(nil)), manifests, nil
 }
 

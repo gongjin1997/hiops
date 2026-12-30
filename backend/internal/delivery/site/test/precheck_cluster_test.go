@@ -118,6 +118,12 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		return err
 	}, 1, 1)
 	check(nil, 2, 0)
+	// 一个新提议在采用前不改变执行输入。
+	sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "v", "1", content+"# review only\n", "actor")
+	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {
+		t.Errorf("unadopted proposal invalidated the active manifest: %v", issues)
+	}
+	check(nil, 2, 1)
 	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "unrelated", content, "not in v", httpx.Actor{ID: "actor"}); err != nil {
 		t.Fatal(err)
 	}

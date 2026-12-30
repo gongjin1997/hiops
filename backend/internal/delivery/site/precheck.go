@@ -121,12 +121,14 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckPassed, fmt.Sprintf("Kubernetes 集群直连探活通过（命名空间 %s）", cluster.Namespace), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
 		}
 
-		// P5-20 #4: Every container service MUST have an active environment manifest revision (non-waivable).
+		// 每项容器交付必须有已采用修订。回滚可使用曾经采用的历史修订。
 		for _, name := range plan.containers {
 			check := in.manifests[name]
-			activeRev, pendingCnt := check.active, check.pending
+			activeRev, pendingCnt := check.Revision, check.Pending
 			// D-12: a pending proposal is a warning while an adopted revision exists.
-			if activeRev == 0 {
+			if check.Historical && activeRev > 0 {
+				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckPassed, fmt.Sprintf("容器服务 %s 按回滚计划使用清单修订 R%d", name, activeRev), map[string]any{"rollbackRevision": activeRev})
+			} else if activeRev == 0 {
 				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
 				if pendingCnt > 0 {
 					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)

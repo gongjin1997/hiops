@@ -15,7 +15,7 @@ import (
 )
 
 type containerPlanInputs struct {
-	revisions           map[string]k8s.PlanRevision
+	revisions           map[string]site.PlanRevision
 	configured          bool
 	namespace, registry string
 	params              map[string]string
@@ -23,16 +23,16 @@ type containerPlanInputs struct {
 
 // Read all container inputs from one snapshot. Release the database
 // connection before rendering YAML, including on single-connection sites.
-func (s *Service) containerInputs(ctx context.Context, p Project, names []string) (containerPlanInputs, error) {
+func (s *Service) containerInputs(ctx context.Context, p Project, c containerPlan) (containerPlanInputs, error) {
 	var in containerPlanInputs
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return in, planWriteError()
 	}
 	defer tx.Rollback()
-	in.revisions, err = k8s.PlanRevisionsTx(ctx, tx, p.EnvID, names)
+	in.revisions, err = p.containerRevisions(ctx, tx, c.items, false)
 	if err != nil {
-		return in, planWriteError()
+		return in, err
 	}
 	for _, rev := range in.revisions {
 		if rev.ID == "" {
@@ -45,7 +45,7 @@ func (s *Service) containerInputs(ctx context.Context, p Project, names []string
 		if ok {
 			in.configured = true
 			in.namespace, in.registry = cluster.Namespace, cluster.ImageRegistryHost
-			in.params, err = s.SiteService.LoadPlainParamValuesTx(ctx, tx, p.EnvID, p.Product, names)
+			in.params, err = s.SiteService.LoadPlainParamValuesTx(ctx, tx, p.EnvID, p.Product, c.names)
 			if err != nil {
 				return in, paramsUnavailableError(err)
 			}
@@ -77,7 +77,7 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 	if len(c.items) == 0 {
 		return c, nil
 	}
-	in, err := s.containerInputs(ctx, p, c.names)
+	in, err := s.containerInputs(ctx, p, c)
 	if err != nil {
 		return c, err
 	}
@@ -92,6 +92,18 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 			continue
 		}
 		it.ManifestRevisionID = rev.ID
+		if it.Action == ActionRollback {
+			switch {
+			case rev.Historical:
+				it.Reason += fmt.Sprintf("。沿用该实例上次成功交付目标版本的清单 R%d", rev.Revision)
+			case rev.SourceVersionID != "" && rev.SourceVersionID != it.ToVersionID:
+				it.PlanIssue = fmt.Sprintf("容器服务 %s 没有目标版本的清单回执，请先采用适用于回滚版本的清单", name)
+				continue
+			default:
+				it.Warning = true
+				it.Reason += fmt.Sprintf("。未找到该实例上次交付的清单回执，请核对当前采用的清单 R%d", rev.Revision)
+			}
+		}
 		if !in.configured {
 			it.PlanIssue = fmt.Sprintf("容器服务 %s 所在环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", name)
 			continue

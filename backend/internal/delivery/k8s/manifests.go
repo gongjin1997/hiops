@@ -17,8 +17,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 const (
@@ -364,27 +362,6 @@ func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, serviceName st
 FROM delivery_k8s_manifest_revisions
 WHERE environment_id=$1 AND service_name=$2
 ORDER BY revision DESC`, envID, serviceName)
-}
-
-// LockActiveRevisionsTx pins the adopted revisions while a workflow
-// binds its execution. A pending proposal never replaces the active one.
-func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []string) (map[string]ManifestRevision, error) {
-	active := make(map[string]ManifestRevision, len(services))
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		revision, err := scanManifestRevision(rows)
-		if err != nil {
-			return err
-		}
-		active[revision.ServiceName] = revision
-		return nil
-	}, `SELECT `+manifestRevisionCols+`
- FROM delivery_k8s_manifest_revisions
- WHERE environment_id=$1 AND service_name=ANY($2) AND status='active'
- ORDER BY service_name FOR SHARE`, envID, pq.Array(services))
-	if err != nil {
-		return nil, err
-	}
-	return active, nil
 }
 
 // GetRevisionByID loads one manifest revision by ID ensuring it belongs to envID (and optional serviceName).

@@ -759,7 +759,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisions, err := k8s.PlanRevisionsTx(t.Context(), tx, h.EnvID, []string{"worker"})
+	revisions, err := (site.RevisionSelection{Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID)
 	tx.Rollback()
 	old := revisions["worker"]
 	if err != nil || old.ID == "" {
