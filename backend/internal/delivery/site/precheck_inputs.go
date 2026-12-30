@@ -67,8 +67,35 @@ type precheckInputs struct {
 	digest     string
 }
 
-func containerService(sv version.ServiceSpec) bool {
-	return sv.DeployMode != "none" && (sv.DeployMode == "container" || sv.ContainerManifest != "")
+// 生成报告与受理复核共用目标选择。历史版本留下的主机绑定不应触发当前容器服务的主机检查。
+func (p *precheckPlan) selectTargets(modes map[string]string, scope []string) bool {
+	binding := map[string]*ServiceBinding{}
+	for i := range p.bindings {
+		binding[p.bindings[i].ServiceName] = &p.bindings[i]
+	}
+	hosts := false
+	for name, mode := range modes {
+		svc := version.ServiceSpec{DeployMode: mode}
+		kind := svc.TargetKind("")
+		if b := binding[name]; b != nil {
+			kind = svc.TargetKind(b.TargetKind)
+			b.TargetKind = kind
+			if kind != "host" {
+				b.Hosts, b.GroupHosts, b.DynamicGroupID, b.Port = nil, nil, "", 0
+			}
+		}
+		if len(scope) != 0 && !slices.Contains(scope, name) {
+			continue
+		}
+		switch kind {
+		case "host":
+			hosts = true
+		case "container":
+			p.containers = append(p.containers, name)
+		}
+	}
+	slices.Sort(p.containers)
+	return hosts
 }
 
 // Capture all inputs to the report and its digest before any network call.
@@ -104,13 +131,11 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 			return c.ServiceName != "" && !slices.Contains(in.scope, c.ServiceName)
 		})
 	}
-	for _, sv := range in.services {
-		if containerService(sv) {
-			in.plan.containers = append(in.plan.containers, sv.Name)
-		} else if sv.DeployMode != "none" && sv.SQLFile == "" {
-			in.hasHosts = true
-		}
+	modes := make(map[string]string, len(pv.Services))
+	for _, sv := range pv.Services {
+		modes[sv.Name] = sv.DeployMode
 	}
+	in.hasHosts = in.plan.selectTargets(modes, in.scope)
 	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.bindings, in.scope)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
@@ -155,7 +180,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
-	v, err := version.PrecheckInputsTx(ctx, tx, versionID, scope)
+	v, err := version.PrecheckInputsTx(ctx, tx, versionID)
 	if err != nil {
 		return "", "", err
 	}
@@ -166,7 +191,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	// Several versions can share one project. Compare their common site
 	// values at admission, but check each report against its own defaults.
 	sourceDigest := computeParamDigest(plan.params)
-	plan.containers = v.Containers
+	plan.selectTargets(v.Modes, scope)
 	plan.params = ResolveParamDefaults(plan.params, v.Defaults)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
@@ -202,7 +227,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 	for _, b := range bindings {
 		hosts := b.TargetHosts()
 		slices.Sort(hosts)
-		if err := enc.Encode([]any{"binding", b.ServiceName, hosts, b.Port, b.Replicas}); err != nil {
+		if err := enc.Encode([]any{"binding", b.ServiceName, b.TargetKind, hosts, b.Port, b.Replicas}); err != nil {
 			return "", nil, err
 		}
 		if len(b.Spec) > 0 && (len(scope) == 0 || slices.Contains(scope, b.ServiceName)) {

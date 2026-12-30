@@ -72,7 +72,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "bad-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "bad-svc", "app": "b17-fail", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
+			{"name": "bad-svc", "app": "b17-fail", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
 			{"name": "b17-bad-inst", "service": "bad-svc", "action": "install", "type": "shell", "path": "/fail.sh", "sha256": sha256Hex(failSc)},
@@ -112,7 +112,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 		"services": []map[string]any{
 			{
-				"name": "proc-svc", "app": "b17-proc", "tier": "M2", "deployMode": "release",
+				"name": "proc-svc", "app": "b17-proc", "tier": "M2", "deployMode": "host",
 				"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60,
 				"checks": []map[string]any{
 					{"name": "ghost-proc-check", "kind": "process", "execution": "node", "target": "hiops-nonexistent-ghost-daemon-99999", "timeoutSeconds": 10},
@@ -210,7 +210,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 		"services": []map[string]any{
 			{
-				"name": "order-svc", "app": "b17-retry", "tier": "M3", "deployMode": "release",
+				"name": "order-svc", "app": "b17-retry", "tier": "M3", "deployMode": "host",
 				"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60,
 				"checks": []map[string]any{
 					{

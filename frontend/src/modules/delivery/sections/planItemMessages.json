@@ -3,6 +3,7 @@
   "hide": "收起计划明细",
   "detail": "计划明细",
   "sequence": "顺序与层级",
+  "templateRef": "模板引用",
   "template": "模板版本",
   "renderDigest": "容器渲染摘要",
   "unknown": "未知",

@@ -231,9 +231,11 @@ func (s *Server) proposeBoundManifests(ctx context.Context, envID, product, vers
 	if len(bindings) == 0 {
 		return
 	}
-	services := make([]string, len(bindings))
-	for i, b := range bindings {
-		services[i] = strings.TrimSpace(b.ServiceName)
+	services := make([]string, 0, len(bindings))
+	for _, b := range bindings {
+		if b.TargetKind != "host" {
+			services = append(services, strings.TrimSpace(b.ServiceName))
+		}
 	}
 	if err := k8s.ProposeInitialManifests(ctx, s.DB, envID, product, versionID, services, actorID); err != nil {
 		slog.WarnContext(ctx, "could not propose initial container manifests", "environment", envID, "product", product, "errorType", fmt.Sprintf("%T", err))

@@ -36,7 +36,6 @@ function item(name: string, dep?: string, env = 'lab'): PlanItem {
     targetKey: 't',
     targetKind: 'host',
     action: 'deploy',
-    deployMode: 'template',
     replicas: 1,
     executionStatus: 'pending',
     checkStatus: 'pending',

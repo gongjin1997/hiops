@@ -27,7 +27,6 @@ function planItem(seq: number, overrides: Partial<PlanItem> = {}): PlanItem {
     targetKind: 'host',
     tier: 'M1',
     action: 'install',
-    deployMode: 'template',
     replicas: 1,
     waived: false,
     attemptCount: 1,

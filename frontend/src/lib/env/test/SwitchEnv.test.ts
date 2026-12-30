@@ -18,7 +18,6 @@ it.each([
 })
 
 it.each([
-  ['delivery/params/spec', 'delivery/params'],
   ['assets/nodes/inspection', 'assets/nodes'],
   ['assets/topology/region', 'assets/topology'],
   ['config/manifests', 'config/manifests'],

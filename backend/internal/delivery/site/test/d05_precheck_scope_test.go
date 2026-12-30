@@ -32,7 +32,7 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	}, http.StatusCreated, &pv)
 	var other string
 	for _, sv := range pv.Services {
-		if sv.Name != "cfg-core" && sv.DeployMode != "none" && sv.DeployMode != "container" {
+		if sv.Name != "cfg-core" && sv.Supports("host") {
 			other = sv.Name
 			break
 		}

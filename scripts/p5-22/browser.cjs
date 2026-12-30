@@ -232,7 +232,7 @@ async function param() {
   )
 }
 async function hosts(add) {
-  await go('params/plan')
+  await go('params')
   await button('编辑规划', row('order-api')).click()
   await dlg()
     .locator('[data-form-field="replicas"] input')

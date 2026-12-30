@@ -799,7 +799,7 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 		}
 		rel := writeManifestFixture(t, h.KitRoot, product+"/"+ver, map[string]any{
 			"formatVersion": 2, "product": product, "version": ver, "name": "合成登记",
-			"services":    []map[string]any{{"name": "lab", "app": product, "tier": "M3", "deployMode": "release", "artifactRefs": []string{"pkg"}}},
+			"services":    []map[string]any{{"name": "lab", "app": product, "tier": "M3", "deployMode": "host", "artifactRefs": []string{"pkg"}}},
 			"artifactory": []map[string]any{{"id": "pkg", "name": "pkg.txt", "service_name": "lab", "type": "package", "version": ver, "path": "/pkg.txt", "size": len(art), "checksum_sha256": sha256Hex(art)}},
 			"scripts":     scripts,
 		}, files)

@@ -91,8 +91,8 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "deployMode": "template", "connection": "store", "sqlFile": "/db/init.sql", "sqlRollbackFile": "/db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "connection": "store", "sqlFile": "/db/init.sql", "sqlRollbackFile": "/db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "web-k8s", "app": "b16-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
@@ -154,7 +154,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
-			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
 			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc1)},
@@ -194,7 +194,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "2.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
-			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
 			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc1)},
@@ -273,7 +273,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		"name":          "缺失SQL测试",
 		"version":       "1.0.0",
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "deployMode": "template", "connection": "store", "sqlFile": "/does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "/does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
 	badSQLResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadSQL}, nil)
@@ -282,14 +282,14 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		t.Fatal("expected missing SQL file path to fail import")
 	}
 
-	// 5. Missing template artifact for deployMode='template' with templateRef fails import!
+	// 5. Missing template artifact for a service with templateRef fails import!
 	relBadTpl := writeB16Fixture(t, h.KitRoot, "b16/bad-tpl", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-badtpl",
 		"name":          "缺失模板制品测试",
 		"version":       "1.0.0",
 		"services": []map[string]any{
-			{"name": "tpl-svc", "app": "b16-badtpl", "tier": "M2", "deployMode": "template", "templateRef": "missing-tpl", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "tpl-svc", "app": "b16-badtpl", "tier": "M2", "templateRef": "missing-tpl", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
 	badTplResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadTpl}, nil)
@@ -321,7 +321,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 			{"id": "art-1", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
 			{"name": "app-inst", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc)},
@@ -440,7 +440,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		t.Helper()
 		path := writeB16Fixture(t, h.KitRoot, "bundle", map[string]any{
 			"formatVersion": 2, "product": "orders", "name": "订单", "version": "1.0",
-			"services":    []map[string]any{{"name": "api", "app": "orders", "tier": "M2", "deployMode": "template", "templateRef": "install", "artifactRefs": []string{"art-install"}}},
+			"services":    []map[string]any{{"name": "api", "app": "orders", "tier": "M2", "templateRef": "install", "artifactRefs": []string{"art-install"}}},
 			"artifactory": []map[string]any{{"id": "art-install", "name": "install.json", "type": "file", "service_name": "api", "version": "1", "path": "/install.json", "size": len(doc), "checksum_sha256": sha256Hex(doc)}},
 			"parameters": []map[string]any{
 				{"key": "ZONE", "scope": "environment", "type": "string", "defaultValue": "region"},

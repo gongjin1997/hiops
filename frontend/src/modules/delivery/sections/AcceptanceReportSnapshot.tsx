@@ -13,6 +13,7 @@ import {
   type PlanItem,
   type StepWaiver,
 } from '../api'
+import { PlanItemDetails } from './PlanItemDetails'
 import M from './planItemMessages.json'
 import {
   ActionMenu,
@@ -21,7 +22,6 @@ import {
   CopyText,
   DataTable,
   type DescItem,
-  DescriptionList,
   Hint,
   LOADED,
   Mono,
@@ -100,31 +100,12 @@ function itemVersion(it: PlanItem): string {
 }
 
 function itemDetail(env: string, it: PlanItem) {
-  const tpl = it.templateVersion?.trim() || ''
-  const tplRef = it.templateRef?.trim() || ''
-  const artifact = it.artifactDigest?.trim() || ''
-  const render = it.renderDigest?.trim() || ''
-  const usesTemplate = !!tplRef || !['container', 'release', 'none'].includes(it.deployMode)
-  const nonContainer = it.targetKind !== 'container' && it.deployMode !== 'container'
-  const missing = (applicable = true) => (
-    <span className="text-muted-foreground">{applicable ? M.unknown : M.notApplicable}</span>
-  )
   const note = it.lastError?.trim() || it.waiveReason?.trim() || it.reason?.trim() || ''
 
   return (
-    <DescriptionList
-      columns={2}
-      items={[
-        {
-          label: M.template,
-          value: tpl ? (
-            <Mono>{tplRef ? `${tpl} (${tplRef})` : tpl}</Mono>
-          ) : tplRef ? (
-            <Mono>{tplRef}</Mono>
-          ) : (
-            missing(usesTemplate)
-          ),
-        },
+    <PlanItemDetails
+      row={it}
+      extra={[
         {
           label: D.accept.executionId,
           value: it.executionId ? (
@@ -136,15 +117,7 @@ function itemDetail(env: string, it: PlanItem) {
             msg.common.empty
           ),
         },
-        {
-          label: D.precheck.planCols.artifact,
-          value: artifact ? <CopyText value={artifact} /> : missing(),
-        },
-        {
-          label: M.renderDigest,
-          value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
-        },
-        note ? { label: D.run.cols.remark, value: note, span: 'all' } : false,
+        ...(note ? [{ label: D.run.cols.remark, value: note, span: 'all' as const }] : []),
       ]}
     />
   )

@@ -20,7 +20,7 @@ type WriteReq = { method: string; path: string; body: Record<string, unknown> }
 
 function mount(
   options: {
-    tab?: 'plan' | 'environment' | 'service' | 'spec' | 'history'
+    tab?: 'plan' | 'environment' | 'service' | 'history'
     grants?: string[]
     validationErrors?: string[]
     withVersion?: boolean
@@ -66,8 +66,8 @@ function mount(
     product: 'erp',
     version: '1.0.0',
     services: [
-      { name: 'order-api', tier: 'M2', deployMode: 'template', defaultReplicas: 2 },
-      { name: 'auth-svc', tier: 'M1', deployMode: 'template', defaultReplicas: 1 },
+      { name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 },
+      { name: 'auth-svc', tier: 'M1', deployMode: 'host', defaultReplicas: 1 },
     ],
     parameters: [],
   })
@@ -112,7 +112,11 @@ function mount(
 
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/delivery/*', element: <Component /> }],
-    { initialEntries: [`/console/env/${env}/delivery/params/${options.tab ?? 'plan'}`] },
+    {
+      initialEntries: [
+        `/console/env/${env}/delivery/params${options.tab && options.tab !== 'plan' ? '/' + options.tab : ''}`,
+      ],
+    },
   )
   render(
     <TestShell>
@@ -143,7 +147,7 @@ afterEach(() => {
 })
 
 describe('工程参数的部署规划与服务候选', () => {
-  it.each(['history', 'service', 'environment', 'spec', 'plan'] as const)(
+  it.each(['history', 'service', 'environment', 'plan'] as const)(
     '%s 只订阅本页需要的版本、规划和分组',
     async (tab) => {
       const { qc } = mount({ tab })
@@ -195,14 +199,13 @@ describe('工程参数的部署规划与服务候选', () => {
   it.each([
     ['environment', '换产品'],
     ['plan', '换产品'],
-    ['spec', '换产品'],
     ['environment', '已有更新'],
     ['plan', '已有更新'],
   ] as const)('%s 编辑中规划%s时保留草稿并阻止跨版本或过期提交', async (tab, change) => {
     const { qc, writes } = mount({ tab })
     const field = { key: 'BATCH_SIZE', scope: 'environment', type: 'int', required: false }
     const details = {
-      services: [{ name: 'order-api', tier: 'M2', deployMode: 'template', defaultReplicas: 2 }],
+      services: [{ name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 }],
       parameters: [field],
     }
     const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }
@@ -211,7 +214,7 @@ describe('工程参数的部署规划与服务候选', () => {
     })
     const param = tab === 'environment'
     const row = (await screen.findByText(param ? field.key : 'order-api')).closest('tr')!
-    const name = param ? P.edit : tab === 'plan' ? P.editBinding : P.editSpec
+    const name = param ? P.edit : P.editBinding
     fireEvent.click(within(row).getByRole('button', { name }))
     const dialog = await screen.findByRole('dialog')
     const save = within(dialog).getByRole('button', { name: msg.common.save }) as HTMLButtonElement
@@ -268,7 +271,7 @@ describe('工程参数的部署规划与服务候选', () => {
   })
 
   it('现网使用与规划相同的字段名称，多实例规格不一致时不展示单例值', async () => {
-    const { qc } = mount({ tab: 'spec' })
+    const { qc } = mount({ tab: 'plan' })
     await screen.findByText('order-api')
     await waitFor(() =>
       expect(qc.isFetching({ queryKey: deliveryKeys.runningSpecs('lab', 'erp') })).toBe(0),
@@ -288,12 +291,77 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
   })
 
+  it('双模式服务只保存选中的目标，切换为 Kubernetes 后清除主机专用字段并保留规格', async () => {
+    const { qc, writes } = mount()
+    const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }
+    act(() => {
+      qc.setQueryData(deliveryKeys.version(version.id), {
+        ...version,
+        services: [
+          {
+            name: 'api',
+            tier: 'M2',
+            deployMode: 'dual',
+            defaultReplicas: 1,
+            manifestFile: 'api.yaml',
+          },
+          { name: 'schema', tier: 'M1', deployMode: 'database', sqlFile: 'init.sql' },
+          { name: 'docs', tier: 'M1', deployMode: 'none' },
+        ],
+      })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', version.product, version.id), {
+        product: version.product,
+        envId: 'lab',
+        versionId: version.id,
+        bindings: [
+          {
+            id: 'b-1',
+            serviceName: 'api',
+            targetKind: 'host',
+            hosts: ['node-a'],
+            port: 8090,
+            replicas: 3,
+            spec: { cpu: '500m' },
+            updatedAt: '2026-10-10T01:00:00Z',
+          },
+        ],
+      })
+    })
+    const row = (await screen.findByText('api')).closest('tr')!
+    expect(screen.getAllByRole('button', { name: P.editBinding })).toHaveLength(1)
+    fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(P.hosts)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('radio', { name: msg.delivery.versions.mode.container }))
+    expect(dialog.queryByText(P.hosts)).toBeNull()
+    expect(dialog.queryByText(P.group)).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).toMatchObject({
+      versionId: version.id,
+      product: version.product,
+      bindings: [
+        {
+          id: 'b-1',
+          targetKind: 'container',
+          serviceName: 'api',
+          hosts: [],
+          port: 0,
+          dynamicGroupId: '',
+          spec: { cpu: '500m' },
+          replicas: 3,
+        },
+      ],
+    })
+  })
+
   it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
-    const { writes } = mount({ tab: 'spec', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
+    const { writes } = mount({ tab: 'plan', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
     await screen.findByText(/可分次保存.*DB_PASSWORD/)
     const row = (await screen.findByText('order-api')).closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: P.editSpec }))
+    fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: P.spec }))
     const amount = within(dialog).getByRole('textbox', { name: P.specCpuApply })
     fireEvent.change(amount, { target: { value: '375' } })
     await within(dialog).findByText(/750m/)
@@ -312,7 +380,7 @@ describe('工程参数的部署规划与服务候选', () => {
     })
   })
 
-  it.each(['plan', 'spec', 'service', 'environment'] as const)(
+  it.each(['plan', 'service', 'environment'] as const)(
     '有版本时 %s 只保留一张表，没有版本时引导引入版本',
     async (tab) => {
       const page = mount({ tab })
@@ -331,7 +399,7 @@ describe('工程参数的部署规划与服务候选', () => {
         id: 'pv-1',
         product: 'erp',
         version: '1.0.0',
-        services: [{ name: 'auth-svc' }],
+        services: [{ name: 'auth-svc', deployMode: 'host' }],
         parameters: [
           {
             scope: 'service',
@@ -420,7 +488,7 @@ describe('工程参数的部署规划与服务候选', () => {
         id: 'pv-1',
         product: 'erp',
         version: '1.0.0',
-        services: [{ name: 'order-api', tier: 'M2', deployMode: 'template', defaultReplicas: 2 }],
+        services: [{ name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 }],
         parameters: [{ key: 'SITE_TAG', scope: 'environment', type: 'string', required: true }],
       })
       qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {

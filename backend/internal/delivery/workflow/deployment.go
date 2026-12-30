@@ -209,7 +209,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
 	timeoutSec := svcSpec.DeployTimeoutSeconds
-	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
+	if it.TargetKind == "container" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
 			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
 		}
@@ -227,7 +227,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"managedByWorkflow":     true,
 		}, nil
 	}
-	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
+	if it.TargetKind == "database" {
 		if it.Action == ActionRollback {
 			if len(chain) == 0 {
 				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)

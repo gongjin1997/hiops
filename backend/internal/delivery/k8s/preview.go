@@ -21,7 +21,7 @@ import (
 // The environment catalog shows ready versions. A binding alone is not a catalog entry.
 const containerCatalog = `FROM delivery_version_services s
  JOIN delivery_product_versions v ON v.id=s.version_id
- WHERE v.status='ready' AND s.service_name=$2 AND s.deploy_mode='container'
+ WHERE v.status='ready' AND s.service_name=$2 AND s.deploy_mode IN ('container','dual')
  AND EXISTS (SELECT 1 FROM env_environments WHERE id=$1)`
 
 var (

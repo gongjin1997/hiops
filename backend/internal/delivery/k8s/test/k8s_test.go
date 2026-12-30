@@ -394,7 +394,15 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 		m.Parameters = slices.DeleteFunc(m.Parameters, func(p version.ParamDefinition) bool {
 			return p.Scope == "service" && !slices.ContainsFunc(m.Services, func(s version.ServiceSpec) bool { return s.Name == p.Service })
 		})
-		m.Scripts = nil
+		// 同一版本也提供主机脚本。选择 Kubernetes 后全程不需要节点或制品分发。
+		host := m.Scripts[0]
+		host.Name, host.Service = "gateway-host", "gateway-k8s"
+		m.Scripts = []version.ScriptEntry{host}
+		for i := range m.Services {
+			if m.Services[i].Name == "gateway-k8s" {
+				m.Services[i].DeployMode = "dual"
+			}
+		}
 		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -524,9 +532,9 @@ users:
 		},
 		"bindings": []map[string]any{
 			{
-				"serviceName": "gateway-k8s",
-				"replicas":    2,
-				"spec":        map[string]string{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1000m", "memoryLimit": "1Gi"},
+				"serviceName": "gateway-k8s", "targetKind": "container",
+				"replicas": 2,
+				"spec":     map[string]string{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1000m", "memoryLimit": "1Gi"},
 			},
 		},
 	})
@@ -634,9 +642,9 @@ users:
 		"product": "sample-erp",
 		"bindings": []map[string]any{
 			{
-				"serviceName": "gateway-k8s",
-				"replicas":    4,
-				"spec":        map[string]string{"cpu": "2", "memory": "2Gi", "cpuLimit": "4", "memoryLimit": "4Gi"},
+				"serviceName": "gateway-k8s", "targetKind": "container",
+				"replicas": 4,
+				"spec":     map[string]string{"cpu": "2", "memory": "2Gi", "cpuLimit": "4", "memoryLimit": "4Gi"},
 			},
 		},
 	})

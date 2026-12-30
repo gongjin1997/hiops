@@ -181,7 +181,6 @@ type PlanInput struct {
 	ToVersionID        string            `json:"toVersionId,omitempty" label:"目标版本编号"`
 	Tier               string            `json:"tier" label:"部署层级"`
 	DependsOn          []string          `json:"dependsOn,omitempty" label:"依赖服务"`
-	DeployMode         string            `json:"deployMode" label:"部署方式"`
 	TemplateRef        string            `json:"templateRef,omitempty" label:"模板引用"`
 	TemplateDigest     string            `json:"templateDigest,omitempty" label:"执行模板摘要"`
 	ScriptName         string            `json:"scriptName,omitempty" label:"执行脚本"`

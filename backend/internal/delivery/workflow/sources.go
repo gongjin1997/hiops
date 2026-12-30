@@ -35,10 +35,10 @@ func staleSource(it PlanItem, reason string) error {
 func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductVersion, digests versionDigests) error {
 	sv, ok := serviceSpec(pv, it.ServiceName)
 	if !ok || pv.ID == "" || pv.ID != live.VersionID || pv.Version != live.Version || pv.Product != live.Product ||
-		sv.DeployMode == "container" || sv.DeployMode == "none" || sv.ContainerManifest != "" || sv.SQLFile != "" {
+		!sv.Supports("host") {
 		return staleSource(*it, "无法核实现网主机版本")
 	}
-	it.Tier, it.DeployMode, it.TemplateRef = normalizeTier(sv.Tier), sv.DeployMode, sv.TemplateRef
+	it.Tier, it.TemplateRef = normalizeTier(sv.Tier), sv.TemplateRef
 	it.ArtifactRef = firstArtifact(sv)
 	it.ArtifactDigest = digests.of(pv)[it.ServiceName].Combined
 	if live.ArtifactDigest != "" && live.ArtifactDigest != it.ArtifactDigest {
@@ -216,6 +216,7 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 // executable plan items select versions (including live removal sources).
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
+	hosts := map[version.ServiceKey]bool{}
 	var rollback []*PlanItem
 	manual := version.Labels{}
 	for i := range items {
@@ -237,6 +238,9 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			continue
 		}
 		ids = append(ids, it.ToVersionID)
+		if it.TargetKind == "host" {
+			hosts[version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}] = true
+		}
 		if it.Action == ActionRollback && !isDatabaseRollback(*it) {
 			rollback = append(rollback, it)
 		}
@@ -247,16 +251,40 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if len(ids) == 0 {
 		return nil
 	}
-	versions, err := batch.Resolve(ctx, p.Product, ids, verifyOnly)
+	versions, err := batch.Resolve(ctx, p.Product, ids, hosts, verifyOnly)
 	if err != nil {
 		return registrationGate(err)
 	}
 	templates := make(map[version.ServiceKey]string)
+	var dual []string
 	for _, pv := range versions {
 		for _, svc := range pv.Services {
+			if svc.DeployMode == "dual" {
+				dual = append(dual, svc.Name)
+			}
 			if svc.TemplateRef != "" {
 				templates[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = svc.TemplateDigest()
 			}
+		}
+	}
+	choices := map[string]string{}
+	if len(dual) > 0 && p.Scenario != ScenarioRollback && p.Scenario != ScenarioDialingTest {
+		for _, name := range dual {
+			choices[name] = "host"
+		}
+		err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+			var name, choice string
+			if err := rows.Scan(&name, &choice); err != nil {
+				return err
+			}
+			if choice == "container" {
+				choices[name] = choice
+			}
+			return nil
+		}, `SELECT service_name,target_kind FROM delivery_site_service_bindings
+ WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3) ORDER BY service_name FOR SHARE`, p.EnvID, p.Product, pq.Array(dual))
+		if err != nil {
+			return err
 		}
 	}
 	for _, it := range items {
@@ -264,6 +292,9 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			continue
 		}
 		pv := versions[it.ToVersionID]
+		if chosen := choices[it.ServiceName]; chosen != "" && it.Action != ActionRemove && chosen != it.TargetKind {
+			return planChanged()
+		}
 		if it.TargetKind != "container" && templates[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}] != it.TemplateDigest {
 			return planChanged()
 		}

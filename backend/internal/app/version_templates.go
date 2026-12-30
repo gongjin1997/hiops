@@ -61,7 +61,7 @@ func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, p
 const templateSyncBarrier = `(hashtextextended('hiops/bundled-templates',0))`
 
 const readyTemplates = ` FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
- WHERE v.status='ready' AND s.deploy_mode='template' AND s.template_ref<>''`
+ WHERE v.status='ready' AND s.deploy_mode IN ('host','dual','database') AND s.template_ref<>''`
 
 func syncReadyVersionTemplatesTx(ctx context.Context, tx *sql.Tx, envID string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared`+templateSyncBarrier); err != nil {
@@ -77,7 +77,7 @@ func syncReadyVersionTemplatesTx(ctx context.Context, tx *sql.Tx, envID string) 
 
 func hasBundledTemplates(pv version.ProductVersion) bool {
 	for _, svc := range pv.Services {
-		if svc.DeployMode == "template" && strings.TrimSpace(svc.TemplateRef) != "" {
+		if (svc.Supports("host") || svc.Supports("database")) && strings.TrimSpace(svc.TemplateRef) != "" {
 			return true
 		}
 	}

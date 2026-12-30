@@ -41,8 +41,7 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 			"path": "/a.conf", "checksum_sha256": artSHA, "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "app-a", "app": "b01-bad-key", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "app-a", "app": "b01-bad-key", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{{
 			"key": "PATH", "scope": "environment", "type": "string", "required": true, "description": "非法保留键",
@@ -143,8 +142,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			"path": "/svc.conf", "checksum_sha256": sha256Hex(artV1), "size": len(artV1),
 		}},
 		"services": []map[string]any{{
-			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{{
 			"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback",
@@ -204,8 +202,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			"path": "/svc.conf", "checksum_sha256": sha256Hex(artV2), "size": len(artV2),
 		}},
 		"services": []map[string]any{{
-			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{
 			{"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback"},

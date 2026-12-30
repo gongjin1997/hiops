@@ -148,7 +148,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	}
 	first := snapshotPage(t, h, path+"v-002&limit=1")
 	next := path + "v-002&cursor=" + url.QueryEscape(first.NextCursor)
-	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='template' WHERE version_id='v-002'`)
+	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='host' WHERE version_id='v-002'`)
 	catalogGET(t, h, next, 404, nil)
 	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='container' WHERE version_id='v-002';
  UPDATE delivery_product_versions SET status='importing' WHERE id='v-001'`)

@@ -85,7 +85,8 @@ export function ServiceCatalogPage() {
 
   const activeSpec: ServiceSpec | undefined =
     services.find((sv) => sv.name === selectedService) ?? services[0]
-  const showContainer = cluster.ready && activeSpec?.deployMode === 'container'
+  const showContainer =
+    cluster.ready && (activeSpec?.deployMode === 'container' || activeSpec?.deployMode === 'dual')
   const tierGroups: SideGroup[] = useMemo(() => {
     const by = new Map<string, ServiceSpec[]>()
     for (const sv of services) by.set(sv.tier, [...(by.get(sv.tier) ?? []), sv])

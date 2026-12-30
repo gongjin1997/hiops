@@ -48,10 +48,10 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sql100), "size": len(sql100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
 			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc100)},
@@ -78,10 +78,10 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "/upg_rb.sql", "checksum_sha256": sha256Hex(sql110WithRB), "size": len(sql110WithRB)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
 			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run100.sh", "sha256": sha256Hex(sc100)},
@@ -226,7 +226,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 3, "deployTimeoutSeconds": 120,
 		}},
 		"scripts": []map[string]any{{
@@ -246,7 +246,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 		"scripts": []map[string]any{
@@ -525,8 +525,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 				"version": verStr, "path": "/mig.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
 			}},
 			"services": []map[string]any{{
-				"name": svcName, "app": product, "tier": "M1", "deployMode": "template",
-				"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"name": svcName, "app": product, "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
 			"parameters": []map[string]any{
@@ -821,7 +820,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
 			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
-			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
 			if idx == 0 && svc == "db-ok" {
 				spec["failurePolicy"] = map[string]any{"failureTolerancePercent": 25}
 			}
@@ -1148,7 +1147,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	var versions []version.ProductVersion
 	for i, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
 		artifact := "pkg-" + v
-		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
+		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
 		files := map[string]string{"/app.txt": v + "\n", "/install.sh": "#!/bin/sh\nexit 0\n"}
 		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])}}
 		if mixed || i > 0 {
@@ -1162,7 +1161,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 		svcs := []map[string]any{svc}
 		if i == 0 {
 			for _, gone := range []string{"gone-b", "gone-a"} {
-				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}})
+				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}})
 				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])})
 			}
 		}

@@ -18,42 +18,19 @@ import (
 func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	env := "/api/v1/environments/" + h.EnvID
-	product := "order-demo"
-	prelude := "set -eu\ncd \"$HIOPS_ARTIFACT_DIR\"\n"
-	makeScript := func(key, name, body string) map[string]any {
-		return map[string]any{"key": key, "name": name, "type": "script", "config": map[string]any{"scriptContent": prelude + body + "\n"}}
-	}
-	setup := makeScript("setup", "准备目录", "test -s app.jar\ntest ! -e setup\necho ready >setup")
-	check := makeScript("check", "检查环境", "test -f setup\nif [ ! -f tried ]; then touch tried; exit 5; fi")
-	install := makeScript("install", "安装订单", "test -f tried\ntest ! -e installed\ntest \"$ENDPOINT\" = 'http://db.demo:5432'\ntouch installed")
-	install["config"].(map[string]any)["params"] = map[string]string{"ENDPOINT": "http://${DB_HOST}:5432"}
-	install["policy"] = map[string]any{"timeoutSeconds": 90}
-	raw, err := json.Marshal(map[string]any{
-		"name": "订单部署", "version": "2.1", "parameters": []map[string]any{{"key": "DB_HOST", "type": "string", "required": true}},
-		"steps": []map[string]any{setup, {"key": "disabled", "type": "startStep", "disable": true}, check, {"key": "pause", "name": "等待", "type": "sleepStep", "config": map[string]any{"millis": 5}}, install},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const payload = "package fixture\n"
-	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
-		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
-		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"}}},
-		"artifactory": []map[string]any{
-			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
-			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
-		},
-	}, map[string]string{"/app.jar": payload, "/init.json": string(raw)})
-	var v version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
-	if len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" {
-		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
-	}
+	v := importDualVersion(t, h)
+	product := v.Product
 	h.API(http.MethodPut, env+"/site/plan", map[string]any{
 		"product": product, "versionId": v.ID,
 		"bindings":   []map[string]any{{"serviceName": "api", "hosts": []string{h.Agents[0].Name}, "replicas": 1}},
 		"parameters": []map[string]any{{"key": "DB_HOST", "scope": "service", "service": "api", "value": "db.demo"}},
 	}, 200, nil)
+	var proposed bool
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_k8s_manifest_revisions WHERE service_name='api')`).Scan(&proposed); err != nil || proposed {
+		t.Fatalf("host route proposed a manifest: %v", err)
+	}
+	h.API(http.MethodPut, env+"/site/plan", map[string]any{"product": product, "versionId": v.ID,
+		"bindings": []map[string]any{{"serviceName": "api", "targetKind": "container", "hosts": []string{h.Agents[0].Name}}}}, 422, nil)
 	var pre site.PrecheckRun
 	h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"versionId": v.ID}, 201, &pre)
 	if !pre.GateSatisfied {
@@ -64,13 +41,16 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	url := env + "/delivery/projects/" + project.ID
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
-	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "2.1" || len(plan.RolloutPolicies) != 1 ||
+	if len(plan.Items) != 1 || plan.Items[0].TargetKind != "host" || plan.Items[0].TemplateVersion != "2.1" || len(plan.RolloutPolicies) != 1 ||
 		!slices.Equal(plan.RolloutPolicies[0].Steps, []string{"准备目录", "检查环境", "等待", "安装订单"}) {
 		t.Fatalf("preview: %+v", plan.RolloutPolicies)
 	}
 	if len(plan.Items[0].TemplateDigest) != 64 {
 		t.Fatal("missing template binding")
 	}
+	planExec(t, h.DB, `UPDATE delivery_site_service_bindings SET target_kind='container',hosts='{}' WHERE product=$1`, product)
+	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 422, nil)
+	planExec(t, h.DB, `UPDATE delivery_site_service_bindings SET target_kind='host',hosts=ARRAY[$2::text] WHERE product=$1`, product, h.Agents[0].Name)
 	var frozen string
 	if err := h.DB.QueryRow(`SELECT template_doc::text FROM delivery_version_services WHERE version_id=$1`, v.ID).Scan(&frozen); err != nil {
 		t.Fatal(err)
@@ -94,7 +74,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 		t.Fatalf("unexpected retry outcome %s original=%t %+v", done.Status, done.ExecutionRunID == first.ExecutionRunID, done.PlanItems)
 	}
 	var valid bool
-	err = h.DB.QueryRow(`SELECT count(*)=5 AND count(*) FILTER(WHERE s.executor_type='script')=3
+	err := h.DB.QueryRow(`SELECT count(*)=5 AND count(*) FILTER(WHERE s.executor_type='script')=3
         AND count(*) FILTER(WHERE s.executor_type='script' AND s.input_json->>'timeout'='90' AND t.attempt_count=1)=1
         AND count(*) FILTER(WHERE t.attempt_count=2 AND s.name LIKE '%检查环境%')=1
         AND bool_and(s.status='succeeded' AND s.input_json::text NOT LIKE '%db.demo%' AND s.input_json::text NOT LIKE '%scriptContent%')
@@ -106,5 +86,84 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 			t.Fatal(e)
 		}
 		t.Errorf("expected one installation with snapshot references only: %v steps %s, live %d", err, evidence, live)
+	}
+}
+
+func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.ProductVersion {
+	t.Helper()
+	product := "order-demo"
+	prelude := "set -eu\ncd \"$HIOPS_ARTIFACT_DIR\"\n"
+	makeScript := func(key, name, body string) map[string]any {
+		return map[string]any{"key": key, "name": name, "type": "script", "config": map[string]any{"scriptContent": prelude + body + "\n"}}
+	}
+	setup := makeScript("setup", "准备目录", "test -s app.jar\ntest ! -e setup\necho ready >setup")
+	check := makeScript("check", "检查环境", "test -f setup\nif [ ! -f tried ]; then touch tried; exit 5; fi")
+	install := makeScript("install", "安装订单", "test -f tried\ntest ! -e installed\ntest \"$ENDPOINT\" = 'http://db.demo:5432'\ntouch installed")
+	install["config"].(map[string]any)["params"] = map[string]string{"ENDPOINT": "http://${DB_HOST}:5432"}
+	install["policy"] = map[string]any{"timeoutSeconds": 90}
+	raw, err := json.Marshal(map[string]any{
+		"name": "订单部署", "version": "2.1", "parameters": []map[string]any{{"key": "DB_HOST", "type": "string", "required": true}},
+		"steps": []map[string]any{setup, {"key": "disabled", "type": "startStep", "disable": true}, check, {"key": "pause", "name": "等待", "type": "sleepStep", "config": map[string]any{"millis": 5}}, install},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "package fixture\n"
+	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
+		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
+		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"}}},
+		"artifactory": []map[string]any{
+			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
+			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
+		},
+	}, map[string]string{"/app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "/app.jar": payload, "/init.json": string(raw)})
+	var v version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
+	if len(v.Services) != 1 || v.Services[0].DeployMode != "dual" || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" {
+		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
+	}
+	return v
+}
+
+// Changing the next deployment does not relocate live instances or authorize an uninstall.
+func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	v := importDualVersion(t, h)
+	env := "/api/v1/environments/" + h.EnvID
+	host := h.Agents[0].Name
+	h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v.Product, VersionID: v.ID, Version: v.Version, ServiceName: "api", TargetKey: host, TargetKind: "host", RunningReplicas: 1})
+	save := func(kind string) {
+		h.API(http.MethodPut, env+"/site/plan", map[string]any{
+			"product": v.Product, "versionId": v.ID, "bindings": []map[string]any{{"serviceName": "api", "targetKind": kind}},
+		}, 200, nil)
+	}
+	plan := func(scenario string, status int) []workflow.PlanItem {
+		name := "目标选择 " + scenario
+		if status != http.StatusOK {
+			name += " 草稿"
+		}
+		req := map[string]any{"product": v.Product, "name": name, "scenario": scenario, "selectedServices": []string{"api"}}
+		if scenario == workflow.ScenarioDeploy {
+			req["targetVersionId"] = v.ID
+		}
+		var project workflow.Project
+		h.API(http.MethodPost, env+"/delivery/projects", req, 201, &project)
+		var preview workflow.DeliveryPlan
+		h.API(http.MethodPost, env+"/delivery/projects/"+project.ID+"/plan", map[string]any{}, status, &preview)
+		return preview.Items
+	}
+	save("host")
+	plan(workflow.ScenarioDeploy, 422)
+	save("container")
+	items := plan(workflow.ScenarioDeploy, 200)
+	if len(items) != 2 || items[0].TargetKind != "container" || items[0].Action != workflow.ActionInstall || items[0].TemplateRef != "" ||
+		items[1].TargetKey != host || items[1].Action != workflow.ActionSkip || !items[1].Warning || !strings.Contains(items[1].Reason, "保留") {
+		t.Fatalf("switch preview: %+v", items)
+	}
+	for _, scenario := range []string{workflow.ScenarioDialingTest, workflow.ScenarioRollback} {
+		items = plan(scenario, 200)
+		if len(items) != 1 || items[0].TargetKey != host || items[0].TargetKind != "host" {
+			t.Fatalf("%s should use live targets: %+v", scenario, items)
+		}
 	}
 }

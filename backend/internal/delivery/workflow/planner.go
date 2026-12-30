@@ -205,15 +205,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			if sv := specFor(e.VersionID, e.ServiceName); sv != nil {
 				found = *sv
 			} else {
-				found = version.ServiceSpec{
-					Name:       e.ServiceName,
-					App:        proj.Product,
-					Tier:       "M3",
-					DeployMode: "release",
-				}
-				if e.TargetKind == "container" {
-					found.DeployMode = "container"
-				}
+				found = version.ServiceSpec{Name: e.ServiceName, App: proj.Product, Tier: "M3", DeployMode: cmp.Or(e.TargetKind, "host")}
 			}
 			seenSvc[e.ServiceName] = true
 			candidateServices = append(candidateServices, found)
@@ -280,7 +272,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			matchedSelectedServices++
 		}
 		binding := bindingBySvc[svc.Name]
-		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
+		liveInstances := liveBySvc[svc.Name]
+		targets := resolvePlannedTargets(svc, binding, liveInstances, proj.Scenario)
+		planned := proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut
+		if planned && len(targets) == 0 && (hasExplicitSelection || len(liveInstances) != 0) {
+			// 空分组、未绑定或未填完的草稿不能把整组现网主机变成下线指令。
+			return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("服务 %s 尚无目标主机，请在工程参数中选择主机或调整服务范围", svc.Name)}
+		}
 		svcDigest := target[svc.Name].Combined
 		replicas := binding.Replicas
 		if replicas <= 0 {
@@ -294,13 +292,16 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			spec = maps.Clone(binding.Spec)
 		}
 
-		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier), DeployMode: svc.DeployMode,
+		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier),
 			Replicas: replicas, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
 		for _, tgt := range targets {
 			live, hasLive := liveByKey[instanceKey{svc.Name, tgt.key}]
 			item := nextItem(base)
 			item.TargetKey, item.TargetKind = tgt.key, tgt.kind
-			item.DependsOn, item.TemplateRef = slices.Clone(svc.DependsOn), svc.TemplateRef
+			item.DependsOn = slices.Clone(svc.DependsOn)
+			if tgt.kind != "container" {
+				item.TemplateRef = svc.TemplateRef
+			}
 			item.ArtifactRef, item.ArtifactDigest = firstArtifact(svc), svcDigest
 			if hasLive {
 				item.FromVersion = live.Version
@@ -419,7 +420,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.Action = ActionRollback
 				item.ArtifactDigest = digests.of(rbTargetPV)[svc.Name].Combined
 				if ps := specFor(rbTargetPV.ID, svc.Name); ps != nil {
-					item.TemplateRef = ps.TemplateRef
+					if tgt.kind != "container" {
+						item.TemplateRef = ps.TemplateRef
+					}
 					item.ArtifactRef = firstArtifact(*ps)
 				}
 				if explicitTarget && live.Version == rbTargetPV.Version {
@@ -433,14 +436,29 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			items = append(items, item)
 		}
 
-		// B13: Scale-in diff (live inventory - planned targets) for host services.
-		if svc.DeployMode != "none" && svc.DeployMode != "container" && svc.ContainerManifest == "" && svc.SQLFile == "" &&
-			(proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut) {
+		if !planned || svc.DeployMode == "none" {
+			continue
+		}
+		// 切换部署方式不会迁移或撤销原实例。保留提示与实际下线动作要明确区分。
+		kind := svc.TargetKind(binding.TargetKind)
+		for _, le := range liveInstances {
+			if le.TargetKind == kind || le.TargetKey == "" {
+				continue
+			}
+			item := nextItem(base)
+			item.TargetKey, item.TargetKind = le.TargetKey, le.TargetKind
+			item.FromVersion, item.ToVersion, item.ToVersionID = le.Version, le.Version, le.VersionID
+			item.Replicas, item.Spec = le.RunningReplicas, le.RunningSpec
+			item.Warning = true
+			item.skip("部署方式已变更，本次保留该现网实例。如需下线，请单独处理")
+			items = append(items, item)
+		}
+		if kind == "host" {
 			plannedKeys := make(map[string]bool, len(targets))
 			for _, t := range targets {
 				plannedKeys[t.key] = true
 			}
-			for _, le := range liveBySvc[svc.Name] {
+			for _, le := range liveInstances {
 				if le.TargetKind != "host" || le.TargetKey == "" || plannedKeys[le.TargetKey] {
 					continue
 				}
@@ -536,11 +554,15 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			issues[it.ServiceName] = derr.Error()
 			continue
 		}
-		if it.TargetKind == "container" || svcSpec.DeployMode == "container" || strings.TrimSpace(svcSpec.ContainerManifest) != "" {
+		if !svcSpec.Supports(it.TargetKind) {
+			issues[it.ServiceName] = fmt.Sprintf("服务 %s 的版本不支持计划中的目标类型", it.ServiceName)
+			continue
+		}
+		if it.TargetKind == "container" {
 			containers = append(containers, it)
 			continue
 		}
-		if it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" {
+		if it.TargetKind == "host" {
 			if sc := itemPV.ScriptForPlan(it.ServiceName, it.Action); sc != nil {
 				it.ScriptName = sc.Name
 			}
@@ -576,7 +598,7 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 		}
 		for _, sv := range pv.Services {
 			indices := rows[key{pv.ID, pv.Version, sv.Name, sv.TemplateRef}]
-			if len(indices) == 0 || sv.DeployMode != "template" {
+			if len(indices) == 0 {
 				continue
 			}
 			value := planTemplateVersion(sv.TemplateDoc)
@@ -606,36 +628,26 @@ type plannedTarget struct {
 }
 
 func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
-	if svc.DeployMode == "none" {
+	if (scenario == ScenarioRollback || scenario == ScenarioDialingTest) && len(live) != 0 {
+		// 只操作现网，规划中的新主机还没有可回滚或调测的实例。
+		out := make([]plannedTarget, 0, len(live))
+		for _, instance := range live {
+			out = append(out, plannedTarget{kind: instance.TargetKind, key: instance.TargetKey})
+		}
+		return out
+	}
+	switch svc.TargetKind(binding.TargetKind) {
+	case "external":
 		return []plannedTarget{{kind: "external", key: "none:" + svc.Name}}
-	}
-	if svc.DeployMode == "container" || svc.ContainerManifest != "" {
+	case "container":
 		return []plannedTarget{{kind: "container", key: "container:" + svc.Name}}
-	}
-	if svc.SQLFile != "" {
+	case "database":
 		return []plannedTarget{{kind: "database", key: "database:" + svc.Name}}
 	}
-	seen := map[string]bool{}
 	var out []plannedTarget
-	if scenario == ScenarioRollback || scenario == ScenarioDialingTest {
-		for _, e := range live {
-			if e.TargetKey != "" && !seen[e.TargetKey] {
-				seen[e.TargetKey] = true
-				kind := e.TargetKind
-				if kind == "" {
-					kind = "host"
-				}
-				out = append(out, plannedTarget{kind: kind, key: e.TargetKey})
-			}
-		}
+	for _, host := range binding.TargetHosts() {
+		out = append(out, plannedTarget{kind: "host", key: host})
 	}
-	for _, h := range binding.TargetHosts() {
-		if !seen[h] {
-			seen[h] = true
-			out = append(out, plannedTarget{kind: "host", key: h})
-		}
-	}
-	// If no hosts in binding for dialingTest/rollback, live already populated above.
 	return out
 }
 

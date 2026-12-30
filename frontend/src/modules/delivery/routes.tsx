@@ -26,7 +26,7 @@ export function Component() {
       <Route path="versions/:id" element={readProject(<VersionDetailPage />)} />
       <Route path="versions/:id/:tab" element={readProject(<VersionDetailPage />)} />
       <Route path="params" element={readParam(<ParamsPage />)} />
-      {['plan', 'environment', 'service', 'spec', 'history'].map((tab) => (
+      {['environment', 'service', 'history'].map((tab) => (
         <Route key={tab} path={`params/${tab}`} element={readParam(<ParamsPage tab={tab} />)} />
       ))}
       <Route path="service-catalog" element={readProject(<ServiceCatalogPage />)} />

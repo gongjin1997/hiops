@@ -152,7 +152,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	}
 	seed.Bindings[0] = initial.Bindings[0]
 	seed.Bindings[0].Replicas = 3
-	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpu": "500m"}}, site.ServiceBinding{ServiceName: "worker", WorkPath: " /tmp/work "})
+	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpu": "500m"}}, site.ServiceBinding{ServiceName: "worker", TargetKind: " container "})
 	seed.Parameters[0].Value = "9090"
 	seed.Parameters = append(seed.Parameters, site.ParamValueInput{Key: "PORT", Scope: "service", Service: "web", Value: "8081"}, site.ParamValueInput{Key: "LOGIN", Sensitive: true, Value: "synthetic-credential"}, site.ParamValueInput{Key: "OMITTED", Sensitive: true})
 	view, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
@@ -173,7 +173,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 				t.Error("batch lost service fields")
 			}
 		case "worker":
-			if b.WorkPath != "/tmp/work" || b.Replicas != 1 || len(b.Hosts) != 0 || len(b.Spec) != 0 {
+			if b.TargetKind != "container" || b.Replicas != 1 || len(b.Hosts) != 0 || len(b.Spec) != 0 {
 				t.Error("missing binding defaults")
 			}
 		default:

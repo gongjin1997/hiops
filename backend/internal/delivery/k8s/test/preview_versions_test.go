@@ -67,7 +67,7 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
  ('host','sample','host','ready','x'),('another','sample','another','ready','x'),('source','sample','source','ready','x');
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode)
  SELECT id,id,CASE WHEN id='another' THEN 'api + 1' ELSE 'web' END,
- CASE WHEN id='host' THEN 'template' ELSE 'container' END
+ CASE WHEN id='host' THEN 'host' ELSE 'container' END
  FROM delivery_product_versions WHERE id<>'source'`)
 	catalogExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions
  (id,environment_id,service_name,revision,status,source_version_id,content,content_sha256)

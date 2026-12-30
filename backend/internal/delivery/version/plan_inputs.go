@@ -10,9 +10,14 @@ import (
 	"github.com/lib/pq"
 )
 
+// 规划保存、执行预检和受理校验只需服务与交付物，不读脚本、文件和模板正文。
+const serviceModesSQL = `coalesce((SELECT jsonb_object_agg(s.service_name,s.deploy_mode)
+ FROM delivery_version_services s WHERE s.version_id=v.id),'{}'::jsonb)`
+
 // SitePlanVersion contains the inputs required to validate planned values.
 // Reading a plan never requires materializing scripts, files or artifacts.
 type SitePlanVersion struct {
+	Modes      map[string]string
 	Product    string
 	Parameters []ParamDefinition
 }
@@ -23,12 +28,12 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if !validVersionID(id) {
 		return SitePlanVersion{}, sql.ErrNoRows
 	}
-	query := "SELECT product FROM delivery_product_versions WHERE id=$1 AND " + readyVersion
+	query := "SELECT product," + serviceModesSQL + " FROM delivery_product_versions v WHERE id=$1 AND " + readyVersion
 	if forSave {
 		query += " FOR SHARE"
 	}
 	var plan SitePlanVersion
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product); err != nil {
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product, jsonField{&plan.Modes}); err != nil {
 		return SitePlanVersion{}, err
 	}
 	var pv ProductVersion
@@ -45,12 +50,12 @@ type PrecheckVersion struct {
 	Product     string
 	Connections []ConnectionSpec
 	Defaults    []ParamDefinition
-	Containers  []string
+	Modes       map[string]string
 }
 
 // Read referenced connections, defaults and in-scope container names in
 // one query. Never load script bodies, artifacts or manifest contents.
-func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string, scope []string) (PrecheckVersion, error) {
+func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersion, error) {
 	if !validVersionID(id) {
 		return PrecheckVersion{}, sql.ErrNoRows
 	}
@@ -60,10 +65,7 @@ func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string, scope []string
  coalesce((SELECT jsonb_agg(jsonb_build_object('scope',p.scope,'service',p.service_name,
   'key',p.param_key,'defaultValue',p.default_value))
  FROM delivery_version_params p WHERE p.version_id=v.id AND p.default_value<>''),'[]'::jsonb),
- ARRAY(SELECT s.service_name FROM delivery_version_services s WHERE s.version_id=v.id
-  AND s.deploy_mode<>'none' AND (s.deploy_mode='container' OR s.container_manifest<>'')
-  AND (coalesce(cardinality($2::text[]),0)=0 OR s.service_name=ANY($2)))
- FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id, pq.Array(scope)).Scan(&v.Product, &connections, &defaults, pq.Array(&v.Containers))
+ `+serviceModesSQL+` FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id).Scan(&v.Product, &connections, &defaults, jsonField{&v.Modes})
 	if err != nil {
 		return PrecheckVersion{}, err
 	}
@@ -145,7 +147,7 @@ func SitePlanManifests(ctx context.Context, db *sql.DB, product, versionID strin
  SELECT v.id,v.version,s.service_name,f.rel_path,f.content,f.sha256
  FROM selected v JOIN delivery_version_services s ON s.version_id=v.id
  JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest'
- WHERE s.service_name=ANY($3::text[]) AND (s.deploy_mode='container' OR btrim(s.container_manifest)<>'')
+ WHERE s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
 	if err != nil {
 		return nil, err

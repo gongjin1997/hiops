@@ -58,8 +58,12 @@ func prepareInventoryEntry(entry *LiveInventoryEntry) error {
 	if (entry.Version != "" || entry.VersionID != "") && (strings.TrimSpace(entry.Version) == "" || strings.TrimSpace(entry.VersionID) == "") {
 		return errors.New("现网台账的版本与版本编号必须同时填写")
 	}
-	if entry.TargetKind != "container" {
+	switch entry.TargetKind {
+	case "":
 		entry.TargetKind = "host"
+	case "host", "container", "database":
+	default:
+		return errors.New("现网台账目标类型无效")
 	}
 	if entry.RunningReplicas <= 0 {
 		entry.RunningReplicas = 1

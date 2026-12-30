@@ -40,7 +40,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "svc-atom", "app": "b08-prod", "tier": "M3", "deployMode": "release",
+			"name": "svc-atom", "app": "b08-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
@@ -153,8 +153,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 			"path": "/sleep.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
 		}},
 		"services": []map[string]any{{
-			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
+			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 	}, map[string]string{"/sleep.sql": sqlBody})
@@ -333,12 +332,12 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		},
 		"services": []map[string]any{
 			{
-				"name": "cfg-core", "app": "p522-race", "tier": "M3", "deployMode": "release",
+				"name": "cfg-core", "app": "p522-race", "tier": "M3", "deployMode": "host",
 				"artifactRefs": []string{"a-cfg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 				"failurePolicy": map[string]any{"retryCount": 0},
 			},
 			{
-				"name": "report-worker", "app": "p522-race", "tier": "M3", "deployMode": "release",
+				"name": "report-worker", "app": "p522-race", "tier": "M3", "deployMode": "host",
 				"dependsOn":    []string{"cfg-core"},
 				"artifactRefs": []string{"a-rw"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 				"failurePolicy": map[string]any{"retryCount": 0},
@@ -529,7 +528,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "guard-svc", "app": "p522-guard", "tier": "M3", "deployMode": "release",
+			"name": "guard-svc", "app": "p522-guard", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
@@ -767,7 +766,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "lock-svc", "app": "p522-lockorder", "tier": "M3", "deployMode": "release",
+			"name": "lock-svc", "app": "p522-lockorder", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},

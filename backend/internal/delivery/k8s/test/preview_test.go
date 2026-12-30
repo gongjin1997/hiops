@@ -69,7 +69,7 @@ func requirePreviewField(t *testing.T, h *sampleproduct.ClusterHarness, path str
 
 func TestManifestCatalogPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	seedCatalogService(t, h, "host", "host", "template")
+	seedCatalogService(t, h, "host", "host", "host")
 	seedCatalogService(t, h, "local", "local", "container")
 	seedCatalogService(t, h, "global", "global", "container")
 	seedCatalogService(t, h, "pending", "pending", "container")

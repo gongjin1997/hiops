@@ -135,7 +135,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 			tpl.addParam(defs, contract.TemplateParam{Key: "DB_CONNECTION_REF", Type: "string", Required: true, Description: "本环境已登记数据库连接名称"})
 		case "script":
 			var in contract.ScriptInput
-			if svc.SQLFile != "" || svc.ContainerManifest != "" || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.ID != "" || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
+			if !svc.Supports("host") || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.ID != "" || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
 				issue("config", "主机服务请使用本版本的脚本内容或摘要，params 只接受字符串键值")
 				break
 			}

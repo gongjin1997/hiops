@@ -191,7 +191,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 
 	actor := registrationActor{actorID, actorName, actorType}
 	hasScripts := len(manifest.Scripts) != 0 || slices.ContainsFunc(manifest.Services, func(svc ServiceSpec) bool {
-		return svc.TemplateRef != "" && svc.SQLFile == "" && svc.ContainerManifest == ""
+		return svc.TemplateRef != "" && svc.Supports("host")
 	})
 	targets, err := s.importTargets(ctx, actor, req.ScriptRegistration, hasScripts)
 	if err != nil {
@@ -429,7 +429,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 	// Prepare each verified template once. Only the resulting document is copied to environments.
 	for i := range manifest.Services {
 		svc := &manifest.Services[i]
-		if svc.DeployMode != "template" || svc.TemplateRef == "" {
+		if svc.TemplateRef == "" {
 			continue
 		}
 		idx, ok := artByID["art-"+svc.TemplateRef]

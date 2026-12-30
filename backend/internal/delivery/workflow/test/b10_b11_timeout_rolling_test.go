@@ -111,9 +111,9 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 			"path": "/pkg.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{
-			{"name": "svc-m1", "app": "b10-prod", "tier": "M1", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
-			{"name": "svc-m2", "app": "b10-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
-			{"name": "svc-m3", "app": "b10-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m1", "app": "b10-prod", "tier": "M1", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m2", "app": "b10-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m3", "app": "b10-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
 		},
 		"scripts": []map[string]any{
 			{"name": "b10-m1", "service": "svc-m1", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(scBody)},
@@ -216,7 +216,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
@@ -259,7 +259,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
@@ -342,7 +342,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art120), "size": len(art120),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0, "failureTolerancePercent": 0},
 		}},
@@ -405,7 +405,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art130), "size": len(art130),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0, "batchSize": 2},
 		}},

@@ -104,7 +104,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "sleep-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "sleep-svc", "app": "b20-sleep", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "sleep-svc", "app": "b20-sleep", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b20-sleep-inst", "service": "sleep-svc", "action": "install", "type": "shell", "path": "/sleep.sh", "sha256": sha256Hex(sleepScript)},
@@ -188,7 +188,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "race-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "race-svc", "app": "b20-race", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
+			{"name": "race-svc", "app": "b20-race", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
 			{"name": "b20-race-inst", "service": "race-svc", "action": "install", "type": "shell", "path": "/race.sh", "sha256": sha256Hex(raceScript)},
@@ -277,7 +277,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 			{"id": "a3", "type": "package", "name": "app.conf", "service_name": "off-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "off-svc", "app": "b20-offline", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a3"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "off-svc", "app": "b20-offline", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a3"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b20-off-inst", "service": "off-svc", "action": "install", "type": "shell", "path": "/off.sh", "sha256": sha256Hex(offlineScript)},
@@ -572,8 +572,8 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 			{"id": "a2", "type": "package", "name": "b.conf", "service_name": "net-b", "version": "1.0.0", "path": "/b.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "net-a", "app": "b22-net", "tier": "M1", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
-			{"name": "net-b", "app": "b22-net", "tier": "M2", "deployMode": "release", "dependsOn": []string{"net-a"}, "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "net-a", "app": "b22-net", "tier": "M1", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "net-b", "app": "b22-net", "tier": "M2", "deployMode": "host", "dependsOn": []string{"net-a"}, "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b22-a-inst", "service": "net-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(scriptA)},
@@ -851,7 +851,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "mid-sleep-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "mid-sleep-svc", "app": "b20-mid-sleep", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "mid-sleep-svc", "app": "b20-mid-sleep", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b20-mid-sleep-inst", "service": "mid-sleep-svc", "action": "install", "type": "shell", "path": "/sleep.sh", "sha256": sha256Hex(sleepOrOkScript)},
@@ -1011,7 +1011,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "mid-done-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "mid-done-svc", "app": "b20-mid-done", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
+			{"name": "mid-done-svc", "app": "b20-mid-done", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
 		},
 		"scripts": []map[string]any{
 			{"name": "b20-mid-done-inst", "service": "mid-done-svc", "action": "install", "type": "shell", "path": "/done.sh", "sha256": sha256Hex(fastScript)},
@@ -1142,7 +1142,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sqlScript), "size": len(sqlScript)},
 		},
 		"services": []map[string]any{
-			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{},
 	}, map[string]string{"/init.sql": sqlScript})

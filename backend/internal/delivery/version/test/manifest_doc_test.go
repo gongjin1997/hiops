@@ -99,7 +99,7 @@ func TestResourceSpecMatchesQuantities(t *testing.T) {
 }
 
 func TestDeclaredServiceConnections(t *testing.T) {
-	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","deployMode":"template","sqlFile":"/init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
+	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"/init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
 	for _, tc := range []struct {
 		name, from, to string
 		ok             bool
@@ -268,5 +268,49 @@ func TestExpandParams(t *testing.T) {
 	got, missing = version.ExpandParams("${Z}-${B}-${SPACE}-${Z}", values)
 	if got != "" || !reflect.DeepEqual(missing, []string{"SPACE", "Z"}) {
 		t.Fatalf("partial result or unsorted missing keys: %q %v", got, missing)
+	}
+}
+
+func TestDeploymentModesFollowVersionInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, file, sql, ref, want string
+		bad                              bool
+	}{
+		{"host", "", "", "", "app", "host", false},
+		{"database", "", "", "/db.sql", "", "database", false},
+		{"container", "", "/app.yaml", "", "", "container", false},
+		{"both", "", "/app.yaml", "", "app", "dual", false},
+		{"explicit", "dual", "/app.yaml", "", "app", "dual", false},
+		{"incomplete", "dual", "/app.yaml", "", "", "", true},
+		{"mixed", "host", "/app.yaml", "", "app", "", true},
+		{"legacy template", "template", "", "", "app", "", true},
+		{"legacy release", "release", "", "", "app", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := version.ServiceSpec{Name: "api", DeployMode: tc.mode, SQLFile: tc.sql, ContainerManifest: tc.file, TemplateRef: tc.ref}
+			m := version.ManifestV2{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
+			if tc.sql != "" {
+				m.Services[0].Connection = "db"
+				m.Connections = []version.ConnectionSpec{{Name: "db", Type: "postgres"}}
+			}
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false)
+			if tc.bad {
+				if err == nil {
+					t.Fatal("invalid service accepted")
+				}
+				return
+			}
+			if err != nil || len(got.Services) != 1 || got.Services[0].DeployMode != tc.want {
+				t.Fatalf("expected %q: %v", tc.want, err)
+			}
+			s := got.Services[0]
+			if (s.Supports("host") && s.Supports("container")) != (tc.want == "dual") {
+				t.Fatalf("wrong choices for %s", tc.want)
+			}
+		})
 	}
 }

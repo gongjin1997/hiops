@@ -248,7 +248,6 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
           targetKind: 'host',
           action: 'install',
           toVersion: '1.0',
-          deployMode: 'template',
           templateRef: 'tpl-orders',
           templateVersion: 'tpl-v2.3',
           artifactDigest: 'art-sha-999999999999',
@@ -295,7 +294,8 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
   const logLink = screen.getByRole('link', { name: '日志' })
   expect(logLink.getAttribute('href')).toBe('/console/env/main/ops/runs/run-exec-1')
   fireEvent.click(screen.getByRole('button', { name: /展开计划明细/ }))
-  expect(await screen.findByText('tpl-v2.3 (tpl-orders)')).toBeTruthy()
+  expect(await screen.findByText('tpl-v2.3')).toBeTruthy()
+  expect(screen.getByText('tpl-orders')).toBeTruthy()
   expect(screen.getByText('测试端口预占说明')).toBeTruthy()
 
   // 导出报告支持 PDF / Excel / JSON

@@ -1,3 +1,4 @@
+import { deploymentTarget } from './deploymentTarget'
 import type { ParamDefinition, ParamValueView, ProductVersion, SitePlanView } from './api'
 import { msg } from '@/i18n'
 
@@ -67,9 +68,10 @@ export function parameterRows(
   }
   if (scope === 'service') {
     // 直接选的主机排在分组成员前。同名版本参数仍按定义编辑。
-    const names = new Set(version.services?.map((s) => s.name))
+    const services = new Map(version.services?.map((s) => [s.name, s]))
     for (const b of plan.bindings ?? []) {
-      if (!names.has(b.serviceName)) continue
+      const service = services.get(b.serviceName)
+      if (!service || deploymentTarget(service, b) !== 'host') continue
       const hosts = [...new Set([...(b.hosts ?? []), ...(b.groupHosts ?? [])])]
       const add = (field: string, key: string, value: string) =>
         rows.push({

@@ -37,7 +37,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 				"version": verStr, "path": "/auth.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 			}},
 			"services": []map[string]any{{
-				"name": "auth-svc", "app": "b03-prod", "tier": "M2", "deployMode": "release",
+				"name": "auth-svc", "app": "b03-prod", "tier": "M2", "deployMode": "host",
 				"artifactRefs": []string{"art-auth"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			}},
 			"scripts": []map[string]any{
@@ -141,7 +141,7 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "svc-200", "app": "b04-200", "tier": "M3", "deployMode": "release",
+			"name": "svc-200", "app": "b04-200", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 200,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
@@ -188,7 +188,7 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "svc-slow", "app": "b04-slow", "tier": "M3", "deployMode": "release",
+			"name": "svc-slow", "app": "b04-slow", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 2,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},

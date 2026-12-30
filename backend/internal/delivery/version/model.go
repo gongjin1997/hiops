@@ -108,7 +108,7 @@ type ServiceSpec struct {
 	App                  string            `json:"app"`
 	Tier                 string            `json:"tier"` // M1, M2, M3
 	DependsOn            []string          `json:"dependsOn,omitempty"`
-	DeployMode           string            `json:"deployMode" enum:"template,release,container,none"`
+	DeployMode           string            `json:"deployMode" enum:"host,database,container,dual,none"`
 	TemplateRef          string            `json:"templateRef"`
 	TemplateDoc          json.RawMessage   `json:"-"`
 	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`

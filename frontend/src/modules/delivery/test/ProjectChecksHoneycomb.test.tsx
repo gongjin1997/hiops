@@ -30,7 +30,6 @@ function item(i: number): PlanItem {
     targetKey: 'node-' + i,
     action: 'check',
     tier: 'M3',
-    deployMode: 'template',
     replicas: 1,
     executionStatus: 'succeeded',
     checkStatus: 'passed',

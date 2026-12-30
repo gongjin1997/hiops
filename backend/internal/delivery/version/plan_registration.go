@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -67,7 +68,7 @@ func (p *PlanRegistration) LockTx(ctx context.Context, tx *sql.Tx, execute bool)
 
 // Resolve uses the workflow transaction exclusively. The caller rolls back on
 // any failure. Reusing an existing run only verifies its current registrations.
-func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []string, verifyOnly bool) (map[string]ProductVersion, error) {
+func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []string, hosts map[ServiceKey]bool, verifyOnly bool) (map[string]ProductVersion, error) {
 	if p.tx == nil {
 		return nil, planRegistryError(errRegistrationConflict)
 	}
@@ -90,6 +91,10 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 		pv := versions[id]
 		if product == "" || pv.Product != product {
 			return nil, planRegistryError(sql.ErrNoRows)
+		}
+		// 计划只登记本次主机服务的脚本。双模式选择容器后，节点脚本不参与容器发布。
+		if hosts != nil {
+			pv.Scripts = slices.DeleteFunc(slices.Clone(pv.Scripts), func(sc ScriptEntry) bool { return !hosts[ServiceKey{VersionID: id, Name: sc.Service}] })
 		}
 		if len(pv.Scripts) > 0 {
 			scripted = append(scripted, pv)

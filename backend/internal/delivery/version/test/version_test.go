@@ -304,7 +304,7 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 		"product": "b03-dup",
 		"version": "1.0.0",
 		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
-		"services": [{"name":"auth-svc","tier":"M2","deployMode":"release","artifactRefs":["a1"]}],
+		"services": [{"name":"auth-svc","tier":"M2","deployMode":"host","artifactRefs":["a1"]}],
 		"scripts": [
 			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"/s1.sh","sha256":"` + sha + `"},
 			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"/s2.sh","sha256":"` + sha + `"}

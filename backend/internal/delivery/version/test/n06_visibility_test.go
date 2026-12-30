@@ -335,7 +335,7 @@ func TestPlanVersionBatchPostgres(t *testing.T) {
 		if err := batch.LockTx(ctx, tx, false); err != nil {
 			t.Fatal(err)
 		}
-		versions, err := batch.Resolve(ctx, product, ids, false)
+		versions, err := batch.Resolve(ctx, product, ids, nil, false)
 		if err == nil {
 			for _, id := range []string{"platform", "local", "empty"} {
 				_, lockErr := h.DB.ExecContext(ctx, "SELECT id FROM delivery_product_versions WHERE id=$1 FOR UPDATE NOWAIT", id)

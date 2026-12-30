@@ -66,7 +66,6 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 				"name":                 "orders-db-svc",
 				"app":                  "b15-orders",
 				"tier":                 "M1",
-				"deployMode":           "template",
 				"connection":           "orders-db",
 				"sqlFile":              "/init.sql",
 				"sqlVersion":           "orders-1.0.0",
@@ -80,7 +79,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 				"name":                 "orders-app",
 				"app":                  "b15-orders",
 				"tier":                 "M2",
-				"deployMode":           "release",
+				"deployMode":           "host",
 				"artifactRefs":         []string{"a-app"},
 				"defaultReplicas":      1,
 				"deployTimeoutSeconds": 120,
@@ -276,7 +275,7 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 		"version":       "1.0.0",
 		"name":          "B15 审计测试",
 		"services": []map[string]any{
-			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
+			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
 		},
 		"scripts": []map[string]any{
 			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sha256Hex(sc)},
@@ -340,7 +339,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		"formatVersion": 2, "product": "d26", "version": "1.0.0", "name": "名称连接",
 		"connections": []map[string]string{{"name": "业务库", "type": "postgres"}, {"name": "报表库"}},
 		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "/mig.sql", "checksum_sha256": sha256Hex(src), "size": len(src)}},
-		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "deployMode": "template", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": "d26-init",
+		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": "d26-init",
 			"checks": []map[string]any{{"name": "业务连通", "kind": "connection", "execution": "platform", "timeoutSeconds": 5}}}},
 	}, map[string]string{"/mig.sql": src})
 	var pv version.ProductVersion
@@ -433,7 +432,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 			"key": "CLUSTER_REGION", "scope": "environment", "type": "string", "required": true,
 		}},
 		"services": []map[string]any{{
-			"name": "cache-node", "app": "term-freeze-prod", "tier": "M2", "deployMode": "release",
+			"name": "cache-node", "app": "term-freeze-prod", "tier": "M2", "deployMode": "host",
 			"artifactRefs": []string{"art-cache"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 			"checks": []map[string]any{{

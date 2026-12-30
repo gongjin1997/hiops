@@ -21,7 +21,7 @@ afterEach(() => {
 })
 
 describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', () => {
-  it('部署规划抽屉遇到 bindings[0].workPath 422 时把错误标到对应字段并保留输入', async () => {
+  it('部署规划抽屉遇到 bindings[0].port 422 时把错误标到对应字段并保留输入', async () => {
     const qc = new QueryClient({
       defaultOptions: {
         queries: { retry: false, staleTime: Infinity },
@@ -46,7 +46,7 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       id: 'pv-1',
       product: 'demo-prod',
       version: '1.0.0',
-      services: [{ name: 'svc-api', defaultReplicas: 1 }],
+      services: [{ name: 'svc-api', deployMode: 'host', defaultReplicas: 1 }],
       parameters: [],
     })
     qc.setQueryData(deliveryKeys.sitePlan(env, 'demo-prod', 'pv-1'), {
@@ -55,7 +55,7 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
           serviceName: 'svc-api',
           hosts: [],
           replicas: 1,
-          workPath: '/opt/app',
+          port: 8000,
         },
       ],
       parameters: [],
@@ -64,14 +64,14 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
 
     vi.spyOn(api, 'get').mockResolvedValue({ items: [] })
     const put = vi.spyOn(api, 'put').mockRejectedValue(
-      new ApiError(422, '工作路径不合法', 'VALIDATION_FAILED', {
-        fields: [{ field: 'bindings[0].workPath', message: '工作目录必须为绝对路径' }],
+      new ApiError(422, '端口冲突', 'VALIDATION_FAILED', {
+        fields: [{ field: 'bindings[0].port', message: '端口已被使用' }],
       }),
     )
 
     const router = createMemoryRouter(
-      [{ path: '/console/env/:env/delivery/params/:tab', element: <ParamsPage /> }],
-      { initialEntries: ['/console/env/main/delivery/params/plan'] },
+      [{ path: '/console/env/:env/delivery/params', element: <ParamsPage /> }],
+      { initialEntries: ['/console/env/main/delivery/params'] },
     )
     render(
       <TestShell>
@@ -84,25 +84,25 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
     )
 
     fireEvent.click(await screen.findByRole('button', { name: /编辑规划|编辑/ }))
-    const workPath = await waitFor(() => {
-      const el = fieldEl('workPath') as HTMLInputElement | null
+    const port = await waitFor(() => {
+      const el = fieldEl('port') as HTMLInputElement | null
       expect(el).not.toBeNull()
       return el!
     })
-    fireEvent.change(workPath, { target: { value: 'relative/bad/path' } })
+    fireEvent.change(port, { target: { value: '8088' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     await waitFor(() => {
       const explain = document.querySelector('[data-field-error]')
-      expect(explain?.textContent).toContain('工作目录必须为绝对路径')
+      expect(explain?.textContent).toContain('端口已被使用')
     })
-    expect(workPath.value).toBe('relative/bad/path')
+    expect(port.value).toBe('8088')
     fireEvent.click(screen.getByRole('button', { name: msg.common.cancel }))
     fireEvent.click(await screen.findByRole('button', { name: msg.common.continueEditing }))
     await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
-    expect(fieldEl('workPath')).toBe(workPath)
-    expect(workPath.value).toBe('relative/bad/path')
+    expect(fieldEl('port')).toBe(port)
+    expect(port.value).toBe('8088')
     expect(put).toHaveBeenCalledTimes(1)
   })
 })

@@ -18,6 +18,7 @@ const (
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
 // replica count and resource specs.
 type ServiceBinding struct {
+	TargetKind     string            `json:"targetKind,omitempty" enum:"host,container" label:"部署目标类型"`
 	ID             string            `json:"id" label:"绑定编号"`
 	EnvID          string            `json:"envId" label:"环境编号"`
 	Product        string            `json:"product" label:"产品名称"`
@@ -29,7 +30,6 @@ type ServiceBinding struct {
 	Replicas       int               `json:"replicas" label:"期望副本数"`
 	Spec           map[string]string `json:"spec,omitempty" label:"资源规格"`
 	Port           int               `json:"port,omitempty" label:"服务端口"`
-	WorkPath       string            `json:"workPath,omitempty" label:"工作目录"`
 	UpdatedBy      string            `json:"updatedBy,omitempty" label:"更新人"`
 	UpdatedAt      time.Time         `json:"updatedAt" label:"更新时间"`
 }
@@ -198,7 +198,7 @@ type LiveInventoryEntry struct {
 	EnvID               string                 `json:"envId"`
 	ServiceName         string                 `json:"serviceName"`
 	TargetKey           string                 `json:"targetKey"`
-	TargetKind          string                 `json:"targetKind"` // host or container
+	TargetKind          string                 `json:"targetKind"` // host / database / container
 	Product             string                 `json:"product"`
 	Version             string                 `json:"version"`
 	VersionID           string                 `json:"versionId,omitempty"`

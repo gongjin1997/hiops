@@ -179,7 +179,7 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1", Services: []version.ServiceSpec{
-		{Name: "orders", DeployMode: "template", TemplateRef: "orders", TemplateDoc: json.RawMessage(`{"name":"同步模板","steps":[{"key":"start","type":"startStep","name":"开始"}]}`)},
+		{Name: "orders", DeployMode: "host", TemplateRef: "orders", TemplateDoc: json.RawMessage(`{"name":"同步模板","steps":[{"key":"start","type":"startStep","name":"开始"}]}`)},
 	}}
 	storeTemplateSource(t, h, pv)
 	sync := h.Server.Versions.OnVersionImported
@@ -241,7 +241,7 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
   SELECT 'batch-'||i,'orders',i::text,repeat('a',64),now(),CASE WHEN i=66 THEN 'importing' ELSE 'ready' END
   FROM generate_series(1,67) i;
   INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,template_ref,template_doc)
-  SELECT id,id,'orders',CASE WHEN version='67' THEN 'none' ELSE 'template' END,'release',
+  SELECT id,id,'orders',CASE WHEN version='67' THEN 'none' ELSE 'host' END,'release',
     '{"name":"启动","steps":[{"type":"script","name":"启动","config":{"scriptContent":"echo $ZONE"}}],
      "parameters":[{"key":"ZONE","type":"string","defaultValue":"service-region"}]}'::jsonb
   FROM delivery_product_versions WHERE product='orders'`)
@@ -250,7 +250,7 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 	}
 	// A delayed retry must use committed rows, even if the caller's copy is stale.
 	for _, id := range []string{"batch-1", "batch-66", "batch-67"} {
-		pv := version.ProductVersion{ID: id, Version: "stale", Services: []version.ServiceSpec{{DeployMode: "template", TemplateRef: "release", TemplateDoc: json.RawMessage(`{"name":"过期副本","steps":[]}`)}}}
+		pv := version.ProductVersion{ID: id, Version: "stale", Services: []version.ServiceSpec{{DeployMode: "host", TemplateRef: "release", TemplateDoc: json.RawMessage(`{"name":"过期副本","steps":[]}`)}}}
 		if err := h.Server.SyncVersionTemplatesForEnv(t.Context(), h.EnvID, pv, "operator"); err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +285,7 @@ func syncProductTemplate(t *testing.T, h *sampleproduct.ClusterHarness, name str
 		t.Fatal(err)
 	}
 	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1.0.0", Services: []version.ServiceSpec{
-		{Name: "sample", DeployMode: "template", TemplateRef: "sample", TemplateDoc: doc},
+		{Name: "sample", DeployMode: "host", TemplateRef: "sample", TemplateDoc: doc},
 	}}
 	storeTemplateSource(t, h, pv)
 	if err := h.Server.SyncVersionTemplatesForEnv(t.Context(), h.EnvID, pv, "system"); err != nil {

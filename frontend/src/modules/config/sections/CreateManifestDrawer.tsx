@@ -52,12 +52,11 @@ export function CreateManifestDrawer({
   const [version, setVersion] = useState<ProductVersionCandidate>()
   const detail = useQuery({
     queryKey: ['product-version', version?.id],
-    queryFn: () =>
-      api.get<ProductVersion>('/system/product-versions/' + enc(version?.id ?? '')),
+    queryFn: () => api.get<ProductVersion>('/system/product-versions/' + enc(version?.id ?? '')),
     enabled: !!version,
   })
   const services = (detail.data?.services ?? [])
-    .filter((s) => s.deployMode === 'container')
+    .filter((s) => s.deployMode === 'container' || s.deployMode === 'dual')
     .map((s) => s.name)
   const chosen = Form.useWatch('serviceName', form)
   const duplicate = existing.includes(chosen)

@@ -859,7 +859,7 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 		if err := batch.LockTx(ctx, tx, true); err != nil {
 			t.Fatal(err)
 		}
-		versions, err := batch.Resolve(ctx, "sample", []string{"platform", "empty", "local", "other", "platform"}, verify)
+		versions, err := batch.Resolve(ctx, "sample", []string{"platform", "empty", "local", "other", "platform"}, nil, verify)
 		if err != nil {
 			return err
 		}

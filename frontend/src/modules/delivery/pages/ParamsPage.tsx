@@ -1,4 +1,4 @@
-// 工程参数（页面设计「工程参数」，列表模式）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、参数历史。
+// 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
@@ -6,11 +6,10 @@ import { useNavigate } from '@/lib/router'
 import { resourceSummary, revisionLabel } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
-import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
-import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
+import { useDynamicGroups } from '@/lib/query/hosts'
 import {
   saveSitePlan,
   useDeliveryParamHistory,
@@ -19,15 +18,14 @@ import {
   useRunningSpecs,
   useSitePlan,
   type ParamHistoryEntry,
-  type ServiceBinding,
 } from '../api'
 import { parameterRows, type ParameterRow } from '../parameterDisplay'
 import { labelOf } from '@/lib/status'
-import { BindingHosts, groupHint } from '../sections/BindingHosts'
-import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
+import { BindingHosts } from '../sections/BindingHosts'
+import { ServicePlanEditor, type SpecDraft } from '../sections/ServicePlanEditor'
+import { deploymentTarget } from '../deploymentTarget'
 import {
   Button,
-  errorContent,
   type Column,
   DataTable,
   EmptyState,
@@ -38,11 +36,9 @@ import {
   Input,
   Mono,
   Notice,
-  NumberInput,
   Panel,
   PasswordInput,
   RowActions,
-  Select,
   StatusDot,
   Tag,
   Time,
@@ -66,15 +62,8 @@ function historyValue(row: ParamHistoryEntry, value?: string) {
 }
 
 type PlanEdit =
-  | (SpecDraft & { tab: 'plan' | 'spec' })
+  | (SpecDraft & { tab: 'plan' })
   | (Pick<SpecDraft, 'product' | 'versionId'> & { tab: ParameterRow['scope']; row: ParameterRow })
-
-interface BindingFields {
-  dynamicGroupId?: string
-  replicas: number
-  port?: number
-  workPath?: string
-}
 
 function ParamHistory({ env }: { env: string }) {
   const list = useListState({ filterKeys: ['category'] })
@@ -207,7 +196,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
         ? versionDetail
         : plan
   const planReady = !!versionDetail.data && !!plan.data && !planQuery.error
-  const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
+  const runningSpecs = useRunningSpecs(env, product, tab === 'plan' && !!product)
   const showGroups =
     tab === 'plan' && !!activeVersionId && !perms.error && perms.has('cmdb.asset:read')
   const dynamicGroups = useDynamicGroups(env, showGroups)
@@ -221,30 +210,13 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
   const editBinding = draft?.tab === 'plan' ? draft : null
   const editParam = draft && 'row' in draft ? draft.row : null
   const closeEditor = () => setEditor(null)
-  const [bindingHosts, setBindingHosts] = useState<string[]>([])
-  const [bindingForm] = Form.useForm<BindingFields>()
-
   const [paramForm] = Form.useForm<{ value: string }>()
 
-  const changes = useDraftChanges(!!editBinding || !!editParam)
+  const changes = useDraftChanges(!!editParam)
   const planInvalidate = [
     [env, 'delivery', 'site-plan', product],
     [env, 'delivery', 'param-history'],
   ] as const
-
-  const saveBinding = useAction(
-    (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
-    {
-      invalidate: planInvalidate,
-      success: P.saved,
-      form: bindingForm,
-      fieldMap: (f) => {
-        const m = /^bindings\[\d+\]\.(.+)$/.exec(f)
-        return m ? m[1] : undefined
-      },
-      onSuccess: closeEditor,
-    },
-  )
 
   const saveParam = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
@@ -273,44 +245,8 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
     [dynamicGroups.data],
   )
 
-  const pickedGroup = Form.useWatch('dynamicGroupId', bindingForm)
-  const groupMembers = useGroupMembers(env, showGroups && editBinding ? pickedGroup : undefined)
-
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data])
   const serviceOptions = services.map(({ name }) => ({ value: name, label: name }))
-  const openBindingEditor = (serviceName: string, defaultReplicas: number) => {
-    const cur = bindingBySvc.get(serviceName)
-    bindingForm.setFieldsValue({
-      dynamicGroupId: cur?.dynamicGroupId || undefined,
-      replicas: cur?.replicas || defaultReplicas || 1,
-      port: cur?.port || undefined,
-      workPath: cur?.workPath || '',
-    })
-    setBindingHosts(cur?.hosts ?? [])
-    setEditor({ ...target, tab: 'plan', serviceName, current: cur })
-  }
-
-  const submitBinding = (v: BindingFields) => {
-    if (!editBinding || stale || saveBinding.isPending) return
-    const cur = editBinding.current
-    const next: ServiceBinding = {
-      ...(cur ?? {
-        product,
-        serviceName: editBinding.serviceName,
-        hosts: [],
-        replicas: 1,
-      }),
-      product,
-      serviceName: editBinding.serviceName,
-      hosts: bindingHosts,
-      dynamicGroupId: v.dynamicGroupId || '',
-      replicas: Number(v.replicas || 1),
-      port: Number(v.port || 0),
-      workPath: (v.workPath ?? '').trim(),
-    }
-    saveBinding.mutate({ product, versionId: activeVersionId, bindings: [next] })
-  }
-
   const planned = useMemo(
     () =>
       isParam && versionDetail.data && plan.data
@@ -447,7 +383,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
       if (activeVersionId) {
         void versionDetail.refetch()
         void plan.refetch()
-        if (tab === 'spec') void runningSpecs.refetch()
+        if (tab === 'plan') void runningSpecs.refetch()
       }
     },
     refreshing:
@@ -461,10 +397,9 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
       tabs={{
         active: tab,
         items: [
-          { key: 'plan', label: P.tabs.plan, to: `${base}/plan` },
+          { key: 'plan', label: P.tabs.plan, to: base },
           { key: 'environment', label: P.tabs.environment, to: `${base}/environment` },
           { key: 'service', label: P.tabs.service, to: `${base}/service` },
-          { key: 'spec', label: P.tabs.spec, to: `${base}/spec` },
           { key: 'history', label: P.tabs.history, to: `${base}/history` },
         ],
       }}
@@ -498,72 +433,41 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
               key: 'mode',
               title: P.planCols.mode,
               width: 108,
-              render: (_, r) => labelOf(V.mode, r.deployMode, 'delivery.deployMode'),
+              render: (_, r) =>
+                labelOf(
+                  V.mode,
+                  deploymentTarget(r, bindingBySvc.get(r.name)),
+                  'delivery.deployMode',
+                ),
             },
             {
               key: 'hosts',
               title: P.planCols.hosts,
-              render: (_, r) => (
-                <BindingHosts
-                  binding={bindingBySvc.get(r.name)}
-                  groupName={(id) => groupById.get(id)?.name}
-                />
-              ),
-            },
-            {
-              key: 'rep',
-              title: P.planCols.replicas,
-              width: 88,
-              align: 'right',
-              render: (_, r) => String(bindingBySvc.get(r.name)?.replicas ?? r.defaultReplicas),
-            },
-            {
-              key: 'port',
-              title: P.planCols.port,
-              width: 88,
-              align: 'right',
               render: (_, r) => {
-                const pt = bindingBySvc.get(r.name)?.port
-                return pt ? <Mono>{String(pt)}</Mono> : msg.common.empty
+                const binding = bindingBySvc.get(r.name)
+                switch (deploymentTarget(r, binding)) {
+                  case 'database':
+                    return <Mono>{P.databaseTarget(r.connection ?? '', r.sqlFile ?? '')}</Mono>
+                  case 'container':
+                    return <Mono>{r.containerManifest || P.containerTarget}</Mono>
+                  case 'none':
+                    return msg.common.empty
+                  default:
+                    return (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <BindingHosts
+                          binding={binding}
+                          groupName={(id) => groupById.get(id)?.name}
+                        />
+                        {binding?.port ? (
+                          <Tag>
+                            {P.port} {binding.port}
+                          </Tag>
+                        ) : null}
+                      </div>
+                    )
+                }
               },
-            },
-            {
-              key: 'ops',
-              title: P.paramCols.actions,
-              width: 112,
-              render: (_, r) => (
-                <RowActions
-                  actions={[
-                    canWrite
-                      ? {
-                          key: 'ed',
-                          label: P.editBinding,
-                          onClick: () => openBindingEditor(r.name, r.defaultReplicas),
-                        }
-                      : false,
-                  ]}
-                />
-              ),
-            },
-          ]}
-          data={planReady ? services : undefined}
-          rowKey={(r) => r.name}
-          query={planQuery}
-          empty={{ title: msg.delivery.scene.noServices }}
-        />
-      ) : tab === 'spec' ? (
-        <DataTable
-          variant="bare"
-          toolbar={sharedToolbar}
-          notice={validationNotice}
-          columns={[
-            { key: 'svc', title: P.specCols.service, dataIndex: 'name', ellipsis: true },
-            {
-              key: 'replicas',
-              title: P.replicas,
-              width: 88,
-              align: 'right',
-              render: (_, r) => bindingBySvc.get(r.name)?.replicas || r.defaultReplicas || 1,
             },
             {
               key: 'plan',
@@ -571,13 +475,18 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
               ellipsis: true,
               render: (_, r) => {
                 const binding = bindingBySvc.get(r.name)
+                if (r.deployMode === 'database' || r.deployMode === 'none') return msg.common.empty
                 const spec = Object.keys(binding?.spec ?? {}).length ? binding?.spec : r.defaultSpec
+                const count = binding?.replicas || r.defaultReplicas || 1
                 const summary = resourceSummary(spec)
-                const total = resourceSummary(spec, binding?.replicas || r.defaultReplicas || 1)
-                return summary ? (
-                  <span title={summary + ' · ' + R.total + ' ' + total}>{summary}</span>
-                ) : (
-                  msg.common.empty
+                const total = resourceSummary(spec, count)
+                const label = [P.instances(count), summary]
+                  .filter(Boolean)
+                  .join(msg.common.titleSep)
+                return (
+                  <span title={total ? label + msg.common.titleSep + R.total + ' ' + total : label}>
+                    {label}
+                  </span>
                 )
               },
             },
@@ -608,18 +517,24 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
               render: (_, r) => (
                 <RowActions
                   actions={[
-                    canWrite && !perms.error && plan.data && !plan.error
+                    canWrite && r.deployMode !== 'none' && r.deployMode !== 'database'
                       ? {
-                          key: 'sp',
-                          label: P.editSpec,
+                          key: 'ed',
+                          label: P.editBinding,
                           onClick: () =>
                             setEditor({
                               ...target,
-                              tab: 'spec',
+                              tab: 'plan',
                               serviceName: r.name,
-                              current: bindingBySvc.get(r.name),
-                              defaults: r.defaultSpec,
+                              mode:
+                                r.deployMode === 'dual'
+                                  ? 'dual'
+                                  : r.deployMode === 'container'
+                                    ? 'container'
+                                    : 'host',
                               defaultReplicas: r.defaultReplicas,
+                              defaults: r.defaultSpec,
+                              current: bindingBySvc.get(r.name),
                             }),
                         }
                       : false,
@@ -645,66 +560,6 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
           empty={{ title: P.empty }}
         />
       )}
-      <FormDrawer
-        open={!!editBinding}
-        error={stale ? R.stale : undefined}
-        submitDisabled={stale}
-        dirty={changes.dirty}
-        title={editBinding ? P.bindingTitle(editBinding.serviceName) : ''}
-        size={720}
-        submitting={saveBinding.isPending}
-        onClose={closeEditor}
-        onSubmit={() => bindingForm.submit()}
-      >
-        <Form
-          form={bindingForm}
-          disabled={stale}
-          scrollToFirstError
-          onFinish={submitBinding}
-          onValuesChange={changes.markDirty}
-        >
-          <Form.Item label={P.hosts}>
-            <HostPicker
-              env={env}
-              value={bindingHosts}
-              onChange={(hosts) => {
-                setBindingHosts(hosts)
-                changes.markDirty()
-              }}
-              valueKey="hostName"
-            />
-          </Form.Item>
-          <Form.Item
-            name="dynamicGroupId"
-            label={P.group}
-            extra={
-              groupMembers.error ? (
-                <Notice type="error">{errorContent(groupMembers.error)}</Notice>
-              ) : groupMembers.isLoading ? (
-                msg.common.loading
-              ) : (
-                groupHint(groupMembers.data?.map((h) => h.hostName))
-              )
-            }
-          >
-            <Select
-              clearable
-              searchable
-              disabled={!showGroups}
-              options={(dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
-            />
-          </Form.Item>
-          <Form.Item name="replicas" label={P.replicas}>
-            <NumberInput min={1} max={256} />
-          </Form.Item>
-          <Form.Item name="port" label={P.port}>
-            <NumberInput min={0} max={65535} />
-          </Form.Item>
-          <Form.Item name="workPath" label={P.workPath}>
-            <Input />
-          </Form.Item>
-        </Form>
-      </FormDrawer>
       <FormDrawer
         open={!!editParam}
         error={stale ? R.stale : undefined}
@@ -747,7 +602,18 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-      {draft?.tab === 'spec' && <SpecEditor draft={draft} close={closeEditor} stale={stale} />}
+      {editBinding && (
+        <ServicePlanEditor
+          draft={editBinding}
+          groups={
+            showGroups
+              ? (dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))
+              : undefined
+          }
+          close={closeEditor}
+          stale={stale}
+        />
+      )}
     </Panel>
   )
 }

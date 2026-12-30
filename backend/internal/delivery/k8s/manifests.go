@@ -676,7 +676,7 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 	}
 	var services []string
 	for _, sv := range pv.Services {
-		if sv.DeployMode == "container" || strings.TrimSpace(sv.ContainerManifest) != "" {
+		if sv.Supports("container") {
 			services = append(services, sv.Name)
 		}
 	}
@@ -730,7 +730,10 @@ func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, ser
  SELECT r.service_name,r.environment_id FROM delivery_k8s_manifest_revisions r
   LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
   WHERE r.service_name=ANY($2::text[]) AND (r.source_version_id='' OR v.product=$1)
-) t WHERE ($3='' OR environment_id=$3) AND environment_id<>'' ORDER BY service_name,environment_id`, product, pq.Array(services), envID)
+) t WHERE ($3='' OR environment_id=$3) AND environment_id<>''
+ AND NOT EXISTS (SELECT 1 FROM delivery_site_service_bindings b
+    WHERE b.environment_id=t.environment_id AND b.product=$1 AND b.service_name=t.service_name AND b.target_kind='host')
+ ORDER BY service_name,environment_id`, product, pq.Array(services), envID)
 	if err != nil {
 		return nil, err
 	}

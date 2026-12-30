@@ -2797,7 +2797,6 @@ export interface PlanItem {
   checkDetails?: VerificationDetails;
   checkStatus: string;
   dependsOn?: string[];
-  deployMode: string;
   diffCategories?: string[];
   durationMs: number;
   envId: string;
@@ -3759,9 +3758,9 @@ export interface ServiceBinding {
   replicas?: number;
   serviceName: string;
   spec?: Record<string, string>;
+  targetKind?: "host" | "container";
   updatedAt?: string;
   updatedBy?: string;
-  workPath?: string;
 }
 
 export interface ServiceDiffItem {
@@ -3803,7 +3802,7 @@ export interface ServiceSpec {
   defaultReplicas: number;
   defaultSpec?: Record<string, string>;
   dependsOn?: string[];
-  deployMode: "template" | "release" | "container" | "none";
+  deployMode: "host" | "database" | "container" | "dual" | "none";
   deployTimeoutSeconds: number;
   failurePolicy?: FailurePolicySpec;
   name: string;

@@ -241,9 +241,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	if !versionStrPattern.MatchString(m.Version) {
 		return ManifestV2{}, "", false, httpx.Rejection("清单版本号 version 格式无效")
 	}
-	if len(m.Artifactory) == 0 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单 artifactory 不能为空")
-	}
 	if len(m.Services) == 0 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单 services 不能为空")
 	}
@@ -299,6 +296,12 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	// Validate services and DAG dependencies (Decision D4).
 	templateRefs := make(map[string]bool)
+	installs := map[string]bool{}
+	for _, sc := range m.Scripts {
+		if manifestScriptAction(sc.Action) == "install" {
+			installs[strings.TrimSpace(sc.Service)] = true
+		}
+	}
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
@@ -326,19 +329,25 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			s.Tier = "M3"
 		}
 		if s.DeployMode == "" {
-			s.DeployMode = "template"
+			switch {
+			case s.SQLFile != "":
+				s.DeployMode = "database"
+			case s.ContainerManifest != "" && (s.TemplateRef != "" || installs[s.Name]):
+				s.DeployMode = "dual"
+			case s.ContainerManifest != "":
+				s.DeployMode = "container"
+			default:
+				s.DeployMode = "host"
+			}
 		}
 		if s.TemplateRef != "" {
-			if s.DeployMode != "template" {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 使用产品模板时请选择 template", s.Name))
+			if !s.Supports("host") && !s.Supports("database") {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
 			}
 			if templateRefs[s.TemplateRef] {
 				return ManifestV2{}, "", false, httpx.Rejection("不同服务的模板参数作用域独立，请为各服务指定不同的 templateRef")
 			}
 			templateRefs[s.TemplateRef] = true
-		}
-		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
 		}
 		if cm := strings.TrimSpace(s.ContainerManifest); cm != "" {
 			if strings.ContainsAny(cm, "\r\n\x00\\") || strings.Contains(cm, "apiVersion:") || strings.Contains(cm, "..") {
@@ -491,7 +500,7 @@ func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (Deploym
 	for i := range services {
 		svc := &services[i]
 		byService[svc.Name] = svc
-		stages := svc.DeployMode != "none" && svc.DeployMode != "container" && svc.SQLFile == "" && svc.ContainerManifest == ""
+		stages := svc.Supports("host")
 		seen := make(map[string]bool, len(svc.ArtifactRefs))
 		for _, ref := range svc.ArtifactRefs {
 			filename, ok := files[ref]
@@ -571,30 +580,49 @@ func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
 		f := fields.List()[0]
 		return fmt.Errorf("服务 %s 的 failurePolicy.%s 无效，%s", svc.Name, strings.TrimPrefix(f.Field, "policy."), f.Message)
 	}
-	mode := strings.TrimSpace(svc.DeployMode)
-	if mode == "none" {
+	switch svc.DeployMode {
+	case "none":
 		return nil
+	case "host", "database", "container", "dual":
+	default:
+		return fmt.Errorf("服务 %s 的部署方式 %q 无效", svc.Name, svc.DeployMode)
 	}
-	if mode == "container" || strings.TrimSpace(svc.ContainerManifest) != "" {
-		if strings.TrimSpace(svc.ContainerManifest) == "" {
-			return fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单（containerManifest）", svc.Name)
+	if svc.Supports("container") != (svc.ContainerManifest != "") {
+		return fmt.Errorf("服务 %s 的部署方式与容器清单不匹配，请核对 containerManifest", svc.Name)
+	}
+	if svc.Supports("database") != (svc.SQLFile != "") {
+		return fmt.Errorf("服务 %s 的部署方式与 SQL 文件不匹配，请为数据库单独声明服务", svc.Name)
+	}
+	if svc.Supports("database") && svc.DeployTimeoutSeconds > 86400 {
+		return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
+	}
+	if svc.Supports("host") {
+		if !hasInstall {
+			return fmt.Errorf("服务 %s 没有可执行的部署方式，请提供安装脚本或产品模板", svc.Name)
 		}
-		return nil
-	}
-	if strings.TrimSpace(svc.SQLFile) != "" {
-		if svc.DeployTimeoutSeconds > 86400 {
-			return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
-		}
-		return nil
-	}
-	if hasInstall {
 		if svc.DeployTimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
 			return fmt.Errorf("服务 %s 的节点作业超时不能超过 %d 秒", svc.Name, agentproto.MaxOperationTimeoutSeconds)
 		}
-		return nil
 	}
-	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
+	return nil
 }
+
+// TargetKind 把产品支持的交付物与当前环境的选择合成一个目标。双模式默认选主机。
+func (svc ServiceSpec) TargetKind(choice string) string {
+	switch svc.DeployMode {
+	case "none":
+		return "external"
+	case "dual":
+		if choice == "container" {
+			return "container"
+		}
+		return "host"
+	default:
+		return svc.DeployMode
+	}
+}
+
+func (svc ServiceSpec) Supports(kind string) bool { return svc.TargetKind(kind) == kind }
 
 // RegisteredName distinguishes name-only D26 entries from existing B15
 // parameter declarations. Never silently replace a parameter-bound target.

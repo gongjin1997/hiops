@@ -42,7 +42,6 @@ function planItem(seq: number, versionId: string, options: Partial<PlanItem> = {
     targetKind: 'host',
     tier: 'M2',
     action: 'rollback',
-    deployMode: 'template',
     replicas: 1,
     waived: false,
     attemptCount: 0,

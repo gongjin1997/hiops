@@ -53,7 +53,7 @@ func sha256Hex(s string) string {
 // TestB02Step1NoStartStepAndDeployModeNonePostgres verifies B02 Step 1:
 // 1) Importing a release/template host service without a script is rejected;
 // 2) deployMode: "none" is accepted, generates a skipped plan item with reason "版本声明无需部署", and never enters live inventory;
-// 3) Pre-existing version rows with template/release host services lacking a script are blocked by both GeneratePlan and non-waivable deploy_mode precheck.
+// 3) Pre-existing version rows with host services lacking a script are blocked by both GeneratePlan and non-waivable deploy_mode precheck.
 func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -76,7 +76,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		}},
 		"services": []map[string]any{{
 			"name": "no-script-svc", "app": "b02-bad-prod", "tier": "M2",
-			"deployMode": "release", "artifactRefs": []string{"art-1"},
+			"deployMode": "host", "artifactRefs": []string{"art-1"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 	}, map[string]string{"/svc.conf": artContent})
@@ -161,7 +161,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		}},
 		"services": []map[string]any{{
 			"name": "tpl-only-svc", "app": "b02-legacy-prod", "tier": "M2",
-			"deployMode": "template", "artifactRefs": []string{"art-1"},
+			"artifactRefs":    []string{"art-1"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"scripts": []map[string]any{{
@@ -267,7 +267,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		}},
 		"services": []map[string]any{{
 			"name": "report-worker", "app": "b02-stage-prod", "tier": "M3",
-			"deployMode": "release", "artifactRefs": []string{"art-rw-tar"},
+			"deployMode": "host", "artifactRefs": []string{"art-rw-tar"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},

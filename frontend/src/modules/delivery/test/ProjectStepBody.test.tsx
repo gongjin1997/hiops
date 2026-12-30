@@ -36,7 +36,6 @@ function item(id: string, overrides: Partial<PlanItem>): PlanItem {
     targetKey: 'node-' + id,
     action: 'upgrade',
     targetKind: 'host',
-    deployMode: 'template',
     replicas: 1,
     checkStatus: 'pending',
     executionStatus: 'pending',
@@ -1457,6 +1456,7 @@ describe('验收步骤报告同版本关联回读', () => {
       '/console/env/lab/ops/runs/exec-run-9',
     )
     fireEvent.click(screen.getByRole('button', { name: /展开计划明细/ }))
-    expect(await screen.findByText('tpl-v9 (tpl-web)')).toBeTruthy()
+    expect(await screen.findByText('tpl-v9')).toBeTruthy()
+    expect(screen.getByText('tpl-web')).toBeTruthy()
   })
 })

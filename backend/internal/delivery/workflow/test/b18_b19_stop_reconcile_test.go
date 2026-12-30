@@ -49,7 +49,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b18-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "b18-svc", "app": "b18-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "b18-svc", "app": "b18-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b18-inst", "service": "b18-svc", "action": "install", "type": "shell", "path": "/b18.sh", "sha256": sha256Hex(scBody)},
@@ -215,7 +215,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "b19-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "b19-svc", "app": "b19-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "b19-svc", "app": "b19-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
 		},
 		"scripts": []map[string]any{
 			{"name": "b19-inst", "service": "b19-svc", "action": "install", "type": "shell", "path": "/b19.sh", "sha256": sha256Hex(scBody)},
@@ -398,9 +398,9 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "svc-a", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 		},
 		"services": []map[string]any{
-			{"name": "svc-a", "app": "b21-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1},
-			{"name": "svc-b", "app": "b21-prod", "tier": "M2", "deployMode": "release", "dependsOn": []string{"svc-a"}, "defaultReplicas": 1},
-			{"name": "svc-c", "app": "b21-prod", "tier": "M2", "deployMode": "release", "dependsOn": []string{"svc-b"}, "defaultReplicas": 1},
+			{"name": "svc-a", "app": "b21-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1},
+			{"name": "svc-b", "app": "b21-prod", "tier": "M2", "deployMode": "host", "dependsOn": []string{"svc-a"}, "defaultReplicas": 1},
+			{"name": "svc-c", "app": "b21-prod", "tier": "M2", "deployMode": "host", "dependsOn": []string{"svc-b"}, "defaultReplicas": 1},
 		},
 		"scripts": []map[string]any{
 			{"name": "a-deploy", "service": "svc-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(b21ScriptA)},
