@@ -434,8 +434,8 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	var fields httpx.FieldErrors
 	params := mergeRunGroupMemberParams(&fields, templates)
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
-		values: contract.ResolveStackParameters(&fields, params, in.Parameters), definitions: params}
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
+		values: contract.ResolveStackParameters(&fields, params, in.Parameters), definitions: indexParams(params, nil)}
 	ends := map[string][]string{}
 	for i, m := range group.Members {
 		var before []string

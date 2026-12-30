@@ -35,9 +35,8 @@ type stepContext struct {
 	actor           string
 	confirm         string
 	sourceVersionID string
-	apiParams       map[string]bool
-	definitions     []contract.TemplateParam
-	groupDefs       []contract.TemplateParam
+	sealedParams    map[string]bool
+	definitions     map[string]contract.TemplateParam
 	values          map[string]string
 	component       bool
 	run             bool
@@ -61,7 +60,7 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 		var names []string
 		for _, token := range tokens {
 			key := token[1]
-			if !c.component && !slices.ContainsFunc(c.definitions, func(p contract.TemplateParam) bool { return p.Key == key && p.Type == contract.ParamTypeHost }) {
+			if !c.component && c.definitions[key].Type != contract.ParamTypeHost {
 				e.config("hosts", "请引用本模板声明的主机类型参数")
 				return nil
 			}
@@ -118,8 +117,6 @@ func validDigest(s string) bool {
 	return err == nil
 }
 
-var scriptParamRefRegex = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}`)
-
 // Resolve declared, non-sensitive template references once. Plain literals stay
 // unchanged; sensitive or nested refs are rejected.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
@@ -133,7 +130,7 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 		return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
 	}
 	var badMsg string
-	resolved := scriptParamRefRegex.ReplaceAllStringFunc(raw, func(tok string) string {
+	resolved := contract.EmbeddedParam.ReplaceAllStringFunc(raw, func(tok string) string {
 		if badMsg != "" {
 			return ""
 		}
@@ -141,20 +138,8 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 		if c.component {
 			return ""
 		}
-		for _, p := range c.groupDefs {
-			if p.Key == refKey && p.Sensitive {
-				badMsg = "脚本参数不能引用敏感模板参数"
-				return ""
-			}
-		}
-		var def *contract.TemplateParam
-		for i := range c.definitions {
-			if c.definitions[i].Key == refKey {
-				def = &c.definitions[i]
-				break
-			}
-		}
-		if def == nil {
+		def, declared := c.definitions[refKey]
+		if !declared {
 			badMsg = "脚本参数引用的模板参数未声明"
 			return ""
 		}

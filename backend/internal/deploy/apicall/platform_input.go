@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 )
 
@@ -65,7 +66,6 @@ func UnambiguousJSON(raw []byte) bool {
 // A resolver can only see declared, non-sensitive scalar template parameters.
 type ResolveScalar func(string) (any, bool)
 
-var scalarRef = regexp.MustCompile(`\$\{[a-zA-Z_][a-zA-Z0-9_.-]{0,127}\}`)
 var urlScalar = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // resolveInput first validates the submitted contract, then validates the
@@ -112,7 +112,7 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 			return s
 		}
 		invalid := false
-		out := scalarRef.ReplaceAllStringFunc(s, func(ref string) string {
+		out := contract.EmbeddedParam.ReplaceAllStringFunc(s, func(ref string) string {
 			key := ref[2 : len(ref)-1]
 			val, ok := aliases[key]
 			if !ok && resolve != nil {

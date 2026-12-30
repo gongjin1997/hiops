@@ -159,8 +159,8 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
-		definitions: tpl.Parameters, values: contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
+		definitions: indexParams(tpl.Parameters, nil), values: contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		repositoryStepError(w, err)

@@ -11,7 +11,6 @@ import (
 	"hiops/internal/agentproto"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -62,7 +61,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			continue
 		}
 		if hoststep.Fields(st.Type) != nil {
-			c.actionInput(e, c.definitions)
+			c.actionInput(e)
 			if _, set := st.Config["password"]; set || st.passwordRef != "" {
 				switch {
 				case c.component:
@@ -76,7 +75,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		var err error
 		switch st.Type {
 		case execution.APICallType:
-			s.prepareAPI(r, e, c, c.definitions, "")
+			s.prepareAPI(r, e, c, "")
 		case "sqlTool":
 			if databases == nil {
 				databases, err = databaseNames(c.ctx, s.DB, env)
@@ -111,7 +110,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			containerStepInput(e)
 		}
 	}
-	return fields.List(), nil
+	extra, err := s.configWriteFields(r, steps, c)
+	return append(fields.List(), extra...), err
 }
 
 func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
@@ -167,30 +167,20 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 	return true
 }
 
-var versionParamRefRegex = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
-
 func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
 	cfg := maps.Clone(src)
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
 	if rawRef, ok := cfg["connectionRef"].(string); ok {
-		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
+		if m := contract.ParamReference.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
 			key := m[1]
-			for _, p := range c.groupDefs {
-				if p.Key == key && p.Sensitive {
-					e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
-					return nil, false
-				}
+			def := c.definitions[key]
+			if def.Sensitive {
+				e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
+				return nil, false
 			}
-			var def *contract.TemplateParam
-			for i := range c.definitions {
-				if c.definitions[i].Key == key {
-					def = &c.definitions[i]
-					break
-				}
-			}
-			if def == nil || def.Sensitive || def.Type != contract.ParamTypeString {
+			if def.Type != contract.ParamTypeString {
 				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
 				return nil, false
 			}
@@ -309,10 +299,6 @@ func OpenEnds(specs []execution.StepSpec) []string {
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	// Templates that came with a product version are not checked when they are saved.
 	seenKeys := make(map[string]bool, len(tpl.Steps))
-	group := c.definitions
-	c.groupDefs = group
-	c.definitions = tpl.Parameters
-	c.run = true
 	c.env = a.envID
 	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
@@ -403,7 +389,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if hoststep.Fields(typ) != nil {
 			raw = nil
 			if a.byType[typ].Available {
-				raw, err = c.prepareHost(e, group, tpl, prefix)
+				raw, err = c.prepareHost(e, tpl, prefix)
 				if err != nil {
 					return nil, err
 				}
@@ -431,37 +417,28 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 
 // Resolve declared, non-sensitive values once. A host parameter in a path
 // must identify a single host. A sibling's sensitive declaration wins.
-func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (contract.Document, []string) {
+func (c stepContext) actionInput(e stepErrors) (contract.Document, []string) {
 	st := e.st
 	resolve := func(key string) (string, bool) {
 		if c.component {
 			return "/reference", true
 		}
-		for _, p := range group {
-			if p.Key == key && p.Sensitive {
-				return "", false
-			}
+		p := c.definitions[key]
+		if p.Sensitive || (p.Type != contract.ParamTypeString && p.Type != contract.ParamTypeHost) {
+			return "", false
 		}
-		for _, p := range c.definitions {
-			if p.Key != key || p.Sensitive || (p.Type != contract.ParamTypeString && p.Type != contract.ParamTypeHost) {
-				continue
+		if !c.run {
+			if p.Type == contract.ParamTypeHost {
+				return "host", true
 			}
-			if !c.run {
-				if p.Type == contract.ParamTypeHost {
-					return "host", true
-				}
-				return "/reference", true
-			}
-			val := c.values[key]
-			if p.Type == contract.ParamTypeHost && !contract.ValidCloudComputeID(val) {
-				return "", false
-			}
-			if c.apiParams != nil {
-				c.apiParams[key] = true
-			}
-			return val, val != ""
+			return "/reference", true
 		}
-		return "", false
+		val := c.values[key]
+		if p.Type == contract.ParamTypeHost && !contract.ValidCloudComputeID(val) {
+			return "", false
+		}
+		c.sealedParams[key] = true
+		return val, val != ""
 	}
 	if _, marker := st.Config["passwordSet"]; marker {
 		e.config("password", "请重新设置口令，保留原口令须同一模板、来源版本、当前修订、步骤、账号及主机")
@@ -496,13 +473,13 @@ func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (
 	return point, hosts
 }
 
-func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, tpl TemplateRecord, prefix string) (json.RawMessage, error) {
+func (c stepContext) prepareHost(e stepErrors, tpl TemplateRecord, prefix string) (json.RawMessage, error) {
 	st := e.st
 	if tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
 		e.add("type", "无法确认当前环境模板的固定版本")
 		return nil, nil
 	}
-	point, hosts := c.actionInput(e, group)
+	point, hosts := c.actionInput(e)
 	if e.fields.Any() || len(hosts) == 0 {
 		return nil, nil
 	}

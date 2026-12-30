@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
@@ -20,49 +19,16 @@ import (
 )
 
 func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
-	issues, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
+	issues, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: indexParams(defs, nil), actor: actor})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
 	}
-	extra, err := s.configWriteFields(r, actor, steps, defs, component)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if issues = append(issues, extra...); len(issues) > 0 {
+	if len(issues) > 0 {
 		httpx.FailFields(w, issues)
 		return false
 	}
 	return true
-}
-
-func configResolver(defs []contract.TemplateParam, component bool, run *stepContext) configupdate.Resolve {
-	return func(key string) (string, bool) {
-		if key == "" || strings.ContainsAny(key, "{}$") {
-			return "", false
-		}
-		if component {
-			return "", true
-		}
-		for _, d := range defs {
-			if d.Key == key && !d.Sensitive && (d.Type == contract.ParamTypeString || d.Type == contract.ParamTypeBool) {
-				if run == nil {
-					return "", true
-				}
-				// A sibling may declare the same key sensitive. Honor the
-				// strongest declaration of the merged group before substituting.
-				for _, group := range run.definitions {
-					if group.Key == key && group.Sensitive {
-						return "", false
-					}
-				}
-				v, ok := run.values[key]
-				return v, ok && v != ""
-			}
-		}
-		return "", false
-	}
 }
 
 func checkConfigPolicy(e stepErrors) {
@@ -79,10 +45,10 @@ func checkConfigPolicy(e stepErrors) {
 	}
 }
 
-func (s *Service) configWriteFields(r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) ([]httpx.FieldError, error) {
+func (s *Service) configWriteFields(r *http.Request, steps []TemplateStep, c stepContext) ([]httpx.FieldError, error) {
 	var fields httpx.FieldErrors
 	var db *sql.DB
-	binding := configupdate.Binding{Env: r.PathValue("environment"), Actor: actor}
+	binding := configupdate.Binding{Env: c.env, Actor: c.actor}
 	for i := range steps {
 		st := &steps[i]
 		if st.Type != configupdate.Type {
@@ -94,7 +60,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 			e.add("type", "更新配置需要先选择普通配置项")
 		}
 		path := e.path + ".config.configs"
-		rows := configupdate.Parse(st.Config, path, &fields, configResolver(defs, component, nil))
+		rows := configupdate.Parse(st.Config, path, &fields, c.scalarParam)
 		if len(rows) == 0 {
 			continue
 		}
@@ -112,7 +78,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 				}
 				continue
 			}
-			if err := configupdate.CanWrite(r.Context(), s.DB, binding.Env, actor, false); err != nil {
+			if err := configupdate.CanWrite(r.Context(), s.DB, binding.Env, c.actor, false); err != nil {
 				if !errors.Is(err, configupdate.ErrPermission) {
 					return nil, err
 				}
@@ -135,6 +101,8 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 // Plan single and grouped stacks with the same row identity and value checks.
 // Freeze the execution input after the kernel step keys have been assigned.
 func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+	builder.run = true
+	builder.definitions = indexParams(tpl.Parameters, builder.definitions)
 	builder.key = s.CredentialKey
 	builder.controlDB = s.DB
 	for i := range tpl.Steps {
@@ -194,7 +162,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 		path := e.path + ".config.configs"
 		binding := configupdate.Binding{Env: a.envID, Actor: builder.actor, Step: prefix + st.Key}
 		var issues httpx.FieldErrors
-		rows := configupdate.Parse(st.Config, path, &issues, configResolver(tpl.Parameters, false, &builder))
+		rows := configupdate.Parse(st.Config, path, &issues, builder.scalarParam)
 		if err := configupdate.Check(builder.ctx, builder.db, rows, path, &issues); err != nil {
 			return nil, err
 		}

@@ -72,7 +72,12 @@ func CheckStep(seen map[string]bool, key string, dependsOn []string, p execution
 	p.CheckFields(report)
 }
 
-var ParamReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
+const paramPattern = `\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}`
+
+var (
+	ParamReference = regexp.MustCompile("^" + paramPattern + "$")
+	EmbeddedParam  = regexp.MustCompile(paramPattern)
+)
 
 // CheckScriptParams 拒绝显式 null、非文本值和过多的参数，禁用步骤也检查。
 func CheckScriptParams(cfg map[string]any, issue func(string, string)) bool {

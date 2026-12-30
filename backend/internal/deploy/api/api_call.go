@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
@@ -23,45 +22,24 @@ func (s *Service) apiPlatform() *apicall.Platform {
 	return p
 }
 
-func apiResolver(defs []contract.TemplateParam, group []contract.TemplateParam, values map[string]string, component bool, used map[string]bool) apicall.ResolveScalar {
-	return func(name string) (any, bool) {
-		if component {
-			return "reference", true
-		}
-		for _, p := range group {
-			if p.Key == name && p.Sensitive {
-				return nil, false
-			}
-		}
-		for _, d := range defs {
-			if d.Key != name {
-				continue
-			}
-			if d.Sensitive || d.Type != contract.ParamTypeString && d.Type != contract.ParamTypeBool {
-				return nil, false
-			}
-			if values == nil {
-				return "reference", true
-			}
-			if used != nil {
-				used[name] = true
-			}
-			value, ok := values[name]
-			if !ok || value == "" {
-				return nil, false
-			}
-			if d.Type == contract.ParamTypeBool {
-				b, err := strconv.ParseBool(value)
-				return b, err == nil
-			}
-			return value, true
-		}
+func (c stepContext) apiValue(name string) (any, bool) {
+	value, ok := c.scalarParam(name)
+	if !ok {
 		return nil, false
 	}
+	if !c.run {
+		return "reference", true
+	}
+	c.sealedParams[name] = true
+	if c.definitions[name].Type == contract.ParamTypeBool {
+		b, err := strconv.ParseBool(value)
+		return b, err == nil
+	}
+	return value, true
 }
 
 // Used by every template/component write and by both deployment paths.
-func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs []contract.TemplateParam, key string) (json.RawMessage, int) {
+func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, key string) (json.RawMessage, int) {
 	st := e.st
 	if st.Policy.RetryCount != 0 {
 		e.add("policy.retryCount", "接口调用不能自动重发")
@@ -98,11 +76,7 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		return nil, 0
 	}
 	scope := apicall.Scope{Env: env, Actor: c.actor, Step: key}
-	values := c.values
-	if key != "" && values == nil {
-		values = map[string]string{}
-	}
-	return p.Prepare(r.Context(), scope, input, path, tokenID, c.confirm, st.Policy.TimeoutSeconds, apiResolver(defs, c.definitions, values, c.component, c.apiParams), e.fields)
+	return p.Prepare(r.Context(), scope, input, path, tokenID, c.confirm, st.Policy.TimeoutSeconds, c.apiValue, e.fields)
 }
 
 func (s *Service) prepareAPISpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, tpl TemplateRecord, member int, prefix string, specs []execution.StepSpec) {
@@ -113,7 +87,7 @@ func (s *Service) prepareAPISpecs(r *http.Request, builder stepContext, fields *
 		}
 		e := atStep(fields, st, member, i)
 		key := prefix + st.Key
-		sealed, timeout := s.prepareAPI(r, e, builder, tpl.Parameters, key)
+		sealed, timeout := s.prepareAPI(r, e, builder, key)
 		for j := range specs {
 			if specs[j].Key == key && specs[j].ExecutorType == execution.APICallType {
 				specs[j].Input = sealed
@@ -143,31 +117,11 @@ func (c stepContext) stackParameters() map[string]string {
 	if len(c.values) == 0 {
 		return c.values
 	}
-	var redact map[string]bool
-	mark := func(k string) {
-		k = strings.TrimSpace(k)
-		if k == "" {
-			return
-		}
-		if redact == nil {
-			redact = map[string]bool{}
-		}
-		redact[k] = true
-	}
-	for k := range c.apiParams {
-		mark(k)
-	}
-	for _, def := range c.definitions {
-		if def.Sensitive {
-			mark(def.Key)
-		}
-	}
-	if len(redact) == 0 {
-		return c.values
-	}
 	result := maps.Clone(c.values)
-	for k := range redact {
-		delete(result, k)
+	for key := range result {
+		if c.sealedParams[key] || c.definitions[key].Sensitive {
+			delete(result, key)
+		}
 	}
 	return result
 }

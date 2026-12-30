@@ -2,11 +2,12 @@ package contract_test
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
-	"strconv"
 )
 
 func TestParseStrictBoolValueDistinguishesUnprovidedFromFalse(t *testing.T) {
@@ -101,6 +102,23 @@ func TestFormatHostParamValue(t *testing.T) {
 	for _, invalid := range []any{false, 123, "web-01,,web-02", []any{"node-a", ""}, []any{map[string]any{"hostName": "node-a"}}} {
 		if _, _, ok := contract.FormatHostParamValue(invalid); ok {
 			t.Fatalf("expected invalid host value %#v to fail", invalid)
+		}
+	}
+}
+
+func TestTemplateReferenceScope(t *testing.T) {
+	key := "app." + strings.Repeat("a", 122) + "-1"
+	ref := "${" + key + "}"
+	if m := contract.ParamReference.FindStringSubmatch(ref); len(m) != 2 || m[1] != key {
+		t.Fatal("single SQL reference lost the full key")
+	}
+	mixed := "prefix/" + ref + "/${flag}"
+	if contract.ParamReference.MatchString(mixed) || len(contract.EmbeddedParam.FindAllString(mixed, -1)) != 2 {
+		t.Fatal("script and API strings allow embedded parameters, connection references do not")
+	}
+	for _, bad := range []string{"${" + key + "X}", "${1bad}", "${two words}", "${}"} {
+		if contract.ParamReference.MatchString(bad) || contract.EmbeddedParam.MatchString(bad) {
+			t.Errorf("invalid reference %q", bad)
 		}
 	}
 }

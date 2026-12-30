@@ -294,11 +294,7 @@ func (s *Service) componentFields(r *http.Request, actor string, in *ComponentIn
 		fields.Add("steps", "组件至少需要一个步骤")
 	}
 	issues, err := s.stepWriteFields(r, in.Steps, stepContext{component: true, actor: actor})
-	if err != nil {
-		return nil, err
-	}
-	extra, err := s.configWriteFields(r, actor, in.Steps, nil, true)
-	return append(append(fields.List(), issues...), extra...), err
+	return append(fields.List(), issues...), err
 }
 
 // saveComponent returns the handler for one way of writing a component.
