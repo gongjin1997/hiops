@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -572,6 +573,14 @@ func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			// A different file can fail before this file has a receipt.
 			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='stage-1'")
+			detail, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := detail.PlanItems[0].AllowedActions
+			if !slices.Equal(got, []string{"reconcile", "confirm-succeeded", "abandon-item"}) || slices.Contains(detail.AllowedActions, "retry") {
+				t.Errorf("unresolved transfer offered unrelated commands: %v %v", got, detail.AllowedActions)
+			}
 			before := planState(t, h)
 			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/stage-1/actions/" + mode
 			resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": "stage-1", "reason": "另一个文件失败"}, nil)

@@ -207,6 +207,7 @@ type PlanInput struct {
 // PlanItem 在执行输入上记录项目归属、展示信息和当前进度。
 type PlanItem struct {
 	PlanInput
+	AllowedActions  []string `json:"allowedActions,omitempty" label:"当前实例可执行操作"`
 	ID              string   `json:"id" label:"计划项编号"`
 	ProjectID       string   `json:"projectId" label:"工程编号"`
 	EnvID           string   `json:"envId" label:"环境编号"`

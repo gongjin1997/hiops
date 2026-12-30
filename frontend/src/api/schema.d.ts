@@ -2783,6 +2783,7 @@ export interface PlaceNames {
 
 export interface PlanItem {
   action: string;
+  allowedActions?: string[];
   artifactDigest?: string;
   artifactRef?: string;
   attemptCount: number;

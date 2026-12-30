@@ -427,6 +427,23 @@ CREATE TABLE delivery_live_inventory (
 CREATE INDEX ON delivery_live_inventory (environment_id, product, service_name);
 CREATE INDEX ON delivery_live_inventory (environment_id, target_key);
 
+-- 待办、工程和确认命令都只认仍指向同一台主机、同一版制品的手工下线项。
+-- 仅用内连接，确认时可直接 FOR UPDATE 锁住工程、计划项和台账。
+CREATE VIEW delivery_pending_removals AS
+ SELECT p.environment_id,p.id AS project_id,p.name AS project_name,p.param_snapshot_id,p.updated_at,
+        i.id AS item_id,i.service_name,i.target_key,i.started_at
+ FROM delivery_v2_projects p
+ JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ JOIN delivery_live_inventory live ON live.environment_id=p.environment_id AND live.product=p.product
+   AND live.service_name=i.service_name AND live.target_key=i.target_key
+ WHERE p.status NOT IN ('accepted','abandoned')
+   AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
+   AND i.execution_status='pending_manual_confirm' AND i.script_name=''
+   AND live.target_kind='host'
+   AND i.to_version_id<>'' AND live.version_id=i.to_version_id
+   AND live.version=i.from_version AND live.version=i.to_version
+   AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest);
+
 -- 台账外的变化，要人确认。
 CREATE TABLE delivery_live_inventory_events (
  id text PRIMARY KEY,

@@ -341,7 +341,7 @@ func TestDeliveryDialingSkipPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID
 	var p workflow.Project
 	h.API("GET", base, nil, 200, &p)
-	if !slices.Contains(p.AllowedActions, "skip") {
+	if !slices.Contains(findPlanItem(t, p.PlanItems, "lab", "lab-a").AllowedActions, "skip") || slices.Contains(p.AllowedActions, "skip") {
 		t.Errorf("pending check absent from allowed actions: %v", p.AllowedActions)
 	}
 	for _, reason := range []string{"仅本次计划免检", "重复提交"} {
@@ -357,7 +357,7 @@ func TestDeliveryDialingSkipPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out.Status != workflow.StatusPendingAcceptance || !out.Summary.CanAccept || out.Summary.ChecksPassed != 0 || out.Summary.ChecksUnconfig != 1 ||
-		out.Summary.ChecksSkipped != 1 || out.Summary.ChecksWaived != 0 || slices.Contains(out.AllowedActions, "skip") ||
+		out.Summary.ChecksSkipped != 1 || out.Summary.ChecksWaived != 0 || slices.ContainsFunc(out.PlanItems, func(it workflow.PlanItem) bool { return slices.Contains(it.AllowedActions, "skip") }) ||
 		findPlanItem(t, out.PlanItems, "lab", "lab-a").CheckStatus != "skipped" || findPlanItem(t, out.PlanItems, "lab", "lab-b").CheckStatus != "unconfigured" {
 		t.Fatalf("wrong check results: status=%s summary=%+v", out.Status, out.Summary)
 	}
@@ -473,7 +473,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if project.Status != workflow.StatusVerifyFailed || project.Summary.CanAccept || project.Summary.ChecksFailed != 1 || !slices.Contains(project.AllowedActions, "waive") || len(project.Waivers) != 1 || project.PlanItems[0].Waived != (mode == "execution") {
+			if project.Status != workflow.StatusVerifyFailed || project.Summary.CanAccept || project.Summary.ChecksFailed != 1 || !slices.Contains(project.PlanItems[0].AllowedActions, "waive") || len(project.Waivers) != 1 || project.PlanItems[0].Waived != (mode == "execution") {
 				t.Fatalf("old %s decision covered new failure: status=%s summary=%+v actions=%v", mode, project.Status, project.Summary, project.AllowedActions)
 			}
 			if project.CurrentStep != verifyStep || !slices.Contains(project.AllowedActions, "verify") {
@@ -525,7 +525,7 @@ func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
  VALUES('second',$1,$2,'worker','host:second','check','skipped','failed',true)`, id, h.EnvID)
 	var p workflow.Project
 	h.API("GET", path, nil, 200, &p)
-	if p.Summary.CanAccept || p.Summary.ChecksFailed != 2 || !slices.Contains(p.AllowedActions, "waive") {
+	if p.Summary.CanAccept || p.Summary.ChecksFailed != 2 || slices.ContainsFunc(p.PlanItems, func(it workflow.PlanItem) bool { return !slices.Contains(it.AllowedActions, "waive") }) {
 		t.Errorf("generic waiver overrode failures: %+v", p.Summary)
 	}
 	decide := func(item string, status int) workflow.Project {

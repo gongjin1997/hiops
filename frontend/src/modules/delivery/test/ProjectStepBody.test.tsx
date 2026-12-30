@@ -53,10 +53,12 @@ const manual = item('manual', {
   ...remove,
   fromVersion: '1.0.0',
   executionStatus: 'pending_manual_confirm',
+  allowedActions: ['confirm-removed'],
   reason: prompt,
 })
 const removed = {
   ...manual,
+  allowedActions: [],
   executionStatus: 'succeeded',
   checkStatus: 'skipped',
   waiveReason: '已核实服务停止',
@@ -769,7 +771,7 @@ describe('交付工程计划项', () => {
       project(
         [
           item('db', { ...skip, reason, targetKind: 'database', manualRollback: true }),
-          item('aborted', { executionStatus: 'cancelled' }),
+          item('aborted', { executionStatus: 'cancelled', allowedActions: ['skip'] }),
           item('failed', { executionStatus: 'failed', lastError: '执行异常' }),
           item('skipped', { executionStatus: 'skipped', waived: true, checkStatus: 'waived' }),
           item('unknown', { executionStatus: 'unconfirmed' }),
@@ -811,14 +813,14 @@ describe('交付工程计划项', () => {
     expect(screen.getAllByRole('gridcell')).toHaveLength(6)
   })
 
-  it.each([
+  it.each<[boolean, boolean, PlanItem]>([
     [false, false, manual],
     [true, true, manual],
-    [true, false, { ...manual, action: 'upgrade' }],
-    [true, false, { ...manual, executionStatus: 'pending' }],
-    [true, false, { ...manual, scriptName: 'uninstall' }],
-    [true, false, { ...manual, waived: true }],
-  ] as const)(
+    [true, false, { ...manual, action: 'upgrade', allowedActions: [] }],
+    [true, false, { ...manual, executionStatus: 'pending', allowedActions: [] }],
+    [true, false, { ...manual, scriptName: 'uninstall', allowedActions: [] }],
+    [true, false, { ...manual, waived: true, allowedActions: [] }],
+  ])(
     '限制确认入口，执行权限 %s，工程只读 %s，计划项 %#',
     (canExec, readOnly, planItem) => {
       renderProject(project([planItem], { readOnly }), 'deploy_run', canExec)
@@ -888,6 +890,7 @@ describe('交付工程计划项', () => {
     const target = item('api', {
       executionStatus: 'unconfirmed',
       executionId: 'run-2',
+      allowedActions: ['reconcile', 'confirm-succeeded', 'abandon-item'],
       attemptCount: 3,
     })
     const data = project([target], { status: 'failed', executionRunId: 'run-2' })
@@ -924,6 +927,7 @@ describe('交付工程计划项', () => {
             executionStatus: 'unconfirmed',
             executionId: 'run-2',
             attemptCount: 3,
+            allowedActions: ['reconcile', 'confirm-succeeded', 'abandon-item'],
             pendingPrerequisite: {
               kind: 'sendArtifact',
               name: '分发',
@@ -987,6 +991,7 @@ describe('交付工程计划项', () => {
 
 describe('交付工程调测豁免', () => {
   const failed = item('api', {
+    allowedActions: ['waive'],
     executionStatus: 'failed',
     checkStatus: 'failed',
     waived: true,
@@ -1004,12 +1009,15 @@ describe('交付工程调测豁免', () => {
     currentStep: 'verify',
     executionRunId: 'exe-1',
     verifyRunId: 'verify-1',
-    allowedActions: ['waive', 'verify'],
+    allowedActions: ['verify'],
   })
   const button = () => within(row(/node-api/)).queryByRole('button', { name: '豁免' })
 
   it.each(['verify', 'deploy_run'])('%s 的新检查失败可以单独豁免并重读最新结果', async (step) => {
-    const updated = { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }
+    const updated = {
+      ...state,
+      planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }],
+    }
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json(updated))
       .mockResolvedValueOnce(Response.json(updated))
@@ -1047,10 +1055,13 @@ describe('交付工程调测豁免', () => {
   it.each<[boolean, DeliveryProject]>([
     [false, state],
     [true, { ...state, readOnly: true }],
-    [true, { ...state, allowedActions: ['verify'] }],
-    [true, { ...state, planItems: [{ ...failed, executionStatus: 'running' }] }],
-    [true, { ...state, planItems: [{ ...failed, action: 'skip' }] }],
-    [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }],
+    [true, { ...state, planItems: [{ ...failed, allowedActions: undefined }] }],
+    [
+      true,
+      { ...state, planItems: [{ ...failed, executionStatus: 'running', allowedActions: [] }] },
+    ],
+    [true, { ...state, planItems: [{ ...failed, action: 'skip', allowedActions: [] }] }],
+    [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }] }],
   ])('只读或当前检查已豁免不允许重复操作 %#', (canExec, data) => {
     renderProject(data, 'verify', canExec)
     expect(button()).toBeNull()
@@ -1074,12 +1085,12 @@ describe('交付工程调测豁免', () => {
     renderProject(
       project(
         [
-          item('aborted', { executionStatus: 'cancelled' }),
+          item('aborted', { executionStatus: 'cancelled', allowedActions: ['skip'] }),
           item('old', { executionStatus: 'canceled' }),
           item('foreign', { executionStatus: 'success' }),
           item('warn', { executionStatus: 'succeeded_with_warnings' }),
         ],
-        { allowedActions: ['skip'], status: 'stopped' },
+        { status: 'stopped' },
       ),
     )
     expect(row(/node-aborted/).textContent).toContain('已取消')
@@ -1093,7 +1104,7 @@ describe('交付工程调测豁免', () => {
 
   const check = { action: 'check', executionStatus: 'skipped' }
   const checks = [
-    item('api', check),
+    item('api', { ...check, allowedActions: ['skip'] }),
     item('logs', { ...check, dependsOn: ['api'], checkStatus: 'passed' }),
     item('dns', { ...check, checkStatus: 'waived', waived: true }),
     item('worker', { ...check, checkStatus: 'skipped', waived: true }),
@@ -1102,7 +1113,7 @@ describe('交付工程调测豁免', () => {
   const dialing = project(checks, {
     scenario: 'dialingTest',
     currentStep: 'execute',
-    allowedActions: ['skip', 'verify'],
+    allowedActions: ['verify'],
     stepTree: project([]).stepTree?.map((node) =>
       node.key === 'deploy_run' ? { ...node, key: 'execute' } : node,
     ),
@@ -1153,9 +1164,9 @@ describe('交付工程调测豁免', () => {
     const data = {
       ...dialing,
       status: 'verify_failed',
-      allowedActions: ['verify', 'waive'],
+      allowedActions: ['verify'],
       planItems: [
-        item('api', { ...check, tier: 'M1', checkStatus: 'failed' }),
+        item('api', { ...check, tier: 'M1', checkStatus: 'failed', allowedActions: ['waive'] }),
         item('worker', { ...check, tier: 'M3', checkStatus: 'passed' }),
       ],
       summary: {
@@ -1201,7 +1212,13 @@ describe('交付工程调测豁免', () => {
     const updated = {
       ...dialing,
       planItems: [
-        { ...checks[0], checkStatus: 'skipped', waived: true, waiveReason: '临时维护' },
+        {
+          ...checks[0],
+          checkStatus: 'skipped',
+          waived: true,
+          waiveReason: '临时维护',
+          allowedActions: [],
+        },
         ...checks.slice(1),
       ],
       summary: { ...dialing.summary, checksPending: 0, checksSkipped: 2, canAccept: true },
@@ -1272,11 +1289,17 @@ describe('交付工程调测豁免', () => {
   })
 
   it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {
-    const plans = [item('api', {}), item('worker', { dependsOn: ['api'] })]
-    const data = project(plans, { allowedActions: ['skip'] })
+    const plans = [
+      item('api', { allowedActions: ['skip'] }),
+      item('worker', { dependsOn: ['api'] }),
+    ]
+    const data = project(plans)
     const updated = {
       ...data,
-      planItems: [{ ...plans[0], executionStatus: 'skipped', waived: true }, plans[1]],
+      planItems: [
+        { ...plans[0], executionStatus: 'skipped', waived: true, allowedActions: [] },
+        plans[1],
+      ],
     }
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json(updated))
@@ -1308,7 +1331,10 @@ describe('交付工程调测豁免', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       vi.mocked(fetch).mockResolvedValueOnce(
-        Response.json({ ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }),
+        Response.json({
+          ...state,
+          planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }],
+        }),
       )
       renderProject(state, 'verify')
       await act(async () => {
@@ -1337,7 +1363,7 @@ describe('交付工程调测豁免', () => {
     { verifyRunId: 'verify-2' },
     { executionRunId: 'exe-2' },
     { planItems: [{ ...failed, attemptCount: 3 }] },
-    { planItems: [{ ...failed, checkStatus: 'waived' }] },
+    { planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }] },
   ])('重读发现其他人已重试或处理，关闭未提交的对话框 %#', async (change) => {
     const client = renderProject(state, 'verify')
     fireEvent.click(button()!)
@@ -1350,20 +1376,9 @@ describe('交付工程调测豁免', () => {
 
 describe('首页人工下线定位', () => {
   const permissions = ['delivery.project:read', 'delivery.project:execute', 'observe.metric:read']
-  const hit = {
-    type: 'manual_removal',
-    step: 'deploy_run',
-    projectId: 'p1',
-    planItemId: manual.id,
-    serviceName: manual.serviceName,
-    targetKey: manual.targetKey,
-  }
   const calls = () => vi.mocked(fetch).mock.calls
   const current = () => document.querySelector("tr[aria-current='true']")
-  function open(
-    data: DeliveryProject,
-    opts: { readOnly?: boolean; eligible?: boolean; query?: string } = {},
-  ) {
+  function open(data: DeliveryProject, opts: { readOnly?: boolean; query?: string } = {}) {
     vi.mocked(fetch).mockImplementation(async (input) => {
       const path = String(input)
       if (path.includes('me/navigation')) {
@@ -1373,37 +1388,23 @@ describe('首页人工下线定位', () => {
         })
       }
       if (path === url) return Response.json(data)
-      if (path.includes('/overview/attention')) {
-        const cursor = new URL(path, 'https://local.invalid').searchParams.get('cursor')
-        if (!cursor)
-          return Response.json({
-            envId: 'lab',
-            items: [{ ...hit, targetKey: 'other-host' }],
-            nextCursor: '+p2',
-          })
-        return Response.json({
-          envId: 'lab',
-          items: opts.eligible === false ? [] : [hit],
-          nextCursor: '',
-        })
-      }
       throw new Error(path)
     })
     // 普通工程缓存故意与当前行不同，深链必须重新读取。
     renderProject(project([removed]), 'deploy_run?' + (opts.query ?? 'item=manual'))
   }
 
-  it('按计划项和主机定位，不打开确认框或发命令，翻页保留游标', async () => {
+  it('直接按本工程的下线资格定位，不翻查待办、打开确认框或提交命令', async () => {
     open(project([item('other', { ...remove, executionStatus: 'pending_manual_confirm' }), manual]))
     await waitFor(() => expect(current()?.textContent).toContain('node-manual'))
     expect(document.activeElement).toBe(current())
-    expect(calls().some(([path]) => String(path).includes('cursor=%2Bp2'))).toBe(true)
+    expect(calls().some(([path]) => String(path).includes('/overview/attention'))).toBe(false)
     expect(calls().every(([, opts]) => opts?.method === 'GET')).toBe(true)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('台账不再匹配时，深链不突出旧行或显示该行的确认操作', async () => {
-    open(project([manual]), { eligible: false })
+    open(project([{ ...manual, allowedActions: [] }]))
     await screen.findByText(/此下线事项已失效/)
     expect(current()).toBeNull()
     expect(confirmButton()).toBeNull()
@@ -1412,11 +1413,11 @@ describe('首页人工下线定位', () => {
 
   it.each([
     ['已完成', project([removed])],
-    ['已豁免', project([{ ...manual, waived: true }])],
-    ['有脚本', project([{ ...manual, scriptName: 'uninstall' }])],
+    ['已豁免', project([{ ...manual, waived: true, allowedActions: [] }])],
+    ['有脚本', project([{ ...manual, scriptName: 'uninstall', allowedActions: [] }])],
     ['跨环境', project([{ ...manual, envId: 'other' }])],
     ['其他工程', project([{ ...manual, projectId: 'p2' }])],
-    ['非主机', project([{ ...manual, targetKind: 'container' }])],
+    ['非主机', project([{ ...manual, targetKind: 'container', allowedActions: [] }])],
     ['已验收', project([manual], { status: 'accepted' })],
   ] as const)('%s时不按服务名回退', async (_, data) => {
     open(data)

@@ -6,7 +6,7 @@ import { msg } from '@/i18n'
 import { Notice, ReasonModal, type RowActionDef } from '@/kit'
 import { deliveryKeys, executeProjectAction, type DeliveryProject, type PlanItem } from '../api'
 import { useProjectAction } from '../projectActions'
-import { findDownstreamServices, projectAllows } from '../util'
+import { findDownstreamServices } from '../util'
 
 const D = msg.delivery.detail
 type ItemAction =
@@ -80,7 +80,6 @@ export function usePlanItemActions(
   project: DeliveryProject,
   canExec: boolean,
   items: PlanItem[],
-  canConfirmRemoval?: (item: PlanItem) => boolean,
 ) {
   const [requested, select] = useState<Selection | null>(null)
   const client = useQueryClient()
@@ -113,37 +112,7 @@ export function usePlanItemActions(
     )
       return false
 
-    if (
-      item.pendingPrerequisite &&
-      !['reconcile', 'confirm-succeeded', 'abandon-item'].includes(action)
-    )
-      return false
-    if (action === 'waive') {
-      if (
-        !projectAllows(project, action) ||
-        item.action === 'skip' ||
-        item.executionStatus === 'running'
-      )
-        return false
-      return (!item.waived && item.executionStatus === 'failed') || item.checkStatus === 'failed'
-    }
-    if (item.waived) return false
-    switch (action) {
-      case 'skip':
-        if (!projectAllows(project, action) || item.action === 'skip') return false
-        if (item.action === 'check')
-          return (
-            item.checkStatus === 'pending' && ['pending', 'skipped'].includes(item.executionStatus)
-          )
-        return ['pending', 'failed', 'cancelled'].includes(item.executionStatus)
-      // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
-      case 'confirm-removed':
-        return !!canConfirmRemoval?.(item)
-      default:
-        return (
-          item.executionStatus === 'unconfirmed' || item.executionStatus === 'manual_intervention'
-        )
-    }
+    return item.allowedActions?.includes(action) === true
   }
 
   // 重读时不把打开确认框后的新一轮结果当成原来的决定。
@@ -213,5 +182,5 @@ export function usePlanItemActions(
       {selection && <Explanation selection={selection} items={items} />}
     </ReasonModal>
   )
-  return { actionFor, dialog }
+  return { actionFor, dialog, allowed }
 }

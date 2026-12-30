@@ -323,6 +323,52 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 			read(t, tc.table, false)
 		})
 	}
+	for _, tc := range []struct{ name, query string }{
+		{"waived", "UPDATE delivery_v2_plan_items SET waived=true WHERE id=$1"},
+		{"container", "UPDATE delivery_v2_plan_items SET target_kind='container' WHERE id=$1"},
+		{"moved", "UPDATE delivery_live_inventory SET version_id='replacement' WHERE target_key=$1"},
+		{"replaced", "UPDATE delivery_live_inventory SET artifact_digest='changed' WHERE target_key=$1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed(t, tc.name)
+			allowed := func(want bool) {
+				t.Helper()
+				var detail workflow.Project
+				h.API("GET", "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+tc.name, nil, 200, &detail)
+				if len(detail.PlanItems) != 1 || slices.Contains(detail.PlanItems[0].AllowedActions, "confirm-removed") != want {
+					t.Errorf("item removal eligibility must be %v", want)
+				}
+			}
+			allowed(true)
+			planExec(t, h.DB, tc.query, tc.name)
+			allowed(false)
+			if err := confirm(tc.name); err == nil {
+				t.Error("stale confirmation removed a live host")
+			}
+			read(t, tc.name, false)
+		})
+	}
+	t.Run("inventory changed while waiting", func(t *testing.T) {
+		seed(t, "waiting")
+		tx, err := h.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, "UPDATE delivery_live_inventory SET version_id='changed' WHERE environment_id=$1 AND target_key='waiting'", h.EnvID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- confirm("waiting") }()
+		waitForLockWaiterOnTable(t, h.DB, "delivery_pending_removals", 10*time.Second)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil {
+			t.Error("accepted changed inventory after waiting")
+		}
+		read(t, "waiting", false)
+	})
 	t.Run("foreign item", func(t *testing.T) {
 		seed(t, "foreign")
 		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET environment_id='other' WHERE id='foreign'")
@@ -548,11 +594,11 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.Contains(p.AllowedActions, "skip") != tc.want {
-				t.Errorf("skip want=%t got actions=%v", tc.want, p.AllowedActions)
+			if slices.Contains(p.PlanItems[0].AllowedActions, "skip") != tc.want {
+				t.Errorf("skip want=%t got actions=%v", tc.want, p.PlanItems[0].AllowedActions)
 			}
-			if slices.Contains(p.AllowedActions, "waive") != (tc.status == "failed" && !tc.waived) {
-				t.Errorf("wrong waive action for %s: %v", tc.status, p.AllowedActions)
+			if slices.Contains(p.PlanItems[0].AllowedActions, "waive") != (tc.status == "failed" && !tc.waived) {
+				t.Errorf("wrong waive action for %s: %v", tc.status, p.PlanItems[0].AllowedActions)
 			}
 			retry := (tc.project == "failed" || tc.project == "stopped") && tc.want
 			if slices.Contains(p.AllowedActions, "retry") != retry {

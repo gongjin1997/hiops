@@ -785,6 +785,7 @@ describe('工程命令拒绝与服务端状态', () => {
     const manual = planItem(4, versionA, {
       action: 'remove',
       executionStatus: 'pending_manual_confirm',
+      allowedActions: ['confirm-removed'],
     })
     const reason = '仍有服务待人工确认下线'
     const data = project({
@@ -813,7 +814,7 @@ describe('工程命令拒绝与服务端状态', () => {
           ...data,
           status: 'pending_acceptance',
           allowedActions: ['accept'],
-          planItems: [{ ...manual, executionStatus: 'succeeded' }],
+          planItems: [{ ...manual, executionStatus: 'succeeded', allowedActions: [] }],
         }),
       )
     mount(data, 'deploy_run')

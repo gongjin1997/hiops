@@ -1423,6 +1423,9 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + p.ID
 	checkManual := func(detail workflow.Project) {
 		t.Helper()
+		if actions := findPlanItem(t, detail.PlanItems, "web", host).AllowedActions; !slices.Equal(actions, []string{"confirm-removed"}) {
+			t.Errorf("missing manual confirmation in project: %v", actions)
+		}
 		if detail.Status != workflow.StatusRunning || detail.Summary == nil || detail.Summary.CanAccept ||
 			detail.Summary.FailedItems != 0 || detail.Summary.UnconfirmedItems != 0 || !strings.Contains(detail.Summary.AcceptBlocker, "待人工确认") {
 			t.Errorf("expected manual confirmation to block acceptance without a failure: %+v", detail.Summary)
@@ -1458,8 +1461,8 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if findPlanItem(t, got.PlanItems, "web", host).ExecutionStatus != workflow.ExecStatusPendingManualConfirm {
-		t.Errorf("confirmed wrong version")
+	if item := findPlanItem(t, got.PlanItems, "web", host); item.ExecutionStatus != workflow.ExecStatusPendingManualConfirm || len(item.AllowedActions) != 0 {
+		t.Errorf("wrong version still allows confirmation")
 	}
 	setLiveVersion(t, h, "web", host, pv[0])
 	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusOK, nil)

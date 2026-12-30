@@ -136,21 +136,11 @@ const attentionSQL = `WITH tasks AS MATERIALIZED (
  WHERE $2 AND m.environment_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
  UNION ALL
- SELECT 'manual_removal', i.id, i.service_name, COALESCE(i.started_at, snap.created_at, p.updated_at),
-        0, p.id, p.name, i.target_key,'','','','',''
- FROM delivery_v2_projects p
- JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
- LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=p.param_snapshot_id AND snap.project_id=p.id
- JOIN delivery_live_inventory live ON live.environment_id=p.environment_id AND live.product=p.product
-   AND live.service_name=i.service_name AND live.target_key=i.target_key
- WHERE $3 AND p.environment_id=$1 AND p.status NOT IN ('accepted','abandoned')
-   AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
-   AND i.execution_status='pending_manual_confirm' AND i.script_name=''
-   -- Match workflow.ConfirmItemRemoved and lockSourceTx without taking locks.
-   AND live.target_kind='host'
-   AND i.to_version_id<>'' AND live.version_id=i.to_version_id
-   AND live.version=i.from_version AND live.version=i.to_version
-   AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest)
+ SELECT 'manual_removal', i.item_id, i.service_name, COALESCE(i.started_at, snap.created_at, i.updated_at),
+        0, i.project_id, i.project_name, i.target_key,'','','','',''
+ FROM delivery_pending_removals i
+ LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=i.param_snapshot_id AND snap.project_id=i.project_id
+ WHERE $3 AND i.environment_id=$1
  UNION ALL
  SELECT 'workflow_checkpoint',r.id||':'||s.key,'',
         coalesce((SELECT at FROM flow_events e WHERE e.environment_id=r.environment_id

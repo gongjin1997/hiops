@@ -469,10 +469,19 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	}
 	proj.PlanItems, proj.Waivers = items, waivers
 	var report, deployment, verification string
-	err = q.QueryRowContext(ctx, `SELECT `+projectClosureColumns+`
- FROM delivery_v2_projects p WHERE p.id=$1 AND p.environment_id=$2`, proj.ID, proj.EnvID).Scan(&report, &deployment, &verification)
+	var removals pq.StringArray
+	err = q.QueryRowContext(ctx, `SELECT `+projectClosureColumns+`,
+ CASE WHEN $3 THEN ARRAY(SELECT item_id FROM delivery_pending_removals m
+ WHERE m.environment_id=p.environment_id AND m.project_id=p.id) ELSE '{}'::text[] END
+ FROM delivery_v2_projects p WHERE p.id=$1 AND p.environment_id=$2`,
+		proj.ID, proj.EnvID, slices.ContainsFunc(items, PlanItem.pendingRemoval)).Scan(&report, &deployment, &verification, &removals)
 	if err != nil {
 		return err
+	}
+	live := toStringSet(removals)
+	for i := range items {
+		it := &items[i]
+		it.AllowedActions = proj.itemActions(it, live[it.ID])
 	}
 	proj.setClosureState(report, deployment, verification)
 	return nil
@@ -1211,18 +1220,17 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	}
 
 	var it PlanItem
-	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status, attempt_count,
- from_version, to_version, to_version_id, artifact_digest, script_name
+	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status, attempt_count, script_name, target_kind, waived
  FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 AND environment_id=$3 FOR UPDATE`, planItemID, projectID, envID).Scan(
 		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus, &it.AttemptCount,
-		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
+		&it.ScriptName, &it.TargetKind, &it.Waived,
 	); err != nil {
 		return Project{}, err
 	}
 	if err := req.checkItemAttempt(it.AttemptCount); err != nil {
 		return Project{}, err
 	}
-	if it.manualRemoval() && it.ExecutionStatus == execution.StatusSucceeded {
+	if it.manualRemoval() && it.TargetKind == "host" && !it.Waived && it.ExecutionStatus == execution.StatusSucceeded {
 		// Already confirmed: a repeated click or retried request gets the same result.
 		if err := tx.Rollback(); err != nil {
 			return Project{}, err
@@ -1235,7 +1243,15 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	if !it.manualRemoval() || it.ExecutionStatus != ExecStatusPendingManualConfirm {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}
 	}
-	if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
+	// Recheck the same row shown by the project and overview after waiting
+	// for concurrent inventory writers. Keep the inventory locked through deletion.
+	var sourceID string
+	err = tx.QueryRowContext(ctx, `SELECT item_id FROM delivery_pending_removals
+ WHERE environment_id=$1 AND project_id=$2 AND item_id=$3 FOR UPDATE`, envID, projectID, planItemID).Scan(&sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, staleSource(it, "待下线的主机或计划已变更")
+	}
+	if err != nil {
 		return Project{}, err
 	}
 	svcName, targetKey := it.ServiceName, it.TargetKey
@@ -1482,6 +1498,31 @@ func (s *Service) projectEvents(ctx context.Context, envID, projectID string, af
 FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
 }
 
+// The detail snapshot determines row buttons. Commands verify the same
+// state and receipt bindings again while holding their write locks.
+func (p *Project) itemActions(it *PlanItem, pendingRemoval bool) []string {
+	if p.closed() || p.Status == StatusVerifying {
+		return nil
+	}
+	if pendingRemoval {
+		return []string{"confirm-removed"}
+	}
+	if it.PendingPrerequisite != nil || it.ExecutionStatus == execution.StatusUnconfirmed || it.ExecutionStatus == execution.StatusManualIntervention {
+		if !it.Waived && it.ExecutionID != "" && it.ExecutionID == p.ExecutionRunID && it.ExecutionStepID != "" {
+			return []string{"reconcile", "confirm-succeeded", "abandon-item"}
+		}
+		return nil
+	}
+	var actions []string
+	if commandAllowedStatuses["skip"][p.Status] && canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+		actions = append(actions, "skip")
+	}
+	if commandAllowedStatuses["waive"][p.Status] && canWaiveItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+		actions = append(actions, "waive")
+	}
+	return actions
+}
+
 func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []string {
 	if proj.closed() {
 		return []string{}
@@ -1506,24 +1547,6 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	}
 	if dependenciesReady && !proj.NeedsReplan && !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
 		actions = append(actions, "retry")
-	}
-	if commandAllowedStatuses["skip"][proj.Status] {
-		for i := range proj.PlanItems {
-			it := &proj.PlanItems[i]
-			if canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
-				actions = append(actions, "skip")
-				break
-			}
-		}
-	}
-	if commandAllowedStatuses["waive"][proj.Status] {
-		for i := range proj.PlanItems {
-			it := &proj.PlanItems[i]
-			if canWaiveItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
-				actions = append(actions, "waive")
-				break
-			}
-		}
 	}
 	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
 		actions = append(actions, "accept")

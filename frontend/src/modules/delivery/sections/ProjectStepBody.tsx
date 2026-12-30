@@ -36,7 +36,6 @@ import {
   signoffAcceptanceReport,
   useAcceptanceReport,
   useLiveInventory,
-  useRemovalEligibility,
   useProductVersion,
   type DeliveryProject,
   type PlanItem,
@@ -411,21 +410,10 @@ function DeployRunStep({
   // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
   const failures = items.filter((r) => r.hexState === 'err')
   const manualOnly = executionPlan(project).manualOnly
-  const manual = (r: PlanItem) =>
-    r.action === 'remove' &&
-    r.targetKind === 'host' &&
-    !r.scriptName &&
-    !r.waived &&
-    r.executionStatus === 'pending_manual_confirm' &&
-    r.envId === env &&
-    r.projectId === project.id
-  const row =
-    requestedItem && canExec && !projectReadOnly(project) && project.envId === env
-      ? items.find((r) => r.id === requestedItem && manual(r))
-      : undefined
-  const eligibility = useRemovalEligibility(env, project.id, row)
-  const selected =
-    eligibility.data && !eligibility.error && !eligibility.isFetching ? row : undefined
+  const { actionFor, dialog, allowed } = usePlanItemActions(env, project, canExec, items)
+  const selected = requestedItem
+    ? items.find((r) => r.id === requestedItem && allowed(r, 'confirm-removed'))
+    : undefined
   const visible = selected && view === 'table' && (tier === 'ALL' || selected.tier === tier)
   useEffect(() => {
     if (!visible) return
@@ -433,13 +421,6 @@ function DeployRunStep({
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [visible, marker, requestedItem])
-  const { actionFor, dialog } = usePlanItemActions(
-    env,
-    project,
-    canExec,
-    items,
-    (item) => manual(item) && (requestedItem !== item.id || !!selected),
-  )
 
   const hexGroups = useMemo<HexGroup[]>(() => {
     const map = new Map<string, HexGroup>()
@@ -504,23 +485,14 @@ function DeployRunStep({
     <div className="flex flex-col gap-4">
       {requestedItem !== undefined && (
         <Notice
-          type={selected || eligibility.isLoading ? 'info' : 'warning'}
+          type={selected ? 'info' : 'warning'}
           action={<Link to={envHref(env, 'home')}>{D.run.backHome}</Link>}
         >
           {!canExec
             ? D.run.itemDenied
-            : eligibility.error
-              ? D.run.itemCheckError
-              : eligibility.isLoading
-                ? msg.common.loading
-                : selected
-                  ? D.run.located(selected.serviceName, selected.targetKey)
-                  : D.run.itemGone}
-          {eligibility.error && (
-            <Button variant="outline" size="sm" onClick={() => void eligibility.refetch()}>
-              {msg.common.retry}
-            </Button>
-          )}
+            : selected
+              ? D.run.located(selected.serviceName, selected.targetKey)
+              : D.run.itemGone}
           <Button
             variant="link"
             onClick={() =>
