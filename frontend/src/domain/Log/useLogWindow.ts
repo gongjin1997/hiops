@@ -108,10 +108,15 @@ export function useLogWindow(
       log.selected = hits[log.cursor]
     }
 
-    if (log.width !== el.clientWidth || log.wrap !== wrap) {
+    const lineHeight = Math.floor(parseFloat(getComputedStyle(el).lineHeight)) || undefined
+    if (
+      log.width !== el.clientWidth ||
+      log.wrap !== wrap ||
+      (lineHeight && lineHeight !== log.heights.lineHeight)
+    ) {
       log.width = el.clientWidth
       log.wrap = wrap
-      log.heights = new RowHeights()
+      log.heights = new RowHeights(lineHeight)
     }
     for (const row of rows.current!.querySelectorAll<HTMLElement>('[data-ln]')) {
       log.heights.measure(Number(row.dataset.ln), row.offsetHeight)

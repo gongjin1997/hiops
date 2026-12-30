@@ -1,16 +1,18 @@
 import type { LogLine } from './LogViewer'
 
 export const PAGE = 2000
-const ROW = 20 // 5.29 的单行高度，也是尚未量到的行的估值
 const EXTRA = 6
 
 // 只记录实测的额外高度。树状数组的下标为原始行号，翻本地页无须搬移数据。
 export class RowHeights {
+  // 未挂载前按 text-code 估计。量到实际行高后，占位和可见范围使用同一高度。
+  constructor(readonly lineHeight = 20) {}
+
   private extra = new Map<number, number>()
   private sums = new Map<number, number>()
 
   measure(index: number, height: number) {
-    const value = Math.max(0, height - ROW)
+    const value = Math.max(0, height - this.lineHeight)
     const delta = value - (this.extra.get(index) ?? 0)
     if (!delta) return
     if (value) this.extra.set(index, value)
@@ -24,7 +26,7 @@ export class RowHeights {
   }
 
   top(index: number) {
-    let y = index * ROW
+    let y = index * this.lineHeight
     for (let i = index; i > 0; i -= i & -i) y += this.sums.get(i) ?? 0
     return y
   }
@@ -42,7 +44,7 @@ export class RowHeights {
   }
 
   range(first: number, count: number, row: number, height: number) {
-    const capacity = Math.ceil(height / ROW) + 1
+    const capacity = Math.ceil(height / this.lineHeight) + 1
     const start = Math.max(first, Math.min(row, count - capacity))
     const from = Math.max(first, start - EXTRA)
     const to = Math.min(count, start + capacity + EXTRA)

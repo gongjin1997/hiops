@@ -241,7 +241,7 @@ export function LogViewer({
       </div>
       <div
         ref={scroll}
-        className={[s.scroll, wrap ? s.wrapOn : ''].join(' ')}
+        className={['text-code', s.scroll, wrap ? s.wrapOn : ''].join(' ')}
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         role="log"

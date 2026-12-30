@@ -1,4 +1,4 @@
-/* 日志（DESIGN.md「代码与日志」）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
+/* 日志（DESIGN.md「代码与日志」）：fill-1 底，text-code 等宽，行号辅助色；不用深色主题 */
 .box {
   position: relative;
   min-width: 0;
@@ -55,12 +55,10 @@
   overflow-anchor: none;
   padding-bottom: 0.5rem;
   font-family: theme(fontFamily.mono);
-  font-size: 0.75rem;
-  line-height: 1rem;
 }
 .ln {
   display: flex;
-  min-height: 1rem;
+  min-height: 1.25rem;
 }
 .at {
   flex: none;

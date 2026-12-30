@@ -218,6 +218,34 @@ it('复制包含没有展开的内容', async () => {
   })
   expect(writeText).toHaveBeenCalledWith(lines.map((l) => l.text).join('\n'))
 })
+it('大视口使用实际行高定位，End 不漏掉末行', () => {
+  mount(make(476))
+  const el = region()
+  el.style.lineHeight = '16px'
+  let top = 0
+  // 使用浏览器的滚动上限，包含已渲染行和两个虚拟占位块。
+  Object.defineProperties(el, {
+    clientHeight: { value: 546 },
+    scrollHeight: {
+      get: () =>
+        Array.from(el.children).reduce(
+          (n, child) => n + (parseFloat((child as HTMLElement).style.height) || 0),
+          0,
+        ) +
+        rows().length * 16,
+    },
+    scrollTop: {
+      get: () => top,
+      set: (y: number) => {
+        top = Math.max(0, Math.min(y, el.scrollHeight - el.clientHeight))
+      },
+    },
+  })
+  end()
+  expect(last()).toBe(475)
+  expect(el.scrollHeight).toBe(476 * 16)
+  expect(top).toBe(el.scrollHeight - el.clientHeight)
+})
 it('高度索引处理实测行、重复量测、缩小、跨页和很长的折行', () => {
   const heights = new RowHeights()
   heights.measure(3, 100)
