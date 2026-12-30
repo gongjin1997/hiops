@@ -474,6 +474,7 @@ function ShellInner({
           open={searchOpen}
           onClose={() => setSearchOpen(false)}
           pages={searchable}
+          permissions={permissions}
           env={navEnv}
         />
       )}

@@ -13,7 +13,8 @@ import { useNavigate } from '@/lib/router'
 import { CornerDownLeft, History, Search } from 'lucide-react'
 import { msg } from '@/i18n'
 import { readPref, writePref } from '@/lib/prefs'
-import { findNav, navHref, type NavGroup, type NavLeaf } from '../nav'
+import { envHref } from '@/lib/env'
+import { findNav, navHref, shortcuts, type NavGroup, type NavLeaf } from '../nav'
 import { Modal, Time } from '@/kit'
 import { Kbd } from '@/components/ui/misc'
 import { cn } from '@/lib/utils'
@@ -59,7 +60,12 @@ export function recordVisit(v: Omit<RecentVisit, 'at'>): void {
   writePref(RECENT_KEY, [{ ...v, at: Date.now() }, ...prior].slice(0, 40))
 }
 
-export function recentPages(owner: string, env: string | undefined, pages: SearchablePage[]) {
+export function recentPages(
+  owner: string,
+  env: string | undefined,
+  pages: SearchablePage[],
+  permissions: ReadonlySet<string> = new Set(),
+) {
   return historyFor(owner, env ?? '')
     .filter((r) => {
       const path = r.path.split(/[?#]/)[0]
@@ -70,6 +76,15 @@ export function recentPages(owner: string, env: string | undefined, pages: Searc
         (!env || !path.startsWith('/console/env/' + encodeURIComponent(env) + '/'))
       )
         return false
+      const parts = r.path.split(/[?#]/)
+      const chosen = shortcuts.find((s) => {
+        const [base, query] = s.path.split('?')
+        if (!env || path !== envHref(env, base)) return false
+        if (!query) return true
+        const [key, value] = query.split('=')
+        return new URLSearchParams(parts[1]).get(key) === value
+      })
+      if (chosen && !chosen.required.every((p) => permissions.has(p))) return false
       return pages.some(
         (p) => p.group.key === current.group.key && p.item?.key === current.item?.key,
       )
@@ -105,7 +120,9 @@ export function SearchPalette({
   pages,
   env,
   owner,
+  permissions,
 }: {
+  permissions: ReadonlySet<string>
   owner: string
   open: boolean
   onClose: () => void
@@ -138,8 +155,28 @@ export function SearchPalette({
         icon: <Icon aria-hidden />,
       }
     }
+    const actions = env
+      ? shortcuts.flatMap(({ parent, label, path, required }) => {
+          const page = pages.find((p) => p.item?.key === parent)
+          if (!page || !required.every((p) => permissions.has(p))) return []
+          const Icon = page.group.icon
+          return [
+            {
+              label,
+              create: required.length > 0,
+              row: {
+                key: 'action:' + path,
+                to: envHref(env, path),
+                label: highlight(label, kw),
+                sub: page.label,
+                icon: <Icon aria-hidden />,
+              },
+            },
+          ]
+        })
+      : []
     if (!kw) {
-      const recent = recentPages(owner, env, pages)
+      const recent = recentPages(owner, env, pages, permissions)
       if (recent.length) {
         out.push({
           title: T.recent,
@@ -152,12 +189,31 @@ export function SearchPalette({
           })),
         })
       }
-      out.push({ title: T.common, rows: pages.slice(0, 6).map((p) => pageRow(p)) })
+      const priority = [
+        'apps.templates',
+        'delivery.versions',
+        'apps.records',
+        'delivery.projects',
+        'ops.runs',
+      ]
+      const pinned = priority.flatMap((key) => pages.filter((p) => p.item?.key === key))
+      const common = [
+        ...actions.filter((a) => a.create).map((a) => a.row),
+        ...Array.from(new Set([...pinned, ...pages]), pageRow),
+      ]
+      out.push({
+        title: T.common,
+        rows: common.filter((p) => !recent.some((r) => r.path === p.to)).slice(0, 6),
+      })
       return out
     }
     // 名称越像越靠前：名称全同、开头相同、含有；再是整组的页面；旧名字匹配的在最后
     const lower = kw.toLowerCase()
     const hits: { rank: number; row: Row }[] = []
+    for (const { row, label } of actions) {
+      if (label.includes(lower))
+        hits.push({ rank: label === lower ? 0 : label.startsWith(lower) ? 1 : 2, row })
+    }
     for (const p of pages) {
       const name = (p.item ? p.label : p.group.label).toLowerCase()
       if (name.includes(lower))
@@ -180,7 +236,7 @@ export function SearchPalette({
     const rows = hits.sort((a, b) => a.rank - b.rank).map((h) => h.row)
     if (rows.length) out.push({ title: T.pages, rows })
     return out
-  }, [q, pages, env, owner])
+  }, [q, pages, env, owner, permissions])
 
   const flat = sections.flatMap((sec) => sec.rows)
 

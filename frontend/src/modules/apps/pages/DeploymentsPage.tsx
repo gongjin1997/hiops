@@ -1,8 +1,7 @@
-import { useState } from 'react'
 import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 // 部署记录（页面设计「部署记录」）。列表和筛选只发一次请求，变更仍由对应的部署动作处理。
 import type { DeploymentRecord } from '@/api/schema'
-import { useNavigate } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -73,7 +72,18 @@ function DeploymentList({ s }: { s: Access }) {
   )
   const rows = records.error ? undefined : records.data?.items
   const releases = useReleaseActions(s)
-  const [publishing, setPublishing] = useState(false)
+  const [query, setQuery] = useSearchParams()
+  const publishing = query.get('publish') === '1'
+  const setPublishing = (open: boolean) =>
+    setQuery(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (open) next.set('publish', '1')
+        else next.delete('publish')
+        return next
+      },
+      { replace: true },
+    )
   const canRead = perms.has('deploy.template:read')
 
   const act = useStackActions(env, canExec ? rows?.filter((r) => r.kind !== 'release') : undefined)
@@ -329,14 +339,14 @@ function DeploymentList({ s }: { s: Access }) {
         updatedAt: records.dataUpdatedAt,
         onRefresh: () => void records.refetch(),
         refreshing: records.isFetching,
-        actions: (s.create || canExec) && (
+        actions: (s.create || (canExec && canRead)) && (
           <div className="flex items-center gap-2">
             {s.create && (
               <Button variant="outline" onClick={() => setPublishing(true)}>
                 {R.create}
               </Button>
             )}
-            {canExec && (
+            {canExec && canRead && (
               <Button onClick={() => navigate(envHref(env, 'apps/records/new'))}>
                 <Plus />
                 {S.create}

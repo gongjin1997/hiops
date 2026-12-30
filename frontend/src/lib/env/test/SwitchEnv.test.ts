@@ -43,6 +43,8 @@ it.each([
   ['monitor/metrics', 'route'],
   ['ops/commands', 'scriptId'],
   ['apps/records', 'application'],
+  ['apps/records', 'serviceName'],
+  ['apps/records', 'publish'],
 ])('切换环境只去掉 %s 的对象筛选和旧位置', (path, key) => {
   expect(next(path, '?' + key + '=lab&status=running&before=old&page=2')).toBe(
     '/console/env/b/' + path + '?status=running',

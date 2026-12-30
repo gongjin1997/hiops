@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { allPages, NAV } from '../nav'
+import { allPages, NAV, shortcuts } from '../nav'
 
 const routerSource = readFileSync(fileURLToPath(new URL('../router.tsx', import.meta.url)), 'utf8')
 
@@ -22,7 +22,6 @@ describe('导航清单', () => {
       服务参数: 'config.items',
       部署规划: 'delivery.params',
       证书: 'config.certificates',
-      快速发布: 'apps.records',
       回滚: 'apps.records',
     })) {
       expect(
@@ -31,6 +30,17 @@ describe('导航清单', () => {
           .map((p) => p.key),
       ).toEqual([key])
     }
+  })
+
+  it('快速操作只对应一个有权限的菜单和一个可打开的地址', () => {
+    const pages = allPages()
+    for (const s of shortcuts) {
+      expect(pages.find((p) => p.key === s.parent)?.item?.path).toBe(
+        s.path.split(/[/?]/).slice(0, 2).join('/'),
+      )
+    }
+    expect(new Set(shortcuts.map((s) => s.path)).size).toEqual(shortcuts.length)
+    expect(shortcuts.find((s) => s.label === '快速发布')?.path).toEqual('apps/records?publish=1')
   })
 
   it('键、路径、后端菜单键不重复', () => {

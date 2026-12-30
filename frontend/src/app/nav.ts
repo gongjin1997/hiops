@@ -1,5 +1,6 @@
 // 导航清单（DESIGN.md「导航」）：侧栏、面包屑、文档标题、全局搜索都从这里生成。
 // 地址以 docs/design/页面设计.md 为准；backendKey 对应 /api/v1/me/navigation 的菜单键（可见性和菜单管理改过的显示名称来自服务端）。
+import { deploymentSections, quickReleasePermissions } from '@/lib/env/sections'
 import type { LucideIcon } from 'lucide-react'
 import {
   Activity,
@@ -270,3 +271,39 @@ export function findNav(pathname: string): { group: NavGroup; item: NavLeaf | nu
   }
   return best ? { group: best.group, item: best.item } : null
 }
+
+// 页签依附于可见菜单，创建动作还要具备打开实际表单所需的权限。
+export const shortcuts = [
+  {
+    parent: 'apps.templates',
+    label: msg.apps.templates.add,
+    path: 'apps/templates/new',
+    required: ['deploy.template:write'],
+  },
+  {
+    parent: 'apps.records',
+    label: msg.apps.stacks.create,
+    path: 'apps/records/new',
+    required: ['deploy.template:read', 'deploy.stack:execute'],
+  },
+  {
+    parent: 'delivery.projects',
+    label: msg.delivery.list.newProject,
+    path: 'delivery/projects/new',
+    required: ['delivery.project:write'],
+  },
+  {
+    parent: 'apps.records',
+    label: msg.release.releases.create,
+    path: 'apps/records?publish=1',
+    required: quickReleasePermissions,
+  },
+  ...Object.entries(deploymentSections).flatMap(([group, tabs]) =>
+    tabs.slice(1).map((t) => ({
+      parent: 'apps.' + group,
+      label: t.label,
+      path: t.path,
+      required: [],
+    })),
+  ),
+]

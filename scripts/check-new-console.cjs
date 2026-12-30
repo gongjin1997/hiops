@@ -270,7 +270,7 @@ async function assertOverview(page, entry, environment) {
 async function checkSearch(page, hosts, environment) {
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { includeHidden: true });
-  const input = named(dialog, "combobox", "搜索页面，也可以输入旧菜单名");
+  const input = named(dialog, "combobox", "搜索页面、页签和操作");
   await input.fill("资源管理");
   await dialog.getByRole("option", { name: "主机资产 原名：资产管理 › 资源管理", selected: true, exact: true }).waitFor();
   await maybeShot(page, "17-search-palette.png");

@@ -26,6 +26,7 @@ function mount(
   permissions = ['release.release:execute', 'env.settings:read'],
   envClass: 'production' | 'staging' = 'production',
   prepare?: (client: QueryClient) => void,
+  suffix = '',
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -47,7 +48,7 @@ function mount(
     <TestShell>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
-          <MemoryRouter initialEntries={['/console/env/lab/apps/records']}>
+          <MemoryRouter initialEntries={['/console/env/lab/apps/records' + suffix]}>
             <Routes>
               <Route path="/console/env/:env/apps/records" element={<DeploymentsPage />} />
               <Route
@@ -554,3 +555,14 @@ it.each(['回读失败', '本地摘要不符', '回执环境错误'])(
     expect(posts).toHaveLength(1)
   },
 )
+
+it('快速发布直达表单不提交任何部署，读取权限不完整时不打开表单', async () => {
+  mount(undefined, 'staging', undefined, '?publish=1')
+  expect(await screen.findByRole('dialog')).toBeTruthy()
+  expect(posts).toEqual([])
+  cleanup()
+  mount(['release.release:execute'], 'staging', undefined, '?publish=1')
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(posts).toEqual([])
+})

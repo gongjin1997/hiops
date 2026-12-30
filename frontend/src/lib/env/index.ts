@@ -119,7 +119,7 @@ const environmentFilters: Record<string, readonly string[]> = {
   'monitor/metrics': ['route'],
   'ops/commands': ['scriptId'],
   'ops/runs': ['range', 'from', 'to'],
-  'apps/records': ['application'],
+  'apps/records': ['application', 'serviceName', 'publish'],
 }
 
 /** 切换环境保留所在列表和通用筛选。详情与新建页回到所属列表，游标和对象标识不跨环境。 */

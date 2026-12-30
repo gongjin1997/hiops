@@ -12,3 +12,12 @@ export const deploymentSections = {
     { key: 'schedules', path: 'apps/workflows/schedules', label: labels.schedules },
   ],
 } as const
+
+// 入口和发布表单共用同一组条件。
+export const quickReleasePermissions = [
+  'ops.record:read',
+  'config.file:read',
+  'env.settings:read',
+  'node.agent:read',
+  'release.release:execute',
+]
