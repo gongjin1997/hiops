@@ -435,7 +435,7 @@ func encodeLDAPFilterNodeBER(node *ldapFilterNode, rawUsername string) ([]byte, 
 		if node.kind == ldapFilterOr {
 			tag = 0xa1
 		}
-		return berWrap(tag, buf.Bytes()), nil
+		return BERWrap(tag, buf.Bytes()), nil
 	case ldapFilterNot:
 		if len(node.children) != 1 {
 			return nil, errors.New("LDAP 非过滤节点子项数量无效")
@@ -444,9 +444,9 @@ func encodeLDAPFilterNodeBER(node *ldapFilterNode, rawUsername string) ([]byte, 
 		if err != nil {
 			return nil, err
 		}
-		return berWrap(0xa2, b), nil
+		return BERWrap(0xa2, b), nil
 	case ldapFilterPresent:
-		return berWrap(0x87, []byte(node.attr)), nil
+		return BERWrap(0x87, []byte(node.attr)), nil
 	case ldapFilterSubstrings:
 		var seq bytes.Buffer
 		for i, seg := range node.rawParts {
@@ -462,17 +462,17 @@ func encodeLDAPFilterNodeBER(node *ldapFilterNode, rawUsername string) ([]byte, 
 			default:
 				choiceTag = 0x81 // any [1]
 			}
-			seq.Write(berWrap(choiceTag, []byte(seg)))
+			seq.Write(BERWrap(choiceTag, []byte(seg)))
 		}
 		var sub bytes.Buffer
-		sub.Write(berOctetString(node.attr))
-		sub.Write(berWrap(0x30, seq.Bytes()))
-		return berWrap(0xa4, sub.Bytes()), nil
+		sub.Write(BEROctetString(node.attr))
+		sub.Write(BERWrap(0x30, seq.Bytes()))
+		return BERWrap(0xa4, sub.Bytes()), nil
 	case ldapFilterEq, ldapFilterGTE, ldapFilterLTE, ldapFilterApprox:
 		val := strings.Join(node.rawParts, rawUsername)
 		var ava bytes.Buffer
-		ava.Write(berOctetString(node.attr))
-		ava.Write(berOctetString(val))
+		ava.Write(BEROctetString(node.attr))
+		ava.Write(BEROctetString(val))
 		var tag byte = 0xa3
 		switch node.kind {
 		case ldapFilterGTE:
@@ -482,7 +482,7 @@ func encodeLDAPFilterNodeBER(node *ldapFilterNode, rawUsername string) ([]byte, 
 		case ldapFilterApprox:
 			tag = 0xa8
 		}
-		return berWrap(tag, ava.Bytes()), nil
+		return BERWrap(tag, ava.Bytes()), nil
 	default:
 		return nil, errors.New("不支持的 LDAP 过滤节点类型")
 	}
@@ -539,7 +539,7 @@ func berEncodeLength(n int) []byte {
 	return out
 }
 
-func berWrap(tag byte, content []byte) []byte {
+func BERWrap(tag byte, content []byte) []byte {
 	length := berEncodeLength(len(content))
 	out := make([]byte, 0, 1+len(length)+len(content))
 	out = append(out, tag)
@@ -548,9 +548,9 @@ func berWrap(tag byte, content []byte) []byte {
 	return out
 }
 
-func berInteger(v int) []byte {
+func BERInteger(v int) []byte {
 	if v == 0 {
-		return berWrap(0x02, []byte{0})
+		return BERWrap(0x02, []byte{0})
 	}
 	var buf [4]byte
 	binary.BigEndian.PutUint32(buf[:], uint32(v))
@@ -559,16 +559,16 @@ func berInteger(v int) []byte {
 		i++
 	}
 	if buf[i]&0x80 != 0 {
-		return berWrap(0x02, append([]byte{0}, buf[i:]...))
+		return BERWrap(0x02, append([]byte{0}, buf[i:]...))
 	}
-	return berWrap(0x02, buf[i:])
+	return BERWrap(0x02, buf[i:])
 }
 
-func berOctetString(s string) []byte { return berWrap(0x04, []byte(s)) }
-func berFalse() []byte               { return berWrap(0x01, []byte{0x00}) }
-func berEnum(v int) []byte           { return berWrap(0x0a, []byte{byte(v)}) }
+func BEROctetString(s string) []byte { return BERWrap(0x04, []byte(s)) }
+func berFalse() []byte               { return BERWrap(0x01, []byte{0x00}) }
+func BEREnum(v int) []byte           { return BERWrap(0x0a, []byte{byte(v)}) }
 
-func berReadElement(r io.Reader) (byte, []byte, error) {
+func BERReadElement(r io.Reader) (byte, []byte, error) {
 	var hdr [2]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return 0, nil, err
@@ -602,17 +602,17 @@ func berReadElement(r io.Reader) (byte, []byte, error) {
 
 func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 	var body bytes.Buffer
-	body.Write(berInteger(3))                   // LDAPv3
-	body.Write(berOctetString(dn))              // name
-	body.Write(berWrap(0x80, []byte(password))) // simple auth choice [0]
-	bindReq := berWrap(0x60, body.Bytes())      // BindRequest [APPLICATION 0]
+	body.Write(BERInteger(3))                   // LDAPv3
+	body.Write(BEROctetString(dn))              // name
+	body.Write(BERWrap(0x80, []byte(password))) // simple auth choice [0]
+	bindReq := BERWrap(0x60, body.Bytes())      // BindRequest [APPLICATION 0]
 	var msg bytes.Buffer
-	msg.Write(berInteger(msgID))
+	msg.Write(BERInteger(msgID))
 	msg.Write(bindReq)
-	if _, err := conn.Write(berWrap(0x30, msg.Bytes())); err != nil {
+	if _, err := conn.Write(BERWrap(0x30, msg.Bytes())); err != nil {
 		return err
 	}
-	tag, val, err := berReadElement(conn)
+	tag, val, err := BERReadElement(conn)
 	if err != nil {
 		return err
 	}
@@ -620,15 +620,15 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 		return errors.New("LDAP 响应结构异常")
 	}
 	r := bytes.NewReader(val)
-	if _, _, err := berReadElement(r); err != nil { // messageID
+	if _, _, err := BERReadElement(r); err != nil { // messageID
 		return err
 	}
-	opTag, opVal, err := berReadElement(r)
+	opTag, opVal, err := BERReadElement(r)
 	if err != nil || opTag != 0x61 { // BindResponse [APPLICATION 1]
 		return errors.New("未收到 LDAP 绑定响应")
 	}
 	opR := bytes.NewReader(opVal)
-	resTag, resVal, err := berReadElement(opR)
+	resTag, resVal, err := BERReadElement(opR)
 	if err != nil || resTag != 0x0a || len(resVal) == 0 {
 		return errors.New("LDAP 绑定响应中的结果码格式错误")
 	}
@@ -640,26 +640,26 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 
 func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (string, map[string][]string, error) {
 	var body bytes.Buffer
-	body.Write(berOctetString(baseDN))
-	body.Write(berEnum(2))    // wholeSubtree
-	body.Write(berEnum(0))    // neverDerefAliases
-	body.Write(berInteger(5)) // sizeLimit
-	body.Write(berInteger(5)) // timeLimit
+	body.Write(BEROctetString(baseDN))
+	body.Write(BEREnum(2))    // wholeSubtree
+	body.Write(BEREnum(0))    // neverDerefAliases
+	body.Write(BERInteger(5)) // sizeLimit
+	body.Write(BERInteger(5)) // timeLimit
 	body.Write(berFalse())
 	body.Write(filter)
-	body.Write(berWrap(0x30, nil)) // all attributes
+	body.Write(BERWrap(0x30, nil)) // all attributes
 
 	var msg bytes.Buffer
-	msg.Write(berInteger(msgID))
-	msg.Write(berWrap(0x63, body.Bytes())) // SearchRequest [APPLICATION 3]
-	if _, err := conn.Write(berWrap(0x30, msg.Bytes())); err != nil {
+	msg.Write(BERInteger(msgID))
+	msg.Write(BERWrap(0x63, body.Bytes())) // SearchRequest [APPLICATION 3]
+	if _, err := conn.Write(BERWrap(0x30, msg.Bytes())); err != nil {
 		return "", nil, err
 	}
 
 	var foundDN string
 	foundAttrs := map[string][]string{}
 	for {
-		tag, val, err := berReadElement(conn)
+		tag, val, err := BERReadElement(conn)
 		if err != nil {
 			return "", nil, err
 		}
@@ -667,43 +667,43 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 			return "", nil, errors.New("LDAP 搜索响应结构异常")
 		}
 		r := bytes.NewReader(val)
-		if _, _, err := berReadElement(r); err != nil { // msgID
+		if _, _, err := BERReadElement(r); err != nil { // msgID
 			return "", nil, err
 		}
-		opTag, opVal, err := berReadElement(r)
+		opTag, opVal, err := BERReadElement(r)
 		if err != nil {
 			return "", nil, err
 		}
 		switch opTag {
 		case 0x64: // SearchResultEntry [APPLICATION 4]
 			er := bytes.NewReader(opVal)
-			_, dnBytes, err := berReadElement(er)
+			_, dnBytes, err := BERReadElement(er)
 			if err != nil {
 				return "", nil, err
 			}
 			if foundDN == "" {
 				foundDN = string(dnBytes)
-				_, attrListBytes, err := berReadElement(er)
+				_, attrListBytes, err := BERReadElement(er)
 				if err == nil {
 					ar := bytes.NewReader(attrListBytes)
 					for ar.Len() > 0 {
-						_, partialBytes, err := berReadElement(ar)
+						_, partialBytes, err := BERReadElement(ar)
 						if err != nil {
 							break
 						}
 						pr := bytes.NewReader(partialBytes)
-						_, typeBytes, err := berReadElement(pr)
+						_, typeBytes, err := BERReadElement(pr)
 						if err != nil {
 							continue
 						}
-						_, valsSetBytes, err := berReadElement(pr)
+						_, valsSetBytes, err := BERReadElement(pr)
 						if err != nil {
 							continue
 						}
 						vr := bytes.NewReader(valsSetBytes)
 						var vals []string
 						for vr.Len() > 0 {
-							_, vBytes, err := berReadElement(vr)
+							_, vBytes, err := BERReadElement(vr)
 							if err != nil {
 								break
 							}
@@ -715,7 +715,7 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 			}
 		case 0x65: // SearchResultDone [APPLICATION 5]
 			dr := bytes.NewReader(opVal)
-			_, codeBytes, err := berReadElement(dr)
+			_, codeBytes, err := BERReadElement(dr)
 			if err != nil || len(codeBytes) == 0 || codeBytes[0] != 0 {
 				return "", nil, errors.New("LDAP 查询失败")
 			}
@@ -728,9 +728,3 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 		}
 	}
 }
-
-func BERReadElementForTest(r io.Reader) (byte, []byte, error) { return berReadElement(r) }
-func BEREnumForTest(v int) []byte                             { return berEnum(v) }
-func BEROctetStringForTest(s string) []byte                   { return berOctetString(s) }
-func BERIntegerForTest(v int) []byte                          { return berInteger(v) }
-func BERWrapForTest(tag byte, payload []byte) []byte          { return berWrap(tag, payload) }

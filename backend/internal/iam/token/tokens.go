@@ -26,12 +26,6 @@ type Service struct {
 }
 
 func validLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
-func ParseTokenExpiryForTest(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
-	return parseTokenExpiry(in, now)
-}
-func GenerateOpaqueTokenForTest(prefix string) (string, string, string, error) {
-	return generateOpaqueToken(prefix)
-}
 
 const (
 	PATTokenPrefix       = "hiops_pat_"
@@ -99,7 +93,7 @@ func Recheck(r *http.Request, q interface {
 	return err
 }
 
-func generateOpaqueToken(prefix string) (raw string, shownPrefix string, digest string, err error) {
+func GenerateOpaqueToken(prefix string) (raw string, shownPrefix string, digest string, err error) {
 	var b [24]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", "", "", err
@@ -188,7 +182,7 @@ type IAMTokenCreateRequest struct {
 	ScopePermissions []string `json:"scopePermissions,omitempty" label:"权限列表（签发时忽略）" desc:"个人令牌继承本人权限，不能用本字段收窄权限"`
 }
 
-func parseTokenExpiry(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
+func ParseTokenExpiry(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
 	maxExpiry := now.Add(time.Duration(maxTokenLifetimeDays) * 24 * time.Hour)
 	if strings.TrimSpace(in.ExpiresAt) != "" {
 		t, err := time.Parse(time.RFC3339, strings.TrimSpace(in.ExpiresAt))
@@ -246,7 +240,7 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	if !validLabel(in.Name) {
 		fe.Add("name", "令牌名称无效")
 	}
-	expiresAt, errMsg := parseTokenExpiry(in, time.Now())
+	expiresAt, errMsg := ParseTokenExpiry(in, time.Now())
 	if errMsg != "" {
 		if strings.TrimSpace(in.ExpiresAt) != "" {
 			fe.Add("expiresAt", errMsg)
@@ -294,7 +288,7 @@ func (s Service) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s Service) insertToken(ctx context.Context, actorID, ownerType, ownerID, prefix, name string, envs, perms []string, expiresAt time.Time) (TokenCreateResponse, error) {
-	raw, shownPrefix, digest, err := generateOpaqueToken(prefix)
+	raw, shownPrefix, digest, err := GenerateOpaqueToken(prefix)
 	if err != nil {
 		return TokenCreateResponse{}, err
 	}

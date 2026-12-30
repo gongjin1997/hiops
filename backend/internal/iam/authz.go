@@ -402,7 +402,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		var actor httpx.Actor
 		authSubjectType := store.SubjectTypeUser
 		if _, isBearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); isBearer {
-			bt, err := s.tokenService().AuthenticateBearerToken(r)
+			bt, err := s.TokenService().AuthenticateBearerToken(r)
 			if errors.Is(err, sql.ErrNoRows) {
 				httpx.Fail(w, http.StatusUnauthorized, "访问令牌无效、已过期或已吊销")
 				return

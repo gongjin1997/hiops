@@ -256,26 +256,26 @@ func startE03MockLDAPServer(t *testing.T, mode string) (string, func()) {
 					return
 				}
 				for {
-					tag, val, err := ldap.BERReadElementForTest(c)
+					tag, val, err := ldap.BERReadElement(c)
 					if err != nil || tag != 0x30 {
 						return
 					}
 					r := bytes.NewReader(val)
-					_, idBytes, err := ldap.BERReadElementForTest(r)
+					_, idBytes, err := ldap.BERReadElement(r)
 					if err != nil || len(idBytes) == 0 {
 						return
 					}
 					msgID := int(idBytes[len(idBytes)-1])
-					opTag, opVal, err := ldap.BERReadElementForTest(r)
+					opTag, opVal, err := ldap.BERReadElement(r)
 					if err != nil {
 						return
 					}
 					switch opTag {
 					case 0x60: // BindRequest
 						br := bytes.NewReader(opVal)
-						_, _, _ = ldap.BERReadElementForTest(br)
-						_, dnBytes, _ := ldap.BERReadElementForTest(br)
-						_, pwBytes, _ := ldap.BERReadElementForTest(br)
+						_, _, _ = ldap.BERReadElement(br)
+						_, dnBytes, _ := ldap.BERReadElement(br)
+						_, pwBytes, _ := ldap.BERReadElement(br)
 						dn, pw := string(dnBytes), string(pwBytes)
 						resCode := 0
 						if mode == "service_bind_fail" && dn == "cn=svc,dc=example,dc=com" {
@@ -284,35 +284,35 @@ func startE03MockLDAPServer(t *testing.T, mode string) (string, func()) {
 							resCode = 49
 						}
 						var resp bytes.Buffer
-						resp.Write(ldap.BEREnumForTest(resCode))
-						resp.Write(ldap.BEROctetStringForTest(""))
-						resp.Write(ldap.BEROctetStringForTest(""))
+						resp.Write(ldap.BEREnum(resCode))
+						resp.Write(ldap.BEROctetString(""))
+						resp.Write(ldap.BEROctetString(""))
 						var env bytes.Buffer
-						env.Write(ldap.BERIntegerForTest(msgID))
-						env.Write(ldap.BERWrapForTest(0x61, resp.Bytes()))
-						_, _ = c.Write(ldap.BERWrapForTest(0x30, env.Bytes()))
+						env.Write(ldap.BERInteger(msgID))
+						env.Write(ldap.BERWrap(0x61, resp.Bytes()))
+						_, _ = c.Write(ldap.BERWrap(0x30, env.Bytes()))
 					case 0x63: // SearchRequest
 						var attrVals bytes.Buffer
-						attrVals.Write(ldap.BEROctetStringForTest("ldap-alice"))
+						attrVals.Write(ldap.BEROctetString("ldap-alice"))
 						var attrPair bytes.Buffer
-						attrPair.Write(ldap.BEROctetStringForTest("uid"))
-						attrPair.Write(ldap.BERWrapForTest(0x31, attrVals.Bytes()))
+						attrPair.Write(ldap.BEROctetString("uid"))
+						attrPair.Write(ldap.BERWrap(0x31, attrVals.Bytes()))
 						var entry bytes.Buffer
-						entry.Write(ldap.BEROctetStringForTest("uid=ldap-alice,ou=people,dc=example,dc=com"))
-						entry.Write(ldap.BERWrapForTest(0x30, ldap.BERWrapForTest(0x30, attrPair.Bytes())))
+						entry.Write(ldap.BEROctetString("uid=ldap-alice,ou=people,dc=example,dc=com"))
+						entry.Write(ldap.BERWrap(0x30, ldap.BERWrap(0x30, attrPair.Bytes())))
 						var env1 bytes.Buffer
-						env1.Write(ldap.BERIntegerForTest(msgID))
-						env1.Write(ldap.BERWrapForTest(0x64, entry.Bytes()))
-						_, _ = c.Write(ldap.BERWrapForTest(0x30, env1.Bytes()))
+						env1.Write(ldap.BERInteger(msgID))
+						env1.Write(ldap.BERWrap(0x64, entry.Bytes()))
+						_, _ = c.Write(ldap.BERWrap(0x30, env1.Bytes()))
 
 						var done bytes.Buffer
-						done.Write(ldap.BEREnumForTest(0))
-						done.Write(ldap.BEROctetStringForTest(""))
-						done.Write(ldap.BEROctetStringForTest(""))
+						done.Write(ldap.BEREnum(0))
+						done.Write(ldap.BEROctetString(""))
+						done.Write(ldap.BEROctetString(""))
 						var env2 bytes.Buffer
-						env2.Write(ldap.BERIntegerForTest(msgID))
-						env2.Write(ldap.BERWrapForTest(0x65, done.Bytes()))
-						_, _ = c.Write(ldap.BERWrapForTest(0x30, env2.Bytes()))
+						env2.Write(ldap.BERInteger(msgID))
+						env2.Write(ldap.BERWrap(0x65, done.Bytes()))
+						_, _ = c.Write(ldap.BERWrap(0x30, env2.Bytes()))
 					}
 				}
 			}(conn)

@@ -99,7 +99,7 @@ func (s *Server) buildHandler() http.Handler {
 	iamSvc.RegisterIdentity(m)
 	iamSvc.RegisterRBAC(m)
 	iamSvc.RegisterAuthSecurity(m)
-	iamSvc.RegisterTokens(m)
+	iamSvc.TokenService().RegisterTokens(m)
 	iamSvc.RegisterNativeAccounts(m)
 	envSvc := s.EnvironmentService()
 	envSvc.RegisterSystemEnvironments(m)

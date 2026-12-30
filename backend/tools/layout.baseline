@@ -8,9 +8,4 @@
 forwarder backend/cmd/hiops/cli 1
 forwarder backend/internal/agentproto 7
 forwarder backend/internal/httpx 1
-forwarder backend/internal/iam 1
-forwarder backend/internal/iam/ldap 5
-forwarder backend/internal/iam/sso 1
-forwarder backend/internal/iam/token 2
-forwarder backend/internal/iam/totp 2
 forwarder backend/internal/store 1

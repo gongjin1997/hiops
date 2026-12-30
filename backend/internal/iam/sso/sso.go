@@ -51,10 +51,6 @@ func SecretOwner(kind string) string {
 	return "iam-sso-provider:" + kind
 }
 
-func VerifyOIDCIDTokenForTest(ctx context.Context, client *http.Client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
-	return verifyOIDCIDToken(ctx, client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg)
-}
-
 const ssoBindCookieName = "hiops_sso_bind"
 
 // SSOProviderView is the sanitized API view of a configured OIDC or LDAP provider (方案 7.2/7.9).
@@ -792,7 +788,7 @@ RETURNING nonce, verifier, browser_hash`, store.TokenDigest(state)).Scan(&nonce,
 	}
 
 	expectedAlg := resolveConfiguredOIDCAlg(rec.Config, true)
-	claims, err := verifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret, expectedAlg)
+	claims, err := VerifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret, expectedAlg)
 	if err != nil {
 		reqID := httpx.SetRequestID(w.Header(), w.Header())
 		log.Printf("sso oidc id_token verification failed id=%s type=%T", reqID, err)
@@ -1056,10 +1052,10 @@ func claimString(claims map[string]any, key string) string {
 	return strings.TrimSpace(v)
 }
 
-// verifyOIDCIDToken verifies JWT signature against the provider-pinned algorithm
+// VerifyOIDCIDToken verifies JWT signature against the provider-pinned algorithm
 // (RS256, ES256, or HS256 — never trusting the untrusted token header alg to select
 // verification mode) and standard OIDC claims (iss, aud, exp, nonce).
-func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
+func VerifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
 	expectedAlg = strings.ToUpper(strings.TrimSpace(expectedAlg))
 	if expectedAlg != "RS256" && expectedAlg != "ES256" && expectedAlg != "HS256" {
 		return nil, fmt.Errorf("指定的 JWT 算法 %q 无效", expectedAlg)

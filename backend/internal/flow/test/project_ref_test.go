@@ -289,7 +289,7 @@ func TestWorkflowDeliveryProjectAuthorityPostgres(t *testing.T) {
 	f.raceSave("membership", downgrade, "", req, 403)
 	f.save("viewer", req, 403)
 	f.exec("UPDATE iam_memberships SET level='operate' WHERE environment_id='main' AND user_id='initial-admin'")
-	bearer, prefix, digest, err := token.GenerateOpaqueTokenForTest(token.PATTokenPrefix)
+	bearer, prefix, digest, err := token.GenerateOpaqueToken(token.PATTokenPrefix)
 	if err != nil {
 		t.Fatal("fixture")
 	}

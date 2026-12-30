@@ -96,11 +96,11 @@ func TestTOTPRFC6238AndRecoveryCodes(t *testing.T) {
 		t.Fatalf("unexpected otpauth URI: %s", uri)
 	}
 
-	plain, hashes, err := totp.GenerateRecoveryCodesForTest()
+	plain, hashes, err := totp.GenerateRecoveryCodes()
 	if err != nil || len(plain) != totp.RecoveryCodeCount || len(hashes) != totp.RecoveryCodeCount {
 		t.Fatalf("unexpected recovery codes: len=%d/%d err=%v", len(plain), len(hashes), err)
 	}
-	if store.TokenDigest(totp.NormalizeRecoveryCodeForTest(plain[0])) != hashes[0] {
+	if store.TokenDigest(totp.NormalizeRecoveryCode(plain[0])) != hashes[0] {
 		t.Fatal("recovery code digest mismatch")
 	}
 }
@@ -281,28 +281,20 @@ func TestOIDCVerifyPinnedAlgorithmRejectsAlgConfusion(t *testing.T) {
 
 	// HS256 token signed with client_secret MUST be rejected when provider pins RS256!
 	hsToken := makeJWT("HS256", true)
-	if _, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
 		t.Fatal("expected HS256 token to be rejected when OIDC provider pins RS256")
 	}
 	// alg=none MUST be rejected!
 	noneToken := makeJWT("none", false)
-	if _, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
 		t.Fatal("expected alg=none token to be rejected")
 	}
 	// HS256 succeeds ONLY when provider explicitly pins HS256!
-	claims, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
+	claims, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
 	if err != nil || claims["sub"] != "attacker" {
 		t.Fatalf("expected HS256 token to pass when pinned to HS256, got claims=%v err=%v", claims, err)
 	}
 }
-
-var (
-	berReadElement = ldap.BERReadElementForTest
-	berEnum        = ldap.BEREnumForTest
-	berOctetString = ldap.BEROctetStringForTest
-	berInteger     = ldap.BERIntegerForTest
-	berWrap        = ldap.BERWrapForTest
-)
 
 type mockLDAPUser struct {
 	DN, Password, Name, Email string
@@ -323,7 +315,7 @@ func evalMockLDAPFilter(tag byte, val []byte, uid string, u mockLDAPUser) bool {
 		r := bytes.NewReader(val)
 		anyChild := false
 		for r.Len() > 0 {
-			ct, cv, err := berReadElement(r)
+			ct, cv, err := ldap.BERReadElement(r)
 			if err != nil {
 				return false
 			}
@@ -336,7 +328,7 @@ func evalMockLDAPFilter(tag byte, val []byte, uid string, u mockLDAPUser) bool {
 	case 0xa1: // OR
 		r := bytes.NewReader(val)
 		for r.Len() > 0 {
-			ct, cv, err := berReadElement(r)
+			ct, cv, err := ldap.BERReadElement(r)
 			if err != nil {
 				return false
 			}
@@ -347,7 +339,7 @@ func evalMockLDAPFilter(tag byte, val []byte, uid string, u mockLDAPUser) bool {
 		return false
 	case 0xa2: // NOT
 		r := bytes.NewReader(val)
-		ct, cv, err := berReadElement(r)
+		ct, cv, err := ldap.BERReadElement(r)
 		if err != nil {
 			return false
 		}
@@ -357,8 +349,8 @@ func evalMockLDAPFilter(tag byte, val []byte, uid string, u mockLDAPUser) bool {
 		return len(vals) > 0 && vals[0] != ""
 	case 0xa3: // equalityMatch
 		fr := bytes.NewReader(val)
-		_, attrB, err1 := berReadElement(fr)
-		_, valB, err2 := berReadElement(fr)
+		_, attrB, err1 := ldap.BERReadElement(fr)
+		_, valB, err2 := ldap.BERReadElement(fr)
 		if err1 != nil || err2 != nil {
 			return false
 		}
@@ -382,12 +374,12 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 		go func(c net.Conn) {
 			defer c.Close()
 			for {
-				tag, val, err := berReadElement(c)
+				tag, val, err := ldap.BERReadElement(c)
 				if err != nil || tag != 0x30 {
 					return
 				}
 				r := bytes.NewReader(val)
-				_, msgIDBytes, err := berReadElement(r)
+				_, msgIDBytes, err := ldap.BERReadElement(r)
 				if err != nil {
 					return
 				}
@@ -395,16 +387,16 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 				for _, b := range msgIDBytes {
 					msgID = (msgID << 8) | int(b)
 				}
-				opTag, opVal, err := berReadElement(r)
+				opTag, opVal, err := ldap.BERReadElement(r)
 				if err != nil {
 					return
 				}
 				switch opTag {
 				case 0x60: // BindRequest
 					br := bytes.NewReader(opVal)
-					_, _, _ = berReadElement(br) // version
-					_, dnBytes, _ := berReadElement(br)
-					_, pwBytes, _ := berReadElement(br)
+					_, _, _ = ldap.BERReadElement(br) // version
+					_, dnBytes, _ := ldap.BERReadElement(br)
+					_, pwBytes, _ := ldap.BERReadElement(br)
 					dn, pw := string(dnBytes), string(pwBytes)
 					code := 49 // invalidCredentials
 					if dn == bindDN && pw == bindPass {
@@ -418,19 +410,19 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 						}
 					}
 					var resp bytes.Buffer
-					resp.Write(berEnum(code))
-					resp.Write(berOctetString(""))
-					resp.Write(berOctetString(""))
+					resp.Write(ldap.BEREnum(code))
+					resp.Write(ldap.BEROctetString(""))
+					resp.Write(ldap.BEROctetString(""))
 					var env bytes.Buffer
-					env.Write(berInteger(msgID))
-					env.Write(berWrap(0x61, resp.Bytes()))
-					_, _ = c.Write(berWrap(0x30, env.Bytes()))
+					env.Write(ldap.BERInteger(msgID))
+					env.Write(ldap.BERWrap(0x61, resp.Bytes()))
+					_, _ = c.Write(ldap.BERWrap(0x30, env.Bytes()))
 				case 0x63: // SearchRequest
 					sr := bytes.NewReader(opVal)
 					for i := 0; i < 6; i++ {
-						_, _, _ = berReadElement(sr)
+						_, _, _ = ldap.BERReadElement(sr)
 					}
-					filterTag, filterVal, _ := berReadElement(sr)
+					filterTag, filterVal, _ := ldap.BERReadElement(sr)
 					for uidKey, u := range users {
 						if !evalMockLDAPFilter(filterTag, filterVal, uidKey, u) {
 							continue
@@ -439,12 +431,12 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 						writeAttr := func(k string, vals ...string) {
 							var set bytes.Buffer
 							for _, v := range vals {
-								set.Write(berOctetString(v))
+								set.Write(ldap.BEROctetString(v))
 							}
 							var pa bytes.Buffer
-							pa.Write(berOctetString(k))
-							pa.Write(berWrap(0x31, set.Bytes()))
-							attrs.Write(berWrap(0x30, pa.Bytes()))
+							pa.Write(ldap.BEROctetString(k))
+							pa.Write(ldap.BERWrap(0x31, set.Bytes()))
+							attrs.Write(ldap.BERWrap(0x30, pa.Bytes()))
 						}
 						writeAttr("uid", uidKey)
 						writeAttr("cn", u.Name)
@@ -453,21 +445,21 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 							writeAttr("memberOf", u.Groups...)
 						}
 						var entry bytes.Buffer
-						entry.Write(berOctetString(u.DN))
-						entry.Write(berWrap(0x30, attrs.Bytes()))
+						entry.Write(ldap.BEROctetString(u.DN))
+						entry.Write(ldap.BERWrap(0x30, attrs.Bytes()))
 						var env bytes.Buffer
-						env.Write(berInteger(msgID))
-						env.Write(berWrap(0x64, entry.Bytes()))
-						_, _ = c.Write(berWrap(0x30, env.Bytes()))
+						env.Write(ldap.BERInteger(msgID))
+						env.Write(ldap.BERWrap(0x64, entry.Bytes()))
+						_, _ = c.Write(ldap.BERWrap(0x30, env.Bytes()))
 					}
 					var done bytes.Buffer
-					done.Write(berEnum(0))
-					done.Write(berOctetString(""))
-					done.Write(berOctetString(""))
+					done.Write(ldap.BEREnum(0))
+					done.Write(ldap.BEROctetString(""))
+					done.Write(ldap.BEROctetString(""))
 					var doneEnv bytes.Buffer
-					doneEnv.Write(berInteger(msgID))
-					doneEnv.Write(berWrap(0x65, done.Bytes()))
-					_, _ = c.Write(berWrap(0x30, doneEnv.Bytes()))
+					doneEnv.Write(ldap.BERInteger(msgID))
+					doneEnv.Write(ldap.BERWrap(0x65, done.Bytes()))
+					_, _ = c.Write(ldap.BERWrap(0x30, doneEnv.Bytes()))
 				}
 			}
 		}(conn)

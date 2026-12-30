@@ -3,7 +3,6 @@ package iam
 import (
 	"context"
 	"database/sql"
-	"net/http"
 	"sync"
 
 	"hiops/internal/httpx"
@@ -71,7 +70,7 @@ func (s *Service) totpService() totp.Service {
 	}
 }
 
-func (s *Service) tokenService() token.Service {
+func (s *Service) TokenService() token.Service {
 	return token.Service{
 		DB:                 s.DB,
 		Routes:             s.Routes,
@@ -93,8 +92,4 @@ func (s *Service) ssoService() sso.Service {
 		IssueSession:         s.issueSession,
 		SetUserEnvLevelTx:    SetUserEnvLevelTx,
 	}
-}
-
-func (s *Service) RegisterTokens(m *http.ServeMux) {
-	s.tokenService().RegisterTokens(m)
 }

@@ -37,9 +37,6 @@ func SecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
 }
 
-func GenerateRecoveryCodesForTest() ([]string, []string, error) { return generateRecoveryCodes() }
-func NormalizeRecoveryCodeForTest(code string) string           { return normalizeRecoveryCode(code) }
-
 const (
 	totpPeriodSeconds = 30
 	totpDigits        = 6
@@ -121,7 +118,7 @@ func BuildOTPAuthURI(username, secretBase32 string) string {
 	return "otpauth://totp/" + label + "?" + q.Encode()
 }
 
-func generateRecoveryCodes() (plain []string, hashes []string, err error) {
+func GenerateRecoveryCodes() (plain []string, hashes []string, err error) {
 	plain = make([]string, 0, RecoveryCodeCount)
 	hashes = make([]string, 0, RecoveryCodeCount)
 	for i := 0; i < RecoveryCodeCount; i++ {
@@ -132,12 +129,12 @@ func generateRecoveryCodes() (plain []string, hashes []string, err error) {
 		code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:])
 		formatted := code[:4] + "-" + code[4:]
 		plain = append(plain, formatted)
-		hashes = append(hashes, store.TokenDigest(normalizeRecoveryCode(formatted)))
+		hashes = append(hashes, store.TokenDigest(NormalizeRecoveryCode(formatted)))
 	}
 	return plain, hashes, nil
 }
 
-func normalizeRecoveryCode(code string) string {
+func NormalizeRecoveryCode(code string) string {
 	return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
 }
 
@@ -181,7 +178,7 @@ UPDATE iam_mfa SET last_used_step=$2, updated_at=now() WHERE user_id=$1`, userID
 		}
 	}
 	if strings.TrimSpace(recoveryCode) != "" {
-		digest := store.TokenDigest(normalizeRecoveryCode(recoveryCode))
+		digest := store.TokenDigest(NormalizeRecoveryCode(recoveryCode))
 		var hashes []string
 		_ = json.Unmarshal(recRaw, &hashes)
 		matchedIdx := -1
@@ -342,7 +339,7 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "code", "动态验证码无效或已过期")
 		return
 	}
-	plainCodes, hashes, err := generateRecoveryCodes()
+	plainCodes, hashes, err := GenerateRecoveryCodes()
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -434,7 +431,7 @@ FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, actor.ID).
 		}
 	}
 	if !verified && strings.TrimSpace(in.RecoveryCode) != "" {
-		digest := store.TokenDigest(normalizeRecoveryCode(in.RecoveryCode))
+		digest := store.TokenDigest(NormalizeRecoveryCode(in.RecoveryCode))
 		var hashes []string
 		_ = json.Unmarshal(recRaw, &hashes)
 		for _, h := range hashes {

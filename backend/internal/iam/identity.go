@@ -121,7 +121,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 		return ac.actor, nil
 	}
 	if _, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		bt, err := s.tokenService().AuthenticateBearerToken(r)
+		bt, err := s.TokenService().AuthenticateBearerToken(r)
 		if err != nil {
 			return httpx.Actor{}, err
 		}
@@ -254,7 +254,7 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minimum perm.L
 	}
 	var a httpx.Actor
 	if _, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		bt, err := s.tokenService().AuthenticateBearerToken(r)
+		bt, err := s.TokenService().AuthenticateBearerToken(r)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, 401, "访问令牌无效或已过期")
 			return httpx.Actor{}, false
