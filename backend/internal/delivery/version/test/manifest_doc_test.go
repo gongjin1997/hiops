@@ -206,6 +206,7 @@ func TestManifestParameterScope(t *testing.T) {
 		t.Errorf("same key in different scopes: %v", err)
 	}
 	for name, p := range map[string]version.ParamDefinition{
+		"platform":           {Key: "HIOPS_ACTION", Scope: "environment", Type: "string"},
 		"missingScope":       {Key: "OTHER", Type: "string"},
 		"scopeTypo":          {Key: "OTHER", Scope: "servcie", Service: "api", Type: "string"},
 		"wrongOwner":         {Key: "OTHER", Scope: "environment", Service: "api", Type: "string"},

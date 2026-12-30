@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -272,5 +275,54 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	check := details.Checks[0]
 	if check.CheckIndex == nil || *check.CheckIndex != 0 || !check.Passed || !strings.Contains(check.Target, fmt.Sprintf(":%s/healthz", orderPortStr)) {
 		t.Fatalf("B17 Case 5: expected resolved check with port %s, got %+v", orderPortStr, check)
+	}
+}
+
+func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	ctx := t.Context()
+	env := h.EnvDB()
+	check, ok := h.Server.Execution.Registry.Get("serviceCheck")
+	if !ok {
+		t.Fatal("no serviceCheck executor")
+	}
+	values, digest, err := site.SealSnapshotValues(h.Server.Workflows.CredentialKey, "frozen", map[string]string{
+		"environment||REGION": "east", "service|api|REGION": "west", "environment||EXTRA": "unused",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
+ VALUES('checks',$1,'checks','sample',$2,'planned','execute','plan')`, h.EnvID, workflow.ScenarioDialingTest)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
+	const body = "echo ok"
+	planExec(t, env, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,param_rules,script_status) VALUES
+ ('health','health','shell',$1,$2,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, body, agentproto.ScriptContentDigest(body))
+	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1, StepInput: json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"health","kind":"script","execution":"node","target":"health"}}`)}
+	result, err := check.Dispatch(ctx, req)
+	if err != nil || result.Done || result.ExternalRef == "" {
+		t.Fatalf("expected a queued check: %+v %v", result, err)
+	}
+	var raw []byte
+	var work agentproto.OperationWork
+	if err = env.QueryRowContext(ctx, `SELECT parameters FROM ops_jobs WHERE run_id=$1`, req.RunID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(raw, &work); err != nil || work.ServiceCheck == nil {
+		t.Fatal("invalid service check", err)
+	}
+	args := work.ServiceCheck.ScriptArgs
+	if len(args) != 3 || args["HIOPS_ACTION"] != "check" || args["HIOPS_HOST"] != req.TargetKey || args["REGION"] != "west" {
+		t.Errorf("expected check action with declared values only: %v", args)
+	}
+	planExec(t, env, `UPDATE ops_scripts SET param_rules='{"HIOPS_ACTION":"install"}' WHERE id='health'`)
+	req.AttemptNo++
+	result, err = check.Dispatch(ctx, req)
+	if err == nil && (!result.Done || result.Status != execution.StatusFailed) {
+		t.Errorf("install-only registration was dispatched as a check: %+v", result)
+	}
+	var count int
+	if err = env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE run_id=$1`, req.RunID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("invalid check wrote a job: %d %v", count, err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -118,14 +119,6 @@ func validDigest(s string) bool {
 }
 
 var scriptParamRefRegex = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}`)
-
-func isPlatformScriptEnvKey(key string) bool {
-	switch key {
-	case "HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR":
-		return true
-	}
-	return false
-}
 
 // Resolve declared, non-sensitive template references once. Plain literals stay
 // unchanged; sensitive or nested refs are rejected.
@@ -376,7 +369,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		if c.run {
 			for _, k := range slices.Sorted(maps.Keys(allowed)) {
-				if _, given := params[k]; given || isPlatformScriptEnvKey(k) {
+				if _, given := params[k]; given || version.IsPlatformScriptParam(k) {
 					continue
 				}
 				re, err := agentproto.CompileScriptParamRule(k, allowed[k])

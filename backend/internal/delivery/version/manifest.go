@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -31,15 +32,19 @@ var (
 	templateVarRegex  = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
 
-// PlatformScriptEnvKeys lists the 6 fixed platform environment variables passed to every
-// registered product-version host script (B01).
-var PlatformScriptEnvKeys = []string{
-	"HIOPS_ACTION",
-	"HIOPS_SERVICE",
-	"HIOPS_VERSION",
-	"HIOPS_FROM_VERSION",
-	"HIOPS_HOST",
-	"HIOPS_ARTIFACT_DIR",
+var platformScriptRules = map[string]string{
+	"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,
+	"HIOPS_SERVICE":      `[^\x00]*`,
+	"HIOPS_VERSION":      `[^\x00]*`,
+	"HIOPS_FROM_VERSION": `[^\x00]*`,
+	"HIOPS_HOST":         `[^\x00]*`,
+	"HIOPS_ARTIFACT_DIR": `[^\x00]*`,
+}
+
+// IsPlatformScriptParam marks values supplied by the platform per target.
+func IsPlatformScriptParam(key string) bool {
+	_, ok := platformScriptRules[key]
+	return ok
 }
 
 // 导入默认值、现场保存和脚本登记共用同一组格式。节点按完整字符串匹配。
@@ -138,20 +143,13 @@ func isParamIdentChar(b byte) bool {
 //     standalone template deployment neither fabricates nor leaks unrelated credentials;
 //   - Always adds the 6 platform fixed environment variables (B01).
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
-	rules := map[string]string{
-		"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,
-		"HIOPS_SERVICE":      `[^\x00]*`,
-		"HIOPS_VERSION":      `[^\x00]*`,
-		"HIOPS_FROM_VERSION": `[^\x00]*`,
-		"HIOPS_HOST":         `[^\x00]*`,
-		"HIOPS_ARTIFACT_DIR": `[^\x00]*`,
-	}
+	rules := maps.Clone(platformScriptRules)
 	visible := serviceParameters(params, sc.Service)
 
 	if len(sc.Params) > 0 {
 		for _, k := range sc.Params {
 			k = strings.TrimSpace(k)
-			if k == "" || !agentproto.ValidScriptParamName(k) {
+			if IsPlatformScriptParam(k) || !agentproto.ValidScriptParamName(k) {
 				continue
 			}
 			if def, ok := visible[k]; ok {
@@ -164,7 +162,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 	}
 
 	for k, def := range visible {
-		if !agentproto.ValidScriptParamName(k) {
+		if IsPlatformScriptParam(k) || !agentproto.ValidScriptParamName(k) {
 			continue
 		}
 		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
@@ -401,7 +399,7 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	for i := range m.Parameters {
 		p := &m.Parameters[i]
 		p.Key = strings.TrimSpace(p.Key)
-		if !agentproto.ValidScriptParamName(p.Key) {
+		if IsPlatformScriptParam(p.Key) || !agentproto.ValidScriptParamName(p.Key) {
 			recordBadKey(p.Key)
 			continue
 		}

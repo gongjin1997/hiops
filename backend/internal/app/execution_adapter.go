@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -490,38 +492,16 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		timeout = 300
 	}
 
-	// B01 + B05: Populate OperationWork.Parameters from frozen parameter snapshot + 6 fixed platform vars
-	// strictly matching the registered param_rules keys. Reject values > 2048 bytes with file-delivery hint.
-	paramRules := map[string]string{}
-	if len(rawParamRules) > 0 {
-		_ = json.Unmarshal(rawParamRules, &paramRules)
+	action := in.Action
+	if action == "" {
+		action = "install"
 	}
-	normAction := strings.ToLower(strings.TrimSpace(in.Action))
-	switch normAction {
-	case "upgrade", "rollback", "uninstall":
-	default:
-		normAction = "install"
-	}
-	fixedVars := map[string]string{
-		"HIOPS_ACTION":       normAction,
-		"HIOPS_SERVICE":      strings.TrimSpace(in.ServiceName),
-		"HIOPS_VERSION":      strings.TrimSpace(in.Version),
-		"HIOPS_FROM_VERSION": strings.TrimSpace(fromVersion),
-		"HIOPS_HOST":         agentTarget.HostName,
-		"HIOPS_ARTIFACT_DIR": strings.TrimSpace(in.ArtifactDir),
-	}
-	workParams := make(map[string]string, len(paramRules))
-	for key := range paramRules {
-		var val string
-		if fv, isFixed := fixedVars[key]; isFixed {
-			val = fv
-		} else {
-			val = flatParams[key]
-		}
-		if len(val) > 2048 {
-			return execution.DispatchResult{}, fmt.Errorf("参数 %s 长度（%d 字节）超过环境变量 2048 字节上限，请改用文件型制品下发", key, len(val))
-		}
-		workParams[key] = val
+	workParams, err := (scriptEnvironment{
+		action: action, service: strings.TrimSpace(in.ServiceName), version: strings.TrimSpace(in.Version),
+		fromVersion: strings.TrimSpace(fromVersion), host: agentTarget.HostName, artifactDir: strings.TrimSpace(in.ArtifactDir),
+	}).parameters(rawParamRules, flatParams)
+	if err != nil {
+		return execution.DispatchResult{}, err
 	}
 
 	work := agentproto.OperationWork{
@@ -538,6 +518,42 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		kind: "runscript", name: "kernel:" + in.ScriptName, work: work, fingerprint: fp,
 		message: fmt.Sprintf("已下发脚本 %s 到节点 %s", in.ScriptName, agentTarget.HostName),
 	})
+}
+
+type scriptEnvironment struct {
+	action, service, version, fromVersion, host, artifactDir string
+}
+
+// Only declared values go to the node. An incompatible registration must
+// fail before queueing. Never substitute a different operation to match it.
+func (env scriptEnvironment) parameters(raw []byte, values map[string]string) (map[string]string, error) {
+	var rules map[string]string
+	if json.Unmarshal(raw, &rules) != nil || rules == nil || len(rules) > agentproto.MaxScriptParams {
+		return nil, errors.New("脚本登记的参数规则无效")
+	}
+	fixed := map[string]string{
+		"HIOPS_ACTION": env.action, "HIOPS_SERVICE": env.service, "HIOPS_VERSION": env.version,
+		"HIOPS_FROM_VERSION": env.fromVersion, "HIOPS_HOST": env.host, "HIOPS_ARTIFACT_DIR": env.artifactDir,
+	}
+	params := make(map[string]string, len(rules))
+	for _, key := range slices.Sorted(maps.Keys(rules)) {
+		rule, err := agentproto.CompileScriptParamRule(key, rules[key])
+		if err != nil {
+			return nil, err
+		}
+		v, ok := fixed[key]
+		if !ok {
+			v = values[key]
+		}
+		if len(v) > agentproto.MaxScriptValueBytes {
+			return nil, fmt.Errorf("参数 %s 长度（%d 字节）超过环境变量 %d 字节上限，请改用文件交付", key, len(v), agentproto.MaxScriptValueBytes)
+		}
+		if !agentproto.ValidScriptParamValue(v) || !rule.MatchString(v) {
+			return nil, fmt.Errorf("参数 %s 不符合脚本登记的格式", key)
+		}
+		params[key] = v
+	}
+	return params, nil
 }
 
 type kernelJob struct {
@@ -1090,32 +1106,11 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Sc
 		workSpec.ScriptType = scriptType
 		workSpec.ScriptDigest = scriptSHA
 		workSpec.ScriptUser = execUser
-		paramRules := map[string]string{}
-		_ = json.Unmarshal(rulesRaw, &paramRules)
-		if len(paramRules) > 0 {
-			scriptArgs := make(map[string]string, len(paramRules))
-			actionVal := "check"
-			if rule := paramRules["HIOPS_ACTION"]; rule != "" && !strings.Contains(rule, "check") {
-				actionVal = "install"
-			}
-			builtinEnv := map[string]string{
-				"HIOPS_ACTION":       actionVal,
-				"HIOPS_SERVICE":      serviceName,
-				"HIOPS_VERSION":      versionStr,
-				"HIOPS_FROM_VERSION": "",
-				"HIOPS_HOST":         host,
-				"HIOPS_ARTIFACT_DIR": "",
-			}
-			for k := range paramRules {
-				if v, ok := builtinEnv[k]; ok {
-					scriptArgs[k] = v
-				} else if v, ok := params[k]; ok {
-					scriptArgs[k] = v
-				} else {
-					scriptArgs[k] = ""
-				}
-			}
-			workSpec.ScriptArgs = scriptArgs
+		workSpec.ScriptArgs, err = (scriptEnvironment{
+			action: "check", service: serviceName, version: versionStr, host: host,
+		}).parameters(rulesRaw, params)
+		if err != nil {
+			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 		}
 	}
 	if !workSpec.Valid() {

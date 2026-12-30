@@ -66,7 +66,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 	}
 	// Never reflect an undeclared, client-controlled name in an error.
 	for k := range params {
-		if _, ok := rules[k]; !ok || slices.Contains(version.PlatformScriptEnvKeys, k) {
+		if _, ok := rules[k]; !ok || version.IsPlatformScriptParam(k) {
 			httpx.FailField(w, "params", "仅可填写脚本声明的用户参数")
 			return nil, false
 		}
@@ -79,7 +79,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 			return nil, false
 		}
 		// Values for these declarations are supplied by the adapter per target.
-		if slices.Contains(version.PlatformScriptEnvKeys, k) {
+		if version.IsPlatformScriptParam(k) {
 			continue
 		}
 		value, ok := params[k]

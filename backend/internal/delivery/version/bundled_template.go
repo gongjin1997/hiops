@@ -194,7 +194,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 	for _, ref := range templateVarRegex.FindAllSubmatch(raw, -1) {
 		key := string(ref[1])
 		_, local := defs[key]
-		if !local && !BuiltinPlanningParams[key] && visible[key].Key == "" && !slices.Contains(PlatformScriptEnvKeys, key) {
+		if !local && !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}
 	}
