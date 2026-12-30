@@ -26,6 +26,7 @@ it('现场时区显示并保存已有证书，只读用户没有登记或编辑�
       at: 'config/certificates',
       perms,
       routes: {
+        '/bootstrap': { site: { timezone: 'Asia/Shanghai' } },
         '/config-center/certificates': { items: [cert] },
         'POST /config-center/certificates': cert,
       },
@@ -51,5 +52,8 @@ it('现场时区显示并保存已有证书，只读用户没有登记或编辑�
   expect(screen.queryByRole('button', { name: P.addCert })).toBeNull()
   expect(screen.queryByRole('button', { name: msg.common.edit })).toBeNull()
 
-  expect(viewer.calls.map((c) => c.path)).toEqual(['/config-center/certificates'])
+  expect(viewer.calls.map((c) => c.method + ' ' + c.path).sort()).toEqual([
+    'GET /bootstrap',
+    'GET /config-center/certificates',
+  ])
 })

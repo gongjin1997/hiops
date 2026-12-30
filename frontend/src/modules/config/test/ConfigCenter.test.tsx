@@ -127,6 +127,12 @@ it('批量粘贴先看改动再整批保存，带上预览的编号', async () =
       { key: 'port', action: 'same', before: '1' },
     ],
   }))
+  // 标签列表尚未返回时禁止提交，避免把用户选定的标签退回到环境范围。
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: T.paste.action }).hasAttribute('disabled')).toBe(
+      false,
+    ),
+  )
   await press(T.paste.action)
   await press(T.paste.preview)
   await screen.findByText(T.paste.required)

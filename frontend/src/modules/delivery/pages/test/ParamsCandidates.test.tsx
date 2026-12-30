@@ -11,7 +11,7 @@ import { envKeys } from '@/lib/env'
 import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../../api'
 import R from '../../planMessages.json'
-import { ParamsPage } from '../ParamsPage'
+import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
 const P = msg.delivery.params
@@ -111,7 +111,7 @@ function mount(
   )
 
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/delivery/params/:tab', element: <ParamsPage /> }],
+    [{ path: '/console/env/:env/delivery/*', element: <Component /> }],
     { initialEntries: [`/console/env/${env}/delivery/params/${options.tab ?? 'plan'}`] },
   )
   render(
