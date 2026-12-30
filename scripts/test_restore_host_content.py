@@ -129,31 +129,33 @@ class RestoreHostContentTest(unittest.TestCase):
             proc = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
-    def test_legacy_backup_without_versions_restores_and_keeps_sha512(self) -> None:
-        pkg_bytes = b"legacy-host-software-archive-payload"
-        env_hash, pkg_name = make_env_pkg(pkg_bytes)
-        archive = self.tmp / "legacy.tar"
+    def test_manifest_requires_all_three_query_results(self) -> None:
+        parse = MOD["parse_version_manifest_json"]
+        self.assertEqual(parse("[]", "[]", "[]"), ([], [], []))
+        for i in range(3):
+            for value in ("", "null", "{}"):
+                with self.subTest(query=i, value=value), self.assertRaises(ValueError):
+                    data = ["[]", "[]", "[]"]
+                    data[i] = value
+                    parse(*data)
+
+    def test_restore_environment_packages_without_product_or_release_artifacts(self) -> None:
+        data = b"environment-software"
+        env_hash, pkg_name = make_env_pkg(data)
+        archive = self.tmp / "software.tar"
         with tarfile.open(archive, "w") as tar:
             add_dir(tar, ".")
             add_dir(tar, env_hash)
-            add_file(tar, f"{env_hash}/{pkg_name}", pkg_bytes)
-
-        # Direct call without version metadata succeeds for legacy archives.
-        dst1 = self.tmp / "dst-direct"
-        MOD["package_content"](archive, dst1)
-        restored = dst1 / env_hash / pkg_name
-        self.assertEqual(restored.read_bytes(), pkg_bytes)
+            add_file(tar, f"{env_hash}/{pkg_name}", data)
+        dst = self.tmp / "packages"
+        MOD["environment_packages"](archive, dst)
+        MOD["db_verified_software_content"](archive, dst)
+        restored = dst / env_hash / pkg_name
+        self.assertEqual(restored.read_bytes(), data)
         self.assertEqual(stat.S_IMODE(restored.stat().st_mode), 0o400)
-        self.assertFalse((dst1 / "versions").exists())
+        self.assertEqual(list(dst.iterdir()), [dst / env_hash])
 
-        # Two-phase restore (defer_versions + empty ready list) also succeeds.
-        dst2 = self.tmp / "dst-two-phase"
-        MOD["package_content"](archive, dst2, defer_versions=True)
-        MOD["version_content"](archive, dst2, [])
-        self.assertEqual((dst2 / env_hash / pkg_name).read_bytes(), pkg_bytes)
-        self.assertFalse((dst2 / "versions").exists())
-
-    def test_legacy_env_package_sha512_and_size_constraints_preserved(self) -> None:
+    def test_env_package_sha512_and_size_constraints_preserved(self) -> None:
         pkg_bytes = b"real-package-bytes"
         env_hash, pkg_name = make_env_pkg(pkg_bytes)
 
@@ -165,7 +167,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, f"{env_hash}/{pkg_name}", b"tampered-package!!")
         dst = self.tmp / "dst-bad-sha"
         with self.assertRaisesRegex(ValueError, "SHA-512"):
-            MOD["package_content"](bad_sha_tar, dst)
+            MOD["environment_packages"](bad_sha_tar, dst)
         self.assertFalse(os.path.lexists(dst))
 
         # 2. Zero-byte env package rejected.
@@ -177,7 +179,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, f"{empty_hash}/{empty_name}", b"")
         dst2 = self.tmp / "dst-zero"
         with self.assertRaises(ValueError):
-            MOD["package_content"](zero_tar, dst2)
+            MOD["environment_packages"](zero_tar, dst2)
         self.assertFalse(os.path.lexists(dst2))
 
     def test_existing_backup_with_versions_old_locks_staging_and_importing_restores_cleanly(self) -> None:
@@ -211,19 +213,15 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, "./versions/sample-erp/2.4.6.8/art-app-app.tar.gz", art1)
             add_file(tar, "./versions/sample-erp/2.4.6.8/art-cfg-empty.conf", art2)
 
-        # Direct call without DB metadata must refuse to restore unverified version artifacts.
-        dst_unverified = self.tmp / "dst-unverified"
-        with self.assertRaises(ValueError):
-            MOD["package_content"](archive, dst_unverified)
-        self.assertFalse(os.path.lexists(dst_unverified))
-
-        # Two-phase restore matching scripts/restore.
         dst = self.tmp / "dst-restored"
-        MOD["package_content"](archive, dst, defer_versions=True)
+        MOD["environment_packages"](archive, dst)
         self.assertTrue((dst / env_hash / pkg_name).is_file())
         self.assertFalse((dst / "versions").exists())
 
-        MOD["version_content"](archive, dst, rows, importing_versions=importing)
+        with self.assertRaises(ValueError):
+            MOD["db_verified_software_content"](archive, dst)
+        self.assertEqual(list(dst.iterdir()), [dst / env_hash])
+        MOD["db_verified_software_content"](archive, dst, version_artifacts=rows, importing_versions=importing)
         f1 = dst / "versions" / "sample-erp" / "2.4.6.8" / "art-app-app.tar.gz"
         f2 = dst / "versions" / "sample-erp" / "2.4.6.8" / "art-cfg-empty.conf"
         self.assertEqual(f1.read_bytes(), art1)
@@ -273,7 +271,8 @@ class RestoreHostContentTest(unittest.TestCase):
 
         # Full round-trip restore.
         dst = self.tmp / "dst-roundtrip"
-        MOD["package_content"](archive, dst, version_artifacts=[row], importing_versions=importing)
+        MOD["environment_packages"](archive, dst)
+        MOD["db_verified_software_content"](archive, dst, version_artifacts=[row], importing_versions=importing)
         self.assertEqual((dst / env_hash / pkg_name).read_bytes(), pkg_bytes)
         self.assertEqual((dst / "versions" / "demo-prod" / "1.2.3" / "art-svc-svc.bin").read_bytes(), art)
 
@@ -398,13 +397,14 @@ class RestoreHostContentTest(unittest.TestCase):
             with self.subTest(case=label):
                 dst = self.tmp / f"dst-{label}"
                 with self.assertRaises(ValueError):
-                    MOD["package_content"](tar_path, dst, version_artifacts=[row])
+                    MOD["environment_packages"](tar_path, dst)
                 self.assertFalse(os.path.lexists(dst), f"{label} polluted target")
-                # Also rejected during Step-1 preflight (defer_versions=True).
-                dst_defer = self.tmp / f"dst-defer-{label}"
+
+                # The second phase also validates the archive when resuming a restore.
+                dst.mkdir()
                 with self.assertRaises(ValueError):
-                    MOD["package_content"](tar_path, dst_defer, defer_versions=True)
-                self.assertFalse(os.path.lexists(dst_defer), f"{label} polluted defer target")
+                    MOD["db_verified_software_content"](tar_path, dst, version_artifacts=[row])
+                self.assertEqual(list(dst.iterdir()), [])
 
     def test_restore_rejects_digest_size_limit_missing_extra_and_bad_db_path_without_polluting(self) -> None:
         art1 = b"artifact-one-bytes"
@@ -417,7 +417,7 @@ class RestoreHostContentTest(unittest.TestCase):
             d.mkdir(mode=0o700)
             return d
 
-        # 1. Tampered SHA-256 in archive -> version_content rejects and leaves NO versions/ or staging leftovers.
+        # 1. Tampered SHA-256 in archive -> restore rejects and leaves NO versions/ or staging leftovers.
         tampered_tar = self.tmp / "tampered-v.tar"
         with tarfile.open(tampered_tar, "w") as tar:
             add_dir(tar, ".")
@@ -425,7 +425,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, "versions/p1/1.0.0/a1-a1.bin", b"artifact-one-BYTES")
         pkg_dir = fresh_pkg_dir("pkg-tampered")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
-            MOD["version_content"](tampered_tar, pkg_dir, [row1])
+            MOD["db_verified_software_content"](tampered_tar, pkg_dir, version_artifacts=[row1])
         self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 2. Size exceeds configured limit -> rejected without polluting.
@@ -437,7 +437,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, "versions/p1/1.0.0/a1-big.bin", big_art)
         pkg_dir = fresh_pkg_dir("pkg-overlimit")
         with self.assertRaisesRegex(ValueError, "限额"):
-            MOD["version_content"](big_tar, pkg_dir, [big_row], max_version_bytes=64)
+            MOD["db_verified_software_content"](big_tar, pkg_dir, version_artifacts=[big_row], max_version_bytes=64)
         self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 3. Missing ready artifact (DB expects row1 + row2, archive only has row1).
@@ -447,13 +447,13 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, "versions/p1/1.0.0/a1-a1.bin", art1)
         pkg_dir = fresh_pkg_dir("pkg-missing")
         with self.assertRaisesRegex(ValueError, "缺少"):
-            MOD["version_content"](missing_tar, pkg_dir, [row1, row2])
+            MOD["db_verified_software_content"](missing_tar, pkg_dir, version_artifacts=[row1, row2])
         self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 4. Missing software.tar when DB has ready artifacts.
         pkg_dir = fresh_pkg_dir("pkg-no-tar")
         with self.assertRaisesRegex(ValueError, "software.tar"):
-            MOD["version_content"](None, pkg_dir, [row1])
+            MOD["db_verified_software_content"](None, pkg_dir, version_artifacts=[row1])
         self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 5. Extra untracked artifact in versions/ rejected.
@@ -464,7 +464,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_file(tar, "versions/p1/1.0.0/rogue.bin", b"rogue")
         pkg_dir = fresh_pkg_dir("pkg-extra")
         with self.assertRaisesRegex(ValueError, "未登记"):
-            MOD["version_content"](extra_tar, pkg_dir, [row1])
+            MOD["db_verified_software_content"](extra_tar, pkg_dir, version_artifacts=[row1])
         self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 6. Invalid storageLocation in DB rejected (path escape & root-level /versions).
@@ -472,7 +472,7 @@ class RestoreHostContentTest(unittest.TestCase):
             bad_loc_row = make_version_row("p1", "1.0.0", "a1", "svc/a1.bin", art1, storage_override=bad_loc)
             pkg_dir = fresh_pkg_dir("pkg-bad-loc-" + hashlib.sha256(bad_loc.encode()).hexdigest()[:6])
             with self.assertRaisesRegex(ValueError, "存储路径"):
-                MOD["version_content"](missing_tar, pkg_dir, [bad_loc_row])
+                MOD["db_verified_software_content"](missing_tar, pkg_dir, version_artifacts=[bad_loc_row])
             self.assertEqual(list(pkg_dir.iterdir()), [])
 
         # 7. Target symlink or pre-existing versions dir rejected when replace_existing=False; symlink rejected even when replace_existing=True.
@@ -483,14 +483,14 @@ class RestoreHostContentTest(unittest.TestCase):
         pkg_sym = fresh_pkg_dir("pkg-sym-target")
         os.symlink(self.tmp, pkg_sym / "versions")
         with self.assertRaisesRegex(ValueError, "符号链接"):
-            MOD["version_content"](good_tar, pkg_sym, [row1], replace_existing=True)
+            MOD["db_verified_software_content"](good_tar, pkg_sym, version_artifacts=[row1], replace_existing=True)
 
         pkg_exist = fresh_pkg_dir("pkg-exist-target")
         (pkg_exist / "versions").mkdir(mode=0o700)
         with self.assertRaises(FileExistsError):
-            MOD["version_content"](good_tar, pkg_exist, [row1], replace_existing=False)
+            MOD["db_verified_software_content"](good_tar, pkg_exist, version_artifacts=[row1], replace_existing=False)
         # With replace_existing=True (resume path), atomic swap succeeds cleanly.
-        MOD["version_content"](good_tar, pkg_exist, [row1], replace_existing=True)
+        MOD["db_verified_software_content"](good_tar, pkg_exist, version_artifacts=[row1], replace_existing=True)
         self.assertEqual((pkg_exist / "versions" / "p1" / "1.0.0" / "a1-a1.bin").read_bytes(), art1)
 
     def test_empty_release_artifacts_dir_and_incoming_excluded_in_backup_and_restore(self) -> None:
@@ -506,15 +506,15 @@ class RestoreHostContentTest(unittest.TestCase):
         self.assertEqual(names, ["."])
 
         # Also accept an archive explicitly containing empty release-artifacts/<envHash>/ and .incoming-*
-        old_tar = self.tmp / "old-empty-rel.tar"
-        with tarfile.open(old_tar, "w") as tar:
+        partial_tar = self.tmp / "partial-rel.tar"
+        with tarfile.open(partial_tar, "w") as tar:
             add_dir(tar, ".")
             add_dir(tar, "release-artifacts")
             add_dir(tar, f"release-artifacts/{env_hash}")
             add_file(tar, f"release-artifacts/{env_hash}/.incoming-001", b"partial")
         dst = self.tmp / "dst-empty-rel"
-        MOD["package_content"](old_tar, dst, defer_db_content=True)
-        MOD["db_verified_software_content"](old_tar, dst, release_artifacts=[])
+        MOD["environment_packages"](partial_tar, dst)
+        MOD["db_verified_software_content"](partial_tar, dst, release_artifacts=[])
         self.assertFalse((dst / "release-artifacts").exists())
 
     def test_release_artifacts_backup_restore_migration_sql_and_combined_atomicity(self) -> None:
@@ -552,19 +552,17 @@ class RestoreHostContentTest(unittest.TestCase):
         self.assertIn(f"release-artifacts/{h_other}/0f1e2d3c4b5a69788796a5b4c3d2e1f0", names)
         self.assertFalse(any(".incoming-" in n for n in names))
 
-        # Direct package_content without DB release manifest must refuse unverified release artifacts.
-        dst_unverified = self.tmp / "dst-rel-unverified"
-        with self.assertRaises(ValueError):
-            MOD["package_content"](archive, dst_unverified, version_artifacts=[ver_row])
-        self.assertFalse(os.path.lexists(dst_unverified))
-
         # Two-phase restore matching scripts/restore.
         dst = self.tmp / "dst-all-three"
-        MOD["package_content"](archive, dst, defer_db_content=True)
+        MOD["environment_packages"](archive, dst)
         self.assertTrue((dst / env_hash / pkg_name).is_file())
         self.assertFalse((dst / "versions").exists())
         self.assertFalse((dst / "release-artifacts").exists())
 
+        with self.assertRaises(ValueError):
+            MOD["db_verified_software_content"](archive, dst, version_artifacts=[ver_row])
+        self.assertFalse((dst / "versions").exists())
+        self.assertFalse((dst / "release-artifacts").exists())
         MOD["db_verified_software_content"](archive, dst, version_artifacts=[ver_row], release_artifacts=rel_rows)
         rf1 = dst / "release-artifacts" / h_main / "a1b2c3d4e5f60718293a4b5c6d7e8f90"
         rf2 = dst / "release-artifacts" / h_other / "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
@@ -668,12 +666,12 @@ class RestoreHostContentTest(unittest.TestCase):
         pkg2 = self.tmp / "pkg-missing-rel"
         pkg2.mkdir(mode=0o700)
         with self.assertRaisesRegex(ValueError, "缺少"):
-            MOD["release_artifact_content"](missing_tar, pkg2, [row])
+            MOD["db_verified_software_content"](missing_tar, pkg2, release_artifacts=[row])
         self.assertEqual(list(pkg2.iterdir()), [])
 
         # Missing software.tar when DB has local release artifact.
         with self.assertRaisesRegex(ValueError, "software.tar"):
-            MOD["release_artifact_content"](None, pkg2, [row])
+            MOD["db_verified_software_content"](None, pkg2, release_artifacts=[row])
 
         # Wrong-env placement in archive (mixed/cross-env).
         wrong_env_tar = self.tmp / "wrong-env-rel.tar"
@@ -681,12 +679,12 @@ class RestoreHostContentTest(unittest.TestCase):
             add_dir(tar, ".")
             add_file(tar, f"release-artifacts/{h_other}/{aid}", rel_data)
         with self.assertRaisesRegex(ValueError, "未登记|归属不符"):
-            MOD["release_artifact_content"](wrong_env_tar, pkg2, [row])
+            MOD["db_verified_software_content"](wrong_env_tar, pkg2, release_artifacts=[row])
         self.assertEqual(list(pkg2.iterdir()), [])
 
         # Over size limit.
         with self.assertRaisesRegex(ValueError, "限额"):
-            MOD["release_artifact_content"](good_tar, pkg2, [row], max_release_bytes=len(rel_data) - 1)
+            MOD["db_verified_software_content"](good_tar, pkg2, release_artifacts=[row], max_release_bytes=len(rel_data) - 1)
         self.assertEqual(list(pkg2.iterdir()), [])
 
         # Symlink in release-artifacts/.incoming-* rejected at preflight before target creation.
@@ -698,7 +696,7 @@ class RestoreHostContentTest(unittest.TestCase):
             add_symlink(tar, f"release-artifacts/{h_main}/.incoming-sym", "/etc/passwd")
         dst_sym = self.tmp / "dst-sym-rel"
         with self.assertRaisesRegex(ValueError, "符号链接"):
-            MOD["package_content"](sym_rel_tar, dst_sym, defer_db_content=True)
+            MOD["environment_packages"](sym_rel_tar, dst_sym)
         self.assertFalse(os.path.lexists(dst_sym))
 
         # DB row ownership mismatch (storageEnvId != environmentId), hasBody=True, or storageLocation escape / non-canonical rejected.
@@ -712,7 +710,7 @@ class RestoreHostContentTest(unittest.TestCase):
             make_release_row("main", aid, rel_data, storage_override=f"/host-software/release-artifacts/{h_main}/{aid}/"),
         ):
             with self.assertRaises(ValueError):
-                MOD["release_artifact_content"](good_tar, pkg2, [bad_row])
+                MOD["db_verified_software_content"](good_tar, pkg2, release_artifacts=[bad_row])
         self.assertEqual(list(pkg2.iterdir()), [])
 
 

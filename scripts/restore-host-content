@@ -496,43 +496,15 @@ def _extract_release_artifacts_from_entries(tar, entries, dest_root, *, expected
             os.chmod(env_dir, 0o700)
 
 
-def package_content(
-    archive,
-    root,
-    *,
-    version_artifacts=None,
-    importing_versions=None,
-    release_artifacts=None,
-    defer_versions=False,
-    defer_db_content=False,
-    max_version_bytes=MAX_VERSION_ARTIFACT_BYTES,
-    max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES,
-):
+def environment_packages(archive, root):
+    """先恢复环境包。两类制品只核对归档结构，等候选库就绪后再一起核验和写入。"""
     root = Path(root)
     if os.path.lexists(root):
         raise FileExistsError(f"恢复目标已存在: {root}")
-    defer_db = defer_versions or defer_db_content
-    if defer_db and (version_artifacts is not None or release_artifacts is not None):
-        raise ValueError("延迟校验模式不能与数据库制品清单同时指定")
-
-    expected_versions, ready_pairs = ({}, set())
-    importing_pairs = set()
-    if version_artifacts is not None:
-        expected_versions, ready_pairs = _parse_version_artifacts(version_artifacts, max_version_bytes=max_version_bytes)
-        importing_pairs = _parse_importing_versions(importing_versions or ())
-        if ready_pairs & importing_pairs:
-            raise ValueError("版本状态冲突")
-
-    expected_releases, release_env_hashes = ({}, set())
-    if release_artifacts is not None:
-        expected_releases, release_env_hashes = _parse_release_artifacts(release_artifacts, max_release_bytes=max_release_bytes)
-
     staging = _stage_dir(root.parent, ".packages-restore-")
     try:
         with tarfile.open(archive) as tar:
             entries = _software_members(tar)
-            has_version_entries = False
-            has_release_entries = False
             for name, entry in entries.items():
                 p = name.parts
                 if not p and entry.isdir():
@@ -540,20 +512,10 @@ def package_content(
                 if not p:
                     raise ValueError('环境软件包目录无效')
                 if p[0] == 'versions':
-                    has_version_entries = True
-                    kind, _ = _classify_version_entry(name, entry, max_version_bytes=max_version_bytes)
-                    if defer_db:
-                        continue
-                    if version_artifacts is None and kind in ('version', 'marker', 'artifact'):
-                        raise ValueError('恢复版本制品需要数据库已就绪清单校验')
+                    _classify_version_entry(name, entry, max_version_bytes=MAX_VERSION_ARTIFACT_BYTES)
                     continue
                 if p[0] == 'release-artifacts':
-                    has_release_entries = True
-                    kind, _ = _classify_release_artifact_entry(name, entry, max_release_bytes=max_release_bytes)
-                    if defer_db:
-                        continue
-                    if release_artifacts is None and kind == 'artifact':
-                        raise ValueError('恢复发布制品需要数据库已登记清单校验')
+                    _classify_release_artifact_entry(name, entry, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
                     continue
                 if not ENV_HASH_RE.fullmatch(p[0]):
                     raise ValueError('环境软件包目录无效')
@@ -582,146 +544,7 @@ def package_content(
                         if str(exc) == "文件内容摘要不一致":
                             raise ValueError('软件包 SHA-512 不一致') from exc
                         raise
-            if not defer_db and version_artifacts is not None:
-                if expected_versions:
-                    versions_dir = staging / 'versions'
-                    versions_dir.mkdir(mode=0o700)
-                    _extract_versions_from_entries(
-                        tar,
-                        entries,
-                        versions_dir,
-                        expected=expected_versions,
-                        ready_pairs=ready_pairs,
-                        importing_pairs=importing_pairs,
-                        max_version_bytes=max_version_bytes,
-                    )
-                elif has_version_entries:
-                    _extract_versions_from_entries(
-                        tar,
-                        entries,
-                        staging / 'versions',
-                        expected={},
-                        ready_pairs=set(),
-                        importing_pairs=importing_pairs,
-                        max_version_bytes=max_version_bytes,
-                    )
-            if not defer_db and release_artifacts is not None:
-                if expected_releases:
-                    release_dir = staging / 'release-artifacts'
-                    release_dir.mkdir(mode=0o700)
-                    _extract_release_artifacts_from_entries(
-                        tar,
-                        entries,
-                        release_dir,
-                        expected=expected_releases,
-                        env_hashes=release_env_hashes,
-                        max_release_bytes=max_release_bytes,
-                    )
-                elif has_release_entries:
-                    _extract_release_artifacts_from_entries(
-                        tar,
-                        entries,
-                        staging / 'release-artifacts',
-                        expected={},
-                        env_hashes=set(),
-                        max_release_bytes=max_release_bytes,
-                    )
         _publish_dir(staging, root, replace_existing=False)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-
-
-def version_content(
-    archive,
-    software_packages_dir,
-    version_artifacts,
-    *,
-    importing_versions=None,
-    replace_existing=False,
-    max_version_bytes=MAX_VERSION_ARTIFACT_BYTES,
-):
-    expected, ready_pairs = _parse_version_artifacts(version_artifacts, max_version_bytes=max_version_bytes)
-    importing_pairs = _parse_importing_versions(importing_versions or ())
-    if ready_pairs & importing_pairs:
-        raise ValueError("版本状态冲突")
-
-    if archive is None:
-        if expected:
-            raise ValueError("数据库存在已就绪版本制品，但备份缺少 software.tar")
-        return
-
-    software_packages_dir = Path(software_packages_dir)
-    if software_packages_dir.is_symlink() or not software_packages_dir.is_dir():
-        raise ValueError("软件包恢复目录无效")
-    target = software_packages_dir / 'versions'
-    if target.is_symlink():
-        raise ValueError("版本目录不能为符号链接")
-    if os.path.lexists(target) and not replace_existing:
-        raise FileExistsError(f"目标版本目录已存在: {target}")
-
-    staging = _stage_dir(software_packages_dir, ".versions-restore-")
-    try:
-        with tarfile.open(archive) as tar:
-            entries = _software_members(tar)
-            _extract_versions_from_entries(
-                tar,
-                entries,
-                staging,
-                expected=expected,
-                ready_pairs=ready_pairs,
-                importing_pairs=importing_pairs,
-                max_version_bytes=max_version_bytes,
-            )
-        if expected:
-            _publish_dir(staging, target, replace_existing=replace_existing)
-        else:
-            shutil.rmtree(staging)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-
-
-def release_artifact_content(
-    archive,
-    software_packages_dir,
-    release_artifacts,
-    *,
-    replace_existing=False,
-    max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES,
-):
-    expected, env_hashes = _parse_release_artifacts(release_artifacts, max_release_bytes=max_release_bytes)
-
-    if archive is None:
-        if expected:
-            raise ValueError("数据库存在本地发布制品，但备份缺少 software.tar")
-        return
-
-    software_packages_dir = Path(software_packages_dir)
-    if software_packages_dir.is_symlink() or not software_packages_dir.is_dir():
-        raise ValueError("软件包恢复目录无效")
-    target = software_packages_dir / 'release-artifacts'
-    if target.is_symlink():
-        raise ValueError("发布制品目录不能为符号链接")
-    if os.path.lexists(target) and not replace_existing:
-        raise FileExistsError(f"目标发布制品目录已存在: {target}")
-
-    staging = _stage_dir(software_packages_dir, ".release-artifacts-restore-")
-    try:
-        with tarfile.open(archive) as tar:
-            entries = _software_members(tar)
-            _extract_release_artifacts_from_entries(
-                tar,
-                entries,
-                staging,
-                expected=expected,
-                env_hashes=env_hashes,
-                max_release_bytes=max_release_bytes,
-            )
-        if expected:
-            _publish_dir(staging, target, replace_existing=replace_existing)
-        else:
-            shutil.rmtree(staging)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -740,7 +563,7 @@ def db_verified_software_content(
 ):
     """Verify and stage BOTH versions/ and release-artifacts/ before publishing either."""
     expected_versions, ready_pairs = _parse_version_artifacts(version_artifacts, max_version_bytes=max_version_bytes)
-    importing_pairs = _parse_importing_versions(importing_versions or ())
+    importing_pairs = _parse_importing_versions(importing_versions)
     if ready_pairs & importing_pairs:
         raise ValueError("版本状态冲突")
     expected_releases, release_env_hashes = _parse_release_artifacts(release_artifacts, max_release_bytes=max_release_bytes)
@@ -1237,10 +1060,10 @@ def backup_software_content(
         os.close(root_fd)
 
 
-def parse_version_manifest_json(ready_json, importing_json='[]', release_json='[]'):
-    ready = json.loads(ready_json or '[]')
-    importing = json.loads(importing_json or '[]')
-    releases = json.loads(release_json or '[]')
+def parse_version_manifest_json(ready_json, importing_json, release_json):
+    ready = json.loads(ready_json)
+    importing = json.loads(importing_json)
+    releases = json.loads(release_json)
     if not isinstance(ready, list) or not isinstance(importing, list) or not isinstance(releases, list):
         raise ValueError("制品清单数据格式无效")
     return ready, importing, releases

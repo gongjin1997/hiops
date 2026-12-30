@@ -78,7 +78,7 @@ if 'HIOPS_CREDENTIAL_KEY' in v:
 import runpy
 restore=runpy.run_path(sys.argv[5])
 restore['node_content'](src/'node.tar',dest/'node')
-if 'software.tar' in files:restore['package_content'](src/'software.tar',dest/'software-packages',defer_db_content=True)
+if 'software.tar' in files:restore['environment_packages'](src/'software.tar',dest/'software-packages')
 PY
 if [[ "$resume" == 0 ]];then
  printf '%s\n' "$signature" > "$prepared/.restore-pending"
