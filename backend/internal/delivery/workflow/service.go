@@ -1957,7 +1957,7 @@ func (p *DeliveryProjectItem) listFields() []any {
 }
 
 const projectColumns = projectListColumns + `, selected_services, force_reinstall_services,
- plan_digest, plan_frozen, precheck_run_id, execution_run_id, verify_run_id, param_snapshot_id,
+ plan_digest, plan_frozen, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
 const selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
@@ -1991,7 +1991,7 @@ type rowScanner interface {
 func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
 	dest := append(p.listFields(), pq.Array(&p.SelectedServices), pq.Array(&p.ForceReinstall),
-		&p.PlanDigest, &p.PlanFrozen, &p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID,
+		&p.PlanDigest, &p.PlanFrozen, &p.ExecutionRunID, &p.VerifyRunID,
 		&p.ParamSnapshotID, &p.Description, &p.FinishedAt)
 	dest = append(dest, extra...)
 	if err := r.Scan(dest...); err != nil {

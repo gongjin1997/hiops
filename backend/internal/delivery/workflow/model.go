@@ -113,7 +113,6 @@ type Project struct {
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
 	ExecutionRevision          string                  `json:"executionRevision,omitempty" label:"执行范围版本" desc:"开始或重试时原样传回，以核对操作者看到的计划和执行结果"`
 	PlanFrozen                 bool                    `json:"planFrozen"`
-	PrecheckRunID              string                  `json:"precheckRunId,omitempty"`
 	ExecutionRunID             string                  `json:"executionRunId,omitempty"`
 	VerifyRunID                string                  `json:"verifyRunId,omitempty"`
 	ParamSnapshotID            string                  `json:"paramSnapshotId,omitempty"`

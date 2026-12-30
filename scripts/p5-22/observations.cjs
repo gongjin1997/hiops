@@ -193,7 +193,6 @@ module.exports = ({ cfg, query, check, readInventory, details, write, clean }) =
         planDigest: p.planDigest,
         executionRunId: p.executionRunId || null,
         verifyRunId: p.verifyRunId || null,
-        precheckRunId: p.precheckRunId || null,
         reportId: p.acceptanceReportId || null,
         actions: p.allowedActions || [],
         readOnly: !!p.readOnly,

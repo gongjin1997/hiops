@@ -1215,7 +1215,7 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	before := f.read("summary", path, http.StatusOK)
 	f.sql(`UPDATE delivery_v2_projects SET description=repeat('detail',128),
  selected_services=ARRAY['web','db'], force_reinstall_services=ARRAY['web'],
- plan_digest='plan', param_snapshot_id='snapshot', precheck_run_id='check'`)
+ plan_digest='plan', param_snapshot_id='snapshot'`)
 	after := f.read("summary-after-change", path, http.StatusOK)
 	t.Logf("200 project rows: %d bytes before adding detail, %d after", len(before), len(after))
 	if !bytes.Equal(before, after) {
@@ -1231,7 +1231,7 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	if string(row["targetVersionId"]) != `"version-1"` {
 		t.Error("missing target version for precheck tasks")
 	}
-	for _, field := range []string{"pauseAfterServices", "selectedServices", "forceReinstallServices", "executionRunId", "verifyRunId", "paramSnapshotId", "precheckRunId", "planDigest", "planFrozen", "description", "finishedAt"} {
+	for _, field := range []string{"pauseAfterServices", "selectedServices", "forceReinstallServices", "executionRunId", "verifyRunId", "paramSnapshotId", "planDigest", "planFrozen", "description", "finishedAt"} {
 		if _, leaked := row[field]; leaked {
 			t.Errorf("detail field on project list: %s", field)
 		}
