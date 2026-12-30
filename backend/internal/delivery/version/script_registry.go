@@ -220,7 +220,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			if len(added) == 0 {
 				continue
 			}
-			comment := strings.TrimSpace(t.request.Comment)
+			comment := t.request.Comment
 			if comment == "" {
 				comment = "产品版本自动登记 " + pv.Product + "@" + pv.Version
 			}

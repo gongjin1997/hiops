@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -13,6 +14,7 @@ import (
 )
 
 var (
+	errRegistrationComment  = errors.New("登记备注最多 256 个字符，不能包含空字符")
 	errIdentity             = errors.New("请指定登记环境和有效的执行账号，账号限 1 至 32 位字母、数字、点、下划线或短横线")
 	errSyncOptions          = errors.New("仅重试同步时不能同时指定执行账号或登记备注")
 	errSyncPending          = errors.New("本环境仍有未登记脚本，请核对登记状态后再同步")
@@ -55,6 +57,13 @@ func (a registrationActor) allow(ctx context.Context, db iam.AuthzQueryer, env, 
 	return nil
 }
 
+func registrationComment(raw string) (string, error) {
+	if utf8.RuneCountInString(raw) > 256 || strings.ContainsRune(raw, 0) {
+		return "", errRegistrationComment
+	}
+	return strings.TrimSpace(raw), nil
+}
+
 type registrationTarget struct {
 	env     string
 	request RegisterVersionScriptsRequest
@@ -69,6 +78,11 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 	}
 	if req.ExecuteUser != "" && !executionAccount.MatchString(req.ExecuteUser) {
 		return registrationTarget{}, errIdentity
+	}
+	var err error
+	req.Comment, err = registrationComment(req.Comment)
+	if err != nil {
+		return registrationTarget{}, err
 	}
 	return registrationTarget{env: env, request: req}, nil
 }

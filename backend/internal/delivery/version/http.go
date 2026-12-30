@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -262,12 +261,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	versions, err := s.readVersions(r.Context(), []string{id}, readDetail)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
+	if versionFailure(w, err) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, publicVersion(versions[id]))
@@ -287,12 +281,7 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	item, err := s.setVersionDisabled(r.Context(), r.PathValue("id"), *req.Disabled, actor.Name)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
+	if versionFailure(w, err) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, item)
@@ -311,12 +300,7 @@ func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	view, err := s.GetVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
+	if versionFailure(w, err) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -328,20 +312,11 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 		return
 	}
 	var req RegisterVersionScriptsRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		if !decodeRegistration(w, r, &req, 256<<10) {
-			return
-		}
-	}
-	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 256<<10) {
 		return
 	}
-	if err != nil {
-		if !registrationFailure(w, err, "executeUser") {
-			httpx.InternalError(w, err)
-		}
+	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
+	if versionFailure(w, err) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -356,29 +331,31 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 64<<10) {
 		return
 	}
-	comment := strings.TrimSpace(req.Comment)
-	if utf8.RuneCountInString(comment) > 256 || strings.ContainsRune(comment, 0) {
-		httpx.FailField(w, "comment", "登记备注最多 256 个字符，不能包含空字符")
-		return
-	}
-	items, err := s.registerArtifacts(r.Context(), r.PathValue("environment"), r.PathValue("id"), registrationActor{actor.ID, actor.Name, actorSubjectType(r)}, comment)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-		return
-	}
-	if err != nil {
-		if !registrationFailure(w, err, "executeUser") {
-			httpx.InternalError(w, err)
-		}
+	items, err := s.registerArtifacts(r.Context(), r.PathValue("environment"), r.PathValue("id"), registrationActor{actor.ID, actor.Name, actorSubjectType(r)}, req.Comment)
+	if versionFailure(w, err) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, RegisteredArtifacts{Items: items, Total: len(items)})
+}
+
+func versionFailure(w http.ResponseWriter, err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+	} else if !registrationFailure(w, err, "executeUser") {
+		httpx.InternalError(w, err)
+	}
+	return true
 }
 
 func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	switch err {
 	case errIdentity:
 		httpx.FailField(w, field, errIdentity.Error())
+	case errRegistrationComment:
+		httpx.FailField(w, "comment", err.Error())
 	case errSyncOptions:
 		httpx.FailField(w, "syncOnly", errSyncOptions.Error())
 	case errSyncPending:
@@ -436,7 +413,7 @@ func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
 			if !top || !uniqueRegistrationFields(value, false) {
 				return false
 			}
-		case "executeuser", "environmentid", "synconly":
+		case "executeuser", "environmentid", "synconly", "comment":
 			if bytes.Equal(value, []byte("null")) {
 				return false
 			}

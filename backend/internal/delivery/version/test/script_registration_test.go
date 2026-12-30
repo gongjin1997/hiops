@@ -352,7 +352,10 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 		t.Run("manual_"+tc.name, func(t *testing.T) { registrationAPI(t, tc.client, "POST", tc.path, req, tc.status, nil) })
 	}
 	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner "}, 422, nil)
-	for _, raw := range []string{`{"executeUser":null}`, `{"executeUser":"sample-runner","ExecuteUser":""}`} {
+	for _, comment := range []string{strings.Repeat("字", 257), "private-marker\x00"} {
+		registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner", "comment": comment}, 422, nil)
+	}
+	for _, raw := range []string{`{"comment":null}`, `{"executeUser":null}`, `{"executeUser":"sample-runner","ExecuteUser":""}`} {
 		registrationAPI(t, h, "POST", path, json.RawMessage(raw), 400, nil)
 	}
 	svc := h.Server.Versions
@@ -365,6 +368,7 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("unauthorized or invalid registration wrote data")
 	}
+	req["comment"] = strings.Repeat("字", 256)
 	registrationAPI(t, operator.h, "POST", path, req, 200, nil)
 	assertRegistration(t, h, pv, "sample-runner")
 	registrationExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, pv.ID)
@@ -390,6 +394,7 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
        AND transferred ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
 	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
 	registrationAPI(t, h, "POST", path, map[string]string{"comment": strings.Repeat("字", 257)}, 422, nil)
+	registrationAPI(t, h, "POST", path, json.RawMessage(`{"comment":null}`), 400, nil)
 	registrationAPI(t, h, "POST", path, map[string]string{"unexpected": "x"}, 400, nil)
 	first := map[string]string{}
 	for pass := range 2 {

@@ -623,6 +623,10 @@ func shortDigest(d string) string {
 
 // registerArtifacts registers a version's scripts and packages atomically.
 func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string, actor registrationActor, comment string) ([]RegisteredArtifact, error) {
+	comment, err := registrationComment(comment)
+	if err != nil {
+		return nil, err
+	}
 	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})
 	if err != nil {
 		return nil, err
