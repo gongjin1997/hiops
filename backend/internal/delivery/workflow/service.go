@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -1321,56 +1320,6 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// AdvanceNextStep moves one top-level step of the registered scenario.
-// Work on a snapshot while reading the external gates. A concurrent replan,
-// stop or receipt can invalidate the result without moving current_step.
-func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expectedStep, actorID, actorName, actorType string) (Project, error) {
-	ec, err := s.projectSnapshot(ctx, envID, projectID, true)
-	if err != nil {
-		return Project{}, err
-	}
-	before := ec.Project
-	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已只读结束，不可推进步骤"}
-	}
-	ec.PlanItems = before.PlanItems
-	ec.Summary = computeProjectSummary(before, before.PlanItems)
-	next, err := nextProjectStep(EvaluateStepTree(ec), before.CurrentStep, expectedStep)
-	if err != nil {
-		return Project{}, err
-	}
-	tx, current, err := s.beginProjectWrite(ctx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	defer tx.Rollback()
-	if err := loadProjectDetails(ctx, tx, &current); err != nil {
-		return Project{}, planWriteError()
-	}
-	if !reflect.DeepEqual(current, before) {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤或计划内容已被其他操作改变，请刷新后再试"}
-	}
-	if next == "accept" {
-		if err := lockTerminalProjectRuns(ctx, tx, current, false); err != nil {
-			return Project{}, err
-		}
-	}
-	if err := tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3,updated_at=now()
- WHERE environment_id=$1 AND id=$2 AND current_step=$4 AND status=$5 RETURNING current_step,updated_at`,
-		envID, projectID, next, before.CurrentStep, before.Status).Scan(&current.CurrentStep, &current.UpdatedAt); err != nil || current.CurrentStep != next {
-		return Project{}, planWriteError()
-	}
-	detail := map[string]any{"previousStep": before.CurrentStep, "stepKey": next}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, "step.advanced", next, current.Status, "已进入步骤："+next, actorID, detail); err != nil {
-		return Project{}, planWriteError()
-	}
-	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.next", projectID, detail); err != nil {
-		return Project{}, err
-	}
-	ec.Project = current
-	return projectView(ec, s.rolloutInputs(ctx, current, current.PlanItems, nil)), nil
-}
-
 // AbandonProject abandons a project under FOR UPDATE lock, ALWAYS rejecting
 // when any execution or verification run is still in-flight (B18: must stop first).
 func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
@@ -1678,9 +1627,6 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	}
 	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
 		actions = append(actions, "accept")
-	}
-	if next, err := nextProjectStep(proj.StepTree, proj.CurrentStep, ""); err == nil && (next != "accept" || !proj.hasUnsettledRun) {
-		actions = append(actions, "next")
 	}
 	if proj.canAbandon() {
 		actions = append(actions, "abandon")

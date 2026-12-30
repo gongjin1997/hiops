@@ -77,7 +77,7 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"start-latest", "/actions/start", `{"useLatestParams":true}`, 422, []string{"useLatestParams"}},
 		{"retry-reinstall", "/actions/retry", `{"forceReinstallServices":["lab"]}`, 422, []string{"forceReinstallServices"}},
 		{"verify-command", "/actions/verify", `{"reason":"TEST_VALUE"}`, 422, []string{"reason"}},
-		{"next-item", "/actions/next", `{"planItemId":"TEST_VALUE"}`, 422, []string{"planItemId"}},
+		{"navigation-does-not-advance", "/actions/next", `{}`, 404, nil},
 		{"generation-only-at-plan", "/actions/plan", `{}`, 404, nil},
 		{"blank-action", "/actions/%20", `{}`, 404, nil},
 		{"unknown-action", "/actions/unknown-action", `{}`, 404, nil},

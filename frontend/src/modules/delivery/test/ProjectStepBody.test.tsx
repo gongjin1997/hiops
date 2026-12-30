@@ -90,7 +90,7 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
     readOnly: false,
     planDigest: 'sample-digest',
     planItems,
-    allowedActions: ['stop', 'next'],
+    allowedActions: ['stop'],
     stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify'].map((key) => ({
       key,
       label: key,

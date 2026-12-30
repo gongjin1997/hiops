@@ -404,13 +404,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "next":
-		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, req.StepKey, actor.ID, actor.Username, actor.SubjectType)
-		if err != nil {
-			writeWorkflowErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "skip", "waive":
 		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {

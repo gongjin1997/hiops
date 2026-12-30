@@ -174,7 +174,6 @@ export const audit = {
     'k8s.manifest.ignore': '忽略容器清单修订',
     'k8s.drift_check': '检查容器漂移',
     'artifact.upload': '上传软件包',
-    'delivery.project.next': '交付工程进入下一步',
     'delivery.item.skip': '跳过计划项',
     'delivery.item.waive': '豁免计划项',
     'delivery.item.reconcile': '核对计划项',

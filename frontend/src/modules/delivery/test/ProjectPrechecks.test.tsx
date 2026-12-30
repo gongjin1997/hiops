@@ -96,7 +96,7 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     planDigest: 'digest',
     summary,
     planItems: items,
-    allowedActions: ['plan', 'replan', 'next'],
+    allowedActions: ['plan', 'replan'],
     stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
       key,
       label: key,
@@ -455,7 +455,7 @@ describe('预检的独立状态和豁免', () => {
       screen.queryByRole('button', { name: /豁免|执行检查|重新检查|生成计划|重新规划/ }),
     ).toBeNull()
     await act(async () => {
-      client.setQueryData(deliveryKeys.project('lab', 'p1'), { ...data, allowedActions: ['next'] })
+      client.setQueryData(deliveryKeys.project('lab', 'p1'), { ...data, allowedActions: [] })
       client.setQueryData(authKeys.navigation('lab'), { permissions })
     })
     expect(
@@ -762,7 +762,7 @@ describe('工程命令拒绝与服务端状态', () => {
     mount(
       project({ needsReplan: true, allowedActions: ['plan', 'replan', 'start'], planItems: [] }),
     )
-    expect(screen.getByText(/部署目标或规格已变化/)).toBeTruthy()
+    expect(screen.getByText(/部署目标、规格或生效清单已变化/)).toBeTruthy()
     expect(button('生成计划')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /开始执行|重新规划/ })).toBeNull()
   })
@@ -801,7 +801,7 @@ describe('工程命令拒绝与服务端状态', () => {
         checksSkipped: 1,
         acceptBlocker: reason,
       },
-      allowedActions: ['stop', 'next'],
+      allowedActions: ['stop'],
       planItems: [planItem(1, '', { action: 'skip', executionStatus: 'skipped' }), manual],
     })
     const child = { ...data.stepTree![2], gateReason: reason }

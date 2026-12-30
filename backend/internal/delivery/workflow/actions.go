@@ -56,8 +56,6 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		if action == "retry" {
 			read("useLatestParams", "使用最新现场参数须为布尔值", &req.UseLatestParams)
 		}
-	case "next":
-		req.StepKey = text("stepKey", "步骤键")
 	case "stop":
 		reason()
 	case "abandon":
