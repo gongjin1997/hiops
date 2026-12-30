@@ -145,7 +145,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	}
 
 	diamondReq := deployapi.DeployRunGroupCreateRequest{
-		Name: "菱形可执行运行组",
+		Name: "菱形可执行组合模板",
 		Members: []deployapi.RunGroupMember{
 			{Key: "", TemplateID: tplA.ID},
 			{Key: "db", TemplateID: tplB.ID, DependsOn: []string{"m1"}},

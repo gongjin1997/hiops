@@ -1,4 +1,4 @@
-// 新建和编辑运行组共用的抽屉：每个成员是一组可增删的字段（FormGroup），不画框。
+// 新建和编辑组合模板共用的抽屉：每个成员是一组可增删的字段（FormGroup），不画框。
 // “保存”覆盖当前版本，“另存为新版本”保留原版本并切换。
 import { useIntent } from '../intent'
 import { useRef, useState } from 'react'

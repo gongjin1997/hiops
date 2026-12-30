@@ -480,7 +480,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		for _, g := range refs {
 			names = append(names, g.Name+" "+g.Version)
 		}
-		httpx.Fail(w, 409, "该版本被运行组引用，不能删除："+strings.Join(names, "、"))
+		httpx.Fail(w, 409, "该版本被组合模板引用，不能删除："+strings.Join(names, "、"))
 		return
 	}
 	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$3,updated_at=now() WHERE template_id=$1 AND revision=$2`, id, savedRevision, scope.actor.ID); err != nil {

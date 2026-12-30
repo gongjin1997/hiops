@@ -1,4 +1,4 @@
-// 运行组的版本（页面设计「运行分组」）：读取指定版本、版本表，修改当前版本、另存新版本和删除。
+// 组合模板的版本（页面设计「组合模板」）：读取指定版本、版本表，修改当前版本、另存新版本和删除。
 import type {
   DeployRunGroupUpdateRequest,
   DeployRunGroupVersionCreateRequest,
@@ -51,7 +51,7 @@ export const createRunGroupVersion = (
   idempotencyKey: string,
 ) => api.post<RunGroup>(path(env, id) + '/versions', body, { idempotencyKey })
 
-/** 删除运行组和它的全部版本；带上列表读到的修订，别人改过就不删 */
+/** 删除组合模板和它的全部版本；带上列表读到的修订，别人改过就不删 */
 export const deleteRunGroup = (env: string, id: string, revision: string) =>
   api.delete<{ deleted: boolean }>(path(env, id), { query: { revision } })
 

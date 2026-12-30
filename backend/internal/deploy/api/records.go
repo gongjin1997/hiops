@@ -21,11 +21,11 @@ type DeploymentRecord struct {
 	Name            string    `json:"name" label:"部署名称"`
 	ServiceName     string    `json:"serviceName,omitempty" label:"堆栈关联服务"`
 	Application     string    `json:"application,omitempty" label:"软件应用"`
-	SourceID        string    `json:"sourceId" label:"模板、运行组或制品编号"`
-	SourceName      string    `json:"sourceName" label:"模板、运行组或制品名称"`
+	SourceID        string    `json:"sourceId" label:"模板、组合模板或制品编号"`
+	SourceName      string    `json:"sourceName" label:"模板、组合模板或制品名称"`
 	SourceVersion   string    `json:"sourceVersion" label:"版本"`
 	SourceRevision  string    `json:"sourceRevision,omitempty" label:"模板修订"`
-	MemberCount     int       `json:"memberCount,omitempty" label:"运行组成员数"`
+	MemberCount     int       `json:"memberCount,omitempty" label:"组合模板成员数"`
 	Operation       string    `json:"operation,omitempty" label:"发布操作"`
 	ConfigVersionID string    `json:"configVersionId,omitempty" label:"配置修订"`
 	NodeCount       int       `json:"nodeCount" required:"true" label:"发布目标数"`

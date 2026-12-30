@@ -88,7 +88,7 @@ function mount(reply?: (r: Request) => Response | undefined, config = false) {
   })
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
-    { initialEntries: ['/console/env/e/apps/run-groups'] },
+    { initialEntries: ['/console/env/e/apps/templates/groups'] },
   )
   render(
     <TestShell>
@@ -103,7 +103,7 @@ function mount(reply?: (r: Request) => Response | undefined, config = false) {
 }
 
 async function openStart() {
-  fireEvent.click(await screen.findByRole('button', { name: '启动执行' }))
+  fireEvent.click(await screen.findByRole('button', { name: '部署' }))
   await screen.findByRole('group', { name: 'mode' })
   return within(document.body)
 }
@@ -143,10 +143,10 @@ it('同名参数只填一次并注明来源，只提交手动填写的值，成�
   })
 })
 
-it('堆栈名称和服务名称去掉首尾空白后随请求提交', async () => {
+it('部署名称和服务名称去掉首尾空白后随请求提交', async () => {
   mount((r) => (r.method === 'POST' ? json({ id: 'st1' }, 202) : undefined))
   const d = await openStart()
-  fireEvent.change(d.getByLabelText('堆栈名称'), { target: { value: ' 十二月发布 ' } })
+  fireEvent.change(d.getByLabelText('部署名称'), { target: { value: ' 十二月发布 ' } })
   fireEvent.change(d.getByLabelText('关联服务名称'), { target: { value: 'trade' } })
   fireEvent.change(row(d, 'token').getByLabelText('令牌'), { target: { value: 's3cret' } })
   submit(d)
@@ -247,7 +247,7 @@ it.each([undefined, { ...deployment, members: deployment.members.slice(0, 1) }])
     mount((r) =>
       r.path === '/run-groups/g' ? json({ ...group, deployment: incomplete }) : undefined,
     )
-    fireEvent.click(await screen.findByRole('button', { name: '启动执行' }))
+    fireEvent.click(await screen.findByRole('button', { name: '部署' }))
     expect(await screen.findByText(/没有读到这个组合模板的完整成员/)).toBeTruthy()
     expect((screen.getByRole('button', { name: '开始部署' }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -297,11 +297,11 @@ it('同一份声明可选环境参数，预览只传手填键，提交仅传手�
   )
 })
 
-it('窄屏默认并排显示两个运行组成员，手动放大仍可用', async () => {
+it('窄屏默认并排显示两个组合模板成员，手动放大仍可用', async () => {
   vi.spyOn(sizing, 'useElementWidth').mockReturnValue(340)
   mount()
   const d = await openStart()
-  const graph = d.getByRole('img', { name: /运行组编排图/ })
+  const graph = d.getByRole('img', { name: /组合模板编排图/ })
   const size = () => parseFloat(graph.style.width)
   expect(size()).toBeLessThanOrEqual(338)
   expect(size()).toBeGreaterThanOrEqual(288)

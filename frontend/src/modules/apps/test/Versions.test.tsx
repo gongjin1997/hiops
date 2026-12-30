@@ -480,7 +480,7 @@ it.each([
 it('建栈按地址切换版本保留名称并清除旧版覆盖', async () => {
   const { router } = mount('records/new?templateId=t&templateVersion=v1')
   change(await field('v1'), '临时选项')
-  change(screen.getByLabelText('堆栈名称'), '门户-演练')
+  change(screen.getByLabelText('部署名称'), '门户-演练')
   await act(async () => {
     await router.navigate(root + 'records/new?templateId=t&templateVersion=v2')
   })
@@ -511,8 +511,8 @@ const groupDeploy = {
   steps: [{ key: 'a:start', name: '第一版启动', type: 'startStep', disable: false }],
 }
 it('成员引用的版本不存在时写明，不拿别的版本顶替', async () => {
-  const group = { id: 'g', name: '运行组甲', version: 'g1', revision: 'r1' }
-  mount('run-groups', (r) => {
+  const group = { id: 'g', name: '组合模板甲', version: 'g1', revision: 'r1' }
+  mount('templates/groups', (r) => {
     if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 2 }] })
     if (r.path === '/run-groups/g')
       return json({
@@ -524,7 +524,7 @@ it('成员引用的版本不存在时写明，不拿别的版本顶替', async (
         ],
       })
   })
-  await click('运行组甲')
+  await click('组合模板甲')
   await screen.findByText('第一版启动')
   await screen.findByText(/找不到成员模板/)
   expect(screen.queryByText('第二版启动')).toBeNull()
@@ -684,10 +684,10 @@ it('当前草稿另存新号不重复确认，参数和步骤与修改一并提�
     baseVersion: 'v2',
   })
 })
-it('运行组提交选定组版本，失败保留输入', async () => {
-  const group = { id: 'g', name: '指定运行组', version: 'g1', revision: 'r1' }
-  mount('run-groups', (r) => {
-    if (r.method === 'POST') return fail(409, '运行组已更改')
+it('组合模板提交选定组版本，失败保留输入', async () => {
+  const group = { id: 'g', name: '指定组合模板', version: 'g1', revision: 'r1' }
+  mount('templates/groups', (r) => {
+    if (r.method === 'POST') return fail(409, '组合模板已更改')
     if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 1 }] })
     if (r.path === '/run-groups/g')
       return json({
@@ -696,13 +696,13 @@ it('运行组提交选定组版本，失败保留输入', async () => {
         members: [{ key: 'a', templateId: 't', templateVersion: 'v1' }],
       })
   })
-  await click('启动执行')
+  await click('部署')
   await waitFor(() =>
     expect((screen.getByRole('button', { name: '开始部署' }) as HTMLButtonElement).disabled).toBe(
       false,
     ),
   )
-  change(screen.getByLabelText('堆栈名称'), '不重复执行')
+  change(screen.getByLabelText('部署名称'), '不重复执行')
   await click('开始部署')
   await screen.findByText(/配置或模板已经变化/)
   expect(screen.getByDisplayValue('不重复执行')).toBeTruthy()
@@ -777,7 +777,7 @@ function mountVersions(refuse: { value: boolean }) {
         })),
       })
     if (r.method !== 'DELETE') return undefined
-    if (refuse.value) return fail(409, '模板或运行组已更改，请刷新后重试')
+    if (refuse.value) return fail(409, '模板或组合模板已更改，请刷新后重试')
     rows = rows.filter((row) => row !== zero)
     return json({ deleted: true, version: 'v0' })
   })
@@ -791,7 +791,7 @@ const versionRow = async (version: string) =>
 const openMore = async (version: string) =>
   fireEvent.click((await versionRow(version)).getByRole('button', { name: /更多/ }))
 
-it('版本页签删除：当前版本和被运行组引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框', async () => {
+it('版本页签删除：当前版本和被组合模板引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框', async () => {
   const refuse = { value: true }
   mountVersions(refuse)
   await field(current.name)
@@ -807,7 +807,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
     expect(
       screen
         .getAllByRole('menuitem')
-        .find((i) => i.textContent?.includes('被运行组引用：灰度组 · g1'))
+        .find((i) => i.textContent?.includes('被组合模板引用：灰度组 · g1'))
         ?.getAttribute('aria-disabled'),
     ).toBe('true'),
   )
@@ -818,7 +818,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
   expect(ask.getByText(/仍能查看创建时的修订/)).toBeTruthy()
   expect(ask.queryByRole('textbox')).toBeNull()
   fireEvent.click(ask.getByRole('button', { name: '删除' }))
-  expect(await ask.findByText('模板或运行组已更改，请刷新后重试')).toBeTruthy()
+  expect(await ask.findByText('模板或组合模板已更改，请刷新后重试')).toBeTruthy()
   refuse.value = false
   fireEvent.click(ask.getByRole('button', { name: '删除' }))
   expect(await screen.findByText('版本已删除')).toBeTruthy()

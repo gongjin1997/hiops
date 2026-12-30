@@ -73,7 +73,7 @@ export function VersionSelect({
 const groupNames = (r: TemplateVersionRow) =>
   r.runGroups.map((g) => g.name + ' · ' + g.version).join(msg.common.listSep)
 
-/** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计「部署模板」）。 */
+/** 删除禁用的原因：当前版本、产品版本、被组合模板引用的版本不能删（页面设计「部署模板」）。 */
 function deleteBlocked(r: TemplateVersionRow) {
   if (r.current) return L.deleteCurrent
   if (product(r)) return L.deleteProduct
@@ -209,7 +209,7 @@ export function VersionTable({
 }
 
 export type VersionFields = { version: string; description: string }
-/** 另存为新版本：模板和运行组共用，只用版本表查重名 */
+/** 另存为新版本：模板和组合模板共用，只用版本表查重名 */
 export function VersionDialog({
   description,
   previous,

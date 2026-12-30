@@ -89,7 +89,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	// 3) Run group composite execution on P5-15 Execution Kernel!
 	var rg deployapi.RunGroupRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups", map[string]any{
-		"name": "全链路运行组",
+		"name": "全链路组合模板",
 		"members": []map[string]any{
 			{"key": "m1", "templateId": roTpl.ID},
 			{"key": "m2", "templateId": localCopy.ID, "dependsOn": []string{"m1"}},
@@ -97,7 +97,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	}, http.StatusCreated, &rg)
 	var rgStack deployapi.StackRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks", map[string]any{"templateKind": "group", "templateId": rg.ID,
-		"name":        "组合运行组堆栈",
+		"name":        "组合组合模板堆栈",
 		"serviceName": "erp-suite",
 	}, http.StatusAccepted, &rgStack)
 	if rgStack.ExecutionRunID == "" {

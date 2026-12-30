@@ -121,11 +121,19 @@ function DeploymentList({ s }: { s: Access }) {
         <RowActions
           max={2}
           actions={[
-            canExec && canRead && r.kind === 'template' && r.sourceId && r.sourceVersion
+            canExec && canRead && r.sourceId && r.sourceVersion
               ? {
                   key: 'again',
                   label: S.deployAgain,
-                  onClick: () => navigate(deployHref(env, r.sourceId, r.sourceVersion)),
+                  onClick: () =>
+                    navigate(
+                      deployHref(
+                        env,
+                        r.sourceId,
+                        r.sourceVersion,
+                        r.kind === 'run-group' ? 'group' : undefined,
+                      ),
+                    ),
                 }
               : false,
             canExec && r.canRetry

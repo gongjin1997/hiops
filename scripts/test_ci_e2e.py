@@ -132,12 +132,13 @@ class CiE2EScriptTest(unittest.TestCase):
         self.assertLess(idx_environment, idx_recovery)
         self.assertLess(idx_recovery, idx_rollout)
 
-    def test_check_new_console_tracks_split_menus_and_submenus(self):
+    def test_new_console_tracks_library_and_schedule_tabs(self):
         src = (SCRIPTS_DIR / "check-new-console.cjs").read_text(encoding="utf-8")
-        self.assertIn('leaf("rungroups", "运行分组"', src)
-        self.assertIn('apiPath: "run-groups", route: "run-groups"', src)
+        self.assertIn('tabPage("deploy.templates", "groups", "组合模板"', src)
+        self.assertIn('tabPage("deploy.templates", "components", "步骤组件"', src)
+        self.assertIn('tabPage("deploy.workflows", "schedules", "定时任务"', src)
         self.assertIn('leaf("upstreams", "上游服务"', src)
-        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量")', src)
+        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 41, "二级菜单数量")', src)
 
     def test_console_paths_follow_current_routes_without_changing_menu_keys(self):
         # No running server or Playwright needed. Read the independent browser expectations.
@@ -154,7 +155,9 @@ class CiE2EScriptTest(unittest.TestCase):
         }
         children = {c["key"]: c for m in menus for c in m.get("children", [])}
         self.assertEqual(len(menus), 10)
-        self.assertEqual(len(children), 44)
+        self.assertEqual(len(children), 41)
+        self.assertEqual([k for k in children if k.startswith("deploy.")],
+                         ["deploy.templates", "deploy.workflows", "deploy.records"])
         for key, segment in expected.items():
             root = "/console/admin/" if key.startswith("system.") else "/console/env/test/"
             self.assertEqual(children[key]["path"], root + segment, key)

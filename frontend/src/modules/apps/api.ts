@@ -124,7 +124,7 @@ export const useRegisteredScripts = (env: string, enabled = true) =>
     retry: false,
   })
 
-// ───────────── 组件与运行组 ─────────────
+// ───────────── 组件与组合模板 ─────────────
 
 type ComponentQuery = { q: string; page: number; pageSize: number; usableOnly?: boolean }
 const componentPath = (env: string, id: string) => envApi(env, `/deploy/components/${enc(id)}`)

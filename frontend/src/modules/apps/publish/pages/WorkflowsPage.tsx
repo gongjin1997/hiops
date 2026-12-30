@@ -1,3 +1,4 @@
+import { useDeploymentPanel } from '../../sections'
 import { useIntent } from '../../intent'
 // 编排流程（页面设计「编排流程」，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -214,6 +215,7 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
 
 function Workspace({ session }: { session: Session }) {
   const { env } = session
+  const panelHeader = useDeploymentPanel(env, 'workflows', 'workflows')
   const client = useQueryClient()
   const { env: envObj } = useCurrentEnvironment()
   const prod = productionConfirmMeta(envObj, env)
@@ -799,6 +801,7 @@ function Workspace({ session }: { session: Session }) {
       </FormDrawer>
       <DataTable<WorkflowTemplateSummary>
         id="deploy.workflows"
+        panel={panelHeader}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: W.search },
           filtered: list.filtered,

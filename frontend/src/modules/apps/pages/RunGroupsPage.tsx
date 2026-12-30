@@ -1,5 +1,6 @@
-// 运行分组（页面设计「运行分组」，列表模式，D51）：把几个部署模板的指定版本编在一起，作为一次组合执行启动。
-// 运行组有版本：详情看各个版本，编辑覆盖当前版本或另存为新版本，启动时可以选历史版本。
+// 组合模板（页面设计「组合模板」，列表模式，D125）：把几个部署模板的指定版本编在一起，作为一次组合执行启动。
+// 组合模板有版本：详情看各个版本，编辑覆盖当前版本或另存为新版本，启动时可以选历史版本。
+import { useDeploymentPanel } from '../sections'
 import type { RunGroupSummary } from '@/api/schema'
 import { useState } from 'react'
 
@@ -40,6 +41,7 @@ export function RunGroupsPage() {
 }
 
 function RunGroups({ env }: { env: string }) {
+  const panelHeader = useDeploymentPanel(env, 'templates', 'groups')
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const confirm = useConfirm()
@@ -103,7 +105,7 @@ function RunGroups({ env }: { env: string }) {
           actions={[
             canExec && {
               key: 'exec',
-              label: T.execute,
+              label: T.deploy,
               onClick: () => navigate(deployHref(env, group.id, group.version, 'group')),
             },
             canWrite && {
@@ -134,6 +136,7 @@ function RunGroups({ env }: { env: string }) {
     <>
       <DataTable<RunGroupSummary>
         id="apps.runGroups"
+        panel={panelHeader}
         toolbar={{
           search: { value: q, onChange: list.setQ, placeholder: T.searchGroup },
           filtered: list.filtered,

@@ -1,4 +1,4 @@
-// 运行组详情抽屉（页面设计「运行分组」）：版本下拉、所选版本的编排图和版本表。历史版本只读，可以在“启动执行”里选它。
+// 组合模板详情抽屉（页面设计「组合模板」）：版本下拉、所选版本的编排图和版本表。历史版本只读，可以在“部署”里选它。
 import type { RunGroupVersionRow } from '@/api/schema'
 import { useState } from 'react'
 

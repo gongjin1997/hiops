@@ -91,12 +91,9 @@ export const NAV: NavGroup[] = [
     icon: Layers,
     scope: 'env',
     children: [
-      leaf('apps.records', 'deploy.records', 'apps/records', ['deploy.record:read']),
       leaf('apps.templates', 'deploy.templates', 'apps/templates', ['deploy.template:read']),
-      leaf('apps.runGroups', 'deploy.rungroups', 'apps/run-groups', ['deploy.template:read']),
-      leaf('apps.components', 'deploy.components', 'apps/components', ['deploy.template:read']),
       leaf('apps.workflows', 'deploy.workflows', 'apps/workflows', ['flow.workflow:read']),
-      leaf('apps.schedules', 'deploy.schedules', 'apps/schedules', ['flow.workflow:read']),
+      leaf('apps.records', 'deploy.records', 'apps/records', ['deploy.record:read']),
     ],
   },
   {

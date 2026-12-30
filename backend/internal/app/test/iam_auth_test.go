@@ -2257,13 +2257,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 54 canonical items (10 top-level + 44 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 51 canonical items (10 top-level + 41 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 54 {
-		t.Fatalf("expected 54 canonical menu items (10+44), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 51 {
+		t.Fatalf("expected 51 canonical menu items (10+41), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -3096,7 +3096,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 44 second-level = 54 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 41 second-level = 51 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3109,8 +3109,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 10 || childCount != 44 {
-		t.Errorf("Z7: expected 10 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 10 || childCount != 41 {
+		t.Errorf("Z7: expected 10 top-level + 41 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 

@@ -70,7 +70,7 @@ func readMemberTemplates(ctx context.Context, q reader, members []RunGroupMember
 		return nil, err
 	}
 	if len(out) != len(members) {
-		return nil, fmt.Errorf("读取运行组模板数量不符，期望 %d，读取 %d", len(members), len(out))
+		return nil, fmt.Errorf("读取组合模板数量不符，期望 %d，读取 %d", len(members), len(out))
 	}
 	return out, nil
 }

@@ -26,7 +26,7 @@ func mergeRunGroupMemberParams(fields *httpx.FieldErrors, templates []TemplateRe
 			cur.Required = cur.Required || p.Required
 			cur.Sensitive = cur.Sensitive || p.Sensitive
 			if cur.Type != p.Type {
-				fields.Add("parameters."+p.Key, fmt.Sprintf("运行组成员模板对参数 %q 声明了冲突的类型（%s 与 %s）", p.Key, cur.Type, p.Type))
+				fields.Add("parameters."+p.Key, fmt.Sprintf("组合模板成员模板对参数 %q 声明了冲突的类型（%s 与 %s）", p.Key, cur.Type, p.Type))
 				continue
 			}
 			if cur.DefaultValue == "" {

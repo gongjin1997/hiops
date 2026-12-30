@@ -102,13 +102,13 @@ func (s *Service) registerComponentRoutes(register func(httpx.RouteSpec, http.Ha
 			Idempotent: method == http.MethodPost && permission == perm.PermDeployComponentWrt}, h)
 	}
 	const read, write = perm.PermDeployTemplateRead, perm.PermDeployComponentWrt
-	route("GET", "", read, "listDeployComponents", "查询组件模板列表", nil, ComponentList{}, s.handleListComponents)
+	route("GET", "", read, "listDeployComponents", "查询步骤组件列表", nil, ComponentList{}, s.handleListComponents)
 	route("GET", "/{id}", read, "getDeployComponent", "查看组件", nil, ComponentRecord{}, s.handleGetComponent)
 	route("GET", "/{id}/export", read, "exportDeployComponent", "导出组件文件", nil, ComponentArchive{}, s.handleExportComponent)
-	route("POST", "", write, "createDeployComponent", "新建组件模板", ComponentInput{}, ComponentRecord{}, s.saveComponent("create"))
+	route("POST", "", write, "createDeployComponent", "新建步骤组件", ComponentInput{}, ComponentRecord{}, s.saveComponent("create"))
 	route("POST", "/import", write, "importDeployComponent", "导入组件文件", ComponentArchive{}, ComponentRecord{}, s.saveComponent("import"))
 	route("PUT", "/{id}", write, "updateDeployComponent", "按修订更新组件", ComponentUpdate{}, ComponentRecord{}, s.saveComponent("update"))
-	route("DELETE", "/{id}", write, "deleteDeployComponent", "删除组件模板", nil, nil, s.handleDeleteComponent)
+	route("DELETE", "/{id}", write, "deleteDeployComponent", "删除步骤组件", nil, nil, s.handleDeleteComponent)
 	route("POST", "/{id}/expand", perm.PermDeployTemplateWrite, "expandDeployComponent", "复制独立步骤到模板编辑器", ComponentVersion{}, ComponentExpansion{}, s.handleExpandComponent)
 }
 

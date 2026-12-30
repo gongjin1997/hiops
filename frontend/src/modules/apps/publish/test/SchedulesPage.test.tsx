@@ -198,7 +198,7 @@ function mount({
   )
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
-    { initialEntries: ['/console/env/lab/apps/schedules'] },
+    { initialEntries: ['/console/env/lab/apps/workflows/schedules'] },
   )
   render(
     <TestShell>

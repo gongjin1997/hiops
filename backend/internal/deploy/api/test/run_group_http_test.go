@@ -103,7 +103,7 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	}
 	reread.Deployment = nil
 	if !reflect.DeepEqual(reread, v2) {
-		t.Fatal("保存的运行组与详情不一致")
+		t.Fatal("保存的组合模板与详情不一致")
 	}
 	if v2.Version != "v2" || len(v2.Members) != 1 || v2.Members[0].TemplateID != second.ID || v2.Revision == edited.Revision {
 		t.Fatalf("branch: %+v", v2)

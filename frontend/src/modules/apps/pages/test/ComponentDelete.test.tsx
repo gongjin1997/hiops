@@ -1,4 +1,4 @@
-// 删除组件（页面设计「组件模板」，决策 D61）：删除收在“更多”里；确认框写明已插入模板不受影响、组件记录保留；
+// 删除组件（页面设计「步骤组件」，决策 D61）：删除收在“更多”里；确认框写明已插入模板不受影响、组件记录保留；
 // 请求带列表读到的修订，失败原因留在确认框里，成功后提示并离开列表；只读成员没有删除。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -57,7 +57,7 @@ function mount(opts: { write?: boolean; refuse?: { value: string } } = {}) {
   })
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
-    { initialEntries: ['/console/env/e/apps/components'] },
+    { initialEntries: ['/console/env/e/apps/templates/components'] },
   )
   render(
     <TestShell>

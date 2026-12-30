@@ -33,7 +33,11 @@ const expansion = (n: number) => [
 ]
 const conflict = () => refuse(409, '过期', { revision: '旧版' })
 
-const mount = (perms: string[], routes: Record<string, unknown> = {}, at = 'apps/components') =>
+const mount = (
+  perms: string[],
+  routes: Record<string, unknown> = {},
+  at = 'apps/templates/components',
+) =>
   mountEnv({
     page: Component,
     at,
@@ -79,7 +83,7 @@ const insert = async () => {
 }
 
 it('只读成员能看步骤，不能维护；搜索与分页由服务端做', async () => {
-  const { calls, writes } = mount([write], {}, 'apps/components?q=pair&pageSize=10')
+  const { calls, writes } = mount([write], {}, 'apps/templates/components?q=pair&pageSize=10')
   await screen.findByText('两步组件')
   expect(Object.fromEntries(calls.find((c) => c.path === base)!.query)).toEqual({
     q: 'pair',
@@ -142,14 +146,14 @@ it('编辑带读到的修订；别人先改过时草稿留着，不能覆盖', a
 })
 
 it('组件编辑和复制可以直达，取消时保留列表条件', async () => {
-  const { at, go } = mount([maintain], {}, 'apps/components?q=pair')
+  const { at, go } = mount([maintain], {}, 'apps/templates/components?q=pair')
   await click(T.edit)
   await screen.findByDisplayValue(item.code)
-  expect(at()).toBe('apps/components/c%201/edit')
+  expect(at()).toBe('apps/templates/components/c%201/edit')
   await click(T.cancel)
   await screen.findByText(C.add)
-  expect(at()).toBe('apps/components?q=pair')
-  await go('apps/components/new?from=c%201')
+  expect(at()).toBe('apps/templates/components?q=pair')
+  await go('apps/templates/components/new?from=c%201')
   await screen.findByText(C.copyHint)
   expect(screen.getByLabelText<HTMLInputElement>(C.code).value).toBe('')
 })

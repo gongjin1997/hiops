@@ -56,8 +56,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 10 || childCount != 44 {
-		t.Fatalf("expected 10 top-level and 44 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 10 || childCount != 41 {
+		t.Fatalf("expected 10 top-level and 41 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {
@@ -86,10 +86,10 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	// 2. read sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
 	read := levelNav(perm.LevelRead)
 	if !read["overview"] || !read["delivery.projects"] || !read["delivery.versions"] || !read["ops.records"] ||
-		!read["deploy.records"] || !read["deploy.workflows"] || !read["deploy.schedules"] || !read["config.files"] {
+		!read["deploy.records"] || !read["deploy.workflows"] || !read["deploy.templates"] || !read["config.files"] {
 		t.Fatalf("read is missing read menus: %v", read)
 	}
-	if read["audit"] || read["approvals"] || read["ops.command"] || read["system"] {
+	if read["deploy.rungroups"] || read["deploy.components"] || read["deploy.schedules"] || read["audit"] || read["approvals"] || read["ops.command"] || read["system"] {
 		t.Fatalf("read saw forbidden menus: %v", read)
 	}
 
@@ -125,7 +125,6 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		"deploy.templates":    "/console/env/{env}/apps/templates",
 		"deploy.records":      "/console/env/{env}/apps/records",
 		"deploy.workflows":    "/console/env/{env}/apps/workflows",
-		"deploy.schedules":    "/console/env/{env}/apps/schedules",
 		"config.manifests":    "/console/env/{env}/config/manifests",
 		"gateway":             "/console/env/{env}/api",
 		"gateway.routes":      "/console/env/{env}/api/routes",

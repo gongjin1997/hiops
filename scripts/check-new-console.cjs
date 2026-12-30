@@ -53,12 +53,9 @@ function expectedMenus(env) {
       leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
     ]),
     group("deploy", "应用部署", "apps", [
+      leaf("templates", "模板管理", "columnheader", "模板名称", { shot: "06-apps-templates.png", tab: "部署模板" }),
+      leaf("workflows", "任务编排", "searchbox", "搜索编排名称", { tab: "编排流程" }),
       leaf("records", "部署记录", "columnheader", "部署名称", { shot: "05-deployments.png" }),
-      leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
-      leaf("rungroups", "运行分组", "columnheader", "运行组名称", { apiPath: "run-groups", route: "run-groups" }),
-      leaf("components", "组件模板", "columnheader", "组件名称"),
-      leaf("workflows", "编排流程", "searchbox", "搜索编排名称"),
-      leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
     group("assets", "资产管理", "assets", [
       leaf("hosts", "主机资产", "radio", "业务拓扑", { shot: "07-assets-hosts.png" }),
@@ -129,7 +126,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 10, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 41, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -198,6 +195,7 @@ async function assertPage(page, entry, environment) {
   } else {
     await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined }).waitFor();
   }
+  if (entry.tab) await main.getByRole("tab", { name: entry.tab, exact: true, selected: true }).waitFor();
   const trail = section ? [...crumbs, section] : crumbs;
   const crumb = named(header(page), "navigation", "当前位置");
   await crumb.getByRole("heading", { name: trail.at(-1), exact: true, level: 1 }).waitFor();
@@ -712,9 +710,17 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 10+44 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 10+41 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
+    const tabPage = (key, part, tab, marker) => {
+      const parent = byKey[key];
+      return { ...parent, href: parent.href + "/" + part, menuHref: parent.href, section: tab,
+        tab, role: "columnheader", marker, shot: undefined };
+    };
     const extras = [
+      tabPage("deploy.templates", "groups", "组合模板", "组合模板名称"),
+      tabPage("deploy.templates", "components", "步骤组件", "组件名称"),
+      tabPage("deploy.workflows", "schedules", "定时任务", "执行规则"),
       // 组件总览依次演示普通错误、区块权限、带请求编号的错误和整页权限。其他页面不应出现任何一项。
       { href: "/console/components", crumbs: ["组件总览"], role: "panel", marker: "颜色", scope: "platform",
         demoStates: ["读取失败", "没有权限查看", "读取失败", "没有权限访问此页面"], shot: "16-components.png" },
@@ -739,6 +745,7 @@ async function main() {
     await page.setViewportSize(desktop);
     for (const pathname of [
       `${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`,
+      `${root}/apps/run-groups`, `${root}/apps/schedules`, `${root}/apps/components`,
       `${root}/apps/stacks`, `${root}/release/releases`, `${root}/release/workflows`, `${root}/release/schedules`,
     ]) {
       await checkNotFound(page, pathname);
@@ -757,7 +764,7 @@ async function main() {
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (10+44 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (10+41 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }

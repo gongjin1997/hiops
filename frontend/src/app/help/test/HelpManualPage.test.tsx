@@ -60,14 +60,14 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     )
   })
 
-  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 10 个一级菜单和 44 个二级菜单（含上游服务）', () => {
+  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 10 个一级菜单和 41 个二级菜单（含上游服务）', () => {
     const backendDefs = Array.from(
       navGo.matchAll(
         /Key:\s*"([^"]+)",(?:\s*ParentKey:\s*"([^"]+)",)?\s*DefaultName:\s*"([^"]+)"/g,
       ),
       (m) => ({ key: m[1], parent: m[2] ?? '', name: m[3] }),
     )
-    expect(backendDefs).toHaveLength(54)
+    expect(backendDefs).toHaveLength(51)
 
     const groupTitles = new Set(MANUAL_DOC.groups.map((g) => g.title))
     const sectionTitles = new Set(MANUAL_DOC.sections.map((s) => s.title))
@@ -185,7 +185,7 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
   it('支持合法中文与键名深链接，遇到不完整百分号编码锚点时安全回退且搜索保持可用', async () => {
     stubMatchMedia(() => false)
     renderManual('/console/help?section=apps.templates')
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('部署模板')
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('模板管理')
     expect(screen.getAllByText('/console/env/{env}/apps/templates').length).toBeGreaterThanOrEqual(
       1,
     )

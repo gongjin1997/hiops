@@ -18,6 +18,9 @@ it.each([
 })
 
 it.each([
+  ['apps/templates/groups', 'apps/templates'],
+  ['apps/templates/components', 'apps/templates'],
+  ['apps/workflows/schedules', 'apps/workflows'],
   ['assets/nodes/inspection', 'assets/nodes'],
   ['delivery/params/service', 'delivery/params'],
   ['assets/topology/region', 'assets/topology'],
@@ -54,4 +57,10 @@ it('切换环境后服务清单详情回到清单列表，数字页码和只含�
   expect(next('apps/records', '?before=x')).toBe('/console/env/b/apps/records')
   const path = '/console/env/b/monitor/checks'
   expect(switchEnvPath(path, '?check=one', 'b', 'monitor/checks')).toBe(path + '?check=one')
+})
+
+it('编辑步骤组件时切换环境回到组件列表，不携带原环境的编号', () => {
+  expect(next('apps/templates/components/c1/edit', '?from=c2', 'apps/templates')).toBe(
+    '/console/env/b/apps/templates/components',
+  )
 })

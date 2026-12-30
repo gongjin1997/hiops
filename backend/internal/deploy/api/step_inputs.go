@@ -151,7 +151,7 @@ func atStep(fields *httpx.FieldErrors, st *TemplateStep, member, index int) step
 	path, label := fmt.Sprintf("steps[%d]", index), fmt.Sprintf("第 %d 步", index+1)
 	if member > 0 {
 		path = fmt.Sprintf("members[%d].%s", member-1, path)
-		label = fmt.Sprintf("运行组第 %d 个成员的%s", member, label)
+		label = fmt.Sprintf("组合模板第 %d 个成员的%s", member, label)
 	}
 	return stepErrors{fields, st, path, label}
 }

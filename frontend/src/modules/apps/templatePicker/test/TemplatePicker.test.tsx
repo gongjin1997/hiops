@@ -1,4 +1,4 @@
-// 选模板和版本：创建堆栈、运行组成员共用。
+// 选模板和版本：创建堆栈、组合模板成员共用。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
@@ -79,8 +79,8 @@ it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板�
   expect(at()).toBe('apps/records/new?templateId=b&templateVersion=v2')
 })
 
-it('运行组：两个成员可以用同一个模板的不同版本，只保存模板和版本号', async () => {
-  const { writes: requests, reads } = mount('apps/run-groups', {
+it('组合模板：两个成员可以用同一个模板的不同版本，只保存模板和版本号', async () => {
+  const { writes: requests, reads } = mount('apps/templates/groups', {
     'POST /deploy/run-groups/preview': ({ body }: Call) => {
       const members = body.members as RunGroupMember[]
       return {
@@ -161,7 +161,7 @@ it('在新建部署直接选择组合模板，同编号的单模板不会被误�
   await box.findByText('网关')
   fireEvent.click(box.getByText(M.group))
   fireEvent.click(await box.findByRole('button', { name: M.select + ' ' + g.name }))
-  expect(await screen.findByRole('img', { name: /运行组编排图/ })).toBeTruthy()
+  expect(await screen.findByRole('img', { name: /组合模板编排图/ })).toBeTruthy()
   expect(screen.queryByText('a-v2')).toBeNull()
   expect(at()).toBe('apps/records/new?templateId=a&templateVersion=v2&templateKind=group')
 })

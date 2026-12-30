@@ -166,7 +166,7 @@ type RowProps = {
   onFocusChange?: (inside: boolean) => void
 }
 
-/** 堆栈参数的一行：显示名和键、提示、取值控件、恢复操作，下面是参数说明。新建堆栈和运行组启动共用。 */
+/** 堆栈参数的一行：显示名和键、提示、取值控件、恢复操作，下面是参数说明。新建堆栈和组合模板启动共用。 */
 export function StackParameterRow({
   env,
   param,

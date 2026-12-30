@@ -97,7 +97,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 		t.Fatal("file not idempotent")
 	}
 	var g deployapi.RunGroupRecord
-	databaseRequest(t, h, "POST", base+"/run-groups", deployapi.DeployRunGroupCreateRequest{Name: "本地运行组", Members: []deployapi.RunGroupMember{{TemplateID: saved.ID}}}, 201, &g)
+	databaseRequest(t, h, "POST", base+"/run-groups", deployapi.DeployRunGroupCreateRequest{Name: "本地组合模板", Members: []deployapi.RunGroupMember{{TemplateID: saved.ID}}}, 201, &g)
 	databaseRequest(t, h, "POST", base+"/stacks", map[string]any{"templateKind": "group", "templateId": g.ID}, 202, nil)
 	in.Name = "已改名"
 	in.Revision = d.Revision

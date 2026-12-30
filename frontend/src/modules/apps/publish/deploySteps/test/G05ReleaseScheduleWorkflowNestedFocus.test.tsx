@@ -211,7 +211,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     '定时任务保留绑定错误和草稿，任务名称错误优先聚焦 %s',
     async (nameInvalid) => {
       const writes: unknown[] = []
-      mountRoutes('/console/env/lab/apps/schedules', (pathname, body) => {
+      mountRoutes('/console/env/lab/apps/workflows/schedules', (pathname, body) => {
         writes.push({ pathname, body })
         return Response.json(
           {

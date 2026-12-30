@@ -1,4 +1,5 @@
-// 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
+// 步骤组件（页面设计「步骤组件」）。维护组件与将它展开到模板是两项独立权限。
+import { useDeploymentPanel } from '../sections'
 import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -43,6 +44,7 @@ export function ComponentsPage() {
 }
 
 function Components({ env }: { env: string }) {
+  const panelHeader = useDeploymentPanel(env, 'templates', 'components')
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('deploy.component:write')
   const confirm = useConfirm()
@@ -50,7 +52,7 @@ function Components({ env }: { env: string }) {
   const { search } = useLocation()
   // 带上列表的条件，保存或取消后回到原来那一页
   const edit = (path: string) =>
-    navigate(envHref(env, `apps/components/${path}`), { state: { list: search } })
+    navigate(envHref(env, `apps/templates/components/${path}`), { state: { list: search } })
   const list = useListState()
   const [view, setView] = useState('')
   const [importing, setImporting] = useState(false)
@@ -142,6 +144,7 @@ function Components({ env }: { env: string }) {
     <>
       <DataTable<ComponentRecord>
         id="apps.components"
+        panel={panelHeader}
         columns={cols}
         data={query.error ? undefined : query.data?.items}
         rowKey={(r) => r.id}

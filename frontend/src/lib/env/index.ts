@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@/lib/router'
 import { api, enc } from '@/lib/request/client'
 import { msg } from '@/i18n'
+import { deploymentSections } from './sections'
 import type { Tone } from '@/lib/status'
 
 export type EnvClass = 'production' | 'staging' | 'development' | 'custom'
@@ -100,7 +101,12 @@ export function sortEnvironments(list: Environment[]): Environment[] {
 }
 
 // 只有页签和分区在切换环境时仍有意义。对象标识可能是任意短名称，不能根据长度或数字判断。
-const sharedSections = new Set(['assets/nodes/inspection'])
+const sharedSections = new Set([
+  'assets/nodes/inspection',
+  ...Object.values(deploymentSections)
+    .flat()
+    .map((s) => s.path),
+])
 const environmentFilters: Record<string, readonly string[]> = {
   'api/apis': ['appId'],
   'api/calls': ['ruleId'],
@@ -130,7 +136,12 @@ export function switchEnvPath(
   const rest = match[2]?.replace(/\/+$/, '') || 'home'
   if (listPath && rest.startsWith(listPath + '/')) {
     const tab = listPath === 'delivery/params' || listPath === 'assets/topology'
-    if (!tab && !sharedSections.has(rest)) return root + '/' + listPath
+    if (!tab && !sharedSections.has(rest)) {
+      const section = Array.from(sharedSections).find(
+        (s) => s.startsWith(listPath + '/') && rest.startsWith(s + '/'),
+      )
+      return root + '/' + (section ?? listPath)
+    }
   }
   if (search && listPath && rest !== 'home') {
     const query = new URLSearchParams(search)

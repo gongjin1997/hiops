@@ -117,6 +117,17 @@ it('再次部署带着原来的模板和版本去新建页', async () => {
   fireEvent.click((await row('成功的')).getByRole('button', { name: S.deployAgain }))
   await waitFor(() => expect(at()).toBe('apps/records/new?templateId=tpl-1&templateVersion=1.0.0'))
 })
+it('再次部署组合时预选原组合及版本，交给新建部署重新核对', async () => {
+  const { at } = mount({
+    rows: [
+      stack('g', '准备', 'succeeded', { kind: 'run-group', sourceId: 'g1', sourceVersion: 'v1' }),
+    ],
+  })
+  fireEvent.click((await row('准备')).getByRole('button', { name: S.deployAgain }))
+  await waitFor(() =>
+    expect(at()).toBe('apps/records/new?templateId=g1&templateVersion=v1&templateKind=group'),
+  )
+})
 it('只有执行权限时没有再次部署', async () => {
   mount({ perms: all.slice(0, 2) })
   expect(buttons(await row('失败的'))).toEqual([S.retry])
@@ -151,7 +162,7 @@ it('按服务端的可重试标记展示操作，不可用的堆栈不跳详情'
   const group = await row('批量部署')
   expect(group.getByText('缓存部署')).toBeTruthy()
   expect(group.getByText(S.memberCount(9), { exact: false })).toBeTruthy()
-  expect(buttons(group)).toEqual([])
+  expect(buttons(group)).toEqual([S.deployAgain])
 })
 
 it('生产确认期间刷新发现步骤已不可重试就收起对话框', async () => {

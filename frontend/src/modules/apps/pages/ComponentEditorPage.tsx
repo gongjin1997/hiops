@@ -1,4 +1,4 @@
-// 组件编辑（页面设计「组件模板」）：新建、复制和编辑各有地址，刷新后还在原处。
+// 组件编辑（页面设计「步骤组件」）：新建、复制和编辑各有地址，刷新后还在原处。
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { ComponentEditor } from '../sections/ComponentEditor'
@@ -16,7 +16,7 @@ export function ComponentEditorPage() {
       env={env}
       id={id ?? from}
       copy={!id && !!from}
-      close={() => navigate(envHref(env, 'apps/components') + (state?.list ?? ''))}
+      close={() => navigate(envHref(env, 'apps/templates/components') + (state?.list ?? ''))}
     />
   )
 }

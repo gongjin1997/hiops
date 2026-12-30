@@ -47,8 +47,8 @@ type DeployTemplateImportRequest struct {
 
 // DeployRunGroupCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups (G01).
 type DeployRunGroupCreateRequest struct {
-	Name        string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
-	Description string           `json:"description,omitempty" label:"运行组描述"`
+	Name        string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
+	Description string           `json:"description,omitempty" label:"组合模板描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
 
@@ -78,17 +78,17 @@ type RunGroupMember struct {
 // RunGroupRecord represents a composite run group executed as one kernel DAG run.
 type RunGroupRecord struct {
 	Deployment  *GroupDeployment `json:"deployment,omitempty" label:"所选版本与成员的部署预览"`
-	ID          string           `json:"id" label:"运行组编号"`
-	Name        string           `json:"name" label:"运行组名称" required:"true"`
-	Description string           `json:"description,omitempty" label:"运行组描述"`
+	ID          string           `json:"id" label:"组合模板编号"`
+	Name        string           `json:"name" label:"组合模板名称" required:"true"`
+	Description string           `json:"description,omitempty" label:"组合模板描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 	UpdatedAt   string           `json:"updatedAt" label:"更新时间" required:"true"`
-	Version     string           `json:"version" label:"运行组版本" required:"true"`
+	Version     string           `json:"version" label:"组合模板版本" required:"true"`
 	UpdatedBy   string           `json:"updatedBy,omitempty" label:"更新人"`
 	Revision    string           `json:"revision" label:"修订" required:"true" desc:"修改、另存新版本和删除时回传，用于并发编辑校验"`
 }
 
-// StackInfo 记录堆栈的模板或运行组与执行状态。
+// StackInfo 记录堆栈的模板或组合模板与执行状态。
 type StackInfo struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -142,17 +142,17 @@ type DeployTemplateListItem struct {
 }
 
 type RunGroupSummary struct {
-	ID          string `json:"id" label:"运行组编号"`
-	Name        string `json:"name" label:"运行组名称"`
+	ID          string `json:"id" label:"组合模板编号"`
+	Name        string `json:"name" label:"组合模板名称"`
 	Version     string `json:"version" label:"当前版本"`
-	Revision    string `json:"revision" label:"运行组修订"`
+	Revision    string `json:"revision" label:"组合模板修订"`
 	MemberCount int    `json:"memberCount" label:"成员数量" minimum:"0" required:"true"`
-	Description string `json:"description,omitempty" label:"运行组描述"`
+	Description string `json:"description,omitempty" label:"组合模板描述"`
 	UpdatedAt   string `json:"updatedAt" label:"更新时间"`
 }
 
 type DeployRunGroupList struct {
-	Items []RunGroupSummary `json:"items" label:"运行组" required:"true"`
+	Items []RunGroupSummary `json:"items" label:"组合模板" required:"true"`
 	listpage.Metadata
 }
 

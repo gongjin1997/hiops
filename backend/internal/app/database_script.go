@@ -70,20 +70,20 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 		}
 		key, _, ok := strings.Cut(stepKey, ":")
 		if !ok || key == "" || json.Unmarshal(members, &items) != nil {
-			return databaseScriptSource{}, errors.New("无法读取运行组成员来源，拒绝执行数据库脚本")
+			return databaseScriptSource{}, errors.New("无法读取组合模板成员来源，拒绝执行数据库脚本")
 		}
 		matches := 0
 		for _, m := range items {
 			if m.Key == key {
 				if m.TemplateID == "" {
-					return databaseScriptSource{}, errors.New("运行组成员缺少模板来源记录，拒绝执行数据库脚本")
+					return databaseScriptSource{}, errors.New("组合模板成员缺少模板来源记录，拒绝执行数据库脚本")
 				}
 				sourceVersionID = m.SourceVersionID
 				matches++
 			}
 		}
 		if matches != 1 {
-			return databaseScriptSource{}, errors.New("无法唯一匹配运行组成员来源，拒绝执行数据库脚本")
+			return databaseScriptSource{}, errors.New("无法唯一匹配组合模板成员来源，拒绝执行数据库脚本")
 		}
 	}
 	hasBound := len(raw) > 0

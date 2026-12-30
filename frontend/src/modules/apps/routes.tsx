@@ -25,7 +25,7 @@ export function Component() {
   return (
     <Routes>
       <Route path="templates" element={readTemplate(<TemplatesPage />)} />
-      <Route path="run-groups" element={readTemplate(<RunGroupsPage />)} />
+      <Route path="templates/groups" element={readTemplate(<RunGroupsPage />)} />
       <Route path="templates/new" element={writeTemplate(<TemplateEditorPage />)} />
       <Route path="templates/:id/edit" element={readTemplate(<TemplateEditorPage />)} />
       <Route
@@ -36,17 +36,20 @@ export function Component() {
         path="templates/:id/versions/:version/revisions/:revision"
         element={readTemplate(<TemplateEditorPage />)}
       />
-      <Route path="components" element={readTemplate(<ComponentsPage />)} />
-      <Route path="components/new" element={writeComponent(<ComponentEditorPage />)} />
-      <Route path="components/:id/edit" element={writeComponent(<ComponentEditorPage />)} />
+      <Route path="templates/components" element={readTemplate(<ComponentsPage />)} />
+      <Route path="templates/components/new" element={writeComponent(<ComponentEditorPage />)} />
+      <Route
+        path="templates/components/:id/edit"
+        element={writeComponent(<ComponentEditorPage />)}
+      />
       <Route path="records" element={readRecord(<DeploymentsPage />)} />
       <Route path="records/new" element={runStack(<StackCreatePage />)} />
       <Route path="records/stacks/:id" element={readRecord(<StackDetailPage />)} />
       <Route path="records/releases/:id" element={readRecord(<ReleaseDetailPage />)} />
       <Route path="workflows" element={readFlow(<WorkflowsPage />)} />
       <Route path="workflows/runs/:id" element={readFlow(<WorkflowRunDetailPage />)} />
-      <Route path="schedules" element={readFlow(<SchedulesPage />)} />
-      <Route index element={<Navigate to="records" replace />} />
+      <Route path="workflows/schedules" element={readFlow(<SchedulesPage />)} />
+      <Route index element={<Navigate to="templates" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

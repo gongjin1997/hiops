@@ -11,7 +11,7 @@ import (
 	"hiops/internal/execution"
 )
 
-// ValidVersion 检查模板和运行组使用的版本号。版本号也作为路径段传递。
+// ValidVersion 检查模板和组合模板使用的版本号。版本号也作为路径段传递。
 func ValidVersion(v string) bool {
 	return v != "" && v != "." && v != ".." && strings.TrimSpace(v) == v && utf8.RuneCountInString(v) <= 64 &&
 		!strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0

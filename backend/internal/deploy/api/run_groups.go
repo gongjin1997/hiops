@@ -23,10 +23,10 @@ const runGroupBase = "/environments/{environment}/deploy/run-groups/{id}"
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "deploy_run_groups", Operations: map[string]openapi.OperationOverride{
 		"GET " + runGroupBase: {QueryParameters: []map[string]any{
-			{"name": "version", "in": "query", "description": "运行组版本，省略时读当前版本", "schema": map[string]any{"type": "string", "maxLength": 64}},
+			{"name": "version", "in": "query", "description": "组合模板版本，省略时读当前版本", "schema": map[string]any{"type": "string", "maxLength": 64}},
 		}},
 		"DELETE " + runGroupBase: {QueryParameters: []map[string]any{
-			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的运行组", "schema": map[string]any{"type": "string"}},
+			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的组合模板", "schema": map[string]any{"type": "string"}},
 		}},
 		"POST " + runGroupBase + "/versions": {SuccessStatus: "201"},
 	}})
@@ -35,8 +35,8 @@ func init() {
 // DeployRunGroupUpdateRequest is the request payload for PUT /environments/{environment}/deploy/run-groups/{id}.
 // It overwrites the current version; the name belongs to the whole group.
 type DeployRunGroupUpdateRequest struct {
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
+	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取组合模板时返回的修订"`
+	Name             string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
 	Description      string           `json:"description,omitempty" label:"版本说明"`
 	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
@@ -45,8 +45,8 @@ type DeployRunGroupUpdateRequest struct {
 // The new version becomes current; earlier versions stay readable and startable.
 type DeployRunGroupVersionCreateRequest struct {
 	Version          string           `json:"version" label:"新版本号" required:"true" minLength:"1" maxLength:"64"`
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
+	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取组合模板时返回的修订"`
+	Name             string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
 	Description      string           `json:"description,omitempty" label:"版本说明"`
 	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
@@ -88,7 +88,7 @@ func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRe
 	}
 	g.UpdatedAt = wireTime(updated)
 	if err := json.Unmarshal(members, &g.Members); err != nil {
-		return RunGroupRecord{}, fmt.Errorf("读取运行组 %s 的成员: %w", g.ID, err)
+		return RunGroupRecord{}, fmt.Errorf("读取组合模板 %s 的成员: %w", g.ID, err)
 	}
 	return g, nil
 }
@@ -185,7 +185,7 @@ func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	plan, err := readGroupPlan(r.Context(), tx, r.PathValue("id"), q.Get("version"))
 	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "找不到这个运行组或版本")
+		httpx.Fail(w, 404, "找不到这个组合模板或版本")
 		return
 	}
 	if err != nil {
@@ -265,7 +265,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields httpx.FieldErrors
 	if strings.TrimSpace(in.ExpectedRevision) == "" {
-		fields.Add("expectedRevision", "请先读取运行组，再带上修订保存")
+		fields.Add("expectedRevision", "请先读取组合模板，再带上修订保存")
 	}
 	if branch && !contract.ValidVersion(in.Version) {
 		fields.Add("version", "版本号须为 1 至 64 个有效字符")
@@ -297,7 +297,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	g.Version = in.Version
 	if _, err := runGroupHeader(r.Context(), tx, id, in.Version); err == nil {
-		httpx.Fail(w, 409, "该运行组版本号已存在，请使用新版本号")
+		httpx.Fail(w, 409, "该组合模板版本号已存在，请使用新版本号")
 		return
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)

@@ -1,4 +1,5 @@
 // 修改计划会建立新的任务，触发记录仍归原来的计划。
+import { useDeploymentPanel } from '../../sections'
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import type { ScheduleListItem, WorkflowRevisionOption } from '@/api/schema'
 import { useRevisionOptions, useWorkflowRevision } from '../revisions'
@@ -106,6 +107,7 @@ function EnvironmentSchedules({
   session?: Session
   readScope: string
 }) {
+  const panelHeader = useDeploymentPanel(env, 'workflows', 'schedules')
   const queryClient = useQueryClient()
   const perms = usePermissions(env)
   const user = useMe().data?.user
@@ -374,6 +376,7 @@ function EnvironmentSchedules({
       <DataTable<ScheduleListItem>
         flexMinWidth={132}
         id="deploy.schedules"
+        panel={panelHeader}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: S.search },
           filtered: list.filtered,
