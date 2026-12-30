@@ -206,47 +206,57 @@ afterEach(() => {
 })
 
 describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、聚焦与保稿', () => {
-  it('定时任务收到 bindings.deploy.nodeIds 422 时在新版 FormGroup 步骤字段下标红、聚焦节点控件并保留草稿', async () => {
-    const writes: unknown[] = []
-    mountRoutes('/console/env/lab/release/schedules', (pathname, body) => {
-      writes.push({ pathname, body })
-      return Response.json(
-        {
-          error: {
-            code: 'VALIDATION_FAILED',
-            message: '以下目标主机已停用',
-            details: {
-              fields: [{ field: 'bindings.deploy.nodeIds', message: '目标节点 node-1 已停用' }],
+  it.each([false, true])(
+    '定时任务保留绑定错误和草稿，任务名称错误优先聚焦 %s',
+    async (nameInvalid) => {
+      const writes: unknown[] = []
+      mountRoutes('/console/env/lab/release/schedules', (pathname, body) => {
+        writes.push({ pathname, body })
+        return Response.json(
+          {
+            error: {
+              code: 'VALIDATION_FAILED',
+              message: '以下目标主机已停用',
+              details: {
+                fields: [
+                  { field: 'bindings.deploy.nodeIds', message: '目标节点 node-1 已停用' },
+                  ...(nameInvalid ? [{ field: 'name', message: '任务名称已占用' }] : []),
+                ],
+              },
             },
           },
-        },
-        { status: 422 },
+          { status: 422 },
+        )
+      })
+
+      fireEvent.click(await screen.findByRole('button', { name: '新建定时任务' }))
+      const dialog = within(await screen.findByRole('dialog'))
+      const nameInput = dialog.getByLabelText(/任务名称/) as HTMLInputElement
+      fireEvent.change(nameInput, { target: { value: '嵌套绑定保留草稿' } })
+      await pickOption(dialog, /编排模板/, /发布编排模板 · 修订 1/)
+
+      const deployBox = await dialog.findByRole('group', { name: 'deploy' })
+      await waitFor(() =>
+        expect(within(deployBox).getByRole('checkbox', { name: /覆盖.*节点/ })).toBeTruthy(),
       )
-    })
+      fireEvent.click(within(deployBox).getByRole('checkbox', { name: /覆盖.*节点/ }))
 
-    fireEvent.click(await screen.findByRole('button', { name: '新建定时任务' }))
-    const dialog = within(await screen.findByRole('dialog'))
-    const nameInput = dialog.getByLabelText(/任务名称/) as HTMLInputElement
-    fireEvent.change(nameInput, { target: { value: '嵌套绑定保留草稿' } })
-    await pickOption(dialog, /编排模板/, /发布编排模板 · 修订 1/)
+      fireEvent.click(dialog.getByRole('button', { name: '创建' }))
 
-    const deployBox = await dialog.findByRole('group', { name: 'deploy' })
-    expect(deployBox.querySelector('[data-binding-step="deploy"]')).toBeTruthy()
-    await waitFor(() =>
-      expect(within(deployBox).getByRole('checkbox', { name: /覆盖.*节点/ })).toBeTruthy(),
-    )
-    fireEvent.click(within(deployBox).getByRole('checkbox', { name: /覆盖.*节点/ }))
-
-    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
-
-    expect(await within(deployBox).findByText('目标节点 node-1 已停用')).toBeTruthy()
-    expect(writes).toHaveLength(1)
-    expect(nameInput.value).toBe('嵌套绑定保留草稿')
-    await waitFor(() => {
-      const nodeField = deployBox.querySelector('[data-field="nodeIds"]')
-      expect(nodeField?.contains(document.activeElement)).toBe(true)
-    })
-  })
+      expect(await within(deployBox).findByText('目标节点 node-1 已停用')).toBeTruthy()
+      expect(writes).toHaveLength(1)
+      expect(nameInput.value).toBe('嵌套绑定保留草稿')
+      if (nameInvalid) {
+        expect(await dialog.findByText('任务名称已占用')).toBeTruthy()
+        await waitFor(() => expect(document.activeElement).toBe(nameInput))
+        return
+      }
+      await waitFor(() => {
+        const nodeField = deployBox.querySelector('[data-field="nodeIds"]')
+        expect(nodeField?.contains(document.activeElement)).toBe(true)
+      })
+    },
+  )
 
   it('编排流程新路由收到 spec.steps[0].release.name 422 时在新版 FormGroup 部署步骤名称下标红、聚焦并保留草稿', async () => {
     const writes: unknown[] = []
@@ -336,7 +346,11 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
             code: 'VALIDATION_FAILED',
             message: '目标主机已停用',
             details: {
-              fields: [{ field: 'bindings.deploy.nodeIds', message: '覆盖目标节点已停用' }],
+              fields: [
+                { field: 'bindings.removed', message: '已移除的步骤仍有参数' },
+                { field: 'bindings.deploy.unknown', message: '请重新选择发布参数' },
+                { field: 'bindings.deploy.nodeIds', message: '覆盖目标节点已停用' },
+              ],
             },
           },
         },
@@ -355,6 +369,8 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
 
     fireEvent.click(dialog.getByRole('button', { name: '启动运行' }))
     expect(await within(deployBox).findByText('覆盖目标节点已停用')).toBeTruthy()
+    expect(dialog.getByText('已移除的步骤仍有参数')).toBeTruthy()
+    expect(within(deployBox).getByText('请重新选择发布参数')).toBeTruthy()
     expect(writes).toHaveLength(1)
     await waitFor(() => {
       const nodeField = deployBox.querySelector('[data-field="nodeIds"]')

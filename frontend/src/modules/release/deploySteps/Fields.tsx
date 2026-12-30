@@ -24,7 +24,6 @@ type Props = {
   override?: { binding: Binding; set: (patch: Binding) => void }
   fieldErrors?: Record<string, string>
   groupError?: string
-  bindingStep?: string
 }
 
 export function DeployFields({
@@ -35,7 +34,6 @@ export function DeployFields({
   override,
   fieldErrors,
   groupError,
-  bindingStep,
 }: Props) {
   const { env, key, deploy } = session
   const merged = { ...value, ...override?.binding }
@@ -89,7 +87,7 @@ export function DeployFields({
   const fe = (name: string) => fieldErrors?.[name]
   const nameError = validReleaseName(value.name) ? fe('name') : msg.release.releases.nameInvalid
   return (
-    <div className="flex flex-col gap-4" data-binding-step={bindingStep}>
+    <div className="flex flex-col gap-4">
       {groupError && <Notice type="error">{groupError}</Notice>}
       {err && <Notice type="error">{message(err)}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-2">

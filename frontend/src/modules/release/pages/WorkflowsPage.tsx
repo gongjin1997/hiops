@@ -1,5 +1,5 @@
 // 编排流程（页面设计「编排流程」，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import type { WorkflowTemplateSummary, WorkflowRevisionOption } from '@/api/schema'
@@ -317,7 +317,6 @@ function Workspace({ session }: { session: Session }) {
   const [steps, setSteps] = useState<FlowNode[]>([])
   const nextStepUid = useRef(1)
   const [stepUids, setStepUids] = useState<number[]>([])
-  const boundBox = useRef<HTMLDivElement>(null)
 
   const startRun = useAction(
     ({
@@ -368,31 +367,6 @@ function Workspace({ session }: { session: Session }) {
       ? revision.data
       : undefined
   const [bound, setBound] = useState<Bindings>({})
-  useEffect(() => {
-    if (!boundOf || startRun.isPending || !isApiError(startRun.error) || !boundBox.current) return
-    const target = startRun.error.fieldErrors.find((f) => f.field.startsWith('bindings.'))
-    if (!target) return
-    const rest = target.field.slice('bindings.'.length)
-    const dot = rest.indexOf('.')
-    const stepKey = dot >= 0 ? rest.slice(0, dot) : rest
-    const subField = dot >= 0 ? rest.slice(dot + 1) : ''
-    const stepEl = Array.from(
-      boundBox.current.querySelectorAll<HTMLElement>('[data-binding-step]'),
-    ).find((el) => el.dataset.bindingStep === stepKey)
-    const fieldEl =
-      subField && stepEl
-        ? Array.from(stepEl.querySelectorAll<HTMLElement>('[data-field]')).find(
-            (el) => el.dataset.field === subField,
-          )
-        : undefined
-    const container = fieldEl ?? stepEl
-    if (!container) return
-    container.scrollIntoView?.({ block: 'center' })
-    const control = container.querySelector<HTMLElement>(
-      'input[role="combobox"]:not(:disabled), input:not([type="checkbox"]):not(:disabled), textarea:not(:disabled), input[type="checkbox"]:not(:disabled), button:not(:disabled)',
-    )
-    control?.focus({ preventScroll: true })
-  }, [boundOf, startRun.error, startRun.isPending])
   const submitBound = () => {
     if (
       !boundOf ||
@@ -784,7 +758,7 @@ function Workspace({ session }: { session: Session }) {
         }}
         onSubmit={submitBound}
       >
-        <div className="flex flex-col gap-4" ref={boundBox}>
+        <div className="flex flex-col gap-4">
           {boundOf && boundOf.row.deployRevision! > 1 && (
             <RevisionPick
               session={session}

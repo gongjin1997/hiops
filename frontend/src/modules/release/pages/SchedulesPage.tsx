@@ -508,7 +508,6 @@ function ScheduleDrawer({
   const manualStart = useRef(!!editing)
   const submitting = useRef(false)
   const attempt = useRef<{ body: string; key: string } | null>(null)
-  const formBox = useRef<HTMLDivElement>(null)
 
   const kind = Form.useWatch('kind', form)
   const zone = Form.useWatch('timezone', form)
@@ -604,46 +603,6 @@ function ScheduleDrawer({
     },
   )
 
-  // 当后端 422 仅命中嵌套步骤绑定字段（bindings.<stepKey>.*）时，在表单恢复可编辑后滚到对应步骤控件并聚焦。
-  useEffect(() => {
-    if (create.isPending || !isApiError(create.error)) return
-    const fields = create.error.fieldErrors
-    if (!fields.length) return
-    const topFields = new Set([
-      'name',
-      'templateId',
-      'revision',
-      'templateKey',
-      'kind',
-      'timezone',
-      'localStart',
-      'missedPolicy',
-    ])
-    if (fields.some((f) => topFields.has(f.field))) return
-    const target = fields.find((f) => f.field.startsWith('bindings.'))
-    if (!target || !formBox.current) return
-    const rest = target.field.slice('bindings.'.length)
-    const dot = rest.indexOf('.')
-    const stepKey = dot >= 0 ? rest.slice(0, dot) : rest
-    const subField = dot >= 0 ? rest.slice(dot + 1) : ''
-    const stepEl = Array.from(
-      formBox.current.querySelectorAll<HTMLElement>('[data-binding-step]'),
-    ).find((el) => el.dataset.bindingStep === stepKey)
-    const fieldEl =
-      subField && stepEl
-        ? Array.from(stepEl.querySelectorAll<HTMLElement>('[data-field]')).find(
-            (el) => el.dataset.field === subField,
-          )
-        : undefined
-    const container = fieldEl ?? stepEl
-    if (!container) return
-    container.scrollIntoView?.({ block: 'center' })
-    const control = container.querySelector<HTMLElement>(
-      'input[role="combobox"]:not(:disabled), input:not([type="checkbox"]):not(:disabled), textarea:not(:disabled), input[type="checkbox"]:not(:disabled), button:not(:disabled)',
-    )
-    control?.focus({ preventScroll: true })
-  }, [create.error, create.isPending])
-
   function changed(fields: Partial<ScheduleFormValues>) {
     setDirty(true)
     if (create.error) create.reset()
@@ -692,7 +651,7 @@ function ScheduleDrawer({
       }}
       onSubmit={form.submit}
     >
-      <div ref={formBox}>
+      <div>
         {editing && (
           <Hint>
             {editing.state === 'paused' ? `${S.editHint}${S.editPausedHint}` : S.editHint}
