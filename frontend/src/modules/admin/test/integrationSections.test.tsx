@@ -114,18 +114,36 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('未知集成分区保持原地址，显示页面不存在且不请求连接状态和渠道', async () => {
+  const path = base + 'integrations/overview'
+  const { get, router } = mount(path)
+  await screen.findByText('页面不存在')
+  expect(router.state.location.pathname).toBe(path)
+  expect(get.mock.calls.some(([url]) => url.startsWith('/system/'))).toBe(false)
+})
+
 describe('通知分区与权限', () => {
-  it('直接读取通知渠道，接口不可用时退回对象存储', async () => {
-    const { get } = mount(notify, {
-      channels: async () => {
-        throw new ApiError(404, 'hidden')
-      },
-    })
-    await screen.findByText(N.closed, {}, { timeout: 3500 })
-    expect(screen.queryByText(N.title)).toBeNull()
-    expect(get.mock.calls.filter(([url]) => url.endsWith('notification-channels'))).toHaveLength(1)
-    expect(get.mock.calls.some(([url]) => url === '/openapi.json')).toBe(false)
-  })
+  it.each(['返回 404', '缺少能力清单'])(
+    '渠道读取%s时在原地重试，不跳到对象存储',
+    async (failure) => {
+      const channels = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          if (failure === '返回 404') throw new ApiError(404, 'hidden')
+          return { items: [], total: 0 }
+        })
+        .mockResolvedValue(data)
+      const { get, router } = mount(notify, { channels })
+      await screen.findByText(N.unavailable)
+      expect(router.state.location.pathname).toBe(notify)
+      expect(channels).toHaveBeenCalledTimes(1)
+      expect(get.mock.calls.some(([url]) => url === '/openapi.json')).toBe(false)
+      expect(get.mock.calls.some(([url]) => url.endsWith('/object-stores'))).toBe(false)
+      fireEvent.click(screen.getByText('重试'))
+      await screen.findByText(channel.name)
+      expect(channels).toHaveBeenCalledTimes(2)
+    },
+  )
   it('无平台读权不请求通知路由和渠道', async () => {
     const { get } = mount(notify, { read: false })
     await screen.findByText(/没有权限/)

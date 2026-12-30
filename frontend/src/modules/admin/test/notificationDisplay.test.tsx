@@ -71,17 +71,10 @@ describe('渠道能力、主机与凭据', () => {
       })),
       total: 4,
     })
-    expect(first?.kinds).toEqual(['webhook', 'wecom'])
-    expect(first?.items.map((c) => c.kind)).toEqual(['webhook', 'wecom'])
-    expect(first?.items[1].hasSigningSecret).toBe(false)
+    expect(first.kinds).toEqual(['webhook', 'wecom'])
+    expect(first.items.map((c) => c.kind)).toEqual(['webhook', 'wecom'])
+    expect(first.items[1].hasSigningSecret).toBe(false)
     expect(JSON.stringify(first)).not.toContain('private-')
-    expect(
-      readChannels({
-        capabilities: { kinds: ['other'], purposes: ['alert'] },
-        items: [],
-        total: 0,
-      }),
-    ).toBeNull()
   })
 
   it('仅通用能力时，不能把机器人保存为通用渠道', () => {
@@ -386,7 +379,7 @@ it.each(kinds)('%s 编辑沿用方式与已存连接，不把原地址或密钥�
   expect(document.body.textContent).not.toContain('private-value')
 })
 
-it('旧服务无机器人选项，失权后丢弃输入与抽屉', async () => {
+it('仅开放通用渠道时不提供机器人选项，失权后丢弃输入与抽屉', async () => {
   mount({
     types: ['webhook'],
     settings: [Response.json({ externalUrl: '' }), Response.json({ externalUrl: '' })],

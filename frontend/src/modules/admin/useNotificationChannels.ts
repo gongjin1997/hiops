@@ -14,7 +14,7 @@ import {
 } from './notifications'
 import { notify as N } from './integrationMessages.json'
 
-type Access = ChannelList | 'denied' | null
+type Access = ChannelList | 'denied'
 type Attempt = {
   channel: Channel
   key: string
@@ -47,7 +47,6 @@ export function useNotificationChannels(statusDenied = false) {
         return await notifications.list(signal)
       } catch (error) {
         if (isApiError(error) && error.status === 403) return 'denied'
-        if (isApiError(error) && error.status === 404) return null
         throw new ApiError(isApiError(error) ? error.status : 0, N.unavailable, '', {
           requestId: errorRequestId(error),
         })
@@ -186,7 +185,6 @@ export function useNotificationChannels(statusDenied = false) {
     test,
     refresh,
     attempt: active,
-    unavailable: query.data === null && read && !query.error,
     error: nav.error ?? query.error,
     refreshing: query.isFetching || nav.isFetching,
   }

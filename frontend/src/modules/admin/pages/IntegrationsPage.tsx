@@ -1,6 +1,5 @@
 // 集成配置（页面设计「集成配置」，对象详情模式）只在有外部连接的分区显示状态点。
-// 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
-import { Navigate, useLocation, useParams } from '@/lib/router'
+import { useParams } from '@/lib/router'
 
 import { isApiError, errorRequestId } from '@/lib/request/errors'
 import { notify as N } from '../integrationMessages.json'
@@ -41,22 +40,18 @@ const base = '/console/admin/integrations'
 
 export function IntegrationsPage() {
   const { section = 'storage' } = useParams()
+  const sec = section === 'notify' ? section : SECTIONS.find((key) => key === section)
+  return sec ? <IntegrationDetails sec={sec} /> : <NotFound />
+}
+
+function IntegrationDetails({ sec }: { sec: IntegrationSection | 'notify' }) {
   const status = useIntegrationsStatus()
-  const { state } = useLocation()
   const statusDenied = isApiError(status.error) && status.error.status === 403
   const model = useNotificationChannels(statusDenied)
-  const notify = section === 'notify'
+  const notify = sec === 'notify'
   const denied = model.denied
   const visible = !denied && !!model.list
-  const known = SECTIONS.includes(section as IntegrationSection)
-  const sec = section as IntegrationSection
-
-  usePageCrumbs([known ? { label: T[sec] } : notify && visible && { label: N.title }])
-
-  if (section === 'overview') return <Navigate to={`${base}/storage`} replace />
-  if (notify && model.unavailable && !denied)
-    return <Navigate to={`${base}/storage`} replace state={{ notifyClosed: true }} />
-  if (!known && !notify) return <NotFound />
+  usePageCrumbs([notify ? visible && { label: N.title } : { label: T[sec] }])
 
   const statusOf = (key: IntegrationSection) => {
     if (status.error || key === 'security' || key === 'runtime') return
@@ -125,7 +120,6 @@ export function IntegrationsPage() {
         </>
       }
     >
-      {sec === 'storage' && state?.notifyClosed && <Notice>{N.closed}</Notice>}
       {notify &&
         (denied ? (
           <ForbiddenState description={N.denied} />

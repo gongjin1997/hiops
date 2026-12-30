@@ -183,13 +183,12 @@ export function readChannels(response: {
   capabilities?: Capabilities
   items: (ApiChannel | Channel)[]
   total: number
-}): ChannelList | null {
+}): ChannelList {
   const caps = response?.capabilities
   const purposes = uses.filter((p) => Array.isArray(caps?.purposes) && caps.purposes.includes(p))
-  if (!Array.isArray(caps?.kinds) || !purposes.length) return null
+  if (!Array.isArray(caps?.kinds) || !purposes.length) throw new Error(N.unavailable)
   const kinds = methods.filter((k) => caps.kinds.includes(k))
-  if (!kinds.length) return null
-  if (!Array.isArray(response.items)) throw new Error(N.unavailable)
+  if (!kinds.length || !Array.isArray(response.items)) throw new Error(N.unavailable)
   const items = response.items
     .filter((item) => kinds.includes(item.kind))
     .map((item): Channel => {
@@ -442,14 +441,9 @@ async function listChannels(signal: AbortSignal) {
     }
     const next = readChannels(data)
     if (!list) {
-      if (!next) return null
       list = next
     } else {
-      if (
-        !next ||
-        next.kinds.join() !== list.kinds.join() ||
-        next.purposes.join() !== list.purposes.join()
-      )
+      if (next.kinds.join() !== list.kinds.join() || next.purposes.join() !== list.purposes.join())
         throw new Error(N.unavailable)
       list.items.push(...next.items)
     }

@@ -41,22 +41,22 @@ const draft: Draft = { name: ' Daily ', enabled: true, purposes: ['alert'] }
 const endpoint = (scheme: string) => [scheme, '', item.urlHost].join('/')
 const address = endpoint('https:')
 
-describe('通知分区开放条件', () => {
-  it('缺少能力、未开放方式或未知用途时不显示', () => {
-    const empty = { items: [], total: 0 }
-    expect(readChannels(empty)).toBeNull()
-    expect(
-      readChannels({ ...empty, capabilities: { kinds: ['sms'], purposes: ['task'] } }),
-    ).toBeNull()
-    expect(
-      readChannels({ ...empty, capabilities: { kinds: ['smtp'], purposes: ['alert'] } }),
-    ).toEqual({ purposes: ['alert'], kinds: ['smtp'], items: [] })
-    expect(
-      readChannels({ ...empty, capabilities: { kinds: ['webhook'], purposes: ['future'] } }),
-    ).toBeNull()
-    expect(
-      readChannels({ ...empty, capabilities: { kinds: ['webhook'], purposes: ['task'] } }),
-    ).toEqual({ kinds: ['webhook'], purposes: ['task'], items: [] })
+describe('通知渠道读取', () => {
+  it.each([
+    undefined,
+    { kinds: ['sms'], purposes: ['task'] },
+    { kinds: ['webhook'], purposes: ['future'] },
+  ])('缺少可用的渠道方式或用途时读取失败 %o', (capabilities) => {
+    expect(() => readChannels({ items: [], total: 0, capabilities })).toThrow('通知渠道读取失败')
+  })
+  it.each([
+    { kinds: ['smtp'], purposes: ['alert'] },
+    { kinds: ['webhook'], purposes: ['task'] },
+  ])('没有已登记渠道时仍提供可用的方式和用途 %o', (capabilities) => {
+    expect(readChannels({ items: [], total: 0, capabilities })).toEqual({
+      ...capabilities,
+      items: [],
+    })
   })
   it('跨过服务端 200 条的上限读取下一页，保留完整统计', async () => {
     const capabilities = { kinds: ['webhook'], purposes: ['alert'] }
@@ -66,7 +66,7 @@ describe('通知分区开放条件', () => {
       .mockResolvedValueOnce({ items, total: 201, capabilities })
       .mockResolvedValueOnce({ items: [item], total: 201, capabilities })
     try {
-      expect((await notifications.list(new AbortController().signal))?.items).toHaveLength(201)
+      expect((await notifications.list(new AbortController().signal)).items).toHaveLength(201)
       expect(get.mock.calls[1]?.[1]?.query).toEqual({ page: 2, pageSize: 200 })
     } finally {
       get.mockRestore()
