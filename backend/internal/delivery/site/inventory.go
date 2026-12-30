@@ -127,19 +127,6 @@ func inventoryMapJSON(m map[string]string) string {
 	return string(data)
 }
 
-// RecordExecutionSuccess opens a transaction and records one live inventory entry.
-func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventoryEntry) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := s.RecordExecutionSuccessTx(ctx, tx, entry); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // listInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
 func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {

@@ -18,9 +18,7 @@ func TestInventoryDecisionAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(part.name, func(t *testing.T) {
 			entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: "app", ServiceName: "orders", TargetKey: part.name, Version: "1", VersionID: "v1"}
-			if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
-				t.Fatal(err)
-			}
+			h.SeedInventory(t, entry)
 			for _, run := range []string{"first", "last"} {
 				if err := svc.RecordExternalChangeIfTracked(ctx, h.EnvID, part.name, "ops_job", run, "changed", "worker"); err != nil {
 					t.Fatal(err)

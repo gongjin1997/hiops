@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/execution"
@@ -574,6 +575,14 @@ func (h *ClusterHarness) AllowLocalOutbound() {
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{"127.0.0.1"},
 	}, http.StatusOK, nil)
+}
+
+// SeedInventory writes a fixture through the same transaction path as delivery.
+func (h *ClusterHarness) SeedInventory(t testing.TB, entry site.LiveInventoryEntry) {
+	t.Helper()
+	testkit.InTx(t, h.Server.Sites.DB, func(tx *sql.Tx) error {
+		return h.Server.Sites.RecordExecutionSuccessTx(t.Context(), tx, entry)
+	})
 }
 
 // EnvDB returns the PostgreSQL handle scoped to the harness's random environment schema.

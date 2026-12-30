@@ -15,9 +15,7 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 	record := func(target, name, id, previous, previousID string) {
 		t.Helper()
 		entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: "sample", ServiceName: "api", TargetKey: target, Version: name, VersionID: id}
-		if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
-			t.Fatal(err)
-		}
+		h.SeedInventory(t, entry)
 		var got, gotID string
 		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory
     WHERE environment_id=$1 AND service_name='api' AND target_key=$2`, h.EnvID, target).Scan(&got, &gotID); err != nil {
@@ -35,8 +33,16 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 	record("host-1", "v3", "d", "v2-renamed", "c")
 	for _, e := range []site.LiveInventoryEntry{{Version: "v4"}, {VersionID: "e"}} {
 		e.EnvID, e.ServiceName, e.TargetKey, e.Product = h.EnvID, "api", "host-1", "sample"
-		if err := svc.RecordExecutionSuccess(ctx, e); err == nil {
-			t.Fatal("accepted a partial version identity")
+		tx, err := svc.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = svc.RecordExecutionSuccessTx(ctx, tx, e)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err == nil || err.Error() != "现网台账的版本与版本编号必须同时填写" {
+			t.Fatalf("partial version identity: %v", err)
 		}
 	}
 	record("host-1", "v3", "d", "v2-renamed", "c")
@@ -49,9 +55,7 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 		entry := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKind: "container", TargetKey: "container:api",
 			Product: tc.product, Version: tc.version, VersionID: tc.id, PreviousVersion: "forged", PreviousVersionID: "bogus",
 		}
-		if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
-			t.Fatal(err)
-		}
+		h.SeedInventory(t, entry)
 		var previous, id string
 		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key='container:api'`, h.EnvID).Scan(&previous, &id); err != nil || previous != tc.previous || id != tc.previousID {
 			t.Fatalf("%+v got %q/%q err=%v", tc, previous, id, err)
@@ -64,9 +68,7 @@ func TestInventoryWriteAtomicPostgres(t *testing.T) {
 	svc := h.Server.Sites
 	ctx := t.Context()
 	entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: "sample", ServiceName: "api", TargetKey: "host-1", Version: "v1", VersionID: "a"}
-	if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
-		t.Fatal(err)
-	}
+	h.SeedInventory(t, entry)
 	// A suppressed operation is a zero-row success in database/sql. It
 	// must roll back with the receipt or removal that required this write.
 	for _, tc := range []struct{ name, operation string }{
@@ -189,9 +191,7 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 	checked := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
 	first := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKey: "node", Product: "sample",
 		Version: "v1", VersionID: "one", LastExecutionID: "r1", LastCheckStatus: "passed", LastCheckAt: &checked}
-	if err := svc.RecordExecutionSuccess(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	h.SeedInventory(t, first)
 	var absent bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT last_check_status='' AND last_check_at IS NULL FROM delivery_live_inventory WHERE environment_id=$1 AND target_key='node'`, h.EnvID).Scan(&absent); err != nil || !absent {
 		t.Fatal("receipt supplied its own check", err)

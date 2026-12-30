@@ -811,9 +811,7 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 	for i, name := range []string{"lab-a", "lab-b"} {
 		for _, v := range []version.ProductVersion{f.versions[i], f.versions[2]} {
 			entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: product, TargetKey: name, ServiceName: "lab", VersionID: v.ID, Version: v.Version}
-			if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), entry); err != nil {
-				t.Fatal(err)
-			}
+			h.SeedInventory(t, entry)
 		}
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"

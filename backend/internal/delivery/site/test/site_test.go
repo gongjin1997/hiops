@@ -252,7 +252,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	origSum := sha256.Sum256([]byte("CFG_CORE_VERSION=1.0.0\n"))
 	origDigest := hex.EncodeToString(origSum[:])
 
-	if err := h.Server.Sites.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+	h.SeedInventory(t, site.LiveInventoryEntry{
 		EnvID:           h.EnvID,
 		ServiceName:     "cfg-core",
 		TargetKey:       h.Agents[0].Name,
@@ -265,9 +265,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		RunningReplicas: 1,
 		RunningSpec:     map[string]string{"cpu": "1", "memory": "1Gi"},
 		LastExecutionID: "exec-1",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 
 	// Running specs API reads live spec directly from ledger!
 	var specs struct {
@@ -285,13 +283,12 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 //   - GET /site/inventory returns externalChanges=1 and recentExternalEvents with sourceKind=ops_job;
 //   - POST /site/inventory/acknowledge marks events acknowledged and returns externalChanges=0.
 func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T) {
-	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
 	execUser := sampleproduct.CurrentOSUser(t)
 
 	// Record a live inventory entry on nodeName.
-	if err := h.Server.Sites.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+	h.SeedInventory(t, site.LiveInventoryEntry{
 		EnvID:           h.EnvID,
 		ServiceName:     "auth-svc",
 		TargetKey:       nodeName,
@@ -300,9 +297,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 		Version:         "1.0.0",
 		VersionID:       "v1",
 		LastExecutionID: "delivery-exec-1",
-	}); err != nil {
-		t.Fatalf("RecordExecutionSuccess: %v", err)
-	}
+	})
 
 	// Register a shell script and run a real command job via POST /ops/commands on the Execution Kernel.
 	scriptBody := "#!/bin/sh\nset -eu\necho b09-ops-change\n"

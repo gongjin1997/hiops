@@ -1175,9 +1175,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	}
 	put := func(svc, host string, pv version.ProductVersion) {
 		t.Helper()
-		if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: svc, TargetKey: host, VersionID: pv.ID, Version: pv.Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv)[svc].Combined}); err != nil {
-			t.Fatal(err)
-		}
+		h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: svc, TargetKey: host, VersionID: pv.ID, Version: pv.Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv)[svc].Combined})
 	}
 	put("web", hosts[0], versions[2])
 	put("web", hosts[1], versions[0])
@@ -1399,12 +1397,10 @@ func TestB13QueuedRemovalPostgres(t *testing.T) {
 func TestB13StaleConfirmationPostgres(t *testing.T) {
 	h, pv, _ := setupRemoval(t, false)
 	host := h.Agents[1].Name
-	if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+	h.SeedInventory(t, site.LiveInventoryEntry{
 		EnvID: h.EnvID, Product: pv[0].Product, ServiceName: "web", TargetKey: h.Agents[0].Name,
 		VersionID: pv[0].ID, Version: pv[0].Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv[0])["web"].Combined,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv[0].ID}, http.StatusCreated, nil)
 	plan := makeRegressionPlan(t, h, pv[0], "manual-only", workflow.ScenarioUpgrade, "web")
 	if plan.ExecutableCount != 1 || plan.SkippedCount != 1 {
@@ -1549,13 +1545,10 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// The three instances now have prior versions 1.0, 1.0 and 1.1 in plan order.
 	record := func(host string, v version.ProductVersion) {
 		t.Helper()
-		err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+		h.SeedInventory(t, site.LiveInventoryEntry{
 			EnvID: h.EnvID, Product: v.Product, ServiceName: "web", TargetKey: host, VersionID: v.ID, Version: v.Version,
 			ArtifactDigest: version.ComputeServiceComponentDigests(v)["web"].Combined,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 	// One kernel step for two 1.0 targets and one for the 1.1 target.
 	// The slower version must set the budget, independent of map order.

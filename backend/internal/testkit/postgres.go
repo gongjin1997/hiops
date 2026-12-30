@@ -78,7 +78,7 @@ func PlatformDSN(t testing.TB) (*sql.DB, string) {
 	t.Helper()
 	dsn := PostgresDSN(t)
 	db := open(t, dsn)
-	inTx(t, db, func(tx *sql.Tx) error {
+	InTx(t, db, func(tx *sql.Tx) error {
 		if err := schema.Create(t.Context(), tx); err != nil {
 			return err
 		}
@@ -112,7 +112,7 @@ func AddEnvironment(t testing.TB, platform *sql.DB, id string) *sql.DB {
 	if err := platform.QueryRow("SELECT current_schema()").Scan(&base); err != nil {
 		t.Fatal(err)
 	}
-	inTx(t, platform, func(tx *sql.Tx) error {
+	InTx(t, platform, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 			return err
 		}
@@ -121,7 +121,8 @@ func AddEnvironment(t testing.TB, platform *sql.DB, id string) *sql.DB {
 	return open(t, withSearchPath(t, os.Getenv(DatabaseEnv), store.EnvironmentNamespace(base, id)+","+base))
 }
 
-func inTx(t testing.TB, db *sql.DB, action func(*sql.Tx) error) {
+// InTx commits a test fixture in one transaction or fails the test.
+func InTx(t testing.TB, db *sql.DB, action func(*sql.Tx) error) {
 	t.Helper()
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
@@ -155,7 +156,7 @@ func withSearchPath(t testing.TB, dsn, path string) string {
 func AddUser(t testing.TB, db *sql.DB, id, env string, level perm.Level) {
 	t.Helper()
 	addAccount(t, db, id, false)
-	inTx(t, db, func(tx *sql.Tx) error { return iam.SetUserEnvLevelTx(t.Context(), tx, env, id, level) })
+	InTx(t, db, func(tx *sql.Tx) error { return iam.SetUserEnvLevelTx(t.Context(), tx, env, id, level) })
 }
 
 // AddAdmin adds an active platform administrator.
@@ -223,7 +224,7 @@ func SeedHost(t testing.TB, db *sql.DB, name, address string) string {
 // SaveDeliveryFile puts a file into the delivery library of the environment db belongs to.
 func SaveDeliveryFile(t testing.TB, db *sql.DB, key, content string) {
 	t.Helper()
-	inTx(t, db, func(tx *sql.Tx) error {
+	InTx(t, db, func(tx *sql.Tx) error {
 		return library.Save(t.Context(), tx, "test", key, strings.NewReader(content), int64(len(content)))
 	})
 }
