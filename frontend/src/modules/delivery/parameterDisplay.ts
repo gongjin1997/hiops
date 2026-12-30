@@ -30,7 +30,7 @@ export function parameterDisplay(
 
 export interface ParameterRow {
   id: string
-  scope: 'environment' | 'service'
+  scope: ParamDefinition['scope']
   service: string
   key: string
   value: string

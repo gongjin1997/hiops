@@ -1,4 +1,6 @@
 // 交付管理（页面设计「交付管理」产品版本、工程参数、服务目录）。
+import type { ParamDefinition, ServiceSpec } from '@/api/schema'
+
 export const delivery = {
   scenario: {
     deploy: '全量部署',
@@ -499,7 +501,7 @@ export const delivery = {
       release: '原生发布',
       container: '容器',
       none: '无需部署',
-    } as Record<string, string>,
+    } satisfies Record<ServiceSpec['deployMode'], string>,
     paramCols: {
       key: '参数',
       scope: '范围',
@@ -508,22 +510,19 @@ export const delivery = {
       default: '缺省值',
       description: '说明',
     },
-    paramScope: { environment: '环境参数', service: '服务参数' } as Record<string, string>,
+    paramScope: { environment: '环境参数', service: '服务参数' } satisfies Record<
+      ParamDefinition['scope'],
+      string
+    >,
     paramType: {
       string: '文本',
-      text: '文本',
       int: '整数',
-      integer: '整数',
-      number: '数值',
       bool: '开关',
-      boolean: '开关',
       host_list: '主机列表',
       secret: '密文',
       jdbc: '数据库连接',
-      url: '地址',
       port: '端口',
-      json: '结构化',
-    } as Record<string, string>,
+    } satisfies Record<ParamDefinition['type'], string>,
     scriptCols: {
       name: '脚本',
     },

@@ -2576,10 +2576,10 @@ export interface ParamDefinition {
   hasDefault?: boolean;
   key: string;
   required: boolean;
-  scope: string;
+  scope: "environment" | "service";
   sensitive?: boolean;
   service?: string;
-  type: string;
+  type: "string" | "int" | "bool" | "port" | "host_list" | "secret" | "jdbc";
 }
 
 export interface ParamHistoryItem {
@@ -2606,9 +2606,8 @@ export interface ParamHistoryPage {
 
 export interface ParamSuggestion {
   key: string;
-  scope: string;
+  scope: "environment" | "service";
   service?: string;
-  source: string;
   value: string;
 }
 
@@ -2623,7 +2622,7 @@ export interface ParamValueInput {
 export interface ParamValueView {
   hasValue: boolean;
   key: string;
-  scope: string;
+  scope: "environment" | "service";
   sensitive: boolean;
   service?: string;
   updatedAt?: string;
@@ -3785,7 +3784,7 @@ export interface ServiceSpec {
   defaultReplicas: number;
   defaultSpec?: Record<string, string>;
   dependsOn?: string[];
-  deployMode: string;
+  deployMode: "template" | "release" | "container" | "none";
   deployTimeoutSeconds: number;
   failurePolicy?: FailurePolicySpec;
   name: string;

@@ -127,11 +127,34 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('版本只展示清单支持的参数类型', () => {
+  const types = ['string', 'int', 'bool', 'port', 'host_list', 'secret', 'jdbc'] as const
+  const labels = msg.delivery.versions.paramType
+  expect(Object.keys(labels).sort()).toEqual([...types].sort())
+  mount({
+    parameters: types.map((type) => ({
+      key: type.toUpperCase(),
+      scope: 'environment',
+      required: false,
+      type,
+    })),
+  })
+  for (const type of types) {
+    const row = screen.getByText(type.toUpperCase()).closest('tr')!
+    expect(within(row).getByText(labels[type])).toBeTruthy()
+  }
+})
+
 it('密文默认值只认服务端设置状态，错误返回的内容不展示也不作已设置', () => {
-  const common = { scope: 'environment', required: false, type: 'string' }
+  const common = { scope: 'environment', required: false, type: 'string' } as const
   mount({
     parameters: [
-      { ...common, key: 'A_KEY', type: ' Secret ', defaultValue: 'old-type-value' },
+      {
+        ...common,
+        key: 'A_KEY',
+        type: ' Secret ' as ParamDefinition['type'],
+        defaultValue: 'old-type-value',
+      },
       { ...common, key: 'B_KEY', sensitive: true, defaultValue: 'old-flag-value' },
       { ...common, key: 'C_KEY', sensitive: true, hasDefault: true },
       { ...common, key: 'D_KEY', sensitive: true },

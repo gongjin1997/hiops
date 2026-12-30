@@ -611,7 +611,7 @@ describe('工程参数的部署规划与服务候选', () => {
         product: 'erp',
         versionId: 'pv-1',
         parameters: [],
-        suggestions: [{ ...row, value: 'other-value', source: 'environment' }],
+        suggestions: [{ ...row, value: 'other-value' }],
       })
     })
     const entry = (await screen.findByText(row.key)).closest('tr')!
@@ -671,9 +671,7 @@ describe('工程参数的部署规划与服务候选', () => {
         versionId: 'pv-1',
         bindings: [],
         parameters: [],
-        suggestions: [
-          { key: 'SITE_TAG', scope: 'environment', value: 'blue', source: 'environment' },
-        ],
+        suggestions: [{ key: 'SITE_TAG', scope: 'environment', value: 'blue' }],
       })
     })
     expect(await screen.findByText(P.customParamsNote)).toBeTruthy()

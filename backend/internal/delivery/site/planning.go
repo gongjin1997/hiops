@@ -557,7 +557,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID string,
 		if service != "" {
 			scope = "service"
 		}
-		out = append(out, ParamSuggestion{Key: key, Scope: scope, Service: service, Value: value, Source: scope})
+		out = append(out, ParamSuggestion{Key: key, Scope: scope, Service: service, Value: value})
 		return nil
 	}, `SELECT DISTINCT ON (mapping,key_name) mapping,key_name,key_value,sensitive
  FROM delivery_parameters

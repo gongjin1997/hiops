@@ -61,7 +61,7 @@ type ParamValueInput struct {
 // ParamValueView is returned in API responses; sensitive values are writeOnly (redacted!).
 type ParamValueView struct {
 	Key       string    `json:"key"`
-	Scope     string    `json:"scope"`
+	Scope     string    `json:"scope" enum:"environment,service"`
 	Service   string    `json:"service,omitempty"`
 	Value     string    `json:"value,omitempty"` // omitted when Sensitive=true
 	Sensitive bool      `json:"sensitive"`
@@ -97,14 +97,12 @@ type SitePlanView struct {
 	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
 }
 
-// ParamSuggestion is one prefill value for a planned parameter. Source is
-// "environment" or "service": the parameter page tab it came from.
+// ParamSuggestion is a prefill value for an unsaved, non-sensitive parameter.
 type ParamSuggestion struct {
 	Key     string `json:"key"`
-	Scope   string `json:"scope"`
+	Scope   string `json:"scope" enum:"environment,service"`
 	Service string `json:"service,omitempty"`
 	Value   string `json:"value"`
-	Source  string `json:"source"`
 }
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.

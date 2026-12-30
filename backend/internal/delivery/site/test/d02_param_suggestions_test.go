@@ -58,13 +58,13 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 		return out
 	}
 	got := suggested()
-	if s := got["environment||DB_USERNAME"]; s.Value != "env-user" || s.Source != "environment" {
+	if s := got["environment||DB_USERNAME"]; s.Value != "env-user" {
 		t.Fatalf("DB_USERNAME suggestion = %+v", s)
 	}
 	if s := got["environment||SERVICE_PORT_BASE"]; s.Value != "19090" {
 		t.Fatalf("the environment's own value should win over ALL: %+v", s)
 	}
-	if s := got["service|order-api|ORDER_RATE_LIMIT"]; s.Value != "350" || s.Source != "service" {
+	if s := got["service|order-api|ORDER_RATE_LIMIT"]; s.Value != "350" {
 		t.Fatalf("service suggestion = %+v", s)
 	}
 	for _, k := range []string{"environment||DB_PASSWORD", "environment||DB_JDBC_URL"} {

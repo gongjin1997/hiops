@@ -14,9 +14,9 @@ import (
 // ParamDefinition defines a typed parameter shipped with a product version.
 type ParamDefinition struct {
 	Key          string `json:"key"`
-	Scope        string `json:"scope"` // "environment" or "service"
+	Scope        string `json:"scope" enum:"environment,service"`
 	Service      string `json:"service,omitempty"`
-	Type         string `json:"type"` // "string", "int", "bool", "port", "host_list", "secret", "jdbc"
+	Type         string `json:"type" enum:"string,int,bool,port,host_list,secret,jdbc"`
 	Required     bool   `json:"required"`
 	DefaultValue string `json:"defaultValue,omitempty"`
 	HasDefault   bool   `json:"hasDefault,omitempty" label:"敏感参数已设置默认值"`
@@ -108,7 +108,7 @@ type ServiceSpec struct {
 	App                  string            `json:"app"`
 	Tier                 string            `json:"tier"` // M1, M2, M3
 	DependsOn            []string          `json:"dependsOn,omitempty"`
-	DeployMode           string            `json:"deployMode"` // "template", "release", "container", "none"
+	DeployMode           string            `json:"deployMode" enum:"template,release,container,none"`
 	TemplateRef          string            `json:"templateRef"`
 	TemplateDoc          json.RawMessage   `json:"-"`
 	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`
