@@ -9,30 +9,15 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-type EffectiveAccess struct {
-	IsPlatformAdmin     bool     `json:"isPlatformAdmin"`
-	Level               string   `json:"level"`
-	PlatformPermissions []string `json:"platformPermissions"`
-	EnvPermissions      []string `json:"envPermissions"`
-}
-
 type MeResponse struct {
-	EffectiveAccess
+	perm.EffectiveAccess
 	User     httpx.Actor    `json:"user"`
 	Security PasswordStatus `json:"security"`
 }
 
 type PermissionResponse struct {
-	EffectiveAccess
+	perm.EffectiveAccess
 	Environment string `json:"environment"`
-}
-
-type NavigationResponse struct {
-	EnvironmentID       string                `json:"environmentId"`
-	Items               []menu.NavigationNode `json:"items"`
-	PlatformPermissions []string              `json:"platformPermissions"`
-	EnvPermissions      []string              `json:"envPermissions"`
-	Permissions         []string              `json:"permissions"`
 }
 
 func (s *Service) RegisterRBAC(m *http.ServeMux) {
@@ -42,7 +27,7 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 		Summary: "查询当前登录用户信息、权限与安全状态",
 	}, s.handleMeProfile)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: "GET", Pattern: "/me/navigation", Response: NavigationResponse{}, Scope: httpx.ScopeAuthenticated,
+		Method: "GET", Pattern: "/me/navigation", Response: menu.NavigationResponse{}, Scope: httpx.ScopeAuthenticated,
 		Summary: "查询当前用户可见导航菜单与有效权限",
 	}, s.navService().HandleMeNavigation)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
@@ -72,16 +57,24 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	}, s.navService().HandleUpdateSystemMenus)
 }
 
-func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+func (s *Service) myAccess(w http.ResponseWriter, r *http.Request) (httpx.Actor, PermissionResponse, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.Actor(w, r)
 	if !ok {
-		return
+		return actor, PermissionResponse{}, false
 	}
 	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
-	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
+	access, err := s.effectiveAccess(r.Context(), actor.ID, envID)
 	if err != nil {
 		httpx.ReadError(w, r, err)
+		return actor, PermissionResponse{}, false
+	}
+	return actor, PermissionResponse{EffectiveAccess: access, Environment: envID}, true
+}
+
+func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	actor, permissions, ok := s.myAccess(w, r)
+	if !ok {
 		return
 	}
 	st, err := s.passwordStatus(r.Context(), s.DB, actor.ID)
@@ -89,35 +82,13 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"user":                actor,
-		"isPlatformAdmin":     isPA,
-		"level":               envLevel,
-		"platformPermissions": platformPerms,
-		"envPermissions":      envPerms,
-		"security":            st,
-	})
+	httpx.WriteJSON(w, http.StatusOK, MeResponse{EffectiveAccess: permissions.EffectiveAccess, User: actor, Security: st})
 }
 
 func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.Actor(w, r)
-	if !ok {
-		return
+	if _, permissions, ok := s.myAccess(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, permissions)
 	}
-	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
-	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"environment":         envID,
-		"isPlatformAdmin":     isPA,
-		"level":               envLevel,
-		"platformPermissions": platformPerms,
-		"envPermissions":      envPerms,
-	})
 }
 
 // PermissionCatalogItem 是权限目录的一项，带上服务端判权用的最低级别（perm.LevelOf）：

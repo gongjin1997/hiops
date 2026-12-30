@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/flow"
+	"hiops/internal/iam/perm"
 	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -203,6 +204,20 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 			request("GET", path, nil, member, want, nil)
 		}
 	}
+	checkAccess := func(cookie *http.Cookie, want string) {
+		t.Helper()
+		for _, suffix := range []string{"", "/permissions", "/navigation"} {
+			var access perm.EffectiveAccess
+			request("GET", testNativeAPI+"/me"+suffix+"?environment="+env.ID, nil, cookie, 200, &access)
+			if access.EnvPermissions == nil || (len(access.EnvPermissions) > 0) != (want != "") ||
+				access.PlatformPermissions == nil || (len(access.PlatformPermissions) > 0) != (cookie == admin) ||
+				(suffix != "/navigation" && (access.Level != want || access.IsPlatformAdmin != (cookie == admin))) {
+				t.Errorf("/me%s: want level %q, admin %t, got level %q, admin %t, platform %d env %d", suffix, want, cookie == admin, access.Level, access.IsPlatformAdmin, len(access.PlatformPermissions), len(access.EnvPermissions))
+			}
+		}
+	}
+	checkAccess(member, "operate")
+	checkAccess(admin, "manage")
 	checkDictionaries(200)
 	var listed []systemEnvironmentView
 	request("GET", testSystemEnvironments, nil, admin, 200, &listed)
@@ -265,6 +280,8 @@ FROM flow_versions v CROSS JOIN slot WHERE v.environment_id=$1 AND v.template='r
 		request(c.method, c.path, c.body, c.cookie, 404, nil)
 	}
 	checkDictionaries(404)
+	checkAccess(member, "")
+	checkAccess(admin, "")
 	var selected sql.NullString
 	if err := s.DB.QueryRow("SELECT environment_id FROM iam_sessions WHERE token_hash=$1", tokenDigest(member.Value)).Scan(&selected); err != nil || selected.Valid {
 		t.Fatalf("sessions keep the deleted environment selected: %v, %v", selected, err)

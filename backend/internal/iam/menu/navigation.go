@@ -15,12 +15,20 @@ import (
 	"hiops/internal/store"
 )
 
+type NavigationResponse struct {
+	EnvironmentID       string           `json:"environmentId"`
+	Items               []NavigationNode `json:"items"`
+	PlatformPermissions []string         `json:"platformPermissions"`
+	EnvPermissions      []string         `json:"envPermissions"`
+	Permissions         []string         `json:"permissions"`
+}
+
 // NavService serves computed user navigation and menu-management settings (方案 7.5).
 type NavService struct {
-	DB                   *sql.DB
-	SessionCookieName    string
-	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	EffectivePermissions func(ctx context.Context, userID, envID string) ([]string, []string, error)
+	DB                *sql.DB
+	SessionCookieName string
+	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	EffectiveAccess   func(ctx context.Context, userID, envID string) (perm.EffectiveAccess, error)
 }
 
 // NavigationItemDef defines one canonical menu item from DESIGN.md「导航」.
@@ -301,11 +309,12 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	platformPerms, envPerms, err := s.EffectivePermissions(r.Context(), actor.ID, envID)
+	access, err := s.EffectiveAccess(r.Context(), actor.ID, envID)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
+	platformPerms, envPerms := access.PlatformPermissions, access.EnvPermissions
 	if fromSession && len(envPerms) == 0 {
 		envID = ""
 	}
@@ -319,12 +328,9 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 	allPerms = append(allPerms, platformPerms...)
 	allPerms = append(allPerms, envPerms...)
 	slices.Sort(allPerms)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"environmentId":       envID,
-		"items":               items,
-		"platformPermissions": platformPerms,
-		"envPermissions":      envPerms,
-		"permissions":         allPerms,
+	httpx.WriteJSON(w, http.StatusOK, NavigationResponse{
+		EnvironmentID: envID, Items: items, Permissions: allPerms,
+		PlatformPermissions: platformPerms, EnvPermissions: envPerms,
 	})
 }
 

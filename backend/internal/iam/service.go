@@ -50,10 +50,10 @@ func NewService(db *sql.DB, secureCookie bool) (*Service, error) {
 
 func (s *Service) navService() menu.NavService {
 	return menu.NavService{
-		DB:                   s.DB,
-		SessionCookieName:    httpx.SessionCookieName,
-		ActorAuth:            s.Actor,
-		EffectivePermissions: s.EffectivePermissions,
+		DB:                s.DB,
+		SessionCookieName: httpx.SessionCookieName,
+		ActorAuth:         s.Actor,
+		EffectiveAccess:   s.effectiveAccess,
 	}
 }
 

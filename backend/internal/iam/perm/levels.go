@@ -6,6 +6,13 @@ import (
 	"strings"
 )
 
+type EffectiveAccess struct {
+	IsPlatformAdmin     bool     `json:"isPlatformAdmin"`
+	Level               string   `json:"level"`
+	PlatformPermissions []string `json:"platformPermissions"`
+	EnvPermissions      []string `json:"envPermissions"`
+}
+
 // Level represents the simplified 4-tier authorization level model (任务书 2.2 / 2.3 / Z1):
 //   - LevelRead ("read"): read-only environment member
 //   - LevelOperate ("operate"): environment implementation/delivery/ops member

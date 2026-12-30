@@ -3248,7 +3248,7 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	}, nil, 200))
 
 	// 2. Fault A: Corrupt password_updated_at to NULL in isolated test DB so SessionActor, verifyAccountPassword,
-	//    checkTemporaryPassword, VerifyUserMFA, and EffectiveLevelAndPermissions all succeed, and ONLY passwordStatusWith fails.
+	//    checkTemporaryPassword, VerifyUserMFA, and effectiveAccess all succeed, and ONLY passwordStatusWith fails.
 	if _, err := db.Exec(`ALTER TABLE iam_users ALTER COLUMN password_updated_at DROP NOT NULL`); err != nil {
 		t.Fatal(err)
 	}

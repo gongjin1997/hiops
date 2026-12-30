@@ -212,46 +212,34 @@ func (s *Service) HasPlatformPermission(ctx context.Context, userID, permCode st
 	return dec.Allowed, nil
 }
 
-// EffectiveLevelAndPermissions returns whether userID is a platform admin, their level in envID
-// ("platform" / "manage" / "operate" / "read" / ""), and the expanded platform + env permissions.
-func (s *Service) EffectiveLevelAndPermissions(ctx context.Context, userID, envID string) (isPlatformAdmin bool, envLevel string, platformPerms []string, envPerms []string, err error) {
-	if err = s.DB.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active'`, userID).Scan(&isPlatformAdmin); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, "", []string{}, []string{}, nil
-		}
-		return false, "", nil, nil, err
+// 个人资料、权限和导航共用同一份投影。环境软删除会保留成员记录，
+// 这里仅展开有效环境的权限，平台权限独立于当前环境。
+func (s *Service) effectiveAccess(ctx context.Context, userID, envID string) (iamperm.EffectiveAccess, error) {
+	out := iamperm.EffectiveAccess{PlatformPermissions: []string{}, EnvPermissions: []string{}}
+	var live bool
+	var level string
+	err := s.DB.QueryRowContext(ctx, `SELECT u.is_admin, e.id IS NOT NULL, COALESCE(m.level, '')
+ FROM iam_users u
+ LEFT JOIN env_environments e ON e.id=$2 AND e.id<>'' AND e.deleted_at IS NULL
+ LEFT JOIN iam_memberships m ON m.environment_id=e.id AND m.user_id=u.id
+ WHERE u.id=$1 AND u.account_status='active'`, userID, envID).Scan(&out.IsPlatformAdmin, &live, &level)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
 	}
-	if isPlatformAdmin {
-		platformPerms = iamperm.PlatformPermissions()
-		if envID != "" {
-			envLevel = iamperm.MemberLevelManage
-			envPerms = iamperm.EnvPermissionsForLevel(iamperm.LevelPlatform)
-		} else {
-			envPerms = []string{}
-		}
-		return true, envLevel, platformPerms, envPerms, nil
+	if err != nil {
+		return out, err
 	}
-
-	platformPerms = []string{}
-	envPerms = []string{}
-	if envID != "" {
-		lv, hasMember, lErr := UserEnvLevel(ctx, s.DB, envID, userID)
-		if lErr != nil {
-			return false, "", nil, nil, lErr
+	if out.IsPlatformAdmin {
+		out.PlatformPermissions = iamperm.PlatformPermissions()
+		if live {
+			out.Level = iamperm.MemberLevelManage
+			out.EnvPermissions = iamperm.EnvPermissionsForLevel(iamperm.LevelPlatform)
 		}
-		if hasMember {
-			envLevel = lv.String()
-			envPerms = iamperm.EnvPermissionsForLevel(lv)
-		}
+	} else if lv, ok := iamperm.ParseMemberLevel(level); ok {
+		out.Level = lv.String()
+		out.EnvPermissions = iamperm.EnvPermissionsForLevel(lv)
 	}
-	return false, envLevel, platformPerms, envPerms, nil
-}
-
-// EffectivePermissions returns platform permissions and (when envID != "") environment permissions
-// expanded strictly from the user's platform admin status or environment membership level (任务书 Z3).
-func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string) (platformPerms []string, envPerms []string, err error) {
-	_, _, platformPerms, envPerms, err = s.EffectiveLevelAndPermissions(ctx, userID, envID)
-	return platformPerms, envPerms, err
+	return out, nil
 }
 
 // isPermVersionRefreshRoute lists the shell/auth bootstrap endpoints that carry
