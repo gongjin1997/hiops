@@ -423,8 +423,9 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 		return err
 	}
 	next := ReleaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
-	if next == current && running == 0 {
-		return nil // 不用重复汇总的时间覆盖终态时间
+	// 批次仍可能有排队节点。只有重复汇总终态时才保留原完成时间。
+	if next == current && (current == "succeeded" || current == "failed" || current == "cancelled") {
+		return nil
 	}
 	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_records SET status=$2,updated_at=clock_timestamp(),
  started_at=CASE WHEN $3 AND started_at IS NULL THEN clock_timestamp() ELSE started_at END

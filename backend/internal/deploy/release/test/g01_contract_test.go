@@ -30,7 +30,8 @@ func hasHan(s string) bool {
 
 func isReleaseRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
-	case "/environments/{environment}/artifacts/{artifact}/archive",
+	case "/environments/{environment}/deploy/records",
+		"/environments/{environment}/artifacts/{artifact}/archive",
 		"/environments/{environment}/releases",
 		"/environments/{environment}/releases/{release}",
 		"/environments/{environment}/releases/{release}/events",
@@ -66,6 +67,9 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		if isReleaseRoute(spec) {
 			matched = append(matched, spec)
 		}
+	}
+	if _, old := doc.Paths["/environments/{environment}/releases"]["get"]; old {
+		t.Fatal("发布列表应由 /deploy/records 统一提供")
 	}
 	if len(matched) != 19 {
 		t.Fatalf("expected 19 release routes, got %d", len(matched))
