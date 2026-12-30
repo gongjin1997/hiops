@@ -1735,32 +1735,40 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 // A stopped project can still own a live execution or verification. Replan
 // must keep its only binding until the last outstanding result is known.
 func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
-	for _, action := range []string{"replan", "retry"} {
-		t.Run(action, func(t *testing.T) {
+	for _, action := range []string{"/plan", "/actions/retry"} {
+		t.Run(strings.TrimPrefix(action, "/"), func(t *testing.T) {
 			f := newPlanRegistry(t, false)
 			h := f.h
 			id := f.failedRun(t)
+			refused := func() {
+				t.Helper()
+				var body map[string]any
+				if action == "/plan" {
+					body = reviewedPlan(t, h, f.project.ID)
+				}
+				f.expectRollback(t, action, body, 409)
+			}
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1`, f.project.ID)
 			planExec(t, h.DB, `UPDATE exec_runs SET status='unconfirmed' WHERE id=$1`, id)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
 			planExec(t, h.DB, `UPDATE exec_runs SET status='failed' WHERE id=$1`, id)
 			planExec(t, h.DB, `UPDATE exec_targets SET status='unconfirmed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE project_id=$1`, f.project.ID)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
 			planExec(t, h.DB, `UPDATE exec_targets SET status='failed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id='prior-verify' WHERE id=$1`, f.project.ID)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
 			planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled' WHERE id='prior-verify'`)
 			switch action {
-			case "retry":
+			case "/actions/retry":
 				h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": true}, 202, nil)
-			case "replan":
+			case "/plan":
 				f.plan(t)
 			}
 			var v, r string
-			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "retry" && r == "" {
+			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "/actions/retry" && r == "" {
 				t.Errorf("old run still bound: run=%s verify=%s err=%v", r, v, err)
 			}
 		})

@@ -980,22 +980,22 @@ func TestDeliveryScopeRebuildPostgres(t *testing.T) {
 		len(updated.PlanItems) != 2 || !slices.Equal(updated.SelectedServices, []string{"lab"}) {
 		t.Fatal("equivalent plans need distinct confirmations")
 	}
-	start := func(revision string, code int) {
+	verify := func(revision string, code int) {
 		t.Helper()
-		resp := h.DoRaw("POST", path+"/actions/start", map[string]string{"expectedExecutionRevision": revision}, nil)
+		resp := h.DoRaw("POST", path+"/actions/verify", map[string]string{"expectedExecutionRevision": revision}, nil)
 		resp.Body.Close()
 		if resp.StatusCode != code {
-			t.Fatalf("start HTTP %d, want %d", resp.StatusCode, code)
+			t.Fatalf("verify HTTP %d, want %d", resp.StatusCode, code)
 		}
 	}
 	before := planState(t, h)
-	start(prior.ExecutionRevision, 409)
+	verify(prior.ExecutionRevision, 409)
 	if before != planState(t, h) {
 		t.Fatal("obsolete confirmation changed the plan")
 	}
-	start(updated.ExecutionRevision, 202)
+	verify(updated.ExecutionRevision, 200)
 	if active := read(); !active.PlanFrozen || active.Status != workflow.StatusPendingAcceptance {
-		t.Fatal("new scope cannot be started")
+		t.Fatal("new scope was not checked and frozen")
 	}
 }
 
