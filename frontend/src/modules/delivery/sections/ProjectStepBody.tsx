@@ -47,7 +47,7 @@ import {
 } from '../api'
 import {
   acceptanceVersion,
-  awaitingManualRemoval,
+  executionPlan,
   projectAllows,
   type projectPrechecks,
   checkEntries,
@@ -915,7 +915,7 @@ function DeployRunStep({
   const rows = only ? filtered.filter((r) => r.hexState === only) : filtered
   // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
   const failures = items.filter((r) => r.hexState === 'err')
-  const manualOnly = awaitingManualRemoval(project)
+  const manualOnly = executionPlan(project).manualOnly
   const manual = (r: PlanItem) =>
     r.action === 'remove' &&
     r.targetKind === 'host' &&
@@ -1603,7 +1603,7 @@ function AcceptStep({
     },
   )
   const sum = project.summary
-  const manualOnly = awaitingManualRemoval(project)
+  const manualOnly = executionPlan(project).manualOnly
   const canAccept = !!sum?.canAccept && canExec && projectAllows(project, 'accept')
   // 报告签收是验收后独立的接口，只补充签收信息，不再更改已封存的工程。
   const canSign =

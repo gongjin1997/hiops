@@ -28,13 +28,7 @@ import { useProjectScope, outsideDependencies, selectionMatches } from '../proje
 import L from '../planMessages.json'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
-import {
-  awaitingManualRemoval,
-  projectSteps,
-  planRows,
-  projectAllows,
-  projectPrechecks,
-} from '../util'
+import { executionPlan, projectSteps, planRows, projectAllows, projectPrechecks } from '../util'
 import s from '../delivery.module.css'
 import {
   Button,
@@ -215,7 +209,7 @@ function ProjectWorkspace({
     canExec &&
     !!project &&
     !checks?.missing.length &&
-    !awaitingManualRemoval(project)
+    !executionPlan(project).manualOnly
   const canStart = canRun && projectAllows(project, 'start')
   const canRetry = canRun && projectAllows(project, 'retry')
   const requestedExecution = choice === 'expired' ? null : choice

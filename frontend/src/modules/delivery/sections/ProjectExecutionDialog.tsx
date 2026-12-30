@@ -5,7 +5,7 @@ import { Checkbox, Disclosure, Form, FormModal, Notice, NumberInput, useConfirm 
 import type { productionConfirmMeta } from '@/lib/env'
 import { formatDuration } from '@/lib/format'
 import type { DeliveryProject } from '../api'
-import { nothingToRun, retryConfirmMessage, startConfirmMessage } from '../util'
+import { executionPlan, retryConfirmMessage } from '../util'
 
 const DT = msg.delivery.detail
 
@@ -50,10 +50,11 @@ export function ProjectExecutionDialog({
   const [retryUseLatest, setRetryUseLatest] = useState(false)
   const starting = choice.action === 'start'
   // 没有要执行的计划项时，批次、并发这些都用不上
-  const idle = starting && nothingToRun(project)
+  const remaining = starting ? executionPlan(project).remaining : undefined
+  const idle = remaining === 0
   const title = starting ? DT.startTitle(project.name) : DT.retryTitle
   const submitText = DT.actions[choice.action]
-  const body = starting ? startConfirmMessage(project) : retryConfirmMessage(project)
+  const body = starting ? DT.startBody(remaining) : retryConfirmMessage(project)
   // Batch changes invalidate a suggestion. Only send a timeout the operator chose.
   const suggested =
     startSettings.batchSize === undefined ? project.suggestedTimeoutSeconds : undefined

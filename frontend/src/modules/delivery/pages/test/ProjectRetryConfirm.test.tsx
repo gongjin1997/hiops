@@ -10,7 +10,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import type { ProjectSummary } from '@/api/schema'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../../api'
-import { retryConfirmMessage, retryPlanSummary } from '../../util'
+import { executionPlan, retryConfirmMessage } from '../../util'
 import { ProjectDetailPage } from '../ProjectDetailPage'
 
 const DT = msg.delivery.detail
@@ -262,6 +262,18 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
     expect(posts[0]!.body).toEqual({ useLatestParams: true, confirmEnvironment: '生产环境' })
   })
 
+  it('明细缺失、跨环境或重复时不能断定只剩人工下线，也不推算重试数量', () => {
+    const row = planItem(1, { action: 'remove', executionStatus: 'pending_manual_confirm' })
+    const summary = makeSummary({ totalItems: 2, executableItems: 2 })
+    const full = makeProject({ planItems: [row, { ...row, id: 'item-2' }], summary })
+    expect(executionPlan(full)).toMatchObject({ manualOnly: true, remaining: 2 })
+    for (const planItems of [[row], [row, { ...row, id: 'item-2', envId: 'other' }], [row, row]]) {
+      const stale = { ...full, planItems }
+      expect(executionPlan(stale)).toMatchObject({ manualOnly: false, remaining: undefined })
+      expect(retryConfirmMessage(stale)).toBe(DT.retryIncomplete)
+    }
+  })
+
   it('存在待核对项时不误导为可重试，计划项不全时不编造数量', async () => {
     // 1. 完整计划项含 unconfirmed / manual_intervention（同时排除已豁免的 unconfirmed）
     const unconfirmedProj = makeProject({
@@ -305,7 +317,7 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
       planItems: undefined,
       summary: makeSummary({ totalItems: 6, executableItems: 6, failedItems: 2 }),
     })
-    expect(retryPlanSummary(missingItemsProj).complete).toBe(false)
+    expect(executionPlan(missingItemsProj).retryKnown).toBe(false)
     expect(retryConfirmMessage(missingItemsProj)).toBe(DT.retryIncomplete)
     expect(retryConfirmMessage(missingItemsProj)).not.toMatch(/\d/)
 

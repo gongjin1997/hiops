@@ -107,130 +107,77 @@ export function checkEntries(item?: PlanItem) {
     : []
 }
 
-function scopedItems(project: DeliveryProject) {
-  return (project.planItems ?? []).filter(
-    (it) => it.envId === project.envId && it.projectId === project.id,
-  )
+function inProject(item: PlanItem, project: DeliveryProject) {
+  return item.envId === project.envId && item.projectId === project.id
 }
 
-function unfinished(item: PlanItem): boolean {
+function unfinished(item: PlanItem) {
   return (
     !item.waived &&
-    item.action !== 'skip' &&
-    item.action !== 'check' &&
     !['succeeded', 'succeeded_with_warnings', 'skipped'].includes(item.executionStatus)
   )
 }
 
-/** 还没做完的计划项有几个；计划项没有全读到时不知道，返回 undefined。 */
-function remaining(project: DeliveryProject): number | undefined {
-  const scoped = scopedItems(project)
-  const complete =
-    scoped.length === project.planItems?.length &&
-    (!project.summary || scoped.length === project.summary.totalItems)
-  return complete ? scoped.filter(unfinished).length : undefined
-}
-
-export const nothingToRun = (project: DeliveryProject) => remaining(project) === 0
-
-export function startConfirmMessage(project: DeliveryProject): string {
-  return msg.delivery.detail.startBody(remaining(project))
-}
-
-export function awaitingManualRemoval(project: DeliveryProject): boolean {
-  const summary = project.summary
-  if (
-    summary?.failedItems ||
-    summary?.cancelledItems ||
-    summary?.unconfirmedItems ||
-    summary?.checksFailed
-  ) {
-    return false
-  }
-  const remaining = scopedItems(project).filter(unfinished)
-  return (
-    remaining.length > 0 &&
-    remaining.every(
-      (it) => it.action === 'remove' && it.executionStatus === 'pending_manual_confirm',
-    )
-  )
-}
-
-export interface RetryPlanSummary {
-  complete: boolean
-  total: number
-  failed: number
-  cancelled: number
-  pending: number
-  unconfirmed: number
-  hasUnconfirmed: boolean
-}
-
-/**
- * 对照后端 RetryFailed 与 checkUnconfirmedItems 统计本次重试覆盖的计划项范围：
- * 排除 skip、check 与 waived，按 failed、cancelled、pending 计数；
- * 计划项缺失、含错属项或与汇总数量不一致时标记 complete=false，不编造数量。
- */
-export function retryPlanSummary(project: DeliveryProject): RetryPlanSummary {
-  const rawItems = project.planItems
-  const scoped = scopedItems(project)
-  const summary = project.summary
+// 启动、重试与人工下线共用明细范围。错属或重复的行不能补足缺失的计划项。
+export function executionPlan(project: DeliveryProject) {
+  const { planItems, summary } = project
+  const seen = new Set<string>()
   let executable = 0
+  let remaining = 0
+  let manual = 0
   let failed = 0
   let cancelled = 0
   let pending = 0
   let unconfirmed = 0
 
-  for (const it of scoped) {
-    if (it.action === 'skip' || it.action === 'check') continue
+  for (const item of planItems ?? []) {
+    if (!inProject(item, project) || !item.id || seen.has(item.id)) continue
+    seen.add(item.id)
+    const { action, executionStatus: status } = item
+    if (action === 'skip' || action === 'check') continue
     executable++
-    if (it.waived) continue
-    if (it.executionStatus === 'unconfirmed' || it.executionStatus === 'manual_intervention') {
-      unconfirmed++
-    } else if (it.executionStatus === 'failed') {
-      failed++
-    } else if (it.executionStatus === 'cancelled') {
-      cancelled++
-    } else if (it.executionStatus === 'pending') {
-      pending++
-    }
+    if (!unfinished(item)) continue
+    remaining++
+    if (action === 'remove' && status === 'pending_manual_confirm') manual++
+    else if (status === 'unconfirmed' || status === 'manual_intervention') unconfirmed++
+    else if (status === 'failed') failed++
+    else if (status === 'cancelled') cancelled++
+    else if (status === 'pending') pending++
   }
 
   const complete =
-    Array.isArray(rawItems) &&
-    scoped.length === rawItems.length &&
-    (summary
-      ? scoped.length === summary.totalItems &&
+    seen.size === planItems?.length &&
+    (!summary ||
+      (seen.size === summary.totalItems &&
         executable === summary.executableItems &&
         failed === summary.failedItems &&
         cancelled === summary.cancelledItems &&
-        unconfirmed === summary.unconfirmedItems
-      : scoped.length > 0)
+        unconfirmed === summary.unconfirmedItems))
   return {
-    complete,
-    total: failed + cancelled + pending,
+    remaining: complete ? remaining : undefined,
+    manualOnly: complete && manual > 0 && manual === remaining && !summary?.checksFailed,
+    retryKnown: complete && (!!summary || seen.size > 0),
     failed,
     cancelled,
     pending,
     unconfirmed,
-    hasUnconfirmed: unconfirmed > 0 || (summary?.unconfirmedItems ?? 0) > 0,
   }
 }
 
-/** 生成重试弹窗与生产二次确认共用的提示文案（与 RetryFailed 统计口径一致）。 */
 export function retryConfirmMessage(project: DeliveryProject): string {
   const DT = msg.delivery.detail
-  const info = retryPlanSummary(project)
-  if (info.hasUnconfirmed) {
-    return DT.retryBlockedUnconfirmed(info.complete ? info.unconfirmed : undefined)
+  const { retryKnown, failed, cancelled, pending, unconfirmed } = executionPlan(project)
+  if (unconfirmed || project.summary?.unconfirmedItems) {
+    return DT.retryBlockedUnconfirmed(retryKnown ? unconfirmed : undefined)
   }
-  if (!info.complete) return DT.retryIncomplete
-  if (info.total === 0) return DT.retryEmpty
+  if (!retryKnown) return DT.retryIncomplete
+  const total = failed + cancelled + pending
+  if (!total) return DT.retryEmpty
   const parts: string[] = []
-  if (info.failed > 0) parts.push(DT.retryParts.failed(info.failed))
-  if (info.cancelled > 0) parts.push(DT.retryParts.cancelled(info.cancelled))
-  if (info.pending > 0) parts.push(DT.retryParts.pending(info.pending))
-  return DT.retryBody(info.total, parts.join(msg.common.listSep))
+  if (failed) parts.push(DT.retryParts.failed(failed))
+  if (cancelled) parts.push(DT.retryParts.cancelled(cancelled))
+  if (pending) parts.push(DT.retryParts.pending(pending))
+  return DT.retryBody(total, parts.join(msg.common.listSep))
 }
 
 export interface PrecheckTarget {
@@ -244,7 +191,9 @@ export function projectPrechecks(project: DeliveryProject) {
   const missing: PlanItem[] = []
   const explicit = project.targetVersionId?.trim()
   if (project.scenario === 'rollback') {
-    const planned = scopedItems(project).filter((it) => it.action === 'rollback' && unfinished(it))
+    const planned = (project.planItems ?? []).filter(
+      (it) => inProject(it, project) && it.action === 'rollback' && unfinished(it),
+    )
     for (const item of planned.sort((a, b) => a.seq - b.seq)) {
       const versionId = item.toVersionId?.trim()
       if (!versionId || (explicit && versionId !== explicit)) {
@@ -314,7 +263,8 @@ function planItemStatus(status: string): { label: string; tone: Tone } {
 export function planRows(project: DeliveryProject) {
   const databases = new Set(project.skippedRollbackDatabases)
   const notices = new Set(project.warnings)
-  return scopedItems(project).map((item) => {
+  const items = (project.planItems ?? []).filter((item) => inProject(item, project))
+  return items.map((item) => {
     const skippedDB =
       item.action === 'skip' &&
       item.targetKind === 'database' &&

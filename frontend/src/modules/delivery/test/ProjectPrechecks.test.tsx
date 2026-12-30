@@ -784,7 +784,15 @@ describe('工程命令拒绝与服务端状态', () => {
       status: 'running',
       currentStep: 'deploy_run',
       planFrozen: true,
-      summary: { ...summary, acceptBlocker: reason },
+      summary: {
+        ...summary,
+        totalItems: 2,
+        executableItems: 1,
+        skippedItems: 1,
+        checksPending: 1,
+        checksSkipped: 1,
+        acceptBlocker: reason,
+      },
       allowedActions: ['stop', 'next'],
       planItems: [planItem(1, '', { action: 'skip', executionStatus: 'skipped' }), manual],
     })
