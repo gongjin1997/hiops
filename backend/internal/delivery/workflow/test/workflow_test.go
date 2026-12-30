@@ -1493,8 +1493,10 @@ type d4RecordingExecutor struct {
 	waves    map[string]int
 }
 
+func d4Node(service string) string { return "node-" + service }
+
 func (e *d4RecordingExecutor) Type() string       { return "d4Probe" }
-func (e *d4RecordingExecutor) TargetsHosts() bool { return false }
+func (e *d4RecordingExecutor) TargetsHosts() bool { return true }
 func (e *d4RecordingExecutor) Descriptor() execution.ExecutorDescriptor {
 	return execution.ExecutorDescriptor{Type: "d4Probe", DisplayName: "D4 顺序探针", Implemented: true, InternalOnly: true}
 }
@@ -1507,7 +1509,7 @@ func (e *d4RecordingExecutor) ExpandTargets(_ context.Context, req execution.Exp
 		ServiceName string `json:"serviceName"`
 	}
 	_ = json.Unmarshal(req.StepInput, &in)
-	return []execution.TargetSpec{{Kind: execution.TargetExternal, Key: "svc:" + in.ServiceName, ServiceName: in.ServiceName}}, nil
+	return []execution.TargetSpec{{Kind: execution.TargetHost, Key: d4Node(in.ServiceName), ServiceName: in.ServiceName}}, nil
 }
 func (e *d4RecordingExecutor) Dispatch(_ context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
@@ -1548,12 +1550,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		art := []byte("dummy-artifact")
-		if err := os.WriteFile(filepath.Join(dir, "pkg.tgz"), art, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":%q}],"services":%s}`, sha, servicesJSON)
+		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","services":%s}`, servicesJSON)
 		if err := os.WriteFile(filepath.Join(dir, "manifest-v2.json"), []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1587,15 +1584,13 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{Name: "m1-db", Tier: "M1"},
 	}
 
+	product := version.ManifestV2{FormatVersion: 2, Product: "d4-prod", Version: "1.0.0", Services: services}
 	for i := range services {
-		services[i].DeployMode = "none"
+		services[i].DeployMode = "host"
+		name := services[i].Name
+		product.Scripts = append(product.Scripts, version.ScriptEntry{Name: name, Service: name, Type: "shell", Action: "install", Path: "/" + name + ".sh", SHA256: sha256Hex("echo " + name)})
 	}
-	raw, err := json.Marshal(services)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := writeManifest("d4-names", string(raw))
-	data, err := os.ReadFile(filepath.Join(h.KitRoot, path))
+	data, err := json.Marshal(product)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1621,8 +1616,8 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 				PlanInput: workflow.PlanInput{
 					Seq:         i + 1,
 					ServiceName: sv.Name,
-					TargetKey:   "svc:" + sv.Name,
-					TargetKind:  "external",
+					TargetKey:   d4Node(sv.Name),
+					TargetKind:  execution.TargetHost,
 					Action:      workflow.ActionInstall,
 					ToVersionID: "v1",
 					Tier:        sv.Tier,
