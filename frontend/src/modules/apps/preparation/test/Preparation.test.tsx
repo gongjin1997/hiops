@@ -1,0 +1,187 @@
+import type { ScriptRecord } from '@/api/schema'
+import { expect, it } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { list, mountEnv, refuse } from '@/testing/env'
+import { findOption } from '@/testing/select'
+import { Component } from '../../routes'
+import { prepare, targets } from '../draft'
+import L from '../messages.json'
+
+const install: ScriptRecord = {
+  id: 'a',
+  scriptName: '安装基础库',
+  envId: 'lab',
+  scriptDesc: '',
+  type: 'shell',
+  sha256: 'a'.repeat(64),
+  executeUser: 'setup',
+  revision: 1,
+  status: 'approved',
+  statusLabel: '',
+  content: 'setup-database',
+  paramRules: { HIOPS_HOST: '.+', DB_PORT: '[0-9]+', INSTALL_ROOT: '.+' },
+  grade: 'ordinary',
+}
+const check: ScriptRecord = {
+  ...install,
+  id: 'b',
+  scriptName: '验证数据库',
+  sha256: 'b'.repeat(64),
+  executeUser: 'service',
+  content: 'check-database',
+  paramRules: { DB_PORT: '[0-9]+', DB_JDBC_URL: '.+' },
+}
+const permissions = [
+  'deploy.template:read',
+  'deploy.template:write',
+  'ops.record:read',
+  'config.item:read',
+  'config.item:write',
+]
+function page(scripts = [install, check], perms = permissions) {
+  return mountEnv({
+    page: Component,
+    at: 'apps/templates/new',
+    perms,
+    routes: {
+      '/deploy/step-types': list([
+        {
+          type: 'script',
+          displayName: '执行脚本',
+          available: true,
+          category: 'host',
+          targetsHosts: true,
+          inputFields: [
+            { key: 'scriptId', type: 'string' },
+            { key: 'execUser', type: 'string' },
+          ],
+        },
+        {
+          type: 'updateConfig',
+          displayName: '更新配置',
+          category: 'config',
+          available: true,
+          inputFields: [{ key: 'configs', type: 'configUpdates' }],
+        },
+      ]),
+      '/ops/scripts': list(scripts),
+      'POST /deploy/templates': () => refuse(422, '校验失败', { name: '名称已被占用' }),
+    },
+  })
+}
+const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+const select = async (name: string, option: string) => {
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name }))
+  fireEvent.click(await findOption(option))
+}
+async function pick() {
+  await click(L.start)
+  await select(L.install, '安装基础库 (shell)')
+  await select(L.check, '验证数据库 (shell)')
+}
+
+it('仅生成草稿，用户确认保存后才发送。保留名称和说明，检查通过后只登记勾选的参数', async () => {
+  const view = page()
+  fireEvent.change(await screen.findByLabelText('模板名称'), { target: { value: '金丝雀环境' } })
+  fireEvent.change(screen.getByLabelText('说明'), { target: { value: '现场甲' } })
+  await pick()
+  expect(screen.queryByRole('checkbox', { name: 'INSTALL_ROOT' })).toBeNull()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'DB_PORT' }))
+  await click(L.apply)
+  await waitFor(() => expect(screen.queryByText(L.start)).toBeNull())
+  expect(view.writes()).toHaveLength(0)
+  await click('保存模板')
+  await screen.findByText('名称已被占用')
+  expect(view.writes()).toHaveLength(1)
+  const body = view.writes()[0].body
+  expect(body).toMatchObject({ name: '金丝雀环境', description: '现场甲', version: '1.0.0' })
+  expect(body.parameters.map((p: { key: string }) => p.key)).toEqual([
+    'db.hosts',
+    'DB_PORT',
+    'INSTALL_ROOT',
+    'DB_JDBC_URL',
+  ])
+  expect(body.steps).toMatchObject([
+    {
+      key: 'install',
+      type: 'script',
+      config: {
+        execUser: 'setup',
+        scriptId: 'a',
+        scriptDigest: install.sha256,
+        hosts: '${db.hosts}',
+        params: { DB_PORT: '${DB_PORT}', INSTALL_ROOT: '${INSTALL_ROOT}' },
+      },
+    },
+    {
+      key: 'check',
+      type: 'script',
+      dependsOn: ['install'],
+      config: {
+        execUser: 'service',
+        scriptId: 'b',
+        scriptDigest: check.sha256,
+        hosts: '${db.hosts}',
+        params: { DB_JDBC_URL: '${DB_JDBC_URL}', DB_PORT: '${DB_PORT}' },
+      },
+    },
+    {
+      key: 'register',
+      type: 'updateConfig',
+      dependsOn: ['check'],
+      config: { configs: [{ parameter: 'DB_PORT' }] },
+    },
+  ])
+  expect(JSON.stringify(body)).not.toMatch(/HIOPS_HOST|setup-database|check-database/)
+})
+
+it('没有配置写权限也能生成两步并保存，安装和检查必须独立', async () => {
+  const view = page([install, check], permissions.slice(0, 3))
+  await click(L.start)
+  await select(L.kind, L.k8s)
+  await screen.findByText(L.cluster)
+  await select(L.install, '安装基础库 (shell)')
+  await select(L.check, '安装基础库 (shell)')
+  expect(await screen.findByText(L.distinct)).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+  await select(L.check, '验证数据库 (shell)')
+  await screen.findByText(L.cannotPublish)
+  await click(L.apply)
+  await click('保存模板')
+  await screen.findByText('名称已被占用')
+  expect(view.writes()[0].body.steps).toHaveLength(2)
+  expect(view.writes()[0].body.parameters[0].key).toBe('k8s.hosts')
+})
+
+it('空环境明确指向脚本仓库，不虚构安装步骤', async () => {
+  const view = page([])
+  await click(L.start)
+  await screen.findByText(L.empty)
+  expect(screen.getByRole('link', { name: /脚本仓库/ }).getAttribute('href')).toContain(
+    '/ops/scripts',
+  )
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+  expect(view.writes()).toEqual([])
+})
+
+it('敏感声明和跨环境登记不能生成模板', async () => {
+  page([
+    { ...install, paramRules: { DB_PASSWORD: '.+' } },
+    { ...check, envId: 'other' },
+  ])
+  await pick()
+  await screen.findByText(/声明了敏感参数/)
+  await screen.findByText(/无法核实该脚本的登记/)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+})
+
+it.each(targets)('%s 主机分开选择，不覆盖脚本登记的账号，不登记检查以外的参数', (kind) => {
+  const output = prepare(kind, { ...install, executeUser: undefined }, check, 'local', [
+    'DB_PORT',
+    'HIOPS_HOST',
+    'INSTALL_ROOT',
+  ])
+  expect(output.parameters[0]).toMatchObject({ key: kind + '.hosts', required: true, type: 'host' })
+  expect(output.steps.map((step) => step.config?.execUser)).toEqual(['local', 'service', undefined])
+  expect(output.steps[2].config).toEqual({ configs: [{ parameter: 'DB_PORT' }] })
+})

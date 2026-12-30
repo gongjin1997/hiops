@@ -23,6 +23,7 @@ import { appsKeys, useStepTypes, type TemplateStep } from '../api'
 import { OpsEditor } from '../stackOps/OpsEditor'
 import { useOpsDraft } from '../stackOps/useOpsDraft'
 import O from '../stackOps/messages.json'
+import { Preparation } from '../preparation/Preparation'
 import { StepOrchestrator } from '../sections/StepOrchestrator'
 import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import { ParameterFields } from '../sections/ParameterFields'
@@ -674,6 +675,31 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             }
           >
             <div ref={basicBox} className="flex flex-col gap-5">
+              {isNew &&
+                !readOnly &&
+                !busy &&
+                !steps.length &&
+                !params.length &&
+                perms.has('ops.record:read') &&
+                stepType(stepTypes.data, 'script') && (
+                  <Preparation
+                    env={env}
+                    canPublish={
+                      perms.has('config.item:read') &&
+                      perms.has('config.item:write') &&
+                      !!stepType(registry, 'updateConfig')?.available
+                    }
+                    onCreate={(draft) => {
+                      markBasic()
+                      if (!name.trim()) setName(draft.name)
+                      if (!description.trim()) setDescription(draft.description)
+                      changeParameters(draft.parameters)
+                      setSteps(draft.steps)
+                      setStepErrors([])
+                      setInserted(true)
+                    }}
+                  />
+                )}
               <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field
