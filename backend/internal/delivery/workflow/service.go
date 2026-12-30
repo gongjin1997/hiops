@@ -2032,6 +2032,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
 		); err != nil {
 			return err
 		}
+		it.ErrorReason = execution.FailureReason(it.LastError)
 
 		if string(checks) != "{}" {
 			details := &VerificationDetails{Checks: []RecordedCheck{}}

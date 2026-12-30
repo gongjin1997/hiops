@@ -71,6 +71,14 @@ function byReason(items: readonly FailureItem[]) {
 const NAMES = 6
 const REASONS = 3
 
+/** 顶部的提示已经写出原因的那几项，下面的表格不再写一遍。 */
+export const toldFailures = (items: readonly FailureItem[]): ReadonlySet<string> =>
+  new Set(
+    byReason(items)
+      .slice(0, REASONS)
+      .flatMap(([, list]) => list.slice(0, NAMES).map((item) => item.id)),
+  )
+
 /** 失败数按全部目标算。顶部最多列三种原因，点名称看那个目标；完整说明在它的详情里。 */
 export function FailureNotice({
   message,

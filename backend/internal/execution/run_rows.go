@@ -95,6 +95,7 @@ func scanTargets(rows *sql.Rows, steps []Step, attemptIndex map[string][2]int) e
 		); err != nil {
 			return err
 		}
+		tgt.ErrorReason = FailureReason(tgt.ErrorMessage)
 		if sIdx, ok := stepIndex[tgt.StepID]; ok && steps[sIdx].RunID == tgt.RunID {
 			tIdx := len(steps[sIdx].Targets)
 			steps[sIdx].Targets = append(steps[sIdx].Targets, tgt)

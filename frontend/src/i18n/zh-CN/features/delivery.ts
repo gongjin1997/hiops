@@ -102,6 +102,7 @@ export const delivery = {
     prev: '上一步',
     next: '下一步',
     readOnlyNote: '工程已结束，只读',
+    failedGate: '处理完失败的项，才能进入下一步',
     wrongProject: '返回的数据与当前环境或工程不符，请刷新后重试。',
     facts: {
       version: '版本',
@@ -406,7 +407,8 @@ export const delivery = {
     intro:
       '检查项来自产品版本清单（HTTP、TCP、进程、登记脚本）；清单里没写检查项的服务显示“待配置”，不判失败。',
     passRate: '通过率',
-    failedCheck: (name: string) => `没有通过：${name}`,
+    failedCheck: (name: string, reason?: string) =>
+      reason ? `${name}：${reason}` : `没有通过：${name}`,
     details: '检查明细',
   },
   accept: {

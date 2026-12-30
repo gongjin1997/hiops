@@ -59,6 +59,7 @@ import {
   StatusTag,
   Tag,
   Time,
+  toldFailures,
   useConfirm,
 } from '@/kit'
 
@@ -173,10 +174,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const { active, unresolved, parts, failureCount, failures } = targetProgress(
-    collecting ? [] : steps,
-    picked,
-  )
+  const { active, unresolved, parts, failures } = targetProgress(collecting ? [] : steps, picked)
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
     if (!canControl || !needsResolution(r.status)) return options
@@ -255,12 +253,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   const notices = (
     <>
       {unresolved && !decisions.length && <Notice type="warning">{D.unconfirmedHint}</Notice>}
-      <FailureNotice
-        message={run.errorMessage}
-        total={failureCount}
-        items={failures}
-        onSelect={setPicked}
-      />
+      <FailureNotice message={run.errorMessage} items={failures} onSelect={setPicked} />
     </>
   )
 
@@ -337,7 +330,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 {active && (
                   <TargetFacts
                     target={active.target}
-                    told={failures.some((f) => f.id === active.target.id)}
+                    told={toldFailures(failures).has(active.target.id)}
                     step={steps.length > 1 ? active.step : undefined}
                   />
                 )}
@@ -412,7 +405,6 @@ const legendOrder: Tone[] = ['success', 'processing', 'warning', 'error', 'neutr
 
 function targetProgress(steps: KernelRunStep[], picked?: string) {
   const groups = new Map<string, SegmentPart>()
-  let failureCount = 0
   const failures: FailureItem[] = []
   let unresolved = false
   let active: Located | undefined
@@ -425,14 +417,11 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
       else groups.set(label, { tone, label, count: 1 })
 
       if (tone === 'error') {
-        failureCount++
-        if (failures.length < 3) {
-          failures.push({
-            id: target.id,
-            name: steps.length > 1 ? `${step.name} · ${target.targetKey}` : target.targetKey,
-            reason: target.errorMessage,
-          })
-        }
+        failures.push({
+          id: target.id,
+          name: steps.length > 1 ? `${step.name} · ${target.targetKey}` : target.targetKey,
+          reason: target.errorReason || target.errorMessage,
+        })
       }
 
       const pending = needsResolution(target.status)
@@ -447,7 +436,7 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
   const parts = [...groups.values()].sort(
     (a, b) => legendOrder.indexOf(a.tone) - legendOrder.indexOf(b.tone),
   )
-  return { active, unresolved, parts, failureCount, failures }
+  return { active, unresolved, parts, failures }
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */
@@ -559,7 +548,10 @@ function TargetFacts({
         },
         !!step && { label: D.targetCols.step, value: step.name },
         !!target.errorMessage &&
-          !told && { label: D.targetCols.message, value: target.errorMessage },
+          !told && {
+            label: D.targetCols.message,
+            value: target.errorReason || target.errorMessage,
+          },
       ]}
     />
   )

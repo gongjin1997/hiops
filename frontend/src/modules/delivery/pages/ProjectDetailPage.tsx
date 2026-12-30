@@ -28,7 +28,14 @@ import { useProjectScope, outsideDependencies, selectionMatches } from '../proje
 import L from '../planMessages.json'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
-import { executionPlan, projectSteps, planRows, projectAllows, projectPrechecks } from '../util'
+import {
+  executionPlan,
+  failuresListed,
+  projectSteps,
+  planRows,
+  projectAllows,
+  projectPrechecks,
+} from '../util'
 import s from '../delivery.module.css'
 import {
   Button,
@@ -345,7 +352,10 @@ function ProjectWorkspace({
             readOnly ? (
               DT.readOnlyNote
             ) : activeNode?.gateReason && !activeNode.gateSatisfied ? (
-              <PanelReason reason={activeNode.gateReason} />
+              // 内容顶部已经列出失败的项和原因，这里只说怎样才能往下走
+              <PanelReason
+                reason={failuresListed(project, activeNode) ? DT.failedGate : activeNode.gateReason}
+              />
             ) : undefined
           }
           footer={

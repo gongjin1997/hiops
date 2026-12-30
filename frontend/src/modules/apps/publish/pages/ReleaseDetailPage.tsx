@@ -36,6 +36,7 @@ import {
   SplitPanel,
   StatusBadge,
   Time,
+  toldFailures,
 } from '@/kit'
 
 const R = msg.release.releases
@@ -134,6 +135,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
   }
 
   const running = rel.status === 'queued' || rel.status === 'running'
+  const failures = progress.failures.map((task) => ({
+    id: task.id,
+    name: nodeName(task),
+    reason: task.message,
+  }))
   const parts = [...progress.totals].map(([state, count]) => ({
     ...statusOf('release', state),
     count,
@@ -206,17 +212,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
           <PaneSection>
             <FailureNotice
               total={progress.totals.get('failed')}
-              items={progress.failures.map((task) => ({
-                id: task.id,
-                name: nodeName(task),
-                reason: task.message,
-              }))}
+              items={failures}
               onSelect={setNode}
             />
             <SegmentBar total={nodes.length} parts={parts} />
-            {active && (
-              <TaskFacts task={active} told={progress.failures.some((t) => t.id === active.id)} />
-            )}
+            {active && <TaskFacts task={active} told={toldFailures(failures).has(active.id)} />}
             {earlier.error === 'error' && (
               <Notice
                 type="error"

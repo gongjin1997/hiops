@@ -2799,6 +2799,7 @@ export interface PlanItem {
   diffCategories?: string[];
   durationMs: number;
   envId: string;
+  errorReason?: string;
   executionId?: string;
   executionStatus: string;
   executionStepId?: string;
@@ -3130,6 +3131,7 @@ export interface RecordedCheck {
   message: string;
   name: string;
   passed: boolean;
+  reason?: string;
   target: string;
 }
 
@@ -4201,6 +4203,7 @@ export interface Target {
   batchIndex: number;
   deadline?: string;
   errorMessage?: string;
+  errorReason?: string;
   externalRef?: string;
   finishedAt?: string;
   id: string;

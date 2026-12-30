@@ -303,8 +303,8 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
   fireEvent.click(screen.getAllByRole('button', { name: /受控HTTPS回调通知/ }).at(-1)!)
   expect(await screen.findByText('调用接口')).toBeTruthy()
   expect(screen.getByText('外部')).toBeTruthy()
-  // 失败提示和右栏各写一次
-  expect(screen.getAllByText('接口响应与预期不符，请先核对上游结果')).toHaveLength(2)
+  // 原因只在顶部写一次
+  expect(screen.getAllByText('接口响应与预期不符，请先核对上游结果')).toHaveLength(1)
   expect(screen.queryByText('sendAPI')).toBeNull()
   expect(screen.queryByText('external')).toBeNull()
 
@@ -521,6 +521,7 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
 
   // 4. sendAPI 响应不匹配：同时呈现 HTTP 200 与业务失败说明且不泄露上游正文
   fireEvent.click(screen.getAllByRole('button', { name: /受控接口响应不匹配检查/ }).at(-1)!)
-  expect(await screen.findByText('HTTP 200 · 接口响应与预期不符，请先核对上游结果')).toBeTruthy()
+  expect(await screen.findByText('HTTP 200')).toBeTruthy()
+  expect(screen.getAllByText('接口响应与预期不符，请先核对上游结果')).toHaveLength(1)
   expect(screen.queryByText(/LEAKED_UPSTREAM_BODY/)).toBeNull()
 })

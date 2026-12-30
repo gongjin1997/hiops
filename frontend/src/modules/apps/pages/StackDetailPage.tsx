@@ -33,6 +33,7 @@ import {
   Hint,
   LOADED,
   Loading,
+  LongValue,
   PageLoading,
   Mono,
   ObjectSummary,
@@ -48,6 +49,7 @@ import {
   StatusBadge,
   Tag,
   Time,
+  toldFailures,
 } from '@/kit'
 
 const S = msg.apps.stacks
@@ -69,7 +71,11 @@ const failedTargets = (steps: Step[]) =>
   steps.flatMap((st) =>
     (st.targets ?? [])
       .filter((t) => statusOf('execution', t.status).tone === 'error')
-      .map((t) => ({ id: t.id, name: `${st.name} · ${t.targetKey}`, reason: t.errorMessage })),
+      .map((t) => ({
+        id: t.id,
+        name: `${st.name} · ${t.targetKey}`,
+        reason: t.errorReason || t.errorMessage,
+      })),
   )
 
 export function StackDetailPage() {
@@ -102,7 +108,11 @@ export function StackDetailPage() {
   // 没选过步骤时先打开要处理的：失败的，其次待核对的，再次正在执行的
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? stepInFocus(steps)
   const failures = useMemo(() => failedTargets(steps), [steps])
-  const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
+  const told = useMemo(() => toldFailures(failures), [failures])
+  const logLines = useMemo(
+    () => eventsToLogLines(logsQuery.data?.events ?? [], steps),
+    [logsQuery.data, steps],
+  )
   const settle = canExec && request?.stack === stack ? request?.action : undefined
   const paramEntries = useMemo(
     () =>
@@ -129,7 +139,9 @@ export function StackDetailPage() {
           : rb.exitCode !== undefined
             ? D.targetReadback.exitCode(rb.exitCode)
             : ''
-      return prefix ? `${prefix} · ${target.errorMessage}` : target.errorMessage
+      // 顶部写过原因的不再写一遍，完整的输出在展开行和日志里
+      const reason = told.has(target.id) ? '' : target.errorReason || target.errorMessage
+      return [prefix, reason].filter(Boolean).join(msg.common.titleSep)
     }
     return [
       rb.sha256 ? D.targetReadback.digestShort(middleEllipsis(rb.sha256, 12, 6)) : '',
@@ -141,16 +153,18 @@ export function StackDetailPage() {
       .join(' · ')
   }
 
-  const showTargetReadback = (activeStep?.targets ?? []).some((t) =>
-    hasTargetReadback(readTargetReadback(t, activeStep?.executorType)),
-  )
+  // 说明只有一句时顶部或表格里已经写全，多行的才要展开看
+  const hasDetail = (t: Target) =>
+    hasTargetReadback(readTargetReadback(t, activeStep?.executorType)) ||
+    !!t.errorMessage?.includes('\n')
+  const showTargetReadback = (activeStep?.targets ?? []).some(hasDetail)
 
   const targetExpansion = showTargetReadback
     ? rowExpansion<Target>({
         show: D.targetReadback.showDetail,
         hide: D.targetReadback.hideDetail,
         name: (r) => r.targetKey,
-        can: (r) => hasTargetReadback(readTargetReadback(r, activeStep?.executorType)),
+        can: hasDetail,
         render: (r) => {
           const rb = readTargetReadback(r, activeStep?.executorType)
           const items = [
@@ -172,7 +186,13 @@ export function StackDetailPage() {
               ? [{ label: D.targetReadback.exitCodeLabel, value: <Mono>{rb.exitCode}</Mono> }]
               : []),
             ...(r.errorMessage
-              ? [{ label: D.targetCols.message, value: r.errorMessage, span: 'all' as const }]
+              ? [
+                  {
+                    label: D.targetCols.message,
+                    value: <LongValue text={r.errorMessage} />,
+                    span: 'all' as const,
+                  },
+                ]
               : []),
           ]
           return (

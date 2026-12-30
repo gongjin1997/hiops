@@ -1,8 +1,8 @@
 // 应用部署纯辅助函数：堆栈名生成、步骤排序、事件转日志行（零 UI 依赖）。
 import { msg } from '@/i18n'
 import { labelOf, statusOf } from '@/lib/status'
-import type { StackLogs, Target } from '@/api/schema'
-import type { LogLine } from '@/domain/Log/LogViewer'
+import type { StackLogs, Step, Target } from '@/api/schema'
+import { toLogLines, type LogLine } from '@/domain/Log/LogViewer'
 
 /** 生成默认堆栈名称 job-YYYYMMDD-HHmmss（不调用 toISOString，符合 R5）。 */
 export function generateStackName(now: Date = new Date()): string {
@@ -21,8 +21,14 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   return copy
 }
 
-export function eventsToLogLines(events: StackLogs['events']): LogLine[] {
-  return events.map((ev) => {
+/** 每条写明是哪一步、哪台机器；脚本的整段输出按行拆开，像在说错误的行标红。 */
+export function eventsToLogLines(
+  events: StackLogs['events'],
+  steps: readonly Pick<Step, 'id' | 'name' | 'targets'>[] = [],
+): LogLine[] {
+  const targets = new Map(steps.flatMap((st) => st.targets ?? []).map((t) => [t.id, t.targetKey]))
+  const names = new Map(steps.map((st) => [st.id, st.name]))
+  return events.flatMap((ev) => {
     const level: LogLine['level'] =
       ev.status === 'failed' || ev.eventType.includes('fail')
         ? 'error'
@@ -34,11 +40,24 @@ export function eventsToLogLines(events: StackLogs['events']): LogLine[] {
             ? 'system'
             : 'info'
     const event = labelOf(msg.apps.stacks.eventTypes, ev.eventType, 'apps.stackEvent')
-    return {
-      at: ev.createdAt,
-      text: `[${event} · ${statusOf('execution', ev.status).label}] ${ev.message ?? ''}`.trim(),
-      level,
-    }
+    const [first = '', ...output] = (ev.message ?? '').trimEnd().split(/\r?\n/)
+    const where = [names.get(ev.stepId ?? ''), targets.get(ev.targetId ?? '')]
+      .filter((name) => name && !first.includes(name))
+      .join(' ')
+    return [
+      {
+        at: ev.createdAt,
+        text: [
+          `[${event} · ${statusOf('execution', ev.status).label}]`,
+          where && `(${where})`,
+          first,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        level,
+      },
+      ...(output.length ? toLogLines(output.join('\n')) : []),
+    ]
   })
 }
 

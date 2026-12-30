@@ -73,6 +73,7 @@ import {
   errorContent,
   ErrorState,
   FailureNotice,
+  LongValue,
   Field,
   Form,
   FormDrawer,
@@ -96,6 +97,7 @@ import {
   Textarea,
   TextLink,
   Time,
+  toldFailures,
   TIME_WIDTH,
   useConfirm,
 } from '@/kit'
@@ -706,10 +708,13 @@ const NoteText = ({ value, failed }: { value?: string; failed: boolean }) =>
     <OneLine value={value} />
   )
 
-const runNote: Column<PlanRow> = {
+/** 顶部的提示写过原因的，表格里只留来源 */
+const runNote = (told: ReadonlySet<string>): Column<PlanRow> => ({
   ...planNote,
-  render: (_, r) => <NoteText value={remarkText(r)} failed={r.hexState === 'err'} />,
-}
+  render: (_, r) => (
+    <NoteText value={told.has(r.id) ? r.source : remarkText(r)} failed={r.hexState === 'err'} />
+  ),
+})
 
 const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>) =>
   JSON.stringify([row.serviceName, row.action, row.toVersionId])
@@ -937,7 +942,19 @@ function DeployRunStep({
     return [...list].sort((a, b) => Number(b.hexState === 'err') - Number(a.hexState === 'err'))
   }, [filtered, only])
   // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
-  const failures = items.filter((r) => r.hexState === 'err')
+  const failures = useMemo(
+    () =>
+      items
+        .filter((r) => r.hexState === 'err')
+        .map((row) => ({
+          id: row.id,
+          name: row.target ? `${row.serviceName} ${row.target}` : row.serviceName,
+          reason: row.remark,
+          row,
+        })),
+    [items],
+  )
+  const note = useMemo(() => runNote(toldFailures(failures)), [failures])
   const manualOnly = executionPlan(project).manualOnly
   const manual = (r: PlanItem) =>
     r.action === 'remove' &&
@@ -1066,13 +1083,9 @@ function DeployRunStep({
         </Notice>
       )}
       <FailureNotice
-        items={failures.map((r) => ({
-          id: r.id,
-          name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
-          reason: r.remark,
-        }))}
+        items={failures}
         onSelect={(id) => {
-          const item = failures.find((r) => r.id === id)
+          const item = failures.find((f) => f.id === id)?.row
           if (item?.executionId) navigate(envHref(env, `ops/runs/${enc(item.executionId)}`))
           else if (item?.attempts?.length) setAttemptsItem(item)
           else setState('err')
@@ -1147,7 +1160,7 @@ function DeployRunStep({
             { ...planColumns[1], showFrom: 760 },
             planColumns[2],
             durationColumn(false, project.status),
-            runNote,
+            note,
             {
               key: 'ops',
               title: D.run.cols.actions,
@@ -1235,7 +1248,7 @@ function DeployRunStep({
               optional: true,
               title: D.detail.attemptCols.message,
               ellipsis: true,
-              render: (_, a) => a.message || msg.common.empty,
+              render: (_, a) => (a.message ? <LongValue text={a.message} /> : msg.common.empty),
             },
           ]}
           data={attemptsItem?.attempts ?? []}
@@ -1272,21 +1285,28 @@ function checkState(row: PlanRow) {
   }
 }
 
-// 只显示结构化的检查名称与结论，不展示执行端的原始消息或地址。
+// 只显示检查名称和后端认出来的原因（固定的话加数字），不展示执行端的原始消息或地址。
 function checkRemark(item: PlanRow) {
   if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
   if (item.checkStatus === 'failed') {
     const check = checkEntries(item).find((c) => !c.passed && c.name.trim())
-    return check ? D.verify.failedCheck(check.name.trim()) : D.accept.summary.checksFailed
+    return check
+      ? D.verify.failedCheck(check.name.trim(), check.reason)
+      : D.accept.summary.checksFailed
   }
   if (['waived', 'skipped'].includes(item.checkStatus) && item.waiveReason) return item.waiveReason
   return item.remark
 }
 
-const checkNote: Column<PlanRow> = {
+const checkNote = (told: ReadonlySet<string>): Column<PlanRow> => ({
   ...planNote,
-  render: (_, item) => <NoteText value={checkRemark(item)} failed={checkState(item) === 'err'} />,
-}
+  render: (_, item) => (
+    <NoteText
+      value={told.has(item.id) ? undefined : checkRemark(item)}
+      failed={checkState(item) === 'err'}
+    />
+  ),
+})
 
 function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
   const checks = checkEntries(item)
@@ -1324,6 +1344,7 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
                       label: D.precheck.cols.status,
                       value: c.passed ? checkLabels.ok : checkLabels.err,
                     },
+                    !c.passed && !!c.reason && { label: D.run.cols.remark, value: c.reason },
                     {
                       label: D.run.cols.duration,
                       value: formatMs(ms),
@@ -1482,6 +1503,14 @@ function VerifyStep({
     canExec && projectAllows(project, 'verify') && !(dialing && projectAllows(project, 'start'))
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const rate = verifyPassRate(project.summary) ?? msg.common.empty
+  const failures = items
+    .filter((r) => checkState(r) === 'err')
+    .map((r) => ({
+      id: r.id,
+      name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
+      reason: checkRemark(r),
+    }))
+  const told = toldFailures(failures)
 
   return (
     <div className="flex flex-col gap-4">
@@ -1496,16 +1525,7 @@ function VerifyStep({
           </Button>
         </StepActions>
       )}
-      <FailureNotice
-        items={items
-          .filter((r) => checkState(r) === 'err')
-          .map((r) => ({
-            id: r.id,
-            name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
-            reason: checkRemark(r),
-          }))}
-        onSelect={checks.open}
-      />
+      <FailureNotice items={failures} onSelect={checks.open} />
       <DescriptionList
         layout="inline"
         items={[
@@ -1550,7 +1570,7 @@ function VerifyStep({
               render: (_, r) => checkResult(r),
             },
             durationColumn(true, project.status),
-            checkNote,
+            checkNote(told),
             {
               key: 'ops',
               title: D.run.cols.actions,

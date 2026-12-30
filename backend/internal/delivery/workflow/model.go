@@ -216,6 +216,7 @@ type PlanItem struct {
 	WaivedBy               string               `json:"waivedBy,omitempty" label:"豁免人"`
 	WaivedAt               *time.Time           `json:"waivedAt,omitempty" label:"豁免时间"`
 	LastError              string               `json:"lastError,omitempty" label:"最近错误"`
+	ErrorReason            string               `json:"errorReason,omitempty" label:"失败原因" desc:"从最近错误里挑出的一句，读取时算出来"`
 	DurationMS             int64                `json:"durationMs" label:"耗时毫秒"`
 	StartedAt              *time.Time           `json:"startedAt,omitempty" label:"开始时间"`
 	FinishedAt             *time.Time           `json:"finishedAt,omitempty" label:"结束时间"`

@@ -212,6 +212,21 @@ export function projectPrechecks(project: DeliveryProject) {
   return { targets: [...targets.values()], missing }
 }
 
+/** 这一步的内容顶部已经列出失败的项和原因，卡片脚不用再说是哪些 */
+export function failuresListed(
+  project: Pick<DeliveryProject, 'scenario' | 'summary'>,
+  node: Pick<StepNode, 'key' | 'status'>,
+) {
+  if (node.status !== 'failed') return false
+  const { checksFailed = 0, failedItems = 0 } = project.summary ?? {}
+  if (node.key === 'verify' || (node.key === 'execute' && project.scenario === 'dialingTest'))
+    return checksFailed > 0
+  return ['execute', 'deploy_run'].includes(node.key) && failedItems > 0
+}
+
+/** 失败时只取一句原因，完整的说明在执行历史和日志里 */
+const errorText = (item: Partial<PlanItem>) => (item.errorReason || item.lastError)?.trim()
+
 /** 人工下线的确认理由记在 waiveReason。旧计划的 reason 在确认后可能仍要求点击确认。 */
 export function planItemRemark(item: Partial<PlanItem>): string {
   const transfer = item.pendingTransfer
@@ -221,7 +236,7 @@ export function planItemRemark(item: Partial<PlanItem>): string {
         transfer.filename || transfer.artifactId,
         transfer.attemptCount,
       ),
-      item.lastError?.trim(),
+      errorText(item),
     ]
       .filter(Boolean)
       .join(msg.common.titleSep)
@@ -231,10 +246,10 @@ export function planItemRemark(item: Partial<PlanItem>): string {
     !item.scriptName &&
     ['succeeded', 'succeeded_with_warnings'].includes(item.executionStatus ?? '')
   ) {
-    return item.waiveReason?.trim() || item.lastError?.trim() || ''
+    return item.waiveReason?.trim() || errorText(item) || ''
   }
   if (item.action === 'skip' && item.reason?.trim()) return item.reason.trim()
-  return item.lastError?.trim() || item.reason?.trim() || item.waiveReason?.trim() || ''
+  return errorText(item) || item.reason?.trim() || item.waiveReason?.trim() || ''
 }
 
 const run = msg.delivery.run

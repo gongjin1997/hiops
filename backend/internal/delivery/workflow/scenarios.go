@@ -286,7 +286,7 @@ func firstExecFailure(items []PlanItem) string {
 	if first == nil {
 		return ""
 	}
-	what := strings.TrimSpace(first.LastError)
+	what := execution.FailureReason(first.LastError)
 	if what == "" {
 		what = map[string]string{execution.StatusFailed: "执行失败", execution.StatusCancelled: "执行已取消", execution.StatusUnconfirmed: "结果待核对", execution.StatusManualIntervention: "需要人工处理"}[first.ExecutionStatus]
 	}

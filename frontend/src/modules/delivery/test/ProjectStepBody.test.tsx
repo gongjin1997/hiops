@@ -831,7 +831,9 @@ describe('交付工程调测豁免', () => {
     if (step === 'verify') {
       const line = row(/node-api/).textContent
       expect(line).toContain('不通过')
-      expect(line).toContain('没有通过：订单进程')
+      // 原因在顶部写一次，行里不重复
+      expect(screen.getByRole('alert').textContent).toContain('没有通过：订单进程')
+      expect(line).not.toContain('订单进程')
       expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
     }
     fireEvent.click(button()!)
@@ -878,7 +880,7 @@ describe('交付工程调测豁免', () => {
     renderProject({ ...state, planItems: [{ ...failed, ...kind }] }, 'verify')
     const line = row(/node-api/).textContent
     expect(line).toContain('不通过')
-    expect(line).toContain('没有通过：订单进程')
+    expect(screen.getByRole('alert').textContent).toContain('没有通过：订单进程')
     expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
     fireEvent.click(button()!)
     expect(within(await screen.findByRole('dialog')).getByText(/只豁免本次调测/)).toBeTruthy()

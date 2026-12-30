@@ -264,12 +264,14 @@ type Target struct {
 	Receipt      json.RawMessage `json:"receipt,omitempty"`
 	Output       json.RawMessage `json:"output,omitempty"`
 	ErrorMessage string          `json:"errorMessage,omitempty"`
-	NextRetryAt  *time.Time      `json:"nextRetryAt,omitempty"`
-	Deadline     *time.Time      `json:"deadline,omitempty"`
-	StartedAt    *time.Time      `json:"startedAt,omitempty"`
-	FinishedAt   *time.Time      `json:"finishedAt,omitempty"`
-	UpdatedAt    time.Time       `json:"updatedAt"`
-	Attempts     []Attempt       `json:"attempts,omitempty"`
+	// ErrorReason 是从 ErrorMessage 里挑出的一句原因，读取时算出来，不入库。
+	ErrorReason string     `json:"errorReason,omitempty"`
+	NextRetryAt *time.Time `json:"nextRetryAt,omitempty"`
+	Deadline    *time.Time `json:"deadline,omitempty"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	Attempts    []Attempt  `json:"attempts,omitempty"`
 }
 
 // Attempt represents one immutable execution attempt in exec_attempts.

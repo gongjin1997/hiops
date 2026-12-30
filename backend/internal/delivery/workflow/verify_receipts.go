@@ -83,6 +83,8 @@ type RecordedCheck struct {
 	CheckOutcome
 	CheckIndex *int `json:"checkIndex"`
 	Attempt    int  `json:"attempt,omitempty"`
+	// Reason 是没通过的原因，只由固定的话和数字组成，可以直接显示。
+	Reason string `json:"reason,omitempty"`
 }
 
 // VerificationDetails is shared by the receipt writer and project detail.
@@ -121,6 +123,9 @@ func (d *VerificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome
 		return *c.CheckIndex - position
 	})
 	record := RecordedCheck{CheckOutcome: out, CheckIndex: meta.CheckIndex, Attempt: attempt}
+	if !out.Passed {
+		record.Reason = CheckReason(out.Message)
+	}
 	if found {
 		old := d.Checks[idx]
 		if old.Attempt > attempt || old.Attempt == attempt && old.CheckOutcome == out {

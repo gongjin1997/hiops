@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/user"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	okSrc := "echo ok\nexit 0\n"
 	fail42Src := "echo fail42\nexit 42\n"
 	sleepSrc := "sleep 5\n"
+	longSrc := "echo first line\ni=0\nwhile [ $i -lt 4000 ]; do echo \"copy file $i\"; i=$((i+1)); done\necho 'port 6379 already in use'\nexit 7\n"
 	entries := []agentproto.SignedScriptEntry{
 		{
 			ScriptID: "s-ok", ScriptName: "ok", Environment: "prod",
@@ -62,6 +64,12 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 			ScriptID: "s-sleep", ScriptName: "sleep", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(sleepSrc), Content: sleepSrc,
+			Parameters: map[string]string{},
+		},
+		{
+			ScriptID: "s-long", ScriptName: "long", Environment: "prod",
+			ExecuteUser: currentUser.Username, ScriptType: "shell",
+			Digest: agentproto.ScriptContentDigest(longSrc), Content: longSrc,
 			Parameters: map[string]string{},
 		},
 	}
@@ -164,5 +172,18 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	})
 	if resUnreg.Success || resUnreg.Canceled || resUnreg.ExitCode != nil {
 		t.Fatalf("unregistered result = %+v, want Success=false ExitCode=nil", resUnreg)
+	}
+
+	// 6. 输出很长时开头和结尾都在，原因不会被截掉，整段仍在平台收下的长度之内。
+	resLong, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
+		Kind: "runscript", Environment: "prod",
+		User: currentUser.Username, ScriptType: "shell",
+		ScriptDigest: entries[3].Digest, Timeout: 20,
+	})
+	if resLong.ExitCode == nil || *resLong.ExitCode != 7 || len(resLong.Message) > 8192 ||
+		!strings.Contains(resLong.Message, "first line\ncopy file 0\n") ||
+		!strings.HasSuffix(resLong.Message, "copy file 3999\nport 6379 already in use") ||
+		strings.Count(resLong.Message, "中间省略") != 1 {
+		t.Fatalf("long output kept %d bytes, exit %v, message %q", len(resLong.Message), resLong.ExitCode, resLong.Message)
 	}
 }
