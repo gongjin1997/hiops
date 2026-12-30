@@ -77,7 +77,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	if err := ValidateProjectCommandState("verify", proj.Status, proj.PlanFrozen); err != nil {
+	if err := proj.ValidateCommand("verify"); err != nil {
 		return Project{}, err
 	}
 	// A new check replaces the active run binding. Retain the old one

@@ -203,7 +203,7 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old, work
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := ValidateProjectCommandState(command, locked.Status, locked.PlanFrozen); err != nil {
+	if err := locked.ValidateCommand(command); err != nil {
 		return nil, nil, err
 	}
 	current, err := loadPlanItemsForUpdate(ctx, tx, locked.EnvID, locked.ID)

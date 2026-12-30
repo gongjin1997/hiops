@@ -11,74 +11,51 @@ import (
 	"hiops/internal/httpx"
 )
 
-// 每条命令在持有工程行锁时，按同一张表确认能否从当前状态执行。
-var commandAllowedStatuses = map[string]map[string]bool{
-	"plan":    {StatusDraft: true, StatusPlanned: true},
-	"start":   {StatusPlanned: true},
-	"retry":   {StatusFailed: true, StatusStopped: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
-	"skip":    {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
-	"waive":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
-	"verify":  {StatusPlanned: true, StatusPendingVerification: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
-	"abandon": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept":  {StatusPendingVerification: true, StatusPendingAcceptance: true, StatusPlanned: true, StatusFailed: true},
-	"replan":  {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
-	"stop":    {StatusRunning: true, StatusVerifying: true},
+// 详情与持锁写入共用状态规则。实例资格、预检和参数另按当前操作范围核对。
+type commandRule struct {
+	label    string
+	statuses []string
 }
 
-var commandChineseLabel = map[string]string{
-	"plan":    "生成计划",
-	"start":   "开始执行",
-	"retry":   "重试未完成项",
-	"skip":    "跳过计划项",
-	"waive":   "豁免计划项",
-	"verify":  "执行调测",
-	"abandon": "放弃工程",
-	"accept":  "验收工程",
-	"replan":  "重新规划",
-	"stop":    "停止执行",
+func allow(label string, statuses ...string) commandRule { return commandRule{label, statuses} }
+
+var commands = map[string]commandRule{
+	"plan":    allow("生成计划", StatusDraft, StatusPlanned),
+	"start":   allow("开始执行", StatusPlanned),
+	"retry":   allow("重试未完成项", StatusFailed, StatusStopped, StatusPendingVerification, StatusPendingAcceptance),
+	"skip":    allow("跳过计划项", StatusPlanned, StatusStopped, StatusFailed, StatusPendingVerification, StatusPendingAcceptance),
+	"waive":   allow("豁免计划项", StatusPlanned, StatusStopped, StatusFailed, StatusVerifyFailed, StatusPendingVerification, StatusPendingAcceptance),
+	"verify":  allow("执行调测", StatusPlanned, StatusPendingVerification, StatusPendingAcceptance, StatusVerifyFailed, StatusFailed, StatusStopped),
+	"abandon": allow("放弃工程", StatusDraft, StatusPlanned, StatusStopped, StatusVerifyFailed, StatusPendingVerification, StatusPendingAcceptance, StatusFailed),
+	"accept":  allow("验收工程", StatusPendingVerification, StatusPendingAcceptance, StatusPlanned, StatusFailed),
+	"replan":  allow("重新规划", StatusPlanned, StatusFailed, StatusStopped),
+	"stop":    allow("停止执行", StatusRunning, StatusVerifying),
 }
 
-// ValidateProjectCommandState checks whether command is allowed in the project's
-// current status and freeze state, returning a 409 GateError when disallowed (B06).
-func ValidateProjectCommandState(command, status string, planFrozen bool) error {
-	if command == "plan" && planFrozen {
-		return &GateError{
-			Status:  http.StatusConflict,
-			Message: "交付计划已冻结，不能重新生成计划",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_frozen",
-				Message: "计划已冻结或已启动执行，请使用重新规划或新建工程",
-			}},
-		}
+func (p *Project) supports(command string) bool {
+	return !(command == "plan" && p.PlanFrozen) && slices.Contains(commands[command].statuses, p.Status)
+}
+
+// ValidateCommand reports a state conflict after a stale or invalid action.
+func (p *Project) ValidateCommand(command string) error {
+	if p.supports(command) {
+		return nil
 	}
-	allowed, ok := commandAllowedStatuses[command]
+	rule, ok := commands[command]
 	if !ok {
-		return &GateError{
-			Status:  http.StatusBadRequest,
-			Message: fmt.Sprintf("未知交付工程命令: %s", command),
-		}
+		return &GateError{Status: http.StatusBadRequest, Message: "未知交付工程命令"}
 	}
-	if !allowed[status] {
-		label := commandChineseLabel[command]
-		if label == "" {
-			label = command
-		}
-		code := "invalid_project_state"
-		if status == StatusRunning {
-			code = "execution_in_flight"
-		} else if status == StatusAccepted || status == StatusAbandoned {
-			code = "project_finished"
-		}
-		return &GateError{
-			Status:  http.StatusConflict,
-			Message: fmt.Sprintf("工程当前处于“%s”状态，不允许执行“%s”", status, label),
-			Violations: []httpx.GateViolation{{
-				Code:    code,
-				Message: fmt.Sprintf("当前状态（%s）不支持%s操作", status, label),
-			}},
-		}
+	code, reason := "invalid_project_state", "工程状态已变化，请刷新后核对可用操作"
+	switch {
+	case p.closed():
+		code, reason = "project_finished", "工程已结束，只能查看交付记录"
+	case p.supports("stop"):
+		code, reason = "execution_in_flight", "工程正在执行或调测，请等待结束或先停止执行"
+	case command == "plan" && p.PlanFrozen:
+		code, reason = "plan_frozen", "计划已冻结，请先核对已完成的实例再重新规划"
 	}
-	return nil
+	return &GateError{Status: http.StatusConflict, Message: "无法" + rule.label + "。" + reason,
+		Violations: []httpx.GateViolation{{Code: code, Message: reason}}}
 }
 
 func scenarioStep(key, label, description string, children ...StepTemplate) StepTemplate {

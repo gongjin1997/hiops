@@ -48,7 +48,8 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 
 	for cmd, allowSet := range expectedAllowed {
 		for _, st := range allStatuses {
-			err := workflow.ValidateProjectCommandState(cmd, st, false)
+			p := workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Status: st}}
+			err := p.ValidateCommand(cmd)
 			wantOK := allowSet[st]
 			if wantOK && err != nil {
 				t.Errorf("command=%s status=%s: expected allowed, got err=%v", cmd, st, err)
@@ -66,11 +67,12 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		}
 	}
 	// Frozen plan must reject "plan" even if status is planned.
-	if err := workflow.ValidateProjectCommandState("plan", workflow.StatusPlanned, true); err == nil {
+	frozen := workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Status: workflow.StatusPlanned}, PlanFrozen: true}
+	if err := frozen.ValidateCommand("plan"); err == nil {
 		t.Error("command=plan with planFrozen=true must be rejected")
 	}
 	// Z5: retired "approve" command must be rejected as unknown (400).
-	if err := workflow.ValidateProjectCommandState("approve", workflow.StatusPlanned, false); err == nil {
+	if err := frozen.ValidateCommand("approve"); err == nil {
 		t.Error("Z5: command=approve must be rejected")
 	}
 }

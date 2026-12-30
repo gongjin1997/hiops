@@ -328,7 +328,7 @@ func (p *Project) setClosureState(report, deployment, verification string) {
 }
 
 func (p Project) canAbandon() bool {
-	return p.AcceptanceReportID == "" && !p.hasUnsettledRun && commandAllowedStatuses["abandon"][p.Status]
+	return p.AcceptanceReportID == "" && !p.hasUnsettledRun && p.supports("abandon")
 }
 
 func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
@@ -496,7 +496,7 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 	proj := ec.Project
 	proj.PrecheckPassed = ec.precheckPassed
 	proj.StepTree = EvaluateStepTree(ec)
-	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
+	proj.AllowedActions = proj.availableCommands(summary, ec.PrecheckOK && ec.ParamsValid)
 	if slices.Contains(proj.AllowedActions, "start") || slices.Contains(proj.AllowedActions, "retry") || slices.Contains(proj.AllowedActions, "verify") {
 		proj.ExecutionRevision = executionRevision(proj, proj.PlanItems)
 	}
@@ -978,7 +978,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
 	if err := checkUnconfirmedItems(preItems); err != nil {
 		return Project{}, err
 	}
-	if err := ValidateProjectCommandState("retry", preProj.Status, preProj.PlanFrozen); err != nil {
+	if err := preProj.ValidateCommand("retry"); err != nil {
 		return Project{}, err
 	}
 
@@ -1316,17 +1316,7 @@ func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, r
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "工程存在在途执行，请先停止执行",
-			Violations: []httpx.GateViolation{{
-				Code:    "execution_in_flight",
-				Message: "请先停止执行并等待节点确认后再放弃工程",
-			}},
-		}
-	}
-	if err := ValidateProjectCommandState("abandon", proj.Status, proj.PlanFrozen); err != nil {
+	if err := proj.ValidateCommand("abandon"); err != nil {
 		return Project{}, err
 	}
 	if err := proj.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
@@ -1370,7 +1360,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	if preProj.Status == StatusAccepted {
 		return s.GetAcceptanceReport(ctx, envID, projectID)
 	}
-	if err := ValidateProjectCommandState("accept", preProj.Status, preProj.PlanFrozen); err != nil {
+	if err := preProj.ValidateCommand("accept"); err != nil {
 		return AcceptanceReport{}, err
 	}
 
@@ -1383,7 +1373,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		_ = tx.Rollback()
 		return s.GetAcceptanceReport(ctx, envID, projectID)
 	}
-	if err := ValidateProjectCommandState("accept", proj.Status, proj.PlanFrozen); err != nil {
+	if err := proj.ValidateCommand("accept"); err != nil {
 		return AcceptanceReport{}, err
 	}
 	if proj.Scenario != preProj.Scenario || proj.Product != preProj.Product || proj.PlanDigest != preProj.PlanDigest ||
@@ -1514,44 +1504,36 @@ func (p *Project) itemActions(it *PlanItem, pendingRemoval bool) []string {
 		return nil
 	}
 	var actions []string
-	if commandAllowedStatuses["skip"][p.Status] && canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+	if p.supports("skip") && canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
 		actions = append(actions, "skip")
 	}
-	if commandAllowedStatuses["waive"][p.Status] && canWaiveItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+	if p.supports("waive") && canWaiveItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
 		actions = append(actions, "waive")
 	}
 	return actions
 }
 
-func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []string {
-	if proj.closed() {
-		return []string{}
+func (p *Project) availableCommands(sum ProjectSummary, precheckOK bool) []string {
+	if p.closed() {
+		return nil
 	}
 	var actions []string
-	if command := proj.planCommand(proj.PlanItems); !proj.hasUnsettledRun && sum.UnconfirmedItems == 0 &&
-		commandAllowedStatuses[command][proj.Status] && (command == "plan" || proj.PlanDigest != "") {
-		actions = append(actions, command)
+	offer := func(command string, ready bool) {
+		if ready && p.supports(command) {
+			actions = append(actions, command)
+		}
 	}
-	hasPlan := proj.PlanDigest != "" && len(proj.PlanItems) != 0
-	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)
-	dependenciesReady := proj.dependenciesReady()
-	if dependenciesReady && hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
-		!sum.manualConfirmation && proj.Scenario != ScenarioDialingTest {
-		actions = append(actions, "start")
-	}
-	if canVerify && commandAllowedStatuses["verify"][proj.Status] {
-		actions = append(actions, "verify")
-	}
-	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
-		actions = append(actions, "stop")
-	}
-	if dependenciesReady && !proj.NeedsReplan && !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
-		actions = append(actions, "retry")
-	}
-	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
-		actions = append(actions, "accept")
-	}
-	if proj.canAbandon() {
+	hasPlan := p.PlanDigest != "" && len(p.PlanItems) > 0
+	settled := !p.hasUnsettledRun && sum.UnconfirmedItems == 0
+	canDeploy := settled && p.Scenario != ScenarioDialingTest && p.dependenciesReady()
+	plan := p.planCommand(p.PlanItems)
+	offer(plan, settled && (plan == "plan" || p.PlanDigest != ""))
+	offer("start", canDeploy && hasPlan && precheckOK && !sum.manualConfirmation)
+	offer("verify", hasPlan && !p.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(*p, p.PlanItems))
+	offer("stop", true)
+	offer("retry", canDeploy && !p.NeedsReplan && slices.ContainsFunc(p.PlanItems, retryableItem))
+	offer("accept", sum.CanAccept)
+	if p.canAbandon() {
 		actions = append(actions, "abandon")
 	}
 	return actions

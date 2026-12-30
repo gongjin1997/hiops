@@ -163,7 +163,7 @@ func (p Project) checkUpdatedAt(expected *time.Time) error {
 // A replan can be unfrozen and still carry successful work from a previous
 // run. Only proposals without execution evidence can be replaced by an edit.
 func (p Project) editablePlan() bool {
-	return commandAllowedStatuses["plan"][p.Status] && !p.PlanFrozen &&
+	return p.supports("plan") &&
 		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
 }
 

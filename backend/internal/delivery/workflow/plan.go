@@ -71,7 +71,7 @@ func (s *Service) planSnapshot(ctx context.Context, envID, projectID, command st
 		return Project{}, nil, err
 	}
 	if command != "" {
-		if err := ValidateProjectCommandState(command, p.Status, p.PlanFrozen); err != nil {
+		if err := p.ValidateCommand(command); err != nil {
 			return Project{}, nil, err
 		}
 	}
@@ -108,7 +108,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req
 		return DeliveryPlan{}, err
 	}
 	command := before.planCommand(old)
-	if err := ValidateProjectCommandState(command, before.Status, before.PlanFrozen); err != nil {
+	if err := before.ValidateCommand(command); err != nil {
 		return DeliveryPlan{}, err
 	}
 	if command == "replan" && (req.ExpectedProjectUpdatedAt == nil || before.PlanDigest == "") {

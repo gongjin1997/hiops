@@ -41,7 +41,7 @@ func precheckServices(items []PlanItem) map[string]map[string]struct{} {
 // 依赖按服务判断。重试时仍以完整计划确定范围，不能把未重试的前置项误认为计划外服务。
 // 仅执行时锁定实际采用的台账记录。工程详情只读同一快照，后续调测和验收不重新解释过去的选择。
 func (p Project) reviewDependencies(ctx context.Context, tx *sql.Tx, items []PlanItem, lock bool) ([]OutsideDependency, error) {
-	if !p.plansTargets() || (!commandAllowedStatuses["start"][p.Status] && !commandAllowedStatuses["retry"][p.Status]) {
+	if !p.plansTargets() || (!p.supports("start") && !p.supports("retry")) {
 		return nil, nil
 	}
 	planned := make(map[string]bool, len(items))

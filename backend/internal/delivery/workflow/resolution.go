@@ -88,7 +88,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 	if err := req.checkProjectSnapshot(before); err != nil {
 		return Project{}, err
 	}
-	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
+	if before.closed() {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能处理待核对项"}
 	}
 	if item.run == "" || item.step == "" || item.run != before.ExecutionRunID {
