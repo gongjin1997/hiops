@@ -25,6 +25,7 @@ import {
   Button,
   ConfirmProvider,
   ForbiddenState,
+  PageLoading,
   Notice,
   Tag,
   Mono,
@@ -47,7 +48,8 @@ const ST = {
 }
 
 export function DeploymentsPage() {
-  const s = useAccess(useRequiredEnvId())
+  const { loading, scope: s } = useAccess(useRequiredEnvId())
+  if (loading) return <PageLoading />
   if (!s) return <ForbiddenState />
   return (
     <ConfirmProvider key={s.key}>

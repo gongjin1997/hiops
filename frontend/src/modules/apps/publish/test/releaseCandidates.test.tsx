@@ -5,6 +5,7 @@ import { fieldEl } from '@/testing/field'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
@@ -24,6 +25,7 @@ let releasesPages: Record<string, { items: object[]; nextCursor?: string }> = {}
 function mount(
   permissions = ['release.release:execute', 'env.settings:read'],
   envClass: 'production' | 'staging' = 'production',
+  prepare?: (client: QueryClient) => void,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -40,6 +42,7 @@ function mount(
     ],
   })
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '南区验证', class: envClass }])
+  prepare?.(client)
   render(
     <TestShell>
       <QueryClientProvider client={client}>
@@ -57,6 +60,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
+  return client
 }
 
 beforeEach(() => {
@@ -131,6 +135,69 @@ async function choose(name: string, option: string) {
     fireEvent.click(choice)
   })
 }
+
+it.each([true, false])('等待缓存权限复核再取部署记录，保留权限 %s', async (allowed) => {
+  let resume!: () => void
+  const updated = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  mount(undefined, 'staging', (client) => {
+    const queryKey = authKeys.navigation('lab')
+    const initial = client.getQueryData(queryKey)
+    void client.fetchQuery({
+      queryKey,
+      staleTime: 0,
+      queryFn: async () => {
+        await updated
+        return allowed ? initial : { environmentId: 'lab', permissions: [] }
+      },
+    })
+  })
+  expect(screen.queryByText('快速发布')).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
+  await act(async () => {
+    resume()
+  })
+  if (allowed) {
+    expect(await screen.findByRole('button', { name: '快速发布' })).toBeTruthy()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toContain('/deploy/records')
+  } else {
+    await screen.findByText(msg.shell.states.forbiddenBlockTitle)
+    expect(screen.queryByText('快速发布')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  }
+})
+
+it('同一用户后台核对权限保留发布草稿，撤权后清除', async () => {
+  const client = mount()
+  fireEvent.click(screen.getByRole('button', { name: '快速发布' }))
+  fireEvent.change(fieldEl('name')!, { target: { value: '正在填写' } })
+  const queryKey = authKeys.navigation('lab')
+  const initial = client.getQueryData(queryKey)
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const refresh = client.fetchQuery({
+    queryKey,
+    staleTime: 0,
+    queryFn: async () => {
+      await pending
+      return initial
+    },
+  })
+  await act(async () => {
+    finish()
+    await refresh
+  })
+  expect(screen.getByDisplayValue('正在填写')).toBeTruthy()
+  act(() => {
+    client.setQueryData(queryKey, { environmentId: 'lab', permissions: [] })
+  })
+  await screen.findByText(msg.shell.states.forbiddenBlockTitle)
+  expect(screen.queryByDisplayValue('正在填写')).toBeNull()
+})
 
 it('发布名称按字节校验，超限先提示并保持草稿，修正后才确认生产环境', async () => {
   mount()

@@ -23,6 +23,7 @@ import {
   ErrorState,
   FailureNotice,
   ForbiddenState,
+  PageLoading,
   Hint,
   Loading,
   LogPane,
@@ -44,7 +45,8 @@ const D = R.detailPage
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId()
   const { id } = useParams<{ id: string }>()
-  const identity = useAccess(env)
+  const { loading, scope: identity } = useAccess(env)
+  if (loading) return <PageLoading />
   if (!identity || !id) return <ForbiddenState />
   return (
     <ConfirmProvider key={identity.key + id}>
