@@ -24,7 +24,7 @@ const commandPath = "/environments/{environment}/ops/commands"
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Operations: map[string]openapi.OperationOverride{
-		"POST " + commandPath: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
+		"POST " + commandPath: {SuccessStatus: "202", QueryParameters: jobKeyHeader(),
 			Description: "按当前登记执行脚本，未声明用户参数时可以省略 params。参数须为普通非敏感文本，不得提交凭据或覆盖平台变量。单值最多 2048 字节。"},
 	}})
 }
@@ -46,7 +46,7 @@ type OpsCommandRequest struct {
 func (s *Service) commandRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: commandPath, Permission: perm.PermOpsCommandExecute,
 		Scope: httpx.ScopeEnvironment, Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommand",
-		Summary: "按已登记脚本和参数声明执行命令", Request: OpsCommandRequest{}},
+		Summary: "按已登记脚本和参数声明执行命令", Request: OpsCommandRequest{}, Response: execution.Run{}},
 		s.sourceJob(perm.PermOpsCommandExecute, s.admitCommand))
 }
 

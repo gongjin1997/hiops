@@ -28,7 +28,7 @@ func init() {
 		Name: "ops_jobs_v1",
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{environment}/ops/file-collect/directories":                    {SuccessStatus: "201"},
-			"POST /environments/{environment}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(), Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
+			"POST /environments/{environment}/ops/file-collect":                                {SuccessStatus: "202", QueryParameters: jobKeyHeader(), Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
 			"GET /environments/{environment}/ops/file-collect/{run}/targets/{target}/download": {SuccessMediaTypes: []string{"application/octet-stream"}, ErrorStatuses: map[string]string{"410": "文件已过期"}, Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
 			"POST /environments/{environment}/ops/accounts":                                    {SuccessStatus: "201"},
 			"GET /environments/{environment}/ops/accounts": {
@@ -95,7 +95,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, AsyncAccepted: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.sourceJob(perm.PermOpsCollectExecute, s.admitCollection))
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, AsyncAccepted: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}, Response: execution.Run{}}, s.sourceJob(perm.PermOpsCollectExecute, s.admitCollection))
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Response: ExecutionAccountView{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)

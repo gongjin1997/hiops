@@ -1583,23 +1583,6 @@ export interface ExecutionRecordView {
   typeLabel: string;
 }
 
-export interface ExecutionRun {
-  actor?: string;
-  actorType?: string;
-  createdAt: string;
-  envId: string;
-  errorMessage?: string;
-  finishedAt?: string;
-  id: string;
-  kind: string;
-  manualReason?: string;
-  name?: string;
-  serviceName?: string;
-  sourceRef?: string;
-  startedAt?: string;
-  status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
-}
-
 export interface FailedPrecheckSummary {
   createdAt: string;
   envId: string;
@@ -3440,7 +3423,7 @@ export interface Run {
   serviceName?: string;
   sourceRef?: string;
   startedAt?: string;
-  status: string;
+  status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
   steps?: Step[];
   summary?: Record<string, unknown>;
   updatedAt: string;

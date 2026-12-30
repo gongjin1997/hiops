@@ -15,7 +15,7 @@ import { ConfirmProvider } from '@/kit'
 
 const base = '/api/v1/environments/lab'
 
-function run(status: string, targetStatus = status): KernelRun {
+function run(status: KernelRun['status'], targetStatus: string = status): KernelRun {
   const updatedAt = new Date().toISOString()
   return {
     id: 'r',
@@ -188,7 +188,7 @@ it('仍有目标需核对时优先打开它，禁止夹带重试，用户选择�
   expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
 })
 
-it.each(['manual_intervention', 'failed', 'cancelled'])(
+it.each(['manual_intervention', 'failed', 'cancelled'] as const)(
   '整体状态为 %s 且仍有待核对目标，不提供内核会拒绝的整次重试',
   async (status) => {
     mount(run(status, 'unconfirmed'))

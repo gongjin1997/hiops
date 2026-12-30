@@ -18,36 +18,10 @@ import (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "execution",
-		Schemas: map[string]any{
-			"ExecutionRun": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":           map[string]any{"type": "string"},
-					"envId":        map[string]any{"type": "string"},
-					"kind":         map[string]any{"type": "string"},
-					"name":         map[string]any{"type": "string"},
-					"serviceName":  map[string]any{"type": "string"},
-					"sourceRef":    map[string]any{"type": "string"},
-					"actor":        map[string]any{"type": "string"},
-					"actorType":    map[string]any{"type": "string"},
-					"status":       map[string]any{"type": "string", "enum": []string{StatusPending, StatusRunning, StatusSucceeded, StatusSucceededWithWarnings, StatusFailed, StatusUnconfirmed, StatusManualIntervention, StatusSkipped, StatusCancelled}},
-					"errorMessage": map[string]any{"type": "string"},
-					"manualReason": map[string]any{"type": "string"},
-					"createdAt":    map[string]any{"type": "string", "format": "date-time"},
-					"startedAt":    map[string]any{"type": "string", "format": "date-time"},
-					"finishedAt":   map[string]any{"type": "string", "format": "date-time"},
-				},
-				"required": []string{"id", "envId", "kind", "status", "createdAt"},
-			},
-		},
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{environment}/executions": {
-				Summary:        "创建统一执行内核运行实例（异步返回 202）",
-				ResponseSchema: "ExecutionRun", SuccessStatus: "202",
-			},
-			"GET /environments/{environment}/executions/{id}": {
-				Summary:        "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
-				ResponseSchema: "ExecutionRun",
+				Summary:       "创建统一执行内核运行实例（异步返回 202）",
+				SuccessStatus: "202",
 			},
 			"GET /environments/{environment}/executions/{id}/events": {
 				QueryParameters: []map[string]any{
@@ -68,7 +42,7 @@ func init() {
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{environment}/executions", Request: ExecutionCreateRequest{},
+		Pattern: "/environments/{environment}/executions", Request: ExecutionCreateRequest{}, Response: Run{},
 		Permission: perm.PermDeployStackExecute,
 		Scope:      httpx.ScopeEnvironment,
 		Idempotent: true,
@@ -76,8 +50,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleCreateRun)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{environment}/executions/{id}",
+		Method:  http.MethodGet,
+		Pattern: "/environments/{environment}/executions/{id}", Response: Run{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		Summary:    "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",

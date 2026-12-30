@@ -27,7 +27,24 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 	doc.Operation("GET /environments/{environment}/executions")
 	doc.Operation("GET /environments/{environment}/ops/jobs/{id}")
-	doc.Operation("GET /environments/{environment}/executions/{id}/events")
+	events := doc.Operation("GET /environments/{environment}/executions/{id}/events")
+	feed := events["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	if len(feed) != 1 || feed["text/event-stream"] == nil {
+		t.Fatal("execution events have a JSON response")
+	}
+	for route, code := range map[string]string{
+		"GET /environments/{environment}/executions/{id}":    "200",
+		"POST /environments/{environment}/executions":        "202",
+		"POST /environments/{environment}/ops/commands":      "202",
+		"POST /environments/{environment}/ops/file-dispatch": "202",
+		"POST /environments/{environment}/ops/file-collect":  "202",
+	} {
+		resp := doc.Operation(route)["responses"].(map[string]any)[code].(map[string]any)
+		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if schema["$ref"] != "#/components/schemas/Run" {
+			t.Errorf("%s: divergent receipt: %v", route, schema)
+		}
+	}
 	doc.Operation("GET /environments/{environment}/ops/scripts")
 	doc.Operation("GET /environments/{environment}/ops/scripts/candidates")
 	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")

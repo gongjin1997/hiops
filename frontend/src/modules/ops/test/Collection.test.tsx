@@ -44,7 +44,7 @@ const responseHeaders = {
   ETag: '"' + file.sha256 + '"',
 }
 
-function run(status = 'succeeded', output: unknown = file): KernelRun {
+function run(status: KernelRun['status'] = 'succeeded', output: unknown = file): KernelRun {
   const updatedAt = new Date().toISOString()
   return {
     id: 'r',
@@ -184,7 +184,9 @@ it('只认目标 output 与当前环境、执行和逐机绑定，不信任其�
     'skipped',
     'other',
   ]) {
-    expect(results(run(status))[0].file).toBeUndefined()
+    const record = run()
+    record.steps![0].targets![0].status = status
+    expect(results(record)[0].file).toBeUndefined()
   }
   for (const changes of [{ id: 'other' }, { envId: 'other' }, { kind: 'release' }])
     expect(results({ ...run(), ...changes })).toEqual([])
@@ -449,7 +451,7 @@ it('旧控制步骤成功但无逐机文件时不显示成功或下载', async (
   expect(download()).toBeNull()
 })
 
-it.each(['failed', 'unconfirmed', 'manual_intervention'])(
+it.each(['failed', 'unconfirmed', 'manual_intervention'] as const)(
   '%s 不开放通用重试、确认成功或下载',
   async (status) => {
     mount({ detail: run(status) })

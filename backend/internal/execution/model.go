@@ -1,10 +1,6 @@
-// Package execution implements the unified platform execution kernel (方案 6.7, P5-15).
-//
-// All execution paths (delivery plans, template deployments, releases, workflows,
-// ops jobs, service checks, and container deployments) share one DAG state machine,
-// pluggable StepExecutor registry, service-instance target locks, configurable failure
-// policies, per-execution locking, append-only SSE event stream, and audited manual
-// resolution actions.
+// Package execution runs deployment templates, product delivery and operations
+// jobs. Each run shares step dependencies, target locks and execution events.
+// Workflow orchestration and software releases keep their own state machines.
 package execution
 
 import (
@@ -211,7 +207,7 @@ type Run struct {
 	ParentRunID    string          `json:"parentRunId,omitempty"`
 	Actor          string          `json:"actor"`
 	ActorType      string          `json:"actorType"`
-	Status         string          `json:"status"`
+	Status         string          `json:"status" enum:"pending,running,succeeded,succeeded_with_warnings,failed,unconfirmed,manual_intervention,skipped,cancelled"`
 	Policy         RunPolicy       `json:"policy"`
 	Inputs         json.RawMessage `json:"inputs,omitempty"`
 	Summary        json.RawMessage `json:"summary,omitempty"`
