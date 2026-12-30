@@ -59,12 +59,6 @@ VALUES($1,'order-api','node-1','host','sample-erp','1.0.0',1),
 		t.Fatalf("seed delivery_live_inventory: %v", err)
 	}
 
-	// Seed one Track-2 delivery project for overview recentDeliveries.
-	if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, target_version, status, created_by)
-VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','running','initial-admin')`, envID); err != nil {
-		t.Fatalf("seed delivery_v2_projects: %v", err)
-	}
-
 	// 1. Environment business metrics endpoint.
 	resp, raw := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/metrics/business", envID), nil)
 	if resp.StatusCode != http.StatusOK {
@@ -125,7 +119,7 @@ VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','runnin
 		t.Fatalf("unexpected breakdown for %s: %+v", envID, mine)
 	}
 
-	// 3. Environment overview embeds business metrics + recentDeliveries.
+	// 3. Environment overview embeds the same business metrics.
 	resp, raw = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/overview", envID), nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("overview failed (%d): %s", resp.StatusCode, raw)
@@ -137,9 +131,6 @@ VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','runnin
 	if summary.Business.EnvID != envID || summary.Business.PendingExecutions != envRep.PendingExecutions || summary.Business.ManualInterventionCount != envRep.ManualInterventionCount ||
 		!reflect.DeepEqual(summary.Business.FailedPrechecks, envRep.FailedPrechecks) || !reflect.DeepEqual(summary.Business.VersionDistribution, envRep.VersionDistribution) {
 		t.Fatal("总览中的预检、等待处理和服务分布与业务指标不一致")
-	}
-	if len(summary.RecentDeliveries) != 1 || summary.RecentDeliveries[0].Name != "首页交付记录" || summary.RecentDeliveries[0].TargetVersion != "1.1.0" || summary.RecentDeliveries[0].UpdatedAt.IsZero() {
-		t.Errorf("交付记录不完整: %+v", summary.RecentDeliveries)
 	}
 	// 首页“近 7 天失败作业”按天读 failed，每天都要带上这个字段（没有失败也写 0）。
 	var ov struct {

@@ -1425,13 +1425,10 @@ export interface EnvironmentMember {
 
 export interface EnvironmentOverview {
   active: number;
-  artifacts: number;
   business: BusinessMetricsReport;
-  configs: number;
   days: Day[];
   nodes: number;
   online: number;
-  recentDeliveries: OverviewDelivery[];
   timezone: string;
   total: number;
 }
@@ -2571,16 +2568,6 @@ export interface OverviewAttention {
   items: AttentionItem[];
   nextCursor: string;
   total: number;
-}
-
-export interface OverviewDelivery {
-  id: string;
-  name: string;
-  product: string;
-  scenario: string;
-  status: string;
-  targetVersion: string;
-  updatedAt: string;
 }
 
 export interface ParamDefinition {

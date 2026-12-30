@@ -149,7 +149,7 @@ func TestMonitorResponseSchemas(t *testing.T) {
 		"TelemetryPoint":      {"hour", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
 		"TelemetryRoute":      {"route", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
 		"IncidentDetail":      {"incident", "history"},
-		"EnvironmentOverview": {"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"},
+		"EnvironmentOverview": overviewKeys,
 		"Day":                 {"day", "total", "done", "failed", "jobTotal", "jobDone", "jobFailed"},
 		"CheckRun":            {"passRate", "passedItems", "totalItems", "results"},
 	} {

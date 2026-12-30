@@ -77,18 +77,13 @@ func TestOverviewD30SiteTimezoneDefaultAndExplicitOverridePostgres(t *testing.T)
 		u01SeedRelease(t, h.DB, envID, "d30-sh-rel", "succeeded", "", tsAt)
 
 		for _, q := range []string{"", "timezone=", "days=7", "days=14"} {
-			ov, rawMap := u01GetOverview(t, h, envID, q)
+			ov, _ := u01GetOverview(t, h, envID, q)
 			wantDays := 7
 			if q == "days=14" {
 				wantDays = 14
 			}
 			if ov.Timezone != "Asia/Shanghai" || len(ov.Days) != wantDays {
 				t.Fatalf("GET /overview?%s got timezone=%q days=%d, want Asia/Shanghai and %d", q, ov.Timezone, len(ov.Days), wantDays)
-			}
-			for _, key := range []string{"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"} {
-				if _, ok := rawMap[key]; !ok {
-					t.Errorf("GET /overview?%s missing key %q", q, key)
-				}
 			}
 			byDay := u01DayIndex(ov.Days)
 			u01AssertDay(t, "default-shanghai-before("+q+")", byDay, shToday.AddDate(0, 0, -2).Format(time.DateOnly), 1, 1, 0)

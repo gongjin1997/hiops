@@ -27,17 +27,15 @@ type u01OverviewDay struct {
 	Failed int64  `json:"failed"`
 }
 
+var overviewKeys = []string{"total", "active", "online", "nodes", "days", "timezone", "business"}
+
 type u01OverviewResp struct {
-	Total            int64            `json:"total"`
-	Active           int64            `json:"active"`
-	Online           int64            `json:"online"`
-	Nodes            int64            `json:"nodes"`
-	Configs          int64            `json:"configs"`
-	Artifacts        int64            `json:"artifacts"`
-	Days             []u01OverviewDay `json:"days"`
-	Timezone         string           `json:"timezone"`
-	Business         json.RawMessage  `json:"business"`
-	RecentDeliveries json.RawMessage  `json:"recentDeliveries"`
+	Total    int64            `json:"total"`
+	Active   int64            `json:"active"`
+	Online   int64            `json:"online"`
+	Nodes    int64            `json:"nodes"`
+	Days     []u01OverviewDay `json:"days"`
+	Timezone string           `json:"timezone"`
 }
 
 func u01CreateEnv(t *testing.T, h *sampleproduct.ClusterHarness, name string) (string, *sql.DB) {
@@ -82,6 +80,14 @@ func u01GetOverview(t *testing.T, h *sampleproduct.ClusterHarness, envID, query 
 	var rawMap map[string]any
 	if err := json.Unmarshal(raw, &rawMap); err != nil {
 		t.Fatalf("decode overview map (%s): %v", path, err)
+	}
+	if len(rawMap) != len(overviewKeys) {
+		t.Errorf("%s returned %d fields, want %d", path, len(rawMap), len(overviewKeys))
+	}
+	for _, key := range overviewKeys {
+		if _, ok := rawMap[key]; !ok {
+			t.Errorf("%s missing %q", path, key)
+		}
 	}
 	return out, rawMap
 }
@@ -241,11 +247,6 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		defOv, defMap := u01GetOverview(t, h, envID, "")
 		if defOv.Timezone != "Asia/Shanghai" || len(defOv.Days) != 7 {
 			t.Errorf("default /overview contract changed: timezone=%q len(days)=%d, want Asia/Shanghai and 7", defOv.Timezone, len(defOv.Days))
-		}
-		for _, key := range []string{"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"} {
-			if _, ok := defMap[key]; !ok {
-				t.Errorf("default /overview missing existing top-level key %q", key)
-			}
 		}
 		if rawDays, ok := defMap["days"].([]any); ok {
 			for i, item := range rawDays {
