@@ -46,6 +46,12 @@
   "total": "总配额",
   "cores": "核",
   "countInvalid": "实例数须为 1 至 256 的整数。",
+  "frozenPlan": "本次交付计划",
+  "snapshotNote": "以下目标和规格来自本次交付计划，当前配置可在现场规划中查看。",
+  "frozenParameters": "最近一次执行的参数快照",
+  "noSnapshot": "这个工程没有生成参数快照。",
+  "emptySnapshot": "这次执行没有参数",
+  "staleSnapshot": "参数快照和工程记录不一致，请刷新工程后重试。",
   "snapshot": "计划规格",
   "snapshotReplicas": "计划实例数",
   "productVersion": "产品版本"

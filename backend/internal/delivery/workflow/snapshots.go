@@ -145,7 +145,7 @@ func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
 
 // Only the bound snapshot can describe the parameters used for execution.
 // An unexecuted plan (for example, all skipped) has no parameters to report.
-func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]site.RedactedParamEntry, error) {
+func snapshotParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, lock bool) ([]site.RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
 			return nil, reportEvidenceError()
@@ -156,8 +156,12 @@ func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanI
 		return []site.RedactedParamEntry{}, nil
 	}
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots
- WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&raw)
+	query := `SELECT redacted_json FROM delivery_v2_param_snapshots
+ WHERE id=$1 AND project_id=$2 AND btrim(digest)<>''`
+	if lock {
+		query += " FOR SHARE"
+	}
+	err := tx.QueryRowContext(ctx, query, proj.ParamSnapshotID, proj.ID).Scan(&raw)
 	var params []site.RedactedParamEntry
 	if err == nil {
 		err = json.Unmarshal(raw, &params)

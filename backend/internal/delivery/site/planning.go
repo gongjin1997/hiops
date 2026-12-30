@@ -24,7 +24,7 @@ type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []str
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
 	ProposeManifests func(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error)
-	ProjectServices  func(context.Context, *sql.Tx, string, PlanSelection, bool) ([]string, error)
+	ProjectScope     func(context.Context, *sql.Tx, string, PlanSelection, bool) (ProjectScope, error)
 	DB               *sql.DB
 	CredentialKey    string
 	VersionService   *version.Service
@@ -146,6 +146,7 @@ func resourceRevision(replicas int, spec map[string]string) string {
 	return string(raw)
 }
 
+var ErrPlanSnapshot = errors.New("无法读取本工程的参数快照，请核对工程执行记录")
 var errBindingChanged = errors.New("服务规划已变更")
 var errPlanScope = errors.New("请填写产品标识或选择目标产品版本")
 var errPlanVersionMissing = errors.New("未找到当前环境可用的产品版本")
@@ -368,6 +369,16 @@ func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanS
 	var pv *version.SitePlanVersion
 	var view SitePlanView
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		selection.Product, selection.VersionID = product, versionID
+		if err := s.loadPlanScope(ctx, tx, envID, &selection, false); err != nil {
+			return err
+		}
+		// 已交付的工程不依赖版本是否仍可选、当前环境配置或动态分组。
+		if snapshot := selection.scope.Snapshot; snapshot != nil {
+			view = SitePlanView{EnvID: envID, Product: selection.Product, VersionID: versionID, ProjectID: selection.ProjectID, Snapshot: snapshot}
+			return nil
+		}
+		product = selection.Product
 		if versionID != "" {
 			selected, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -381,10 +392,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanS
 			}
 			pv, product = &selected, selected.Product
 		}
-		selection.Product, selection.VersionID = product, versionID
-		if err := s.loadPlanScope(ctx, tx, envID, &selection, false); err != nil {
-			return err
-		}
+		selection.Product = product
 		var err error
 		view, err = s.readSitePlanTx(ctx, tx, envID, selection, pv, submittedPlan{})
 		return err
@@ -414,7 +422,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	var active planParameters
 	if pv != nil {
 		view.Services = selection.servicesFor(pv, bindings)
-		active = selectParameters(pv.Parameters, bindings, selection.names)
+		active = selectParameters(pv.Parameters, bindings, selection.scope.Services)
 		view.Definitions = version.PublicParameters(active.definitions)
 		for key, idx := range submitted.parameters {
 			if active.inactive[key] {

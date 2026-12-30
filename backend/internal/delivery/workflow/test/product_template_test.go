@@ -213,6 +213,13 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	if done.CurrentStep != "verify" || !slices.Contains(done.AllowedActions, "verify") || slices.Contains(done.AllowedActions, "accept") || done.Summary == nil || done.Summary.CanAccept || done.Summary.ChecksPending != 1 {
 		t.Fatalf("product health must be checked independently: %+v", done.Summary)
 	}
+	// 另一个工程可以为下批机器修改同一参数，不能改变本工程看到的记录。
+	h.API("PUT", env+"/site/plan", site.SavePlanRequest{Product: product, VersionID: v.ID, Parameters: []site.ParamValueInput{{Key: "DB_HOST", Scope: "service", Service: "api", Value: "next.demo"}}}, 200, nil)
+	var last site.SitePlanView
+	h.API("GET", env+"/site/plan?versionId="+v.ID+"&projectId="+project.ID, nil, 200, &last)
+	if last.Snapshot == nil || last.Snapshot.ID != done.ParamSnapshotID || len(last.Snapshot.Entries) != 1 || last.Snapshot.Entries[0].Value != "db.demo" || len(last.Suggestions) > 0 {
+		t.Fatal("the project should show the parameters sent to the agent")
+	}
 	h.API("POST", url+"/actions/accept", map[string]any{}, 422, nil)
 	checked := verifyAndWaitSettled(t, h, project.ID, 30*time.Second)
 	if checked.Status != workflow.StatusPendingAcceptance || checked.CurrentStep != "accept" || checked.Summary == nil || !checked.Summary.CanAccept || checked.Summary.ChecksPassed != 1 {

@@ -331,8 +331,8 @@ it('补丁升级清空重装后仍读到旧值，保留草稿并允许恢复', a
   expect(btn('生成计划').disabled).toBe(false)
 })
 
-it.each([{ planFrozen: true }, { allowedActions: ['replan'] }, { readOnly: true }])(
-  '补丁升级已冻结或无法改计划时只显示已保存重装范围 %j',
+it.each([{ allowedActions: ['replan'] }])(
+  '补丁升级无法改计划时只显示已保存重装范围 %j',
   (overrides) => {
     mount({
       scenario: 'upgrade',
@@ -342,6 +342,23 @@ it.each([{ planFrozen: true }, { allowedActions: ['replan'] }, { readOnly: true 
     })
     expect(forceBox().disabled && check('root').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: /保存选择|生成计划/ })).toBeNull()
+    expect(writes).toHaveLength(0)
+  },
+)
+
+it.each([{ planFrozen: true }, { readOnly: true }])(
+  '已冻结或关闭的工程显示计划目标，不回到当前服务清单 %j',
+  (state) => {
+    mount({
+      ...state,
+      scenario: 'upgrade',
+      planItems: [item('archived-service')],
+      allowedActions: [],
+    })
+    expect(screen.getByText(L.frozenPlan)).toBeTruthy()
+    expect(screen.getByText('archived-service')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: '强制重装服务' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'root' })).toBeNull()
     expect(writes).toHaveLength(0)
   },
 )

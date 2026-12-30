@@ -161,6 +161,10 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, errPlanScope.Error())
 		return
 	}
+	if errors.Is(err, ErrPlanSnapshot) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, ErrPlanSnapshot.Error())
+		return
+	}
 	if errors.Is(err, errPlanVersionMissing) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, errPlanVersionMissing.Error(), nil)
 		return

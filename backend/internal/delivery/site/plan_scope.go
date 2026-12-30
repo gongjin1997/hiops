@@ -14,29 +14,35 @@ import (
 // 未指定工程时，用户可在交付之前按产品和版本准备。工程内的范围以已保存的服务选择为准。
 type PlanSelection struct {
 	Product, VersionID, ProjectID string
-	names                         []string
+	scope                         ProjectScope
+}
+
+type ProjectScope struct {
+	Product  string
+	Services []string
+	Snapshot *ParameterSnapshotView
 }
 
 func (s *Service) loadPlanScope(ctx context.Context, tx *sql.Tx, env string, p *PlanSelection, write bool) error {
 	if p.ProjectID == "" {
 		return nil
 	}
-	if s.ProjectServices == nil || p.VersionID == "" || p.Product == "" {
+	if s.ProjectScope == nil || p.VersionID == "" || write && p.Product == "" {
 		return errPlanVersionMissing
 	}
-	names, err := s.ProjectServices(ctx, tx, env, *p, write)
+	scope, err := s.ProjectScope(ctx, tx, env, *p, write)
 	if errors.Is(err, sql.ErrNoRows) {
 		if write {
 			return errBindingChanged
 		}
 		return errPlanVersionMissing
 	}
-	p.names = names
+	p.Product, p.scope = scope.Product, scope
 	return err
 }
 
 func (p PlanSelection) includes(name string) bool {
-	return name == "" || len(p.names) == 0 || slices.Contains(p.names, name)
+	return name == "" || len(p.scope.Services) == 0 || slices.Contains(p.scope.Services, name)
 }
 
 func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []ServiceBinding) []version.PlanningService {

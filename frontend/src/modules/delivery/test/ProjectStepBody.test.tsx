@@ -10,6 +10,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
 import { planRows } from '../util'
+import R from '../planMessages.json'
 import { ProjectDetailPage } from '../pages/ProjectDetailPage'
 import { descValue } from '@/testing/descriptions'
 
@@ -182,6 +183,70 @@ describe('交付工程现场规划', () => {
     )
     return renderProject(p, key)
   }
+
+  it.each(['snapshot', 'stale', 'otherProject'])(
+    '冻结计划取执行快照，拒绝错配或泄露敏感值 %s',
+    async (state) => {
+      const p = project([item('orders', {})], {
+        currentStep: key,
+        planFrozen: true,
+        status: 'failed',
+        paramSnapshotId: 's1',
+        allowedActions: ['retry'],
+      })
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '部署规划' } : s,
+      )
+      const urls: string[] = []
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = String(input)
+        urls.push(url)
+        if (url.includes('/site/plan?'))
+          return Response.json({
+            projectId: state === 'otherProject' ? 'other' : p.id,
+            product: p.product,
+            versionId: p.targetVersionId,
+            envId: p.envId,
+            bindings: [{ serviceName: 'orders', hosts: ['new-node'] }],
+            snapshot: {
+              id: state === 'stale' ? 's2' : 's1',
+              entries: [
+                {
+                  scope: 'service',
+                  serviceName: 'orders',
+                  key: 'DB_HOST',
+                  value: 'db-at-install',
+                  sensitive: false,
+                },
+                {
+                  scope: 'environment',
+                  key: 'DB_PASSWORD',
+                  sensitive: true,
+                  value: 'do-not-render',
+                },
+              ],
+            },
+          })
+        return Response.json({ items: [] })
+      })
+      renderProject(p, key)
+      expect(await screen.findByText(R.frozenPlan)).toBeTruthy()
+      if (state === 'snapshot') {
+        expect(await screen.findByText('db-at-install')).toBeTruthy()
+        expect(screen.getByText(msg.delivery.params.sensitive)).toBeTruthy()
+      } else {
+        expect(await screen.findByText(R.staleSnapshot)).toBeTruthy()
+        expect(screen.queryByText('db-at-install')).toBeNull()
+      }
+      expect(screen.getByText('node-orders')).toBeTruthy()
+      expect(screen.queryByText('new-node')).toBeNull()
+      expect(screen.queryByText('do-not-render')).toBeNull()
+      expect(urls.filter((u) => /running-specs|product-versions|manifests|groups/.test(u))).toEqual(
+        [],
+      )
+      expect(urls.some((u) => u.includes('projectId=p1'))).toBe(true)
+    },
+  )
 
   it('直接在工程里填写本版本的参数，按工程保存并重新核对', async () => {
     const p = project([], { currentStep: key, allowedActions: ['plan'] })

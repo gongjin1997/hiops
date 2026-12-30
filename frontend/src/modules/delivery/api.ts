@@ -1,3 +1,4 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 import { manifestInvalidations } from '@/domain/Manifests/requests'
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
@@ -457,7 +458,14 @@ export const useSitePlan = (
   useQuery({
     queryKey: [
       ...deliveryKeys.sitePlan(env, product, versionId, project?.id),
-      ...(project ? [project.selectedServices ?? []] : []),
+      ...(project
+        ? [
+            project.selectedServices ?? [],
+            project.planFrozen || projectReadOnly(project)
+              ? (project.paramSnapshotId ?? null)
+              : 'planning',
+          ]
+        : []),
     ],
     queryFn: ({ signal }) =>
       api.get<SitePlanView>(envApi(env, '/site/plan'), {

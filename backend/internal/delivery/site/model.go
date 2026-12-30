@@ -79,8 +79,15 @@ type ParamValueView struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// SitePlanView 只返回所选产品的服务规划和参数。
+// ParameterSnapshotView 是工程最近一次下发的参数。敏感值不解密。
+type ParameterSnapshotView struct {
+	ID      string               `json:"id" label:"参数快照编号"`
+	Entries []RedactedParamEntry `json:"entries" label:"脱敏参数"`
+}
+
+// SitePlanView 返回可编辑的现场规划，或只读的工程参数快照。
 type SitePlanView struct {
+	Snapshot         *ParameterSnapshotView    `json:"snapshot,omitempty" label:"已冻结的工程参数"`
 	ProjectID        string                    `json:"projectId,omitempty" label:"限定服务范围的工程"`
 	Services         []version.PlanningService `json:"services,omitempty" label:"部署规划服务"`
 	Definitions      []version.ParamDefinition `json:"definitions,omitempty" label:"生效的参数定义"`

@@ -197,7 +197,7 @@ func (s *Server) newVersionService() *version.Service {
 func (s *Server) newSiteService() *site.Service {
 	return site.NewService(site.Options{
 		ProposeManifests: k8s.ProposeBaselinesTx,
-		ProjectServices:  workflow.PlanningServicesTx,
+		ProjectScope:     workflow.PlanningScopeTx,
 		DB:               s.DB,
 		CredentialKey:    s.options.Delivery.CredentialKey,
 		VersionService:   s.Versions,

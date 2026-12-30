@@ -1,10 +1,9 @@
-import { ServiceManifest } from './ServiceManifest'
+import { PlanPreview, OneLine, planColumns, planNote, remarkText } from './PlanPreview'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染服务范围、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
-import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
@@ -28,7 +27,6 @@ import {
 } from './AcceptanceReportSnapshot'
 import { ProjectPlanning } from './PlanWorkspace'
 import { planItemExpansion } from './PlanItemDetails'
-import { ServiceTarget } from './ServiceTarget'
 import { StepActions } from './StepActions'
 import { VersionPrecheck } from './VersionPrecheck'
 import { enc } from '@/lib/request/client'
@@ -83,7 +81,6 @@ import {
   Segmented,
   Status,
   StatusDot,
-  Tag,
   Textarea,
   Time,
   TIME_WIDTH,
@@ -284,12 +281,6 @@ function checkResult(item: PlanItem) {
   return <Status domain="check" value={item.checkStatus} />
 }
 
-/** 单元格单行（DESIGN.md「表格」）：放不下省略，悬停看全文。 */
-function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
-  if (!value) return <>{msg.common.empty}</>
-  return <span title={value}>{mono ? <Mono>{value}</Mono> : value}</span>
-}
-
 // 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
 function durationColumn(checking: boolean, status: string): Column<PlanRow> {
   return {
@@ -308,47 +299,6 @@ const targetColumn: Column<PlanRow> = {
   render: (_, r) => <OneLine mono value={r.target} />,
 }
 
-const planColumns: Column<PlanRow>[] = [
-  {
-    key: 'svc',
-    title: D.run.cols.serviceTarget,
-    label: D.run.cols.serviceTarget,
-    render: (_, r) => <ServiceTarget service={r.serviceName} target={r.target} />,
-  },
-  {
-    key: 'planAction',
-    title: D.run.cols.action,
-    width: 64,
-    render: (_, r) => <Tag hue={hueOf('action', r.action)}>{r.actionLabel}</Tag>,
-  },
-  {
-    key: 'ex',
-    title: D.run.cols.exec,
-    width: 96,
-    render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
-  },
-]
-
-/** 版本变化“1.0.0 → 1.1.0”；首次安装只写目标版本。 */
-const versionChange = (r: PlanRow) =>
-  r.fromVersion && r.targetVersion && r.fromVersion !== r.targetVersion
-    ? D.precheck.versionChange(r.fromVersion, r.targetVersion)
-    : r.targetVersion || r.fromVersion || ''
-
-// 下线项的版本和脚本始终和主机一起保留：来源和说明连成一行，悬停看全文
-// D-11：有计划问题、还没跳过的行。
-const openIssue = (r: PlanRow) =>
-  !!r.planIssue && r.executionStatus !== 'skipped' && r.action !== 'skip' && !r.waived
-const remarkText = (r: PlanRow) => [r.source, r.remark].filter(Boolean).join(msg.common.titleSep)
-const planNote: Column<PlanRow> = {
-  key: 'remark',
-  title: D.run.cols.remark,
-  render: (_, r) => <OneLine value={remarkText(r)} />,
-}
-
-const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>) =>
-  JSON.stringify([row.serviceName, row.action, row.toVersionId])
-
 function PrecheckStep({
   prechecks: { targets, missing },
   env,
@@ -365,45 +315,11 @@ function PrecheckStep({
     canExec &&
     ['plan', 'replan', 'start', 'retry'].some((action) => projectAllows(project, action))
   const rows = useMemo(() => planRows(project), [project])
-  const unchanged = rows.filter((r) => r.status === 'unchanged').length
-  const skipped = rows.filter((r) => r.status === 'skipped').length
-
   const defaultScope =
     !readOnly &&
     !project.selectedServices?.length &&
     scope.draft === null &&
     project.scenario !== 'rollback'
-  // 分批策略与执行步骤共用服务、动作和版本编号。同名服务可以回滚到不同版本。
-  const policies = useMemo(
-    () => new Map((project.rolloutPolicies ?? []).map((rp) => [rolloutKey(rp), rp])),
-    [project.rolloutPolicies],
-  )
-  const expansion = useMemo(
-    () =>
-      planItemExpansion((row) => {
-        const policy = policies.get(rolloutKey(row))
-        return [
-          {
-            label: L.dependency,
-            value: [...new Set(row.dependsOn)].join(msg.common.listSep) || msg.common.empty,
-          },
-          {
-            label: D.precheck.planCols.diff,
-            value: (row.diffCategories ?? []).join(msg.common.listSep) || msg.common.empty,
-          },
-          {
-            label: D.precheck.planCols.script,
-            value: row.scriptName ? <Mono>{row.scriptName}</Mono> : msg.common.empty,
-          },
-          ...(policy?.steps?.length
-            ? [{ label: D.precheck.templateSteps, value: policy.steps.join(msg.common.listSep) }]
-            : []),
-          ...(policy ? [{ label: D.precheck.rollout, value: policy.summary }] : []),
-        ]
-      }),
-    [policies],
-  )
-
   // 检查在计划之后做，但人是为了让检查通过才来这一步的：有了计划，结果排在计划前面
   const checks = !readOnly && targets.length > 0 && (
     <>
@@ -424,90 +340,11 @@ function PrecheckStep({
       </Hint>
     </>
   )
-  const plan = (
-    <>
-      <SectionTitle>{D.precheck.planPreview}</SectionTitle>
-      {project.planDigest && (
-        <DescriptionList
-          columns={4}
-          items={[
-            {
-              label: D.precheck.digest,
-              value: <CopyText value={project.planDigest} head={8} tail={4} />,
-            },
-            {
-              label: D.precheck.executable,
-              value:
-                project.summary?.executableItems ??
-                rows.filter((r) => r.action !== 'skip' && r.action !== 'check').length,
-            },
-            { label: D.run.action.skip, value: unchanged },
-            { label: msg.status.execution.skipped, value: skipped },
-          ]}
-        />
-      )}
-      <DataTable<PlanRow>
-        variant="inset"
-        expansion={expansion}
-        columns={[
-          // 行按执行顺序排，序号在展开行里。
-          planColumns[0],
-          planColumns[1],
-          {
-            key: 'ver',
-            title: D.precheck.planCols.version,
-            width: 136,
-            render: (_, r) => <OneLine mono value={versionChange(r)} />,
-          },
-          // 还没执行时状态都是“未开始”，宽度让给说明
-          ...(rows.some((r) => r.status !== 'pending') ? [planColumns[2]] : []),
-          // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
-          {
-            ...planNote,
-            title: D.precheck.planCols.reason,
-            render: (_, r) => (
-              <div className="flex min-w-0 items-center gap-2">
-                {r.targetKind === 'container' && r.action !== 'remove' && r.action !== 'skip' && (
-                  <ServiceManifest
-                    env={env}
-                    service={r.serviceName}
-                    version={r.toVersionId}
-                    readOnly={readOnly || project.planFrozen || scope.blocked}
-                  />
-                )}
-                {openIssue(r) ? (
-                  <span className="min-w-0 text-destructive">
-                    <OneLine value={D.precheck.planIssue(r.planIssue ?? '')} />
-                  </span>
-                ) : (
-                  <OneLine
-                    value={
-                      remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : '')
-                    }
-                  />
-                )}
-              </div>
-            ),
-          },
-        ]}
-        data={rows}
-        rowKey={(r) => r.id}
-        query={LOADED}
-        empty={{
-          title: D.precheck.planEmpty,
-          description: readOnly ? undefined : D.precheck.planEmptyDesc,
-        }}
-      />
-    </>
-  )
-
+  const plan = <PlanPreview env={env} project={project} rows={rows} blocked={scope.blocked} />
   return (
     <div className="flex flex-col gap-4">
       {defaultScope && <Notice type="info">{L.defaultScope}</Notice>}
       <PlanWarnings project={project} />
-      {rows.some(openIssue) && (
-        <Notice type="error">{D.precheck.planIssueNotice(rows.filter(openIssue).length)}</Notice>
-      )}
       {(project.reinstallItems ?? []).length > 0 && (
         <Notice type="warning">
           {D.detail.reinstallNotice(

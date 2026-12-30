@@ -405,6 +405,9 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	ctx := t.Context()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest,default_replicas,default_spec)
  VALUES('s-api','next','api','dual','/api.yaml',3,'{"cpu":"200m"}'),('s-sql','next','sql','database','',1,'{}');
+ INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ SELECT 'api-file','next','api','container_manifest','/api.yaml',encode(sha256(convert_to(content,'UTF8')),'hex'),content
+ FROM (VALUES (E'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n')) f(content);
  INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,required,default_value)
  VALUES('prod','next','service','api','PROD_USER','secret',true,'hidden-default'),
  ('excluded','next','service','sql','DB_ONLY','string',true,'')`); err != nil {
@@ -440,4 +443,38 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	}
 	req.Bindings[0].ServiceName = "api"
 	h.API("PUT", url, req, 409, nil)
+	read := func() site.ParameterSnapshotView {
+		t.Helper()
+		var frozen site.SitePlanView
+		h.API("GET", url+"?versionId=next&projectId=demo", nil, 200, &frozen)
+		if frozen.ProjectID != "demo" || frozen.Product != "app" || frozen.Snapshot == nil || len(frozen.Bindings)+len(frozen.Services)+len(frozen.Definitions)+len(frozen.Parameters)+len(frozen.Suggestions) != 0 {
+			t.Fatal("project snapshot mixed with current planning")
+		}
+		return *frozen.Snapshot
+	}
+	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {
+		t.Fatal("no execution must not use current parameters")
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+      VALUES ('saved','demo','digest','sealed','[{"scope":"environment","key":"PORT","value":"8030"},
+      {"scope":"service","serviceName":"api","key":"PROD_USER","value":"hide-me"},
+      {"scope":"service","serviceName":"sql","key":"DB_ONLY","value":"not-in-plan"}]');
+      UPDATE delivery_v2_projects SET param_snapshot_id='saved' WHERE id='demo';
+      UPDATE delivery_product_versions SET disabled_at=now() WHERE id='next'`); err != nil {
+		t.Fatal(err)
+	}
+	saved := read()
+	if saved.ID != "saved" || len(saved.Entries) != 2 || saved.Entries[0].Value != "8030" || saved.Entries[1].Value != "已设置" || !saved.Entries[1].Sensitive {
+		t.Fatal("missing saved values or incorrect masking and scope")
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET param_snapshot_id='gone' WHERE id='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	h.API("GET", url+"?versionId=next&projectId=demo", nil, 422, nil)
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='abandoned',plan_frozen=false,param_snapshot_id='' WHERE id='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {
+		t.Fatal("abandoned plans must not show current values")
+	}
 }

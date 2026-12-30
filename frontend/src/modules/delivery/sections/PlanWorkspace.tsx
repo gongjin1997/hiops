@@ -22,12 +22,21 @@ import { parameterInput, parameterRows, type ParameterRow } from '../parameterDi
 import { labelOf } from '@/lib/status'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
-import { projectAllows } from '../util'
+import { projectAllows, planRows } from '../util'
+import { projectReadOnly } from '@/lib/overview/projectStage'
+import type { RedactedParamEntry } from '@/api/schema'
+import { OneLine, PlanPreview } from './PlanPreview'
+
 import {
   Button,
   type Column,
   DataTable,
   DescriptionList,
+  ErrorState,
+  Loading,
+  Hint,
+  LOADED,
+  SectionTitle,
   useConfirm,
   Form,
   FormDrawer,
@@ -85,9 +94,26 @@ export function ProjectPlanning(props: ScopeProps) {
   const { env, project, scope } = props
   const [tab, setTab] = useState(scope.draft ? 'scope' : 'plan')
   const perms = usePermissions(env)
+  const canRead = !perms.error && perms.has('delivery.param:read')
+  if (project.planFrozen || projectReadOnly(project)) {
+    return (
+      <div className="flex min-w-0 flex-col gap-3">
+        <Hint>{R.snapshotNote}</Hint>
+        <PlanPreview env={env} project={project} rows={planRows(project)} />
+        {perms.loading ? (
+          <Loading rows={1} />
+        ) : !canRead ? (
+          <Notice>{D.noRead}</Notice>
+        ) : !project.paramSnapshotId ? (
+          <Hint>{R.noSnapshot}</Hint>
+        ) : (
+          <FrozenParameters env={env} project={project} />
+        )}
+      </div>
+    )
+  }
   if (!project.targetVersionId) return <Notice>{D.noVersion}</Notice>
   if (perms.loading) return <Notice>{msg.common.loading}</Notice>
-  const canRead = !perms.error && perms.has('delivery.param:read')
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {canRead ? (
@@ -101,6 +127,56 @@ export function ProjectPlanning(props: ScopeProps) {
         <PlanWorkspace env={env} tab={tab} project={project} />
       )}
     </div>
+  )
+}
+
+function FrozenParameters({ env, project }: { env: string; project: DeliveryProject }) {
+  const query = useSitePlan(env, project.product, project.targetVersionId, project)
+  if (query.isLoading) return <Loading rows={2} />
+  if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+  const view = query.data
+  const snapshot = view?.snapshot
+  if (
+    !snapshot ||
+    view?.envId !== env ||
+    view.product !== project.product ||
+    view.projectId !== project.id ||
+    view.versionId !== project.targetVersionId ||
+    snapshot.id !== project.paramSnapshotId
+  ) {
+    return <Notice type="warning">{R.staleSnapshot}</Notice>
+  }
+  return (
+    <>
+      <SectionTitle>{R.frozenParameters}</SectionTitle>
+      <DataTable<RedactedParamEntry>
+        data={snapshot.entries ?? []}
+        query={LOADED}
+        variant="inset"
+        rowKey={(row) =>
+          JSON.stringify([row.versionId, row.serviceName, row.targetKind, row.scope, row.key])
+        }
+        columns={[
+          {
+            key: 'key',
+            title: P.paramCols.key,
+            render: (_, row) => <OneLine mono value={row.key} />,
+          },
+          {
+            key: 'service',
+            title: P.paramCols.service,
+            render: (_, row) => <OneLine value={row.serviceName || P.tabs.environment} />,
+          },
+          {
+            key: 'value',
+            title: P.paramCols.value,
+            render: (_, row) =>
+              row.sensitive ? <Tag>{P.sensitive}</Tag> : <OneLine mono value={row.value} />,
+          },
+        ]}
+        empty={{ title: R.emptySnapshot }}
+      />
+    </>
   )
 }
 
@@ -123,7 +199,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   const projectId = project?.id
   const plan = useSitePlan(env, product, activeVersionId, project)
   const planQuery = !project && (versions.error || !versions.data) ? versions : plan
-  const planReady = !!plan.data && !planQuery.error
+  const planReady = !!plan.data && !plan.data.snapshot && !planQuery.error
   const variant = project ? 'inset' : 'bare'
   const readRunning = perms.has('delivery.project:read') && !perms.error
   const runningSpecs = useRunningSpecs(env, product, tab === 'plan' && readRunning)
@@ -353,6 +429,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     refreshing: (!project && versions.isFetching) || plan.isFetching || runningSpecs.isFetching,
   }
 
+  if (plan.data?.snapshot) return <Notice type="warning">{R.staleSnapshot}</Notice>
   return (
     <>
       {project && canWrite && <div className="text-13 text-muted-foreground">{D.shared}</div>}
@@ -396,7 +473,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                           env={env}
                           service={r.name}
                           version={activeVersionId}
-                          readOnly={!!project?.planFrozen}
+                          readOnly={!!project && !projectAllows(project, 'plan')}
                         />
                       </div>
                     )

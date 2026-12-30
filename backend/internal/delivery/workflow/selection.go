@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -166,20 +167,42 @@ func (p Project) editablePlan() bool {
 		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
 }
 
-// PlanningServicesTx keeps the selected services and editability stable during a shared planning write.
-func PlanningServicesTx(ctx context.Context, tx *sql.Tx, env string, selection site.PlanSelection, write bool) ([]string, error) {
+// PlanningScopeTx 固定工程所属的产品、版本和服务范围。已冻结的工程只读本次快照。
+func PlanningScopeTx(ctx context.Context, tx *sql.Tx, env string, selection site.PlanSelection, write bool) (site.ProjectScope, error) {
 	query := selectProject
 	if write {
 		query += " FOR SHARE"
 	}
 	p, err := scanProjectRow(tx.QueryRowContext(ctx, query, env, selection.ProjectID))
 	if err != nil {
-		return nil, err
+		return site.ProjectScope{}, err
 	}
-	if p.Product != selection.Product || p.TargetVersionID != selection.VersionID || write && !p.editablePlan() {
-		return nil, sql.ErrNoRows
+	if (selection.Product != "" && p.Product != selection.Product) || p.TargetVersionID != selection.VersionID || write && !p.editablePlan() {
+		return site.ProjectScope{}, sql.ErrNoRows
 	}
-	return p.SelectedServices, nil
+	scope := site.ProjectScope{Product: p.Product, Services: p.SelectedServices}
+	if !p.PlanFrozen && !p.closed() {
+		return scope, nil
+	}
+	scope.Snapshot = &site.ParameterSnapshotView{ID: p.ParamSnapshotID, Entries: []site.RedactedParamEntry{}}
+	if p.ParamSnapshotID == "" {
+		return scope, nil
+	}
+	items, err := loadPlanItemsWith(ctx, tx, env, p.ID)
+	if err != nil {
+		return site.ProjectScope{}, err
+	}
+	entries, err := snapshotParamsTx(ctx, tx, p, items, false)
+	if err != nil {
+		return site.ProjectScope{}, site.ErrPlanSnapshot
+	}
+	// 现场可以提前配置本次没有选择的服务。工程只呈现本次范围。
+	for _, e := range entries {
+		if e.ServiceName == "" || len(p.SelectedServices) == 0 || slices.Contains(p.SelectedServices, e.ServiceName) {
+			scope.Snapshot.Entries = append(scope.Snapshot.Entries, e)
+		}
+	}
+	return scope, nil
 }
 
 // Caller holds the project lock. Examine only the evidence columns, without

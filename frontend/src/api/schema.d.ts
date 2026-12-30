@@ -2720,6 +2720,11 @@ export interface Parameter {
   value?: string;
 }
 
+export interface ParameterSnapshotView {
+  entries?: RedactedParamEntry[];
+  id: string;
+}
+
 export interface PasswordStatus {
   mfaEnabled: boolean;
   mustChangePassword: boolean;
@@ -3928,6 +3933,7 @@ export interface SitePlanView {
   product: string;
   projectId?: string;
   services?: PlanningService[];
+  snapshot?: ParameterSnapshotView;
   suggestions?: ParamSuggestion[];
   validationErrors?: string[];
   versionId?: string;

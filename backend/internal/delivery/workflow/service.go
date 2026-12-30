@@ -392,7 +392,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 
 func (s *Service) projectEvaluation(ctx context.Context, tx *sql.Tx, proj Project, stopReason string) EvalContext {
 	gate := projectGate{paramsValid: true}
-	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
+	if !proj.closed() {
 		gate = s.projectPrechecks(ctx, tx, proj, proj.PlanItems, true)
 		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && proj.TargetVersionID != "" {
 			gate.passed = map[string]bool{proj.TargetVersionID: len(gate.issues) == 0}
@@ -778,7 +778,7 @@ func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wa
 	if proj.Status == StatusVerifying && proj.VerifyRunID != "" {
 		return s.syncVerifyRunTx(ctx, tx, envID, proj)
 	}
-	if proj.ExecutionRunID == "" || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if proj.ExecutionRunID == "" || proj.closed() {
 		return nil
 	}
 	run, err := s.ExecutionService.GetRunProgressTx(ctx, tx, envID, proj.ExecutionRunID)
@@ -1216,7 +1216,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if proj.closed() {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能确认下线"}
 	}
 
@@ -1415,7 +1415,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
-	redactedParams, err := reportParamsTx(ctx, tx, proj, items)
+	redactedParams, err := snapshotParamsTx(ctx, tx, proj, items, true)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -1493,7 +1493,7 @@ FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORD
 }
 
 func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []string {
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if proj.closed() {
 		return []string{}
 	}
 	var actions []string
@@ -1599,13 +1599,17 @@ func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	return p, nil
 }
 
+func (p Project) closed() bool {
+	return p.Status == StatusAccepted || p.Status == StatusAbandoned
+}
+
 func decorateProjectMeta(p *Project) {
 	if def, ok := GetScenarioDefinition(p.Scenario); ok {
 		p.ScenarioLabel = def.Label
 		p.StageCount = len(def.Steps)
 		p.StageNumber, p.StageLabel = def.stageFor(p.CurrentStep, p.Status == StatusAccepted)
 	}
-	p.ReadOnly = p.Status == StatusAccepted || p.Status == StatusAbandoned
+	p.ReadOnly = p.closed()
 }
 
 type queryRunner interface {
