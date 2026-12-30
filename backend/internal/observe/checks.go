@@ -1,7 +1,6 @@
 package observe
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -236,6 +235,7 @@ func ValidateCheck(def *CheckDefinition, allowPending bool) *httpx.FieldErrors {
 		fe.Add("alertAfterFailures", "连续失败告警阈值须在 1 至 100 之间")
 	}
 
+	def.Config.TargetHosts = normalizeCheckHosts(def.Config.TargetHosts, "config.targetHosts", &fe)
 	missing := normalizeCheckConfig(def.CheckType, &def.Config, &fe)
 	if def.ScopeType == ScopeStack && def.CheckType == CheckTypeScript && def.Config.ScriptID == "" {
 		fe.Add("config.scriptId", "堆栈检查须按登记编号绑定脚本")
@@ -266,6 +266,27 @@ func pendingConfigReason(checkType string) string {
 	default:
 		return "检查配置不完整，请补全配置"
 	}
+}
+
+// Keep the first occurrence of each host and report positions in the original list.
+func normalizeCheckHosts(hosts []string, field string, fe *httpx.FieldErrors) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(hosts))
+	out := make([]string, 0, len(hosts))
+	for i, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" || strings.ContainsRune(h, 0) {
+			fe.Add(fmt.Sprintf("%s[%d]", field, i), "主机标识不能为空或包含空字符")
+			continue
+		}
+		if !seen[h] {
+			out = append(out, h)
+			seen[h] = true
+		}
+	}
+	return out
 }
 
 func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErrors) (missing []string) {
@@ -527,17 +548,4 @@ func EvaluateRun(itemVerdicts []string) CheckEvaluation {
 		PassRate:    rate,
 		Summary:     fmt.Sprintf("服务检查失败（通过 %d/%d，失败 %d 项，超时 %d 项）", passed, total, failed, timedOut),
 	}
-}
-
-func marshalCheckConfig(cfg CheckConfig) ([]byte, error) {
-	return json.Marshal(cfg)
-}
-
-func unmarshalCheckConfig(raw []byte) (CheckConfig, error) {
-	var cfg CheckConfig
-	if len(raw) == 0 {
-		return cfg, nil
-	}
-	err := json.Unmarshal(raw, &cfg)
-	return cfg, err
 }

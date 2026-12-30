@@ -5,11 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/lib/pq"
 
@@ -53,7 +51,7 @@ func (s *Service) saveCheck(ctx context.Context, envID, actor, id string, def Ch
 	if err := normalizeCheckWrite(&def); err != nil {
 		return CheckDefinition{}, err
 	}
-	cfgRaw, err := marshalCheckConfig(def.Config)
+	cfgRaw, err := json.Marshal(def.Config)
 	if err != nil {
 		return CheckDefinition{}, err
 	}
@@ -133,20 +131,15 @@ func (s *Service) ListChecks(ctx context.Context, project, scopeType, scopeID, s
 func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefinition, error) {
 	var def CheckDefinition
 	var cfgRaw []byte
-	var lastRun sql.NullTime
 	err := scanner.Scan(
 		&def.ID, &def.EnvID, &def.ScopeType, &def.ScopeID, &def.Stage, &def.Name, &def.CheckType, &def.Executor, &def.Status, &cfgRaw,
 		&def.StartupDelaySeconds, &def.Attempts, &def.IntervalSeconds, &def.TimeoutSeconds, &def.PassThresholdPercent, &def.PeriodSeconds,
-		&def.AlertAfterFailures, &def.ConsecutiveFailures, &def.LastVerdict, &lastRun, &def.CreatedBy, &def.CreatedAt, &def.UpdatedBy, &def.UpdatedAt,
+		&def.AlertAfterFailures, &def.ConsecutiveFailures, &def.LastVerdict, &def.LastRunAt, &def.CreatedBy, &def.CreatedAt, &def.UpdatedBy, &def.UpdatedAt,
 	)
 	if err != nil {
 		return CheckDefinition{}, err
 	}
-	if lastRun.Valid {
-		t := lastRun.Time
-		def.LastRunAt = &t
-	}
-	def.Config, err = unmarshalCheckConfig(cfgRaw)
+	err = json.Unmarshal(cfgRaw, &def.Config)
 	return def, err
 }
 
@@ -406,11 +399,11 @@ func readNodeCheckOverride(w http.ResponseWriter, r *http.Request) (ObserveCheck
 		httpx.FailField(w, "targetHosts", "请至少指定一台主机，或省略目标列表以使用检查定义")
 		return body, false
 	}
-	for i, host := range body.TargetHosts {
-		if strings.TrimSpace(host) == "" || strings.ContainsRune(host, 0) {
-			httpx.FailField(w, fmt.Sprintf("targetHosts[%d]", i), "主机标识不能为空或包含空字符")
-			return ObserveCheckRunRequest{}, false
-		}
+	var fields httpx.FieldErrors
+	body.TargetHosts = normalizeCheckHosts(body.TargetHosts, "targetHosts", &fields)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return ObserveCheckRunRequest{}, false
 	}
 	return body, true
 }

@@ -2,7 +2,6 @@ package observe
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -82,11 +81,6 @@ func normalizeCheckWrite(def *CheckDefinition) error {
 	text("config.processPattern", cfg.ProcessPattern)
 	text("config.scriptId", cfg.ScriptID)
 	text("config.executeUser", cfg.ExecuteUser)
-	for i, host := range cfg.TargetHosts {
-		if strings.ContainsRune(host, 0) {
-			fields.Add(fmt.Sprintf("config.targetHosts[%d]", i), "主机名不能包含空字符")
-		}
-	}
 	for k, v := range cfg.ScriptArgs {
 		if strings.ContainsRune(k, 0) || strings.ContainsRune(v, 0) {
 			fields.Add("config.scriptArgs", "名称或值不能包含空字符")

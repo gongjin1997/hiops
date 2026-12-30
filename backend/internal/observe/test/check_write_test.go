@@ -132,6 +132,7 @@ func TestCheckWriteRejectsBeforeMutationPostgres(t *testing.T) {
 		reject(checkBody{}, 422, "name", "checkType")
 		reject(checkBody{"name": "零字符", "scopeId": "private-marker\x00", "stage": "s\x00", "checkType": "tcp", "config": checkBody{
 			"host": "\x00", "port": 80, "headers": map[string]string{"private-marker\x00": "x"}, "scriptArgs": map[string]string{"item": "\x00"}, "targetHosts": []string{"ok", "\x00"}}}, 422, "scopeId", "stage", "config.host", "config.headers", "config.scriptArgs", "config.targetHosts[1]")
+		reject(checkBody{"name": "主机列表", "checkType": "process", "config": checkBody{"processName": "api", "targetHosts": []any{"sample-a", "  ", nil, "sample-b"}}}, 422, "config.targetHosts[1]", "config.targetHosts[2]")
 		reject(checkBody{"name": "缺主机", "checkType": "tcp", "config": checkBody{"port": 65536}}, 422, "config.host", "config.port")
 		reject(checkBody{"name": strings.Repeat("界", 129), "scopeType": "x", "checkType": "x", "executor": "x", "status": "x",
 			"startupDelaySeconds": 3601, "attempts": 21, "intervalSeconds": 301, "timeoutSeconds": 121, "passThresholdPercent": 101, "periodSeconds": 86401, "alertAfterFailures": 101}, 422,
@@ -214,9 +215,12 @@ func TestCheckWriteDefaultsAndStatePostgres(t *testing.T) {
 	}
 	for _, owner := range []struct{ scope, id, stage string }{{"service", "sample-service", "start"}, {"stack", "sample-stack", "test"}, {"periodic", "probe", "daily"}} {
 		req := checkBody{"name": strings.Repeat("界", 128), "scopeType": owner.scope, "scopeId": owner.id, "stage": owner.stage, "checkType": "TCP", "status": "disabled", "executor": "NODE",
-			"config":              checkBody{"host": "2001:db8::2", "port": 65535, "targetHosts": []string{"sample-a", "sample-b"}},
+			"config":              checkBody{"host": "2001:db8::2", "port": 65535, "targetHosts": []string{" sample-a ", "sample-b", "sample-a"}},
 			"startupDelaySeconds": 3600, "attempts": 20, "intervalSeconds": 300, "timeoutSeconds": 120, "passThresholdPercent": 100, "periodSeconds": 86400, "alertAfterFailures": 100}
 		d := savedCheck(t, h, "", req)
+		if !slices.Equal(d.Config.TargetHosts, []string{"sample-a", "sample-b"}) {
+			t.Fatal("targets must be trimmed and unique in request order")
+		}
 		req["name"] = "新名称"
 		u := savedCheck(t, h, d.ID, req)
 		if u.ScopeType != owner.scope || u.ScopeID != owner.id || u.Stage != owner.stage || u.Name != "新名称" || u.Executor != "node" || u.Config.Port != 65535 || !reflect.DeepEqual(u.Config.TargetHosts, []string{"sample-a", "sample-b"}) {
