@@ -17,7 +17,6 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -87,7 +86,7 @@ sha256,execute_user,param_rules,registry_revision
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
 		return
 	}
-	actualDigest := release.ReleaseHash([]byte(scriptContent))
+	actualDigest := store.SHA256Hex([]byte(scriptContent))
 	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与登记时不一致，无法执行")
 		return

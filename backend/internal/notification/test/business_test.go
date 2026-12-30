@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/store"

@@ -8,7 +8,7 @@ import type { Access } from '../catalog/access'
 import { belongs } from '../catalog/data'
 import L from '../catalog/messages.json'
 
-/** 服务端 GET /releases/{id} 的 loadReleaseEvents 快照上限（backend/internal/release/releases.go）。 */
+/** 服务端 GET /releases/{id} 的 loadReleaseEvents 快照上限（backend/internal/deploy/release/releases.go）。 */
 const SNAPSHOT_EVENT_LIMIT = 500
 
 const sequence = (seq: unknown): seq is string =>

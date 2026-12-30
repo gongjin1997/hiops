@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"hiops/internal/agentproto"
-	"hiops/internal/release"
+	"hiops/internal/deploy/release"
 	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"

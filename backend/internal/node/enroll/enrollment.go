@@ -18,9 +18,9 @@ import (
 	"hiops/internal/httpx"
 
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/deploy/release"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -76,7 +76,7 @@ func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors 
 	if !validEnrollmentArchitecture(in.Arch) {
 		fe.Add("arch", "CPU 架构仅支持 amd64 或 arm64")
 	}
-	if in.NodeID != "" && !release.ValidReleaseText(in.NodeID, 128) {
+	if in.NodeID != "" && !httpx.ValidText(in.NodeID, 128) {
 		fe.Add("nodeId", "已有节点编号格式无效")
 	}
 	if in.ReplaceCredential && in.NodeID == "" {
@@ -130,7 +130,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 	if !validIP {
 		fe.Add("address", "请提供有效的主机 IP 地址")
 	}
-	if (input.NodeID != "" && !release.ValidReleaseText(input.NodeID, 128)) || (input.ReplaceCredential && input.NodeID == "") {
+	if (input.NodeID != "" && !httpx.ValidText(input.NodeID, 128)) || (input.ReplaceCredential && input.NodeID == "") {
 		fe.Add("nodeId", "请提供有效的节点编号")
 	}
 	if fe.Any() {

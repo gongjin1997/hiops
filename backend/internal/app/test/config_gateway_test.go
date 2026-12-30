@@ -28,10 +28,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
@@ -226,12 +227,12 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"name": "release-from-pay-config", "application": "pay-app",
 		"artifactId": "p407-art", "configVersionId": appCfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel2)
-	var deliveredCfg string
-	if err := db.QueryRow(`SELECT config_content FROM release_records WHERE id=$1`, rel2["id"]).Scan(&deliveredCfg); err != nil {
+	var version, digest string
+	if err := db.QueryRow(`SELECT config_version_id, config_sha256 FROM release_records WHERE id=$1`, rel2["id"]).Scan(&version, &digest); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(deliveredCfg, "server.port=9090") || !strings.Contains(deliveredCfg, "pay.mode=live") {
-		t.Fatalf("release referencing encrypted revision did not decrypt content: %q", deliveredCfg)
+	if version != appCfgVersionID || digest != releaseHash([]byte("server.port=9090\npay.mode=live\n")) {
+		t.Fatal("encrypted revision not pinned by id and digest")
 	}
 
 	// 环境只接受已定义的设置。

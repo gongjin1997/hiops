@@ -212,8 +212,8 @@ func TestDeploymentRecordSourcesAndScopePostgres(t *testing.T) {
  VALUES('run','lab','template','failed','tpl','op',`+stackInput+`::jsonb);
  INSERT INTO deploy_stacks(id,name,service_name,execution_run_id,template_id,template_name,template_version,template_revision,created_by,created_at)
  SELECT 'same','deploy','orders',id,'tpl','orders tpl',inputs_json->>'templateVersion',inputs_json->>'templateRevision','op','2026-01-01' FROM exec_runs WHERE id='run';
- INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
- SELECT id,env,'release','billing','file','agent archive','v1','agent','sha',1,'rev','body','digest','failed','op',created FROM (VALUES
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,requested_by,created_at)
+ SELECT id,env,'release','billing','file','agent archive','v1','agent','sha',1,'rev',repeat('a',64),'failed','op',created FROM (VALUES
  ('same','lab','2026-01-01'::timestamptz),('z','lab','2026-01-01'),('newest','lab','2026-01-02'),('hidden','other','2026-01-03')
  ) t(id,env,created)`)
 	next := ""

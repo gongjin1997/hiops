@@ -22,8 +22,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
 
@@ -768,11 +768,11 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("release without config after a success should keep the last config: %v", err)
 	}
-	var config, content string
-	if err := db.QueryRowContext(ctx, `SELECT config_version_id,config_content FROM release_records WHERE id=$1`, next).Scan(&config, &content); err != nil {
+	var config, digest string
+	if err := db.QueryRowContext(ctx, `SELECT config_version_id,config_sha256 FROM release_records WHERE id=$1`, next).Scan(&config, &digest); err != nil {
 		t.Fatal(err)
 	}
-	if config != "o-config" || content != "x=1" {
-		t.Fatalf("inherited config %q %q, want o-config x=1", config, content)
+	if config != "o-config" || digest != releaseHash([]byte("x=1")) {
+		t.Fatalf("inherited config %q or digest is wrong", config)
 	}
 }

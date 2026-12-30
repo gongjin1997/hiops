@@ -16,6 +16,30 @@ import (
 	"hiops/internal/testkit"
 )
 
+func TestReadIdempotencyKey(t *testing.T) {
+	for _, tc := range []struct {
+		values   []string
+		optional bool
+		want     string
+		valid    bool
+	}{
+		{nil, true, "", true}, {nil, false, "", false}, {[]string{"  a-1\t"}, false, "a-1", true},
+		{[]string{"a", "b"}, true, "", false}, {[]string{" "}, true, "", false},
+		{[]string{"a b"}, false, "", false}, {[]string{"发布"}, false, "", false},
+		{[]string{strings.Repeat("a", 129)}, false, "", false},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		for _, key := range tc.values {
+			r.Header.Add(httpx.IdempotencyKeyHeader, key)
+		}
+		w := httptest.NewRecorder()
+		key, ok := httpx.ReadIdempotencyKey(w, r, !tc.optional)
+		if key != tc.want || ok != tc.valid || !ok && w.Code != 400 {
+			t.Errorf("keys=%q got %q %v http=%d", tc.values, key, ok, w.Code)
+		}
+	}
+}
+
 func TestClientIPKey(t *testing.T) {
 	t.Parallel()
 	for addr, want := range map[string]string{

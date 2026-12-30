@@ -13,7 +13,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/schema"
 	"hiops/internal/store"
 
@@ -175,7 +174,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !release.ValidReleaseText(in.EnvironmentID, 128) {
+	if !httpx.ValidText(in.EnvironmentID, 128) {
 		httpx.FailField(w, "environmentId", "请选择环境")
 		return
 	}

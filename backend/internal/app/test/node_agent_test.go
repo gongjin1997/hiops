@@ -14,9 +14,9 @@ import (
 	"hiops/internal/agent/provision"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/release"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
-	"hiops/internal/release"
 	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"

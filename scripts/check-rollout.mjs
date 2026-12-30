@@ -103,6 +103,7 @@ try {
     assert.equal(cfg.version, rev);
     versions.push({ rev, raw, versionId: cfg.versionId, artifactId: art.id });
   }
+  const releasePage = p + "/deploy/records?kind=release";
   const releases = new Set(), tasks = new Set(), installed = new Map();
   function checkNode(node) {
     assert.deepEqual(installedAt(node.name), installed.get(node.id) ?? null);
@@ -118,7 +119,7 @@ try {
     await requireConfirmation(op, path, releaseInput(spec, nodes[0], environment), environment);
     for (const [i, node] of nodes.entries()) {
       for (const n of nodes) checkNode(n);
-      assert.equal((await op(path)).length, releases.size);
+      assert.equal((await op(releasePage)).items.length, releases.size);
       const first = await issue(op, path, releaseInput(spec, node, environment));
       const detail = await wait(async () => {
         const j = await op(path + "/" + first.id);
@@ -143,7 +144,7 @@ try {
       for (const n of nodes) checkNode(n);
       releases.add(first.id);
       tasks.add(detail.nodes[0].id);
-      assert.equal((await op(path)).length, releases.size);
+      assert.equal((await op(releasePage)).items.length, releases.size);
       console.log("PASS install", node.name, "revision", v.rev, "previous", prev?.rev ?? "none",
         "release", first.id, "task", detail.nodes[0].id, "payload/config/manifest equal");
     }

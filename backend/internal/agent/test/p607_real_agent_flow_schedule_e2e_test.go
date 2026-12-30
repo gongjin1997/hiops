@@ -26,7 +26,7 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
-	"hiops/internal/flow"
+	"hiops/internal/deploy/flow"
 	"hiops/internal/notification"
 	"hiops/internal/outbound"
 	"hiops/internal/testkit"

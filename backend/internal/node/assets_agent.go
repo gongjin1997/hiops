@@ -6,8 +6,8 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 	"hiops/internal/store"
 )
 

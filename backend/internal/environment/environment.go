@@ -12,7 +12,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
 	"strings"
@@ -260,7 +259,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if err = store.LockReleaseProject(ctx, tx, p); err == nil {
-		err = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelManage)
+		err = httpx.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelManage)
 	}
 	if err != nil {
 		httpx.ChangeHTTP(w, err)

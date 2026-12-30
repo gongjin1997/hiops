@@ -29,8 +29,8 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
         ('node-alone','main','other','192.0.2.2','c','alone');
  UPDATE node_agents SET retired_at=now() WHERE id='node-old';
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
-  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
- SELECT 'release-'||k,'main',k,k,'pkg','app','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'succeeded','deploy','initial-admin'
+  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
+ SELECT 'release-'||k,'main',k,k,'pkg','app','1','file',repeat('a',64),1,'cfg',repeat('b',64),'succeeded','deploy','initial-admin'
  FROM unnest(ARRAY['old','new','alone']) k;
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)

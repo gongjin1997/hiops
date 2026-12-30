@@ -19,14 +19,14 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 
+	"hiops/internal/deploy/flow"
+	"hiops/internal/deploy/release"
 	"hiops/internal/environment"
-	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
-	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
@@ -99,7 +99,7 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 
 func uid() string                 { return store.UID() }
 func tokenDigest(v string) string { return store.TokenDigest(v) }
-func releaseHash(b []byte) string { return release.ReleaseHash(b) }
+func releaseHash(b []byte) string { return store.SHA256Hex(b) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }

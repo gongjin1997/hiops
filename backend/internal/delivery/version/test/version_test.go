@@ -3,6 +3,7 @@ package version_test
 import (
 	"context"
 	"encoding/base64"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"os"
@@ -12,8 +13,8 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -220,7 +221,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 	download := h.DoRaw(http.MethodGet, base+"/"+reportArtID+"/download", nil, nil)
 	content, err := io.ReadAll(download.Body)
 	download.Body.Close()
-	if err != nil || download.StatusCode != 200 || int64(len(content)) != catalog.Items[i].Size || release.ReleaseHash(content) != catalog.Items[i].SHA256 {
+	if err != nil || download.StatusCode != 200 || int64(len(content)) != catalog.Items[i].Size || store.SHA256Hex(content) != catalog.Items[i].SHA256 {
 		t.Fatal("download did not match registered package")
 	}
 	h.API(http.MethodGet, "/api/v1/environments/main/artifacts/"+reportArtID+"/download", nil, 404, nil)

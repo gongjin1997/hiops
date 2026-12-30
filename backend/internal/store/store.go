@@ -41,8 +41,11 @@ func UID() string {
 }
 
 // TokenDigest returns the SHA-256 hex digest of v.
-func TokenDigest(v string) string {
-	hash := sha256.Sum256([]byte(v))
+func TokenDigest(v string) string { return SHA256Hex([]byte(v)) }
+
+// SHA256Hex 生成制品、配置和操作记录使用的小写摘要。
+func SHA256Hex(v []byte) string {
+	hash := sha256.Sum256(v)
 	return hex.EncodeToString(hash[:])
 }
 

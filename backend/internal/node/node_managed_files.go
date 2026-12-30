@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 )
 
 // NodeManagedFileView is one application a node's local policy installs. The
@@ -34,7 +33,7 @@ func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project, node := r.PathValue("environment"), r.PathValue("node")
-	if !release.ValidReleaseText(node, 128) {
+	if !httpx.ValidText(node, 128) {
 		httpx.Fail(w, http.StatusBadRequest, "节点标识无效")
 		return
 	}
