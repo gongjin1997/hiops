@@ -289,6 +289,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			item.ArtifactRef, item.ArtifactDigest = firstArtifact(svc), svcDigest
 			if hasLive {
 				item.FromVersion = live.Version
+				if !planned {
+					item.useRunningCapacity(live)
+				}
 			}
 
 			if svc.DeployMode == "none" {
@@ -432,7 +435,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			item := nextItem(base)
 			item.TargetKey, item.TargetKind = le.TargetKey, le.TargetKind
 			item.FromVersion, item.ToVersion, item.ToVersionID = le.Version, le.Version, le.VersionID
-			item.Replicas, item.Spec = le.RunningReplicas, le.RunningSpec
+			item.useRunningCapacity(le)
 			item.Warning = true
 			item.skip("部署方式已变更，本次保留该现网实例。如需下线，请单独处理")
 			items = append(items, item)
@@ -455,7 +458,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					removals = append(removals, len(items))
 					item.Action = ActionRemove
 					item.ToVersion, item.ToVersionID = le.Version, le.VersionID
-					item.Replicas, item.Spec = le.RunningReplicas, le.RunningSpec
+					item.useRunningCapacity(le)
 				}
 				items = append(items, item)
 			}
@@ -600,6 +603,13 @@ func planTemplateVersion(raw json.RawMessage) string {
 		return ""
 	}
 	return doc.Version
+}
+
+// 回滚与调测按实例保留运行容量。台账还包含当前镜像，不能用来覆盖目标版本。
+func (it *PlanItem) useRunningCapacity(live site.LiveInventoryEntry) {
+	it.Replicas = max(1, live.RunningReplicas)
+	it.Spec = maps.Clone(live.RunningSpec)
+	delete(it.Spec, "image")
 }
 
 type plannedTarget struct {

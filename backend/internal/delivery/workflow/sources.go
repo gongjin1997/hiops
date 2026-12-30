@@ -321,17 +321,24 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	type source struct {
 		kind              string
 		current, previous planVersionRef
+		replicas          int
+		spec              map[string]string
 	}
 	locked := make(map[instanceKey]source, len(items))
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var k instanceKey
 		var v source
-		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label); err != nil {
+		var raw []byte
+		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label, &v.replicas, &raw); err != nil {
 			return err
 		}
+		if err := json.Unmarshal(raw, &v.spec); err != nil {
+			return err
+		}
+		delete(v.spec, "image")
 		locked[k] = v
 		return nil
-	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version
+	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,running_replicas,running_spec
  FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
  AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
  ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
@@ -343,6 +350,9 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 		v, ok := locked[instanceKey{it.ServiceName, it.TargetKey}]
 		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
 			return staleSource(*it, "回滚来源已改变")
+		}
+		if max(1, v.replicas) != it.Replicas || len(v.spec) != len(it.Spec) || !version.ResourceSpecMatches(v.spec, it.Spec) {
+			return staleSource(*it, "回滚前现网副本数或资源规格已变化")
 		}
 		sources.Add(v.current.id, v.current.label)
 		if p.TargetVersionID != "" {

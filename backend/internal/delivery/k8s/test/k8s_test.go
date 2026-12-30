@@ -630,9 +630,9 @@ users:
 	// Adopt 1.0.0 proposal -> now precheck passes cleanly!
 	rev100 := adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
 
-	runAndPassPrecheck := func(verID string) {
+	runAndPassPrecheck := func(verID, project string) {
 		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{
-			"versionId": verID,
+			"versionId": verID, "projectId": project,
 		})
 		if r.StatusCode != http.StatusOK && r.StatusCode != http.StatusCreated {
 			t.Fatalf("precheck failed (%d): %s", r.StatusCode, b)
@@ -658,7 +658,7 @@ users:
 			t.Fatalf("expected k8s_cluster precheck passed & gateSatisfied, got: %s", b)
 		}
 	}
-	runAndPassPrecheck(v100ID)
+	runAndPassPrecheck(v100ID, "")
 
 	runContainerWorkflow := func(name, scenario, verID string) map[string]any {
 		payload := map[string]any{
@@ -680,14 +680,40 @@ users:
 		_ = json.Unmarshal(b, &proj)
 
 		planPath := fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, proj.ID)
-		h.API("POST", planPath, map[string]any{}, http.StatusOK, nil)
+		var preview workflow.DeliveryPlan
+		h.API("POST", planPath, map[string]any{}, http.StatusOK, &preview)
+		if scenario == "rollback" {
+			if len(preview.Items) != 1 || preview.Items[0].TargetKind != "container" || preview.Items[0].Replicas != 4 || preview.Items[0].Spec["cpu"] != "2" || preview.Items[0].Spec["memory"] != "2Gi" || preview.Items[0].Spec["image"] != "" {
+				t.Fatal("rollback lost running container size or carried over the current image")
+			}
+			runAndPassPrecheck(v100ID, proj.ID)
+			// 预检结束后有人扩容或调整规格，旧计划不能把容量改回去。
+			for _, change := range []struct {
+				n   int
+				cpu string
+			}{{5, "2"}, {4, "3"}, {4, "2"}} {
+				res, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_live_inventory SET running_replicas=$2,running_spec=jsonb_set(running_spec,'{cpu}',to_jsonb($3::text)) WHERE environment_id=$1 AND service_name='gateway-k8s'`, envID, change.n, change.cpu)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); n != 1 || err != nil {
+					t.Fatalf("expected one workload, got %d err=%v", n, err)
+				}
+				if change.n != 4 || change.cpu != "2" {
+					r, b := doJSON(t, h, "POST", strings.TrimSuffix(planPath, "/plan")+"/actions/start", map[string]any{})
+					if r.StatusCode != http.StatusConflict || !bytes.Contains(b, []byte("副本数或资源规格")) {
+						t.Fatalf("stale rollback admitted or wrong cause: %d", r.StatusCode)
+					}
+				}
+			}
+		}
 		if scenario == "upgrade" {
 			next := adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
 			if next.SourceVersionID != verID {
 				t.Fatal("wrong version proposed for upgrade")
 			}
 			h.API("POST", planPath, map[string]any{}, http.StatusOK, nil)
-			runAndPassPrecheck(verID)
+			runAndPassPrecheck(verID, proj.ID)
 		}
 		r, b = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, proj.ID), map[string]any{})
 		if r.StatusCode != http.StatusAccepted {
@@ -750,7 +776,7 @@ users:
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("update site plan for scaleOut failed (%d): %s", resp.StatusCode, body)
 	}
-	runAndPassPrecheck(v100ID)
+	runAndPassPrecheck(v100ID, "")
 	scaled := runContainerWorkflow("k8s-scaleout-4", "scaleOut", "")
 	if scaled["targetVersionId"] != v100ID {
 		t.Fatalf("扩容没有沿用在用的网关版本，得到 %v", scaled["targetVersionId"])
@@ -780,6 +806,10 @@ users:
 	if rAdoptOld.StatusCode != http.StatusOK {
 		t.Fatalf("adopt rev100 failed (%d): %s", rAdoptOld.StatusCode, bAdoptOld)
 	}
+	// 下次计划选主机，只装一个实例。当前版本回退仍要检查集群、保留现网四个副本。
+	h.API("PUT", fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
+		"product": "sample-erp", "versionId": v100ID, "bindings": []map[string]any{{"serviceName": "gateway-k8s", "targetKind": "host", "hosts": []string{"next-jar"}, "replicas": 1}},
+	}, 200, nil)
 	runContainerWorkflow("k8s-rollback-1.0.0", "rollback", "")
 	depBack100 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
 	rawBack100, _ := json.Marshal(depBack100)
@@ -787,7 +817,7 @@ users:
 		t.Fatalf("expected rolled-back image 1.0.0 in K8s Deployment, got: %s", rawBack100)
 	}
 	resp, body = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/site/inventory?product=sample-erp", envID), nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"version":"1.0.0"`) || !strings.Contains(string(body), `"targetKind":"container"`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"version":"1.0.0"`) || !strings.Contains(string(body), `"targetKind":"container"`) || !strings.Contains(string(body), `"runningReplicas":4`) || !strings.Contains(string(body), `"memory":"2Gi"`) {
 		t.Fatalf("expected live inventory back on 1.0.0 container after rollback (%d): %s", resp.StatusCode, body)
 	}
 }
