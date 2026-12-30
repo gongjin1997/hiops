@@ -181,7 +181,9 @@ function RunDetail({ access }: { access: RunAccess }) {
         <WorkflowDuration
           start={r.startedAt}
           end={r.endedAt}
-          active={running && (r.state === 'running' || r.state === 'waiting')}
+          active={
+            running && (r.state === 'running' || r.state === 'waiting' || r.state === 'unconfirmed')
+          }
         />
       ),
     },

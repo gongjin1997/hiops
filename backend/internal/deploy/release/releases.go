@@ -151,7 +151,7 @@ func readRelease(ctx context.Context, tx *sql.Tx, project, id string) (ReleaseRe
 	var x ReleaseRecord
 	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
 config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs
- FROM release_records WHERE environment_id=$1 AND id=$2`, project, id).Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
+ FROM release_activity WHERE environment_id=$1 AND id=$2`, project, id).Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
 }

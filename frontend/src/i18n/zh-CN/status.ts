@@ -76,7 +76,7 @@ export const status = {
     pending: '等待中',
     waiting: '等待放行',
     skipped: '已跳过',
-    uncertain: '结果待确认',
+    unconfirmed: '待核对',
   },
   /** 编排运行与步骤 */
   workflowRun: {
@@ -90,6 +90,7 @@ export const status = {
     cancelled: '已取消',
   },
   workflowStep: {
+    unconfirmed: '待核对',
     pending: '未开始',
     skipped: '已跳过',
     running: '执行中',

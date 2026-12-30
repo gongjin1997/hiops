@@ -136,7 +136,7 @@ it.each([
   ['running', 'run'],
   ['succeeded', 'ok'],
   ['failed', 'err'],
-  ['uncertain', 'warn'],
+  ['unconfirmed', 'warn'],
   ['cancelled', 'skip'],
   ['other', 'unknown'],
 ])('keeps backend state %s', (value, expected) => {
@@ -144,7 +144,7 @@ it.each([
 })
 it.each(['succeeded', 'failed', 'running'])('待确认回执不按原始 %s 计为成功或失败', (status) => {
   const node = { status, resultUncertain: true } as ReleaseNodeTask
-  expect(taskStatus(node)).toBe('uncertain')
+  expect(taskStatus(node)).toBe('unconfirmed')
   expect(progressState(taskStatus(node))).toBe('warn')
   expect(taskStatus({ ...node, resultUncertain: false })).toBe(status)
 })
@@ -161,7 +161,7 @@ it('同一任务只计一次，优先打开明确失败的任务，预览有限�
   )
   const stats = taskProgress(rows)
   expect([...stats.totals]).toEqual([
-    ['uncertain', 2],
+    ['unconfirmed', 2],
     ['failed', 98],
   ])
   expect(stats.initialNode).toBe('t-2')

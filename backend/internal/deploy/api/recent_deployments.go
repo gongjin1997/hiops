@@ -68,7 +68,7 @@ func (scope envScope) recentDeployments(ctx context.Context, tx *sql.Tx) (Recent
  ORDER BY r.started_at DESC,d.seq DESC,d.id DESC LIMIT $2)
  UNION ALL
  (SELECT id,name,application,'release',status,started_at,0::bigint
- FROM release_records WHERE environment_id=$1 AND `+recentWindow("started_at", "id")+`
+ FROM release_activity WHERE environment_id=$1 AND `+recentWindow("started_at", "id")+`
  ORDER BY started_at DESC,id DESC LIMIT $2)
  ) AS recent ORDER BY started_at DESC,seq DESC,id DESC LIMIT $2`, scope.env, recentDeploymentLimit)
 	if err != nil {

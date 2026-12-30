@@ -46,12 +46,10 @@ const workflowRows = `SELECT r.id,'workflow_run','','workflow',r.state,
  WHERE r.environment_id=$1`
 
 const releaseRows = `SELECT id,'release','','release',
- CASE WHEN status IN ('queued','running') AND id IN
-  (SELECT release_id FROM release_tasks WHERE result_uncertain)
- THEN 'unconfirmed' ELSE status END,created_at,
+ status,created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at END,
  name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
- FROM release_records WHERE environment_id=$1`
+ FROM release_activity WHERE environment_id=$1`
 
 var detailPaths = map[string]string{
 	"kernel":   "/executions/",
@@ -99,7 +97,7 @@ func (q recordQuery) records(prefix string) (string, []any) {
 		// 主机页展示实际下发的每次尝试，其他页面将其并入编排。
 		filter := " AND flow_run_id IS NULL"
 		if q.host != "" {
-			filter = " AND EXISTS(SELECT 1 FROM release_tasks t WHERE t.release_id=release_records.id AND t.node_id IN (SELECT id FROM node))"
+			filter = " AND EXISTS(SELECT 1 FROM release_tasks t WHERE t.release_id=release_activity.id AND t.node_id IN (SELECT id FROM node))"
 		}
 		parts = append(parts, releaseRows+filter)
 	}

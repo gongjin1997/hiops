@@ -11,7 +11,7 @@ import { formatActorName } from '@/lib/format'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
 import { enc } from '@/lib/request/client'
-import { isRunning } from '@/lib/executions/state'
+import { isRunning, releaseActive, retryableRelease } from '@/lib/executions/state'
 import { useRecords } from '../records'
 import { useAccess, type Access } from '../publish/catalog/access'
 import { useReleaseActions } from '../publish/records/Actions'
@@ -96,7 +96,7 @@ function DeploymentList({ s }: { s: Access }) {
       r.kind === 'release' ? (
         <RowActions
           actions={[
-            canPublish && (r.status === 'queued' || r.status === 'running')
+            canPublish && releaseActive(r.status)
               ? {
                   key: 'cancel',
                   label: R.cancel,
@@ -106,7 +106,7 @@ function DeploymentList({ s }: { s: Access }) {
                   onClick: () => releases.cancel(r),
                 }
               : false,
-            canPublish && (r.status === 'failed' || r.status === 'cancelled')
+            canPublish && retryableRelease(r.status)
               ? {
                   key: 'retry',
                   label: R.retry,

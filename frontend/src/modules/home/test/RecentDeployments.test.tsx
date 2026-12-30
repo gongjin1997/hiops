@@ -38,8 +38,9 @@ describe('最近部署摘要', () => {
     expect(JSON.stringify(list)).not.toContain('private')
   })
   it('同编号的堆栈和软件发布都保留，各自打开详情', () => {
-    const list = rows(sample('a'), { ...sample('a'), kind: 'release', status: 'running' })
+    const list = rows(sample('a'), { ...sample('a'), kind: 'release', status: 'unconfirmed' })
     expect(list.map((r) => r.key)).toEqual(['stack:a', 'release:a'])
+    expect(list[1].label).toBe('待核对')
     expect(list[1].to).toBe('/console/env/lab/apps/records/releases/a')
     expect(list[1].kind).toBe('软件发布')
   })

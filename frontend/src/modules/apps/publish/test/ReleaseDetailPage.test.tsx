@@ -45,6 +45,7 @@ function releaseData(status: string, extraEvents: object[] = []) {
         nodeId: NODE_ID,
         nodeName: 'impl-ecs-02',
         status: status === 'succeeded' ? 'succeeded' : 'running',
+        resultUncertain: status === 'unconfirmed',
         progress: status === 'succeeded' ? 100 : 40,
         attempt: 1,
         updatedAt: '2026-12-17T08:01:00Z',
@@ -233,6 +234,23 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     await waitFor(() => expect(screen.getByRole('log').textContent).toContain('发布已进入节点队列'))
   })
 
+  it('待核对时继续接收结果，只允许终止。回执到达后更新操作', async () => {
+    const close = vi.fn()
+    const open = vi.spyOn(streamMod, 'openStream').mockImplementation(() => close)
+    const { setStatus } = mount('unconfirmed')
+    await screen.findByText(/正在等待节点核对安装结果/)
+    expect(screen.getAllByText('待核对').length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: '终止' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '回滚' })).toBeNull()
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await setStatus('succeeded')
+    })
+    await screen.findByRole('button', { name: '回滚' })
+    expect(screen.queryByText(/正在等待节点核对安装结果/)).toBeNull()
+    expect(close).toHaveBeenCalled()
+  })
   it('非终态发布从快照最大 seq 续读 SSE，收到实时事件并在转为终态后自动关闭流且保留历史', async () => {
     const closeSpy = vi.fn()
     let capturedOpts: Parameters<typeof streamMod.openStream>[1] | undefined

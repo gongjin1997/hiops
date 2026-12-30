@@ -62,6 +62,19 @@ CREATE INDEX ON release_tasks (node_id, queue_seq) WHERE status IN ('queued','ru
 CREATE UNIQUE INDEX ON release_tasks (node_id) WHERE status = 'running';
 CREATE INDEX ON release_tasks (expires_at) WHERE status = 'queued';
 
+CREATE INDEX ON release_tasks (release_id) WHERE result_uncertain;
+
+-- 共用展示状态，不改写调度状态。仅投影列表、详情和编排需要的发布元数据。
+CREATE VIEW release_activity AS
+ SELECT r.id,r.environment_id,r.name,r.application,r.artifact_id,r.artifact_name,r.artifact_version,
+        r.config_version_id,r.operation,r.source_release_id,r.requested_by,r.cancel_requested,
+        r.started_at,r.created_at,r.updated_at,r.package_format,r.max_concurrent_downloads,
+        r.max_concurrent_installs,r.flow_run_id,
+        CASE WHEN r.status IN ('queued','running') AND EXISTS (
+          SELECT FROM release_tasks t WHERE t.release_id=r.id AND t.result_uncertain
+        ) THEN 'unconfirmed' ELSE r.status END AS status
+ FROM release_records r;
+
 -- 节点交回的回执摘要。
 CREATE TABLE release_receipts (
  task_id text REFERENCES release_tasks,

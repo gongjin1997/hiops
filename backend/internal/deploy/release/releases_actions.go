@@ -234,7 +234,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 	if err != nil {
 		return "", false, err
 	}
-	if parent.Status == "queued" || parent.Status == "running" {
+	if parent.Status != "succeeded" && parent.Status != "failed" && parent.Status != "cancelled" {
 		return "", false, httpx.ReleaseConflict("请等待原发布结束")
 	}
 	var payloadID = source

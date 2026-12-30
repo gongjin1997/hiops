@@ -21,7 +21,7 @@ import {
 } from '@/kit'
 
 const D = msg.release.releases.detailPage
-const progressLabels = { ...T.progress, warn: msg.status.release.uncertain }
+const progressLabels = { ...T.progress, warn: msg.status.release.unconfirmed }
 export function NodeProgress({
   nodes,
   active,

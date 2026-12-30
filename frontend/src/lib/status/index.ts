@@ -78,7 +78,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     pending: N,
     waiting: W,
     skipped: N,
-    uncertain: W,
+    unconfirmed: W,
   },
   workflowRun: {
     pending: N,
@@ -91,6 +91,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     cancelled: N,
   },
   workflowStep: {
+    unconfirmed: W,
     pending: N,
     skipped: N,
     running: P,

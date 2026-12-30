@@ -134,7 +134,7 @@ const recordsSQL = `WITH page AS MATERIALIZED (
  UNION ALL
  (SELECT p.id,'release',p.name,'',p.application,p.artifact_id,p.artifact_name,p.artifact_version,'',
  0,p.operation,p.config_version_id,'',p.status,p.requested_by,p.created_at,p.started_at,0::bigint
- FROM release_records p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
+ FROM release_activity p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
  AND ($3='' OR p.status=$3) AND ($5='' OR p.application=$5)
  AND ($4='' OR strpos(lower(concat_ws(' ',p.name,p.application,p.artifact_name)),lower($4))>0)
  AND ($7::timestamptz IS NULL OR (p.created_at,0::bigint,p.id)<($7,$8,$9))

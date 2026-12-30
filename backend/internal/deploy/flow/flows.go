@@ -487,7 +487,11 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Steps, err = store.Rows(ctx, tx, func(row *sql.Rows, item *WorkflowStep) error {
 			return row.Scan(&item.Key, &item.Kind, &item.State, &item.ReleaseID, &item.DeliveryProjectID, &item.Reason, &item.StartedAt, &item.EndedAt)
-		}, `SELECT key,kind,state,release_id,delivery_project_id,reason,started_at,ended_at FROM flow_steps WHERE environment_id=$1 AND run_id=$2 ORDER BY key`, p, id)
+		}, `SELECT s.key,s.kind,
+ CASE WHEN s.state='running' AND r.status='unconfirmed' THEN r.status ELSE s.state END,
+ s.release_id,s.delivery_project_id,s.reason,s.started_at,s.ended_at
+ FROM flow_steps s LEFT JOIN release_activity r ON r.environment_id=s.environment_id AND r.id=s.release_id
+ WHERE s.environment_id=$1 AND s.run_id=$2 ORDER BY s.key`, p, id)
 		if err != nil {
 			return err
 		}

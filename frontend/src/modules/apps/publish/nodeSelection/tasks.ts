@@ -2,7 +2,8 @@ import type { ReleaseEvent, ReleaseNodeTask } from '../api'
 import type T from './text.json'
 
 /** 节点的原始状态保留给业务动作，页面上的显示和计数统一以回执是否确定为准。 */
-export const taskStatus = (row: ReleaseNodeTask) => (row.resultUncertain ? 'uncertain' : row.status)
+export const taskStatus = (row: ReleaseNodeTask) =>
+  row.resultUncertain ? 'unconfirmed' : row.status
 
 export const progressState = (status: string): keyof typeof T.progress | 'warn' => {
   switch (status) {
@@ -10,7 +11,7 @@ export const progressState = (status: string): keyof typeof T.progress | 'warn' 
       return 'ok'
     case 'running':
       return 'run'
-    case 'uncertain':
+    case 'unconfirmed':
       return 'warn'
     case 'failed':
       return 'err'
@@ -31,7 +32,7 @@ export function taskProgress(nodes: ReleaseNodeTask[]) {
     const state = taskStatus(task)
     totals.set(state, (totals.get(state) ?? 0) + 1)
     if (state === 'failed' && failures.length < 3) failures.push(task)
-    if (state === 'uncertain' && task.status === 'failed') firstUncertain ??= task.id
+    if (state === 'unconfirmed') firstUncertain ??= task.id
   }
   return { totals, failures, initialNode: failures[0]?.id ?? firstUncertain }
 }

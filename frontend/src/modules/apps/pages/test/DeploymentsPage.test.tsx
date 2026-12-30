@@ -199,3 +199,18 @@ it('同编号的软件发布和堆栈共享列表，详情按来源打开', asyn
   expect(buttons(stackRow)).toContain(S.deployAgain)
   expect(buttons(releaseRow)).toEqual([])
 })
+
+it('待核对的软件发布允许终止，不允许重试和回滚', async () => {
+  const release = {
+    ...stack('reconcile', '安装订单服务', 'unconfirmed'),
+    kind: 'release',
+    application: 'sample',
+    nodeCount: 2,
+    operation: 'deploy',
+    executionRunId: '',
+  }
+  mount({ rows: [release], perms: [...all, 'release.release:execute', 'release.release:rollback'] })
+  const publish = await row('安装订单服务')
+  expect(publish.getByText('待核对')).toBeTruthy()
+  expect(buttons(publish)).toEqual([msg.release.releases.cancel])
+})

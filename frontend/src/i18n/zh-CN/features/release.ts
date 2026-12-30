@@ -20,7 +20,8 @@ export const release = {
 
   releases: {
     create: '快速发布',
-    createTitle: '发起应用发布',
+    createTitle: '发起软件发布',
+    confirming: '正在等待节点核对安装结果。系统会自动更新进度，无需重复发布。',
     cols: { nodes: '节点数' },
     op: { deploy: '部署', retry: '重试', rollback: '回滚' } as Record<string, string>,
     name: '发布名称',
