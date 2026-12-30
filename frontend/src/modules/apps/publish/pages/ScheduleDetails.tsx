@@ -26,8 +26,8 @@ import {
   Tooltip,
 } from '@/kit'
 import { useScheduleDetail, type ScheduleOccurrence, type ScheduleRecord } from '../api'
-import { SchedulePreview } from '../deploySteps/ScheduleBindings'
-import type { Session } from '../flowProjects/lookup'
+import { SchedulePreview } from '../deploySteps/StepBindings'
+import type { Session } from '../workflowSession'
 import { occurrenceReasonText, ruleText, zoneName } from '../schedule'
 import { formatLocalStartDisplay } from '../util'
 

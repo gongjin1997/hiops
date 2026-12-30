@@ -448,7 +448,7 @@ func TestScheduleCompletedRejectsUpdatePostgres(t *testing.T) {
 	in := flow.FlowScheduleCreateRequest{
 		Name: "已完成一次任务", TemplateID: tpl.ID, Revision: tpl.Revision, Kind: "once",
 		Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "latest",
-		Bindings: map[string]flow.FlowScheduleBinding{},
+		Bindings: map[string]flow.FlowStepBinding{},
 	}
 	var created flow.ScheduleRecord
 	a.request(t, "POST", "/schedules", "operator", "once-complete-create", in, 201, &created)

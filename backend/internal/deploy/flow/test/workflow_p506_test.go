@@ -46,11 +46,11 @@ func reportNode(t *testing.T, h *sampleproduct.ClusterHarness, nodeID, token, ta
 	}
 }
 
-// TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres verifies:
+// TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres verifies:
 //   - ISS-03: DAG cycle detection rejects cyclic workflow templates
 //   - Issue 30b: One branch failure does NOT block unrelated DAG branches; retry/resume recovers failed branch
-//   - P5-06: Workflow step kind="delivery_plan" tracks a delivery project to acceptance.
-func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
+//   - P5-06: Workflow step kind="wait_acceptance" tracks a delivery project to acceptance.
+func TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
@@ -115,7 +115,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 		t.Fatalf("expected foreign host to be rejected with 422, got %d", foreignResp.StatusCode)
 	}
 
-	// 3) Issue 30b: 2 independent parallel branches (a1->a2 and b1->b2) + delivery_plan step!
+	// 3) Issue 30b: 2 independent parallel branches (a1->a2 and b1->b2) + wait_acceptance step!
 	// Seed a delivery project in running state first.
 	dpID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status)
@@ -148,7 +148,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 					"name": "branch-b2", "application": "flow-svc",
 					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{nodeIDs[1]},
 				}},
-				{"key": "dp", "kind": "delivery_plan", "after": []string{"b2"}, "deliveryProjectId": dpID},
+				{"key": "dp", "kind": "wait_acceptance", "after": []string{"b2"}},
 			},
 		},
 	}, http.StatusCreated, &tpl)
@@ -159,6 +159,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	runResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", map[string]any{
 		"template": tpl.ID,
 		"revision": tpl.Revision,
+		"bindings": map[string]any{"dp": map[string]any{"deliveryProjectId": dpID}},
 	}, map[string]string{"Idempotency-Key": "run-" + store.UID()})
 	runRaw, _ := io.ReadAll(runResp.Body)
 	_ = runResp.Body.Close()

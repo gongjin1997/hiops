@@ -124,7 +124,7 @@ function mount({
               name: row.name,
               revision: row.revision,
               stepCount: row.spec.steps.length,
-              hasDeliveryPlan: row.spec.steps.some((s) => s.kind === 'delivery_plan'),
+              waitsForAcceptance: row.spec.steps.some((s) => s.kind === 'wait_acceptance'),
             })),
         })
       }
@@ -1119,13 +1119,13 @@ it('详情回错版本时保留草稿，必须重读同一修订才能提交', a
   expect(read).toHaveBeenCalledTimes(2)
 })
 
-it('含交付工程计划的修订在候选里说明限制并禁止选择', async () => {
+it('含等待工程验收的修订在候选里说明限制并禁止选择', async () => {
   const read = vi.fn()
   mount({
     templates: [
       {
         ...template,
-        spec: { ...template.spec, steps: [{ key: 'plan', kind: 'delivery_plan', after: [] }] },
+        spec: { ...template.spec, steps: [{ key: 'plan', kind: 'wait_acceptance', after: [] }] },
       },
     ],
     readRevision: read,
@@ -1133,7 +1133,7 @@ it('含交付工程计划的修订在候选里说明限制并禁止选择', asyn
   const dialog = await openForm()
   fireEvent.mouseDown(dialog.getByRole('combobox', { name: /编排模板/ }))
   const row = await screen.findByText('节点检查 · 修订 5')
-  await screen.findByText(/含交付工程计划，无法定时执行/)
+  await screen.findByText(/需在启动时选择交付工程，无法定时执行/)
   fireEvent.click(row)
   expect(read).not.toHaveBeenCalled()
   expect(writes).toHaveLength(0)

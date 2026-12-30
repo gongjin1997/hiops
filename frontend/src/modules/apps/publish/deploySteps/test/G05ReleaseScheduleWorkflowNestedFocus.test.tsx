@@ -120,7 +120,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
               name: DEPLOY_TPL.name,
               revision: 1,
               stepCount: 1,
-              hasDeliveryPlan: false,
+              waitsForAcceptance: false,
             },
           ],
         })
@@ -285,7 +285,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     const dialog = within(await screen.findByRole('dialog'))
     const tplName = dialog.getByLabelText('模板名称') as HTMLInputElement
     fireEvent.change(tplName, { target: { value: '嵌套编排草稿' } })
-    await pickOption(dialog, /步骤类型/, /应用发布/)
+    await pickOption(dialog, /步骤类型/, /软件发布/)
 
     const stepGroup = dialog.getByRole('group', { name: /step-1/ })
     expect(stepGroup.tagName).toBe('SECTION')
@@ -445,7 +445,15 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
       })
       return (
         <DeployFields
-          session={{ env: 'lab', key: 'k1', write: true, read: true, deploy: true, schedule: true }}
+          session={{
+            env: 'lab',
+            key: 'k1',
+            write: true,
+            execute: true,
+            read: true,
+            deploy: true,
+            schedule: true,
+          }}
           value={val}
           busy={false}
           change={(next) => {

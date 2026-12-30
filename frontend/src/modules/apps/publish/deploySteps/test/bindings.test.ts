@@ -98,7 +98,7 @@ it('发布名称和配置版本选填（R-10），留空的模板步骤也能进
 it.each(['missing', 'gate'])('非部署步骤 %s 不接受绑定', (key) => {
   expect(() => effective(template, { [key]: { artifactId: 'new' } })).toThrow()
 })
-it.each(['change', 'delivery_plan', 'unknown'])('含 %s 的模板不进入定时', (kind) => {
+it.each(['change', 'wait_acceptance', 'unknown'])('含 %s 的模板不进入定时', (kind) => {
   expect(
     schedulable({
       ...template,

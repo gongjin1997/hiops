@@ -133,8 +133,8 @@ func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 		{
 			name:       "workflowStepFieldsBelongToItsKind",
 			path:       "/api/v1/environments/main/workflows/templates",
-			body:       `{"expectedRevision":0,"spec":{"name":"mixed","steps":[{"key":"wait","kind":"checkpoint","deliveryProjectId":"other","release":{}},{"key":"plan","kind":"delivery_plan","deliveryProjectId":"project","release":{}},{"key":"app","kind":"deploy","deliveryProjectId":"other","release":{"application":"app","artifactId":"a1","nodeIds":["n1"]}}]}}`,
-			wantFields: []string{"spec.steps[0].deliveryProjectId", "spec.steps[0].release", "spec.steps[1].release", "spec.steps[2].deliveryProjectId"},
+			body:       `{"expectedRevision":0,"spec":{"name":"mixed","steps":[{"key":"wait","kind":"checkpoint","release":{}},{"key":"plan","kind":"wait_acceptance","release":{}},{"key":"app","kind":"deploy","release":{"application":"app","artifactId":"a1","nodeIds":["n1"]}}]}}`,
+			wantFields: []string{"spec.steps[0].release", "spec.steps[1].release"},
 		},
 		{
 			name:       "workflowTemplateCycleReturns422SpecSteps",
@@ -281,7 +281,7 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main',$1,'g05-delivery-tpl',1)`, manualTpl.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main',$1,1,$2)`, manualTpl.ID, `{"name":"g05-delivery-tpl","steps":[{"key":"plan","kind":"delivery_plan","deliveryProjectId":"project-1","after":[]}]}`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main',$1,1,$2)`, manualTpl.ID, `{"name":"g05-delivery-tpl","steps":[{"key":"plan","kind":"wait_acceptance","after":[]}]}`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -438,7 +438,7 @@ func TestFlowScheduleG05ReleaseNodeLimit(t *testing.T) {
 			}
 			body, err := json.Marshal(flow.FlowScheduleCreateRequest{
 				TemplateID: "tpl", Revision: 1, Kind: "daily", Timezone: "UTC", LocalStart: "2030-01-01T09:00", MissedPolicy: "skip",
-				Bindings: map[string]flow.FlowScheduleBinding{"deploy": {NodeIDs: ids}},
+				Bindings: map[string]flow.FlowStepBinding{"deploy": {NodeIDs: ids}},
 			})
 			if err != nil {
 				t.Fatal(err)

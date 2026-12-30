@@ -149,7 +149,7 @@ function mountWorkflows(
             name: t.name,
             revision: t.revision,
             stepCount: t.spec.steps.length,
-            hasDeliveryPlan: false,
+            waitsForAcceptance: false,
           })),
         })
       }

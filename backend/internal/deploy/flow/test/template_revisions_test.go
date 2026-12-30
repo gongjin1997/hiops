@@ -17,7 +17,7 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
 	f.exec(`INSERT INTO flow_versions(environment_id,template,revision,spec)
         SELECT environment_id,id,n,jsonb_build_object('name',name,'steps',jsonb_build_array(
           jsonb_build_object('key','stage-'||n,'after','[]'::jsonb,'kind',
-            CASE WHEN n%50=0 THEN 'deploy' WHEN n=12 THEN 'delivery_plan' ELSE 'checkpoint' END)))
+            CASE WHEN n%50=0 THEN 'deploy' WHEN n=12 THEN 'wait_acceptance' ELSE 'checkpoint' END)))
         FROM flow_templates CROSS JOIN LATERAL generate_series(1,revision) n
         WHERE id IN ('sample','other')`)
 	raw := f.request("summary", "GET", flowRoot, nil, 200)
@@ -49,7 +49,7 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
 		}
 		return page
 	}
-	if got := read("q=V12"); len(got.Items) != 1 || !got.Items[0].HasDeliveryPlan || got.Items[0].ID != "sample:12" {
+	if got := read("q=V12"); len(got.Items) != 1 || !got.Items[0].WaitsForAcceptance || got.Items[0].ID != "sample:12" {
 		t.Fatalf("revision search: %+v", got)
 	}
 	if got := read("template=absent"); len(got.Items) != 0 || got.NextCursor != "" {
@@ -77,7 +77,7 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
 	want := 205
 	for {
 		for _, row := range page.Items {
-			if row.ID != fmt.Sprintf("sample:%d", want) || row.Template != "sample" || row.Name != "Build_%" || row.Revision != want || row.HasDeliveryPlan != (want == 12) || row.StepCount != 1 {
+			if row.ID != fmt.Sprintf("sample:%d", want) || row.Template != "sample" || row.Name != "Build_%" || row.Revision != want || row.WaitsForAcceptance != (want == 12) || row.StepCount != 1 {
 				t.Fatalf("expected revision %d, got %+v", want, row)
 			}
 			want--
@@ -104,7 +104,7 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
 	var item flow.WorkflowRevision
 	if err := json.Unmarshal(f.request("older revision", "GET", flowRoot+revisionPath+"12", nil, 200), &item); err != nil ||
 		item.ID != "sample" || item.Name != "Build_%" || item.Revision != 12 || item.Name != item.Spec.Name ||
-		len(item.Spec.Steps) != 1 || item.Spec.Steps[0].Key != "stage-12" || item.Spec.Steps[0].Kind != "delivery_plan" || item.CreatedAt.IsZero() {
+		len(item.Spec.Steps) != 1 || item.Spec.Steps[0].Key != "stage-12" || item.Spec.Steps[0].Kind != "wait_acceptance" || item.CreatedAt.IsZero() {
 		t.Fatalf("bad revision %+v: %v", item, err)
 	}
 	if err := json.Unmarshal(f.request("other revision", "GET", other+revisionPath+"1", nil, 200), &item); err != nil || item.Name != "Elsewhere" {

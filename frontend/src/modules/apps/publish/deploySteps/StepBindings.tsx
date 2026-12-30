@@ -5,9 +5,10 @@ import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { useEnvironments } from '@/lib/env'
 import type { FieldError } from '@/lib/request/errors'
-import { context, current, type Session } from '../flowProjects/lookup'
+import { context, current, type Session } from '../workflowSession'
 import type { FlowTemplateRow, ScheduleRecord } from '../api'
 import { useWorkflowRevision } from '../revisions'
+import { ProjectSelect } from '../flowProjects/ProjectSelect'
 import { DeployFields, EffectiveBindings } from './Fields'
 import { fields, schedulable, type Bindings } from './model'
 import L from './messages.json'
@@ -21,14 +22,14 @@ export function useBindingScope(env: string) {
     return context(env, nav.data, actor.data, envs.data)
 }
 
-export function ScheduleBindings({
+export function StepBindings({
   session,
   template,
   value,
   update,
   busy,
   errors,
-  anyTemplate,
+  manual,
 }: {
   session: Session
   template: FlowTemplateRow
@@ -36,8 +37,7 @@ export function ScheduleBindings({
   update: (b: Bindings) => void
   busy: boolean
   errors?: FieldError[]
-  /** 手动启动编排时（R-08）任何模板都可以覆盖部署步骤的参数，不限于能定时的模板 */
-  anyTemplate?: boolean
+  manual?: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
   const focusErrors = useErrorFocus(root)
@@ -45,38 +45,64 @@ export function ScheduleBindings({
     if (busy || !errors?.length) return
     // 定时任务表单的普通字段由 useAction 定位，绑定区只处理自己的错误。
     if (
-      anyTemplate ||
+      manual ||
       errors.every(({ field }) => field === 'bindings' || field.startsWith('bindings.'))
     ) {
       focusErrors()
     }
-  }, [anyTemplate, busy, errors, focusErrors])
-  if (!anyTemplate && !schedulable(template)) return <Notice type="warning">{L.unsupported}</Notice>
-  const rows = template.spec.steps.filter((st) => st.kind === 'deploy')
+  }, [manual, busy, errors, focusErrors])
+  if (!manual && !schedulable(template)) return <Notice type="warning">{L.unsupported}</Notice>
+  const rows = template.spec.steps.filter(
+    (st) => st.kind === 'wait_acceptance' || (st.kind === 'deploy' && (!manual || session.deploy)),
+  )
   if (!rows.length) return null
-  if (!session.deploy) return <Notice type="warning">{L.denied}</Notice>
+  if (!manual && !session.deploy) return <Notice type="warning">{L.denied}</Notice>
   const topErrors: string[] = []
   const groups = new Map(
     rows.map((st) => [st.key, { messages: [] as string[], values: {} as Record<string, string> }]),
   )
   for (const { field, message } of errors ?? []) {
     const [scope, key, sub, extra] = field.split('.')
-    if (scope !== 'bindings' && !anyTemplate) continue
+    if (scope !== 'bindings' && !manual) continue
     const group = scope === 'bindings' && key ? groups.get(key) : undefined
     if (!group) topErrors.push(message)
-    else if (!sub || extra !== undefined || !fields.some((f) => f === sub))
+    else if (
+      !sub ||
+      extra !== undefined ||
+      (sub !== 'deliveryProjectId' && !fields.some((f) => f === sub))
+    )
       group.messages.push(message)
     else group.values[sub] = [group.values[sub], message].filter(Boolean).join(msg.common.listSep)
   }
-  // 放在表单最后：标题和说明，然后每个应用发布步骤一组（FormGroup，组与组之间一条分隔线，不画框）
   return (
     <>
       <FormSection topic="params">{L.bound}</FormSection>
       <div ref={root} className="flex flex-col gap-6">
-        <Hint>{L.overrideTip}</Hint>
+        {rows.some((s) => s.kind === 'deploy') && <Hint>{L.overrideTip}</Hint>}
         {topErrors.length > 0 && <Notice type="error">{topErrors.join(msg.common.listSep)}</Notice>}
         {rows.map((st) => {
           const group = groups.get(st.key)!
+          const binding = Object.hasOwn(value, st.key) ? value[st.key] : {}
+          const set = (patch: Bindings[string]) => {
+            const next = { ...value }
+            if (Object.keys(patch).length) next[st.key] = patch
+            else delete next[st.key]
+            update(next)
+          }
+          if (st.kind === 'wait_acceptance')
+            return (
+              <FormGroup key={st.key} title={st.key}>
+                <ProjectSelect
+                  session={session}
+                  busy={busy}
+                  id={binding.deliveryProjectId}
+                  error={[...group.messages, group.values.deliveryProjectId]
+                    .filter(Boolean)
+                    .join(msg.common.listSep)}
+                  change={(deliveryProjectId) => set({ deliveryProjectId })}
+                />
+              </FormGroup>
+            )
           return (
             <FormGroup key={st.key} title={st.key}>
               <DeployFields
@@ -86,15 +112,7 @@ export function ScheduleBindings({
                 change={() => undefined}
                 fieldErrors={group.values}
                 groupError={group.messages.join(msg.common.listSep)}
-                override={{
-                  binding: Object.hasOwn(value, st.key) ? value[st.key] : {},
-                  set(patch) {
-                    const next = { ...value }
-                    if (Object.keys(patch).length) next[st.key] = patch
-                    else delete next[st.key]
-                    update(next)
-                  },
-                }}
+                override={{ binding, set }}
               />
             </FormGroup>
           )

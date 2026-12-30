@@ -18,7 +18,7 @@ CREATE TABLE flow_versions (
  spec jsonb NOT NULL,
  -- 选择修订和查看列表只读摘要，避免为每个候选解压整份部署输入。
  step_count integer GENERATED ALWAYS AS (jsonb_array_length(spec->'steps')) STORED,
- has_delivery_plan boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"delivery_plan"}]}'::jsonb) STORED,
+ waits_for_acceptance boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"wait_acceptance"}]}'::jsonb) STORED,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, template, revision),
  FOREIGN KEY (environment_id, template) REFERENCES flow_templates
@@ -52,9 +52,11 @@ CREATE TABLE flow_steps (
  environment_id text,
  run_id text,
  key text,
- kind text NOT NULL CHECK (kind IN ('deploy','delivery_plan','checkpoint')),
+ kind text NOT NULL CHECK (kind IN ('deploy','wait_acceptance','checkpoint')),
  state text NOT NULL CHECK (state IN ('pending','waiting','running','succeeded','failed','skipped')),
  release_id text UNIQUE REFERENCES release_records,
+ delivery_project_id text CHECK (delivery_project_id <> ''),
+ CHECK ((kind = 'wait_acceptance') = (delivery_project_id IS NOT NULL)),
  started_at timestamptz,
  ended_at timestamptz,
  reason text NOT NULL DEFAULT '',

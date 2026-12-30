@@ -9,11 +9,10 @@ import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { useQueryClient } from '@tanstack/react-query'
-import { useMe, useNavigation, usePermissions } from '@/lib/auth'
+import { useMe, useNavigation } from '@/lib/auth'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { useEnvironments } from '@/lib/env'
-import { context, current, reason, resolveProject, type Session } from '../flowProjects/lookup'
-import { ProjectSelect } from '../flowProjects/ProjectSelect'
+import { context, current, type Session } from '../workflowSession'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
@@ -150,11 +149,9 @@ function Workspace({ session }: { session: Session }) {
   const { env } = session
   const panelHeader = useSectionPanel(env, 'apps.workflows', 'workflows')
   const client = useQueryClient()
-  const perms = usePermissions(env)
   const list = useListState()
 
-  const canWrite = perms.has('flow.workflow:write')
-  const canExec = perms.has('flow.workflow:execute')
+  const { write: canWrite, execute: canExec } = session
 
   const query = useWorkflows(env, session.key)
   const [issue, setIssue] = useState<{ index?: number; text: string }>()
@@ -196,11 +193,6 @@ function Workspace({ session }: { session: Session }) {
                 panel.current.querySelector<HTMLElement>(`[data-deploy="${idx}"]`) ??
                 stepFallback ??
                 undefined
-            } else if (sub === 'deliveryProjectId') {
-              container =
-                panel.current.querySelector<HTMLElement>(`[data-project="${idx}"]`) ??
-                stepFallback ??
-                undefined
             } else if (sub) {
               container =
                 Array.from(
@@ -228,13 +220,7 @@ function Workspace({ session }: { session: Session }) {
     }
     if (issue?.index !== undefined) {
       panel.current
-        .querySelector<HTMLInputElement>(
-          '[data-project="' +
-            issue.index +
-            '"] input, [data-deploy="' +
-            issue.index +
-            '"] input:not(:disabled)',
-        )
+        .querySelector<HTMLInputElement>(`[data-deploy="${issue.index}"] input:not(:disabled)`)
         ?.focus()
     }
   }, [issue, serverErrors, busy])
@@ -358,13 +344,6 @@ function Workspace({ session }: { session: Session }) {
       }
       deployments.push({ release: step.release })
     }
-    const missing = steps.findIndex(
-      (st) => st.kind === 'delivery_plan' && (!session.read || !st.deliveryProjectId),
-    )
-    if (missing >= 0) {
-      setIssue({ index: missing, text: session.read ? W.needDeliveryProject : M.denied })
-      return
-    }
     if (hasCycle) {
       void toast.error(W.cycleError)
       return
@@ -375,24 +354,6 @@ function Workspace({ session }: { session: Session }) {
     setBusy(true)
     let sent = false
     try {
-      const verified = new Set<string>()
-      for (const [index, step] of steps.entries()) {
-        if (
-          step.kind !== 'delivery_plan' ||
-          !step.deliveryProjectId ||
-          verified.has(step.deliveryProjectId)
-        )
-          continue
-        try {
-          await resolveProject(env, step.deliveryProjectId, c.signal)
-        } catch (e) {
-          if (valid()) setIssue({ index, text: reason(e) })
-          return
-        }
-        if (!valid()) return
-        verified.add(step.deliveryProjectId)
-      }
-      if (!valid()) return
       if (deployments.length) {
         const reason = await recheck(env, deployments, c.signal)
         if (!valid()) return
@@ -719,25 +680,17 @@ function Workspace({ session }: { session: Session }) {
                                       ...x,
                                       kind,
                                       release: kind === 'deploy' ? blank() : undefined,
-                                      deliveryProjectId: undefined,
                                     }
                                   : x,
                               ),
                             )
                           }}
-                          options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map(
+                          options={(['checkpoint', 'wait_acceptance', 'deploy'] as const).map(
                             (k) => ({
                               value: k,
                               label: W.stepKinds[k],
-                              disabled:
-                                (k === 'delivery_plan' && !session.read) ||
-                                (k === 'deploy' && !session.deploy),
-                              title:
-                                k === 'delivery_plan' && !session.read
-                                  ? M.denied
-                                  : k === 'deploy' && !session.deploy
-                                    ? D.denied
-                                    : undefined,
+                              disabled: k === 'deploy' && !session.deploy,
+                              title: k === 'deploy' && !session.deploy ? D.denied : undefined,
                             }),
                           )}
                         />
@@ -762,23 +715,7 @@ function Workspace({ session }: { session: Session }) {
                       />
                     </div>
                   )}
-                  {drawer && st.kind === 'delivery_plan' && (
-                    <ProjectSelect
-                      session={session}
-                      id={st.deliveryProjectId}
-                      index={idx}
-                      error={
-                        stepFieldError(idx, 'deliveryProjectId') ??
-                        (issue?.index === idx ? issue.text : undefined)
-                      }
-                      change={(id) => {
-                        clearValidation()
-                        setSteps((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
-                        )
-                      }}
-                    />
-                  )}
+                  {st.kind === 'wait_acceptance' && <Hint>{W.acceptanceHint}</Hint>}
                   <Field
                     data-step={String(idx)}
                     data-field="after"

@@ -11,8 +11,8 @@ import { useNavigate } from '@/lib/router'
 import { useIntent } from '../intent'
 import { releaseKeys, startWorkflowRun } from './api'
 import type { Bindings } from './deploySteps/model'
-import { ScheduleBindings } from './deploySteps/ScheduleBindings'
-import { current, type Session } from './flowProjects/lookup'
+import { StepBindings } from './deploySteps/StepBindings'
+import { current, type Session } from './workflowSession'
 import { useRevisionOptions, useWorkflowRevision } from './revisions'
 import { RevisionNotice, WorkflowSteps } from './WorkflowSteps'
 
@@ -78,10 +78,18 @@ export function StartWorkflow({
   const query = useWorkflowRevision(session, row.id, revision)
   const selected = query.error || query.isFetching ? undefined : query.data
   const title = W.startTitle(selected?.name ?? row.name, revision)
+  const missingProject = selected?.spec.steps.some(
+    (step) =>
+      step.kind === 'wait_acceptance' &&
+      (!session.read ||
+        !Object.hasOwn(bindings, step.key) ||
+        !bindings[step.key].deliveryProjectId),
+  )
+  const ready = !!selected && session.execute && !missingProject
   const start = useAction(
     async () => {
       if (
-        !selected ||
+        !ready ||
         selected.id !== row.id ||
         selected.revision !== revision ||
         !current(client, session)
@@ -101,15 +109,17 @@ export function StartWorkflow({
       success: W.started,
       onSuccess: (res) => {
         intent.reset()
+        if (!current(client, session)) return
         navigate(envHref(env, `apps/workflows/runs/${enc(res.id)}`))
       },
     },
   )
   const errors = isApiError(start.error) ? start.error.fieldErrors : undefined
-  const editable =
-    selected && session.deploy && selected.spec.steps.some((step) => step.kind === 'deploy')
+  const editable = selected?.spec.steps.some(
+    (step) => step.kind === 'wait_acceptance' || (session.deploy && step.kind === 'deploy'),
+  )
   const submit = () => {
-    if (!selected || start.isPending || !current(client, session)) return
+    if (!ready || start.isPending || !current(client, session)) return
     if (prod.isProd) {
       void confirm({
         title,
@@ -130,7 +140,7 @@ export function StartWorkflow({
       title={title}
       submitText={W.startConfirm}
       submitting={start.isPending}
-      submitDisabled={!selected}
+      submitDisabled={!ready}
       error={start.error && !(editable && errors?.length) ? errorText(start.error) : undefined}
       onClose={() => {
         if (!start.isPending) close()
@@ -157,9 +167,9 @@ export function StartWorkflow({
           <>
             <WorkflowSteps steps={selected.spec.steps} />
             {editable && (
-              <ScheduleBindings
+              <StepBindings
                 key={revision}
-                anyTemplate
+                manual
                 session={session}
                 template={selected}
                 busy={start.isPending}

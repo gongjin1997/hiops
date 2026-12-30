@@ -1748,20 +1748,14 @@ export interface FlowRunActionRequest {
 }
 
 export interface FlowRunStartRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: { [key: string]: FlowStepBinding };
   confirmEnvironment?: string;
   revision: number;
   template: string;
 }
 
-export interface FlowScheduleBinding {
-  artifactId?: string;
-  configVersionId?: string;
-  nodeIds?: string[];
-}
-
 export interface FlowScheduleCreateRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: { [key: string]: FlowStepBinding };
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
@@ -1771,11 +1765,17 @@ export interface FlowScheduleCreateRequest {
   timezone: string;
 }
 
+export interface FlowStepBinding {
+  artifactId?: string;
+  configVersionId?: string;
+  deliveryProjectId?: string;
+  nodeIds?: string[];
+}
+
 export interface FlowStepSpec {
   after?: string[];
-  deliveryProjectId?: string;
   key: string;
-  kind: "deploy" | "delivery_plan" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint";
   release?: ReleaseInput;
 }
 
@@ -3592,7 +3592,7 @@ export interface ScheduleDetailPage {
 }
 
 export interface ScheduleListItem {
-  bindings: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowStepBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3633,7 +3633,7 @@ export interface SchedulePage {
 }
 
 export interface ScheduleRecord {
-  bindings: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowStepBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -4673,12 +4673,12 @@ export interface WorkflowRevision {
 }
 
 export interface WorkflowRevisionOption {
-  hasDeliveryPlan: boolean;
   id: string;
   name: string;
   revision: number;
   stepCount: number;
   template: string;
+  waitsForAcceptance: boolean;
 }
 
 export interface WorkflowRevisionOptions {
@@ -4723,9 +4723,10 @@ export interface WorkflowRunSnapshot {
 }
 
 export interface WorkflowStep {
+  deliveryProjectId?: string;
   endedAt?: string;
   key: string;
-  kind: "deploy" | "delivery_plan" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint";
   reason: string;
   releaseId?: string;
   startedAt?: string;

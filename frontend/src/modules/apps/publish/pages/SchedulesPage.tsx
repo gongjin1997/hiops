@@ -46,7 +46,7 @@ import {
   type ScheduleFormValues,
 } from '../schedule'
 import { useQueryClient } from '@tanstack/react-query'
-import { current as sameActor, type Session } from '../flowProjects/lookup'
+import { current as sameActor, type Session } from '../workflowSession'
 import {
   effective,
   receipt,
@@ -55,7 +55,7 @@ import {
   schedulable,
   type Bindings,
 } from '../deploySteps/model'
-import { ScheduleBindings, useBindingScope } from '../deploySteps/ScheduleBindings'
+import { StepBindings, useBindingScope } from '../deploySteps/StepBindings'
 import D from '../deploySteps/messages.json'
 import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
 import {
@@ -691,7 +691,7 @@ function ScheduleDrawer({
               labels={labels}
               placeholder={msg.release.workflows.searchRevision}
               itemLabel={(t) => S.fixedRevision(t.name, t.revision)}
-              itemDisabled={(t) => (t.hasDeliveryPlan ? S.noDeliveryPlans : undefined)}
+              itemDisabled={(t) => (t.waitsForAcceptance ? S.manualProjectRequired : undefined)}
               emptyHint={
                 <>
                   {S.templateMissing}
@@ -799,7 +799,7 @@ function ScheduleDrawer({
             />
           </Form.Item>
           {selected && (
-            <ScheduleBindings
+            <StepBindings
               session={session}
               template={selected}
               busy={create.isPending}

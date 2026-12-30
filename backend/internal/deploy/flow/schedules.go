@@ -6,14 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
@@ -21,14 +17,14 @@ import (
 
 // FlowScheduleCreateRequest is the request payload for POST /environments/{environment}/schedules (G01).
 type FlowScheduleCreateRequest struct {
-	Name         string                         `json:"name" label:"定时任务名称" required:"true" minLength:"1" maxLength:"150"`
-	TemplateID   string                         `json:"templateId" label:"编排模板编号" required:"true" minLength:"1" maxLength:"128"`
-	Revision     int                            `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
-	Kind         string                         `json:"kind" label:"调度频率类型" required:"true" enum:"once,daily,weekly"`
-	Timezone     string                         `json:"timezone" label:"IANA 时区" required:"true" minLength:"1" maxLength:"100" desc:"明确 IANA 时区名称，例如 Asia/Shanghai，不能为 Local"`
-	LocalStart   string                         `json:"localStart" label:"首次当地执行时间" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" desc:"精确到分钟的当地时间，格式 YYYY-MM-DDTHH:MM"`
-	MissedPolicy string                         `json:"missedPolicy" label:"错过触发处理策略" required:"true" enum:"skip,latest"`
-	Bindings     map[string]FlowScheduleBinding `json:"bindings" present:"true" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
+	Name         string                     `json:"name" label:"定时任务名称" required:"true" minLength:"1" maxLength:"150"`
+	TemplateID   string                     `json:"templateId" label:"编排模板编号" required:"true" minLength:"1" maxLength:"128"`
+	Revision     int                        `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
+	Kind         string                     `json:"kind" label:"调度频率类型" required:"true" enum:"once,daily,weekly"`
+	Timezone     string                     `json:"timezone" label:"IANA 时区" required:"true" minLength:"1" maxLength:"100" desc:"明确 IANA 时区名称，例如 Asia/Shanghai，不能为 Local"`
+	LocalStart   string                     `json:"localStart" label:"首次当地执行时间" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" desc:"精确到分钟的当地时间，格式 YYYY-MM-DDTHH:MM"`
+	MissedPolicy string                     `json:"missedPolicy" label:"错过触发处理策略" required:"true" enum:"skip,latest"`
+	Bindings     map[string]FlowStepBinding `json:"bindings" present:"true" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
 }
 
 type ScheduleRecord struct {
@@ -203,7 +199,7 @@ func normalizeSchedule(in *FlowScheduleCreateRequest) (ScheduleCalendar, error) 
 		fe.Add("missedPolicy", "请选择错过时的处理方式")
 	}
 	if in.Bindings == nil {
-		in.Bindings = map[string]FlowScheduleBinding{}
+		in.Bindings = map[string]FlowStepBinding{}
 	}
 	normalizeBindings(&fe, in.Bindings)
 	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
@@ -211,68 +207,6 @@ func normalizeSchedule(in *FlowScheduleCreateRequest) (ScheduleCalendar, error) 
 		return ScheduleCalendar{}, fe.ReleaseError()
 	}
 	return cal, nil
-}
-
-// normalizeBindings trims and checks deploy step overrides, for a schedule and for a
-// workflow started by hand (R-08), and reports problems under bindings.<step>.
-func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]FlowScheduleBinding) {
-	if len(bindings) > 100 {
-		fe.Add("bindings", "参数绑定数量不能超过 100 项")
-	} else {
-		keys := make([]string, 0, len(bindings))
-		for key := range bindings {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if !httpx.ValidSlug(key) {
-				fe.Add("bindings", "绑定需要有效的部署步骤标识")
-				continue
-			}
-			v := bindings[key]
-			prefix := "bindings." + key
-			if v.ArtifactID == nil && v.ConfigVersionID == nil && v.NodeIDs == nil {
-				fe.Add(prefix, "绑定需要部署步骤和至少一个覆盖值")
-				continue
-			}
-			if v.ArtifactID != nil {
-				trimmed := strings.TrimSpace(*v.ArtifactID)
-				*v.ArtifactID = trimmed
-				if !httpx.ValidText(trimmed, 128) {
-					fe.Add(prefix+".artifactId", "请选择要发布的制品")
-				}
-			}
-			if v.ConfigVersionID != nil {
-				trimmed := strings.TrimSpace(*v.ConfigVersionID)
-				*v.ConfigVersionID = trimmed
-				if !httpx.ValidText(trimmed, 128) {
-					fe.Add(prefix+".configVersionId", "请选择配置版本")
-				}
-			}
-			if v.NodeIDs != nil {
-				nodes := make([]string, 0, len(v.NodeIDs))
-				for _, id := range v.NodeIDs {
-					if id = strings.TrimSpace(id); id != "" {
-						nodes = append(nodes, id)
-					}
-				}
-				sort.Strings(nodes)
-				nodes = slices.Compact(nodes)
-				v.NodeIDs = nodes
-				bindings[key] = v
-				if len(nodes) == 0 || len(nodes) > release.MaxReleaseNodes {
-					fe.Add(prefix+".nodeIds", "每个步骤需绑定 1 至 "+strconv.Itoa(release.MaxReleaseNodes)+" 个节点")
-				} else {
-					for _, id := range nodes {
-						if !httpx.ValidText(id, 128) {
-							fe.Add(prefix+".nodeIds", "节点标识无效："+id)
-							break
-						}
-					}
-				}
-			}
-		}
-	}
 }
 
 func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {

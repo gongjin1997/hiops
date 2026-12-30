@@ -65,7 +65,7 @@ type (
 	flowSpec                  = flow.FlowTemplateSpec
 	scheduleRecord            = flow.ScheduleRecord
 	scheduleInput             = flow.FlowScheduleCreateRequest
-	scheduleBinding           = flow.FlowScheduleBinding
+	scheduleBinding           = flow.FlowStepBinding
 	scheduleOccurrence        = flow.ScheduleOccurrence
 	nodeEnrollmentInput       = enroll.NodeEnrollmentRequest
 	installedService          = node.InstalledService
