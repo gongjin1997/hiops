@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 	"net/http"
 	"testing"
@@ -24,15 +25,7 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 		return rev.ID
 	}
 	adopt, ignore := propose("one"), propose("two")
-	exec := func(q string) {
-		t.Helper()
-		if _, err := h.DB.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`CREATE FUNCTION omit_manifest_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER omit_manifest_audit BEFORE INSERT ON audit_env_events FOR EACH ROW
- WHEN (NEW.action LIKE 'k8s.manifest.%') EXECUTE FUNCTION omit_manifest_audit()`)
+	restore := testkit.SkipWrite(t, h.DB, "INSERT", "audit_env_events", "NEW.action LIKE 'k8s.manifest.%'")
 	for _, tc := range []struct {
 		suffix string
 		input  any
@@ -54,7 +47,7 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 		}
 	}
 	check(3, 2, first.ID)
-	exec("DROP TRIGGER omit_manifest_audit ON audit_env_events")
+	restore()
 	h.API("POST", path+"/"+adopt+"/adopt", nil, http.StatusOK, nil)
 	h.API("POST", path+"/"+ignore+"/ignore", nil, http.StatusOK, nil)
 	check(3, 0, adopt)

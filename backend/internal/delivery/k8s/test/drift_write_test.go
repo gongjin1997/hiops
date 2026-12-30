@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/testkit"
 )
 
 func TestK8sDriftSnapshotPostgres(t *testing.T) {
@@ -101,15 +102,15 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 	replace.Store(true)
 	call("app", 409)
 	counts(0, 0)
-	exec(`CREATE FUNCTION suppress_drift() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER suppress_drift BEFORE INSERT ON delivery_live_inventory_events FOR EACH ROW WHEN (NEW.target_key='container:worker') EXECUTE FUNCTION suppress_drift()`)
-	call("", 500)
-	counts(0, 0)
-	exec(`DROP TRIGGER suppress_drift ON delivery_live_inventory_events;
- CREATE TRIGGER suppress_drift BEFORE INSERT ON audit_env_events FOR EACH ROW WHEN (NEW.action='k8s.drift_check') EXECUTE FUNCTION suppress_drift()`)
-	call("", 500)
-	counts(0, 0)
-	exec(`DROP TRIGGER suppress_drift ON audit_env_events`)
+	for _, tc := range []struct{ table, when string }{
+		{"delivery_live_inventory_events", "NEW.target_key='container:worker'"},
+		{"audit_env_events", "NEW.action='k8s.drift_check'"},
+	} {
+		restore := testkit.SkipWrite(t, h.DB, "INSERT", tc.table, tc.when)
+		call("", 500)
+		counts(0, 0)
+		restore()
+	}
 	report := call("", 200)
 	if !report.Drifted || report.DriftedCount != 2 || report.CheckedObjects != 2 || report.CheckedServices != 2 {
 		t.Errorf("expected two missing objects, got %+v", report)

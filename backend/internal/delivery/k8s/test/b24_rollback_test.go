@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 )
 
 // Fail the last PATCH after v2 has changed the ConfigMap and added a Secret.
@@ -289,16 +290,7 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		{"rollout-snapshot", "delivery_k8s_applied_snapshots", async, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := h.DB.ExecContext(ctx, `CREATE OR REPLACE FUNCTION omit_container_write() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN RETURN NULL; END $$;
- CREATE TRIGGER omit_write BEFORE UPDATE OR INSERT ON `+tc.table+` FOR EACH ROW EXECUTE FUNCTION omit_container_write()`); err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				if _, err := h.DB.ExecContext(ctx, "DROP TRIGGER omit_write ON "+tc.table); err != nil {
-					t.Error(err)
-				}
-			}()
+			defer testkit.SkipWrite(t, h.DB, "UPDATE OR INSERT", tc.table)()
 			if st, err := run(t, tc.name, tc.in, tc.async); err == nil || st == execution.StatusSucceeded {
 				t.Errorf("ignored missing write: status=%s err=%v", st, err)
 			}

@@ -12,6 +12,7 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -307,9 +308,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
  VALUES('item',$1,$2,'web-a','container:web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
 				h.BindReceiptSnapshot(project)
 			}
-			exec(`CREATE OR REPLACE FUNCTION omit_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN RETURN NULL; END $$;
- CREATE TRIGGER omit_write BEFORE UPDATE OR INSERT ON delivery_k8s_applied_snapshots FOR EACH ROW EXECUTE FUNCTION omit_snapshot()`)
+			restore := testkit.SkipWrite(t, h.DB, "UPDATE OR INSERT", "delivery_k8s_applied_snapshots")
 			read := func() execution.Run {
 				t.Helper()
 				got, err := svc.GetRun(ctx, h.EnvID, run.ID)
@@ -320,7 +319,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			}
 			before := patches()
 			_, err = svc.AdvanceRun(ctx, run.ID)
-			exec("DROP TRIGGER omit_write ON delivery_k8s_applied_snapshots")
+			restore()
 			if err != nil {
 				t.Fatal(err)
 			}

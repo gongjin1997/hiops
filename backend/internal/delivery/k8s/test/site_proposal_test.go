@@ -10,6 +10,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -109,9 +110,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	}
 	exec(`INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name) VALUES
  ('web-primary',$1,'proposal','web'), ('cache-primary',$1,'proposal','cache'),('web-secondary',$2,'proposal','web')`, h.EnvID, secondary.ID)
-	exec(`CREATE FUNCTION suppress_web_proposal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER suppress_web_proposal BEFORE INSERT ON delivery_k8s_manifest_revisions
- FOR EACH ROW WHEN (NEW.service_name='web') EXECUTE FUNCTION suppress_web_proposal()`)
+	restore := testkit.SkipWrite(t, h.DB, "INSERT", "delivery_k8s_manifest_revisions", "NEW.service_name='web'")
 	var artifacts, services []map[string]any
 	files := map[string]string{}
 	for _, name := range []string{"web", "cache", "unplanned"} {
@@ -151,7 +150,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "cache", cache, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	exec("DROP TRIGGER suppress_web_proposal ON delivery_k8s_manifest_revisions")
+	restore()
 	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, "", pv, "actor"); err == nil {
 		t.Fatal("accepted an unscoped retry")
 	}
