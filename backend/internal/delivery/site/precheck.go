@@ -181,13 +181,13 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		switch cert.ExpiryStatus {
 		case "expired":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckFailed,
-				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
+				fmt.Sprintf("证书“%s”已于 %s 过期", cert.Name, cert.ExpiresAt.Format("2006-01-02")), details)
 		case "expiring_soon":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckWarning,
-				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), details)
+				fmt.Sprintf("证书“%s”还有 %d 天到期", cert.Name, cert.DaysRemaining), details)
 		case "ok":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckPassed,
-				fmt.Sprintf("证书 %s 有效期至 %s", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
+				fmt.Sprintf("证书“%s”有效期至 %s", cert.Name, cert.ExpiresAt.Format("2006-01-02")), details)
 		}
 	}
 
