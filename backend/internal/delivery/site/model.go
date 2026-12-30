@@ -51,13 +51,21 @@ func (b ServiceBinding) TargetHosts() []string {
 	return hosts
 }
 
+// ConfigSource 标识用户在确认时看到的配置，不包含参数值。
+type ConfigSource struct {
+	ID       string `json:"id" label:"配置项编号" required:"true"`
+	Revision int    `json:"revision" label:"配置项修订号" required:"true" minimum:"1"`
+	Service  string `json:"service,omitempty" label:"配置所属服务"`
+}
+
 // ParamValueInput is submitted when saving environment or service parameter values.
 type ParamValueInput struct {
-	Key       string `json:"key" label:"参数名" required:"true"`
-	Scope     string `json:"scope" label:"作用域" enum:"environment,service"` // "environment" or "service"
-	Service   string `json:"service,omitempty" label:"服务名称"`
-	Value     string `json:"value" label:"参数值"`
-	Sensitive bool   `json:"sensitive,omitempty" label:"是否敏感"`
+	Key          string        `json:"key" label:"参数名" required:"true"`
+	Scope        string        `json:"scope" label:"作用域" enum:"environment,service"` // "environment" or "service"
+	Service      string        `json:"service,omitempty" label:"服务名称"`
+	Value        string        `json:"value,omitempty" label:"手填参数值"`
+	ConfigSource *ConfigSource `json:"configSource,omitempty" label:"采用的配置来源"`
+	Sensitive    bool          `json:"sensitive,omitempty" label:"是否敏感"`
 }
 
 // ParamValueView is returned in API responses; sensitive values are writeOnly (redacted!).
@@ -88,10 +96,11 @@ type SitePlanView struct {
 
 // ParamSuggestion is a prefill value for an unsaved, non-sensitive parameter.
 type ParamSuggestion struct {
-	Key     string `json:"key"`
-	Scope   string `json:"scope" enum:"environment,service"`
-	Service string `json:"service,omitempty"`
-	Value   string `json:"value"`
+	ConfigSource ConfigSource `json:"configSource" label:"配置来源"`
+	Key          string       `json:"key"`
+	Scope        string       `json:"scope" enum:"environment,service"`
+	Service      string       `json:"service,omitempty"`
+	Value        string       `json:"value"`
 }
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.

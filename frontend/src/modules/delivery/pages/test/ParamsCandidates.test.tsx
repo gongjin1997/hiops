@@ -478,12 +478,15 @@ describe('工程参数的部署规划与服务候选', () => {
         product: 'erp',
         versionId: 'pv-1',
         parameters: [],
-        suggestions: [{ ...row, value: 'other-value' }],
+        suggestions: [
+          { ...row, value: 'other-value', configSource: { id: 'protected', revision: 1 } },
+        ],
       })
     })
     const entry = (await screen.findByText(row.key)).closest('tr')!
     expect(screen.queryByText(/old-value|other-value/)).toBeNull()
     expect(screen.queryByText(P.suggested)).toBeNull()
+    expect(screen.queryByText(P.adoptCount(1))).toBeNull()
     expect(within(entry).getByText(P.notSet)).toBeTruthy()
     expect(
       within(screen.getByText('PRIVATE_DEFAULT').closest('tr')!).getByText(P.sensitive),
@@ -502,7 +505,7 @@ describe('工程参数的部署规划与服务候选', () => {
   })
 
   it('未绑定的版本参数从配置中心预填，标出未保存，修改框带上预填值', async () => {
-    const { qc } = mount({ tab: 'environment' })
+    const { qc, writes } = mount({ tab: 'environment' })
     await act(async () => {
       qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
         services: [{ name: 'order-api', tier: 'M2', targetKind: 'host', defaultReplicas: 2 }],
@@ -512,7 +515,14 @@ describe('工程参数的部署规划与服务候选', () => {
         versionId: 'pv-1',
         bindings: [],
         parameters: [],
-        suggestions: [{ key: 'SITE_TAG', scope: 'environment', value: 'blue' }],
+        suggestions: [
+          {
+            key: 'SITE_TAG',
+            scope: 'environment',
+            value: 'blue',
+            configSource: { id: 'site', revision: 1 },
+          },
+        ],
       })
     })
     const tag = await screen.findByText(P.suggested)
@@ -521,5 +531,63 @@ describe('工程参数的部署规划与服务候选', () => {
     fireEvent.click(within(row).getByRole('button', { name: P.edit }))
     const dialog = await screen.findByRole('dialog')
     expect((within(dialog).getByRole('textbox') as HTMLInputElement).value).toBe('blue')
+
+    expect(within(dialog).getByText(P.fromConfig(1))).toBeTruthy()
+    fireEvent.change(fieldEl('value', dialog)!, { target: { value: 'green' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body.parameters).toEqual([
+      { key: 'SITE_TAG', scope: 'environment', service: '', value: 'green', sensitive: false },
+    ])
+  })
+
+  it('按筛选批量确认，提交来源修订，保留手填和未选项', async () => {
+    const { qc, writes } = mount({ tab: 'service' })
+    const order = { service: 'order-api', scope: 'service' }
+    const fields = [
+      { ...order, key: 'DB_HOST' },
+      { ...order, key: 'DB_PORT' },
+      { ...order, key: 'DB_USER' },
+      { ...order, key: 'MQ_HOST' },
+    ]
+    const sources = [
+      { id: 'host', revision: 2 },
+      { id: 'port', revision: 5, service: order.service },
+      { id: 'user', revision: 3 },
+      { id: 'mq', revision: 4 },
+    ]
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        definitions: fields.map((r) => ({ ...r, type: 'string' })),
+        parameters: [{ ...fields[2], value: 'written' }],
+        suggestions: fields.map((r, i) => ({
+          ...r,
+          value: ['db.local', '5432', 'hidden', 'mq.local'][i],
+          configSource: sources[i],
+        })),
+      })
+    })
+    await screen.findByRole('button', { name: P.adoptCount(3) })
+    fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'DB_' } })
+    fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
+    fireEvent.click(await screen.findByRole('button', { name: P.adoptCount(2) }))
+    const dialog = await screen.findByRole('dialog')
+    for (const text of ['db.local', '5432', P.fromConfig(2), P.fromConfig(5, order.service)])
+      expect(within(dialog).getByText(text)).toBeTruthy()
+    expect(within(dialog).queryByText(/hidden|written|mq.local/)).toBeNull()
+    expect(writes).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: P.adopt }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual({
+      versionId: 'pv-1',
+      product: 'erp',
+      parameters: [
+        { ...fields[0], configSource: sources[0] },
+        { ...fields[1], configSource: sources[1] },
+      ],
+    })
   })
 })

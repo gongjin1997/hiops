@@ -945,6 +945,12 @@ export interface ConfigLabelList {
   serviceCount: number;
 }
 
+export interface ConfigSource {
+  id: string;
+  revision: number;
+  service?: string;
+}
+
 export interface ConnectionSpec {
   name: string;
   /** @writeOnly */
@@ -2675,6 +2681,7 @@ export interface ParamHistoryPage {
 }
 
 export interface ParamSuggestion {
+  configSource: ConfigSource;
   key: string;
   scope: "environment" | "service";
   service?: string;
@@ -2682,6 +2689,7 @@ export interface ParamSuggestion {
 }
 
 export interface ParamValueInput {
+  configSource?: ConfigSource;
   key: string;
   scope?: "environment" | "service";
   sensitive?: boolean;

@@ -58,7 +58,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	if s := got["environment||SERVICE_PORT_BASE"]; s.Value != "19090" {
 		t.Fatalf("unexpected environment suggestion: %+v", s)
 	}
-	if s := got["service|order-api|ORDER_RATE_LIMIT"]; s.Value != "350" {
+	if s := got["service|order-api|ORDER_RATE_LIMIT"]; s.Value != "350" || s.ConfigSource != (site.ConfigSource{ID: "s-rate", Service: "order-api", Revision: 1}) {
 		t.Fatalf("service suggestion = %+v", s)
 	}
 	for _, k := range []string{"environment||DB_PASSWORD", "environment||DB_JDBC_URL"} {
@@ -80,5 +80,82 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 	if _, ok := suggested()["environment||DB_USERNAME"]; ok {
 		t.Fatal("a saved value should no longer get a suggestion")
+	}
+
+	const rateKey = "service|order-api|ORDER_RATE_LIMIT"
+	const portKey = "environment||SERVICE_PORT_BASE"
+	change := func(query string) {
+		t.Helper()
+		if _, err := h.EnvDB().Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := func(p site.ParamSuggestion) site.ParamValueInput {
+		return site.ParamValueInput{Scope: p.Scope, Service: p.Service, Key: p.Key, ConfigSource: &p.ConfigSource}
+	}
+	save := func(status int, inputs ...site.ParamValueInput) site.SitePlanView {
+		t.Helper()
+		var out site.SitePlanView
+		var dest any
+		if status == http.StatusOK {
+			dest = &out
+		}
+		h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Parameters: inputs}, status, dest)
+		return out
+	}
+	port := input(got[portKey])
+	// 已有手填值的工程收到旧页面的确认，整批不落库。
+	save(http.StatusConflict, port, input(got["environment||DB_USERNAME"]))
+	manual := port
+	manual.Value = "3333"
+	save(http.StatusUnprocessableEntity, manual)
+	save(http.StatusConflict, site.ParamValueInput{Scope: "environment", Key: "DB_PASSWORD", ConfigSource: &site.ConfigSource{ID: "pass", Revision: 1}})
+	for _, update := range []string{
+		"value='invalid'", "value=''", "sensitive=true,secret='protected'",
+	} {
+		change("UPDATE config_items SET " + update + ",revision=revision+1 WHERE id='s-rate'")
+		if _, ok := suggested()[rateKey]; ok {
+			t.Fatal("a broken or protected service value fell back to the environment")
+		}
+	}
+	change("DELETE FROM config_items WHERE id='s-rate'")
+	fallback := suggested()[rateKey]
+	if fallback.Value != "1" || fallback.Service != "order-api" || fallback.ConfigSource.ID != "e-rate" || fallback.ConfigSource.Service != "" {
+		t.Fatal("environment value must be suggested for the service only when no service value is present")
+	}
+	change("INSERT INTO config_items(id,key,service_name,value) VALUES('new-rate','ORDER_RATE_LIMIT','order-api','750')")
+	save(http.StatusConflict, port, input(fallback))
+	rate := input(suggested()[rateKey])
+	change("UPDATE config_items SET revision=revision+1 WHERE id='port'")
+	save(http.StatusConflict, rate, port)
+	fresh := suggested()
+	if len(fresh) != 2 || fresh[portKey].ConfigSource.Revision != 2 {
+		t.Fatal("partial save, or stale revision offered")
+	}
+	port = input(fresh[portKey])
+	busy, err := h.EnvDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Rollback()
+	if _, err = busy.Exec("UPDATE config_items SET revision=revision+1 WHERE id='port'"); err != nil {
+		t.Fatal(err)
+	}
+	save(http.StatusConflict, port, rate)
+	if err = busy.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	view := save(http.StatusOK, port, rate)
+	if len(view.Suggestions) != 0 {
+		t.Fatal("offered adopted values again")
+	}
+	change("UPDATE config_items SET value='30',revision=revision+1 WHERE id='new-rate'")
+	h.API(http.MethodGet, path, nil, http.StatusOK, &view)
+	values := map[string]string{}
+	for _, p := range view.Parameters {
+		values[p.Key] = p.Value
+	}
+	if values["ORDER_RATE_LIMIT"] != "750" || values["SERVICE_PORT_BASE"] != "19090" || values["DB_USERNAME"] != "site-user" {
+		t.Fatal("adoption must save a copy and preserve manual values")
 	}
 }

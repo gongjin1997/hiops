@@ -83,6 +83,9 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, pv *version.SitePla
 		p.Key = strings.TrimSpace(p.Key)
 		p.Scope = strings.TrimSpace(p.Scope)
 		p.Service = strings.TrimSpace(p.Service)
+		if p.ConfigSource != nil && (pv == nil || p.Sensitive || p.Value != "") {
+			fe.Add(prefix+"configSource", "采用配置时请选择产品版本，不能同时手填或设置敏感值")
+		}
 		if strings.ContainsRune(p.Value, 0) {
 			fe.Add(prefix+"value", "参数值不能包含空字符")
 		}

@@ -629,7 +629,14 @@ export const delivery = {
       actions: '操作',
     },
     versionDefault: '版本默认',
-    suggested: '配置中心预填，未保存',
+    suggested: '建议值，未保存',
+    adoptCount: (count: number) => `采用建议（${count}）`,
+    adoptTitle: '确认采用配置建议',
+    adopt: '确认采用',
+    adoptHint: (product: string) =>
+      `以下参数将保存到当前环境的 ${product} 规划中。以后修改配置中心的值，不会自动更新这里。`,
+    fromConfig: (revision: number, service?: string) =>
+      `${service ? '服务 ' + service : '环境配置'} · 修订 ${revision}`,
     sensitive: '已设置',
     notSet: '未设置',
     edit: '修改',

@@ -175,6 +175,10 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req SavePlanRequest) {
 	view, err := s.SaveSitePlan(r.Context(), r.PathValue("environment"), req, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
+		if errors.Is(err, errSuggestionChanged) {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errSuggestionChanged.Error(), nil)
+			return
+		}
 		if errors.Is(err, errBindingChanged) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, "服务规划已更新，请刷新后重试", nil)
 			return

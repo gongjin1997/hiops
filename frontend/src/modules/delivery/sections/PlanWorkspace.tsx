@@ -1,5 +1,5 @@
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 import { resourceSummary } from '../specFields'
@@ -17,7 +17,7 @@ import {
   useRunningSpecs,
   useSitePlan,
 } from '../api'
-import { parameterRows, type ParameterRow } from '../parameterDisplay'
+import { parameterInput, parameterRows, type ParameterRow } from '../parameterDisplay'
 import { labelOf } from '@/lib/status'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
@@ -26,6 +26,8 @@ import {
   Button,
   type Column,
   DataTable,
+  DescriptionList,
+  useConfirm,
   EmptyState,
   type FilterDef,
   Form,
@@ -279,7 +281,53 @@ export function PlanWorkspace({
         </Notice>
       ) : undefined
     ) : undefined
+  const suggested = useMemo(() => mergedParams?.filter((r) => r.configSource), [mergedParams])
+  const confirm = useConfirm()
+  const review = useRef<AbortController | null>(null)
+  useLayoutEffect(
+    () => () => {
+      review.current?.abort()
+    },
+    [env, product, projectId, activeVersionId, canWrite, planReady, suggested],
+  )
+  function adopt() {
+    if (!suggested?.length || !canWrite || !planReady || saveParam.isPending) return
+    const controller = new AbortController()
+    review.current = controller
+    void confirm({
+      title: P.adoptTitle,
+      okText: P.adopt,
+      signal: controller.signal,
+      content: (
+        <div className="flex min-w-0 flex-col gap-3">
+          <p>{P.adoptHint(product)}</p>
+          <DescriptionList
+            columns={1}
+            items={suggested.map((r) => ({
+              key: r.id,
+              label: [r.service, r.key].filter(Boolean).join(msg.common.titleSep),
+              value: <Mono>{r.value}</Mono>,
+              hint: r.configSource && P.fromConfig(r.configSource.revision, r.configSource.service),
+            }))}
+          />
+        </div>
+      ),
+      onOk: () =>
+        saveParam.mutate({
+          product,
+          versionId: activeVersionId,
+          projectId,
+          parameters: suggested.map((r) => parameterInput(r, r.value)),
+        }),
+    })
+  }
   const sharedToolbar: ToolbarProps = {
+    actions:
+      canWrite && planReady && suggested?.length ? (
+        <Button disabled={saveParam.isPending} onClick={adopt}>
+          {P.adoptCount(suggested.length)}
+        </Button>
+      ) : undefined,
     search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [
       ...versionFilter,
@@ -491,22 +539,20 @@ export function PlanWorkspace({
               product,
               versionId: activeVersionId,
               projectId,
-              parameters: [
-                {
-                  key: editParam.key,
-                  scope: editParam.scope,
-                  service: editParam.service,
-                  value: v.value ?? '',
-                  sensitive: editParam.sensitive,
-                },
-              ],
+              parameters: [parameterInput(editParam, v.value ?? '')],
             })
           }}
         >
           <Form.Item
             name="value"
             label={P.value}
-            extra={editParam?.sensitive ? P.sensitiveHelp : undefined}
+            extra={
+              editParam?.sensitive
+                ? P.sensitiveHelp
+                : editParam?.configSource
+                  ? P.fromConfig(editParam.configSource.revision, editParam.configSource.service)
+                  : undefined
+            }
           >
             {editParam?.sensitive ? <PasswordInput /> : <Input />}
           </Form.Item>

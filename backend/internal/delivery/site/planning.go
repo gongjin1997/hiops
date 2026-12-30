@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/configcenter"
-
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery/version"
@@ -449,56 +447,4 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	}
 	view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	return view, nil
-}
-
-// 仅对尚未保存的非敏感版本参数给出同范围建议。读取失败不改变规划。
-func (s *Service) environmentParamSuggestions(ctx context.Context, envID string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {
-	if s.OpenEnvDB == nil {
-		return nil
-	}
-	saved := make(map[string]bool, len(params))
-	for _, p := range params {
-		saved[paramLookupKey(p.Scope, p.Service, p.Key)] = true
-	}
-	var services, keys []string
-	for _, d := range defs {
-		if d.IsSensitive() {
-			continue
-		}
-		if saved[paramLookupKey(d.Scope, d.Service, d.Key)] {
-			continue
-		}
-		service := ""
-		if d.Scope == "service" {
-			service = strings.TrimSpace(d.Service)
-			if service == "" {
-				continue
-			}
-		}
-		services = append(services, service)
-		keys = append(keys, strings.TrimSpace(d.Key))
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	envDB, err := s.OpenEnvDB(ctx, envID)
-	if err != nil || envDB == nil {
-		return nil
-	}
-	rows, err := configcenter.ReadParameters(ctx, envDB, services, keys, nil)
-	if err != nil {
-		return nil
-	}
-	var out []ParamSuggestion
-	for _, item := range rows {
-		if item.Protected || item.Value == "" {
-			continue
-		}
-		scope := "environment"
-		if item.Service != "" {
-			scope = "service"
-		}
-		out = append(out, ParamSuggestion{Key: item.Key, Scope: scope, Service: item.Service, Value: item.Value})
-	}
-	return out
 }

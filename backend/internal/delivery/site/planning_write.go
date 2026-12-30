@@ -34,6 +34,9 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 		}
 	}
 	if len(req.Parameters) > 0 {
+		if err := adoptParameters(ctx, tx, envID, pv, req.Parameters); err != nil {
+			return err
+		}
 		if err := w.writeParametersTx(ctx, tx, s, req.Parameters, sensitiveSiteKeys(pv)); err != nil {
 			return err
 		}
@@ -143,6 +146,9 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 	for _, p := range inputs {
 		lookup := paramLookupKey(p.Scope, p.Service, p.Key)
 		old, exists := prior[lookup]
+		if p.ConfigSource != nil && exists {
+			return errSuggestionChanged
+		}
 		p.Sensitive = p.Sensitive || old.Sensitive || protected[lookup]
 		// Preserve an existing protected value. On first promotion of a
 		// non-sensitive value, seal the original rather than dropping it.
@@ -175,7 +181,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 	}
 	return w.execBatch(ctx, tx, `INSERT INTO delivery_site_param_values AS t(
  id,environment_id,product,scope,service_name,param_key,value_text,sensitive,updated_by,updated_at)
- SELECT id,$2,$3,scope,coalesce(service,''),key,value,coalesce(sensitive,false),$4,clock_timestamp()
+ SELECT id,$2,$3,scope,coalesce(service,''),key,coalesce(value,''),coalesce(sensitive,false),$4,clock_timestamp()
  FROM jsonb_to_recordset($1::jsonb) AS p(id text,scope text,service text,key text,value text,sensitive boolean)
  ON CONFLICT(environment_id,product,scope,service_name,param_key) DO UPDATE SET
  value_text=EXCLUDED.value_text,sensitive=EXCLUDED.sensitive,updated_by=EXCLUDED.updated_by,

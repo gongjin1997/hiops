@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
@@ -34,8 +32,8 @@ type Binding struct {
 
 var (
 	errPermission = errors.New("没有堆栈参数读取权限")
-	errChanged    = errors.New("堆栈参数选择已变更")
-	errManual     = errors.New("未知的手动登记键")
+
+	errManual = errors.New("未知的手动登记键")
 	// Installations without a shared credential key require refresh on restart.
 	processKey = rand.Text()
 )
@@ -54,18 +52,6 @@ func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
 	return nil
 }
 
-// Row locks cannot protect a missing key from a concurrent insert. Take a
-// short, nonwaiting SHARE lock on the relevant environment tables only for
-// final admission. A concurrent writer asks the caller to refresh.
-func stabilize(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, "LOCK TABLE config_labels,config_items IN SHARE MODE NOWAIT")
-	var pg *pq.Error
-	if errors.As(err, &pg) && pg.Code == "55P03" {
-		return errChanged
-	}
-	return err
-}
-
 type sources struct {
 	Labels  []configcenter.Label
 	Matches map[string][]configcenter.Parameter
@@ -79,7 +65,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 		}
 	}
 	if lock {
-		if err := stabilize(ctx, tx); err != nil {
+		if err := configcenter.LockParameters(ctx, tx); err != nil {
 			return s, err
 		}
 	}
@@ -89,23 +75,17 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 	if err != nil {
 		return s, err
 	}
-	services := make([]string, len(keys))
-	if name := b.Request.ServiceName; name != "" {
-		for range keys {
-			services = append(services, name)
-		}
-		keys = append(keys, keys...)
+	requested := make([]configcenter.ParameterKey, len(keys))
+	for i, k := range keys {
+		requested[i] = configcenter.ParameterKey{Service: b.Request.ServiceName, Key: k}
 	}
-	rows, err := configcenter.ReadParameters(ctx, tx, services, keys, ids)
+	matches, err := configcenter.ReadParameters(ctx, tx, requested, ids)
 	if err != nil {
 		return s, err
 	}
-	s.Matches = make(map[string][]configcenter.Parameter)
-	// 查询已按来源优先级排序。只签入实际命中的修订和同级标签冲突。
-	for _, row := range rows {
-		if row.LabelID != "" || len(s.Matches[row.Key]) == 0 {
-			s.Matches[row.Key] = append(s.Matches[row.Key], row)
-		}
+	s.Matches = make(map[string][]configcenter.Parameter, len(matches))
+	for k, rows := range matches {
+		s.Matches[k.Key] = rows
 	}
 	return s, nil
 }
@@ -239,7 +219,7 @@ func (b Binding) Resolve(w http.ResponseWriter, ctx context.Context, tx *sql.Tx,
 		httpx.FailField(w, "manualKeys", "手填键必须是模板已声明的参数")
 	case errors.Is(err, sql.ErrNoRows) && expected == "":
 		httpx.Fail(w, 404, "当前环境找不到所选配置标签或参数来源")
-	case errors.Is(err, errChanged) || errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, configcenter.ErrParametersBusy) || errors.Is(err, sql.ErrNoRows):
 		Changed(w)
 	case err != nil:
 		httpx.InternalError(w, err)
