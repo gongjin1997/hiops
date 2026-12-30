@@ -214,15 +214,9 @@ export function projectPrechecks(project: DeliveryProject) {
 
 /** 人工下线的确认理由记在 waiveReason。旧计划的 reason 在确认后可能仍要求点击确认。 */
 export function planItemRemark(item: Partial<PlanItem>): string {
-  const transfer = item.pendingTransfer
-  if (transfer) {
-    return [
-      msg.delivery.detail.transferFile(
-        transfer.filename || transfer.artifactId,
-        transfer.attemptCount,
-      ),
-      item.lastError?.trim(),
-    ]
+  const prerequisite = item.pendingPrerequisite
+  if (prerequisite) {
+    return [msg.delivery.detail.prerequisiteName(prerequisite), item.lastError?.trim()]
       .filter(Boolean)
       .join(msg.common.titleSep)
   }

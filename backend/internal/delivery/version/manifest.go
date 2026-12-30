@@ -189,7 +189,11 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 		if IsPlatformScriptParam(k) || !agentproto.ValidScriptParamName(k) {
 			continue
 		}
-		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
+		used := ScriptReferencesParam(sc.Type, sc.Content, k)
+		if sc.Action == "prepare" && !used {
+			continue
+		}
+		required := def.Required && used
 		rules[k] = def.scriptRule(required)
 	}
 	return rules
@@ -324,7 +328,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
 		}
-		if s.DeployMode == "template" && s.TemplateRef != "" {
+		if s.TemplateRef != "" {
+			if s.DeployMode != "template" {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 使用产品模板时请选择 template", s.Name))
+			}
 			if templateRefs[s.TemplateRef] {
 				return ManifestV2{}, "", false, httpx.Rejection("不同服务的模板参数作用域独立，请为各服务指定不同的 templateRef")
 			}
@@ -389,10 +396,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, err
 	}
 
-	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
+	// 模板内联脚本随制品一起校验。其余主机服务必须直接声明安装脚本。
 	var undeployable []string
 	for _, svc := range m.Services {
-		if err := svc.CheckDeployment(svcActionSeen[serviceAction{svc.Name, "install"}] != ""); err != nil {
+		if err := svc.CheckDeployment(svc.TemplateRef != "" || svcActionSeen[serviceAction{svc.Name, "install"}] != ""); err != nil {
 			undeployable = append(undeployable, err.Error())
 		}
 	}
@@ -533,7 +540,7 @@ func PlanScriptAction(action string) string {
 }
 
 // ScriptForPlan 只读已就绪版本。versionBatch.scripts 按服务名字节序加载，
-// 定位到服务后最多核对四种动作。只有升级和回滚允许借用安装脚本。
+// 忽略模板准备步骤。只有升级和回滚允许借用安装脚本。
 func (pv ProductVersion) ScriptForPlan(service, action string) *ScriptEntry {
 	want := PlanScriptAction(action)
 	if want == "" || service == "" {

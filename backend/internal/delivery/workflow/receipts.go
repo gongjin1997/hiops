@@ -48,8 +48,8 @@ type planReceipt struct {
 }
 
 type planReceipts struct {
-	steps     map[receiptKey]planReceipt
-	artifacts map[receiptKey]planReceipt
+	steps         map[receiptKey]planReceipt
+	prerequisites map[receiptKey]planReceipt
 }
 
 // Index both types of targets once. A script references staging steps by
@@ -57,17 +57,14 @@ type planReceipts struct {
 // artifact. Neither service names nor artifact IDs have a reserved delimiter.
 func indexPlanReceipts(run *execution.Run) planReceipts {
 	x := planReceipts{
-		steps:     make(map[receiptKey]planReceipt),
-		artifacts: make(map[receiptKey]planReceipt),
+		steps:         make(map[receiptKey]planReceipt),
+		prerequisites: make(map[receiptKey]planReceipt),
 	}
 	for i := range run.Steps {
 		st := &run.Steps[i]
 		owner, index := st.ID, x.steps
-		if st.ExecutorType == "sendArtifact" {
-			if !transferStep(st.StepKey) {
-				continue
-			}
-			owner, index = st.StepKey, x.artifacts
+		if isHostPrerequisite(st) {
+			owner, index = st.StepKey, x.prerequisites
 		}
 		for j := range st.Targets {
 			t := &st.Targets[j]
@@ -90,10 +87,10 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 		return r, "", ""
 	}
 	status, msg := r.target.Status, r.target.ErrorMessage
-	if r.step.ExecutorType == "script" && len(x.artifacts) > 0 {
+	if r.step.ExecutorType == "script" && len(x.prerequisites) > 0 {
 		var staging planReceipt
 		for _, dep := range r.step.DependsOn {
-			art := x.artifacts[receiptKey{dep, it.TargetKind, it.TargetKey}]
+			art := x.prerequisites[receiptKey{dep, it.TargetKind, it.TargetKey}]
 			if art.target == nil {
 				continue
 			}
@@ -128,10 +125,14 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 }
 
 func (r planReceipt) failureMessage() string {
-	if r.target.ErrorMessage != "" {
-		return r.target.ErrorMessage
+	msg := r.target.ErrorMessage
+	if msg == "" {
+		msg = r.step.ErrorMessage
 	}
-	return r.step.ErrorMessage
+	if r.step.ExecutorType == "script" && isHostPrerequisite(r.step) {
+		return strings.TrimSpace(r.step.Name + " " + msg)
+	}
+	return msg
 }
 
 // History and operator commands must select the same target as planTarget.

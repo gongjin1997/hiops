@@ -122,9 +122,9 @@ export interface ActionRequest {
   expectedAttemptCount?: number;
   expectedExecutionRevision?: string;
   expectedExecutionRunId?: string;
+  expectedPrerequisiteAttemptCount?: number;
+  expectedPrerequisiteTargetId?: string;
   expectedProjectUpdatedAt?: string;
-  expectedTransferAttemptCount?: number;
-  expectedTransferTargetId?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;
   forceReinstallServices?: string[];
@@ -2752,11 +2752,13 @@ export interface PeerProbeStatusView {
   targetNode: string;
 }
 
-export interface PendingTransfer {
+export interface PendingPrerequisite {
   artifactId: string;
   attemptCount: number;
   count: number;
   filename: string;
+  kind: "script" | "sendArtifact";
+  name: string;
   targetId: string;
 }
 
@@ -2808,7 +2810,7 @@ export interface PlanItem {
   lastError?: string;
   manifestRevisionId?: string;
   manualRollback?: boolean;
-  pendingTransfer?: PendingTransfer;
+  pendingPrerequisite?: PendingPrerequisite;
   planIssue?: string;
   projectId: string;
   reason?: string;
@@ -2822,6 +2824,7 @@ export interface PlanItem {
   startedAt?: string;
   targetKey: string;
   targetKind: string;
+  templateDigest?: string;
   templateRef?: string;
   templateVersion?: string;
   tier: string;
@@ -3785,6 +3788,7 @@ export interface ServiceRolloutSummary {
   instanceCount: number;
   maxConcurrency: number;
   serviceName: string;
+  steps?: string[];
   summary: string;
   tier: string;
   toVersionId: string;

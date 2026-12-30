@@ -27,7 +27,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		if !ownsTarget(&run, it.Step, it.Target) {
 			return nil
 		}
-		if it.Step.ExecutorType != "sendArtifact" {
+		if !isHostPrerequisite(it.Step) {
 			return s.applyOneReceiptTx(ctx, tx, run, planReceipt{it.Step, it.Target})
 		}
 	}
@@ -47,7 +47,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 	// Preserve the order of staging failures relative to dependent targets.
 	// For example, a cancelled script must not replace its transfer failure.
 	var b receiptBatch
-	var failures transferFailures
+	var failures prerequisiteFailures
 	for _, it := range items {
 		step, tgt := it.Step, it.Target
 		if !ownsTarget(&run, step, tgt) {
@@ -57,7 +57,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		if kind == "" || key == "" {
 			continue
 		}
-		if step.ExecutorType == "sendArtifact" {
+		if isHostPrerequisite(step) {
 			if tgt.Status != execution.StatusFailed && tgt.Status != execution.StatusUnconfirmed {
 				continue
 			}
@@ -80,6 +80,13 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 	}
 	return s.applyReceiptBatchTx(ctx, tx, proj, b)
 }
+
+func isHostPrerequisite(st *execution.Step) bool {
+	return st.ExecutorType == "sendArtifact" && transferStep(st.StepKey) || st.ExecutorType == "script" && strings.HasPrefix(st.StepKey, preparationPrefix)
+}
+
+const hostPrerequisiteSQL = `((stage.executor_type='sendArtifact' AND starts_with(stage.step_key,'artsvc:'))
+    OR (stage.executor_type='script' AND starts_with(stage.step_key,'` + preparationPrefix + `')))`
 
 func transferStep(key string) bool {
 	return strings.HasPrefix(key, "artsvc:")
@@ -133,13 +140,13 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 
 // Bind each staging failure to the script that actually depends on that
 // step. One run can stage several versions of the same service and host.
-type transferFailures struct {
+type prerequisiteFailures struct {
 	steps, kinds, keys, states, messages pq.StringArray
 	started, finished                    []*time.Time
 	durations                            pq.Int64Array
 }
 
-func (f *transferFailures) add(r planReceipt, kind, key string) {
+func (f *prerequisiteFailures) add(r planReceipt, kind, key string) {
 	f.steps = append(f.steps, r.step.ID)
 	f.kinds = append(f.kinds, kind)
 	f.keys = append(f.keys, key)
@@ -152,7 +159,7 @@ func (f *transferFailures) add(r planReceipt, kind, key string) {
 
 // Failed is terminal. Up to the first failure, each unconfirmed receipt
 // replaces the last. Late callbacks for closed items are a normal no-op.
-func (f *transferFailures) flush(ctx context.Context, tx *sql.Tx, proj Project) error {
+func (f *prerequisiteFailures) flush(ctx context.Context, tx *sql.Tx, proj Project) error {
 	if len(f.steps) == 0 {
 		return nil
 	}
@@ -162,7 +169,7 @@ func (f *transferFailures) flush(ctx context.Context, tx *sql.Tx, proj Project) 
  JOIN unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::timestamptz[],$10::timestamptz[],$11::bigint[])
   WITH ORDINALITY AS t(step,kind,ref,state,msg,started,finished,duration,ord)
  ON i.target_kind=t.kind AND i.target_key=t.ref
- JOIN exec_steps stage ON stage.id=t.step AND stage.run_id=i.execution_id AND stage.executor_type='sendArtifact'
+ JOIN exec_steps stage ON stage.id=t.step AND stage.run_id=i.execution_id AND `+hostPrerequisiteSQL+`
  JOIN exec_steps script ON script.id=i.execution_step_id AND script.run_id=i.execution_id
   AND script.executor_type='script' AND script.depends_on ? stage.step_key
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
@@ -185,7 +192,7 @@ SELECT (SELECT count(*) FROM selected)=(SELECT count(*) FROM written)`,
 	if !complete {
 		return planWriteError()
 	}
-	*f = transferFailures{}
+	*f = prerequisiteFailures{}
 	return nil
 }
 

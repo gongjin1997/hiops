@@ -717,7 +717,7 @@ function PrecheckStep({
     project.scenario !== 'rollback'
   // 分批策略与执行步骤共用服务、动作和版本编号。同名服务可以回滚到不同版本。
   const policies = useMemo(
-    () => new Map((project.rolloutPolicies ?? []).map((rp) => [rolloutKey(rp), rp.summary])),
+    () => new Map((project.rolloutPolicies ?? []).map((rp) => [rolloutKey(rp), rp])),
     [project.rolloutPolicies],
   )
   const expansion = useMemo(
@@ -737,7 +737,10 @@ function PrecheckStep({
             label: D.precheck.planCols.script,
             value: row.scriptName ? <Mono>{row.scriptName}</Mono> : msg.common.empty,
           },
-          ...(policy ? [{ label: D.precheck.rollout, value: policy }] : []),
+          ...(policy?.steps?.length
+            ? [{ label: D.precheck.templateSteps, value: policy.steps.join(msg.common.listSep) }]
+            : []),
+          ...(policy ? [{ label: D.precheck.rollout, value: policy.summary }] : []),
         ]
       }),
     [policies],

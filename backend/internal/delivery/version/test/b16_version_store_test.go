@@ -481,6 +481,16 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 	}
 	for _, doc := range []string{
 		`{"steps":"bad"}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo wrong"}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE","hosts":["dev-host"]}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE","params":{"ZONE":"${PRIVATE}"}}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE","params":{"PRIVATE":"literal"}}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}},{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}},{"type":"startStep"}]}`,
+		`{"steps":[{"type":"startStep","disable":true}]}`,
+		`{"steps":[{"type":"startStep","key":"a"},{"type":"sleepStep","key":"b"},{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"},"dependsOn":["a"]}]}`,
+		`{"steps":[{"type":"startStep"}],"parameters":[{"key":"ZONE","type":"bool"}]}`,
+		`{"steps":[{"type":"startStep","policy":{"onFailure":"continue"}}]}`,
 		`{"steps":[]}`,
 		`{"steps":[{"stepType":"script","script":"echo hidden"}]}`,
 		`{"steps":[{"type":"serviceCheck"}]}`,

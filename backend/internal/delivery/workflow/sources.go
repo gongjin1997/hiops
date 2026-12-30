@@ -251,11 +251,22 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if err != nil {
 		return registrationGate(err)
 	}
+	templates := make(map[version.ServiceKey]string)
+	for _, pv := range versions {
+		for _, svc := range pv.Services {
+			if svc.TemplateRef != "" {
+				templates[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = svc.TemplateDigest()
+			}
+		}
+	}
 	for _, it := range items {
 		if !needsExecution(it) || it.PlanIssue != "" || it.Action == ActionRemove && it.ScriptName == "" {
 			continue
 		}
 		pv := versions[it.ToVersionID]
+		if it.TargetKind != "container" && templates[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}] != it.TemplateDigest {
+			return planChanged()
+		}
 		if pv.Version != it.ToVersion {
 			return planChanged()
 		}

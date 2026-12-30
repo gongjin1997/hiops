@@ -120,68 +120,22 @@ func validDigest(s string) bool {
 // Resolve declared, non-sensitive template references once. Plain literals stay
 // unchanged; sensitive or nested refs are rejected.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
-	if !strings.Contains(raw, "${") {
-		if len(raw) > agentproto.MaxScriptValueBytes || strings.ContainsAny(raw, "\r\n\x00") {
-			return "", true, "参数值不能换行，最多 2048 字节"
-		}
-		return raw, true, ""
-	}
-	if strings.ContainsAny(raw, "\r\n\x00") {
-		return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
-	}
-	var badMsg string
-	resolved := contract.EmbeddedParam.ReplaceAllStringFunc(raw, func(tok string) string {
-		if badMsg != "" {
-			return ""
-		}
-		refKey := tok[2 : len(tok)-1]
+	return contract.ResolveScriptValue(raw, c.run, func(key string) (string, string) {
 		if c.component {
-			return ""
+			return "", ""
 		}
-		def, declared := c.definitions[refKey]
+		def, declared := c.definitions[key]
 		if !declared {
-			badMsg = "脚本参数引用的模板参数未声明"
-			return ""
+			return "", "脚本参数引用的模板参数未声明"
 		}
 		if def.Sensitive {
-			badMsg = "脚本参数不能引用敏感模板参数"
-			return ""
+			return "", "脚本参数不能引用敏感模板参数"
 		}
 		if def.Type != contract.ParamTypeString && def.Type != contract.ParamTypeBool && def.Type != contract.ParamTypeHost {
-			badMsg = "脚本参数仅支持引用文本、布尔或主机类型的非敏感参数"
-			return ""
+			return "", "脚本参数仅支持引用文本、布尔或主机类型的非敏感参数"
 		}
-		if !c.run {
-			return ""
-		}
-		val, ok := c.values[refKey]
-		if !ok || val == "" {
-			badMsg = "建栈时须为脚本引用的模板参数提供有效值"
-			return ""
-		}
-		if strings.Contains(val, "${") {
-			badMsg = "脚本参数值不能包含嵌套变量或表达式"
-			return ""
-		}
-		if strings.ContainsAny(val, "\r\n\x00") {
-			badMsg = "参数值不能换行，最多 2048 字节"
-			return ""
-		}
-		return val
+		return c.values[key], ""
 	})
-	if badMsg != "" {
-		return "", false, badMsg
-	}
-	if strings.Contains(resolved, "${") {
-		return "", false, "脚本参数变量引用格式无效"
-	}
-	if !c.run {
-		return raw, false, ""
-	}
-	if len(resolved) > agentproto.MaxScriptValueBytes || strings.ContainsAny(resolved, "\r\n\x00") {
-		return "", false, "参数值不能换行，最多 2048 字节"
-	}
-	return resolved, true, ""
 }
 
 func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error) {

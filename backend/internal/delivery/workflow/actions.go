@@ -85,14 +85,14 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 			body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
 		}
 		if action == "reconcile" || action == "confirm-succeeded" || action == "abandon-item" {
-			req.ExpectedTransferTargetID = text("expectedTransferTargetId", "分发目标编号")
-			read("expectedTransferAttemptCount", "分发尝试次数须为非负整数", &req.ExpectedTransferAttemptCount)
-			if body.Has("expectedTransferTargetId") || body.Has("expectedTransferAttemptCount") {
-				if !body.Bad("expectedTransferTargetId") && req.ExpectedTransferTargetID == "" {
-					body.Reject("expectedTransferTargetId", "须指定分发目标编号")
+			req.ExpectedPrerequisiteTargetID = text("expectedPrerequisiteTargetId", "前置步骤目标编号")
+			read("expectedPrerequisiteAttemptCount", "前置步骤尝试次数须为非负整数", &req.ExpectedPrerequisiteAttemptCount)
+			if body.Has("expectedPrerequisiteTargetId") || body.Has("expectedPrerequisiteAttemptCount") {
+				if !body.Bad("expectedPrerequisiteTargetId") && req.ExpectedPrerequisiteTargetID == "" {
+					body.Reject("expectedPrerequisiteTargetId", "须指定前置步骤目标编号")
 				}
-				if !body.Bad("expectedTransferAttemptCount") && (req.ExpectedTransferAttemptCount == nil || *req.ExpectedTransferAttemptCount < 0) {
-					body.Reject("expectedTransferAttemptCount", "须指定非负整数的分发尝试次数")
+				if !body.Bad("expectedPrerequisiteAttemptCount") && (req.ExpectedPrerequisiteAttemptCount == nil || *req.ExpectedPrerequisiteAttemptCount < 0) {
+					body.Reject("expectedPrerequisiteAttemptCount", "须指定非负整数的前置步骤尝试次数")
 				}
 			}
 		}

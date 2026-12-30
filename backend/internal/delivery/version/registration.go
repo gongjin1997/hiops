@@ -89,11 +89,11 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 
 // The default path retains Z5 fan-out. An explicit binding targets that
 // environment alone. Neither the manifest nor a session default selects it.
-func (s *Service) importTargets(ctx context.Context, actor registrationActor, binding *ImportScriptRegistration, scripts int) ([]registrationTarget, error) {
-	if binding != nil && (scripts == 0 || strings.TrimSpace(binding.EnvironmentID) == "" || !executionAccount.MatchString(binding.ExecuteUser)) {
+func (s *Service) importTargets(ctx context.Context, actor registrationActor, binding *ImportScriptRegistration, hasScripts bool) ([]registrationTarget, error) {
+	if binding != nil && (!hasScripts || strings.TrimSpace(binding.EnvironmentID) == "" || !executionAccount.MatchString(binding.ExecuteUser)) {
 		return nil, errIdentity
 	}
-	if scripts == 0 {
+	if !hasScripts {
 		return nil, nil
 	}
 	if err := actor.allow(ctx, s.DB, "", perm.PermSystemIntegrationWrite); err != nil {

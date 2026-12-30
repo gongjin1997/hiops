@@ -26,7 +26,7 @@ type resolutionTarget struct {
 // A query of an external executor may take time. Resolve once without a
 // lock, then verify the same binding again inside the kernel transaction.
 func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool) (resolutionTarget, error) {
-	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingTransferTargets + `)
+	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingPrerequisiteTargets + `)
  SELECT coalesce(x.id,t.id),coalesce(x.stage_id,t.step_id),i.attempt_count,coalesce(x.attempt_count,t.attempt_count)
  FROM delivery_v2_plan_items i
  JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
@@ -99,11 +99,11 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 		return Project{}, err
 	}
 	if target.step != item.step {
-		if target.id != req.ExpectedTransferTargetID || req.ExpectedTransferAttemptCount == nil || target.targetAttempt != *req.ExpectedTransferAttemptCount {
-			return Project{}, &GateError{Status: http.StatusConflict, Message: "当前待核对的是制品分发，请刷新后核对目标和尝试次数"}
+		if target.id != req.ExpectedPrerequisiteTargetID || req.ExpectedPrerequisiteAttemptCount == nil || target.targetAttempt != *req.ExpectedPrerequisiteAttemptCount {
+			return Project{}, &GateError{Status: http.StatusConflict, Message: "当前待核对的是前置步骤，请刷新后核对目标和尝试次数"}
 		}
-	} else if req.ExpectedTransferTargetID != "" || req.ExpectedTransferAttemptCount != nil {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "制品分发已处理，请刷新后核对当前执行"}
+	} else if req.ExpectedPrerequisiteTargetID != "" || req.ExpectedPrerequisiteAttemptCount != nil {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "前置步骤已处理，请刷新后核对当前执行"}
 	}
 	if err := req.checkItemAttempt(target.itemAttempt); err != nil {
 		return Project{}, err

@@ -216,7 +216,6 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	addScript("cfg-core", "1.0.0", "执行核心配置脚本")
 	addScript("auth-svc", authVer, "执行认证服务脚本")
 	addScript("order-api", orderVer, "执行订单接口脚本")
-	addScript("report-worker", "1.0.0", "执行报表作业脚本")
 	for tplRef, doc := range templates {
 		raw, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
@@ -317,8 +316,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			Tier:                 "M3",
 			DependsOn:            []string{"auth-svc"},
 			DeployMode:           "release",
-			TemplateRef:          "tpl-report-worker",
-			ArtifactRefs:         []string{"art-report-worker", "art-tpl-report-worker"},
+			ArtifactRefs:         []string{"art-report-worker"},
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "2", "memory": "4Gi"},
 			DeployTimeoutSeconds: 1800,
@@ -362,7 +360,6 @@ spec:
 			Tier:                 "M3",
 			DependsOn:            []string{"order-api"},
 			DeployMode:           "container",
-			TemplateRef:          "k8s:gateway-k8s",
 			ArtifactRefs:         []string{"art-gateway-k8s-yaml"},
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"},

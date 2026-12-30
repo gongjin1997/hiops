@@ -580,14 +580,16 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 				continue
 			}
 			value := planTemplateVersion(sv.TemplateDoc)
+			digest := sv.TemplateDigest()
 			for _, i := range indices {
 				items[i].TemplateVersion = value
+				items[i].TemplateDigest = digest
 			}
 		}
 	}
 }
 
-// A plan records only the version declared by the product's template.
+// 版本号用于展示，完整定义由 TemplateDigest 参与计划校验。
 func planTemplateVersion(raw json.RawMessage) string {
 	var doc struct {
 		Version string `json:"version"`

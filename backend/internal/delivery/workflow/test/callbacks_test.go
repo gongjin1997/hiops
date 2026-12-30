@@ -520,7 +520,7 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 	}
 }
 
-func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
+func seedPendingPrerequisites(t *testing.T) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	const id = "stage-1"
@@ -542,7 +542,7 @@ func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
 }
 
 func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	// 重试前的绑定仍指向同一主机和步骤，不能盖掉当前批次的待核对制品和尝试记录。
 	planExec(t, h.DB, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message)
  VALUES('script-attempt','stage-1','deploy','script',1,'failed','first attempt');
@@ -556,10 +556,10 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 		}
 		for _, it := range p.PlanItems {
 			if it.ID == "stage-1" {
-				if it.PendingTransfer == nil || it.PendingTransfer.Count != 2 || it.PendingTransfer.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
-					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingTransfer, len(it.Attempts))
+				if it.PendingPrerequisite == nil || it.PendingPrerequisite.Count != 2 || it.PendingPrerequisite.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
+					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingPrerequisite, len(it.Attempts))
 				}
-			} else if it.PendingTransfer != nil || len(it.Attempts) != 0 {
+			} else if it.PendingPrerequisite != nil || len(it.Attempts) != 0 {
 				t.Fatal("stale run inherited a receipt")
 			}
 		}
@@ -567,7 +567,7 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 }
 
 func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	for _, mode := range []string{"skip", "waive"} {
 		t.Run(mode, func(t *testing.T) {
 			// A different file can fail before this file has a receipt.
@@ -585,8 +585,35 @@ func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
 
 // The script hasn't run yet. Only the explicitly selected artifact
 // transfer can be confirmed. The second transfer must get a new decision.
+func TestDeliveryPreparationResolutionPostgres(t *testing.T) {
+	h := seedPendingPrerequisites(t)
+	planExec(t, h.DB, `UPDATE exec_steps SET step_key='prepare:1:svc:svc:install:two',name='准备目录',executor_type='script',input_json='{}' WHERE id='stage-1';
+    UPDATE exec_steps SET depends_on='["prepare:1:svc:svc:install:two","artsvc:svc:svc:install:two:two"]' WHERE id='deploy'`)
+	url := "/api/v1/environments/" + h.EnvID + "/delivery/projects/stage-1"
+	var detail workflow.Project
+	h.API(http.MethodGet, url, nil, 200, &detail)
+	p := detail.PlanItems[0].PendingPrerequisite
+	if p == nil || p.Kind != "script" || p.Name != "准备目录" || p.Count != 2 {
+		t.Fatalf("wrong prerequisite: %+v", p)
+	}
+	body := map[string]any{"planItemId": "stage-1", "reason": "已核对准备目录", "stepKey": "deploy_run", "expectedExecutionRunId": "stage-1", "expectedAttemptCount": 1,
+		"expectedPrerequisiteTargetId": p.TargetID, "expectedPrerequisiteAttemptCount": p.AttemptCount}
+	h.API(http.MethodPost, url+"/actions/confirm-succeeded", body, 200, nil)
+	h.API(http.MethodPost, url+"/actions/confirm-succeeded", body, 409, nil)
+	var updated workflow.Project
+	h.API(http.MethodGet, url, nil, 200, &updated)
+	next := updated.PlanItems[0].PendingPrerequisite
+	if next == nil || next.Kind != "sendArtifact" || next.Filename != "last.tgz" || next.Count != 1 {
+		t.Fatalf("wrong next step: %+v", next)
+	}
+	var live bool
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE last_execution_id='stage-1')`).Scan(&live); err != nil || live {
+		t.Fatalf("preparation updated inventory: %v", err)
+	}
+}
+
 func TestDeliveryTransferResolutionPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	const id = "stage-1"
 	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id
 	target := func(wantID, name string, remaining int) {
@@ -596,7 +623,7 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 		if len(detail.PlanItems) != 1 {
 			t.Fatal("plan item missing")
 		}
-		got := detail.PlanItems[0].PendingTransfer
+		got := detail.PlanItems[0].PendingPrerequisite
 		if wantID == "" && got == nil {
 			return
 		}
@@ -616,23 +643,23 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 	}
 	before := planState(t, h)
 	post("confirm-succeeded", 409)
-	body["expectedTransferTargetId"] = id
+	body["expectedPrerequisiteTargetId"] = id
 	post("confirm-succeeded", 422)
-	body["expectedTransferAttemptCount"] = 0
+	body["expectedPrerequisiteAttemptCount"] = 0
 	post("abandon-item", 409)
-	body["expectedTransferAttemptCount"] = 1
-	body["expectedTransferTargetId"] = "script"
+	body["expectedPrerequisiteAttemptCount"] = 1
+	body["expectedPrerequisiteTargetId"] = "script"
 	post("reconcile", 409)
 	if before != planState(t, h) {
 		t.Fatal("stale choice changed state")
 	}
-	body["expectedTransferTargetId"] = id
+	body["expectedPrerequisiteTargetId"] = id
 	post("reconcile", 200)
 	target(id, "first.tgz", 2)
 	post("confirm-succeeded", 200)
 	target("target-2", "last.tgz", 1)
 	post("confirm-succeeded", 409)
-	body["expectedTransferTargetId"] = "target-2"
+	body["expectedPrerequisiteTargetId"] = "target-2"
 	post("confirm-succeeded", 200)
 	target("", "", 0)
 	post("confirm-succeeded", 409)

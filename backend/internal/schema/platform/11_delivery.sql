@@ -101,7 +101,7 @@ CREATE TABLE delivery_version_scripts (
  content text NOT NULL DEFAULT '',
  sha256 text NOT NULL,
  params delivery_text_list NOT NULL,
- action text NOT NULL DEFAULT 'install' CHECK (action IN ('install','upgrade','rollback','uninstall')),
+ action text NOT NULL DEFAULT 'install' CHECK (action IN ('install','upgrade','rollback','uninstall','prepare')),
  UNIQUE (version_id, script_name)
 );
 
@@ -277,6 +277,7 @@ CREATE TABLE delivery_v2_plan_items (
  tier text NOT NULL DEFAULT 'M3',
  depends_on delivery_text_list NOT NULL,
  deploy_mode text NOT NULL DEFAULT 'template',
+ template_digest text NOT NULL DEFAULT '',
  template_ref text NOT NULL DEFAULT '',
  artifact_ref text NOT NULL DEFAULT '',
  artifact_digest text NOT NULL DEFAULT '',

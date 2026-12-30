@@ -130,15 +130,16 @@ type Project struct {
 
 // ServiceRolloutSummary describes one kernel step in the plan preview (B11).
 type ServiceRolloutSummary struct {
-	ToVersionID             string `json:"toVersionId"`
-	Action                  string `json:"action"`
-	ServiceName             string `json:"serviceName"`
-	Tier                    string `json:"tier"`
-	InstanceCount           int    `json:"instanceCount"`
-	BatchSize               int    `json:"batchSize"`
-	MaxConcurrency          int    `json:"maxConcurrency"`
-	FailureTolerancePercent int    `json:"failureTolerancePercent"`
-	Summary                 string `json:"summary"`
+	Steps                   []string `json:"steps,omitempty" label:"模板步骤"`
+	ToVersionID             string   `json:"toVersionId"`
+	Action                  string   `json:"action"`
+	ServiceName             string   `json:"serviceName"`
+	Tier                    string   `json:"tier"`
+	InstanceCount           int      `json:"instanceCount"`
+	BatchSize               int      `json:"batchSize"`
+	MaxConcurrency          int      `json:"maxConcurrency"`
+	FailureTolerancePercent int      `json:"failureTolerancePercent"`
+	Summary                 string   `json:"summary"`
 }
 
 // ProjectSummary summarizes plan execution & check progress derived purely from evidence.
@@ -182,6 +183,7 @@ type PlanInput struct {
 	DependsOn          []string          `json:"dependsOn,omitempty" label:"依赖服务"`
 	DeployMode         string            `json:"deployMode" label:"部署方式"`
 	TemplateRef        string            `json:"templateRef,omitempty" label:"模板引用"`
+	TemplateDigest     string            `json:"templateDigest,omitempty" label:"执行模板摘要"`
 	ScriptName         string            `json:"scriptName,omitempty" label:"执行脚本"`
 	ManifestRevisionID string            `json:"manifestRevisionId,omitempty" label:"容器清单修订编号"`
 	RenderDigest       string            `json:"renderDigest,omitempty" label:"容器渲染摘要"`
@@ -210,7 +212,7 @@ type PlanItem struct {
 	ExecutionID            string               `json:"executionId,omitempty" label:"内核执行编号"`
 	ExecutionStepID        string               `json:"executionStepId,omitempty" label:"内核步骤编号"`
 	AttemptCount           int                  `json:"attemptCount" label:"尝试次数"`
-	PendingTransfer        *PendingTransfer     `json:"pendingTransfer,omitempty" label:"当前待核对的制品分发"`
+	PendingPrerequisite    *PendingPrerequisite `json:"pendingPrerequisite,omitempty" label:"当前待核对的前置步骤"`
 	Waived                 bool                 `json:"waived" label:"是否豁免"`
 	WaiveReason            string               `json:"waiveReason,omitempty" label:"豁免理由"`
 	WaivedBy               string               `json:"waivedBy,omitempty" label:"豁免人"`
@@ -385,17 +387,17 @@ type UpdateProjectConfigRequest struct {
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	ExpectedProjectUpdatedAt     *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
-	ExpectedTransferTargetID     string     `json:"expectedTransferTargetId,omitempty" label:"已核对的制品分发目标编号"`
-	ExpectedTransferAttemptCount *int       `json:"expectedTransferAttemptCount,omitempty" label:"已核对的制品分发尝试次数"`
-	ExpectedAttemptCount         *int       `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
-	ExpectedExecutionRunID       *string    `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
-	ExpectedVerifyRunID          *string    `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
-	PlanItemID                   string     `json:"planItemId,omitempty" label:"计划项编号"`
-	StepKey                      string     `json:"stepKey,omitempty" label:"步骤键"`
-	Reason                       string     `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
-	ConfirmEnvironment           string     `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	ForceReinstall               []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	ExpectedProjectUpdatedAt         *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
+	ExpectedPrerequisiteTargetID     string     `json:"expectedPrerequisiteTargetId,omitempty" label:"已核对的前置步骤目标编号"`
+	ExpectedPrerequisiteAttemptCount *int       `json:"expectedPrerequisiteAttemptCount,omitempty" label:"已核对的前置步骤尝试次数"`
+	ExpectedAttemptCount             *int       `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
+	ExpectedExecutionRunID           *string    `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
+	ExpectedVerifyRunID              *string    `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
+	PlanItemID                       string     `json:"planItemId,omitempty" label:"计划项编号"`
+	StepKey                          string     `json:"stepKey,omitempty" label:"步骤键"`
+	Reason                           string     `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
+	ConfirmEnvironment               string     `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
+	ForceReinstall                   []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 	ExecutionOverrides
 }
 

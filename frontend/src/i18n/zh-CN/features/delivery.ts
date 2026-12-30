@@ -1,5 +1,5 @@
 // 交付管理（页面设计「交付管理」产品版本、工程参数、服务目录）。
-import type { ParamDefinition, ServiceSpec } from '@/api/schema'
+import type { ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
 
 export const delivery = {
   scenario: {
@@ -130,17 +130,22 @@ export const delivery = {
       verify: '已开始调测',
       accept: '工程已验收',
     } as Record<string, string>,
-    transferTitle: (action: string, svc: string, target: string) =>
-      `${action} · ${svc}（${target}）的制品分发`,
-    transferFile: (filename: string, attempt: number) => `分发 ${filename}（第 ${attempt} 次）`,
-    transferDecision: (count: number, action: string) => {
+    prerequisiteTitle: (action: string, svc: string, target: string) =>
+      `${action} · ${svc}（${target}）的前置步骤`,
+    prerequisiteName: (step: PendingPrerequisite) =>
+      `${step.kind === 'script' ? '准备 ' + step.name : '分发 ' + (step.filename || step.artifactId)}（第 ${step.attemptCount} 次）`,
+    prerequisiteDecision: (count: number, action: string, kind: string) => {
+      const verify =
+        kind === 'script'
+          ? '请先在主机上核实准备脚本的实际结果。'
+          : '请先在主机上核实文件内容与摘要。'
       const detail =
         action === 'confirm-succeeded'
-          ? '请先在主机上核实文件内容与摘要。本次只确认这个文件已送达，部署脚本仍需执行。'
+          ? verify + '本次只确认当前步骤，部署脚本仍需执行。'
           : action === 'abandon-item'
-            ? '仅将这个文件的分发标为失败，操作理由会记入审计。'
-            : '本次只核对此文件的分发回执，后续脚本会按执行结果继续。'
-      return `共 ${count} 个制品待核对。${detail}`
+            ? '仅将当前步骤标为失败，操作理由会记入审计。'
+            : '本次只核对当前步骤的回执，后续脚本会按执行结果继续。'
+      return `共 ${count} 个前置步骤待核对。${detail}`
     },
     reconcileTitle: (svc: string, host: string) => `核对 ${svc}（${host}）节点实际结果？`,
     reconcileBody:
@@ -355,6 +360,7 @@ export const delivery = {
     planIssue: (issue: string) => `不能执行：${issue}`,
     planIssueNotice: (n: number) =>
       `${n} 个计划项不能执行，修好后重新规划，或跳过这些计划项后才能启动。`,
+    templateSteps: '模板步骤',
     rollout: '分批策略',
     planEmpty: '还没有生成计划',
     planEmptyDesc: '执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。',

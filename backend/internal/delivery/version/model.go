@@ -67,7 +67,7 @@ func (p FailurePolicySpec) StepPolicy() execution.StepPolicy {
 type ScriptEntry struct {
 	Name    string   `json:"name"`
 	Service string   `json:"service"`
-	Action  string   `json:"action,omitempty"` // "install" (default), "upgrade", "rollback", "uninstall"
+	Action  string   `json:"action,omitempty"` // prepare 只由版本模板的准备步骤生成。
 	Type    string   `json:"type"`             // "shell", "sh", "python", "sql"
 	Path    string   `json:"path"`
 	Content string   `json:"-"`

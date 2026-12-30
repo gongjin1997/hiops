@@ -2,22 +2,16 @@ package version
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy/apicall"
-	"hiops/internal/deploy/configupdate"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
-	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
-	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 )
 
@@ -42,18 +36,49 @@ type bundledTemplate struct {
 	Version     string                   `json:"version,omitempty"`
 	Description string                   `json:"description,omitempty"`
 	Parameters  []contract.TemplateParam `json:"parameters"`
-	Steps       []struct {
-		Key       string               `json:"key"`
-		Name      string               `json:"name"`
-		Type      string               `json:"type"`
-		DependsOn []string             `json:"dependsOn,omitempty"`
-		Config    map[string]any       `json:"config,omitempty"`
-		Policy    execution.StepPolicy `json:"policy,omitempty"`
-		Disable   bool                 `json:"disable"`
-	} `json:"steps"`
+	Steps       []ProductStep            `json:"steps"`
 }
 
-// 引入时把可跨环境复用的内容定下来。原制品保留在版本库，环境同步只补归属。
+// ProductStep 是产品版本中已经过引入校验的模板步骤。主机和连接由工程绑定。
+type ProductStep struct {
+	Key       string               `json:"key"`
+	Name      string               `json:"name"`
+	Type      string               `json:"type"`
+	DependsOn []string             `json:"dependsOn,omitempty"`
+	Config    contract.Document    `json:"config,omitempty"`
+	Policy    execution.StepPolicy `json:"policy,omitempty"`
+	Disable   bool                 `json:"disable"`
+}
+
+func (s ProductStep) ControlInput() json.RawMessage {
+	if len(s.Config) == 0 {
+		return json.RawMessage("{}")
+	}
+	raw, _ := json.Marshal(s.Config)
+	return raw
+}
+
+func (s ProductStep) Title() string { return cmp.Or(strings.TrimSpace(s.Name), s.Key) }
+
+// DeploymentSteps 返回直到部署动作为止的完整步骤（包括依赖的停用节点）。
+func (s *ServiceSpec) DeploymentSteps() ([]ProductStep, error) {
+	if s.TemplateRef == "" {
+		return nil, nil
+	}
+	var tpl bundledTemplate
+	if json.Unmarshal(s.TemplateDoc, &tpl) != nil || len(tpl.Steps) == 0 {
+		return nil, fmt.Errorf("服务 %s 的部署模板缺失或已损坏", s.Name)
+	}
+	for len(tpl.Steps) > 0 && tpl.Steps[len(tpl.Steps)-1].Disable {
+		tpl.Steps = tpl.Steps[:len(tpl.Steps)-1]
+	}
+	if len(tpl.Steps) == 0 {
+		return nil, fmt.Errorf("服务 %s 的部署模板缺少启用步骤", s.Name)
+	}
+	return tpl.Steps, nil
+}
+
+// 引入时定下步骤、参数、安装动作与脚本登记的唯一对应关系。同步到环境时只补归属。
 func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage, error) {
 	var tpl bundledTemplate
 	if httpx.StrictJSON(bytes.NewReader(raw), &tpl) != nil || len(tpl.Steps) == 0 {
@@ -67,31 +92,32 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 		return nil, errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
 	}
 	visible := serviceParameters(m.Parameters, svc.Name)
-	defs := map[string]contract.TemplateParam{}
-	for _, p := range tpl.Parameters {
-		defs[strings.TrimSpace(p.Key)] = p
+	defs, err := tpl.parameters(m, svc.Name, visible)
+	if err != nil {
+		return nil, err
 	}
-	add := func(p contract.TemplateParam) {
-		if _, ok := defs[p.Key]; !ok {
-			tpl.Parameters = append(tpl.Parameters, p)
-			defs[p.Key] = p
-		}
+	last, err := tpl.completeAction(m, svc)
+	if err != nil {
+		return nil, err
 	}
-	keys := slices.Sorted(maps.Keys(visible))
 	seen := map[string]bool{}
+	graph := contract.NewStepGraph(nil)
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		if st.Key == "" {
 			st.Key = fmt.Sprintf("step-%d", i+1)
 		}
+		if st.Config == nil {
+			st.Config = contract.Document{}
+		}
 		var fields httpx.FieldErrors
 		issue := fields.Add
 		contract.CheckStep(seen, st.Key, st.DependsOn, st.Policy, issue)
-		cfg := st.Config
-		if cfg == nil {
-			cfg = map[string]any{}
+		graph.Add(st.Key, st.Key, st.DependsOn, st.Disable)
+		if i != last && !st.Disable && (st.Policy.OnFailure == execution.OnFailureContinue || st.Policy.FailureTolerancePercent > 0) {
+			issue("policy", "准备步骤失败必须停止，不能继续安装")
 		}
-		input, _ := json.Marshal(cfg)
+		input, _ := json.Marshal(st.Config)
 		switch st.Type {
 		case "startStep", "sleepStep":
 			if _, err := execution.ControlDuration(st.Type, input); err != nil {
@@ -99,106 +125,114 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 			}
 		case "sqlTool":
 			var sql step.DatabaseScript
-			if httpx.StrictJSON(bytes.NewReader(input), &sql) != nil {
-				issue("config", "请使用登记连接名称，不要在模板填写数据库地址或凭据")
-				break
+			if httpx.StrictJSON(bytes.NewReader(input), &sql) != nil || svc.SQLFile == "" || sql.SQLFile != svc.SQLFile || sql.SQLVersion != cmp.Or(svc.SQLVersion, m.Version) ||
+				sql.ForceExecute || len(sql.Replace) > 0 || sql.StatementTimeoutSeconds != 0 || sql.LockTimeoutSeconds != 0 ||
+				sql.ConnectionRef != "" && sql.ConnectionRef != "${DB_CONNECTION_REF}" || st.Policy.TimeoutSeconds > 86400 {
+				issue("config", "请使用本服务的 SQL 文件、版本与工程连接。独立 SQL 操作请使用环境部署模板")
 			}
 			sql.CheckSource(issue)
-			if sql.KittingFile != "" || sql.SQLFile != "" && sql.SQLFile != svc.SQLFile && sql.SQLFile != svc.SQLRollbackFile {
-				issue("sqlFile", "请引用本服务声明的 SQL 文件")
-			}
-			if sql.ConnectionRef == "" {
-				cfg["connectionRef"] = "${DB_CONNECTION_REF}"
-				add(contract.TemplateParam{Key: "DB_CONNECTION_REF", Type: "string", Required: true, Description: "本环境已登记数据库连接名称"})
-				if p := defs["DB_CONNECTION_REF"]; p.Type != "string" || p.Sensitive {
-					issue("connectionRef", "DB_CONNECTION_REF 必须是非敏感文本参数")
-				}
-			} else if ref := contract.ParamReference.FindStringSubmatch(sql.ConnectionRef); ref != nil {
-				if p := defs[ref[1]]; p.Sensitive || p.Type != "string" {
-					issue("connectionRef", "请选择已声明的非敏感文本参数")
-				}
-			} else if !dbconn.ValidName(sql.ConnectionRef) {
-				issue("connectionRef", "请使用登记连接名称或文本参数")
-			}
+			st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
+			tpl.addParam(defs, contract.TemplateParam{Key: "DB_CONNECTION_REF", Type: "string", Required: true, Description: "本环境已登记数据库连接名称"})
 		case "script":
 			var in contract.ScriptInput
-			if httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.ID != "" || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
-				issue("config", "请使用产品脚本内容或摘要，params 只接受字符串键值")
+			if svc.SQLFile != "" || svc.ContainerManifest != "" || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.ID != "" || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
+				issue("config", "主机服务请使用本版本的脚本内容或摘要，params 只接受字符串键值")
 				break
 			}
-			contract.CheckScriptParams(cfg, issue)
+			if !contract.CheckScriptParams(st.Config, issue) {
+				break
+			}
 			if in.User != "" && !contract.IACFileUserRegex.MatchString(in.User) {
 				issue("execUser", "执行账号格式无效")
 			}
-			typ, digest := in.Source(issue)
-			if typ != "" {
-				cfg["scriptType"] = typ
+			if in.Hosts != nil && in.Hosts != "" && in.Hosts != "${TARGET_HOSTS}" {
+				issue("hosts", "产品模板由工程分配主机，请留空或引用 TARGET_HOSTS")
 			}
-			cfg["scriptDigest"] = digest
-			if _, set, ok := contract.FormatHostParamValue(in.Hosts); !ok {
-				issue("hosts", "目标主机格式无效")
-			} else if !set {
-				cfg["hosts"] = "${TARGET_HOSTS}"
-				add(contract.TemplateParam{Key: "TARGET_HOSTS", Type: "host", Required: true, Description: "目标部署主机"})
-				if p := defs["TARGET_HOSTS"]; p.Type != "host" || p.Sensitive {
-					issue("hosts", "TARGET_HOSTS 必须是非敏感主机参数")
+			if st.Policy.TimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
+				issue("policy.timeoutSeconds", "超过节点作业的超时上限")
+			}
+			if !fields.Any() {
+				if err := tpl.bindScript(i, i == last, in, m, svc, visible, defs); err != nil {
+					issue("script", err.Error())
 				}
 			}
-			for _, k := range keys {
-				p := visible[k]
-				if p.IsSensitive() || !agentproto.ValidScriptParamName(k) || !ScriptReferencesParam(typ, in.Content, k) {
-					continue
-				}
-				add(contract.TemplateParam{Key: k, Type: bundledTemplateParamType(p.Type), Required: p.Required, DefaultValue: p.DefaultValue, Description: p.Description})
-				if in.Params == nil {
-					in.Params = map[string]string{}
-				}
-				if _, ok := in.Params[k]; !ok {
-					in.Params[k] = "${" + k + "}"
-				}
-			}
-			if len(in.Params) > 64 {
-				issue("params", "补齐参数后不能超过 64 项")
-			} else if len(in.Params) > 0 {
-				cfg["params"] = in.Params
-			}
-		case execution.APICallType:
-			apicall.ParseStepInput(input, "config", &fields)
-		case "updateConfig":
-			configupdate.Parse(cfg, "config", &fields, func(key string) (string, bool) {
-				p := defs[key]
-				return "", !p.Sensitive && (p.Type == "string" || p.Type == "bool")
-			})
 		default:
-			if hoststep.Fields(st.Type) == nil {
-				issue("type", "自带模板需要支持跨环境使用的步骤类型")
-				break
-			}
-			if _, ok := cfg["password"]; ok {
-				issue("password", "产品模板不能保存主机口令")
-			}
-			hostaction.Input(st.Type, cfg, false, func(k string) (string, bool) {
-				p := defs[k]
-				return "/reference", !p.Sensitive && (p.Type == "string" || p.Type == "host")
-			}, issue)
+			issue("type", "产品模板支持开始、等待、版本脚本和服务 SQL。环境操作请在部署模板中执行")
 		}
 		if fields.Any() {
 			return nil, fmt.Errorf("第 %d 步的 %s 无效，%s", i+1, fields.List()[0].Field, fields.Error())
 		}
 	}
-	params, issues := contract.ValidateAndNormalizeTemplateParams(tpl.Parameters)
-	if len(issues) > 0 {
-		return nil, fmt.Errorf("%s 无效，%s", issues[0].Field, issues[0].Message)
+	if len(graph.Ends()) != 1 {
+		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
-	tpl.Parameters = params
 	for _, ref := range ParamPlaceholder.FindAllSubmatch(raw, -1) {
 		key := string(ref[1])
-		_, local := defs[key]
-		if !local && !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
+		if _, ok := defs[key]; !ok && !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}
 	}
 	return json.Marshal(tpl)
+}
+
+// 清单已声明的参数由清单给定类型和默认值。仅模板声明的参数属于当前服务。
+func (tpl *bundledTemplate) parameters(m *ManifestV2, service string, visible map[string]ParamDefinition) (map[string]contract.TemplateParam, error) {
+	params, issues := contract.ValidateAndNormalizeTemplateParams(tpl.Parameters)
+	if len(issues) > 0 {
+		return nil, fmt.Errorf("%s 无效，%s", issues[0].Field, issues[0].Message)
+	}
+	defs := map[string]contract.TemplateParam{}
+	for i := range params {
+		p := &params[i]
+		switch p.Key {
+		case "TARGET_HOSTS", "DB_CONNECTION_REF":
+			want := "host"
+			if p.Key == "DB_CONNECTION_REF" {
+				want = "string"
+			}
+			if p.Type != want || p.Sensitive || p.DefaultValue != "" {
+				return nil, fmt.Errorf("%s 须由部署目标提供", p.Key)
+			}
+			p.Required = true
+		default:
+			if p.Sensitive && p.DefaultValue != "" {
+				return nil, fmt.Errorf("请在工程中填写敏感参数 %s", p.Key)
+			}
+			if !agentproto.ValidScriptParamName(p.Key) || IsPlatformScriptParam(p.Key) {
+				return nil, fmt.Errorf("模板参数 %s 不是有效的工程参数", p.Key)
+			}
+			if old, ok := visible[p.Key]; ok {
+				if old.IsSensitive() != p.Sensitive || bundledTemplateParamType(old.Type) != p.Type || p.DefaultValue != "" && p.DefaultValue != old.DefaultValue {
+					return nil, fmt.Errorf("模板参数 %s 与清单中的定义冲突", p.Key)
+				}
+				p.Required = old.Required
+				if !p.Sensitive {
+					p.DefaultValue = old.DefaultValue
+				}
+			} else {
+				typ := p.Type
+				if typ == "host" {
+					typ = "host_list"
+				}
+				def := ParamDefinition{Key: p.Key, Scope: "service", Service: service, Type: typ, Required: p.Required, DefaultValue: p.DefaultValue, Sensitive: p.Sensitive, Description: p.Description}
+				if issue := def.ValueIssue(def.DefaultValue); issue != "" {
+					return nil, fmt.Errorf("参数 %s %s", p.Key, issue)
+				}
+				m.Parameters = append(m.Parameters, def)
+				visible[p.Key] = def
+			}
+		}
+		defs[p.Key] = *p
+	}
+	tpl.Parameters = params
+	return defs, nil
+}
+
+func (tpl *bundledTemplate) addParam(defs map[string]contract.TemplateParam, p contract.TemplateParam) {
+	if _, ok := defs[p.Key]; !ok {
+		tpl.Parameters = append(tpl.Parameters, p)
+		defs[p.Key] = p
+	}
 }
 
 func bundledTemplateParamType(manifestType string) string {

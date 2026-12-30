@@ -162,6 +162,12 @@ type ServiceKey struct {
 type RolloutInput struct {
 	DeployTimeoutSeconds int
 	FailurePolicy        FailurePolicySpec
+	Steps                []ProductStep
+}
+
+func (s *ServiceSpec) Rollout() (RolloutInput, error) {
+	steps, err := s.DeploymentSteps()
+	return RolloutInput{DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: steps}, err
 }
 
 // RolloutInputs reads only the settings needed for a plan preview, in
@@ -177,13 +183,17 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
 	}
 	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
 		var k ServiceKey
-		var settings RolloutInput
-		if err := rows.Scan(&k.VersionID, &k.Name, &settings.DeployTimeoutSeconds, jsonField{&settings.FailurePolicy}); err != nil {
+		var svc ServiceSpec
+		if err := rows.Scan(&k.VersionID, &svc.Name, &svc.DeployTimeoutSeconds, jsonField{&svc.FailurePolicy}, &svc.TemplateRef, &svc.TemplateDoc); err != nil {
 			return err
 		}
-		inputs[k] = settings
-		return nil
-	}, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy
+		k.Name = svc.Name
+		settings, err := svc.Rollout()
+		if err == nil {
+			inputs[k] = settings
+		}
+		return err
+	}, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy,s.template_ref,s.template_doc
  FROM unnest($1::text[], $2::text[]) AS wanted(version_id,service_name)
  JOIN delivery_version_services s USING (version_id,service_name)
  JOIN delivery_product_versions v ON v.id=s.version_id

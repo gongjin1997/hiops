@@ -24,29 +24,31 @@ type ArtifactInput struct {
 	Timeout     int    `json:"timeout"`
 }
 
-// PendingTransfer identifies one decision. Resolve other files on the same
+// PendingPrerequisite identifies one decision. Resolve other files on the same
 // host only after refreshing the plan item and confirming the next file.
-type PendingTransfer struct {
-	TargetID     string `json:"targetId" label:"分发目标编号"`
-	AttemptCount int    `json:"attemptCount" label:"分发尝试次数"`
+type PendingPrerequisite struct {
+	Kind         string `json:"kind" enum:"script,sendArtifact" label:"前置步骤类型"`
+	Name         string `json:"name" label:"前置步骤名称"`
+	TargetID     string `json:"targetId" label:"前置步骤目标编号"`
+	AttemptCount int    `json:"attemptCount" label:"前置步骤尝试次数"`
 	ArtifactID   string `json:"artifactId" label:"制品编号"`
 	Filename     string `json:"filename" label:"文件名"`
-	Count        int    `json:"count" label:"待核对制品数"`
+	Count        int    `json:"count" label:"待核对步骤数"`
 }
 
 // The plan item stays bound to its script throughout staging. A transfer
 // decision targets one direct prerequisite, never that unsent script. Use
 // the same order for the detail, the preflight and the locked command.
-const pendingTransferTargets = `
+const pendingPrerequisiteTargets = `
  SELECT DISTINCT ON (s.id,t.target_kind,t.target_key)
    s.id AS script_id,s.run_id,t.target_kind,t.target_key,stage.id AS stage_id,
-   t.id,t.attempt_count,coalesce(stage.input_json->>'artifactId','') AS artifact_id,
+   t.id,t.attempt_count,stage.executor_type,stage.name,coalesce(stage.input_json->>'artifactId','') AS artifact_id,
    coalesce(stage.input_json->>'filename','') AS filename,t.status,
    coalesce(nullif(t.error_message,''),stage.error_message,'') AS message,
    count(*) OVER (PARTITION BY s.id,t.target_kind,t.target_key) AS total
  FROM exec_steps s
  JOIN exec_runs r ON r.id=s.run_id
- JOIN exec_steps stage ON stage.run_id=s.run_id AND stage.executor_type='sendArtifact'
+ JOIN exec_steps stage ON stage.run_id=s.run_id AND ` + hostPrerequisiteSQL + `
    AND s.depends_on ? stage.step_key
  JOIN exec_targets t ON t.step_id=stage.id AND t.run_id=stage.run_id
  WHERE s.id=ANY($1::text[]) AND s.executor_type='script' AND r.environment_id=$2
@@ -56,24 +58,24 @@ const pendingTransferTargets = `
 
 // A sibling file may already have failed. Locking the plan item alone
 // cannot distinguish that failure from a fully settled transfer group.
-func requireResolvedTransfers(ctx context.Context, q queryRunner, envID, projectID, scriptID, host string) error {
+func requireResolvedPrerequisites(ctx context.Context, q queryRunner, envID, projectID, scriptID, host string) error {
 	var unresolved bool
-	if err := q.QueryRowContext(ctx, `WITH pending AS (`+pendingTransferTargets+`)
+	if err := q.QueryRowContext(ctx, `WITH pending AS (`+pendingPrerequisiteTargets+`)
  SELECT EXISTS(SELECT 1 FROM pending WHERE target_key=$4)`, pq.StringArray{scriptID}, envID, projectID, host).Scan(&unresolved); err != nil {
 		return err
 	}
 	if unresolved {
-		return &GateError{Status: http.StatusConflict, Message: "还有制品分发待核对，不能跳过或豁免"}
+		return &GateError{Status: http.StatusConflict, Message: "还有部署前置步骤待核对，不能跳过或豁免"}
 	}
 	return nil
 }
 
-func populatePendingTransfers(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
+func populatePendingPrerequisites(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
 	steps, targets := indexPlanItems(items, func(it *PlanItem) bool {
 		if it.TargetKind != execution.TargetHost || it.Waived {
 			return false
 		}
-		// 某个前置制品先失败或取消时，其余制品仍可能在等待核对。
+		// 一个前置步骤先失败或取消时，其余步骤仍可能在等待核对。
 		switch it.ExecutionStatus {
 		case execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusFailed, execution.StatusCancelled:
 			return true
@@ -86,15 +88,15 @@ func populatePendingTransfers(ctx context.Context, q queryRunner, envID, project
 	return store.EachRow(ctx, q, func(row *sql.Rows) error {
 		var key planBinding
 		var status, message string
-		var pending PendingTransfer
-		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &pending.TargetID, &pending.AttemptCount, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
+		var pending PendingPrerequisite
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &pending.TargetID, &pending.AttemptCount, &pending.Kind, &pending.Name, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
 			return err
 		}
 		if it := targets[key]; it != nil {
-			it.PendingTransfer = &pending
+			it.PendingPrerequisite = &pending
 			it.ExecutionStatus, it.LastError = status, message
 		}
 		return nil
-	}, `WITH pending AS (`+pendingTransferTargets+`)
- SELECT run_id,script_id,target_kind,target_key,id,attempt_count,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
+	}, `WITH pending AS (`+pendingPrerequisiteTargets+`)
+ SELECT run_id,script_id,target_kind,target_key,id,attempt_count,executor_type,name,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
 }

@@ -415,7 +415,32 @@ describe('交付工程计划项', () => {
     expect(screen.queryByText('host-c') !== null).toBe(!!target)
   })
 
-  it('同一服务按动作和版本编号展示分批策略，跳过的行不借用其他组', async () => {
+  it('计划预览展示实际执行的模板步骤', () => {
+    const single = project(
+      [item('order', { serviceName: 'web', action: 'install', toVersionId: 'v1' })],
+      {
+        rolloutPolicies: [
+          {
+            serviceName: 'web',
+            action: 'install',
+            toVersionId: 'v1',
+            summary: '逐台安装',
+            steps: ['检查依赖', '启动服务'],
+            tier: 'M2',
+            instanceCount: 1,
+            batchSize: 1,
+            maxConcurrency: 1,
+            failureTolerancePercent: 0,
+          },
+        ],
+      },
+    )
+    renderProject(single, 'prepare')
+    fireEvent.click(within(row(/node-order/)).getByRole('button', { name: /展开计划明细/ }))
+    expect(screen.getByText(/检查依赖.*启动服务/)).toBeTruthy()
+  })
+
+  it('同一服务按动作和版本编号展示分批策略，跳过的行不借用其他组', () => {
     const variants = [
       { action: 'rollback', toVersionId: 'v1', summary: '一版回滚策略' },
       { action: 'rollback', toVersionId: 'v2', summary: '二版回滚策略' },
@@ -740,7 +765,9 @@ describe('交付工程计划项', () => {
             executionStatus: 'unconfirmed',
             executionId: 'run-2',
             attemptCount: 3,
-            pendingTransfer: {
+            pendingPrerequisite: {
+              kind: 'sendArtifact',
+              name: '分发',
               targetId: id,
               attemptCount,
               filename: id + '.tgz',
@@ -768,7 +795,7 @@ describe('交付工程计划项', () => {
     vi.mocked(fetch).mockImplementation(async () => Response.json(snapshot('third', 1)))
     const dialog = await open()
     expect(dialog.getByText(/second\.tgz/)).toBeTruthy()
-    expect(dialog.getByText(/共 2 个制品待核对/)).toBeTruthy()
+    expect(dialog.getByText(/共 2 个前置步骤待核对/)).toBeTruthy()
     expect(dialog.queryByText(/将更新现网台账|自动更新现网台账/)).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: label }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -781,8 +808,8 @@ describe('交付工程计划项', () => {
       planItemId: 'api',
       expectedExecutionRunId: 'run-2',
       expectedAttemptCount: 3,
-      expectedTransferTargetId: 'second',
-      expectedTransferAttemptCount: 2,
+      expectedPrerequisiteTargetId: 'second',
+      expectedPrerequisiteAttemptCount: 2,
     })
   })
 

@@ -11,14 +11,12 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"path"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/precheck"
@@ -718,199 +716,6 @@ func commitProjectSnapshot(ctx context.Context, tx *sql.Tx, envID, projectID str
 	return p, nil
 }
 
-func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
-	if s.ExecutionService == nil {
-		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
-	}
-	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
-
-	var stageRoot string
-	budget := rolloutBudget{}
-	steps := make([]execution.StepSpec, 0, len(groups)*2)
-	indexes := make(map[string]version.DeploymentIndex, len(pvCache))
-
-	for _, g := range groups {
-		first := *g.Items[0]
-
-		// resolvePlanScripts already read and locked all executable versions.
-		// Do not borrow another connection while holding the project lock.
-		pv, ok := pvCache[first.ToVersionID]
-		if !ok {
-			return execution.Run{}, 0, planChanged()
-		}
-		idx, ok := indexes[pv.ID]
-		if !ok {
-			var err error
-			idx, err = version.IndexDeployment(pv.Services, pv.Artifacts)
-			if err != nil {
-				return execution.Run{}, 0, planChanged()
-			}
-			indexes[pv.ID] = idx
-		}
-		svcSpec := idx.Services[g.ServiceName]
-		if svcSpec == nil || svcSpec.DeployTimeoutSeconds <= 0 {
-			return execution.Run{}, 0, planChanged()
-		}
-
-		deps := g.DependsOn
-
-		chain := chains[first.ID]
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain, paramSnapshotID)
-		if stepErr != nil {
-			return execution.Run{}, 0, &GateError{
-				Status:  http.StatusUnprocessableEntity,
-				Message: stepErr.Error(),
-				Violations: []httpx.GateViolation{{
-					Gate:    "deploy_mode",
-					Code:    "DEPLOY_MODE_UNSUPPORTED",
-					Message: stepErr.Error(),
-					Target:  g.ServiceName,
-				}},
-			}
-		}
-
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if len(chain) > 0 {
-			timeoutSec = rollbackTimeout(chain)
-		}
-
-		// Collect all unique target hosts in deterministic plan order for merged host steps (B11).
-		groupHosts := make([]string, 0, len(g.Items))
-		seenHost := make(map[string]bool, len(g.Items))
-		for _, it := range g.Items {
-			if !seenHost[it.TargetKey] {
-				seenHost[it.TargetKey] = true
-				groupHosts = append(groupHosts, it.TargetKey)
-			}
-		}
-
-		// B02 Step 2 + B11 #5: For host script steps, stage each service artifact across ALL hosts
-		// in ONE merged parallel sendArtifact step (BatchSize=0), then run the merged rolling script step.
-		stepDeps := deps
-		if stepType == "script" {
-			if stageRoot == "" {
-				if err := tx.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&stageRoot); err != nil {
-					return execution.Run{}, 0, planWriteError()
-				}
-				if !agentproto.ValidStageRoot(stageRoot) {
-					return execution.Run{}, 0, &GateError{Status: http.StatusConflict, Message: "请先核对环境的制品暂存根目录"}
-				}
-			}
-			inputObj["hosts"] = groupHosts
-			bindScriptSources(inputObj, g.Items)
-			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
-			inputObj["artifactDir"] = artifactDir
-
-			var artStepKeys []string
-			for _, artRef := range svcSpec.ArtifactRefs {
-				artStepKey := "artsvc:" + g.StepKey + ":" + artRef
-				filename := idx.Filenames[artRef]
-				in := ArtifactInput{
-					VersionID: pv.ID, ArtifactID: artRef, Filename: filename, Product: proj.Product,
-					Version: pv.Version, ServiceName: g.ServiceName, StageRoot: stageRoot, Timeout: timeoutSec,
-				}
-				if first.Action == ActionRemove {
-					in.Action = "uninstall"
-				}
-				artInput, _ := json.Marshal(struct {
-					ArtifactInput
-					Hosts []string `json:"hosts"`
-				}{in, groupHosts})
-				artCancel := true
-				steps = append(steps, execution.StepSpec{
-					Key:          artStepKey,
-					Name:         fmt.Sprintf("%s（%d 台）下发制品 %s", g.ServiceName, len(groupHosts), filename),
-					ExecutorType: "sendArtifact",
-					DependsOn:    deps,
-					Input:        artInput,
-					Policy: execution.StepPolicy{
-						RetryCount:            svcSpec.FailurePolicy.RetryCount,
-						RetryIntervalSeconds:  svcSpec.FailurePolicy.RetryIntervalSeconds,
-						BatchSize:             0, // B11 #5: artifact staging runs in parallel across all hosts
-						CancelOthersOnFailure: &artCancel,
-						TimeoutSeconds:        timeoutSec + 60,
-					},
-				})
-				artStepKeys = append(artStepKeys, artStepKey)
-			}
-			if len(artStepKeys) > 0 {
-				stepDeps = artStepKeys
-			}
-		}
-
-		rawInput, _ := json.Marshal(inputObj)
-		pol := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
-		budget.add(g.Tier, timeoutSec, len(groupHosts), pol.BatchSize)
-		pol.TimeoutSeconds = timeoutSec
-		if stepType == "script" {
-			pol.TimeoutSeconds += 60
-		}
-		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, first.Action)
-		if len(groupHosts) > 1 {
-			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), first.Action)
-		}
-		steps = append(steps, execution.StepSpec{
-			Key:          g.StepKey,
-			Name:         stepTitle,
-			ExecutorType: stepType,
-			DependsOn:    stepDeps,
-			Input:        rawInput,
-			Policy:       pol,
-		})
-	}
-
-	overallTimeout := ov.OverallTimeoutSeconds
-	if overallTimeout <= 0 {
-		overallTimeout = budget.seconds()
-	}
-	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-		EnvID:       proj.EnvID,
-		Kind:        execution.KindDeliveryPlan,
-		SourceRef:   proj.ID,
-		Name:        fmt.Sprintf("%s (%s %s)", proj.Name, scenarioLabel(proj.Scenario), proj.TargetVersion),
-		ServiceName: proj.Product,
-		Actor:       actorID,
-		Steps:       steps,
-		Policy:      execution.RunPolicy{OverallTimeoutSeconds: overallTimeout},
-	})
-	if err != nil {
-		return execution.Run{}, 0, err
-	}
-
-	// Bind execution run & step IDs onto project and ALL plan items in each merged group inside the SAME tx (B06 / B11).
-	stepIDByKey := make(map[string]string, len(run.Steps))
-	for _, st := range run.Steps {
-		stepIDByKey[st.StepKey] = st.ID
-	}
-	itemIDs := make([]string, 0, len(execItems))
-	stepIDs := make([]string, 0, len(execItems))
-	for _, group := range groups {
-		stepID := stepIDByKey[group.StepKey]
-		if stepID == "" {
-			return execution.Run{}, 0, planWriteError()
-		}
-		for _, item := range group.Items {
-			itemIDs = append(itemIDs, item.ID)
-			stepIDs = append(stepIDs, stepID)
-		}
-	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
- WHERE environment_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
-		return execution.Run{}, 0, err
-	}
-	if err := writePlanRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
- SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
-     check_status='pending', check_details='{}', duration_ms=0,
-     attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
- FROM unnest($4::text[], $5::text[]) AS link(item_id, step_id)
- WHERE item.environment_id=$1 AND item.project_id=$2 AND item.id=link.item_id`,
-		proj.EnvID, proj.ID, run.ID, pq.Array(itemIDs), pq.Array(stepIDs)); err != nil {
-		return execution.Run{}, 0, err
-	}
-	return run, overallTimeout, nil
-}
-
 // Call only after locking and validating the owning project or item. A
 // suppressed write must fail the transaction before the kernel publishes
 // a receipt, inventory change or event for a state we did not persist.
@@ -924,73 +729,6 @@ func planRowError(err error) error {
 		return planWriteError()
 	}
 	return err
-}
-
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
-	timeoutSec := svcSpec.DeployTimeoutSeconds
-	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
-		if strings.TrimSpace(it.ManifestRevisionID) == "" {
-			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
-		}
-		return "containerDeploy", map[string]any{
-			"product":               proj.Product,
-			"serviceName":           it.ServiceName,
-			"versionId":             it.ToVersionID,
-			"version":               it.ToVersion,
-			"manifestRevisionId":    it.ManifestRevisionID,
-			"expectedRenderDigest":  it.RenderDigest,
-			"replicas":              it.Replicas,
-			"spec":                  it.Spec,
-			"rolloutTimeoutSeconds": timeoutSec,
-			"paramSnapshotId":       paramSnapshotID,
-			"managedByWorkflow":     true,
-		}, nil
-	}
-	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
-		if it.Action == ActionRollback {
-			if len(chain) == 0 {
-				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
-			}
-			return "sqlTool", rollbackStepInput(proj, it, chain, paramSnapshotID), nil
-		}
-		conn, ok := version.ResolveServiceConnection(pv, svcSpec)
-		if !ok {
-			return "", nil, fmt.Errorf("服务 %s 缺少数据库连接声明", it.ServiceName)
-		}
-		sqlVer := svcSpec.SQLVersion
-		if sqlVer == "" {
-			sqlVer = it.ToVersion
-		}
-		return "sqlTool", map[string]any{
-			"envId":           proj.EnvID,
-			"serviceName":     it.ServiceName,
-			"versionId":       pv.ID,
-			"sqlFile":         svcSpec.SQLFile,
-			"sqlVersion":      sqlVer,
-			"timeoutSeconds":  timeoutSec,
-			"paramSnapshotId": paramSnapshotID,
-			"connection":      conn,
-		}, nil
-	}
-	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
-	matchedScript := pv.ScriptForPlan(it.ServiceName, it.Action)
-	if matchedScript != nil {
-		return "script", map[string]any{
-			"envId":           proj.EnvID,
-			"serviceName":     it.ServiceName,
-			"versionId":       pv.ID,
-			"version":         it.ToVersion,
-			"fromVersion":     it.FromVersion,
-			"action":          version.PlanScriptAction(it.Action),
-			"scriptName":      matchedScript.Name,
-			"scriptType":      matchedScript.Type,
-			"scriptDigest":    matchedScript.SHA256,
-			"timeout":         timeoutSec,
-			"hosts":           []string{it.TargetKey},
-			"paramSnapshotId": paramSnapshotID,
-		}, nil
-	}
-	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
 }
 
 // SyncExecution reconciles the active kernel run's persisted state into delivery_v2_plan_items
@@ -2025,7 +1763,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
 		var specRaw, checks []byte
 		if err := rows.Scan(
 			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, pq.Array(&it.DiffCategories),
-			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
+			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.DeployMode, &it.TemplateRef, &it.TemplateDigest, &it.TemplateVersion, &it.ScriptName,
 			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&checks, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &it.WaivedAt, &it.LastError, &it.DurationMS, &it.Reason, &it.ManualRollback, &it.Warning, &it.StartedAt, &it.FinishedAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
@@ -2042,7 +1780,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
 		}
 		return json.Unmarshal(specRaw, &it.Spec)
 	}, `SELECT id, project_id, environment_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, script_name,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref,template_digest, template_version, script_name,
  manifest_revision_id, render_digest, artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, manual_rollback, plan_warning, started_at, finished_at, plan_issue, rollback_timeout_seconds
@@ -2050,7 +1788,7 @@ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY s
 	if err != nil {
 		return nil, err
 	}
-	if err := populatePendingTransfers(ctx, q, envID, projectID, out); err != nil {
+	if err := populatePendingPrerequisites(ctx, q, envID, projectID, out); err != nil {
 		return nil, err
 	}
 	return out, nil

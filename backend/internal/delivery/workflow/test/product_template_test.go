@@ -1,0 +1,110 @@
+package workflow_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// 从版本包引入到节点执行。模板只声明一次安装脚本，准备脚本故意在第一次执行失败。
+func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	env := "/api/v1/environments/" + h.EnvID
+	product := "order-demo"
+	prelude := "set -eu\ncd \"$HIOPS_ARTIFACT_DIR\"\n"
+	makeScript := func(key, name, body string) map[string]any {
+		return map[string]any{"key": key, "name": name, "type": "script", "config": map[string]any{"scriptContent": prelude + body + "\n"}}
+	}
+	setup := makeScript("setup", "准备目录", "test -s app.jar\ntest ! -e setup\necho ready >setup")
+	check := makeScript("check", "检查环境", "test -f setup\nif [ ! -f tried ]; then touch tried; exit 5; fi")
+	install := makeScript("install", "安装订单", "test -f tried\ntest ! -e installed\ntest \"$ENDPOINT\" = 'http://db.demo:5432'\ntouch installed")
+	install["config"].(map[string]any)["params"] = map[string]string{"ENDPOINT": "http://${DB_HOST}:5432"}
+	install["policy"] = map[string]any{"timeoutSeconds": 90}
+	raw, err := json.Marshal(map[string]any{
+		"name": "订单部署", "version": "2.1", "parameters": []map[string]any{{"key": "DB_HOST", "type": "string", "required": true}},
+		"steps": []map[string]any{setup, {"key": "disabled", "type": "startStep", "disable": true}, check, {"key": "pause", "name": "等待", "type": "sleepStep", "config": map[string]any{"millis": 5}}, install},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "package fixture\n"
+	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
+		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
+		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"}}},
+		"artifactory": []map[string]any{
+			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
+			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
+		},
+	}, map[string]string{"/app.jar": payload, "/init.json": string(raw)})
+	var v version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
+	if len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" {
+		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
+	}
+	h.API(http.MethodPut, env+"/site/plan", map[string]any{
+		"product": product, "versionId": v.ID,
+		"bindings":   []map[string]any{{"serviceName": "api", "hosts": []string{h.Agents[0].Name}, "replicas": 1}},
+		"parameters": []map[string]any{{"key": "DB_HOST", "scope": "service", "service": "api", "value": "db.demo"}},
+	}, 200, nil)
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"versionId": v.ID}, 201, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("precheck %+v", pre.Items)
+	}
+	var project workflow.Project
+	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
+	url := env + "/delivery/projects/" + project.ID
+	var plan workflow.DeliveryPlan
+	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
+	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "2.1" || len(plan.RolloutPolicies) != 1 ||
+		!slices.Equal(plan.RolloutPolicies[0].Steps, []string{"准备目录", "检查环境", "等待", "安装订单"}) {
+		t.Fatalf("preview: %+v", plan.RolloutPolicies)
+	}
+	if len(plan.Items[0].TemplateDigest) != 64 {
+		t.Fatal("missing template binding")
+	}
+	var frozen string
+	if err := h.DB.QueryRow(`SELECT template_doc::text FROM delivery_version_services WHERE version_id=$1`, v.ID).Scan(&frozen); err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=jsonb_set(template_doc,'{steps,0,disable}','true') WHERE version_id=$1`, v.ID)
+	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 409, nil)
+	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=$2 WHERE version_id=$1`, v.ID, frozen)
+	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 202, nil)
+	first := waitProjectSettled(t, h, project.ID, 45*time.Second)
+	if first.Status != workflow.StatusFailed || len(first.PlanItems) != 1 || !strings.Contains(first.PlanItems[0].LastError, "检查环境") {
+		t.Fatalf("preparation failure: %s %+v", first.Status, first.PlanItems)
+	}
+	var runs, live int
+	if err := h.DB.QueryRow(`SELECT (SELECT count(*) FROM exec_runs WHERE source_ref=$1),(SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$2)`, project.ID, first.ExecutionRunID).Scan(&runs, &live); err != nil || runs != 1 || live != 0 {
+		t.Fatalf("before retry: %d runs, %d live, %v", runs, live, err)
+	}
+	h.TakeFileDownloads()
+	h.API(http.MethodPost, url+"/actions/retry", map[string]any{}, 202, nil)
+	done := waitProjectSettled(t, h, project.ID, 45*time.Second)
+	if done.Status != workflow.StatusPendingAcceptance || done.ExecutionRunID != first.ExecutionRunID || h.TakeFileDownloads() != 0 {
+		t.Fatalf("unexpected retry outcome %s original=%t %+v", done.Status, done.ExecutionRunID == first.ExecutionRunID, done.PlanItems)
+	}
+	var valid bool
+	err = h.DB.QueryRow(`SELECT count(*)=5 AND count(*) FILTER(WHERE s.executor_type='script')=3
+        AND count(*) FILTER(WHERE s.executor_type='script' AND s.input_json->>'timeout'='90' AND t.attempt_count=1)=1
+        AND count(*) FILTER(WHERE t.attempt_count=2 AND s.name LIKE '%检查环境%')=1
+        AND bool_and(s.status='succeeded' AND s.input_json::text NOT LIKE '%db.demo%' AND s.input_json::text NOT LIKE '%scriptContent%')
+        AND (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$1)=1
+        FROM exec_steps s JOIN exec_targets t ON t.step_id=s.id WHERE s.run_id=$1`, done.ExecutionRunID).Scan(&valid)
+	if err != nil || !valid {
+		var evidence string
+		if e := h.DB.QueryRow(`SELECT string_agg(concat_ws('/',s.executor_type,s.status,s.input_json->>'timeout',t.attempt_count,s.input_json::text LIKE '%db.demo%',s.input_json::text LIKE '%scriptContent%'),', ' ORDER BY s.position), (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$1) FROM exec_steps s JOIN exec_targets t ON t.step_id=s.id WHERE s.run_id=$1`, done.ExecutionRunID).Scan(&evidence, &live); e != nil {
+			t.Fatal(e)
+		}
+		t.Errorf("expected one installation with snapshot references only: %v steps %s, live %d", err, evidence, live)
+	}
+}

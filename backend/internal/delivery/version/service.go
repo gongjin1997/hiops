@@ -190,7 +190,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	actor := registrationActor{actorID, actorName, actorType}
-	targets, err := s.importTargets(ctx, actor, req.ScriptRegistration, len(manifest.Scripts))
+	hasScripts := len(manifest.Scripts) != 0 || slices.ContainsFunc(manifest.Services, func(svc ServiceSpec) bool {
+		return svc.TemplateRef != "" && svc.SQLFile == "" && svc.ContainerManifest == ""
+	})
+	targets, err := s.importTargets(ctx, actor, req.ScriptRegistration, hasScripts)
 	if err != nil {
 		return ProductVersion{}, registrationError(err)
 	}
@@ -551,6 +554,20 @@ func queryVersions(ctx context.Context, db store.Queryer, page string, args []an
  ORDER BY p.created_at DESC, p.id COLLATE "C" DESC`, args...)
 }
 
+// TemplateDigest 绑定版本库中的模板内容。计划和版本对比使用同一摘要。
+func (s ServiceSpec) TemplateDigest() string {
+	ref, doc := strings.TrimSpace(s.TemplateRef), strings.TrimSpace(string(s.TemplateDoc))
+	if doc == "{}" || doc == "null" {
+		doc = ""
+	}
+	if ref == "" && doc == "" {
+		return ""
+	}
+	data, _ := json.Marshal([2]string{ref, doc})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // 文件摘要来自已核对的版本库记录。版本号独立参与比较，不能代替文件内容。
 func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceComponentDigests {
 	artifacts := make(map[string]string, len(pv.Artifacts))
@@ -581,13 +598,7 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 			SQLRollbackDigest:       files[[2]string{sv.Name, "sql_rollback"}],
 			ContainerManifestDigest: files[[2]string{sv.Name, "container_manifest"}],
 		}
-		ref, doc := strings.TrimSpace(sv.TemplateRef), strings.TrimSpace(string(sv.TemplateDoc))
-		if doc == "{}" || doc == "null" {
-			doc = ""
-		}
-		if ref != "" || doc != "" {
-			d.TemplateDigest = digest([2]string{ref, doc})
-		}
+		d.TemplateDigest = sv.TemplateDigest()
 		if len(sv.ArtifactRefs) > 0 {
 			refs := slices.Clone(sv.ArtifactRefs)
 			slices.Sort(refs)

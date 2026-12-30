@@ -21,7 +21,7 @@ interface Selection {
 
 function title({ action, item }: Selection) {
   const { serviceName: name, targetKey: target } = item
-  if (item.pendingTransfer) return D.transferTitle(D.actions[action], name, target)
+  if (item.pendingPrerequisite) return D.prerequisiteTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':
       return item.action === 'check' ? D.skipCheckTitle(name, target) : D.skipTitle(name, target)
@@ -42,14 +42,14 @@ function title({ action, item }: Selection) {
 
 function Explanation({ selection, items }: { selection: Selection; items: PlanItem[] }) {
   const { action, item } = selection
-  const transfer = item.pendingTransfer
-  if (transfer) {
+  const prerequisite = item.pendingPrerequisite
+  if (prerequisite) {
     return (
       <div className="flex flex-col gap-2">
-        <p className="[overflow-wrap:anywhere]">
-          {D.transferFile(transfer.filename || transfer.artifactId, transfer.attemptCount)}
-        </p>
-        <Notice type="warning">{D.transferDecision(transfer.count, action)}</Notice>
+        <p className="[overflow-wrap:anywhere]">{D.prerequisiteName(prerequisite)}</p>
+        <Notice type="warning">
+          {D.prerequisiteDecision(prerequisite.count, action, prerequisite.kind)}
+        </Notice>
       </div>
     )
   }
@@ -97,8 +97,8 @@ export function usePlanItemActions(
         expectedExecutionRunId: selection.executionRunId,
         expectedVerifyRunId: selection.verifyRunId,
         expectedAttemptCount: selection.item.attemptCount,
-        expectedTransferTargetId: selection.item.pendingTransfer?.targetId,
-        expectedTransferAttemptCount: selection.item.pendingTransfer?.attemptCount,
+        expectedPrerequisiteTargetId: selection.item.pendingPrerequisite?.targetId,
+        expectedPrerequisiteAttemptCount: selection.item.pendingPrerequisite?.attemptCount,
       }),
     { onSuccess: () => select(null) },
   )
@@ -114,7 +114,7 @@ export function usePlanItemActions(
       return false
 
     if (
-      item.pendingTransfer &&
+      item.pendingPrerequisite &&
       !['reconcile', 'confirm-succeeded', 'abandon-item'].includes(action)
     )
       return false
@@ -159,8 +159,9 @@ export function usePlanItemActions(
         item.targetKey === requested.item.targetKey &&
         item.executionId === requested.item.executionId &&
         item.attemptCount === requested.item.attemptCount &&
-        item.pendingTransfer?.targetId === requested.item.pendingTransfer?.targetId &&
-        item.pendingTransfer?.attemptCount === requested.item.pendingTransfer?.attemptCount &&
+        item.pendingPrerequisite?.targetId === requested.item.pendingPrerequisite?.targetId &&
+        item.pendingPrerequisite?.attemptCount ===
+          requested.item.pendingPrerequisite?.attemptCount &&
         item.executionStatus === requested.item.executionStatus &&
         item.action === requested.item.action &&
         item.checkStatus === requested.item.checkStatus &&

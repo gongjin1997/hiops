@@ -25,6 +25,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
@@ -397,6 +398,8 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		ExecuteUser     string            `json:"executeUser"`
 		Timeout         int               `json:"timeout"`
 		Params          map[string]string `json:"params"`
+		TemplateParams  map[string]string `json:"templateParams"`
+		ExpectedUser    string            `json:"expectedUser"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("script 输入解析失败: %w", err)
@@ -427,6 +430,22 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		if serr != nil {
 			return execution.DispatchResult{}, serr
 		}
+	}
+	if len(in.TemplateParams) > 0 {
+		// 映射只读冻结快照。所有引用一次展开，不受 map 遍历顺序影响。
+		values := maps.Clone(flatParams)
+		for _, k := range slices.Sorted(maps.Keys(in.TemplateParams)) {
+			raw := in.TemplateParams[k]
+			if raw == "${"+k+"}" {
+				continue
+			}
+			v, _, msg := contract.ResolveScriptValue(raw, true, func(key string) (string, string) { return flatParams[key], "" })
+			if msg != "" {
+				return execution.DispatchResult{}, fmt.Errorf("模板参数 %s 无效，%s", k, msg)
+			}
+			values[k] = v
+		}
+		flatParams = values
 	}
 	for k, v := range in.Params {
 		if _, exists := flatParams[k]; !exists {
@@ -465,6 +484,9 @@ FROM ops_scripts WHERE lower(sha256)=$1 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+	}
+	if in.ExpectedUser != "" && in.ExpectedUser != execUser {
+		return execution.DispatchResult{}, errors.New("模板执行账号和当前脚本登记不一致，请核对")
 	}
 	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）内容与已登记摘要不一致，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])

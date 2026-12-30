@@ -102,3 +102,57 @@ func CheckScriptParams(cfg map[string]any, issue func(string, string)) bool {
 	}
 	return true
 }
+
+// ResolveScriptValue 展开一次脚本映射。引用的值不能再注入表达式。
+func ResolveScriptValue(raw string, run bool, lookup func(string) (string, string)) (string, bool, string) {
+	if !strings.Contains(raw, "${") {
+		if len(raw) > agentproto.MaxScriptValueBytes || strings.ContainsAny(raw, "\r\n\x00") {
+			return "", true, "参数值不能换行，最多 2048 字节"
+		}
+		return raw, true, ""
+	}
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
+	}
+	var badMsg string
+	resolved := EmbeddedParam.ReplaceAllStringFunc(raw, func(tok string) string {
+		if badMsg != "" {
+			return ""
+		}
+		refKey := tok[2 : len(tok)-1]
+		val, msg := lookup(refKey)
+		if msg != "" {
+			badMsg = msg
+			return ""
+		}
+		if !run {
+			return ""
+		}
+		if val == "" {
+			badMsg = "请为脚本引用的参数提供有效值"
+			return ""
+		}
+		if strings.Contains(val, "${") {
+			badMsg = "脚本参数值不能包含嵌套变量或表达式"
+			return ""
+		}
+		if strings.ContainsAny(val, "\r\n\x00") {
+			badMsg = "参数值不能换行，最多 2048 字节"
+			return ""
+		}
+		return val
+	})
+	if badMsg != "" {
+		return "", false, badMsg
+	}
+	if strings.Contains(resolved, "${") {
+		return "", false, "脚本参数变量引用格式无效"
+	}
+	if !run {
+		return raw, false, ""
+	}
+	if len(resolved) > agentproto.MaxScriptValueBytes || strings.ContainsAny(resolved, "\r\n\x00") {
+		return "", false, "参数值不能换行，最多 2048 字节"
+	}
+	return resolved, true, ""
+}
