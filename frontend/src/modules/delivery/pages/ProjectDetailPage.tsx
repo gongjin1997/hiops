@@ -260,6 +260,7 @@ function ProjectWorkspace({
       ? errorText(act.error)
       : undefined
   const planEditable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
+  const replan = !planEditable && canExec && canWrite && projectAllows(project, 'replan')
   const planning = activeKey === 'site_plan_params' || activeKey === 'scene_confirm'
   const showPlan =
     planEditable &&
@@ -303,41 +304,28 @@ function ProjectWorkspace({
           {DT.actions.stop}
         </Button>
       )}
-      {!planEditable && canExec && canWrite && projectAllows(project, 'replan') && (
-        <Button
-          variant="outline"
-          loading={act.isPending}
-          disabled={scope.blocked}
-          onClick={() =>
-            void confirm({
-              title: DT.replanTitle(project.name),
-              content: DT.replanBody,
-              okText: DT.actions.replan,
-              warning: true,
-              onOk: () =>
-                act.mutateAsync(
-                  {
-                    action: 'replan',
-                    expectedProjectUpdatedAt: project.updatedAt || undefined,
-                  },
-                  { onSuccess: followProject },
-                ),
-            })
-          }
-        >
-          {DT.actions.replan}
-        </Button>
-      )}
       {/* 步骤自己的提交动作送到这里：主按钮始终在最右 */}
       <span ref={setSlot} className="contents" />
-      {showPlan && (
+      {(showPlan || replan) && (
         <Button
-          variant={scope.draft || dispatchAction ? 'outline' : 'default'}
+          variant={replan || scope.draft || dispatchAction ? 'outline' : 'default'}
           loading={scope.generating}
-          disabled={scope.blocked}
-          onClick={() => scope.plan(followProject)}
+          disabled={scope.blocked || act.isPending || (replan && !project.updatedAt)}
+          onClick={() => {
+            if (replan) {
+              void confirm({
+                title: DT.replanTitle(project.name),
+                content: DT.replanBody,
+                okText: DT.actions.replan,
+                warning: true,
+                onOk: () => scope.plan(followProject, true),
+              })
+            } else {
+              scope.plan(followProject)
+            }
+          }}
         >
-          {DT.actions.plan}
+          {replan ? DT.actions.replan : DT.actions.plan}
         </Button>
       )}
       {canVerify && (

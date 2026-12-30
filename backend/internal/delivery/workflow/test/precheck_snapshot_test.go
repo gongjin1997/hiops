@@ -10,7 +10,7 @@ import (
 // lock is acquired. The new values have not passed either rollback precheck.
 func TestStartRejectsPostGateParameterEditPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	s := f.h.Server.Workflows
 	guard := s.VerifyHosts

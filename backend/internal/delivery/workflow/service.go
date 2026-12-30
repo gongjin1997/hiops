@@ -1487,11 +1487,9 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 		return []string{}
 	}
 	var actions []string
-	if proj.editablePlan() {
-		actions = append(actions, "plan")
-	}
-	if !proj.hasUnsettledRun && proj.PlanDigest != "" && commandAllowedStatuses["replan"][proj.Status] && sum.UnconfirmedItems == 0 {
-		actions = append(actions, "replan")
+	if command := proj.planCommand(proj.PlanItems); !proj.hasUnsettledRun && sum.UnconfirmedItems == 0 &&
+		commandAllowedStatuses[command][proj.Status] && (command == "plan" || proj.PlanDigest != "") {
+		actions = append(actions, command)
 	}
 	hasPlan := proj.PlanDigest != "" && len(proj.PlanItems) != 0
 	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)

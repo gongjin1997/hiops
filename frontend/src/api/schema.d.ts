@@ -127,7 +127,6 @@ export interface ActionRequest {
   expectedProjectUpdatedAt?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;
-  forceReinstallServices?: string[];
   maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;
@@ -3076,6 +3075,10 @@ export interface Project {
   verifyRunId?: string;
   waivers?: StepWaiver[];
   warnings?: string[];
+}
+
+export interface ProjectPlanRequest {
+  expectedProjectUpdatedAt?: string;
 }
 
 export interface ProjectSummary {

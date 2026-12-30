@@ -33,7 +33,7 @@ import (
 //  1. Scenario ① runs end-to-end (import -> plan -> precheck -> generate plan -> start) with ZERO
 //     script or plan approval calls; precheck has NO scripts_approved item; plan freezes atomically on start.
 //  2. Version upgrade (1.1.0 with changed script digest) auto-registers the new script and executes cleanly.
-//  3. ReplanProject (POST .../actions/replan) after partial success + failure preserves succeeded items as
+//  3. Regenerating the plan (POST .../plan) after partial success + failure preserves succeeded items as
 //     history, discards failed/pending items, regenerates remaining items from live site plan, unfreezes
 //     the plan back to "planned", and records audit delivery.plan.replan.
 //  4. A registration changed after admission cannot be dispatched.
@@ -108,7 +108,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatalf("Z5: expected all 5 services deployed without approval, got status=%s summary=%+v", settled1.Status, settled1.Summary)
 	}
 
-	// 2. Test ReplanProject (POST .../actions/replan):
+	// 2. Test regenerating the plan (POST .../plan):
 	// Create a project, simulate partial success (db-init & cfg-core succeeded) + failure (auth-svc failed),
 	// update site plan to move order-api from Agents[1] to Agents[0], call replan -> succeeded items preserved,
 	// failed/pending items regenerated from updated site plan, plan unfrozen (status='planned')!
@@ -150,7 +150,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}, http.StatusOK, nil)
 
 	var replanned workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReplan.ID+"/actions/replan", map[string]any{}, http.StatusOK, &replanned)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReplan.ID+"/plan", reviewedPlan(t, h, projReplan.ID), http.StatusOK, &replanned)
 	if replanned.Frozen {
 		t.Fatalf("Z5: expected replanned project to be unfrozen (frozen=false)")
 	}
@@ -598,8 +598,8 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	var previewPlan workflow.DeliveryPlan
 	op.API(http.MethodGet, base+"/"+omittedProj.ID+"/plan", nil, http.StatusOK, &previewPlan)
 	var replanned workflow.DeliveryPlan
-	op.API(http.MethodPost, base+"/"+omittedProj.ID+"/actions/replan", map[string]any{}, http.StatusOK, &replanned)
-	for label, p := range map[string]workflow.DeliveryPlan{"POST /plan": partialPlan, "GET /plan": previewPlan, "POST /actions/replan": replanned} {
+	op.API(http.MethodPost, base+"/"+omittedProj.ID+"/plan", map[string]any{}, http.StatusOK, &replanned)
+	for label, p := range map[string]workflow.DeliveryPlan{"POST /plan": partialPlan, "GET /plan": previewPlan, "regenerated": replanned} {
 		gotSvcs := make([]string, 0, len(p.Items))
 		for _, it := range p.Items {
 			if !slices.Contains(gotSvcs, it.ServiceName) {
@@ -877,7 +877,11 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	before := planState(t, f.h)
 	var old, current workflow.DeliveryPlan
 	f.h.API("GET", f.path+"/plan", nil, 200, &old)
-	res := f.h.DoRaw("POST", f.path+action, map[string]any{}, nil)
+	body := map[string]any{}
+	if action == "/plan" {
+		body = reviewedPlan(t, f.h, f.project.ID)
+	}
+	res := f.h.DoRaw("POST", f.path+action, body, nil)
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -938,10 +942,19 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	t.Logf("%s HTTP=%d version_scripts/scripts_register_error snapshotUnchanged=true planUnchanged=true", action, status)
 }
 
-func (f planRegistryFixture) plan(t *testing.T, action string) workflow.DeliveryPlan {
+func reviewedPlan(t *testing.T, h *sampleproduct.ClusterHarness, projectID string) map[string]any {
+	t.Helper()
+	var updatedAt time.Time
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT updated_at FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2", h.EnvID, projectID).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"expectedProjectUpdatedAt": updatedAt}
+}
+
+func (f planRegistryFixture) plan(t *testing.T) workflow.DeliveryPlan {
 	t.Helper()
 	var plan, read workflow.DeliveryPlan
-	f.h.API("POST", f.path+action, map[string]any{}, 200, &plan)
+	f.h.API("POST", f.path+"/plan", reviewedPlan(t, f.h, f.project.ID), 200, &plan)
 	f.h.API("GET", f.path+"/plan", nil, 200, &read)
 	stored, err := f.h.Server.Workflows.GetPlan(t.Context(), f.h.EnvID, f.project.ID)
 	if err != nil {
@@ -957,10 +970,10 @@ func (f planRegistryFixture) plan(t *testing.T, action string) workflow.Delivery
 }
 
 func TestPlanRegistrationAtomicPostgres(t *testing.T) {
-	for _, action := range []string{"/plan", "/actions/replan"} {
-		t.Run(action[1:], func(t *testing.T) {
+	for _, mode := range []string{"draft", "after-failure"} {
+		t.Run(mode, func(t *testing.T) {
 			f := newPlanRegistry(t, false)
-			if action == "/actions/replan" {
+			if mode == "after-failure" {
 				planExec(t, f.h.DB, `UPDATE delivery_live_inventory SET previous_version='',previous_version_id=''`)
 				var prior workflow.DeliveryPlan
 				f.h.API("POST", f.path+"/plan", map[string]any{}, 200, &prior)
@@ -973,9 +986,9 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 				}
 			}
 			f.injectSecond(t)
-			f.rejected(t, action, 500)
+			f.rejected(t, "/plan", 500)
 			planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
-			f.plan(t, action)
+			f.plan(t)
 			if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
 				t.Fatal("expected two registration audits")
 			}
@@ -1032,20 +1045,19 @@ func (f planRegistryFixture) stageAdmission(t *testing.T) {
 		planExec(t, f.h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,$2,$1,$3,$1,now())`,
 			host, f.h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
 	}
-	f.runPlanPrechecks(t)
+	runRollbackPrechecks(t, f.h, f.project.ID)
 }
 
-func (f planRegistryFixture) runPlanPrechecks(t *testing.T) {
+func runRollbackPrechecks(t *testing.T, h *sampleproduct.ClusterHarness, projectID string) {
 	t.Helper()
 	var plan workflow.DeliveryPlan
-	h := f.h
-	h.API("GET", f.path+"/plan", nil, 200, &plan)
+	h.API("GET", "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID+"/plan", nil, 200, &plan)
 	checked := map[string]bool{}
 	for _, it := range plan.Items {
 		if it.Action != workflow.ActionRollback || checked[it.ToVersionID] {
 			continue
 		}
-		run, err := h.Server.Sites.RunProjectPrecheck(t.Context(), h.EnvID, it.ToVersionID, f.project.ID, "initial-admin", "admin", "user")
+		run, err := h.Server.Sites.RunProjectPrecheck(t.Context(), h.EnvID, it.ToVersionID, projectID, "initial-admin", "admin", "user")
 		if err != nil || !run.GateSatisfied {
 			t.Fatalf("rollback precheck: %v %v", err, run.Items)
 		}
@@ -1103,16 +1115,16 @@ func TestPlanRegistrationEventsPostgres(t *testing.T) {
 		})
 	}
 	f.register(t, 0, "local-user")
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.assertAccounts(t, map[int]string{0: "local-user", 1: ""})
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "plan.replanned"}, {"audit_env_events", "delivery.plan.replan"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			restore := f.failWrites(t, tc.table, tc.action)
 			defer restore()
-			f.expectRollback(t, "/actions/replan", nil, 500)
+			f.expectRollback(t, "/plan", nil, 500)
 		})
 	}
-	f.plan(t, "/actions/replan")
+	f.plan(t)
 	f.assertAccounts(t, map[int]string{0: "local-user", 1: ""})
 	if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
 		t.Fatal("duplicate registration success")
@@ -1121,7 +1133,7 @@ func TestPlanRegistrationEventsPostgres(t *testing.T) {
 
 func TestPlanRegistrationStartPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	f.injectSecond(t)
@@ -1176,7 +1188,7 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 
 func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	// D-06: a retry passes the same precheck gate as a start.
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
@@ -1204,7 +1216,7 @@ func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 func (f planRegistryFixture) failedRun(t *testing.T) string {
 	t.Helper()
 	f.register(t, 0, "lab-runner")
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	var got workflow.Project
 	f.h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &got)
@@ -1437,12 +1449,20 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if !original.PlanFrozen || original.ParamSnapshotID == "" {
 				t.Fatal("missing original snapshot")
 			}
+			if !slices.Contains(original.AllowedActions, "replan") || slices.Contains(original.AllowedActions, "plan") {
+				t.Errorf("failed project plan actions = %v", original.AllowedActions)
+			}
+			f.expectRollback(t, "/plan", nil, 409)
+			f.expectRollback(t, "/plan", map[string]any{"expectedProjectUpdatedAt": original.UpdatedAt.Add(-time.Second)}, 409)
 			if keep {
 				planExec(t, f.h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE id=$1", original.PlanItems[0].ID)
 			}
-			f.plan(t, "/actions/replan")
+			f.plan(t)
 			var current workflow.Project
 			f.h.API("GET", f.path, nil, 200, &current)
+			if slices.Contains(current.AllowedActions, "replan") != keep || slices.Contains(current.AllowedActions, "plan") == keep {
+				t.Errorf("new proposal does not reflect retained history: %v", current.AllowedActions)
+			}
 			want := ""
 			if keep {
 				want = original.ParamSnapshotID
@@ -1462,7 +1482,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 
 func TestPlanRegistrationHistoryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	f.clearFixtureRegistrations(t)
 	// A successful target at sequence two must not be renumbered to one.
 	kept := plan.Items[1]
@@ -1477,7 +1497,7 @@ func TestPlanRegistrationHistoryPostgres(t *testing.T) {
 			}
 		}
 		snapshot(&before)
-		plan = f.plan(t, "/actions/replan")
+		plan = f.plan(t)
 		snapshot(&after)
 		if before != after {
 			t.Fatal("successful history or sequence changed")
@@ -1520,7 +1540,7 @@ func TestPlanRegistrationEmptyScopePostgres(t *testing.T) {
 			f.assertAccounts(t, nil)
 		})
 	}
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET waived=true WHERE id=$1`, plan.Items[0].ID)
@@ -1555,7 +1575,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 403)
 	svc := h.Server.Workflows
 	for _, kind := range []string{"service_account", "user"} {
-		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", kind); err == nil {
+		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ProjectPlanRequest{}, httpx.Actor{ID: uid, Username: "scope-op", SubjectType: kind}); err == nil {
 			t.Fatal("insufficient authority accepted")
 		}
 	}
@@ -1563,7 +1583,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 		t.Fatal("unauthorized call wrote data")
 	}
 	h.API("PUT", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, map[string]string{"level": "operate"}, 200, nil)
-	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", "service_account"); err == nil {
+	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ProjectPlanRequest{}, httpx.Actor{ID: uid, Username: "scope-op", SubjectType: "service_account"}); err == nil {
 		t.Fatal("service account gained member access")
 	}
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)
@@ -1572,7 +1592,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
 	planExec(t, h.EnvDB(), `UPDATE ops_scripts SET script_status='revoked' WHERE sha256=$1`, f.versions[0].Scripts[0].SHA256)
-	f.rejected(t, "/actions/replan", 409)
+	f.rejected(t, "/plan", 409)
 }
 
 // Wait for a real PG lock waiter; timing alone must never decide the race.
@@ -1589,10 +1609,14 @@ func (f planRegistryFixture) behindWriter(t *testing.T, client *sampleproduct.Cl
 	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
 		t.Fatal(err)
 	}
+	body := map[string]any{}
+	if action == "/plan" {
+		body = reviewedPlan(t, f.h, f.project.ID)
+	}
 	results := make(chan int, n)
 	for range n {
 		go func() {
-			res := client.DoRaw("POST", f.path+action, map[string]string{}, nil)
+			res := client.DoRaw("POST", f.path+action, body, nil)
 			_ = res.Body.Close()
 			results <- res.StatusCode
 		}()
@@ -1649,7 +1673,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	})
 	t.Run("itemChangedWhileWaiting", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET attempt_count=3 WHERE project_id=$1 AND seq=1`, f.project.ID)
 			before = planState(t, h)
 		})
@@ -1659,7 +1683,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	})
 	t.Run("sourceChangedWhileWaiting", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version_id=$1,previous_version=$2 WHERE environment_id=$3 AND target_key='lab-a'`, f.versions[1].ID, f.versions[1].Version, h.EnvID)
 			before = planState(t, h)
 		})
@@ -1701,7 +1725,7 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 		t.Fatal("changed removal source was accepted", codes)
 	}
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE environment_id=$2 AND target_key='lab-b'`, f.versions[2].ID, h.EnvID)
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	if it := findPlanItem(t, plan.Items, "lab", "lab-b"); it.Action != workflow.ActionRemove || it.ScriptName != "remove-lab" || it.ToVersionID != f.versions[2].ID {
 		t.Fatal("removal script did not bind live version")
 	}
@@ -1733,7 +1757,7 @@ func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
 			case "retry":
 				h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": true}, 202, nil)
 			case "replan":
-				f.plan(t, "/actions/replan")
+				f.plan(t)
 			}
 			var v, r string
 			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "retry" && r == "" {
@@ -1855,7 +1879,7 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 			defer planExec(t, h.DB, `UPDATE delivery_live_inventory SET target_kind='host',version=$1,previous_version=$2,previous_version_id=$3,version_id=$4
  WHERE target_key='cluster,64'`, f.versions[2].Version, f.versions[0].Version, f.versions[0].ID, f.versions[2].ID)
 			var before string
-			codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+			codes := f.behindWriter(t, h, "/plan", 1, func() {
 				planExec(t, h.DB, "UPDATE delivery_live_inventory SET "+tc.change+" WHERE target_key='cluster,64'")
 				before = planState(t, h)
 			})
@@ -1866,7 +1890,7 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	}
 	t.Run("missing", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, "DELETE FROM delivery_live_inventory WHERE target_key='cluster,64'")
 			before = planState(t, h)
 		})

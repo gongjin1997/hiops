@@ -53,7 +53,7 @@ func TestPlanContainerWithoutScriptLockPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 	if err != nil || len(plan.Items) != 1 || plan.Items[0].RenderDigest == "" {
 		t.Fatalf("container plan blocked by unrelated script writer: items=%d err=%v", len(plan.Items), err)
 	}
@@ -68,7 +68,7 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
 	generate := func() (workflow.DeliveryPlan, error) {
-		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 	}
 	before, err := generate()
 	if err != nil || len(before.Items) != 3 {
@@ -126,7 +126,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
  VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
 	generate := func() workflow.DeliveryPlan {
 		t.Helper()
-		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 		if err != nil || len(plan.Items) != 2 {
 			t.Fatalf("plan inputs: %v", err)
 		}
@@ -142,7 +142,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Error("substituting the same version defaults changed the rendered plan")
 	}
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='sealed:unreadable',sensitive=true WHERE id='title'`)
-	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 	if err == nil || strings.Contains(err.Error(), "sealed:") {
 		t.Error("an unreadable site parameter should reject planning before replacing the previous plan")
 	}

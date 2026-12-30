@@ -98,6 +98,7 @@ function mount(
     const method = init.method ?? 'GET'
     if (method !== 'GET') {
       const body = JSON.parse(String(init.body))
+      if (method === 'POST') expect(path).toMatch(/\/delivery\/projects\/test\/plan$/)
       writes.push({ method, body })
       if (method === 'PATCH' && reject) return reject
       if (method === 'PATCH')
@@ -143,7 +144,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('生成计划提交强制重装服务，重试保留显式零容错与生产确认，每次都有幂等键', async () => {
+it('生成计划只核对已保存范围的工程版本，重试保留显式零容错与生产确认，每次都有幂等键', async () => {
   const calls: Array<{ path: string; body: unknown; key: string | null }> = []
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     calls.push({
@@ -153,7 +154,7 @@ it('生成计划提交强制重装服务，重试保留显式零容错与生产�
     })
     return Response.json({})
   })
-  await generateProjectPlan('lab', 'p1', { forceReinstallServices: ['svc-a', 'svc-b'] })
+  await generateProjectPlan('lab', 'p1', { expectedProjectUpdatedAt: firstRevision })
   await generateProjectPlan('lab', 'p1')
   const retry = {
     useLatestParams: false,
@@ -166,7 +167,7 @@ it('生成计划提交强制重装服务，重试保留显式零容错与生产�
   await executeProjectAction('lab', 'p1', 'retry', retry)
   const base = '/api/v1/environments/lab/delivery/projects/p1'
   expect(calls.map(({ path, body }) => ({ path, body }))).toEqual([
-    { path: base + '/plan', body: { forceReinstallServices: ['svc-a', 'svc-b'] } },
+    { path: base + '/plan', body: { expectedProjectUpdatedAt: firstRevision } },
     { path: base + '/plan', body: {} },
     { path: base + '/actions/retry', body: retry },
   ])

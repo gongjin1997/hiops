@@ -167,6 +167,13 @@ func (p Project) editablePlan() bool {
 		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
 }
 
+func (p Project) planCommand(items []PlanItem) string {
+	if p.editablePlan() && !slices.ContainsFunc(items, func(it PlanItem) bool { return receiptSucceeded(it.ExecutionStatus) }) {
+		return "plan"
+	}
+	return "replan"
+}
+
 // PlanningScopeTx 固定工程所属的产品、版本和服务范围。已冻结的工程只读本次快照。
 func PlanningScopeTx(ctx context.Context, tx *sql.Tx, env string, selection site.PlanSelection, write bool) (site.ProjectScope, error) {
 	query := selectProject

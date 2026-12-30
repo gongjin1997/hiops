@@ -241,7 +241,7 @@ func projectAcrossUpdate(t *testing.T, h *sampleproduct.ClusterHarness, id, upda
 
 func TestDeliveryProjectPrecheckSnapshotPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	before, after := projectAcrossUpdate(t, f.h, f.project.ID, `UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days'`)
 	id := f.versions[0].ID
@@ -642,36 +642,34 @@ func TestDeliveryPlanInputs(t *testing.T) {
 // A broken live manifest must not silently turn into a generic host service.
 func TestPlanVersionReadFailurePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	planExec(t, f.h.DB, "UPDATE delivery_version_services SET checks='{}' WHERE version_id=$1", f.versions[2].ID)
-	f.expectRollback(t, "/actions/replan", nil, 500)
+	f.expectRollback(t, "/plan", nil, 500)
 }
 
 func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
-	f.plan(t, "/plan")
+	f.plan(t)
 	planExec(t, h.DB, `CREATE FUNCTION omit_plan_row() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RETURN NULL; END $$`)
-	for _, action := range []string{"/plan", "/actions/replan"} {
-		for _, tc := range []struct{ name, trigger, table string }{
-			{"item", "INSERT ON delivery_v2_plan_items FOR EACH ROW WHEN (NEW.seq=2)", "delivery_v2_plan_items"},
-			{"project", "UPDATE OF plan_digest ON delivery_v2_projects FOR EACH ROW", "delivery_v2_projects"},
-			{"deletion", "DELETE ON delivery_v2_plan_items FOR EACH ROW WHEN (OLD.target_key='obsolete')", "delivery_v2_plan_items"},
-		} {
-			t.Run(action+"/"+tc.name, func(t *testing.T) {
-				if tc.name == "deletion" {
-					// A missing delete must be detected even when there is no
-					// unique-key conflict with the replacement items.
-					planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,seq,service_name,target_key,action)
+	for _, tc := range []struct{ name, trigger, table string }{
+		{"item", "INSERT ON delivery_v2_plan_items FOR EACH ROW WHEN (NEW.seq=2)", "delivery_v2_plan_items"},
+		{"project", "UPDATE OF plan_digest ON delivery_v2_projects FOR EACH ROW", "delivery_v2_projects"},
+		{"deletion", "DELETE ON delivery_v2_plan_items FOR EACH ROW WHEN (OLD.target_key='obsolete')", "delivery_v2_plan_items"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "deletion" {
+				// A missing delete must be detected even when there is no
+				// unique-key conflict with the replacement items.
+				planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,seq,service_name,target_key,action)
  VALUES('obsolete',$1,$2,99,'old','obsolete','skip')`, h.EnvID, f.project.ID)
-					defer planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
-				}
-				planExec(t, h.DB, "CREATE TRIGGER omit_plan BEFORE "+tc.trigger+" EXECUTE FUNCTION omit_plan_row()")
-				defer planExec(t, h.DB, "DROP TRIGGER omit_plan ON "+tc.table)
-				f.expectRollback(t, action, nil, 500)
-			})
-		}
+				defer planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
+			}
+			planExec(t, h.DB, "CREATE TRIGGER omit_plan BEFORE "+tc.trigger+" EXECUTE FUNCTION omit_plan_row()")
+			defer planExec(t, h.DB, "DROP TRIGGER omit_plan ON "+tc.table)
+			f.expectRollback(t, "/plan", nil, 500)
+		})
 	}
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
  (environment_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
@@ -681,9 +679,9 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
  CREATE FUNCTION count_plan_writes() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO plan_statement_count VALUES(1); RETURN NULL; END $$;
  CREATE TRIGGER count_plan AFTER INSERT ON delivery_v2_plan_items FOR EACH STATEMENT EXECUTE FUNCTION count_plan_writes()`)
-	for i, action := range []string{"/plan", "/actions/replan"} {
+	for i := range 2 {
 		var saved workflow.DeliveryPlan
-		h.API("POST", f.path+action, map[string]any{}, 200, &saved)
+		h.API("POST", f.path+"/plan", map[string]any{}, 200, &saved)
 		stored, err := h.Server.Workflows.GetPlan(t.Context(), h.EnvID, f.project.ID)
 		if err != nil || len(stored.Items) != 64 || len(saved.Items) != 64 || saved.PlanDigest != workflow.ComputePlanDigest(stored.Product, stored.Scenario, stored.TargetVersionID, stored.Items) {
 			t.Fatalf("saved=%d stored=%d err=%v", len(saved.Items), len(stored.Items), err)
@@ -974,10 +972,10 @@ func TestDeliveryReinstallScopePostgres(t *testing.T) {
 			t.Errorf("saved choices %v want %v", got.ForceReinstall, want)
 		}
 	}
-	plan := func(action string, body map[string]any, forced bool) {
+	plan := func(forced bool) {
 		t.Helper()
 		var out workflow.DeliveryPlan
-		h.API("POST", path+action, body, 200, &out)
+		h.API("POST", path+"/plan", map[string]any{}, 200, &out)
 		existing := findPlanItem(t, out.Items, "lab", "lab-a")
 		added := findPlanItem(t, out.Items, "lab", "lab-c")
 		if added.Reinstall || added.Action != workflow.ActionInstall {
@@ -998,11 +996,14 @@ func TestDeliveryReinstallScopePostgres(t *testing.T) {
 	choices("lab")
 	force := map[string]any{"forceReinstallServices": []string{"lab", " lab "}}
 	clear := map[string]any{"forceReinstallServices": []string{}}
-	plan("/plan", map[string]any{}, true)
-	plan("/plan", clear, false)
-	plan("/actions/replan", force, true)
-	plan("/actions/replan", map[string]any{}, true)
-	plan("/actions/replan", clear, false)
+	plan(true)
+	h.API("PATCH", path, clear, 200, nil)
+	plan(false)
+	h.API("PATCH", path, force, 200, nil)
+	plan(true)
+	plan(true)
+	h.API("PATCH", path, clear, 200, nil)
+	plan(false)
 	h.API("PATCH", path, force, 200, nil)
 	choices("lab")
 	// Removing a service from the selection must not revive its previous
@@ -1011,7 +1012,7 @@ func TestDeliveryReinstallScopePostgres(t *testing.T) {
 	choices()
 	h.API("PATCH", path, map[string]any{"selectedServices": []string{"lab"}}, 200, nil)
 	choices()
-	plan("/plan", map[string]any{}, false)
+	plan(false)
 }
 
 func TestDeliveryReinstallValidationPostgres(t *testing.T) {
@@ -1028,7 +1029,7 @@ func TestDeliveryReinstallValidationPostgres(t *testing.T) {
 		{"PATCH", path, `{"forceReinstallServices":"lab"}`},
 		{"PATCH", path, `{"forceReinstallServices":["outside"]}`},
 		{"POST", path + "/plan", `{"forceReinstallServices":["outside"]}`},
-		{"POST", path + "/actions/replan", `{"forceReinstallServices":["outside"]}`},
+		{"POST", path + "/plan", `{"forceReinstallServices":["lab"]}`},
 	} {
 		before := planState(t, h)
 		raw := doWFRequest(t, h, tc.method, tc.path, json.RawMessage(tc.raw), 422)
@@ -1042,7 +1043,7 @@ func TestDeliveryReinstallValidationPostgres(t *testing.T) {
 func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
-	f.plan(t, "/plan")
+	f.plan(t)
 	read := func() workflow.Project {
 		t.Helper()
 		var p workflow.Project
@@ -1060,10 +1061,13 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 	}
 	before := planState(t, h)
 	for _, tc := range []struct{ suffix, method string }{
-		{"", "PATCH"}, {"/plan", "POST"}, {"/actions/replan", "POST"},
+		{"", "PATCH"}, {"/plan", "POST"},
 	} {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
-			body := map[string]any{"expectedProjectUpdatedAt": old.UpdatedAt, "forceReinstallServices": []string{"lab"}}
+			body := map[string]any{"expectedProjectUpdatedAt": old.UpdatedAt}
+			if tc.method == "PATCH" {
+				body["forceReinstallServices"] = []string{"lab"}
+			}
 			resp := h.DoRaw(tc.method, f.path+tc.suffix, body, nil)
 			resp.Body.Close()
 			if resp.StatusCode != 409 || before != planState(t, h) {
@@ -1086,9 +1090,9 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	for _, suffix := range []string{"/plan", "/actions/replan"} {
+	for range 2 {
 		var q workflow.DeliveryPlan
-		h.API("POST", f.path+suffix, map[string]any{"expectedProjectUpdatedAt": current.UpdatedAt}, 200, &q)
+		h.API("POST", f.path+"/plan", map[string]any{"expectedProjectUpdatedAt": current.UpdatedAt}, 200, &q)
 		next := read()
 		if q.PlanDigest == "" || q.PlanDigest != next.PlanDigest || next.UpdatedAt.Equal(current.UpdatedAt) {
 			t.Fatal("fresh edit did not advance revision")

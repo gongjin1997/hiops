@@ -172,6 +172,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	}
 
 	// Execute rollback!
+	runRollbackPrechecks(t, h, pRB.ID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("rollback failed: %+v", s.PlanItems)
@@ -578,8 +579,9 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	var pConflict workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-conflict", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1Tampered.ID,
+		"forceReinstallServices": []string{"db-main"},
 	}, http.StatusCreated, &pConflict)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/plan", map[string]any{"forceReinstallServices": []string{"db-main"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sConflict := waitProjectSettled(t, h, pConflict.ID, 20*time.Second)
 	if sConflict.Status != workflow.StatusFailed {
@@ -731,7 +733,7 @@ func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -955,6 +957,7 @@ func TestPlanNoticesIgnoreDisplayText(t *testing.T) {
 func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-all", workflow.ScenarioRollback)
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	// The actual rollback uses 1.2 then 1.1, not 1.0's deployment timeout
 	// and tolerance. The policy must survive the read back from the plan.
 	checkBudget := func(where string, timeout int, policies []workflow.ServiceRolloutSummary) {
@@ -1018,6 +1021,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-retry", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if _, err := h.DB.Exec("INSERT INTO " + schema + ".block_undo VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
@@ -1059,6 +1063,7 @@ func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-before-drift", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if plan.ExecutableCount != 1 {
 		t.Fatalf("expected valid original chain, got %v", plan.Items)
 	}
@@ -1069,6 +1074,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 	})
 	t.Run("previous_version_drift", func(t *testing.T) {
 		stale := makeRegressionPlan(t, h, pv[0], "changed-previous", workflow.ScenarioRollback, "db-ok")
+		runRollbackPrechecks(t, h, stale.ProjectID)
 		if _, err := h.DB.Exec(`UPDATE delivery_live_inventory SET previous_version_id=$1, previous_version=$2 WHERE service_name='db-ok'`, pv[0].ID, pv[0].Version); err != nil {
 			t.Fatal(err)
 		}
@@ -1116,6 +1122,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 	})
 	t.Run("missing_intermediate_file", func(t *testing.T) {
 		stale := makeRegressionPlan(t, h, pv[0], "before-file-loss", workflow.ScenarioRollback, "db-ok")
+		runRollbackPrechecks(t, h, stale.ProjectID)
 		if _, err := h.DB.Exec(`DELETE FROM delivery_version_files WHERE version_id=$1 AND kind='sql_rollback' AND service_name='db-ok'`, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1128,6 +1135,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 func TestB12RollbackRevalidatesBeforeSQLPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-queued", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
 	// Dispatch happens asynchronously after admission. Losing one SQL version must
 	// block the entire chain, even though the source ledger still matches.
@@ -1284,7 +1292,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	clearRegistration(pv[0])
 	clearRegistration(pv[1])
 	s := h.Server.Workflows
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1733,7 +1741,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		if err := guard(ctx, env, hosts); err != nil {
 			return err
 		}
-		_, err := svc.GeneratePlan(ctx, env, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+		_, err := svc.GeneratePlan(ctx, env, plan.ProjectID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 		return err
 	}
 	h.API(http.MethodPost, path, map[string]any{}, http.StatusConflict, nil)
@@ -1869,6 +1877,7 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 				env, _, pv := setupRollbackChain(t)
 				h = env
 				plan := makeRegressionPlan(t, h, pv[0], "retry-binding", workflow.ScenarioRollback, "db-ok")
+				runRollbackPrechecks(t, h, plan.ProjectID)
 				projectID = plan.ProjectID
 				changes = []string{"versionId", "sqlFile", "rollbackChain", "connection", "paramSnapshotId"}
 			}
@@ -1918,7 +1927,7 @@ func sqlFixtureConnections() []version.ConnectionSpec {
 func TestProjectBoundRollbackPrecheckPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	versionID := f.versions[0].ID

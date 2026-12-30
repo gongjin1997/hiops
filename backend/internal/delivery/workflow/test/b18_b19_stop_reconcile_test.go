@@ -314,8 +314,9 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	var projB workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "B19 核对失败后重试工程", "product": "b19-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
+		"forceReinstallServices": []string{"b19-svc"},
 	}, http.StatusCreated, &projB)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/plan", map[string]any{"forceReinstallServices": []string{"b19-svc"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	var startedB workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB)
 	origRunID := startedB.ExecutionRunID

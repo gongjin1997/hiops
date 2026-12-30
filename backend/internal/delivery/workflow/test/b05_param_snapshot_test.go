@@ -496,7 +496,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 			t.Error("default display must identify its version and respect sensitivity")
 		}
 	}
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	var started workflow.Project
 	h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &started)

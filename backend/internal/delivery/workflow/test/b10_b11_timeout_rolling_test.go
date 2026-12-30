@@ -676,7 +676,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			var f planRegistryFixture
 			if action == "start" {
 				f = newPlanRegistry(t, false)
-				f.plan(t, "/plan")
+				f.plan(t)
 				f.stageAdmission(t)
 			} else {
 				f, _ = failedRollingGroup(t)

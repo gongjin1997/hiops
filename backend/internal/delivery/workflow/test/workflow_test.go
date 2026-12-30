@@ -789,6 +789,7 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 		}
 	}
 	plan := makeRegressionPlan(t, h, version.ProductVersion{Product: target.Product}, "sample-rollback", workflow.ScenarioRollback)
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if plan.ExecutableCount != 3 || plan.SkippedCount != 3 || plan.TargetVersionID != "" {
 		t.Fatalf("expected three rollbacks and three skips, got %d and %d", plan.ExecutableCount, plan.SkippedCount)
 	}

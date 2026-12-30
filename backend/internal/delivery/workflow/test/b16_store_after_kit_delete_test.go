@@ -131,6 +131,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 		"name": "b16-rollback", "product": "b16-kitfree", "scenario": workflow.ScenarioRollback,
 	}, http.StatusCreated, &pRB)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	runRollbackPrechecks(t, h, pRB.ID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingVerification {
 		t.Fatalf("rollback after KitRoot deletion failed: %+v", s.PlanItems)
@@ -562,7 +563,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE project_id=$1 AND service_name='web'`, plan.ProjectID)
 	snapshotReopen(t, h, path, plan)
 	var next workflow.DeliveryPlan
-	h.API("POST", path+"/actions/replan", map[string]any{}, 200, &next)
+	h.API("POST", path+"/plan", reviewedPlan(t, h, plan.ProjectID), 200, &next)
 	web := findPlanItem(t, next.Items, "web", "synthetic-host")
 	api := findPlanItem(t, next.Items, "api", "synthetic-host")
 	if web.ID != findPlanItem(t, plan.Items, "web", "synthetic-host").ID || web.TemplateVersion != "1.2.0" || api.TemplateVersion != "v-new" || next.Frozen {
@@ -790,7 +791,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
 		return result{plan, err}
 	}
 	// Block the second read. The transaction reading the bindings must

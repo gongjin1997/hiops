@@ -86,7 +86,8 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
   const generate = useProjectAction(
     env,
     id,
-    () => generateProjectPlan(env, id, { expectedProjectUpdatedAt: updatedAt || undefined }),
+    (expectedProjectUpdatedAt: string | undefined) =>
+      generateProjectPlan(env, id, { expectedProjectUpdatedAt }),
     {
       invalidate: [...invalidate, ...manifestInvalidations(env)],
       success: msg.delivery.detail.actionDone.plan,
@@ -152,8 +153,10 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
             ? L.saveFirst
             : L.emptySelection),
     error: stale || !!issue || draft?.selectedServices.length === 0,
-    plan: (onSuccess: () => void) => {
-      if (!blocked) generate.mutate(undefined, { onSuccess })
+    plan: (onSuccess: () => void, waitForResult = false) => {
+      if (blocked) return
+      if (waitForResult) return generate.mutateAsync(revision, { onSuccess })
+      generate.mutate(revision, { onSuccess })
     },
   }
 }

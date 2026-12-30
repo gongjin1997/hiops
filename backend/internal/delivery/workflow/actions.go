@@ -32,17 +32,6 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		}
 	}
 	switch action {
-	case "", "replan":
-		read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
-		read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
-		if !body.Bad("forceReinstallServices") {
-			for _, name := range req.ForceReinstall {
-				if !validReinstallName(name) {
-					body.Reject("forceReinstallServices", invalidReinstallName)
-					break
-				}
-			}
-		}
 	case "start", "retry", "verify":
 		req.ExpectedExecutionRevision = text("expectedExecutionRevision", "执行范围版本")
 		if body.Has("expectedExecutionRevision") && !body.Bad("expectedExecutionRevision") && !validSHA256(req.ExpectedExecutionRevision) {

@@ -38,7 +38,8 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"null", "/plan", "null", 422, []string{"body"}},
 		{"plan-type", "/plan", `{"forceReinstallServices":["svc",73]}`, 422, []string{"forceReinstallServices"}},
 		{"plan-name", "/plan", `{"forceReinstall":["svc"]}`, 422, []string{"forceReinstall"}},
-		{"duplicate", "/actions/replan", `{"forceReinstallServices":["a"],"forceReinstallServices":[]}`, 422, []string{"forceReinstallServices"}},
+		{"retired-replan", "/actions/replan", `{}`, 404, nil},
+		{"duplicate", "/plan", `{"forceReinstallServices":["a"],"forceReinstallServices":[]}`, 422, []string{"forceReinstallServices"}},
 		{"empty-name", "/plan", `{"forceReinstallServices":["svc",null]}`, 422, []string{"forceReinstallServices"}},
 		{"wrong-types", "/actions/start", `{"batchSize":2.1,"maxConcurrency":"TEST_VALUE","overallTimeoutSeconds":[],"confirmEnvironment":42}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "confirmEnvironment"}},
 		{"repeated", "/actions/retry", `{"batchSize":2,"batchSize":0,"useLatestParams":"TEST_VALUE","failureTolerancePercent":8.6}`, 422, []string{"batchSize", "useLatestParams", "failureTolerancePercent"}},
@@ -139,13 +140,13 @@ func TestDeliveryExecutionRevisionPostgres(t *testing.T) {
 	}
 	t.Run("identical replan", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
-		first := f.plan(t, "/plan")
+		first := f.plan(t)
 		f.stageAdmission(t)
 		previous := read(t, f)
 		if previous != read(t, f) {
 			t.Fatal("unchanged detail replaced the revision")
 		}
-		second := f.plan(t, "/actions/replan")
+		second := f.plan(t)
 		if first.PlanDigest != second.PlanDigest || first.Items[0].ID == second.Items[0].ID {
 			t.Fatal("expected same plan digest with new item identities")
 		}

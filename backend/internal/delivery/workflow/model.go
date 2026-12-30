@@ -396,6 +396,11 @@ type UpdateProjectConfigRequest struct {
 	ForceReinstallServices   []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 }
 
+// ProjectPlanRequest confirms the reviewed project without editing its scope.
+type ProjectPlanRequest struct {
+	ExpectedProjectUpdatedAt *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
+}
+
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
 	ExpectedProjectUpdatedAt         *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
@@ -408,7 +413,7 @@ type ActionRequest struct {
 	StepKey                          string     `json:"stepKey,omitempty" label:"步骤键"`
 	Reason                           string     `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
 	ConfirmEnvironment               string     `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	ForceReinstall                   []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+
 	ExecutionOverrides
 }
 

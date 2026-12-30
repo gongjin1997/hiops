@@ -6,6 +6,7 @@ import type {
   SavePlanRequest,
   AcceptanceReport,
   ActionRequest,
+  ProjectPlanRequest,
   ArtifactEntry,
   CheckSpec,
   DeliveryPlan,
@@ -206,11 +207,7 @@ export const createProject = (env: string, body: CreateProjectRequest) =>
 export const updateProjectConfig = (env: string, id: string, body: UpdateProjectConfigRequest) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
 
-export const generateProjectPlan = (
-  env: string,
-  id: string,
-  body: Pick<ActionRequest, 'forceReinstallServices' | 'expectedProjectUpdatedAt'> = {},
-) =>
+export const generateProjectPlan = (env: string, id: string, body: ProjectPlanRequest = {}) =>
   api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), body, {
     idempotent: true,
   })
@@ -221,7 +218,7 @@ export const executeProjectAction = (
   action: string,
   body: ActionRequest = {},
 ) =>
-  api.post<DeliveryProject | DeliveryPlan | AcceptanceReport>(
+  api.post<DeliveryProject | AcceptanceReport>(
     envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`),
     body,
     { idempotent: true },

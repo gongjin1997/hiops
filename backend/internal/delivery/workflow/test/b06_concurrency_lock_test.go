@@ -77,7 +77,7 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 
 // TestB06RowLockConcurrencyAndTransactionalRunPostgres verifies all 4 B06 integration cases:
 // 1) 20 goroutines concurrently call StartExecution -> exactly 1 succeeds (202), 19 get 409, 1 exec_runs row;
-// 2) While running: GeneratePlan, AcceptProject, Skip running item, and ReplanProject all return 409;
+// 2) While running: GeneratePlan, AcceptProject, and Skip running item all return 409;
 // 3) Fault injected after CreateRunTx before commit -> 0 orphan exec_runs rows;
 // 4) Concurrent AcceptProject -> exactly 1 acceptance report row.
 func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
@@ -190,7 +190,6 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 		{"plan", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/plan", map[string]any{}},
 		{"accept", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/accept", map[string]any{}},
 		{"skip_running", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/skip", map[string]any{"planItemId": planRun.Items[0].ID, "reason": "尝试跳过运行中项"}},
-		{"replan", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/replan", map[string]any{}},
 	} {
 		resp := h.DoRaw(http.MethodPost, tc.path, tc.body, nil)
 		_ = resp.Body.Close()
