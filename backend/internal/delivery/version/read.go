@@ -187,14 +187,14 @@ func (b versionBatch) parameters(ctx context.Context, tx *sql.Tx) error {
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var p ParamDefinition
-		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
+		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.TargetKind, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
 			return err
 		}
 		p.Type = strings.ToLower(strings.TrimSpace(p.Type))
 		p.Sensitive = p.IsSensitive()
 		b.byID[id].Parameters = append(b.byID[id].Parameters, p)
 		return nil
-	}, `SELECT version_id,param_key,scope,service_name,param_type,required,default_value,sensitive,description
+	}, `SELECT version_id,param_key,scope,service_name,target_kind,param_type,required,default_value,sensitive,description
  FROM delivery_version_params WHERE version_id=ANY($1) ORDER BY version_id,scope,service_name,param_key`, b.ids)
 }
 

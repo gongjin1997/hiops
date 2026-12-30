@@ -209,14 +209,15 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, selectParameters(pv.Parameters, view.Bindings, nil).definitions, view.Parameters)
 	}
 	return view, nil
 }
 
 // RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
 type RedactedParamEntry struct {
-	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的默认值所属版本编号"`
+	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的参数所属版本编号"`
+	TargetKind  string `json:"targetKind,omitempty" enum:"host,container" label:"仅该部署方式生效"`
 	Scope       string `json:"scope" label:"作用域"`
 	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
 	Key         string `json:"key" label:"参数名"`
@@ -372,7 +373,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	// Optional suggestions use the environment pool. Release the control
 	// connection first, including when both pools are the same.
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, selectParameters(pv.Parameters, view.Bindings, nil).definitions, view.Parameters)
 	}
 	return view, nil
 }
@@ -386,9 +387,23 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
+	var active planParameters
+	if pv != nil {
+		active = selectParameters(pv.Parameters, bindings, nil)
+		for key, idx := range submitted.parameters {
+			if active.inactive[key] {
+				var fields httpx.FieldErrors
+				fields.Add(fmt.Sprintf("parameters[%d].value", idx), "服务部署方式已变化，请刷新后再填写此参数")
+				return SitePlanView{}, fields.Err()
+			}
+		}
+	}
 	var decryptErrs []string
 	view.Parameters = []ParamValueView{}
 	err = s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+		if active.inactive[key] {
+			return nil
+		}
 		p.Sensitive = p.Sensitive || sensitiveByKey[key]
 		if problem != nil {
 			if submitted.parameters != nil && pv != nil {
@@ -409,7 +424,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 	}
 
 	if pv != nil {
-		view.ValidationErrors, err = validateParamValues(pv.Parameters, plainForVal, submitted.parameters)
+		view.ValidationErrors, err = validateParamValues(active.definitions, plainForVal, submitted.parameters)
 		if err != nil {
 			return SitePlanView{}, err
 		}

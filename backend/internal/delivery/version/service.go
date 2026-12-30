@@ -370,9 +370,9 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_params", []string{
-		"id", "version_id", "param_key", "scope", "service_name", "param_type", "required", "default_value", "sensitive", "description",
+		"id", "version_id", "param_key", "scope", "service_name", "target_kind", "param_type", "required", "default_value", "sensitive", "description",
 	}, m.Parameters, func(_ int, p ParamDefinition) ([]any, error) {
-		return []any{store.UID(), versionID, p.Key, p.Scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description}, nil
+		return []any{store.UID(), versionID, p.Key, p.Scope, p.Service, p.TargetKind, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description}, nil
 	}); err != nil {
 		return err
 	}

@@ -93,7 +93,7 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 			return NamedDiffItem{Key: p.Key, Service: p.Service, Detail: p.Type}
 		},
 		func(a, b ParamDefinition) bool {
-			return a.Type == b.Type && a.Required == b.Required && a.DefaultValue == b.DefaultValue && a.IsSensitive() == b.IsSensitive()
+			return a.TargetKind == b.TargetKind && a.Type == b.Type && a.Required == b.Required && a.DefaultValue == b.DefaultValue && a.IsSensitive() == b.IsSensitive()
 		})
 
 	artifacts := map[string]bool{}

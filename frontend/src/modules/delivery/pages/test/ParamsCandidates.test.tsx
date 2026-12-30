@@ -355,6 +355,48 @@ describe('工程参数的部署规划与服务候选', () => {
     })
   })
 
+  it.each(['host', 'container'] as const)('%s 只展示对应部署方式和共享的服务参数', async (kind) => {
+    const { qc } = mount({ tab: 'service' })
+    act(() => {
+      qc.setQueryData(deliveryKeys.version('pv-1'), {
+        id: 'pv-1',
+        product: 'erp',
+        version: '1.0.0',
+        services: [{ name: 'api', deployMode: 'dual' }],
+        parameters: [
+          ['JAVA_HOME', 'host'],
+          ['POD_REGION', 'container'],
+          ['DB_HOST', ''],
+        ].map(([key, targetKind]) => ({
+          key,
+          scope: 'service',
+          service: 'api',
+          targetKind,
+          type: 'string',
+        })),
+      })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        bindings: [{ serviceName: 'api', targetKind: kind }],
+        parameters: [
+          {
+            scope: 'service',
+            service: 'api',
+            key: 'JAVA_HOME',
+            value: '/local/jdk',
+            hasValue: true,
+          },
+        ],
+      })
+    })
+    await screen.findByText('DB_HOST')
+    expect(!!screen.queryByText('JAVA_HOME')).toBe(kind === 'host')
+    expect(!!screen.queryByText('/local/jdk')).toBe(kind === 'host')
+    expect(!!screen.queryByText('POD_REGION')).toBe(kind === 'container')
+  })
+
   it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
     const { writes } = mount({ tab: 'plan', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
     await screen.findByText(/可分次保存.*DB_PASSWORD/)

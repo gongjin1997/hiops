@@ -562,14 +562,14 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
           },
           {
             key: 'rep',
-            title: D.sitePlan.cols.replicas,
+            title: D.params.replicas,
             width: 96,
             align: 'right',
             dataIndex: 'replicas',
           },
           {
             key: 'port',
-            title: D.sitePlan.cols.port,
+            title: D.params.port,
             width: 96,
             align: 'right',
             render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty),

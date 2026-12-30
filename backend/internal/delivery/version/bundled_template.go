@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"hiops/internal/agentproto"
@@ -24,7 +25,7 @@ func serviceParameters(params []ParamDefinition, service string) map[string]Para
 		}
 	}
 	for _, p := range params {
-		if p.Scope == "service" && strings.TrimSpace(p.Service) == strings.TrimSpace(service) {
+		if p.Scope == "service" && p.TargetKind != "container" && strings.TrimSpace(p.Service) == strings.TrimSpace(service) {
 			visible[p.Key] = p
 		}
 	}
@@ -92,7 +93,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 		return nil, errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
 	}
 	visible := serviceParameters(m.Parameters, svc.Name)
-	defs, err := tpl.parameters(m, svc.Name, visible)
+	defs, err := tpl.parameters(m, svc, visible)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +177,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 }
 
 // 清单已声明的参数由清单给定类型和默认值。仅模板声明的参数属于当前服务。
-func (tpl *bundledTemplate) parameters(m *ManifestV2, service string, visible map[string]ParamDefinition) (map[string]contract.TemplateParam, error) {
+func (tpl *bundledTemplate) parameters(m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) (map[string]contract.TemplateParam, error) {
 	params, issues := contract.ValidateAndNormalizeTemplateParams(tpl.Parameters)
 	if len(issues) > 0 {
 		return nil, fmt.Errorf("%s 无效，%s", issues[0].Field, issues[0].Message)
@@ -214,7 +215,15 @@ func (tpl *bundledTemplate) parameters(m *ManifestV2, service string, visible ma
 				if typ == "host" {
 					typ = "host_list"
 				}
-				def := ParamDefinition{Key: p.Key, Scope: "service", Service: service, Type: typ, Required: p.Required, DefaultValue: p.DefaultValue, Sensitive: p.Sensitive, Description: p.Description}
+				def := ParamDefinition{Key: p.Key, Scope: "service", Service: svc.Name, Type: typ, Required: p.Required, DefaultValue: p.DefaultValue, Sensitive: p.Sensitive, Description: p.Description}
+				if svc.DeployMode == "dual" {
+					def.TargetKind = "host"
+					if slices.ContainsFunc(m.Parameters, func(other ParamDefinition) bool {
+						return other.Service == svc.Name && other.Key == p.Key && other.TargetKind == "container"
+					}) {
+						return nil, fmt.Errorf("主机模板不能重复声明容器专用参数 %s", p.Key)
+					}
+				}
 				if issue := def.ValueIssue(def.DefaultValue); issue != "" {
 					return nil, fmt.Errorf("参数 %s %s", p.Key, issue)
 				}

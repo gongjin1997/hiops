@@ -60,7 +60,7 @@ func TestParameterDefaults(t *testing.T) {
 		{Scope: "environment", Key: "NEW", Type: "secret", DefaultValue: "internal"},
 		{Scope: "service", Service: "local", Key: "NEW", Sensitive: true, DefaultValue: "second"},
 	}
-	vals := site.ResolveParamDefaults(saved, defs)
+	vals := site.ResolveParamDefaults(saved, defs, "host")
 	want := maps.Clone(before)
 	want["service|local|BANNER"] = "  version  "
 	want["environment||NEW"] = "internal"
@@ -68,7 +68,31 @@ func TestParameterDefaults(t *testing.T) {
 	if !maps.Equal(vals, want) || !maps.Equal(saved, before) {
 		t.Fatal("default resolution changed the shared input or precedence")
 	}
-	if got := site.ResolveParamDefaults(nil, defs[6:7]); got["environment||NEW"] != "internal" {
+	if got := site.ResolveParamDefaults(nil, defs[6:7], "host"); got["environment||NEW"] != "internal" {
 		t.Error("missing default on a new site")
+	}
+}
+
+func TestParameterDefaultsFollowTarget(t *testing.T) {
+	defs := []version.ParamDefinition{
+		{Service: "api", Scope: "service", Key: "JAVA_HOME", TargetKind: "host", DefaultValue: "jdk"},
+		{Service: "api", Scope: "service", Key: "PODS", TargetKind: "container", DefaultValue: "3"},
+		{Service: "api", Scope: "service", Key: "DB_HOST", DefaultValue: "db.demo"},
+	}
+	saved := map[string]string{"service|api|JAVA_HOME": "/opt/jdk"}
+	for _, kind := range []string{"host", "container"} {
+		values := site.ResolveParamDefaults(saved, defs, kind)
+		want := map[string]string{"DB_HOST": "db.demo"}
+		if kind == "host" {
+			want["JAVA_HOME"] = "/opt/jdk"
+		} else {
+			want["PODS"] = "3"
+		}
+		if got := site.ParamsForService(values, "", "api", kind); !maps.Equal(got, want) {
+			t.Fatalf("%s: %v", kind, got)
+		}
+	}
+	if saved["service|api|JAVA_HOME"] != "/opt/jdk" || len(saved) != 1 {
+		t.Fatal("changed saved inputs")
 	}
 }

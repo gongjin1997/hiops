@@ -137,8 +137,8 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}
 	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.Workflows.CredentialKey, queued.ParamSnapshotID)
-	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1")["TITLE"] != "initial" ||
-		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2")["TITLE"] != "service-default" {
+	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1", "container")["TITLE"] != "initial" ||
+		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2", "container")["TITLE"] != "service-default" {
 		t.Fatal("execution lost the approved container parameters")
 	}
 	var metadata []byte

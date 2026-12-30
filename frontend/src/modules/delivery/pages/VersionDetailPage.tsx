@@ -134,7 +134,10 @@ export function VersionDetailPage() {
       width: 104,
       render: (_, r) =>
         r.scope === 'service' && r.service ? (
-          <Mono>{r.service}</Mono>
+          <span className="flex min-w-0 flex-wrap items-center gap-1">
+            <Mono>{r.service}</Mono>
+            {r.targetKind && <Tag>{V.mode[r.targetKind]}</Tag>}
+          </span>
         ) : (
           labelOf(V.paramScope, r.scope, 'delivery.paramScope')
         ),

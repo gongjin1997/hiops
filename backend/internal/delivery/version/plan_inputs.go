@@ -63,8 +63,8 @@ func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersi
 	var connections, defaults []byte
 	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb),
  coalesce((SELECT jsonb_agg(jsonb_build_object('scope',p.scope,'service',p.service_name,
-  'key',p.param_key,'defaultValue',p.default_value))
- FROM delivery_version_params p WHERE p.version_id=v.id AND p.default_value<>''),'[]'::jsonb),
+  'key',p.param_key,'targetKind',p.target_kind,'defaultValue',p.default_value))
+ FROM delivery_version_params p WHERE p.version_id=v.id AND (p.default_value<>'' OR p.target_kind<>'')),'[]'::jsonb),
  `+serviceModesSQL+` FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id).Scan(&v.Product, &connections, &defaults, jsonField{&v.Modes})
 	if err != nil {
 		return PrecheckVersion{}, err

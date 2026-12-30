@@ -398,6 +398,9 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 		host := m.Scripts[0]
 		host.Name, host.Service = "gateway-host", "gateway-k8s"
 		m.Scripts = []version.ScriptEntry{host}
+		m.Parameters = append(m.Parameters,
+			version.ParamDefinition{Service: "gateway-k8s", Key: "JAVA_HOME", Scope: "service", Type: "string", Required: true, TargetKind: "host"},
+			version.ParamDefinition{Service: "gateway-k8s", Key: "POD_REGION", Scope: "service", Type: "string", Required: true, DefaultValue: "isolated", TargetKind: "container"})
 		for i := range m.Services {
 			if m.Services[i].Name == "gateway-k8s" {
 				m.Services[i].DeployMode = "dual"

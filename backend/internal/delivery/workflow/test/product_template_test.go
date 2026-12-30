@@ -119,7 +119,7 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.Pr
 	}, map[string]string{"/app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "/app.jar": payload, "/init.json": string(raw)})
 	var v version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
-	if len(v.Services) != 1 || v.Services[0].DeployMode != "dual" || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" {
+	if len(v.Services) != 1 || v.Services[0].DeployMode != "dual" || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" || v.Parameters[0].TargetKind != "host" {
 		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
 	}
 	return v
@@ -152,9 +152,37 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 		h.API(http.MethodPost, env+"/delivery/projects/"+project.ID+"/plan", map[string]any{}, status, &preview)
 		return preview.Items
 	}
+	ctx := t.Context()
+	// 主机上填写的参数应在切换到容器后从编辑、预检和下发中一起退出。
+	params := map[string]any{"versionId": v.ID, "product": v.Product, "parameters": []map[string]any{{"key": "DB_HOST", "scope": "service", "service": "api", "value": "db.internal"}}}
 	save("host")
+	h.API(http.MethodPut, env+"/site/plan", params, 200, nil)
 	plan(workflow.ScenarioDeploy, 422)
 	save("container")
+	h.API(http.MethodPut, env+"/site/plan", params, 422, nil)
+	check := func(kind string) {
+		t.Helper()
+		view, err := h.Server.Sites.GetSitePlan(ctx, h.EnvID, v.Product, v.ID)
+		if err != nil || len(view.ValidationErrors) != 0 || (len(view.Parameters) == 1) != (kind == "host") {
+			t.Fatalf("%s view: %d params %v err=%v", kind, len(view.Parameters), view.ValidationErrors, err)
+		}
+		tx, err := h.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		target := site.ParameterTarget{VersionID: v.ID, ServiceName: "api", TargetKind: kind}
+		snap, err := h.Server.Sites.FreezeParametersTx(ctx, tx, h.EnvID, v.Product, []string{v.ID}, map[site.ParameterTarget]bool{target: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hostInputs := site.ParamsForService(snap.Plain, v.ID, "api", "host")
+		containerInputs := site.ParamsForService(snap.Plain, v.ID, "api", "container")
+		if _, ok := containerInputs["DB_HOST"]; ok || (hostInputs["DB_HOST"] == "db.internal") != (kind == "host") || (len(snap.Entries) == 1) != (kind == "host") {
+			t.Fatalf("wrong %s snapshot scope", kind)
+		}
+	}
+	check("container")
 	items := plan(workflow.ScenarioDeploy, 200)
 	if len(items) != 2 || items[0].TargetKind != "container" || items[0].Action != workflow.ActionInstall || items[0].TemplateRef != "" ||
 		items[1].TargetKey != host || items[1].Action != workflow.ActionSkip || !items[1].Warning || !strings.Contains(items[1].Reason, "保留") {
@@ -166,4 +194,6 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 			t.Fatalf("%s should use live targets: %+v", scenario, items)
 		}
 	}
+	save("host")
+	check("host")
 }

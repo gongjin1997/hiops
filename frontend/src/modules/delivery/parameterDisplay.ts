@@ -53,8 +53,15 @@ export function parameterRows(
   const saved = new Map(plan.parameters?.map((p) => [identity(p), p]))
   const suggested = new Map(plan.suggestions?.map((p) => [identity(p), p.value]))
   const rows: ParameterRow[] = []
+  const bindings = new Map(plan.bindings?.map((b) => [b.serviceName, b]))
+  const services = new Map(version.services?.map((s) => [s.name, s]))
   for (const d of version.parameters ?? []) {
     if (d.scope !== scope) continue
+    if (d.targetKind) {
+      const service = services.get(d.service ?? '')
+      if (!service || deploymentTarget(service, bindings.get(service.name)) !== d.targetKind)
+        continue
+    }
     const id = identity(d)
     const val = saved.get(id)
     rows.push({
@@ -68,7 +75,6 @@ export function parameterRows(
   }
   if (scope === 'service') {
     // 直接选的主机排在分组成员前。同名版本参数仍按定义编辑。
-    const services = new Map(version.services?.map((s) => [s.name, s]))
     for (const b of plan.bindings ?? []) {
       const service = services.get(b.serviceName)
       if (!service || deploymentTarget(service, b) !== 'host') continue

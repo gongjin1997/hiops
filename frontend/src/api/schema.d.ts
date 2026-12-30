@@ -2648,6 +2648,7 @@ export interface ParamDefinition {
   scope: "environment" | "service";
   sensitive?: boolean;
   service?: string;
+  targetKind?: "host" | "container";
   type: "string" | "int" | "bool" | "port" | "host_list" | "secret" | "jdbc";
 }
 
@@ -3140,6 +3141,7 @@ export interface RedactedParamEntry {
   scope: string;
   sensitive: boolean;
   serviceName?: string;
+  targetKind?: "host" | "container";
   value: string;
   versionId?: string;
 }

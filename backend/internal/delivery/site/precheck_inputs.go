@@ -55,16 +55,17 @@ type manifestCheck struct {
 }
 
 type precheckInputs struct {
-	plan       precheckPlan
-	scope      []string
-	services   []version.ServiceSpec
-	hasHosts   bool
-	hosts      precheckHosts
-	cluster    environment.ResolvedK8sCluster
-	configured bool
-	clusterErr error
-	manifests  map[string]manifestCheck
-	digest     string
+	plan        precheckPlan
+	scope       []string
+	services    []version.ServiceSpec
+	definitions []version.ParamDefinition
+	hasHosts    bool
+	hosts       precheckHosts
+	cluster     environment.ResolvedK8sCluster
+	configured  bool
+	clusterErr  error
+	manifests   map[string]manifestCheck
+	digest      string
 }
 
 // 生成报告与受理复核共用目标选择。历史版本留下的主机绑定不应触发当前容器服务的主机检查。
@@ -121,7 +122,6 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.plan.params = ResolveParamDefaults(in.plan.params, pv.Parameters)
 	in.services = pv.Services
 	if len(in.scope) > 0 {
 		in.services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool {
@@ -136,6 +136,9 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 		modes[sv.Name] = sv.DeployMode
 	}
 	in.hasHosts = in.plan.selectTargets(modes, in.scope)
+	selected := selectParameters(pv.Parameters, in.plan.bindings, in.scope)
+	in.definitions = selected.definitions
+	in.plan.params = selected.resolve(in.plan.params)
 	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.bindings, in.scope)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
@@ -192,7 +195,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	// values at admission, but check each report against its own defaults.
 	sourceDigest := computeParamDigest(plan.params)
 	plan.selectTargets(v.Modes, scope)
-	plan.params = ResolveParamDefaults(plan.params, v.Defaults)
+	plan.params = selectParameters(v.Defaults, plan.bindings, scope).resolve(plan.params)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
 		return "", "", err

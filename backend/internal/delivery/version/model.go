@@ -16,6 +16,7 @@ type ParamDefinition struct {
 	Key          string `json:"key"`
 	Scope        string `json:"scope" enum:"environment,service"`
 	Service      string `json:"service,omitempty"`
+	TargetKind   string `json:"targetKind,omitempty" enum:"host,container" label:"仅该部署目标使用"`
 	Type         string `json:"type" enum:"string,int,bool,port,host_list,secret,jdbc"`
 	Required     bool   `json:"required"`
 	DefaultValue string `json:"defaultValue,omitempty"`

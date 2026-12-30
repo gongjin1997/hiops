@@ -435,7 +435,7 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	}
 	// 环境和不同服务可各自定义同名参数。先核对归属，再用于模板和脚本。
 	type paramKey struct{ service, key string }
-	defined := make(map[paramKey]bool, len(m.Parameters))
+	defined := make(map[paramKey]string, len(m.Parameters))
 	for i := range m.Parameters {
 		p := &m.Parameters[i]
 		p.Key = strings.TrimSpace(p.Key)
@@ -458,18 +458,25 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 		default:
 			return httpx.Rejection("参数 " + p.Key + " 的 scope 只能是 environment 或 service")
 		}
+		p.TargetKind = strings.TrimSpace(p.TargetKind)
+		if p.TargetKind != "" && (p.Scope != "service" || services[p.Service].DeployMode != "dual" || p.TargetKind != "host" && p.TargetKind != "container") {
+			return httpx.Rejection("参数 " + p.Key + " 仅双模式服务可指定 targetKind 为 host 或 container")
+		}
 		if issue := p.ValueIssue(p.DefaultValue); issue != "" {
 			return httpx.Rejection("参数 " + p.Key + " " + issue)
 		}
 		id := paramKey{p.Service, p.Key}
-		if defined[id] {
+		if _, exists := defined[id]; exists {
 			return httpx.Rejection("参数 " + p.Key + " 在同一范围内重复定义")
 		}
-		defined[id] = true
+		defined[id] = p.TargetKind
 	}
 	for i := range m.Scripts {
 		for j := range m.Scripts[i].Params {
 			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
+			if key := m.Scripts[i].Params[j]; defined[paramKey{m.Scripts[i].Service, key}] == "container" {
+				return httpx.Rejection("主机脚本不能引用容器专用参数 " + key)
+			}
 			if !agentproto.ValidScriptParamName(m.Scripts[i].Params[j]) {
 				recordBadKey(m.Scripts[i].Params[j])
 			}

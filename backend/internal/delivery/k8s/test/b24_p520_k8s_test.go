@@ -261,7 +261,7 @@ spec:
 			if err != nil {
 				return nil, err
 			}
-			return site.ParamsForService(snap.Plain, versionID, serviceName), nil
+			return site.ParamsForService(snap.Plain, versionID, serviceName, "container"), nil
 		},
 	})
 	freshExecSvc := execution.NewService(execution.Options{

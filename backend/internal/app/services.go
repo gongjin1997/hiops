@@ -130,10 +130,12 @@ func (s *Server) newExecutionService() *execution.Service {
 	execution.RegisterBuiltins(reg, s.buildExecutionAdapter())
 	reg.MustRegister(&apicall.Platform{DB: s.DB, Key: s.options.Delivery.CredentialKey, Send: apicall.SendHTTPS})
 	reg.MustRegister(&k8s.ContainerDeployExecutor{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		SiteService:       s.Sites,
-		LoadParamSnapshot: s.snapshotParams,
+		DB:            s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		SiteService:   s.Sites,
+		LoadParamSnapshot: func(ctx context.Context, snapshot, version, service string) (map[string]string, error) {
+			return s.snapshotParams(ctx, snapshot, version, service, "container")
+		},
 	})
 	return execution.NewService(execution.Options{
 		DB:                s.DB,

@@ -314,3 +314,30 @@ func TestDeploymentModesFollowVersionInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentModesParameterScope(t *testing.T) {
+	for _, tc := range []struct {
+		service, kind string
+		dual, valid   bool
+	}{
+		{"api", "host", true, true}, {"api", "container", true, true}, {"api", "container", false, false},
+		{"api", "shell", true, false}, {"", "host", true, false}, {"", "", false, true},
+	} {
+		p := version.ParamDefinition{Key: "ENDPOINT", Type: "string", Scope: "service", Service: tc.service, TargetKind: tc.kind}
+		if tc.service == "" {
+			p.Scope = "environment"
+		}
+		svc := version.ServiceSpec{Name: "api", TemplateRef: "install"}
+		if tc.dual {
+			svc.ContainerManifest = "/api.yaml"
+		}
+		m := version.ManifestV2{FormatVersion: 2, Product: "erp", Version: "1", Services: []version.ServiceSpec{svc}, Parameters: []version.ParamDefinition{p}}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

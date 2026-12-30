@@ -268,7 +268,7 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 			return nil, nil, errors.New("现场参数服务不可用")
 		}
 		// previewInputs already checked the product and ready version in this transaction.
-		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID})
+		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID}, map[site.ParameterTarget]bool{{VersionID: versionID, ServiceName: svc, TargetKind: "container"}: true})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -304,5 +304,5 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 			masked[key] = value
 		}
 	}
-	return site.ParamsForService(values, versionID, svc), site.ParamsForService(masked, versionID, svc), nil
+	return site.ParamsForService(values, versionID, svc, "container"), site.ParamsForService(masked, versionID, svc, "container"), nil
 }

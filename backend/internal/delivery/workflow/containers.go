@@ -65,7 +65,7 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 			EnvID: p.EnvID, ServiceName: it.ServiceName, RevisionID: rev.ID,
 			Namespace: cluster.Namespace, RegistryHost: cluster.ImageRegistryHost,
 			Replicas: it.Replicas, Spec: it.Spec,
-			Params: site.ParamsForService(plain, it.ToVersionID, it.ServiceName), VersionArtifacts: pv.Artifacts,
+			Params: site.ParamsForService(plain, it.ToVersionID, it.ServiceName, "container"), VersionArtifacts: pv.Artifacts,
 		})
 		if err != nil || !strings.EqualFold(bundle.RenderDigest, it.RenderDigest) {
 			return manifestConflict(it.ServiceName, "K8S_RENDER_DIGEST_MISMATCH",

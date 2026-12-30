@@ -92,14 +92,14 @@ func (s *Service) planContainers(ctx context.Context, p Project, items []*PlanIt
 		}
 		values, ok := byVersion[pv.ID]
 		if !ok {
-			values = site.ResolveParamDefaults(in.params, pv.Parameters)
+			values = site.ResolveParamDefaults(in.params, pv.Parameters, "container")
 			byVersion[pv.ID] = values
 		}
 		bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
 			EnvID: p.EnvID, ServiceName: name, RevisionID: rev.ID,
 			Namespace: in.namespace, RegistryHost: in.registry,
 			Replicas: it.Replicas, Spec: it.Spec,
-			Params: site.ParamsForService(values, "", name), VersionArtifacts: pv.Artifacts,
+			Params: site.ParamsForService(values, "", name, "container"), VersionArtifacts: pv.Artifacts,
 		})
 		if err != nil {
 			issues[name] = fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", name, err)

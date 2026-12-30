@@ -72,8 +72,10 @@ type FrozenParameters struct {
 	SourceDigest string
 }
 
-// A multi-version plan needs a version prefix only for defaults. Encode
-// version IDs so separators cannot create key aliases.
+// ParameterTarget 以计划中的版本、服务和实际部署方式为准，重试不再查当前绑定。
+type ParameterTarget struct{ VersionID, ServiceName, TargetKind string }
+
+// Encode version IDs so separators cannot create key aliases.
 func versionPrefix(id string) string {
 	if id == "" {
 		return ""
@@ -82,12 +84,19 @@ func versionPrefix(id string) string {
 }
 
 func (p RedactedParamEntry) SnapshotKey() string {
-	return versionPrefix(p.VersionID) + paramLookupKey(p.Scope, p.ServiceName, p.Key)
+	return versionPrefix(p.VersionID) + targetPrefix(p.TargetKind) + paramLookupKey(p.Scope, p.ServiceName, p.Key)
+}
+
+func targetPrefix(kind string) string {
+	if kind == "" {
+		return ""
+	}
+	return "target|" + kind + "|"
 }
 
 // ParamsForService selects the exact frozen version. Within a scope the
 // frozen default replaces a blank site value. Service values take priority.
-func ParamsForService(plain map[string]string, versionID, service string) map[string]string {
+func ParamsForService(plain map[string]string, versionID, service, kind string) map[string]string {
 	out := make(map[string]string)
 	versionKey := versionPrefix(versionID)
 	apply := func(prefix string) {
@@ -105,21 +114,25 @@ func ParamsForService(plain map[string]string, versionID, service string) map[st
 	}
 	scope("environment||")
 	if name := strings.TrimSpace(service); name != "" {
-		scope("service|" + name + "|")
+		prefix := "service|" + name + "|"
+		scope(prefix)
+		if kind != "" {
+			apply(versionKey + targetPrefix(kind) + prefix)
+		}
 	}
 	return out
 }
 
 // Resolve new runs and previews from the same site values and version
 // defaults. Never consult current defaults when opening a previous run.
-func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string) (FrozenParameters, error) {
+func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string, targets map[ParameterTarget]bool) (FrozenParameters, error) {
 	entries := []RedactedParamEntry{}
 	plain, err := s.loadPlainParamMapTx(ctx, tx, envID, product, &entries)
 	if err != nil {
 		return FrozenParameters{}, err
 	}
 	frozen := FrozenParameters{Plain: plain, Entries: entries, SourceDigest: computeParamDigest(plain)}
-	if err := frozen.applyDefinitions(ctx, tx, product, ids); err != nil {
+	if err := frozen.applyDefinitions(ctx, tx, product, ids, targets); err != nil {
 		return FrozenParameters{}, err
 	}
 	return frozen, nil

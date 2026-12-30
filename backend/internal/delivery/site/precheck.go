@@ -85,7 +85,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if problems, _ := validateParamValues(pv.Parameters, plan.params, nil); len(problems) > 0 {
+	if problems, _ := validateParamValues(in.definitions, plan.params, nil); len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
 			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
@@ -415,7 +415,15 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
 	}
-	problems, _ := validateParamValues(v.Parameters, values, nil)
+	var bindings []ServiceBinding
+	if slices.ContainsFunc(v.Parameters, func(d version.ParamDefinition) bool { return d.TargetKind != "" }) {
+		bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
+		if err != nil {
+			return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
+		}
+	}
+	active := selectParameters(v.Parameters, bindings, services)
+	problems, _ := validateParamValues(active.definitions, values, nil)
 	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, values)
 	return len(problems) == 0, digest, issues
 }

@@ -426,7 +426,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	flatParams := map[string]string{}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
 		var serr error
-		flatParams, serr = s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName)
+		flatParams, serr = s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName, "host")
 		if serr != nil {
 			return execution.DispatchResult{}, serr
 		}
@@ -879,15 +879,21 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		envID = req.EnvID
 	}
 
-	params, err := s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName)
+	targetKind := "host"
+	if strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer {
+		targetKind = "container"
+	} else if strings.HasPrefix(req.TargetKey, "database:") {
+		targetKind = "database"
+	}
+	params, err := s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	target, missing := version.ExpandParams(in.Check.Target, params)
 	kind := strings.ToLower(strings.TrimSpace(in.Check.Kind))
 	execSide := strings.ToLower(strings.TrimSpace(in.Check.Execution))
-	isContainer := strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer
-	isDatabase := strings.HasPrefix(req.TargetKey, "database:")
+	isContainer := targetKind == "container"
+	isDatabase := targetKind == "database"
 
 	complete := func(out workflow.CheckOutcome) (execution.DispatchResult, error) {
 		raw, _ := json.Marshal(out)
@@ -1272,10 +1278,10 @@ func nonEmptyJSON(s string) string {
 	return s
 }
 
-func (s *Server) snapshotParams(ctx context.Context, snapshot, version, service string) (map[string]string, error) {
+func (s *Server) snapshotParams(ctx context.Context, snapshot, version, service, kind string) (map[string]string, error) {
 	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("加载参数快照失败: %w", err)
 	}
-	return site.ParamsForService(snap.Plain, version, service), nil
+	return site.ParamsForService(snap.Plain, version, service, kind), nil
 }

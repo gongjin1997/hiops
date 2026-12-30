@@ -82,6 +82,7 @@ CREATE TABLE delivery_version_params (
  param_key text NOT NULL,
  scope text NOT NULL DEFAULT 'environment' CHECK (scope IN ('environment','service')),
  service_name text NOT NULL DEFAULT '',
+ target_kind text NOT NULL DEFAULT '' CHECK (target_kind = '' OR (scope='service' AND target_kind IN ('host','container'))),
  param_type text NOT NULL DEFAULT 'string',
  required boolean NOT NULL DEFAULT false,
  default_value text NOT NULL DEFAULT '',

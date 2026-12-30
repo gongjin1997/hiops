@@ -436,12 +436,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
 	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, retried.ParamSnapshotID)
-	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
+	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core", "host")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}
 
 	frozen, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, oldSnapID)
-	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc")
+	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc", "host")
 	if err != nil || original["SITE_TITLE"] != "frozen-site-title" || original["PROTECTED_LABEL"] != "frozen-hidden-label" {
 		t.Fatal("retry changed original defaults")
 	}
@@ -482,13 +482,13 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	one, err := h.Server.Sites.FreezeParametersTx(ctx, tx, h.EnvID, f.project.Product, []string{f.versions[0].ID})
+	one, err := h.Server.Sites.FreezeParametersTx(ctx, tx, h.EnvID, f.project.Product, []string{f.versions[0].ID}, nil)
 	tx.Rollback()
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := site.ParamsForService(one.Plain, f.versions[0].ID, "lab")
-	other := site.ParamsForService(one.Plain, f.versions[1].ID, "lab")
+	own := site.ParamsForService(one.Plain, f.versions[0].ID, "lab", "host")
+	other := site.ParamsForService(one.Plain, f.versions[1].ID, "lab", "host")
 	if own["TITLE"] != "private-"+f.versions[0].Version || other["TITLE"] != "" || other["EXPLICIT"] != "shared" {
 		t.Error("a single-version snapshot must not lend its defaults to another version")
 	}
@@ -544,13 +544,13 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 		t.Fatal("later edits changed the shared frozen value")
 	}
 	for _, pv := range f.versions[:2] {
-		own := site.ParamsForService(snap.Plain, pv.ID, "lab")
-		other := site.ParamsForService(snap.Plain, pv.ID, "other")
+		own := site.ParamsForService(snap.Plain, pv.ID, "lab", "host")
+		other := site.ParamsForService(snap.Plain, pv.ID, "other", "host")
 		if own["TITLE"] != "private-"+pv.Version || other["TITLE"] != "environment-"+pv.Version || own["EXPLICIT"] != "shared" || len(own) != 2 {
 			t.Errorf("incorrect frozen service or environment defaults for %s", pv.Version)
 		}
 	}
-	if _, ok := site.ParamsForService(snap.Plain, "another-version", "lab")["TITLE"]; ok {
+	if _, ok := site.ParamsForService(snap.Plain, "another-version", "lab", "host")["TITLE"]; ok {
 		t.Error("defaults from a different version were applied")
 	}
 }

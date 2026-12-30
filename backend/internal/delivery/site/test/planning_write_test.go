@@ -392,7 +392,7 @@ func TestSitePlanProtectedInputPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, product, nil); err == nil {
+	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, product, nil, nil); err == nil {
 		t.Error("snapshot accepted an invalid protected value")
 	}
 	req := site.SavePlanRequest{Product: product, Parameters: []site.ParamValueInput{{Key: "LOGIN", Value: "fresh-input"}}}

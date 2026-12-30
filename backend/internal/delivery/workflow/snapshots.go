@@ -103,7 +103,13 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err != nil {
 		return ParamSnapshot{}, err
 	}
-	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids)
+	targets := map[site.ParameterTarget]bool{}
+	for _, it := range items {
+		if it.Action != ActionSkip {
+			targets[site.ParameterTarget{VersionID: it.ToVersionID, ServiceName: it.ServiceName, TargetKind: it.TargetKind}] = true
+		}
+	}
+	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids, targets)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
