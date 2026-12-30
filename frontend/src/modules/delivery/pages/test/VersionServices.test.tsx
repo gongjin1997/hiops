@@ -16,6 +16,7 @@ const version = {
   createdAt: '2026-12-19T01:00:00Z',
   product: 'erp',
   version: '1.0.0',
+  templates: { order: { name: '订单安装', version: '2.1', steps: ['准备目录', '启动应用'] } },
   services: [
     {
       name: 'gateway',
@@ -30,7 +31,10 @@ const version = {
       name: 'order',
       app: 'order',
       tier: 'M2',
-      deployMode: 'host',
+      deployMode: 'dual',
+      templateRef: 'order-setup',
+      containerManifest: '/order.yml',
+      artifactRefs: ['order.jar'],
       defaultReplicas: 1,
       deployTimeoutSeconds: 600,
       checks: [],
@@ -397,5 +401,17 @@ it('接口返回其他版本时不展示其服务，也不读取现网台账', a
   mount({ tab: 'checks', detail: { ...version, id: 'v2' } })
   expect(await screen.findByText(/产品版本已变化/)).toBeTruthy()
   expect(screen.queryByText('启动就绪')).toBeNull()
+  expect(inventories).toEqual([])
+})
+
+it('版本内核对双模式服务的主机模板和容器清单，步骤直接读取版本内容', async () => {
+  mount({ tab: 'services' })
+  const row = within((await screen.findByText('order')).closest('tr')!)
+  fireEvent.click(row.getByRole('button', { name: /展开服务详情/ }))
+  await screen.findByText(/订单安装 · 2.1/)
+  expect(screen.getByText('order-setup')).toBeTruthy()
+  expect(screen.getByText(/准备目录.*启动应用/)).toBeTruthy()
+  expect(screen.getByText('order.jar')).toBeTruthy()
+  expect(screen.getByText('/order.yml')).toBeTruthy()
   expect(inventories).toEqual([])
 })

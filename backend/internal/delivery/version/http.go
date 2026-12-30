@@ -193,6 +193,13 @@ func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Requ
 // detail pages only need to know whether a protected default exists.
 func publicVersion(pv ProductVersion) ProductVersion {
 	pv.Parameters = PublicParameters(pv.Parameters)
+	pv.Templates = map[string]TemplateSummary{}
+	for i := range pv.Services {
+		svc := &pv.Services[i]
+		if tpl, err := svc.deploymentTemplate(); err == nil && len(tpl.Steps) > 0 {
+			pv.Templates[svc.Name] = TemplateSummary{Name: tpl.Name, Version: tpl.Version, Steps: StepTitles(tpl.Steps)}
+		}
+	}
 	return pv
 }
 

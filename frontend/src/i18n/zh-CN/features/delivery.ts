@@ -501,7 +501,8 @@ export const delivery = {
       tier: '层级',
       depends: '层内依赖',
       mode: '部署形态',
-      template: '模板',
+      hostTemplate: '主机模板',
+      databaseTemplate: '数据库模板',
       artifacts: '制品',
     },
     mode: {

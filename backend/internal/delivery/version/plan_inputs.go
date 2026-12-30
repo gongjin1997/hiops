@@ -195,8 +195,8 @@ type RolloutInput struct {
 }
 
 func (s *ServiceSpec) Rollout() (RolloutInput, error) {
-	steps, err := s.DeploymentSteps()
-	return RolloutInput{DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: steps}, err
+	tpl, err := s.deploymentTemplate()
+	return RolloutInput{DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: tpl.Steps}, err
 }
 
 // RolloutInputs reads only the settings needed for a plan preview, in

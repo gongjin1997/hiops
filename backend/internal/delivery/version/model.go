@@ -208,17 +208,18 @@ type ProductVersion struct {
 	SignedVerified bool     `json:"signedVerified"`
 	SignatureAlg   string   `json:"signatureAlgorithm,omitempty"`
 
-	CreatedBy   string            `json:"createdBy"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	DisabledAt  *time.Time        `json:"disabledAt,omitempty"`
-	DisabledBy  string            `json:"disabledBy,omitempty"`
-	Connections []ConnectionSpec  `json:"connections,omitempty"`
-	Services    []ServiceSpec     `json:"services,omitempty"`
-	Parameters  []ParamDefinition `json:"parameters,omitempty"`
-	Scripts     []ScriptEntry     `json:"scripts,omitempty"`
-	Artifacts   []ArtifactEntry   `json:"artifacts,omitempty"`
-	Files       []VersionFile     `json:"files,omitempty"`
-	Notice      string            `json:"notice,omitempty"`
+	CreatedBy   string                     `json:"createdBy"`
+	CreatedAt   time.Time                  `json:"createdAt"`
+	DisabledAt  *time.Time                 `json:"disabledAt,omitempty"`
+	DisabledBy  string                     `json:"disabledBy,omitempty"`
+	Connections []ConnectionSpec           `json:"connections,omitempty"`
+	Services    []ServiceSpec              `json:"services,omitempty"`
+	Templates   map[string]TemplateSummary `json:"templates,omitempty" label:"按服务名列出产品模板与启用步骤"`
+	Parameters  []ParamDefinition          `json:"parameters,omitempty"`
+	Scripts     []ScriptEntry              `json:"scripts,omitempty"`
+	Artifacts   []ArtifactEntry            `json:"artifacts,omitempty"`
+	Files       []VersionFile              `json:"files,omitempty"`
+	Notice      string                     `json:"notice,omitempty"`
 }
 
 // ImportScriptRegistration binds first registration to one authorized environment.

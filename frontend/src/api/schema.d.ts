@@ -3007,6 +3007,7 @@ export interface ProductVersion {
   services?: ServiceSpec[];
   signatureAlgorithm?: string;
   signedVerified: boolean;
+  templates?: { [key: string]: TemplateSummary };
   upgradeFrom?: string[];
   version: string;
 }
@@ -4314,6 +4315,12 @@ export interface TemplateStep {
   policy?: StepPolicy;
   sourceComponent?: ComponentOrigin;
   type: string;
+}
+
+export interface TemplateSummary {
+  name: string;
+  steps: string[];
+  version?: string;
 }
 
 export interface TemplateVersionList {

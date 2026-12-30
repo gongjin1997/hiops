@@ -19,6 +19,17 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	env := "/api/v1/environments/" + h.EnvID
 	v := importDualVersion(t, h)
+	var detail version.ProductVersion
+	h.API(http.MethodGet, "/api/v1/system/product-versions/"+v.ID, nil, 200, &detail)
+	for _, receipt := range []version.ProductVersion{v, detail} {
+		summary := receipt.Templates["api"]
+		if summary.Name != "订单部署" || summary.Version != "2.1" || !slices.Equal(summary.Steps, []string{"准备目录", "检查环境", "等待", "安装订单"}) {
+			t.Fatalf("template preview: %+v", summary)
+		}
+		if len(receipt.Services[0].TemplateDoc) != 0 {
+			t.Fatal("template inputs returned to viewer")
+		}
+	}
 	product := v.Product
 	h.API(http.MethodPut, env+"/site/plan", map[string]any{
 		"product": product, "versionId": v.ID,
@@ -42,7 +53,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
 	if len(plan.Items) != 1 || plan.Items[0].TargetKind != "host" || plan.Items[0].TemplateVersion != "2.1" || len(plan.RolloutPolicies) != 1 ||
-		!slices.Equal(plan.RolloutPolicies[0].Steps, []string{"准备目录", "检查环境", "等待", "安装订单"}) {
+		!slices.Equal(plan.RolloutPolicies[0].Steps, detail.Templates["api"].Steps) {
 		t.Fatalf("preview: %+v", plan.RolloutPolicies)
 	}
 	if len(plan.Items[0].TemplateDigest) != 64 {

@@ -56,7 +56,15 @@ export function VersionServices({ env, version, view, service }: Props) {
     (a, b) => tierOrder(a.tier) - tierOrder(b.tier) || a.name.localeCompare(b.name),
   )
   if (!services.length) return <EmptyState title={msg.delivery.scene.noServices} />
-  if (view === 'services') return <Services env={env} versionId={version.id} services={services} />
+  if (view === 'services')
+    return (
+      <Services
+        env={env}
+        versionId={version.id}
+        services={services}
+        templates={version.templates}
+      />
+    )
 
   const selected = service ? services.find((s) => s.name === service) : undefined
   const choose = (name?: string) => navigate(serviceHref(env, version.id, view, name))
@@ -87,10 +95,12 @@ function Services({
   env,
   versionId,
   services,
+  templates,
 }: {
   env: string
   versionId: string
   services: ServiceSpec[]
+  templates: ProductVersion['templates']
 }) {
   const [q, setQ] = useState('')
   const kw = q.trim().toLowerCase()
@@ -156,23 +166,47 @@ function Services({
         show: C.show,
         hide: C.hide,
         name: (r) => r.name,
-        render: (r) => (
-          <DescriptionList
-            items={[
-              { label: C.facts.app, value: <Mono>{r.app}</Mono> },
-              {
-                label: V.serviceCols.template,
-                value: r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty,
-              },
-              {
-                label: V.serviceCols.artifacts,
-                value: r.artifactRefs?.join(', ') || msg.common.empty,
-              },
-              { label: C.facts.replicas, value: String(r.defaultReplicas) },
-              { label: C.facts.timeout, value: C.seconds(r.deployTimeoutSeconds) },
-            ]}
-          />
-        ),
+        render: (r) => {
+          const template =
+            templates && Object.hasOwn(templates, r.name) ? templates[r.name] : undefined
+          const host = r.deployMode === 'host' || r.deployMode === 'dual'
+          const container = r.deployMode === 'container' || r.deployMode === 'dual'
+          return (
+            <DescriptionList
+              items={[
+                { label: C.facts.app, value: <Mono>{r.app}</Mono> },
+                !!r.templateRef &&
+                  (host || r.deployMode === 'database') && {
+                    label: host ? V.serviceCols.hostTemplate : V.serviceCols.databaseTemplate,
+                    value: (
+                      <span className="[overflow-wrap:anywhere]">
+                        {template && [template.name, template.version].filter(Boolean).join(' · ')}{' '}
+                        <Mono>{r.templateRef}</Mono>
+                      </span>
+                    ),
+                  },
+                !!template && {
+                  label: msg.delivery.precheck.templateSteps,
+                  value: template.steps.join(msg.common.listSep),
+                  span: 'all',
+                },
+                host && {
+                  label: V.serviceCols.artifacts,
+                  value: r.artifactRefs?.join(msg.common.listSep) || msg.common.empty,
+                },
+                container && {
+                  label: V.fileKind.container_manifest,
+                  value: <Mono>{r.containerManifest || msg.common.empty}</Mono>,
+                },
+                container && { label: C.facts.replicas, value: String(r.defaultReplicas) },
+                r.deployMode !== 'none' && {
+                  label: C.facts.timeout,
+                  value: C.seconds(r.deployTimeoutSeconds),
+                },
+              ]}
+            />
+          )
+        },
       })}
     />
   )

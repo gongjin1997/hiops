@@ -61,22 +61,39 @@ func (s ProductStep) ControlInput() json.RawMessage {
 
 func (s ProductStep) Title() string { return cmp.Or(strings.TrimSpace(s.Name), s.Key) }
 
-// DeploymentSteps 返回直到部署动作为止的完整步骤（包括依赖的停用节点）。
-func (s *ServiceSpec) DeploymentSteps() ([]ProductStep, error) {
-	if s.TemplateRef == "" {
-		return nil, nil
+// TemplateSummary 只确认部署内容，模板配置和脚本正文留在产品版本中。
+type TemplateSummary struct {
+	Name    string   `json:"name"`
+	Version string   `json:"version,omitempty"`
+	Steps   []string `json:"steps" required:"true"`
+}
+
+// StepTitles 和部署计划共用。只有会执行的步骤出现在确认列表。
+func StepTitles(steps []ProductStep) []string {
+	var names []string
+	for _, st := range steps {
+		if !st.Disable {
+			names = append(names, st.Title())
+		}
 	}
+	return names
+}
+
+func (s *ServiceSpec) deploymentTemplate() (bundledTemplate, error) {
 	var tpl bundledTemplate
+	if s.TemplateRef == "" {
+		return tpl, nil
+	}
 	if json.Unmarshal(s.TemplateDoc, &tpl) != nil || len(tpl.Steps) == 0 {
-		return nil, fmt.Errorf("服务 %s 的部署模板缺失或已损坏", s.Name)
+		return bundledTemplate{}, fmt.Errorf("服务 %s 的部署模板缺失或已损坏", s.Name)
 	}
 	for len(tpl.Steps) > 0 && tpl.Steps[len(tpl.Steps)-1].Disable {
 		tpl.Steps = tpl.Steps[:len(tpl.Steps)-1]
 	}
 	if len(tpl.Steps) == 0 {
-		return nil, fmt.Errorf("服务 %s 的部署模板缺少启用步骤", s.Name)
+		return bundledTemplate{}, fmt.Errorf("服务 %s 的部署模板缺少启用步骤", s.Name)
 	}
-	return tpl.Steps, nil
+	return tpl, nil
 }
 
 // 引入时定下步骤、参数、安装动作与脚本登记的唯一对应关系。同步到环境时只补归属。

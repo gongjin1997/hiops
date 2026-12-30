@@ -202,11 +202,7 @@ func ComputeRollout(scenario string, items []PlanItem, inputs map[version.Servic
 			ServiceName: it.ServiceName, ToVersionID: it.ToVersionID, Action: it.Action,
 			Tier: normalizeTier(it.Tier), InstanceCount: g.count,
 		}
-		for _, st := range rollout.steps {
-			if !st.Disable {
-				summary.Steps = append(summary.Steps, st.Title())
-			}
-		}
+		summary.Steps = version.StepTitles(rollout.steps)
 		summary.BatchSize = fp.BatchSize
 		if summary.BatchSize <= 0 || summary.BatchSize > summary.InstanceCount {
 			summary.BatchSize = summary.InstanceCount

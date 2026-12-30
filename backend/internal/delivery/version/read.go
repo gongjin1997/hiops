@@ -163,10 +163,6 @@ func singleVersion(id string, pv *ProductVersion) versionBatch {
 }
 
 func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
-	doc := "template_doc"
-	if b.mode == readDetail {
-		doc = "'{}'::jsonb"
-	}
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var v ServiceSpec
@@ -177,7 +173,7 @@ func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
 		}
 		b.byID[id].Services = append(b.byID[id].Services, v)
 		return nil
-	}, `SELECT version_id,service_name,app,tier,depends_on,deploy_mode,template_ref,`+doc+`,
+	}, `SELECT version_id,service_name,app,tier,depends_on,deploy_mode,template_ref,template_doc,
  artifact_refs,default_replicas,default_spec,deploy_timeout_seconds,failure_policy,checks,
  connection_name,sql_file,sql_rollback_file,sql_version,container_manifest
  FROM delivery_version_services WHERE version_id=ANY($1) ORDER BY version_id,position,service_name`, b.ids)

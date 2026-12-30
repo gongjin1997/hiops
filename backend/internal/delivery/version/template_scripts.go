@@ -98,6 +98,8 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 		return errors.New("模板与版本脚本的语言不一致")
 	}
 	cfg := st.Config
+	// 执行只引用版本脚本，模板摘要通过脚本摘要覆盖正文变化。
+	delete(cfg, "scriptContent")
 	cfg["scriptType"], cfg["scriptDigest"], cfg["scriptName"] = kind, sc.SHA256, sc.Name
 	cfg["hosts"] = "${TARGET_HOSTS}"
 	tpl.addParam(defs, contract.TemplateParam{Key: "TARGET_HOSTS", Type: "host", Required: true, Description: "目标部署主机"})

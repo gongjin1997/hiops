@@ -516,7 +516,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 	importDoc(`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
 	var good bool
 	err := h.DB.QueryRow(`SELECT template_doc->'parameters' @> '[{"key":"ZONE","defaultValue":"service-region"},{"key":"TARGET_HOSTS","type":"host"}]'
-	AND template_doc->>'version'='1.2'
+	AND template_doc->>'version'='1.2' AND NOT (template_doc#>'{steps,0,config}' ? 'scriptContent')
 	AND template_doc#>>'{steps,0,config,params,ZONE}'='${ZONE}'
 	AND NOT (template_doc#>'{steps,0,config,params}' ? 'PRIVATE')
 	AND template_doc::text NOT LIKE '%hidden-value%'
