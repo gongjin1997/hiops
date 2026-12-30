@@ -3,7 +3,7 @@ import { configLabelsQuery } from '@/lib/query/config'
 import type { Mode } from './model'
 import type { useStackSources } from './useStackSources'
 import M from './messages.json'
-import { Field, Hint, Notice, Radio, RadioGroup, Select } from '@/kit'
+import { Field, Hint, Radio, RadioGroup, Select } from '@/kit'
 
 type State = ReturnType<typeof useStackSources>
 type Props = {
@@ -66,7 +66,6 @@ export function SourceFields(props: Props) {
           {M.loading}
         </span>
       )}
-      {state.error && <Notice type="error">{state.error}</Notice>}
     </div>
   )
 }

@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -179,7 +178,13 @@ func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupReco
 	if !ok {
 		return RunGroupRecord{}, false
 	}
-	g, err := readRunGroup(r.Context(), scope.db, r.PathValue("id"), q.Get("version"))
+	tx, err := scope.snapshot(r.Context())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return RunGroupRecord{}, false
+	}
+	defer tx.Rollback()
+	plan, err := readGroupPlan(r.Context(), tx, r.PathValue("id"), q.Get("version"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "找不到这个运行组或版本")
 		return RunGroupRecord{}, false
@@ -188,6 +193,8 @@ func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupReco
 		httpx.ReadError(w, r, err)
 		return RunGroupRecord{}, false
 	}
+	g := *plan.group
+	g.Deployment = plan.describe()
 	return g, true
 }
 
@@ -277,8 +284,15 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 // writeRunGroup saves checked content. Each member keeps the template version
 // that is current now unless it names one.
 func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, g RunGroupRecord, action string, status int) {
-	templates, ok := memberTemplates(w, r, tx, g.Members, false)
-	if !ok {
+	templates, err := readMemberTemplates(r.Context(), tx, g.Members, false)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var fields httpx.FieldErrors
+	checkMembers(&fields, templates)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
 		return
 	}
 	for i, t := range templates {
@@ -295,13 +309,7 @@ func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.
 }
 
 // Report every missing template and version at its original member index.
-func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members []RunGroupMember, content bool) ([]TemplateRecord, bool) {
-	templates, err := readMemberTemplates(r.Context(), q, members, content)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return nil, false
-	}
-	var fields httpx.FieldErrors
+func checkMembers(fields *httpx.FieldErrors, templates []TemplateRecord) {
 	for i, t := range templates {
 		if t.ID == "" {
 			fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
@@ -309,11 +317,6 @@ func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members [
 			fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
 		}
 	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return nil, false
-	}
-	return templates, true
 }
 
 func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request) {
@@ -387,101 +390,4 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	if scope.commit(w, r, tx, "deploy.rungroup.delete", id, map[string]any{"name": g.Name}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 	}
-}
-
-// handleExecuteRunGroup starts all member templates as one run.
-func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	var in DeployRunGroupExecuteRequest
-	if !readBody(w, r, &in, true) {
-		return
-	}
-	ctx, id := r.Context(), r.PathValue("id")
-	group, err := readRunGroup(ctx, scope.db, id, in.Version)
-	if errors.Is(err, sql.ErrNoRows) && in.Version != "" {
-		if _, err = runGroupHeader(ctx, scope.db, id, ""); err == nil {
-			httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
-			return
-		}
-	}
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	if in.ExpectedRevision != "" && in.ExpectedRevision != group.Revision {
-		writeFailure(w, r, errRevision)
-		return
-	}
-	templates, ok := memberTemplates(w, r, scope.db, group.Members, true)
-	if !ok {
-		return
-	}
-	plan := stackPlan{group: &group, templates: templates, members: group.Members}
-	if runsOnHostsOrAPI(templates) {
-		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		plan.confirm = &in.ConfirmEnvironment
-	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var fields httpx.FieldErrors
-	params := mergeRunGroupMemberParams(&fields, templates)
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
-		values: contract.ResolveStackParameters(&fields, params, in.Parameters), definitions: indexParams(params, nil)}
-	ends := map[string][]string{}
-	for i, m := range group.Members {
-		var before []string
-		for j, dep := range m.DependsOn {
-			steps, ok := ends[dep]
-			if !ok {
-				fields.Add(fmt.Sprintf("members[%d].dependsOn[%d]", i, j), "前置成员没有可执行步骤，请调整依赖")
-				continue
-			}
-			before = append(before, steps...)
-		}
-		graph := contract.NewStepGraph(before)
-		part, err := s.deploymentSpecs(r, builder, &fields, availability, templates[i], i+1, m.Key+":", graph)
-		if err != nil {
-			repositoryStepError(w, err)
-			return
-		}
-		if len(part) > 0 {
-			// P-05: a dependent member waits for every open end of this one.
-			ends[m.Key] = graph.Ends()
-		}
-		plan.steps = append(plan.steps, part...)
-	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return
-	}
-	if len(plan.steps) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "运行组未包含可执行步骤")
-		return
-	}
-	plan.stack = StackRecord{StackInfo: StackInfo{Name: stackName(in.Name, group.Name), RunGroupID: id, RunGroupVersion: group.Version, RunGroupName: group.Name,
-		ServiceName: strings.TrimSpace(in.ServiceName)}, Parameters: builder.stackParameters()}
-	s.admitStack(w, r, scope, plan)
-}
-
-func runsOnHostsOrAPI(templates []TemplateRecord) bool {
-	if includesAPI(templates) {
-		return true
-	}
-	for _, t := range templates {
-		for _, st := range t.Steps {
-			if !st.Disable && hoststep.Fields(st.Type) != nil {
-				return true
-			}
-		}
-	}
-	return false
 }

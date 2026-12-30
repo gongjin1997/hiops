@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"hiops/internal/deploy/contract"
 
 	"hiops/internal/deploy/api/listpage"
@@ -53,16 +52,6 @@ type DeployRunGroupCreateRequest struct {
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
 
-// DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{environment}/deploy/run-groups/{id}/execute (G01).
-type DeployRunGroupExecuteRequest struct {
-	ExpectedRevision   string                     `json:"expectedRevision,omitempty" label:"核对的运行组修订" desc:"从运行组详情读取，已变更则拒绝启动"`
-	Version            string                     `json:"version,omitempty" label:"运行组版本" maxLength:"64" desc:"省略时启动当前版本"`
-	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
-	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`
-	Parameters         map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值" desc:"按成员模板声明的参数键提供字符串、布尔或主机列表值"`
-	ConfirmEnvironment string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行含主机或接口调用步骤时须填写当前环境名称"`
-}
-
 // TemplateRecord is one version of a deployment template.
 type TemplateRecord struct {
 	ID              string                   `json:"id"`
@@ -88,6 +77,7 @@ type RunGroupMember struct {
 
 // RunGroupRecord represents a composite run group executed as one kernel DAG run.
 type RunGroupRecord struct {
+	Deployment  *GroupDeployment `json:"deployment,omitempty" label:"所选版本与成员的部署预览"`
 	ID          string           `json:"id" label:"运行组编号"`
 	Name        string           `json:"name" label:"运行组名称" required:"true"`
 	Description string           `json:"description,omitempty" label:"运行组描述"`

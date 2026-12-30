@@ -33,10 +33,15 @@ export const versionHref = (env: string, id: string, version: string, revision?:
       enc(version) +
       (revision === undefined ? '' : '/revisions/' + enc(revision)),
   )
-export const deployHref = (env: string, id: string, version: string) =>
+export const deployHref = (env: string, id: string, version: string, templateKind?: 'group') =>
   envHref(
     env,
-    'apps/records/new?' + new URLSearchParams({ templateId: id, templateVersion: version }),
+    'apps/records/new?' +
+      new URLSearchParams({
+        templateId: id,
+        templateVersion: version,
+        ...(templateKind ? { templateKind } : {}),
+      }),
   )
 
 export function validVersion(value: string) {

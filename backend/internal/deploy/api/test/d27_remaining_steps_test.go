@@ -415,7 +415,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		prefix, path string
 		body         stepMap
-	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/run-groups/" + group.ID + "/execute", stepMap{}}} {
+	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/stacks", stepMap{"templateKind": "group", "templateId": group.ID}}} {
 		var stack deployapi.StackRecord
 		h.API(http.MethodPost, base+tc.path, tc.body, http.StatusAccepted, &stack)
 		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)

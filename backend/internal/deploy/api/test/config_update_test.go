@@ -442,12 +442,12 @@ func TestUpdateConfigGroupAndComponentPostgres(t *testing.T) {
 	id := configSave(t, h, stepMap{"name": "via-component", "steps": expanded.Steps, "parameters": defs})
 	var group api.RunGroupRecord
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "batch group", "members": []stepMap{{"key": "left", "templateId": id}}}, 201, &group, nil)
-	runPath := base + "/run-groups/" + group.ID + "/execute"
-	inputs := stepMap{"parameters": stepMap{"enabled": false}}
+	runPath := base + "/stacks"
+	inputs := stepMap{"templateKind": "group", "templateId": group.ID, "parameters": stepMap{"enabled": false}}
 	privateID := configSave(t, h, stepMap{"name": "protected-parameter", "steps": []stepMap{{"type": "startStep", "name": "control"}}, "parameters": []stepMap{{"key": "enabled", "type": "bool", "sensitive": true}}})
 	var protected api.RunGroupRecord
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "mixed", "members": []stepMap{{"templateId": id}, {"templateId": privateID}}}, 201, &protected, nil)
-	badStep(t, h, "POST", base+"/run-groups/"+protected.ID+"/execute", inputs, "members[0].steps[0].config.configs[0].value")
+	badStep(t, h, "POST", runPath, stepMap{"templateKind": "group", "templateId": protected.ID, "parameters": inputs["parameters"]}, "members[0].steps[0].config.configs[0].value")
 	writeFixture(t, db, `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='first'`)
 	before := deploymentState(t, db)
 	badStep(t, h, "POST", runPath, inputs, "members[0].steps[0].config.configs[0].itemId")

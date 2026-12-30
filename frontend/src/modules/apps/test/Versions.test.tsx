@@ -495,6 +495,21 @@ it('建栈显式未知版本禁止提交', async () => {
   expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
   expect(read(tpl)).toHaveLength(0)
 })
+const groupDeploy = {
+  revision: 'resolved',
+  members: [
+    {
+      key: 'a',
+      templateId: 't',
+      templateName: '甲模板',
+      templateVersion: 'v1',
+      templateRevision: 'rev',
+    },
+  ],
+  parameters: [],
+  parameterMembers: {},
+  steps: [{ key: 'a:start', name: '第一版启动', type: 'startStep', disable: false }],
+}
 it('成员引用的版本不存在时写明，不拿别的版本顶替', async () => {
   const group = { id: 'g', name: '运行组甲', version: 'g1', revision: 'r1' }
   mount('run-groups', (r) => {
@@ -502,6 +517,7 @@ it('成员引用的版本不存在时写明，不拿别的版本顶替', async (
     if (r.path === '/run-groups/g')
       return json({
         ...group,
+        deployment: { ...groupDeploy, issues: ['找不到成员模板，请刷新后重新选择'] },
         members: [
           { key: 'a', templateId: 't', templateVersion: 'v1' },
           { key: 'c', templateId: 't', templateVersion: 'gone' },
@@ -674,18 +690,28 @@ it('运行组提交选定组版本，失败保留输入', async () => {
     if (r.method === 'POST') return fail(409, '运行组已更改')
     if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 1 }] })
     if (r.path === '/run-groups/g')
-      return json({ ...group, members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }] })
+      return json({
+        ...group,
+        deployment: groupDeploy,
+        members: [{ key: 'a', templateId: 't', templateVersion: 'v1' }],
+      })
   })
   await click('启动执行')
-  const d = within((await screen.findByText('第一版启动')).closest<HTMLElement>('[role=dialog]')!)
-  change(d.getByLabelText('堆栈名称'), '不重复执行')
-  fireEvent.click(d.getByRole('button', { name: '启动执行' }))
-  await d.findByText('运行组已更改')
-  expect(d.getByDisplayValue('不重复执行')).toBeTruthy()
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: '开始部署' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
+  change(screen.getByLabelText('堆栈名称'), '不重复执行')
+  await click('开始部署')
+  await screen.findByText(/配置或模板已经变化/)
+  expect(screen.getByDisplayValue('不重复执行')).toBeTruthy()
   expect(writes()).toHaveLength(1)
   expect(writes()[0].body).toEqual({
-    version: 'g1',
-    expectedRevision: 'r1',
+    templateKind: 'group',
+    templateId: 'g',
+    templateVersion: 'g1',
+    templateRevision: 'resolved',
     name: '不重复执行',
     parameters: {},
   })

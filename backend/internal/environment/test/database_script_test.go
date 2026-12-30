@@ -98,7 +98,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	}
 	var g deployapi.RunGroupRecord
 	databaseRequest(t, h, "POST", base+"/run-groups", deployapi.DeployRunGroupCreateRequest{Name: "本地运行组", Members: []deployapi.RunGroupMember{{TemplateID: saved.ID}}}, 201, &g)
-	databaseRequest(t, h, "POST", base+"/run-groups/"+g.ID+"/execute", map[string]any{}, 202, nil)
+	databaseRequest(t, h, "POST", base+"/stacks", map[string]any{"templateKind": "group", "templateId": g.ID}, 202, nil)
 	in.Name = "已改名"
 	in.Revision = d.Revision
 	in.Password = ""
@@ -108,7 +108,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 1, "template": tpl}, ref)
 	expectField("POST", base+"/components", map[string]any{"name": tpl.Name, "code": "database", "steps": tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
-	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
+	expectField("POST", base+"/stacks", map[string]any{"templateKind": "group", "templateId": g.ID}, "members[0]."+ref)
 	// Dispatch a previously admitted step after the registration was renamed.
 	exec := h.Server.Execution
 	req := execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindTemplate, Name: "已改名", Actor: "initial-admin", SourceRef: saved.ID,

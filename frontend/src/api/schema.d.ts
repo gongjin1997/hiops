@@ -1158,15 +1158,6 @@ export interface DeployRunGroupCreateRequest {
   name: string;
 }
 
-export interface DeployRunGroupExecuteRequest {
-  confirmEnvironment?: string;
-  expectedRevision?: string;
-  name?: string;
-  parameters?: Record<string, unknown>;
-  serviceName?: string;
-  version?: string;
-}
-
 export interface DeployRunGroupList {
   items: RunGroupSummary[];
   page: number;
@@ -1198,6 +1189,7 @@ export interface DeployStackCreateRequest {
   parameters?: Record<string, unknown>;
   serviceName?: string;
   templateId: string;
+  templateKind?: "template" | "group";
   templateRevision?: string;
   templateVersion?: string;
 }
@@ -1824,6 +1816,15 @@ export interface GatewayRuleList {
 export interface GatewayUpstreamList {
   items?: Upstream[];
   total: number;
+}
+
+export interface GroupDeployment {
+  issues?: string[];
+  members: StackMember[];
+  parameterMembers?: Record<string, string[]>;
+  parameters: TemplateParam[];
+  revision: string;
+  steps: TemplateStep[];
 }
 
 export interface HistoryChange {
@@ -3452,6 +3453,7 @@ export interface RunGroupMember {
 }
 
 export interface RunGroupRecord {
+  deployment?: GroupDeployment;
   description?: string;
   id: string;
   members: RunGroupMember[];
@@ -4080,6 +4082,7 @@ export interface StackParameterPreviewRequest {
   manualKeys: string[];
   serviceName?: string;
   templateId: string;
+  templateKind?: "template" | "group";
   templateRevision: string;
   templateVersion: string;
 }
@@ -5000,9 +5003,6 @@ export interface APIPaths {
     delete: { operationId: "deleteDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/deploy/run-groups/{id}/execute": {
-    post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/run-groups/{id}/versions": {
     get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };

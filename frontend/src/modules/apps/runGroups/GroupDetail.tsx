@@ -5,9 +5,11 @@ import { useState } from 'react'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import type { RunGroup } from '../api'
-import { StoredGroup } from '../versions/GroupVersions'
+import { GroupDiagram } from '../sections/GroupDiagram'
+import { deploymentGraph } from '../groupGraph'
+import M from '../templatePicker/messages.json'
 import V from '../versions/messages.json'
-import { GroupVersionSelect } from './GroupVersionSelect'
+import { VersionSelect } from '../versions/VersionControls'
 import { useGroupAt, useGroupVersions } from './requests'
 import {
   Button,
@@ -15,6 +17,7 @@ import {
   DataTable,
   ErrorState,
   FormSection,
+  Hint,
   Loading,
   Mono,
   Notice,
@@ -30,7 +33,7 @@ const C = T.groupVersionCols
 export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
   const versions = useGroupVersions(env, group.id)
   const [version, setVersion] = useState(group.version)
-  const { history, members, query } = useGroupAt(env, group, version)
+  const { history, deployment, query } = useGroupAt(env, group, version)
   const columns: Column<RunGroupVersionRow>[] = [
     {
       key: 'version',
@@ -86,14 +89,29 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
   ]
   return (
     <div className="flex flex-col gap-4">
-      <GroupVersionSelect list={versions} value={version} onChange={setVersion} />
+      {(versions.data?.items.length ?? 0) > 1 && (
+        <VersionSelect
+          list={versions}
+          label={T.execVersion}
+          version={version}
+          onChange={setVersion}
+        />
+      )}
       {history && <Notice>{T.groupHistory(version)}</Notice>}
       {query.error ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : members ? (
-        <StoredGroup key={version} env={env} members={members} />
-      ) : (
+      ) : query.isLoading ? (
         <Loading />
+      ) : deployment ? (
+        <>
+          <Hint>{V.groupRule}</Hint>
+          {!!deployment.issues?.length && (
+            <Notice type="error">{deployment.issues.join(msg.common.listSep)}</Notice>
+          )}
+          <GroupDiagram key={version} columns={deploymentGraph(deployment)} />
+        </>
+      ) : (
+        <Notice type="warning">{M.invalidGroup}</Notice>
       )}
       <FormSection topic="versions">{T.groupVersions}</FormSection>
       <DataTable<RunGroupVersionRow>

@@ -28,11 +28,10 @@ func init() {
 			"DELETE /environments/{environment}/deploy/templates/{id}/versions/{version}": {QueryParameters: []map[string]any{
 				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
 			}},
-			"POST /environments/{environment}/deploy/templates/{id}/save-as":  {SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/templates/import":        {SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups":              {SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups/{id}/execute": {SuccessStatus: "202"},
-			"POST /environments/{environment}/deploy/stacks":                  {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
+			"POST /environments/{environment}/deploy/templates/{id}/save-as": {SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/templates/import":       {SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/run-groups":             {SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/stacks":                 {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 
 			"GET " + sqlfiles.KittingRoute: sqlfiles.KittingOperation(),
 			"GET " + sqlfiles.Route: {
@@ -145,7 +144,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployRunGroupVersions", Summary: "查询运行组版本及部署次数", Response: RunGroupVersionList{}}, s.handleRunGroupVersions)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleUpdateRunGroup)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", RequestOptional: true, Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: stackparams.Route, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Tag: "deploy",

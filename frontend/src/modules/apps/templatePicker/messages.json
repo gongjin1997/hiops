@@ -1,5 +1,11 @@
 {
   "title": "模板与版本",
+  "single": "部署模板",
+  "group": "组合模板",
+  "groupSearch": "搜索组合模板名称",
+  "groupRule": "本次部署使用所选版本的全部成员。成员有更新时，请刷新后重新核对。",
+  "memberCount": "成员数",
+  "invalidGroup": "没有读到这个组合模板的完整成员，请刷新后重试。",
   "choose": "选择模板",
   "switch": "更换模板",
   "changeLabel": "更换部署模板",

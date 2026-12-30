@@ -96,7 +96,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		},
 	}, http.StatusCreated, &rg)
 	var rgStack deployapi.StackRecord
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups/"+rg.ID+"/execute", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks", map[string]any{"templateKind": "group", "templateId": rg.ID,
 		"name":        "组合运行组堆栈",
 		"serviceName": "erp-suite",
 	}, http.StatusAccepted, &rgStack)
@@ -195,7 +195,6 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{environment}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
 		"POST /environments/{environment}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
 		"POST /environments/{environment}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
-		"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
 		"POST /environments/{environment}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "ResolutionInput", required: false},
 	}

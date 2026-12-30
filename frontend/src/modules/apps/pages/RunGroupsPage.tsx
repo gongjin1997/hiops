@@ -12,7 +12,8 @@ import { useAction } from '@/lib/query/action'
 import { appsKeys, usePagedRunGroups } from '../api'
 import { GroupDetail } from '../runGroups/GroupDetail'
 import { GroupEditor } from '../runGroups/GroupEditor'
-import { GroupStart } from '../runGroups/GroupStart'
+import { useNavigate } from '@/lib/router'
+import { deployHref } from '../versions/requests'
 import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
   Button,
@@ -31,7 +32,7 @@ import {
 
 const T = msg.apps.templates
 
-type Selected = { kind: 'detail' | 'edit' | 'start'; group: RunGroupSummary }
+type Selected = { kind: 'detail' | 'edit'; group: RunGroupSummary }
 
 export function RunGroupsPage() {
   const env = useRequiredEnvId()
@@ -39,6 +40,7 @@ export function RunGroupsPage() {
 }
 
 function RunGroups({ env }: { env: string }) {
+  const navigate = useNavigate()
   const perms = usePermissions(env)
   const confirm = useConfirm()
   const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
@@ -102,7 +104,7 @@ function RunGroups({ env }: { env: string }) {
             canExec && {
               key: 'exec',
               label: T.execute,
-              onClick: () => setOpen({ kind: 'start', group }),
+              onClick: () => navigate(deployHref(env, group.id, group.version, 'group')),
             },
             canWrite && {
               key: 'edit',
@@ -179,7 +181,6 @@ function GroupPanel({
   const group = detail.data
   if (group && !detail.error) {
     if (selected.kind === 'edit') return <GroupEditor env={env} group={group} onClose={onClose} />
-    if (selected.kind === 'start') return <GroupStart env={env} group={group} onClose={onClose} />
   }
   return (
     <FormDrawer

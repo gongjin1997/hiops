@@ -106,12 +106,11 @@ func TestPlatformAPIAdmissionAndExecution(t *testing.T) {
 				if json.Unmarshal(g, &group) != nil || group.ID == "" {
 					t.Fatal("group creation failed")
 				}
-				path = "deploy/run-groups/" + group.ID + "/execute"
-				invokeAPI(t, mux, "POST", path, apiMap{"confirmEnvironment": "wrong"}, 422)
+				invokeAPI(t, mux, "POST", path, apiMap{"templateKind": "group", "templateId": group.ID, "confirmEnvironment": "wrong"}, 422)
 				if f.sends.Load() != 0 || f.runs() != 0 {
 					t.Fatal("group bypassed environment confirmation")
 				}
-				request = apiMap{"confirmEnvironment": apiEnv}
+				request = apiMap{"templateKind": "group", "templateId": group.ID, "confirmEnvironment": apiEnv}
 				wantStep = "m1:invoke"
 			}
 			raw = invokeAPI(t, mux, "POST", path, request, 202)
@@ -582,7 +581,7 @@ func TestPlatformAPIGroupPolicy(t *testing.T) {
 		t.Fatal("missing group")
 	}
 	f.setLevel(perm.LevelRead)
-	body := invokeAPI(t, mux, "POST", "deploy/run-groups/"+group.ID+"/execute", apiMap{}, 422)
+	body := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateKind": "group", "templateId": group.ID}, 422)
 	if !bytes.Contains(body, []byte("members[0].steps[0].config.apiUrl")) || bytes.Contains(body, []byte(testMarker)) {
 		t.Fatal("group authorization field mismatch")
 	}
@@ -719,7 +718,7 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	if json.Unmarshal(rawRG, &rg) != nil || rg.ID == "" {
 		t.Fatal("decode run group failed")
 	}
-	rawExec := invokeAPI(t, mux, "POST", "deploy/run-groups/"+rg.ID+"/execute", apiMap{
+	rawExec := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateKind": "group", "templateId": rg.ID,
 		"parameters": apiMap{"envTag": "staging-x", "deploySecret": secretVal},
 	}, 202)
 	var rgStack api.StackRecord

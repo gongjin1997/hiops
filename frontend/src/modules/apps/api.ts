@@ -6,7 +6,6 @@ import type {
   ComponentRecord,
   ComponentUpdate,
   ComponentVersion,
-  DeployRunGroupExecuteRequest,
   DeployRunGroupList,
   DeployStackCreateRequest,
   DeployStepTypeList,
@@ -22,7 +21,7 @@ import type {
   TemplateRecord,
   TemplateStep as WireStep,
 } from '@/api/schema'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { detailInterval } from '@/lib/executions/state'
@@ -68,12 +67,17 @@ export type ListQuery = { page: number; pageSize: number; q?: string }
 // 两张列表和两处模板选择共用。页码、搜索和总数都由服务端给出。
 type DeployPages = { templates: DeployTemplateList; 'run-groups': DeployRunGroupList }
 
-function useDeployPage<K extends keyof DeployPages>(env: string, collection: K, query: ListQuery) {
+export function useDeployPage<K extends keyof DeployPages>(
+  env: string,
+  collection: K,
+  query: ListQuery,
+) {
   return useQuery({
     queryKey: [env, 'apps', collection, 'page', query],
     queryFn: ({ signal }) =>
       api.get<DeployPages[K]>(envApi(env, '/deploy/' + collection), { query, signal }),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      query?.queryKey[2] === collection ? previous : undefined,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -172,16 +176,6 @@ export const createRunGroup = (
   body: { name: string; description?: string; members: RunGroupMember[] },
   idempotencyKey: string,
 ) => api.post<RunGroup>(envApi(env, '/deploy/run-groups'), body, { idempotencyKey })
-
-export const executeRunGroup = (
-  env: string,
-  id: string,
-  body: DeployRunGroupExecuteRequest,
-  idempotencyKey: string,
-) =>
-  api.post<StackRecord>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, {
-    idempotencyKey,
-  })
 
 // ───────────── 堆栈与堆栈运维 ─────────────
 

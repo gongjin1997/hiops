@@ -2,10 +2,7 @@ import { useQueries } from '@tanstack/react-query'
 
 import type { DeployTemplate, RunGroupMember } from '../api'
 import { groupPreview } from '../groupGraph'
-import { GroupDiagram } from '../sections/GroupDiagram'
 import { templateOptions } from './requests'
-import L from './messages.json'
-import { Hint, Loading } from '@/kit'
 
 /** 每个模板版本只读一次，预览、参数和启动条件共用同一份成员绑定。 */
 export function useGroupPreview(env: string, members: RunGroupMember[]) {
@@ -29,16 +26,5 @@ export function useGroupPreview(env: string, members: RunGroupMember[]) {
     columns,
     loading: details.some((item) => item.isFetching),
     missing: bound.some((m) => !m.template),
-    runnable: columns.length > 0 && columns.every((col) => !col.error),
   }
-}
-
-export function StoredGroup({ env, members }: { env: string; members: RunGroupMember[] }) {
-  const { columns, loading } = useGroupPreview(env, members)
-  return (
-    <>
-      <Hint>{L.groupRule}</Hint>
-      {loading ? <Loading /> : <GroupDiagram columns={columns} />}
-    </>
-  )
 }

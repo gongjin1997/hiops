@@ -582,7 +582,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		"name": "ord-rg", "members": []stepMap{{"key": "m1", "templateId": ordTpl.ID}},
 	}, http.StatusCreated, &ordRG)
 	var ordRGStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/run-groups/"+ordRG.ID+"/execute", stepMap{}, http.StatusAccepted, &ordRGStack)
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateKind": "group", "templateId": ordRG.ID}, http.StatusAccepted, &ordRGStack)
 	if ordRGStack.Status != execution.StatusSucceeded {
 		t.Fatalf("ordinary SQL run-group failed: status=%s run=%+v", ordRGStack.Status, ordRGStack.Run)
 	}

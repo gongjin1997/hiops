@@ -32,13 +32,16 @@ type StackMember struct {
 
 // stackPlan is a deployment that passed every check that needs no lock.
 type stackPlan struct {
+	fields    httpx.FieldErrors
+	params    []contract.TemplateParam
+	revision  string
 	selection *stackSelection
 	group     *RunGroupRecord
 	stack     StackRecord
 	templates []TemplateRecord
 	members   []RunGroupMember
 	steps     []execution.StepSpec
-	confirm   *string
+	confirm   string
 }
 
 type stackSelection struct {
@@ -60,14 +63,14 @@ func (s *Service) handleStackParameterPreview(w http.ResponseWriter, r *http.Req
 	if !readBody(w, r, &req, false) || !req.Validate(w) {
 		return
 	}
-	if _, preview, _, ok := s.selectStackParameters(w, r, scope, req, ""); ok {
+	if _, preview, ok := s.prepareStack(w, r, scope, req, true, ""); ok {
 		httpx.WriteJSON(w, http.StatusOK, preview)
 	}
 }
 
 // Pin the template, the authorization decisions and all selected sources to
 // one snapshot. The locked admission repeats the checks before persistence.
-func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, expected string) (tpl TemplateRecord, preview stackparams.StackParameterPreview, selection *stackSelection, ok bool) {
+func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, sources bool, expected string) (plan stackPlan, preview stackparams.StackParameterPreview, ok bool) {
 	ctx := r.Context()
 	tx, err := scope.snapshot(ctx)
 	if err != nil {
@@ -75,28 +78,42 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer tx.Rollback()
-	tpl, err = readTemplate(ctx, tx, req.TemplateID, req.TemplateVersion, "")
-	if err == nil && tpl.ReadOnly {
-		err = sql.ErrNoRows
-	}
+	plan, err = readStackPlan(ctx, tx, req.TemplateID, req.TemplateVersion, req.TemplateKind == stackparams.Group)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	if tpl.Revision != req.TemplateRevision {
-		stackparams.Changed(w)
+	if req.TemplateRevision != "" && plan.revision != req.TemplateRevision {
+		if sources {
+			stackparams.Changed(w)
+		} else {
+			writeFailure(w, r, errRevision)
+		}
 		return
 	}
-	defs := make([]stackparams.Definition, 0, len(tpl.Parameters))
-	for _, p := range tpl.Parameters {
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
+		return
+	}
+	if !sources {
+		return plan, preview, true
+	}
+	for _, t := range plan.templates {
+		if t.ReadOnly {
+			writeFailure(w, r, sql.ErrNoRows)
+			return
+		}
+	}
+	defs := make([]stackparams.Definition, 0, len(plan.params))
+	for _, p := range plan.params {
 		d := stackparams.Definition{Key: p.Key, Kind: p.Type, Sensitive: p.Sensitive}
 		if !d.Sensitive {
 			d.Default = p.DefaultValue
 		}
 		defs = append(defs, d)
 	}
-	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Env: scope.env, Request: req}, defs: defs, revision: expected}
-	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.CredentialKey, expected, false)
+	plan.selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Env: scope.env, Request: req}, defs: defs, revision: expected}
+	preview, ok = plan.selection.binding.Resolve(w, ctx, tx, defs, s.CredentialKey, expected, false)
 	return
 }
 
@@ -109,20 +126,8 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in, false) {
 		return
 	}
-	if strings.TrimSpace(in.TemplateID) == "" {
-		httpx.FailField(w, "templateId", "请选择部署模板")
-		return
-	}
-	ctx := r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	var tpl TemplateRecord
-	var fields httpx.FieldErrors
-	var selection *stackSelection
+	req := in.Selection()
 	if in.WithSources() {
-		req := in.Selection()
 		if !req.Validate(w) {
 			return
 		}
@@ -130,71 +135,62 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			httpx.FailField(w, "parameterSourceRevision", "请先刷新参数")
 			return
 		}
-		var preview stackparams.StackParameterPreview
-		tpl, preview, selection, ok = s.selectStackParameters(w, r, scope, req, in.ParameterSourceRevision)
-		if !ok {
-			return
-		}
-		in.Parameters = preview.Values(&fields, in.Parameters)
-		if fields.Any() {
-			httpx.FailFields(w, fields.List())
-			return
-		}
-	} else {
-		var err error
-		if tpl, err = readTemplate(ctx, scope.db, in.TemplateID, in.TemplateVersion, ""); err == nil && in.TemplateRevision != "" && in.TemplateRevision != tpl.Revision {
-			err = errRevision
-		}
-		if err != nil {
-			writeFailure(w, r, err)
-			return
-		}
-	}
-	if len(tpl.Steps) == 0 {
-		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
+	} else if !req.ValidTemplate(w) {
 		return
+	}
+	ctx := r.Context()
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	plan, preview, ok := s.prepareStack(w, r, scope, req, in.WithSources(), in.ParameterSourceRevision)
+	if !ok {
+		return
+	}
+	if plan.selection != nil {
+		in.Parameters = preview.Values(&plan.fields, in.Parameters)
+		if plan.fields.Any() {
+			httpx.FailFields(w, plan.fields.List())
+			return
+		}
 	}
 	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
-		definitions: indexParams(tpl.Parameters, nil), values: contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
-	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", contract.NewStepGraph(nil))
+	plan.confirm = in.ConfirmEnvironment
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{},
+		definitions: indexParams(plan.params, nil), values: contract.ResolveStackParameters(&plan.fields, plan.params, in.Parameters)}
+	err = plan.walk(func(t TemplateRecord, index int, prefix string, g *contract.StepGraph) (int, error) {
+		steps, err := s.deploymentSpecs(r, builder, &plan.fields, availability, t, index, prefix, g)
+		plan.steps = append(plan.steps, steps...)
+		return len(steps), err
+	})
 	if err != nil {
 		repositoryStepError(w, err)
 		return
 	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
 		return
 	}
-	// Stack readers may lack configuration or delivery read rights. Never
-	// copy automatically loaded source values to the public stack or replay.
-	public := builder.stackParameters()
-	if selection != nil {
-		public = nil
+	if len(plan.steps) == 0 {
+		httpx.FailField(w, "steps", "模板没有启用的步骤，无法启动")
+		return
 	}
-	s.admitStack(w, r, scope, stackPlan{
-		selection: selection,
-		stack: StackRecord{StackInfo: StackInfo{
-			Name: stackName(in.Name, tpl.Name), TemplateID: tpl.ID, TemplateName: tpl.Name,
-			TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision,
-			ServiceName: strings.TrimSpace(in.ServiceName)}, SourceVersionID: tpl.SourceVersionID, Parameters: public,
-		},
-		templates: []TemplateRecord{tpl},
-		members:   []RunGroupMember{{TemplateID: tpl.ID, TemplateVersion: in.TemplateVersion}},
-		steps:     steps, confirm: &in.ConfirmEnvironment,
-	})
+	plan.stack.Name = stackName(in.Name, plan.stack.Name)
+	plan.stack.ServiceName = req.ServiceName
+	// 读取堆栈不代表能查看配置，自动来源的值不复制到公开的堆栈参数。
+	if plan.selection == nil {
+		plan.stack.Parameters = builder.stackParameters()
+	}
+	s.admitStack(w, r, scope, plan)
 }
 
-// admitStack starts a checked deployment. The checks before it may query other
-// services, so they run without the lock. Under the lock every selection is
-// resolved again, including each choice of "the current version".
 func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envScope, plan stackPlan) {
 	ctx := r.Context()
-	tx := scope.begin(w, r, perm.PermDeployStackExecute, plan.confirm)
+	tx := scope.begin(w, r, perm.PermDeployStackExecute, &plan.confirm)
 	if tx == nil {
 		return
 	}
@@ -216,12 +212,6 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		return
 	}
 	if plan.group != nil {
-		for i, t := range plan.templates {
-			st.Members = append(st.Members, StackMember{
-				Key: plan.members[i].Key, TemplateID: t.ID, TemplateName: t.Name,
-				TemplateVersion: t.Version, TemplateRevision: t.Revision, SourceVersionID: t.SourceVersionID,
-			})
-		}
 		action = "deploy.rungroup.execute"
 		binding = map[string]any{"runGroupId": st.RunGroupID, "runGroupVersion": st.RunGroupVersion, "members": st.Members}
 	}

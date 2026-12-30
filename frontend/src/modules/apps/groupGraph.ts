@@ -1,4 +1,4 @@
-import type { StackMember, Step } from '@/api/schema'
+import type { StackMember, Step, GroupDeployment } from '@/api/schema'
 import type { DeployTemplate, RunGroupMember } from './api'
 import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import L from './groupText.json'
@@ -111,7 +111,23 @@ export function groupPreview(
   })
 }
 
-// Use only the persisted run. A live template may have changed since launch.
+// 草稿、已保存的定义和待提交表单都使用同一份步骤顺序与成员绑定。
+export function deploymentGraph(deployment: GroupDeployment) {
+  return executionGraph(
+    deployment.steps.map((st, position) => ({
+      id: st.key ?? '',
+      stepKey: st.key ?? '',
+      name: st.name || st.key || st.type,
+      executorType: st.type,
+      dependsOn: st.dependsOn,
+      status: '',
+      position,
+    })),
+    deployment.members,
+  )
+}
+
+// 已启动的堆栈只使用当时的快照，不能用后来改过的模板补全。
 export function executionGraph(
   steps: Pick<
     Step,

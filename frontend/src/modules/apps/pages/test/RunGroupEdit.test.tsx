@@ -48,7 +48,26 @@ const members = [
   { key: 'one', templateId: 'a', templateVersion: 'v1' },
   { key: 'two', templateId: 'b', templateVersion: 'v2', dependsOn: ['one'] },
 ]
+function preview(chosen = members) {
+  return {
+    revision: 'compiled',
+    members: chosen.map((m, i) => ({
+      ...m,
+      templateName: [first, second][i].name,
+      templateRevision: 'rev',
+    })),
+    steps: chosen.map((m, i) => ({
+      key: m.key + ':s',
+      name: i ? '乙启动' : '甲启动',
+      type: 'startStep',
+      disable: false,
+    })),
+    parameters: [],
+    parameterMembers: {},
+  }
+}
 const group = {
+  deployment: preview(),
   id: 'g',
   name: '组合发布',
   description: '两个成员',
@@ -56,7 +75,13 @@ const group = {
   revision: 'r2',
   members,
 }
-const older = { ...group, description: '只有甲', version: 'v1', members: [members[0]] }
+const older = {
+  ...group,
+  description: '只有甲',
+  version: 'v1',
+  members: [members[0]],
+  deployment: preview([members[0]]),
+}
 const history = {
   runGroupId: 'g',
   currentVersion: 'v2',
@@ -277,26 +302,6 @@ it('删除先写明后果，带列表读到的修订；失败原因留在确认�
   ])
 })
 
-it('历史版本按该版成员填参数，启动时带上选定版本和运行组修订', async () => {
-  mount((r) => (r.method === 'POST' ? json({ id: 'st1' }, 202) : undefined))
-  fireEvent.click((await groupRow()).getByRole('button', { name: '启动执行' }))
-  const d = await dialogOf('启动运行组“组合发布”')
-  await d.findByText('运行参数')
-  expect(d.getByRole('group', { name: 'token' })).toBeTruthy()
-  fireEvent.mouseDown(d.getByRole('combobox', { name: '运行组版本' }))
-  fireEvent.click(await screen.findByText('v1', { selector: "[role='option'] *" }))
-  expect(await d.findByRole('group', { name: 'mode' })).toBeTruthy()
-  expect(d.queryByRole('group', { name: 'token' })).toBeNull()
-  fireEvent.click(d.getByRole('button', { name: '启动执行' }))
-  await waitFor(() => expect(writes()).toHaveLength(1))
-  expect(writes()[0]).toMatchObject({
-    method: 'POST',
-    path: '/run-groups/g/execute',
-    body: { version: 'v1', expectedRevision: 'r2' },
-  })
-  expect(calls.some((c) => c.path === '/run-groups/g' && c.search === '?version=v1')).toBe(true)
-})
-
 it('列表按需读取成员，读取失败时不打开编辑表单，重试后使用最新修订', async () => {
   let failed = true
   mount((r) =>
@@ -328,6 +333,8 @@ it('详情抽屉列出版本和部署次数，点查看切到历史版本，只�
   fireEvent.click(v1.getByRole('button', { name: '查看' }))
   expect(await d.findByText('正在看历史版本 v1，只读；启动执行时可以选它。')).toBeTruthy()
   expect(calls.some((c) => c.path === '/run-groups/g' && c.search === '?version=v1')).toBe(true)
+  expect(await d.findByRole('img', { name: /运行组编排图/ })).toBeTruthy()
+  expect(calls.some((c) => c.path.startsWith('/templates/'))).toBe(false)
   expect(writes()).toHaveLength(0)
 })
 

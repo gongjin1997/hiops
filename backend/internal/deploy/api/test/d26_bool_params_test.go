@@ -174,7 +174,7 @@ func TestTemplateParamsPostgres(t *testing.T) {
 		body stepMap
 	}{
 		"template": {base + "/stacks", stepMap{"templateId": created.ID}},
-		"group":    {base + "/run-groups/" + group.ID + "/execute", stepMap{}},
+		"group":    {base + "/stacks", stepMap{"templateKind": "group", "templateId": group.ID}},
 	} {
 		for _, tc := range []struct {
 			values stepMap

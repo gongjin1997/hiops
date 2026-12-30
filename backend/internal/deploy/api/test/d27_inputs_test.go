@@ -237,13 +237,13 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 	h.API("POST", base+"/run-groups", stepMap{"name": "pair", "members": []stepMap{{"templateId": tpl.ID, "key": "m"}}}, 201, &group)
 	params := stepMap{"nodes": []string{"one", "two"}}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": tpl.ID, "parameters": stepMap{"nodes": []string{"one"}}}, "steps[2].config.hosts")
-	badStep(t, h, "POST", base+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[2].config.hosts")
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID}, "members[0].steps[2].config.hosts")
 	for _, prefix := range []string{"", "m:"} {
 		var stack deployapi.StackRecord
 		if prefix == "" {
 			h.API("POST", base+"/stacks", stepMap{"templateId": tpl.ID, "parameters": params}, 202, &stack)
 		} else {
-			h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": params}, 202, &stack)
+			h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID, "parameters": params}, 202, &stack)
 		}
 		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 		if err != nil || len(run.Steps) != 4 || stack.Parameters["feature"] != "false" {
@@ -436,7 +436,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	h.API("POST", base+"/run-groups", stepMap{"name": "scoped keys", "members": []stepMap{
 		{"key": "a", "templateId": saved.ID}, {"key": "b", "templateId": saved.ID, "dependsOn": []string{"a"}},
 	}}, 201, &group)
-	runGroup := base + "/run-groups/" + group.ID + "/execute"
+	runGroup := base + "/stacks"
 	check := func(url string, body stepMap, keys []string) {
 		t.Helper()
 		var stack deployapi.StackRecord
@@ -458,7 +458,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 		h.API("POST", base+"/stacks/"+stack.ID+"/actions/cancel", nil, 200, nil)
 	}
 	check(base+"/stacks", stepMap{"templateId": saved.ID}, []string{"step-1", "s1"})
-	check(runGroup, stepMap{}, []string{"a:step-1", "a:s1", "b:step-1", "b:s1"})
+	check(runGroup, stepMap{"templateKind": "group", "templateId": group.ID}, []string{"a:step-1", "a:s1", "b:step-1", "b:s1"})
 	// A user key equal to a generated key is a duplicate.
 	last["key"] = "step-1"
 	last["dependsOn"] = []string{"missing"}
@@ -995,7 +995,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 			{"templateId": tpl.ID, "key": "m2", "dependsOn": []string{"m1"}},
 		},
 	}, 201, &sensGroup)
-	badStep(t, h, "POST", base+"/run-groups/"+sensGroup.ID+"/execute", stepMap{
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": sensGroup.ID,
 		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "SP608_A1_DUAL_OK"},
 	}, "members[1].steps[0].config.params.SP608_MARKER")
 

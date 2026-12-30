@@ -99,8 +99,12 @@ func read(t *testing.T, h *sampleproduct.ClusterHarness, in selection) preview {
 	return p
 }
 func submit(in selection, p preview, values obj) obj {
-	return obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": in.TemplateRevision,
+	out := obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": in.TemplateRevision,
 		"serviceName": in.ServiceName, "parameterSourceRevision": p.ParameterSourceRevision, "configLabelIds": in.ConfigLabelIDs, "name": "example", "parameters": values}
+	if in.TemplateKind != "" {
+		out["templateKind"] = in.TemplateKind
+	}
+	return out
 }
 func count(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()

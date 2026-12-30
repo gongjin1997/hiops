@@ -258,7 +258,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 		Name: "组合", Members: []deployapi.RunGroupMember{{TemplateID: a.ID}, {TemplateID: b.ID}},
 	}, http.StatusCreated, &group)
 	d := stepLibrary(t, h, h.EnvID, true, false, false)
-	rejectDeployment(t, h, db, base+"/run-groups/"+group.ID+"/execute", nil,
+	rejectDeployment(t, h, db, base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID},
 		stepIssue{"members[0].steps[3].type", 3, d["script"]}, stepIssue{"members[1].steps[3].type", 3, d["script"]},
 		stepIssue{"members[1].steps[4].type", 4, d["containerDeploy"]})
 	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": a.ID}, stepIssue{"steps[3].type", 3, d["script"]})
@@ -269,7 +269,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	stepLibrary(t, h, h.EnvID, true, true, true)
 	h.API(http.MethodPost, base+"/stacks", map[string]string{"templateId": a.ID}, http.StatusAccepted, nil)
 	var stack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/run-groups/"+group.ID+"/execute", nil, http.StatusAccepted, &stack)
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID}, http.StatusAccepted, &stack)
 	actions := base + "/stacks/" + stack.ID + "/actions/"
 	markNodesOffline(t, h)
 	d = stepLibrary(t, h, h.EnvID, false, true, true)
@@ -480,7 +480,7 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 	for _, tt := range []struct {
 		url, pre string
 		body     any
-	}{{"stacks", "", body}, {"run-groups/" + group.ID + "/execute", "members[0].", map[string]any{}}} {
+	}{{"stacks", "", body}, {"stacks", "members[0].", map[string]any{"templateKind": "group", "templateId": group.ID}}} {
 		before := deploymentState(t, env)
 		raw := request("POST", base+tt.url, tt.body, 422)
 		var rejected struct {

@@ -543,7 +543,7 @@ spec:
 			"name":    fmt.Sprintf("w05-bare-rg-%d", i),
 			"members": []stepMap{{"key": "m1", "templateId": tpl.ID, "templateVersion": "1.0.0"}},
 		}, http.StatusCreated, &group)
-		badStep(t, hBare, http.MethodPost, bareBase+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[0].type")
+		badStep(t, hBare, http.MethodPost, bareBase+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID}, "members[0].steps[0].type")
 	}
 	for _, table := range []string{"exec_runs", "ops_jobs", "ops_job_targets"} {
 		if n := w05CountTable(t, bareDB, `SELECT count(*) FROM `+table); n != 0 {

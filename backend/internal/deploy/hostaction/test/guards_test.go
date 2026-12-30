@@ -208,16 +208,16 @@ func TestD27ProductionPostgres(t *testing.T) {
 	f.register(list)
 	tpl := f.api("", "POST", "templates", doc{"name": "production", "version": "1", "steps": list}, 201)
 	group := f.api("", "POST", "run-groups", doc{"name": "group", "members": []doc{{"key": "app", "templateId": tpl["id"], "templateVersion": "1"}}}, 201)
-	path := "run-groups/" + group["id"].(string) + "/execute"
+	path := "stacks"
 	f.sql("UPDATE env_environments SET environment_class='production' WHERE id='main'")
 	var name string
 	if err := f.db.QueryRow("SELECT name FROM env_environments WHERE id='main'").Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 422)
-	f.api("", "POST", path, doc{"confirmEnvironment": "other"}, 422)
+	f.api("", "POST", path, doc{"templateKind": "group", "templateId": group["id"], "confirmEnvironment": "other"}, 422)
 	f.count("SELECT count(*) FROM exec_runs", 0)
-	st := f.api("", "POST", path, doc{"confirmEnvironment": name}, 202)
+	st := f.api("", "POST", path, doc{"templateKind": "group", "templateId": group["id"], "confirmEnvironment": name}, 202)
 	for _, host := range []string{"node-a", "node-b"} {
 		work := f.claim(host)
 		if work == nil {

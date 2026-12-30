@@ -102,3 +102,39 @@ it('运行组：两个成员可以用同一个模板的不同版本，只保存�
     { key: 'm2', templateId: 'a', templateVersion: 'v2', dependsOn: [] },
   ])
 })
+
+it('在新建部署直接选择组合模板，同编号的单模板不会被误选', async () => {
+  const g = { id: 'a', name: '准备环境', version: 'v2', revision: 'r', memberCount: 1 }
+  const { at } = mount('apps/records/new?templateId=a&templateVersion=v2', {
+    '/deploy/run-groups': { items: [g], total: 1 },
+    '/deploy/run-groups/a/versions': versions('a'),
+    '/deploy/run-groups/a': {
+      ...g,
+      members: [{ key: 'm', templateId: 'b', templateVersion: 'v1' }],
+      deployment: {
+        revision: 'resolved',
+        members: [
+          {
+            key: 'm',
+            templateId: 'b',
+            templateName: '网关',
+            templateVersion: 'v1',
+            templateRevision: 'b1',
+          },
+        ],
+        steps: [{ key: 'm:start', type: 'startStep', name: '准备数据库', disable: false }],
+        parameters: [],
+        parameterMembers: {},
+      },
+    },
+  })
+  await screen.findByText('a-v2')
+  fireEvent.click(await screen.findByRole('button', { name: M.changeLabel }))
+  const box = within(await screen.findByRole('dialog'))
+  await box.findByText('网关')
+  fireEvent.click(box.getByText(M.group))
+  fireEvent.click(await box.findByRole('button', { name: M.select + ' ' + g.name }))
+  expect(await screen.findByRole('img', { name: /运行组编排图/ })).toBeTruthy()
+  expect(screen.queryByText('a-v2')).toBeNull()
+  expect(at()).toBe('apps/records/new?templateId=a&templateVersion=v2&templateKind=group')
+})
