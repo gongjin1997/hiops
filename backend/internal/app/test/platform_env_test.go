@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/flow"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/testkit"
 	"net/http"
@@ -206,6 +207,22 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 	}
 	checkAccess := func(cookie *http.Cookie, want string) {
 		t.Helper()
+		req := iam.AuthzRequest{SubjectID: account.ID, ScopeType: perm.ScopeEnvironment, EnvID: env.ID, Permission: perm.PermOpsScriptWrite}
+		if cookie == admin {
+			req.SubjectID = "initial-admin"
+		}
+		checkDecision := func() {
+			t.Helper()
+			d, err := iam.Evaluate(ctx, s.DB, req)
+			if err != nil || d.Allowed != (want != "") || d.HasEnvBinding != (want != "") {
+				t.Errorf("scope %s, want level %q for %s, got %+v, err=%v", req.ScopeType, want, req.SubjectID, d, err)
+			}
+		}
+		checkDecision()
+		if cookie == member {
+			req.ScopeType, req.EnvID = perm.ScopePlatform, ""
+			checkDecision()
+		}
 		for _, suffix := range []string{"", "/permissions", "/navigation"} {
 			var access perm.EffectiveAccess
 			request("GET", testNativeAPI+"/me"+suffix+"?environment="+env.ID, nil, cookie, 200, &access)

@@ -78,59 +78,41 @@ type AuthzQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// UserEnvLevel reads a user's single environment level directly from iam_memberships (任务书 Z3 第 3 条).
+const liveMemberLevelsSQL = `SELECT m.level FROM iam_memberships m
+ JOIN env_environments e ON e.id=m.environment_id AND e.deleted_at IS NULL`
+const userEnvLevelSQL = liveMemberLevelsSQL + ` WHERE m.environment_id=$1 AND m.user_id=$2`
+
+// UserEnvLevel 只读取有效环境中的成员级别。软删除保留的成员行仅供历史记录使用。
 func UserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
-	return memberEnvLevel(ctx, q, `SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, envID, userID)
-}
-
-// liveUserEnvLevel is UserEnvLevel for the route authorizer: a membership in a
-// deleted environment (P6-15) no longer opens that environment's routes.
-func liveUserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
-	return memberEnvLevel(ctx, q, `SELECT m.level FROM iam_memberships m
- JOIN env_environments e ON e.id=m.environment_id AND e.deleted_at IS NULL
- WHERE m.environment_id=$1 AND m.user_id=$2`, envID, userID)
-}
-
-func memberEnvLevel(ctx context.Context, q AuthzQueryer, query, envID, userID string) (iamperm.Level, bool, error) {
 	if envID == "" || userID == "" {
 		return iamperm.LevelNone, false, nil
 	}
-	var raw string
-	err := q.QueryRowContext(ctx, query, envID, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return iamperm.LevelNone, false, nil
-	}
-	if err != nil {
-		return iamperm.LevelNone, false, err
-	}
-	lv, ok := iamperm.ParseMemberLevel(raw)
-	if !ok {
-		return iamperm.LevelNone, false, nil
-	}
-	return lv, true, nil
+	return memberEnvLevel(q.QueryRowContext(ctx, userEnvLevelSQL, envID, userID))
 }
 
 func userMaxEnvLevel(ctx context.Context, q AuthzQueryer, userID string) (iamperm.Level, bool, error) {
 	if userID == "" {
 		return iamperm.LevelNone, false, nil
 	}
-	var rank int
-	err := q.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(CASE level WHEN 'manage' THEN 3 WHEN 'operate' THEN 2 WHEN 'read' THEN 1 ELSE 0 END), 0)
-FROM iam_memberships WHERE user_id=$1`, userID).Scan(&rank)
-	if err != nil {
+	return memberEnvLevel(q.QueryRowContext(ctx, liveMemberLevelsSQL+` WHERE m.user_id=$1
+ ORDER BY CASE m.level WHEN 'manage' THEN 3 WHEN 'operate' THEN 2 WHEN 'read' THEN 1 ELSE 0 END DESC LIMIT 1`, userID))
+}
+
+func memberEnvLevel(row *sql.Row) (iamperm.Level, bool, error) {
+	var raw string
+	if err := row.Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return iamperm.LevelNone, false, nil
+	} else if err != nil {
 		return iamperm.LevelNone, false, err
 	}
-	switch rank {
-	case 3:
-		return iamperm.LevelManage, true, nil
-	case 2:
-		return iamperm.LevelOperate, true, nil
-	case 1:
-		return iamperm.LevelRead, true, nil
-	default:
-		return iamperm.LevelNone, false, nil
-	}
+	lv, ok := iamperm.ParseMemberLevel(raw)
+	return lv, ok, nil
+}
+
+func environmentExists(ctx context.Context, q AuthzQueryer, id string) (bool, error) {
+	var live bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&live)
+	return live, err
 }
 
 // Evaluate computes a simplified level-based IAM decision (任务书 2.3 / Z3).
@@ -161,8 +143,8 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 	}
 	if isPlatformAdmin {
 		if req.ScopeType != iamperm.ScopePlatform && req.EnvID != "" {
-			var envExists bool
-			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, req.EnvID).Scan(&envExists); err != nil {
+			envExists, err := environmentExists(ctx, q, req.EnvID)
+			if err != nil {
 				return AuthzDecision{}, err
 			}
 			if !envExists {
@@ -494,8 +476,8 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		memberLv := iamperm.LevelPlatform
 		if actor.IsAdmin {
 			if spec.PlatformPermission == "" {
-				var envExists bool
-				if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, envID).Scan(&envExists); err != nil {
+				envExists, err := environmentExists(r.Context(), s.DB, envID)
+				if err != nil {
 					httpx.ReadError(w, r, err)
 					return
 				}
@@ -508,7 +490,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		} else {
 			var hasMember bool
 			var err error
-			memberLv, hasMember, err = liveUserEnvLevel(r.Context(), s.DB, envID, actor.ID)
+			memberLv, hasMember, err = UserEnvLevel(r.Context(), s.DB, envID, actor.ID)
 			if err != nil {
 				httpx.ReadError(w, r, err)
 				return

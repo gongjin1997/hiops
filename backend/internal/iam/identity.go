@@ -226,7 +226,10 @@ func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project string, mini
 		}
 		return nil
 	}
-	lv, hasMember, err := memberEnvLevel(r.Context(), tx, `SELECT m.level FROM iam_memberships m JOIN env_environments e ON e.id=m.environment_id AND e.deleted_at IS NULL WHERE m.environment_id=$1 AND m.user_id=$2 FOR SHARE OF m,e`, project, actor)
+	if project == "" || actor == "" {
+		return &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
+	}
+	lv, hasMember, err := memberEnvLevel(tx.QueryRowContext(r.Context(), userEnvLevelSQL+` FOR SHARE OF m,e`, project, actor))
 	if err != nil {
 		return err
 	}
