@@ -80,9 +80,6 @@ export const NAV: NavGroup[] = [
         'delivery.project:read',
       ]),
       leaf('delivery.params', 'delivery.params', 'delivery/params', ['delivery.param:read']),
-      leaf('delivery.catalog', 'delivery.catalog', 'delivery/service-catalog', [
-        'delivery.project:read',
-      ]),
     ],
   },
   {

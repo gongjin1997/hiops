@@ -7,7 +7,7 @@ import { CodeEditor } from '@/domain/Code/Code'
 import { manifestKeys } from '@/domain/Manifests/requests'
 import { VersionChoice } from '@/domain/VersionChoice/VersionChoice'
 import { msg } from '@/i18n'
-import { envHref } from '@/lib/env'
+import { serviceHref } from '@/lib/env/product'
 import { errorText, useAction } from '@/lib/query/action'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -112,7 +112,7 @@ export function CreateManifestDrawer({
         ) : (
           detail.data &&
           !services.length && (
-            <Notice action={<Link to={envHref(env, 'delivery/service-catalog')}>{M.catalog}</Link>}>
+            <Notice action={<Link to={serviceHref(env, version?.id)}>{M.catalog}</Link>}>
               {M.noService}
             </Notice>
           )

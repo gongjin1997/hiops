@@ -102,7 +102,7 @@ const save = async (name) => {
   log('shot', name)
 }
 const go = async (suffix) => {
-  if (!/^(?:params|projects|ledger|versions|service-catalog)(?:\/[a-z0-9_-]+)*$/.test(suffix))
+  if (!/^(?:params|projects|ledger|versions)(?:\/[a-z0-9_-]+)*$/.test(suffix))
     throw Error('invalid page')
   await page.goto(ui + suffix, { waitUntil: 'domcontentloaded' })
   await delay(520)

@@ -6,11 +6,14 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { ConfirmProvider } from '@/kit'
-import { ServiceCatalogPage } from '../ServiceCatalogPage'
+import { VersionDetailPage } from '../VersionDetailPage'
 
-// 服务目录 › 现网实例 › 读集群规格（页面设计「服务目录」，P6-04）：容器实例按需从集群读运行规格，和台账对照；只读。
+// 产品版本 › 现网实例 › 读集群规格（页面设计「产品版本」，P6-04）：容器实例按需从集群读运行规格，和台账对照；只读。
 const version = {
   id: 'v1',
+  manifestSha256: 'test',
+  createdBy: 'a',
+  createdAt: '2026-12-19T01:00:00Z',
   product: 'erp',
   version: '1.0.0',
   services: [
@@ -21,7 +24,7 @@ const version = {
       deployMode: 'container',
       defaultReplicas: 2,
       deployTimeoutSeconds: 600,
-      checks: [],
+      checks: [{ name: '启动就绪', kind: 'http', execution: 'node', target: '/readiness' }],
     },
     {
       name: 'order',
@@ -100,6 +103,8 @@ const inventories: string[] = []
 
 function mount(
   opts: {
+    tab?: string
+    detail?: typeof version
     cluster?: boolean
     reply?: Reply
     canReview?: boolean
@@ -148,7 +153,7 @@ function mount(
       )
     if (path === '/environments/lab/product-versions')
       return Response.json({ items: [version], total: 1 })
-    if (path === '/system/product-versions/v1') return Response.json(version)
+    if (path === '/system/product-versions/v1') return Response.json(opts.detail ?? version)
     if (path === '/environments/lab/site/inventory') {
       inventories.push(url.search)
       return Response.json({ items: [ledger, hostRow] })
@@ -193,11 +198,13 @@ function mount(
     <TestShell>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
-          <MemoryRouter initialEntries={['/console/env/lab/delivery/service-catalog']}>
+          <MemoryRouter
+            initialEntries={['/console/env/lab/delivery/versions/v1/' + (opts.tab || 'instances')]}
+          >
             <Routes>
               <Route
-                path="/console/env/:env/delivery/service-catalog"
-                element={<ServiceCatalogPage />}
+                path="/console/env/:env/delivery/versions/:id/:tab"
+                element={<VersionDetailPage />}
               />
             </Routes>
           </MemoryRouter>
@@ -208,7 +215,6 @@ function mount(
 }
 
 async function openLive() {
-  fireEvent.click(await screen.findByRole('tab', { name: /现网实例/ }))
   const row = (await screen.findByText('container:gateway')).closest('tr')!
   fireEvent.click(await within(row).findByRole('button', { name: '读集群规格' }))
   return within(await screen.findByRole('dialog'))
@@ -295,9 +301,7 @@ it('换类型和命名空间再读；集群里没有时写明原因，字段不�
 
 it('主机实例和没有登记集群的环境都没有这个操作', async () => {
   mount()
-  fireEvent.click(await screen.findByRole('tab', { name: /现网实例/ }))
   await screen.findByText('container:gateway')
-  fireEvent.click(screen.getAllByText('order')[0])
   const hostCell = (await screen.findByText('host-1')).closest('tr')!
   expect(within(hostCell).queryByRole('button', { name: '读集群规格' })).toBeNull()
   // 主机现网实例展示模板版本、最近执行记录链接和最近检查结果，且不凭空伪造未提供字段
@@ -308,16 +312,13 @@ it('主机实例和没有登记集群的环境都没有这个操作', async () =
   cleanup()
 
   mount({ cluster: false })
-  fireEvent.click(await screen.findByRole('tab', { name: /现网实例/ }))
   const row = (await screen.findByText('container:gateway')).closest('tr')!
   expect(within(row).queryByRole('button', { name: '读集群规格' })).toBeNull()
   expect(within(row).queryByRole('link', { name: '执行记录' })).toBeNull()
 })
 
 async function openHost() {
-  fireEvent.click(await screen.findByRole('tab', { name: /现网实例/ }))
   await screen.findByText('container:gateway')
-  fireEvent.click(screen.getAllByText('order')[0])
   fireEvent.click(await screen.findByRole('button', { name: 'host-1' }))
   const dialog = within(await screen.findByRole('dialog'))
   await dialog.findByText('紧急修复')
@@ -363,4 +364,38 @@ it('只提交选中的变更，主机级记录在确认前说明共享范围', a
       eventIds: ['s2'],
     }),
   )
+})
+
+it('版本页直接打开指定服务的检查与实例，查看定义时不请求现网台账', async () => {
+  mount({ tab: 'services' })
+  const service = within((await screen.findByText('gateway')).closest('tr')!)
+  fireEvent.click(service.getByRole('button', { name: /展开服务详情/ }))
+  expect(await screen.findByText('gw')).toBeTruthy()
+  const checks = service.getByRole('link', { name: /检查项/ })
+  expect(checks.getAttribute('href')).toBe(
+    '/console/env/lab/delivery/versions/v1/checks?service=gateway',
+  )
+  fireEvent.click(checks)
+  expect(await screen.findByText('启动就绪')).toBeTruthy()
+  expect(inventories).toEqual([])
+  fireEvent.click(screen.getByRole('tab', { name: /现网实例/ }))
+  expect(await screen.findByText('container:gateway')).toBeTruthy()
+  expect(screen.queryByText('host-1')).toBeNull()
+  expect(inventories).toEqual(['?product=erp'])
+})
+
+it('版本缺少指定服务时不擅自改选，主动查看全部后才能读台账', async () => {
+  mount({ tab: 'instances?service=unknown' })
+  expect(await screen.findByText(/这个版本不包含/)).toBeTruthy()
+  expect(inventories).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: '全部服务' }))
+  expect(await screen.findByText('container:gateway')).toBeTruthy()
+  expect(screen.getByText('host-1')).toBeTruthy()
+})
+
+it('接口返回其他版本时不展示其服务，也不读取现网台账', async () => {
+  mount({ tab: 'checks', detail: { ...version, id: 'v2' } })
+  expect(await screen.findByText(/产品版本已变化/)).toBeTruthy()
+  expect(screen.queryByText('启动就绪')).toBeNull()
+  expect(inventories).toEqual([])
 })

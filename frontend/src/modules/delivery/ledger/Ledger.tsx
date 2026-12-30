@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { Link } from '@/lib/router'
 
+import { planServices } from '../planLinks'
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envHref, useEnvironments, useRequiredEnvId } from '@/lib/env'
@@ -383,7 +384,12 @@ function LedgerReport({
                 {D.accept.openProject}
               </Link>
               <Link
-                to={envHref(report.envId, 'delivery/service-catalog')}
+                to={planServices(
+                  report.envId,
+                  'instances',
+                  report.versionId,
+                  report.snapshot?.items,
+                )}
                 className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
               >
                 {D.accept.openCatalog}

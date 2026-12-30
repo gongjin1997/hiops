@@ -8,6 +8,8 @@ import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
+import { serviceHref } from '@/lib/env/product'
+import { planServices } from '../planLinks'
 import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
@@ -1168,7 +1170,17 @@ const checkNote: Column<PlanRow> = {
   render: (_, item) => <OneLine value={checkRemark(item)} />,
 }
 
-function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
+function CheckDetail({
+  item,
+  close,
+  env,
+  versionId,
+}: {
+  item?: PlanRow
+  env: string
+  versionId: string
+  close: () => void
+}) {
   const checks = checkEntries(item)
   return (
     <FormDrawer
@@ -1190,6 +1202,14 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
               { label: D.run.cols.remark, value: checkRemark(item) || msg.common.empty },
             ]}
           />
+          {item.action !== 'remove' && (
+            <Link
+              to={serviceHref(env, item.toVersionId || versionId, 'checks', item.serviceName)}
+              className="underline underline-offset-4"
+            >
+              {D.run.viewChecks}
+            </Link>
+          )}
           {item.action !== 'skip' &&
             item.action !== 'remove' &&
             checks.map((c, index) => {
@@ -1219,7 +1239,7 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
 }
 
 // 调测场景使用 execute，其他交付场景使用 verify。只消费详情返回的本工程计划项。
-function useCheckView(items: PlanRow[]) {
+function useCheckView(items: PlanRow[], env: string, versionId: string) {
   const [params, setParams] = useSearchParams()
   const [marked, setMarked] = useState<Set<string>>(new Set())
   const [detail, open] = useState('')
@@ -1331,7 +1351,7 @@ function useCheckView(items: PlanRow[]) {
     table,
     switcher,
     open,
-    drawer: <CheckDetail item={current} close={() => open('')} />,
+    drawer: <CheckDetail env={env} versionId={versionId} item={current} close={() => open('')} />,
   }
 }
 
@@ -1358,7 +1378,7 @@ function VerifyStep({
   const items = useMemo(() => planRows(project), [project])
   const dialing = project.scenario === 'dialingTest'
   const { filtered, tierControl } = usePlanTier(items)
-  const checks = useCheckView(dialing ? filtered : items)
+  const checks = useCheckView(dialing ? filtered : items, env, project.targetVersionId)
   // 保留首次启动的执行确认。调测失败或待验收时在原步骤重测。
   const canVerify =
     canExec && projectAllows(project, 'verify') && !(dialing && projectAllows(project, 'start'))
@@ -1409,7 +1429,7 @@ function VerifyStep({
         extra={
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              to={envHref(env, 'delivery/service-catalog')}
+              to={planServices(env, 'checks', project.targetVersionId, items)}
               className="text-sm underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
             >
               {D.run.viewChecks}
@@ -1576,7 +1596,12 @@ function AcceptStep({
                   {D.accept.openLedger}
                 </Link>
                 <Link
-                  to={envHref(env, 'delivery/service-catalog')}
+                  to={planServices(
+                    env,
+                    'instances',
+                    report.data.versionId,
+                    report.data.snapshot?.items,
+                  )}
                   className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
                 >
                   {D.accept.openCatalog}

@@ -1520,7 +1520,7 @@ describe('验收步骤报告同版本关联回读', () => {
       '/console/env/lab/delivery/ledger',
     )
     expect(screen.getByRole('link', { name: '查看现网实例' }).getAttribute('href')).toBe(
-      '/console/env/lab/delivery/service-catalog',
+      '/console/env/lab/delivery/versions/target/instances?service=web',
     )
     expect(screen.getByRole('link', { name: '日志' }).getAttribute('href')).toBe(
       '/console/env/lab/ops/runs/exec-run-9',

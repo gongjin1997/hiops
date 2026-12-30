@@ -4,11 +4,12 @@ import { Plus } from 'lucide-react'
 import type { ImportRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
-import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useRequiredEnvId } from '@/lib/env'
+import { useSearchParams } from '@/lib/router'
+import { serviceHref } from '@/lib/env/product'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
 import {
   deliveryKeys,
   importPlatformVersion,
@@ -84,6 +85,10 @@ function VersionList({
   canBind: boolean
 }) {
   const list = useListState()
+  const [search] = useSearchParams()
+  const requested = search.get('view')
+  const view = requested === 'checks' || requested === 'instances' ? requested : undefined
+  const service = search.get('service') || undefined
   const [importOpen, setImportOpen] = useState(false)
   const [importSession, setImportSession] = useState(0)
   const query = useVersionPage(env, list.q, list.before)
@@ -105,7 +110,7 @@ function VersionList({
       title: V.cols.version,
       render: (_, r) => (
         <span title={r.name ? `${r.version} ${r.name}` : r.version}>
-          <NameLink to={envHref(env, `delivery/versions/${enc(r.id)}`)}>
+          <NameLink to={serviceHref(env, r.id, view, service)}>
             <Mono>{r.version}</Mono>
           </NameLink>
           {r.name && (
@@ -208,6 +213,9 @@ function VersionList({
 
   return (
     <>
+      {view && (
+        <Notice>{msg.delivery.catalog.selectVersion(msg.delivery.catalog.tabs[view])}</Notice>
+      )}
       <DataTable<ProductVersionListItem>
         id="delivery.versions"
         columns={cols}

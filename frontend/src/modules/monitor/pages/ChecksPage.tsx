@@ -12,7 +12,7 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { labelOf, statusOf, statusOptions } from '@/lib/status'
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from '../api'
-import { CatalogChecks } from '../checks/CatalogChecks'
+import { serviceHref } from '@/lib/env/product'
 import { CheckDetail } from '../checks/CheckDetail'
 import { checkSelection, indexChecks, useCheckLink } from '../checks/checkLink'
 import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
@@ -323,7 +323,9 @@ function EnvironmentChecks({
           refreshing: checks.isFetching,
           actions: (
             <>
-              {catalog && <CatalogChecks env={env} />}
+              {catalog && (
+                <NameLink to={serviceHref(env, undefined, 'checks')}>{T.delivery}</NameLink>
+              )}
               {editable && !emptyList && (
                 <Button onClick={() => setDrawer({})}>
                   <Plus aria-hidden />

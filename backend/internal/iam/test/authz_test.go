@@ -56,8 +56,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 10 || childCount != 41 {
-		t.Fatalf("expected 10 top-level and 41 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 10 || childCount != 40 {
+		t.Fatalf("expected 10 top-level and 40 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {

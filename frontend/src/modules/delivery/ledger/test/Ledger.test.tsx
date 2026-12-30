@@ -226,6 +226,7 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
   const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
   const fullReport = {
     ...row('订单首装', 'main'),
+    versionId: 'v1',
     manifestDigest: 'manifest-sha-1',
     planDigest: 'plan-sha-1',
     executor: 'ops-user',
@@ -286,7 +287,9 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
   const projLink = screen.getByRole('link', { name: '查看交付工程' })
   expect(projLink.getAttribute('href')).toBe('/console/env/main/delivery/projects/demo/accept')
   const catLink = screen.getByRole('link', { name: '查看现网实例' })
-  expect(catLink.getAttribute('href')).toBe('/console/env/main/delivery/service-catalog')
+  expect(catLink.getAttribute('href')).toBe(
+    '/console/env/main/delivery/versions/v1/instances?service=orders-api',
+  )
 
   // 固化明细含服务、主机、执行日志链接，展开行可见模板版本与制品摘要
   expect(screen.getByText('orders-api')).toBeTruthy()

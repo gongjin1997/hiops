@@ -1,7 +1,9 @@
 // 产品版本详情（页面设计「产品版本」，对象详情模式）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { useParams } from '@/lib/router'
+import { serviceHref } from '@/lib/env/product'
+import { VersionServices } from '../sections/VersionServices'
+import { useSearchParams, useParams } from '@/lib/router'
 
 import { usePageCrumbs } from '@/lib/page/meta'
 import { msg } from '@/i18n'
@@ -14,7 +16,6 @@ import {
   useVersionDiff,
   type ArtifactEntry,
   type ParamDefinition,
-  type ServiceSpec,
   type VersionFile,
 } from '../api'
 import { parameterDisplay } from '../parameterDisplay'
@@ -32,6 +33,7 @@ import {
   ErrorState,
   ForbiddenState,
   Loading,
+  NotFound,
   Mono,
   Notice,
   ObjectSummary,
@@ -53,6 +55,8 @@ const V = D.versions
 export function VersionDetailPage() {
   const env = useRequiredEnvId()
   const { id, tab = 'services' } = useParams<{ id: string; tab?: string }>()
+  const [search] = useSearchParams()
+  const service = search.get('service') || undefined
   const [selectedId, setCompareId] = useState<string | undefined>(undefined)
 
   const ver = useProductVersion(id)
@@ -87,45 +91,16 @@ export function VersionDetailPage() {
     return <ErrorState error={ver.error} onRetry={() => void ver.refetch()} />
   }
 
+  if (!['services', 'checks', 'instances', 'params', 'scripts', 'artifacts', 'diff'].includes(tab))
+    return <NotFound />
+  if (ver.data.id !== id)
+    return (
+      <ErrorState error={new Error(D.catalog.versionChanged)} onRetry={() => void ver.refetch()} />
+    )
   const pv = ver.data
   const base = envHref(env, `delivery/versions/${enc(pv.id)}`)
 
   // 详情右栏的表没有列设置，列要在 1280 宽（右栏约 720）下全部放得下：列按页面设计「产品版本」取，宽度收紧
-  const serviceCols: Column<ServiceSpec>[] = [
-    { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
-    {
-      key: 'tier',
-      title: V.serviceCols.tier,
-      width: 64,
-      render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
-    },
-    {
-      key: 'deps',
-      title: V.serviceCols.depends,
-      width: 160,
-      render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(', ') : msg.common.empty),
-    },
-    {
-      key: 'mode',
-      title: V.serviceCols.mode,
-      width: 88,
-      render: (_, r) => labelOf(V.mode, r.deployMode, 'delivery.deployMode'),
-    },
-    {
-      key: 'tpl',
-      title: V.serviceCols.template,
-      width: 152,
-      render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty),
-    },
-    {
-      key: 'art',
-      title: V.serviceCols.artifacts,
-      width: 64,
-      align: 'right',
-      render: (_, r) => String((r.artifactRefs ?? []).length),
-    },
-  ]
-
   const paramCols: Column<ParamDefinition>[] = [
     { key: 'key', title: V.paramCols.key, width: 152, render: (_, r) => <Mono>{r.key}</Mono> },
     {
@@ -285,6 +260,16 @@ export function VersionDetailPage() {
               count: pv.services?.length,
             },
             {
+              key: 'checks',
+              label: D.catalog.tabs.checks,
+              to: serviceHref(env, pv.id, 'checks', service),
+            },
+            {
+              key: 'instances',
+              label: D.catalog.tabs.instances,
+              to: serviceHref(env, pv.id, 'instances', service),
+            },
+            {
               key: 'params',
               label: V.tabs.params,
               to: `${base}/params`,
@@ -306,14 +291,13 @@ export function VersionDetailPage() {
           ],
         }}
       >
-        {tab === 'services' && (
-          <DataTable<ServiceSpec>
-            variant="inset"
-            columns={serviceCols}
-            data={pv.services ?? []}
-            rowKey={(r) => r.name}
-            query={ver}
-            empty={{ title: D.scene.noServices }}
+        {(tab === 'services' || tab === 'checks' || tab === 'instances') && (
+          <VersionServices
+            key={JSON.stringify([env, pv.id, tab, service])}
+            env={env}
+            version={pv}
+            view={tab}
+            service={service}
           />
         )}
         {tab === 'params' && (
@@ -321,7 +305,7 @@ export function VersionDetailPage() {
             variant="inset"
             columns={paramCols}
             data={pv.parameters ?? []}
-            rowKey={(r) => `${r.scope}:${r.service ?? ''}:${r.key}`}
+            rowKey={(r) => `${r.scope}:${r.service ?? ''}:${r.targetKind ?? ''}:${r.key}`}
             query={ver}
             empty={{ title: D.params.empty }}
           />

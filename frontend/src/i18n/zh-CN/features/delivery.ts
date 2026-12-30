@@ -1,4 +1,4 @@
-// 交付管理（页面设计「交付管理」产品版本、工程参数、服务目录）。
+// 交付管理（页面设计「交付管理」产品版本、工程参数）。
 import type { ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
 
 export const delivery = {
@@ -678,24 +678,20 @@ export const delivery = {
       '新增、修改或删除部署规划、环境、服务和规格参数后，变更记录会按时间顺序保存在这里。',
   },
   catalog: {
-    search: '搜索服务名称',
-    listLabel: '服务清单',
-    version: '产品版本',
-    noVersionShort: '还没有产品版本',
-    goVersions: '去导入产品版本',
+    search: '搜索服务名或应用标识',
     noMatch: '没有匹配的服务',
-    emptyDesc: '服务清单来自产品版本里的交付模型。',
-    cols: {
-      name: '服务名称',
-      depends: '层内依赖',
-    },
+    pickService: '选择服务',
+    missingService: '这个版本不包含指定服务，请重新选择。',
+    versionChanged: '产品版本已变化，请重新选择。',
+    selectVersion: (view: string) => `选择产品版本，查看${view}。`,
+    allServices: '全部服务',
+    show: '展开服务详情',
+    hide: '收起服务详情',
+    inventoryHint: '本环境中这些服务的实际交付版本可能不同。',
     tabs: {
-      basic: '基本',
       checks: '检查项',
       instances: '现网实例',
     },
-    noVersion: '先选择产品版本：服务目录的缺省值来自产品版本。',
-    empty: '这个版本没有服务',
     checkCols: {
       name: '名称',
       kind: '类型',
@@ -711,7 +707,7 @@ export const delivery = {
       workload: '工作负载',
     } as Record<string, string>,
     execution: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
-    checksEmpty: '这个服务还没有检查项',
+    checksEmpty: '还没有配置检查项',
     instanceCols: {
       target: '主机或工作负载',
       kind: '形态',
@@ -776,7 +772,7 @@ export const delivery = {
         : '只标记当前服务的这些变更。',
     k8sDriftCheck: '容器漂移检查',
     k8sDriftResult: (o: number, d: number) => `已比对 ${o} 个集群对象，发现 ${d} 处漂移`,
-    instancesEmpty: '现网台账里还没有这个服务的实例',
+    instancesEmpty: '现网台账里还没有对应的实例',
     live: {
       action: '读集群规格',
       title: (service: string) => `集群里的运行规格 · ${service}`,
@@ -810,9 +806,6 @@ export const delivery = {
     timingValue: (d: number, i: number, t: number) => `等 ${d} 秒，隔 ${i} 秒，超时 ${t} 秒`,
     facts: {
       app: '应用标识',
-      tier: '层级',
-      mode: '部署形态',
-      template: '模板',
       replicas: '默认实例数',
       timeout: '部署超时',
     },

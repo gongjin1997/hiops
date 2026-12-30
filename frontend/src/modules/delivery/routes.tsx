@@ -7,7 +7,6 @@ import { ProjectDetailPage } from './pages/ProjectDetailPage'
 import { VersionsPage } from './pages/VersionsPage'
 import { VersionDetailPage } from './pages/VersionDetailPage'
 import { ParamsPage } from './pages/ParamsPage'
-import { ServiceCatalogPage } from './pages/ServiceCatalogPage'
 import { NotFound, pageGuard } from '@/kit'
 
 const readProject = pageGuard('delivery.project:read')
@@ -29,7 +28,6 @@ export function Component() {
       {['environment', 'service', 'history'].map((tab) => (
         <Route key={tab} path={`params/${tab}`} element={readParam(<ParamsPage tab={tab} />)} />
       ))}
-      <Route path="service-catalog" element={readProject(<ServiceCatalogPage />)} />
       <Route index element={<Navigate to="projects" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

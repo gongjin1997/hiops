@@ -182,12 +182,12 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
 })
 
 it('待配置可回看实际状态，只有检查结果可计为通过', async () => {
-  mount(20, 'verify', [{ checkStatus: 'unconfigured' }])
+  mount(20, 'verify', [{ checkStatus: 'unconfigured', toVersionId: 'v-1' }])
   fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未检查/ }))
   const drawer = within(await screen.findByRole('dialog'))
   expect(drawer.getByText('待配置')).toBeTruthy()
   expect(drawer.queryByText('通过')).toBeNull()
-  expect(
-    screen.getByRole('link', { name: '查看检查项', hidden: true }).getAttribute('href'),
-  ).toContain('/lab/delivery/service-catalog')
+  expect(drawer.getByRole('link', { name: '查看检查项' }).getAttribute('href')).toContain(
+    '/lab/delivery/versions/v-1/checks?service=svc-0',
+  )
 })

@@ -1,0 +1,18 @@
+import { envHref } from '@/lib/env'
+import { enc } from '@/lib/request/client'
+
+export type ServiceView = 'services' | 'checks' | 'instances'
+
+// 未知版本时先选版本。现网实例按环境与产品归属，不能把列表第一项当作部署版本。
+export function serviceHref(
+  env: string,
+  versionId?: string,
+  view: ServiceView = 'services',
+  service?: string,
+) {
+  const query = new URLSearchParams()
+  if (!versionId && view !== 'services') query.set('view', view)
+  if (service && view !== 'services') query.set('service', service)
+  const suffix = versionId ? `/${enc(versionId)}${view === 'services' ? '' : `/${view}`}` : ''
+  return envHref(env, `delivery/versions${suffix}${query.toString() ? `?${query}` : ''}`)
+}

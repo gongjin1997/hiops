@@ -14,10 +14,7 @@ const root = '/api/v1/environments/a'
 const checks = root + '/checks'
 const url = 'http://127.0.0.1/health'
 
-function mount(
-  scope: Pick<CheckDefinition, 'scopeType' | 'scopeId' | 'stage'>,
-  catalogProduct?: string,
-) {
+function mount(scope: Pick<CheckDefinition, 'scopeType' | 'scopeId' | 'stage'>, catalog = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -26,7 +23,7 @@ function mount(
     permissions: [
       'observe.metric:read',
       'observe.check:write',
-      ...(catalogProduct ? ['delivery.project:read'] : []),
+      ...(catalog ? ['delivery.project:read'] : []),
     ],
   })
   const original = {
@@ -45,22 +42,6 @@ function mount(
   const writes: { method?: string; path: string; body: Record<string, unknown> }[] = []
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (init.method === 'GET') {
-      if (catalogProduct) {
-        const version = { id: 'v-1', name: '测试版本', product: 'demo', version: 'v1' }
-        if (path.startsWith(root + '/product-versions/candidates?'))
-          return Response.json({ items: [version] })
-        if (path === '/api/v1/system/product-versions/v-1')
-          return Response.json({
-            ...version,
-            product: catalogProduct,
-            services: [
-              {
-                name: 'api-service',
-                checks: [{ kind: 'http', execution: 'node', name: '启动就绪', target: '/health' }],
-              },
-            ],
-          })
-      }
       if (path === checks) return Response.json({ items })
       if (path === root + '/notification-options?purpose=alert') {
         return Response.json({
@@ -152,22 +133,15 @@ it.each([
   }
 })
 
-it.each(['demo', 'other'])('服务目录只读，详情产品为 %s 时与所选版本核对', async (product) => {
-  const writes = mount({ scopeType: 'periodic' }, product)
-  fireEvent.click(await screen.findByText('交付检查'))
-  const drawer = within(await screen.findByRole('dialog'))
-  fireEvent.mouseDown(drawer.getByLabelText('产品版本'))
-  fireEvent.click(await screen.findByText('demo · v1 (测试版本)'))
-  if (product === 'demo') {
-    expect(await drawer.findByText('启动就绪')).toBeTruthy()
-    expect(drawer.getByText('api-service')).toBeTruthy()
-  } else {
-    expect(await drawer.findByText(/产品版本已变化/)).toBeTruthy()
-    expect(drawer.queryByText('启动就绪')).toBeNull()
-  }
-  expect(drawer.getByRole('link').getAttribute('href')).toBe(
-    '/console/env/a/delivery/service-catalog',
-  )
-  expect(drawer.queryByText(/试运行|编辑|删除/)).toBeNull()
+it('有交付权限时由产品版本选择检查项，不重复读取交付数据', async () => {
+  const writes = mount({ scopeType: 'periodic' }, true)
+  const link = await screen.findByRole('link', { name: '交付检查' })
+  expect(link.getAttribute('href')).toBe('/console/env/a/delivery/versions?view=checks')
   expect(writes).toHaveLength(0)
+})
+
+it('无交付权限不显示交付检查入口', async () => {
+  mount({ scopeType: 'periodic' })
+  await screen.findByText('已有检查')
+  expect(screen.queryByText('交付检查')).toBeNull()
 })

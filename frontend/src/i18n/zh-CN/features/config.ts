@@ -214,7 +214,7 @@ export const config = {
       version: '产品版本',
       versionHint: '按版本查找服务，清单按环境和服务保存。',
       noService: '此版本没有容器服务，请选择其他版本。',
-      catalog: '查看服务目录',
+      catalog: '查看版本中的服务',
       duplicate: '此服务已有清单，请在原清单中编辑。',
       openExisting: '打开清单',
       clusterLoading: '正在读取本环境的集群状态',

@@ -329,7 +329,7 @@ async function main() {
       'route identifiers on metrics',
     )
     expect(
-      wording(['Base Image'], 'delivery.catalog').hits.some((x) => x.type === 'englishWord'),
+      wording(['Base Image'], 'delivery.versions').hits.some((x) => x.type === 'englishWord'),
       'English built-in name',
     )
     expect(
