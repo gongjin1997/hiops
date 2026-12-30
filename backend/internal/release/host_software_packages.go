@@ -60,7 +60,8 @@ func privateDirectory(parent, name string, create bool) (string, error) {
 	return directory, nil
 }
 
-func (s *Service) hostSoftwareDirectory(project string, create bool) (string, error) {
+// HostSoftwareDirectory resolves the environment directory under the configured package root.
+func (s *Service) HostSoftwareDirectory(project string, create bool) (string, error) {
 	root, err := s.packageRoot()
 	if err != nil {
 		return "", err
@@ -133,7 +134,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	sha := manifest.SHA512
-	directory, err := s.hostSoftwareDirectory(env, true)
+	directory, err := s.HostSoftwareDirectory(env, true)
 	if err != nil {
 		httpx.Fail(w, 503, "本环境的软件包存储目录不可用")
 		return
@@ -239,7 +240,7 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 		httpx.InternalError(w, err)
 		return
 	}
-	dir, err := s.hostSoftwareDirectory(agent.Project, false)
+	dir, err := s.HostSoftwareDirectory(agent.Project, false)
 	if errors.Is(err, os.ErrNotExist) {
 		httpx.Fail(w, 404, "本环境尚未上传所需的软件包")
 		return

@@ -128,7 +128,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.AgentPollError(w, r, err)
 		return
 	}
-	work, err := s.takeReleaseTask(ctx, tx, agent, r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1")
+	work, err := s.TakeReleaseTask(ctx, tx, agent, r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1")
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -202,7 +202,8 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*agentproto.ReleaseWork, error) {
+// TakeReleaseTask leases eligible work inside the caller's transaction.
+func (s *Service) TakeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*agentproto.ReleaseWork, error) {
 	if err := RecoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
@@ -430,7 +431,7 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	answer, err := updateReleaseReport(ctx, tx, agent, r.PathValue("task"), report, s.RecordInventoryChangeTx)
+	answer, err := s.UpdateReleaseReport(ctx, tx, agent, r.PathValue("task"), report)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -441,7 +442,8 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report agentproto.ReleaseTaskReport, recordInventory inventoryRecorder) (agentproto.ReleaseReportReply, error) {
+// UpdateReleaseReport applies a node report and its inventory effects in one transaction.
+func (s *Service) UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report agentproto.ReleaseTaskReport) (agentproto.ReleaseReportReply, error) {
 	var result agentproto.ReleaseReportReply
 	var release, current, application, currentMessage string
 	var attempt, progress int
@@ -509,7 +511,7 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 			return result, err
 		}
 		// B09: record the change in the same transaction when the host is tracked in the delivery inventory.
-		if next != "cancelled" && recordInventory != nil {
+		if next != "cancelled" && s.RecordInventoryChangeTx != nil {
 			var hostName, releaseActor string
 			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(name,'') FROM node_agents WHERE id=$1`, agent.ID).Scan(&hostName); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
 				return result, qerr
@@ -517,7 +519,7 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(requested_by,'') FROM release_records WHERE id=$1`, release).Scan(&releaseActor); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
 				return result, qerr
 			}
-			if err := recordInventory(ctx, tx, agent.Project, hostName, "release", release, "发布 "+application+" ("+next+")", releaseActor); err != nil {
+			if err := s.RecordInventoryChangeTx(ctx, tx, agent.Project, hostName, "release", release, "发布 "+application+" ("+next+")", releaseActor); err != nil {
 				return result, err
 			}
 		}

@@ -1360,11 +1360,11 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 }
 
 func TestCatalogToken(t *testing.T) {
-	first, hash, err := catalogToken()
+	first, hash, err := release.NewCatalogToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, secondHash, err := catalogToken()
+	second, secondHash, err := release.NewCatalogToken()
 	if err != nil {
 		t.Fatal(err)
 	}

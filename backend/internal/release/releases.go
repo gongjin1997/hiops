@@ -40,7 +40,7 @@ type Service struct {
 	// RecordInventoryChangeTx records a finished release task against a host
 	// tracked in the delivery inventory, through the delivery inventory's
 	// single entry point.
-	RecordInventoryChangeTx inventoryRecorder
+	RecordInventoryChangeTx func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error
 
 	downloads downloadConcurrencyTracker
 }
@@ -666,11 +666,6 @@ func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind,
 VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message)
 	return err
 }
-
-type inventoryRecorder func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error
-
-// F-20: this check reads release tables, so it lives with releases and not in
-// the generic HTTP package.
 
 // bindApplication ensures an application slug exists under project p and is not archived.
 func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {

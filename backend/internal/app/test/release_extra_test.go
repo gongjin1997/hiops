@@ -98,7 +98,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	put("main", "sw-manifest", []byte("wrong bytes"), admin, 422)
 	put("main", "sw-manifest", bundle, admin, 200)
 	put("main", "sw-manifest", bundle, admin, 200)
-	dir, err := s.ReleaseService().HostSoftwareDirectoryForTest("main", false)
+	dir, err := s.ReleaseService().HostSoftwareDirectory("main", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		body := []byte("test payload " + version)
 		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
 	}
-	agent := releaseAgentIdentity{ID: "r-n1", Project: "main"}
+	agent := release.ReleaseAgentIdentity{ID: "r-n1", Project: "main"}
 	create := func(version, key string) (string, bool) {
 		t.Helper()
 		input := releaseInput{Name: "fixture", Application: "demo", ArtifactID: "r-" + version, ConfigVersionID: "r-config", NodeIDs: []string{agent.ID}}
@@ -221,7 +221,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 		return w
 	}
-	report := func(identity releaseAgentIdentity, work *agentproto.ReleaseWork, status string, progress int) error {
+	report := func(identity release.ReleaseAgentIdentity, work *agentproto.ReleaseWork, status string, progress int) error {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -240,7 +240,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, identity.Project); err != nil {
 			t.Fatal(err)
 		}
-		result, err := s.ReleaseService().UpdateReleaseReportForTest(ctx, tx, identity, work.TaskID, agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
+		result, err := s.ReleaseService().UpdateReleaseReport(ctx, tx, identity, work.TaskID, agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
 		if err != nil {
 			return err
 		}
@@ -272,7 +272,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	if a == nil || a.ReleaseID != first || claim() != nil {
 		t.Fatal("node obtained unexpected work")
 	}
-	expectConflict(report(releaseAgentIdentity{ID: "r-n2", Project: "main"}, a, "succeeded", 100))
+	expectConflict(report(release.ReleaseAgentIdentity{ID: "r-n2", Project: "main"}, a, "succeeded", 100))
 	requireReport(a, "running", 90)
 	// A task queued behind running work on a node that keeps polling is only waiting for its
 	// turn, so its expiry moves with the polls instead of failing 45 minutes after creation.
@@ -376,8 +376,8 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		body := []byte("derive payload " + version)
 		envRun(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "d-"+version, version, releaseHash(body), body)
 	}
-	n1 := releaseAgentIdentity{ID: "d-n1", Project: "main"}
-	n2 := releaseAgentIdentity{ID: "d-n2", Project: "main"}
+	n1 := release.ReleaseAgentIdentity{ID: "d-n1", Project: "main"}
+	n2 := release.ReleaseAgentIdentity{ID: "d-n2", Project: "main"}
 	create := func(version, key string, nodes ...string) string {
 		t.Helper()
 		input := releaseInput{Name: "fixture", Application: "demo", ArtifactID: "d-" + version, ConfigVersionID: "d-config", NodeIDs: nodes}
@@ -387,7 +387,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		}
 		return id
 	}
-	claim := func(agent releaseAgentIdentity) *agentproto.ReleaseWork {
+	claim := func(agent release.ReleaseAgentIdentity) *agentproto.ReleaseWork {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -397,7 +397,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +406,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		}
 		return w
 	}
-	fail := func(agent releaseAgentIdentity, w *agentproto.ReleaseWork) {
+	fail := func(agent release.ReleaseAgentIdentity, w *agentproto.ReleaseWork) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -416,7 +416,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: "failed", Progress: 10, Message: "fixture"}); err != nil {
+		if _, err := s.ReleaseService().UpdateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: "failed", Progress: 10, Message: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -425,7 +425,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 
 	first := create("one", "d-first", n1.ID, n2.ID)
-	for _, agent := range []releaseAgentIdentity{n1, n2} {
+	for _, agent := range []release.ReleaseAgentIdentity{n1, n2} {
 		w := claim(agent)
 		if w == nil || w.ReleaseID != first {
 			t.Fatalf("node %s did not get the first release: %+v", agent.ID, w)
@@ -673,8 +673,8 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		body := []byte("optional payload " + version)
 		run(envDB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
 	}
-	n1 := releaseAgentIdentity{ID: "o-n1", Project: "main"}
-	n2 := releaseAgentIdentity{ID: "o-n2", Project: "main"}
+	n1 := release.ReleaseAgentIdentity{ID: "o-n1", Project: "main"}
+	n2 := release.ReleaseAgentIdentity{ID: "o-n2", Project: "main"}
 	create := func(version, config, key string, nodes ...string) (string, error) {
 		input := releaseInput{Application: "demo", ArtifactID: "o-" + version, ConfigVersionID: config, NodeIDs: nodes}
 		if err := release.NormalizeReleaseInput(&input); err != nil {
@@ -683,7 +683,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		id, _, err := s.ReleaseService().CreateReleaseTransaction(ctx, "main", "initial-admin", key, key, input)
 		return id, err
 	}
-	claim := func(agent releaseAgentIdentity) *agentproto.ReleaseWork {
+	claim := func(agent release.ReleaseAgentIdentity) *agentproto.ReleaseWork {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -693,7 +693,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -702,7 +702,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		}
 		return w
 	}
-	finish := func(agent releaseAgentIdentity, w *agentproto.ReleaseWork, status string) {
+	finish := func(agent release.ReleaseAgentIdentity, w *agentproto.ReleaseWork, status string) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -712,7 +712,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: 100, Message: "fixture"}); err != nil {
+		if _, err := s.ReleaseService().UpdateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: 100, Message: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -736,7 +736,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	if err != nil || view.Name != "demo one" {
 		t.Fatalf("unnamed release got name %q: %v", view.Name, err)
 	}
-	for _, agent := range []releaseAgentIdentity{n1, n2} {
+	for _, agent := range []release.ReleaseAgentIdentity{n1, n2} {
 		w := claim(agent)
 		if w == nil || w.ReleaseID != first {
 			t.Fatalf("node %s did not get the first release: %+v", agent.ID, w)

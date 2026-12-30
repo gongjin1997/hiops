@@ -406,7 +406,7 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 		Scan(&current, &cancel, &total, &queued, &running, &succeeded, &failed, &cancelled); err != nil {
 		return err
 	}
-	next := releaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
+	next := ReleaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
 	if _, err := tx.ExecContext(ctx, `UPDATE release_records SET status=$2,updated_at=clock_timestamp() WHERE id=$1`, id, next); err != nil {
 		return err
 	}
@@ -416,11 +416,8 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 	return nil
 }
 
-func ReleaseAggregateForTest(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
-	return releaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
-}
-
-func releaseAggregate(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
+// ReleaseAggregate returns the release status implied by the current task counts.
+func ReleaseAggregate(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
 	switch {
 	case total == 0:
 		return current

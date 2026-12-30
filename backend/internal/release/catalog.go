@@ -168,7 +168,8 @@ func (n *CatalogNode) scan(row CatalogScanner, extra ...any) error {
 	return err
 }
 
-func catalogToken() (string, string, error) {
+// NewCatalogToken creates the issued value and its storage digest.
+func NewCatalogToken() (string, string, error) {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", "", err
@@ -260,7 +261,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	token, hash, err := catalogToken()
+	token, hash, err := NewCatalogToken()
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
 		return
@@ -355,7 +356,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	token, hash, err := catalogToken()
+	token, hash, err := NewCatalogToken()
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
 		return

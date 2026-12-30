@@ -16,7 +16,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 
@@ -62,7 +61,6 @@ type (
 	catalogNodeCredential     = release.CatalogNodeCredential
 	releaseInput              = release.ReleaseInput
 	releaseRecord             = release.ReleaseRecord
-	releaseAgentIdentity      = release.ReleaseAgentIdentity
 	flowNode                  = flow.FlowStepSpec
 	flowSpec                  = flow.FlowTemplateSpec
 	scheduleRecord            = flow.ScheduleRecord
@@ -99,15 +97,11 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
 
-func uid() string                           { return store.UID() }
-func tokenDigest(v string) string           { return store.TokenDigest(v) }
-func releaseHash(b []byte) string           { return release.ReleaseHash(b) }
-func catalogToken() (string, string, error) { return release.CatalogTokenForTest() }
+func uid() string                 { return store.UID() }
+func tokenDigest(v string) string { return store.TokenDigest(v) }
+func releaseHash(b []byte) string { return release.ReleaseHash(b) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
-}
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report agentproto.ReleaseTaskReport) (agentproto.ReleaseReportReply, error) {
-	return (&release.Service{}).UpdateReleaseReportForTest(ctx, tx, agent, task, report)
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
