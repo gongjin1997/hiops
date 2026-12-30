@@ -288,6 +288,7 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	}
 	values, digest, err := site.SealSnapshotValues(h.Server.Workflows.CredentialKey, "frozen", map[string]string{
 		"environment||REGION": "east", "service|api|REGION": "west", "environment||EXTRA": "unused",
+		"environment||BLANK": "  ", "environment||__HIOPS_NAME": "health",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +299,7 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	const body = "echo ok"
 	planExec(t, env, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,param_rules,script_status) VALUES
  ('health','health','shell',$1,$2,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, body, agentproto.ScriptContentDigest(body))
-	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1, StepInput: json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"health","kind":"script","execution":"node","target":"health"}}`)}
+	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1, StepInput: json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"health","kind":"script","execution":"node","target":"${__HIOPS_NAME}"}}`)}
 	result, err := check.Dispatch(ctx, req)
 	if err != nil || result.Done || result.ExternalRef == "" {
 		t.Fatalf("expected a queued check: %+v %v", result, err)
@@ -320,6 +321,13 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	result, err = check.Dispatch(ctx, req)
 	if err == nil && (!result.Done || result.Status != execution.StatusFailed) {
 		t.Errorf("install-only registration was dispatched as a check: %+v", result)
+	}
+	req.AttemptNo++
+	req.StepInput = json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"process","kind":"process","execution":"node","target":"svc-${UNSET}-${BLANK}-${UNSET}"}}`)
+	result, err = check.Dispatch(ctx, req)
+	var outcome workflow.CheckOutcome
+	if err != nil || !result.Done || result.Status != execution.StatusFailed || json.Unmarshal(result.Output, &outcome) != nil || outcome.Passed || !strings.Contains(outcome.Message, "BLANK、UNSET") {
+		t.Errorf("missing check parameters did not stop dispatch: %+v %v", result, err)
 	}
 	var count int
 	if err = env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE run_id=$1`, req.RunID).Scan(&count); err != nil || count != 1 {

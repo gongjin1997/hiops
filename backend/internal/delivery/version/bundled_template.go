@@ -191,7 +191,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 		return nil, fmt.Errorf("%s 无效，%s", issues[0].Field, issues[0].Message)
 	}
 	tpl.Parameters = params
-	for _, ref := range templateVarRegex.FindAllSubmatch(raw, -1) {
+	for _, ref := range ParamPlaceholder.FindAllSubmatch(raw, -1) {
 		key := string(ref[1])
 		_, local := defs[key]
 		if !local && !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {

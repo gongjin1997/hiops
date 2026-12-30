@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -66,36 +64,6 @@ func ResourceCollectionPath(kind, ns string) (string, error) {
 	return fmt.Sprintf(tmpl, ns), nil
 }
 
-var manifestParamPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-
-func manifestParamValue(params map[string]string, key string) (string, bool) {
-	value := params[key]
-	return value, strings.TrimSpace(value) != ""
-}
-
-// SubstituteManifestParams replaces every ${KEY} placeholder with values from params.
-// Missing keys fail closed and are reported in deterministic order (P5-20 #4 / B24).
-func SubstituteManifestParams(raw string, params map[string]string) (string, error) {
-	var missing []string
-	seenMissing := map[string]bool{}
-	replaced := manifestParamPlaceholderRe.ReplaceAllStringFunc(raw, func(match string) string {
-		key := match[2 : len(match)-1] // The regexp already matched ${KEY}.
-		if val, ok := manifestParamValue(params, key); ok {
-			return val
-		}
-		if !seenMissing[key] {
-			seenMissing[key] = true
-			missing = append(missing, key)
-		}
-		return match
-	})
-	if len(missing) > 0 {
-		sort.Strings(missing)
-		return "", fmt.Errorf("容器清单引用了未定义或为空的参数：%s", strings.Join(missing, "、"))
-	}
-	return replaced, nil
-}
-
 // ValidateManifestYAML parses multi-doc YAML and enforces that every object is one of
 // the 12 allowed namespace-scoped Kubernetes kinds with a non-empty metadata.name.
 // Placeholders (${PARAM}) are safely normalized during save-time validation.
@@ -103,7 +71,7 @@ func ValidateManifestYAML(raw []byte) ([]map[string]any, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, errors.New("容器清单内容不能为空")
 	}
-	sanitized := manifestParamPlaceholderRe.ReplaceAllString(string(raw), "hiops-param-placeholder")
+	sanitized := version.ParamPlaceholder.ReplaceAllString(string(raw), "hiops-param-placeholder")
 	docs, err := ParseMultiYAMLManifest([]byte(sanitized))
 	if err != nil {
 		return nil, err
@@ -169,12 +137,12 @@ type RenderedBundle struct {
 //     and injects Site Planning replicas & CPU/memory specs;
 //  5. Computes a canonical SHA-256 renderDigest bound into the frozen delivery plan.
 func RenderManifests(rawYAML []byte, opts RenderOptions) (RenderedBundle, error) {
-	substituted, err := SubstituteManifestParams(string(rawYAML), opts.Params)
-	if err != nil {
-		return RenderedBundle{}, err
+	substituted, missing := version.ExpandParams(string(rawYAML), opts.Params)
+	if len(missing) > 0 {
+		return RenderedBundle{}, fmt.Errorf("容器清单引用了未定义或为空的参数：%s", strings.Join(missing, "、"))
 	}
 	bundle, err := renderSubstituted(substituted, opts)
-	if err != nil && manifestParamPlaceholderRe.Match(rawYAML) {
+	if err != nil && version.ParamPlaceholder.Match(rawYAML) {
 		// Parser diagnostics can quote the expanded input. Plan issues
 		// and execution records may only contain the parameter names.
 		return RenderedBundle{}, errors.New("代入参数后容器清单无效，请核对参数值、YAML 格式与资源类型")

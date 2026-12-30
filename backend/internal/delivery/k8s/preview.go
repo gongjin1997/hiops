@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -70,9 +71,9 @@ func missingParameters(raw string, params map[string]string) []missingParameter 
 	var missing []missingParameter
 	for i, line := range strings.Split(raw, "\n") {
 		last, col := 0, 1
-		for _, m := range manifestParamPlaceholderRe.FindAllStringSubmatchIndex(line, -1) {
+		for _, m := range version.ParamPlaceholder.FindAllStringSubmatchIndex(line, -1) {
 			key := line[m[2]:m[3]]
-			if _, ok := manifestParamValue(params, key); ok {
+			if strings.TrimSpace(params[key]) != "" {
 				continue
 			}
 			col += utf8.RuneCountInString(line[last:m[0]])

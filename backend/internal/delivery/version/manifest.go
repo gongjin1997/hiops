@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,8 +30,31 @@ import (
 var (
 	sha256HexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	templateVarRegex  = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	// ParamPlaceholder matches a product parameter inside a template, manifest or check target.
+	ParamPlaceholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
+
+// ExpandParams substitutes the original references exactly once. Values are
+// data, even if they contain another placeholder. Never return a partial target.
+func ExpandParams(raw string, params map[string]string) (string, []string) {
+	if !strings.Contains(raw, "${") {
+		return raw, nil
+	}
+	var missing []string
+	out := ParamPlaceholder.ReplaceAllStringFunc(raw, func(token string) string {
+		key := token[2 : len(token)-1]
+		value := params[key]
+		if strings.TrimSpace(value) == "" {
+			missing = append(missing, key)
+		}
+		return value
+	})
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return "", slices.Compact(missing)
+	}
+	return out, nil
+}
 
 var platformScriptRules = map[string]string{
 	"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,

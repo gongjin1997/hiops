@@ -258,3 +258,15 @@ func TestManifestParameterValues(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandParams(t *testing.T) {
+	values := map[string]string{"A": "${B}", "B": "blue", "SPACE": " \t", "PAD": " x "}
+	got, missing := version.ExpandParams("${A}/${B}/${A}/${PAD}", values)
+	if len(missing) != 0 || got != "${B}/blue/${B}/ x " {
+		t.Fatalf("unexpected recursive substitution: %q %v", got, missing)
+	}
+	got, missing = version.ExpandParams("${Z}-${B}-${SPACE}-${Z}", values)
+	if got != "" || !reflect.DeepEqual(missing, []string{"SPACE", "Z"}) {
+		t.Fatalf("partial result or unsorted missing keys: %q %v", got, missing)
+	}
+}

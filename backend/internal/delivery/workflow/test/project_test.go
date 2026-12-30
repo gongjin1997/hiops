@@ -939,7 +939,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES ('readiness','sample','1.0.0','fixture'), ('another','other','1.0','fixture')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required,default_value)
- VALUES ('count','readiness','COUNT','integer',true,'2'),('optional','readiness','REGION','string',false,'')`)
+ VALUES ('count','readiness','COUNT','int',true,'2'),('optional','readiness','REGION','string',false,'')`)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='prepare',
  target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
 	opens := 0

@@ -861,14 +861,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	target := in.Check.Target
-	for k, v := range params {
-		if strings.HasPrefix(k, "__HIOPS_") {
-			continue
-		}
-		target = strings.ReplaceAll(target, "${"+k+"}", v)
-	}
-
+	target, missing := version.ExpandParams(in.Check.Target, params)
 	kind := strings.ToLower(strings.TrimSpace(in.Check.Kind))
 	execSide := strings.ToLower(strings.TrimSpace(in.Check.Execution))
 	isContainer := strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer
@@ -895,6 +888,10 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 			Message:   msg,
 		}
 		return complete(out)
+	}
+
+	if len(missing) > 0 {
+		return failOutcome("检查目标引用了未定义或为空的参数：" + strings.Join(missing, "、"))
 	}
 
 	// B17 #4: Container targets support ONLY workload, http, tcp; reject all others!
