@@ -15,7 +15,7 @@ import {
   type PlanItem,
 } from '../api'
 import { ProjectDetailPage } from '../pages/ProjectDetailPage'
-import { outsideDependencies, selectionMatches } from '../projectScope'
+import { selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
 
 const services = [
@@ -361,13 +361,42 @@ it('PATCH 之后回读不一致仍保留选择并阻止计划', async () => {
   expect(writes.length).toBe(1)
 })
 
-it('依赖按完整计划去重，异环境同名项不能补齐，后端无警告仍有提示且不许执行', () => {
-  const a = item('a-view', 'z-core')
-  expect(outsideDependencies([a, a])).toEqual([{ name: 'a-view', deps: ['z-core'] }])
+it('只补齐草稿缺少的多层依赖，遇到本产品现网服务停止，保存前不写入', async () => {
+  const base = {
+    envId: 'lab',
+    product: 'qa',
+    runningReplicas: 1,
+    versionId: 'prev',
+    version: '0.9',
+  }
+  mount({ selectedServices: ['p-report'] }, false, undefined, false, [
+    { ...base, serviceName: 'a-view', envId: 'other' },
+    { ...base, serviceName: 'a-view', product: 'other' },
+    { ...base, serviceName: 'a-view', versionId: '' },
+    { ...base, serviceName: 'a-view', runningReplicas: 0 },
+    { ...base, serviceName: 'root' },
+  ])
+  expect(screen.getByText('p-report 依赖 a-view')).toBeTruthy()
+  click(L.completeScope)
+  expect(check('a-view').checked && check('z-core').checked).toBe(true)
+  expect(check('root').checked).toBe(false)
+  expect(screen.getByText(L.useExisting)).toBeTruthy()
+  expect(screen.queryByText(L.missingTitle)).toBeNull()
+  expect(writes).toHaveLength(0)
+  click('保存选择')
+  await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
+  expect(writes).toEqual([
+    { method: 'PATCH', body: { selectedServices: ['p-report', 'a-view', 'z-core'] } },
+  ])
+})
+
+const outside = { serviceName: 'z-core', requiredBy: ['a-view'], inInventory: false }
+it('交付计划提示缺失的前置服务，按工程详情的可用操作阻止执行', () => {
   mount({
     currentStep: 'precheck',
-    planItems: [a, item('z-core', undefined, 'outside')],
-    warnings: [],
+    planItems: [item('a-view', 'z-core'), item('z-core', undefined, 'outside')],
+    outsideDependencies: [outside],
+    allowedActions: ['plan'],
   })
   expect(screen.getByText(L.missingTitle)).toBeTruthy()
   expect(screen.getByText('a-view 依赖 z-core')).toBeTruthy()
@@ -376,6 +405,17 @@ it('依赖按完整计划去重，异环境同名项不能补齐，后端无警�
   expect(screen.getAllByText(L.dependency).length).toBeGreaterThan(0)
   expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
   expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+})
+
+it('部署范围以外的前置服务有现网版本时按服务端结果允许开始', () => {
+  mount({
+    currentStep: 'precheck',
+    planItems: [item('a-view', 'z-core')],
+    outsideDependencies: [{ ...outside, inInventory: true }],
+  })
+  expect(screen.getByText(L.useExisting)).toBeTruthy()
+  expect(btn('开始执行')).toBeTruthy()
+  expect(screen.queryByText(L.missingTitle)).toBeNull()
 })
 
 it('完整前置与跨层顺序不误报，计划数据原样保留', () => {
@@ -389,7 +429,12 @@ it('完整前置与跨层顺序不误报，计划数据原样保留', () => {
 })
 
 it('只读计划保留警示，不开放编辑或执行', () => {
-  mount({ currentStep: 'precheck', readOnly: true, planItems: [item('a-view', 'z-core')] })
+  mount({
+    currentStep: 'precheck',
+    readOnly: true,
+    planItems: [item('a-view', 'z-core')],
+    outsideDependencies: [outside],
+  })
   expect(screen.getByText(L.missingTitle)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '生成计划' })).toBeNull()
   expect(writes).toHaveLength(0)
@@ -446,6 +491,8 @@ it('目录外服务提示行不充当前置，也不改变选中范围', () => {
     currentStep: 'precheck',
     planDigest: 'new',
     selectedServices: ['a-view'],
+    outsideDependencies: [outside],
+    allowedActions: ['plan'],
     planItems: [
       item('a-view', 'z-core'),
       {

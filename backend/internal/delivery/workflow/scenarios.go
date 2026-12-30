@@ -452,6 +452,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		switch {
 		case ec.Project.NeedsReplan:
 			node.Status, node.GateReason = StepStatusActive, "规划已变化，请重新生成计划"
+		case !ec.Project.dependenciesReady() && !ec.Project.PlanFrozen:
+			node.Status, node.GateReason = StepStatusBlocked, "请补齐前置服务后重新生成计划"
 		case node.Key == "site_plan_params" && !ec.ParamsValid:
 			node.Status, node.GateReason = StepStatusBlocked, "存在必填参数缺失或类型校验不通过"
 		case !hasPlan:
@@ -484,6 +486,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		case ec.Summary.manualConfirmation:
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
+		case !ec.Project.dependenciesReady():
+			node.Status, node.GateReason = StepStatusBlocked, "本环境的产品台账缺少前置服务"
 		case ec.Summary.ExecutableItems > 0 && execDone:
 			node.Status = StepStatusDone
 			node.GateSatisfied = true

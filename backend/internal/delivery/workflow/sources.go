@@ -217,6 +217,15 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old, work
 		if err := site.LockPlanning(ctx, tx, locked.EnvID, locked.Product); err != nil {
 			return nil, nil, err
 		}
+		if command == "start" || command == "retry" {
+			deps, err := locked.reviewDependencies(ctx, tx, current, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			if issues := missingDependencies(deps); len(issues) > 0 {
+				return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "缺少本次交付需要的前置服务", Violations: issues}
+			}
+		}
 	}
 	ok = true
 	return tx, batch, nil

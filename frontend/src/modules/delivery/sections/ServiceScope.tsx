@@ -14,7 +14,7 @@ import {
 } from '@/kit'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import { type DeliveryProject, useLiveInventory, useProductVersion } from '../api'
-import { outsideDependencies, type ProjectScope } from '../projectScope'
+import { draftDependencies, type Dependency, type ProjectScope } from '../projectScope'
 import { planRows, projectAllows, tierOrder } from '../util'
 import L from '../planMessages.json'
 import { StepActions } from './StepActions'
@@ -33,7 +33,9 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
   const live = project.scenario === 'dialingTest'
   const frozen = live && (projectReadOnly(project) || project.planFrozen)
   const version = useProductVersion(live ? undefined : project.targetVersionId)
-  const inventory = useLiveInventory(env, project.product, live && !frozen)
+  const editable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
+  const partial = (scope.draft?.selectedServices ?? project.selectedServices)?.length
+  const inventory = useLiveInventory(env, project.product, live ? !frozen : !!partial && editable)
   const source = live ? inventory : version
   const services = useMemo<Candidate[]>(() => {
     if (!live) return version.data?.services ?? []
@@ -52,7 +54,6 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
     project.scenario === 'upgrade'
       ? (scope.draft?.forceReinstallServices ?? project.forceReinstallServices ?? [])
       : undefined
-  const editable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
   const hasAll = allNames.length > 0 && allNames.every((name) => selectedSet.has(name))
   const selectServices = (next: Set<string>) => {
     scope.select({
@@ -60,12 +61,21 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
       forceReinstallServices: forced?.filter((name) => next.has(name)),
     })
   }
-  const missing = outsideDependencies(
-    services
-      .filter((sv) => selectedSet.has(sv.name))
-      .map((sv) => ({ serviceName: sv.name, dependsOn: sv.dependsOn })),
-  )
-
+  const { checks, include } = useMemo(() => {
+    const existing = new Set(
+      (inventory.data ?? [])
+        .filter(
+          (it) =>
+            it.envId === env &&
+            it.product === project.product &&
+            it.versionId &&
+            it.version &&
+            it.runningReplicas > 0,
+        )
+        .map((it) => it.serviceName),
+    )
+    return draftDependencies(services, selectedSet, existing)
+  }, [env, project.product, services, selectedSet, inventory.data])
   const grouped = useMemo(() => {
     const kw = search.trim().toLowerCase()
     const map = new Map<string, string[]>()
@@ -113,15 +123,27 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
           {scope.notice}
         </Notice>
       )}
-      {missing.length > 0 && !projectReadOnly(project) && (
-        <Notice type="warning" title={L.missingDraft}>
-          {missing.map(({ name, deps }) => (
-            <div key={name}>
-              {name} {L.requires} {deps.join(msg.common.listSep)}
-            </div>
-          ))}
-        </Notice>
-      )}
+      {editable &&
+        checks.length > 0 &&
+        (inventory.isLoading ? (
+          <Loading rows={1} />
+        ) : inventory.error ? (
+          <ErrorState error={inventory.error} onRetry={() => void inventory.refetch()} />
+        ) : (
+          <DependencyNotice
+            checks={checks}
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={scope.busy || scope.stale}
+                onClick={() => selectServices(include())}
+              >
+                {L.completeScope}
+              </Button>
+            }
+          />
+        ))}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SearchInput value={search} onChange={setSearch} placeholder={D.scene.search} />
         <div className="flex flex-wrap items-center gap-2">
@@ -208,5 +230,37 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
         </StepActions>
       )}
     </div>
+  )
+}
+
+export function DependencyNotice({
+  checks,
+  action,
+  help,
+}: {
+  checks: Dependency[]
+  action?: React.ReactNode
+  help?: boolean
+}) {
+  const missing = checks.filter((d) => !d.inInventory)
+  const used = checks.filter((d) => d.inInventory).map((d) => d.serviceName)
+  return (
+    <>
+      {missing.length > 0 && (
+        <Notice type={action ? 'warning' : 'error'} title={L.missingTitle} action={action}>
+          {missing.map(({ serviceName, requiredBy }) => (
+            <div key={serviceName}>
+              {requiredBy?.join(msg.common.listSep)} {L.requires} {serviceName}
+            </div>
+          ))}
+          {help && <div>{L.missingHelp}</div>}
+        </Notice>
+      )}
+      {used.length > 0 && (
+        <Notice type="info" title={L.useExisting}>
+          {used.join(msg.common.listSep)}
+        </Notice>
+      )}
+    </>
   )
 }

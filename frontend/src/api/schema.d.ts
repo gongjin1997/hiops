@@ -2636,6 +2636,12 @@ export interface OpsScriptRevokeRequest {
   comment?: string;
 }
 
+export interface OutsideDependency {
+  inInventory: boolean;
+  requiredBy?: string[];
+  serviceName: string;
+}
+
 export interface OverviewAttention {
   countsByType: AttentionCounts;
   envId: string;
@@ -3062,6 +3068,7 @@ export interface Project {
   id: string;
   name: string;
   needsReplan?: boolean;
+  outsideDependencies?: OutsideDependency[];
   paramSnapshotId?: string;
   planDigest?: string;
   planFrozen: boolean;

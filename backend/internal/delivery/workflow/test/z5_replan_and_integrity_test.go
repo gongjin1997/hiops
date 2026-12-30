@@ -635,6 +635,10 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		}
 	}
 
+	// 包含一个有效服务时，失效的选择也不能悄悄消失。
+	op.API(http.MethodPatch, base+"/"+createdPartial.ID, map[string]any{"selectedServices": []string{svcA, "not-in-this-version"}}, http.StatusOK, nil)
+	assertWFFieldErrors(t, doWFRequest(t, op, http.MethodPost, base+"/"+createdPartial.ID+"/plan", map[string]any{}, 422), "", "selectedServices")
+
 	// 只有省略范围的新建工程默认全选，空白项或未命中的范围不能扩大。
 	corruptID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(

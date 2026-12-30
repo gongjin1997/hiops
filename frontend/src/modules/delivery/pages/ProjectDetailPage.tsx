@@ -25,8 +25,9 @@ import { enc } from '@/lib/request/client'
 import { openStream } from '@/lib/request/stream'
 import { deliveryKeys, executeProjectAction, useProject } from '../api'
 import { useProjectAction } from '../projectActions'
-import { useProjectScope, outsideDependencies, selectionMatches } from '../projectScope'
+import { useProjectScope, selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
+import { DependencyNotice } from '../sections/ServiceScope'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
 import { executionPlan, projectSteps, planRows, projectAllows, projectPrechecks } from '../util'
@@ -188,12 +189,11 @@ function ProjectWorkspace({
   const activeKey = activeNode?.key ?? ''
   const neighbors = tree.neighbors(activeKey)
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
-  // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
+  // 目录中移除的服务只作提示，不参加范围比较。
   const rows = useMemo(
     () => (project ? planRows(project).filter((row) => !row.missingService) : []),
     [project],
   )
-  const dependencies = useMemo(() => outsideDependencies(rows), [rows])
   const outsideSelection =
     !!project?.selectedServices?.length &&
     !!project.planDigest &&
@@ -203,7 +203,6 @@ function ProjectWorkspace({
     !project?.needsReplan &&
     !scope.blocked &&
     !outsideSelection &&
-    !dependencies.length &&
     canExec &&
     !!project &&
     !checks?.missing.length &&
@@ -452,16 +451,9 @@ function ProjectWorkspace({
             {(outsideSelection || project.needsReplan) && !readOnly && (
               <Notice type="error">{L.planChanged}</Notice>
             )}
-            {dependencies.length > 0 && (
-              <Notice type="error" title={L.missingTitle}>
-                {dependencies.map(({ name, deps }) => (
-                  <div key={name}>
-                    {name} {L.requires} {deps.join(msg.common.listSep)}
-                  </div>
-                ))}
-                {!readOnly && <div>{L.missingHelp}</div>}
-              </Notice>
-            )}
+            {!planning && project.outsideDependencies?.length ? (
+              <DependencyNotice checks={project.outsideDependencies} help={planEditable} />
+            ) : null}
             <StepActionSlot value={slot}>
               <ProjectStepBody
                 scope={scope}

@@ -4,31 +4,43 @@ import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
-import {
-  deliveryKeys,
-  generateProjectPlan,
-  updateProjectConfig,
-  type DeliveryProject,
-  type PlanItem,
-} from './api'
+import { deliveryKeys, generateProjectPlan, updateProjectConfig, type DeliveryProject } from './api'
 import { useProjectAction } from './projectActions'
 import L from './planMessages.json'
 
-type Edge = Pick<PlanItem, 'serviceName' | 'dependsOn'>
+type Candidate = { name: string; dependsOn?: string[] }
+export type Dependency = NonNullable<DeliveryProject['outsideDependencies']>[number]
 
-// 同一服务可能有多个目标。以本次工程的完整计划核对依赖，不使用当前页、搜索结果或展示层级。
-export function outsideDependencies(rows: Edge[]) {
-  const names = new Set(rows.map((row) => row.serviceName))
-  const missing = new Map<string, Set<string>>()
-  for (const row of rows) {
-    for (const dep of row.dependsOn ?? []) {
-      if (!dep || names.has(dep)) continue
-      const group = missing.get(row.serviceName) ?? new Set<string>()
-      group.add(dep)
-      missing.set(row.serviceName, group)
+// 未保存的范围只预览直接依赖，补齐时才沿清单逐层展开，遇到台账已有的服务就停止。
+export function draftDependencies(
+  services: Candidate[],
+  selected: Set<string>,
+  existing: Set<string>,
+) {
+  const edges = new Map(services.map((s) => [s.name, s.dependsOn]))
+  const required = new Map<string, Required<Dependency>>()
+  for (const name of selected) {
+    for (const dep of edges.get(name) ?? []) {
+      if (selected.has(dep)) continue
+      const item = required.get(dep) ?? {
+        serviceName: dep,
+        inInventory: existing.has(dep),
+        requiredBy: [] as string[],
+      }
+      if (!item.requiredBy.includes(name)) item.requiredBy.push(name)
+      required.set(dep, item)
     }
   }
-  return Array.from(missing, ([name, deps]) => ({ name, deps: [...deps] }))
+  function include() {
+    const names = new Set(selected)
+    for (const name of names) {
+      for (const dep of edges.get(name) ?? []) {
+        if (!existing.has(dep) && edges.has(dep)) names.add(dep)
+      }
+    }
+    return names
+  }
+  return { checks: [...required.values()], include }
 }
 
 type ScopeChoice = {

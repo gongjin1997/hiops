@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 func needsExecution(it PlanItem) bool {
@@ -35,6 +36,77 @@ func precheckServices(items []PlanItem) map[string]map[string]struct{} {
 		scopes[it.ToVersionID][it.ServiceName] = struct{}{}
 	}
 	return scopes
+}
+
+// 依赖按服务判断。重试时仍以完整计划确定范围，不能把未重试的前置项误认为计划外服务。
+// 仅执行时锁定实际采用的台账记录。工程详情只读同一快照，后续调测和验收不重新解释过去的选择。
+func (p Project) reviewDependencies(ctx context.Context, tx *sql.Tx, items []PlanItem, lock bool) ([]OutsideDependency, error) {
+	if !p.plansTargets() || (!commandAllowedStatuses["start"][p.Status] && !commandAllowedStatuses["retry"][p.Status]) {
+		return nil, nil
+	}
+	planned := make(map[string]bool, len(items))
+	for i := range items {
+		it := &items[i]
+		if it.Action != ActionRemove && !(it.TargetKind == "external" && it.TargetKey == "service:"+it.ServiceName) {
+			planned[it.ServiceName] = true
+		}
+	}
+	clients := make(map[string]map[string]bool)
+	for _, it := range items {
+		if !needsExecution(it) || it.Action == ActionRemove {
+			continue
+		}
+		for _, name := range it.DependsOn {
+			if planned[name] {
+				continue
+			}
+			if clients[name] == nil {
+				clients[name] = map[string]bool{}
+			}
+			clients[name][it.ServiceName] = true
+		}
+	}
+	if len(clients) == 0 {
+		return nil, nil
+	}
+	names := slices.Sorted(maps.Keys(clients))
+	sqlText := `SELECT service_name FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3::text[])
+ AND version_id<>'' AND version<>'' AND running_replicas>0 ORDER BY service_name,target_key`
+	if lock {
+		sqlText += " FOR SHARE NOWAIT"
+	}
+	found := make(map[string]bool, len(names))
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		found[name] = true
+		return nil
+	}, sqlText, p.EnvID, p.Product, pq.Array(names))
+	if err != nil {
+		return nil, executionLockError(err)
+	}
+	checks := make([]OutsideDependency, 0, len(names))
+	for _, name := range names {
+		checks = append(checks, OutsideDependency{ServiceName: name, RequiredBy: slices.Sorted(maps.Keys(clients[name])), InInventory: found[name]})
+	}
+	return checks, nil
+}
+
+func (p Project) dependenciesReady() bool {
+	return !slices.ContainsFunc(p.OutsideDependencies, func(d OutsideDependency) bool { return !d.InInventory })
+}
+
+func missingDependencies(checked []OutsideDependency) []httpx.GateViolation {
+	var issues []httpx.GateViolation
+	for _, d := range checked {
+		if !d.InInventory {
+			issues = append(issues, httpx.GateViolation{Gate: "plan", Code: "dependency_missing", Target: d.ServiceName, Message: fmt.Sprintf("%s 依赖 %s。本环境的产品台账没有该服务的在用版本，请补齐前置服务", strings.Join(d.RequiredBy, "、"), d.ServiceName)})
+		}
+	}
+	return issues
 }
 
 func precheckReadError() []httpx.GateViolation {

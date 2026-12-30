@@ -464,9 +464,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		}
 	}
 
-	if hasExplicitSelection && matchedSelectedServices == 0 {
+	if hasExplicitSelection && matchedSelectedServices != len(selectedSet) {
 		var fe httpx.FieldErrors
-		fe.Add("selectedServices", "所选服务均不在当前版本或现网服务范围内，无法生成计划")
+		fe.Add("selectedServices", "所选服务不在当前版本或现网服务范围内，请核对服务范围后重新生成计划")
 		return nil, nil, fe.Err()
 	}
 

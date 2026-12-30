@@ -102,6 +102,13 @@ type DeliveryProjectItem struct {
 	AcceptanceReportID string    `json:"acceptanceReportId,omitempty"`
 }
 
+// OutsideDependency 列出当前计划没有安排部署、但待执行服务需要的前置服务。
+type OutsideDependency struct {
+	ServiceName string   `json:"serviceName" label:"前置服务"`
+	RequiredBy  []string `json:"requiredBy" label:"使用该服务的服务"`
+	InInventory bool     `json:"inInventory" label:"同环境同产品已有部署版本"`
+}
+
 // Project 包含交付工程的配置、执行状态和检查结果。
 type Project struct {
 	DeliveryProjectItem
@@ -120,6 +127,7 @@ type Project struct {
 	FinishedAt                 *time.Time              `json:"finishedAt,omitempty"`
 	StepTree                   []StepNode              `json:"stepTree,omitempty"`
 	PlanItems                  []PlanItem              `json:"planItems,omitempty"`
+	OutsideDependencies        []OutsideDependency     `json:"outsideDependencies,omitempty" label:"计划外前置服务"`
 	Waivers                    []StepWaiver            `json:"waivers,omitempty"`
 	PrecheckPassed             map[string]bool         `json:"precheckPassed,omitempty" label:"各目标版本当前是否满足部署前检查"`
 	SuggestedTimeoutSeconds    int                     `json:"suggestedTimeoutSeconds,omitempty"`

@@ -86,7 +86,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	env := "/api/v1/environments/" + h.EnvID
 	prepareDatabaseAddress(t, h)
-	v := importDualVersion(t, h)
+	v := importDualVersion(t, h, true)
 	var detail version.ProductVersion
 	h.API(http.MethodGet, "/api/v1/system/product-versions/"+v.ID, nil, 200, &detail)
 	for _, receipt := range []version.ProductVersion{v, detail} {
@@ -100,7 +100,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	}
 	product := v.Product
 	var project workflow.Project
-	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
+	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "selectedServices": []string{"api"}, "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
 	if project.CurrentStep != "site_plan_params" || project.StageNumber != 1 || projectStep(t, project.StepTree, "precheck").GateSatisfied {
 		t.Fatalf("start the project with one planning step: %s stage %d", project.CurrentStep, project.StageNumber)
 	}
@@ -122,13 +122,38 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h.API(http.MethodPut, env+"/site/plan", map[string]any{"product": product, "versionId": v.ID,
 		"bindings": []map[string]any{{"serviceName": "api", "targetKind": "container", "hosts": []string{h.Agents[0].Name}}}}, 422, nil)
 	var pre site.PrecheckRun
-	h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"versionId": v.ID}, 201, &pre)
+	h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"projectId": project.ID, "versionId": v.ID}, 201, &pre)
 	if !pre.GateSatisfied {
 		t.Fatalf("precheck %+v", pre.Items)
 	}
 	url := env + "/delivery/projects/" + project.ID
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
+	auth := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "auth", TargetKind: "container", TargetKey: "k8s:auth", Product: product, VersionID: v.ID, Version: v.Version}
+	assertScope := func(action string, canRun bool) {
+		t.Helper()
+		var p workflow.Project
+		h.API("GET", url, nil, 200, &p)
+		deps := p.OutsideDependencies
+		if len(deps) != 1 || deps[0].ServiceName != "auth" || !slices.Equal(deps[0].RequiredBy, []string{"api"}) || deps[0].InInventory != canRun || slices.Contains(p.AllowedActions, action) != canRun {
+			t.Fatalf("dependencies before %s: %+v, actions=%v", action, deps, p.AllowedActions)
+		}
+		if action == "start" && projectStep(t, p.StepTree, "site_plan_params").GateSatisfied != canRun {
+			t.Fatalf("scope gate disagrees with dependency status: %v", canRun)
+		}
+		if !canRun {
+			body := doWFRequest(t, h, "POST", url+"/actions/"+action, map[string]any{}, 422)
+			if !strings.Contains(string(body), "dependency_missing") {
+				t.Fatalf("missing dependency should stop %s", action)
+			}
+		}
+	}
+	other := auth
+	other.Product = "another-product"
+	h.SeedInventory(t, other)
+	assertScope("start", false)
+	h.SeedInventory(t, auth)
+	assertScope("start", true)
 	var planned workflow.Project
 	h.API("GET", url, nil, 200, &planned)
 	if planned.CurrentStep != "precheck" || planned.StageNumber != 2 || !projectStep(t, planned.StepTree, "precheck").GateSatisfied {
@@ -145,12 +170,12 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 422, nil)
 	planExec(t, h.DB, `UPDATE delivery_site_service_bindings SET target_kind='host',hosts=ARRAY[$2::text] WHERE product=$1`, product, h.Agents[0].Name)
 	var frozen string
-	if err := h.DB.QueryRow(`SELECT template_doc::text FROM delivery_version_services WHERE version_id=$1`, v.ID).Scan(&frozen); err != nil {
+	if err := h.DB.QueryRow(`SELECT template_doc::text FROM delivery_version_services WHERE version_id=$1 AND service_name='api'`, v.ID).Scan(&frozen); err != nil {
 		t.Fatal(err)
 	}
-	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=jsonb_set(template_doc,'{steps,0,disable}','true') WHERE version_id=$1`, v.ID)
+	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=jsonb_set(template_doc,'{steps,0,disable}','true') WHERE version_id=$1 AND service_name='api'`, v.ID)
 	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 409, nil)
-	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=$2 WHERE version_id=$1`, v.ID, frozen)
+	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc=$2 WHERE version_id=$1 AND service_name='api'`, v.ID, frozen)
 	h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 202, nil)
 	first := waitProjectSettled(t, h, project.ID, 45*time.Second)
 	if first.Status != workflow.StatusFailed || len(first.PlanItems) != 1 || !strings.Contains(first.PlanItems[0].LastError, "检查环境") {
@@ -160,6 +185,11 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT (SELECT count(*) FROM exec_runs WHERE source_ref=$1),(SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$2)`, project.ID, first.ExecutionRunID).Scan(&runs, &live); err != nil || runs != 1 || live != 0 {
 		t.Fatalf("before retry: %d runs, %d live, %v", runs, live, err)
 	}
+	// 上次预检仍通过，前置服务已下线。原执行的重试也要查现场。
+	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='auth'`, h.EnvID)
+	assertScope("retry", false)
+	h.SeedInventory(t, auth)
+	assertScope("retry", true)
 	h.TakeFileDownloads()
 	h.API(http.MethodPost, url+"/actions/retry", map[string]any{}, 202, nil)
 	done := waitProjectSettled(t, h, project.ID, 45*time.Second)
@@ -200,7 +230,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	}
 }
 
-func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.ProductVersion {
+func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, withAuth bool) version.ProductVersion {
 	t.Helper()
 	product := "order-demo"
 	h.AllowLocalOutbound()
@@ -230,19 +260,24 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.Pr
 		t.Fatal(err)
 	}
 	const payload = "package fixture\n"
+	services := []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"},
+		"checks": []version.CheckSpec{{Name: "订单健康", Kind: "http", Execution: "platform", Target: svc.URL, ExpectedCode: 200, ExpectedContent: "order-ready", TimeoutSeconds: 5}},
+	}}
+	if withAuth {
+		services[0]["dependsOn"] = []string{"auth"}
+		services = append(services, map[string]any{"name": "auth", "app": "auth", "tier": "M1", "containerManifest": "/auth.yml"})
+	}
 	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
 		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
-		"services": []map[string]any{{"name": "api", "app": "order", "templateRef": "init", "containerManifest": "/app.yml", "deployTimeoutSeconds": 60, "artifactRefs": []string{"app"},
-			"checks": []version.CheckSpec{{Name: "订单健康", Kind: "http", Execution: "platform", Target: svc.URL, ExpectedCode: 200, ExpectedContent: "order-ready", TimeoutSeconds: 5}},
-		}},
+		"services": services,
 		"artifactory": []map[string]any{
 			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
 			{"id": "app", "type": "package", "name": "app.jar", "version": "1", "service_name": "api", "path": "/app.jar", "size": len(payload), "checksum_sha256": sha256Hex(payload)},
 		},
-	}, map[string]string{"/app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "/app.jar": payload, "/init.json": string(raw)})
+	}, map[string]string{"/auth.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: auth}\n", "/app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "/app.jar": payload, "/init.json": string(raw)})
 	var v version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
-	if len(v.Services) != 1 || v.Services[0].DeployMode != "dual" || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" || v.Parameters[0].TargetKind != "host" {
+	if len(v.Services) != len(services) || !slices.ContainsFunc(v.Services, func(svc version.ServiceSpec) bool { return svc.Name == "api" && svc.DeployMode == "dual" }) || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" || v.Parameters[0].TargetKind != "host" {
 		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
 	}
 	return v
@@ -251,7 +286,7 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness) version.Pr
 // Changing the next deployment does not relocate live instances or authorize an uninstall.
 func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	v := importDualVersion(t, h)
+	v := importDualVersion(t, h, false)
 	env := "/api/v1/environments/" + h.EnvID
 	host := h.Agents[0].Name
 	h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v.Product, VersionID: v.ID, Version: v.Version, ServiceName: "api", TargetKey: host, TargetKind: "host", RunningReplicas: 1})
@@ -323,7 +358,7 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 
 func TestProjectPlanningRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	v := importDualVersion(t, h)
+	v := importDualVersion(t, h, false)
 	env := "/api/v1/environments/" + h.EnvID
 	save := func(agent, replicas, port int, service string) {
 		t.Helper()

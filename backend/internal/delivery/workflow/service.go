@@ -448,6 +448,10 @@ func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, 
 		}
 	}
 	// 门禁和计划必须来自同一快照。只读事务由 defer 释放，保留预检查询失败的具体提示。
+	proj.OutsideDependencies, err = proj.reviewDependencies(ctx, tx, proj.PlanItems, false)
+	if err != nil {
+		return EvalContext{}, err
+	}
 	ec := s.projectEvaluation(ctx, tx, proj, reason.String)
 	return ec, ctx.Err()
 }
@@ -1501,7 +1505,8 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	}
 	hasPlan := proj.PlanDigest != "" && len(proj.PlanItems) != 0
 	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)
-	if hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
+	dependenciesReady := proj.dependenciesReady()
+	if dependenciesReady && hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
 		!sum.manualConfirmation && (proj.Scenario != ScenarioDialingTest || canVerify) {
 		actions = append(actions, "start")
 	}
@@ -1511,7 +1516,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		actions = append(actions, "stop")
 	}
-	if !proj.NeedsReplan && !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
+	if dependenciesReady && !proj.NeedsReplan && !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
 		actions = append(actions, "retry")
 	}
 	if commandAllowedStatuses["skip"][proj.Status] {
