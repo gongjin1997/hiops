@@ -10,10 +10,8 @@ const s: Access = {
   key: 'test',
   current: () => true,
   config: true,
-  edit: true,
   artifact: true,
   upload: true,
-  settings: true,
   create: true,
 }
 const signal = new AbortController().signal
@@ -75,7 +73,7 @@ it.each([
       ],
       artifacts: [{ id: 'pkg', name: 'a', version: '1' }],
       nodes: [{ id: 'node', name: 'n', projectId: 'main' }],
-      configs: rows,
+      files: rows,
     }
     return { items: data[last] }
   })
@@ -83,7 +81,7 @@ it.each([
   expect(!result).toBe(ok)
   if (ok) {
     const reads = get.mock.calls.map(([path]) => path.split('/').pop())
-    expect(reads.sort()).toEqual(['applications', 'artifacts', 'configs', 'nodes'])
+    expect(reads.sort()).toEqual(['applications', 'artifacts', 'files', 'nodes'])
     const req = get.mock.calls.find(([path]) => path.endsWith('/config-center/files'))
     expect(req?.[1]?.query).toEqual({ revisions: 'all' })
   }

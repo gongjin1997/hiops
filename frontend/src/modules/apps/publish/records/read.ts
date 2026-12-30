@@ -1,25 +1,26 @@
+import { validSegment } from '@/lib/request/identifiers'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { envApi } from '@/lib/env'
+import { belongsToEnv, envApi } from '@/lib/env'
 import { REFRESH } from '@/lib/query'
 import { api, enc } from '@/lib/request/client'
 import { releaseKeys, type ReleaseRecord } from '../api'
 import type { Access } from '../catalog/access'
-import { belongs, check, fresh, valid } from '../catalog/data'
+import { check, fresh } from '../catalog/data'
 import { validTasks } from '../nodeSelection/tasks'
 import T from '../nodeSelection/text.json'
 import L from '../catalog/messages.json'
 
 export async function readDetail(s: Access, id: string, signal: AbortSignal) {
   check(s, signal)
-  if (!valid(id)) throw new Error(L.invalid)
+  if (!validSegment(id)) throw new Error(L.invalid)
   const result = await api.get<ReleaseRecord>(envApi(s.env, '/releases/' + enc(id)), {
     signal,
     headers: { 'Cache-Control': 'no-store' },
     expectedStatus: 200,
   })
   check(s, signal)
-  if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env)
+  if (!belongsToEnv(result, s.env) || result.id !== id || result.projectId !== s.env)
     throw new Error(L.invalid)
   if (!validTasks(result.nodes, id, s.env)) throw new Error(T.invalid)
   return result

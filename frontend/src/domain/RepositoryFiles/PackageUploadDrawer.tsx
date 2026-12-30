@@ -1,10 +1,19 @@
+import { validArtifact } from './catalog'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { FileUpload, type UploadItem, type UploadRequest } from '@/domain/FileUpload/FileUpload'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
-import { uploadSoftwareArchive, uploadSoftwarePackage, type SoftwareArtifact } from './api'
-import t from './i18n/zh-CN/packageUpload.json'
+import type { CatalogArtifact as SoftwareArtifact } from '@/api/schema'
+import { belongsToEnv } from '@/lib/env'
+import {
+  acceptable,
+  matches,
+  packageLimit,
+  uploadSoftwareArchive,
+  uploadSoftwarePackage,
+} from './upload'
+import t from './packageUpload.json'
 import s from './packageUpload.module.css'
 import {
   Button,
@@ -26,6 +35,7 @@ type Attempt = Metadata & { file: File; receipt?: SoftwareArtifact }
 type Props = {
   env: string
   archive?: SoftwareArtifact
+  release?: { current: () => boolean }
   read: () => Promise<SoftwareArtifact[]>
   onClose: () => void
   onSaved: (artifact: SoftwareArtifact) => void
@@ -42,7 +52,7 @@ function metadataRule(field: keyof Metadata, limit: number) {
   }
 }
 
-function matches(item: SoftwareArtifact, attempt: Attempt) {
+function sameFile(item: SoftwareArtifact, attempt: Attempt) {
   return (
     item.name === attempt.name &&
     item.version === attempt.version &&
@@ -51,14 +61,8 @@ function matches(item: SoftwareArtifact, attempt: Attempt) {
   )
 }
 
-function validateFile(file: File): string | undefined {
-  if (file.size === 0) return t.empty
-  if (!valid(file.name, 255) || file.name === '.' || file.name === '..' || /[\\/]/.test(file.name))
-    return t.filename
-  return undefined
-}
-
-export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Props) {
+export function PackageUploadDrawer({ env, archive, release, read, onClose, onSaved }: Props) {
+  const maxBytes = archive ? 1024 ** 3 : packageLimit
   const [form] = Form.useForm<Metadata>()
   const metadata = useDraftChanges()
   const [picker, setPicker] = useState(0)
@@ -67,10 +71,18 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
   const [missing, setMissing] = useState(false)
   const [requestError, setRequestError] = useState<ApiError>()
   const failure = row?.status === 'failed' ? internalError(requestError) : undefined
+  const focusField = useRef<keyof Metadata | undefined>(undefined)
   const previous = useRef<Attempt | undefined>(undefined)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
   const busy = !ready && row?.status === 'sending'
+
+  useLayoutEffect(() => {
+    if (busy || !focusField.current) return
+    const name = focusField.current
+    focusField.current = undefined
+    form.scrollToField(name, { focus: true, block: 'center' })
+  }, [busy, form])
 
   useLayoutEffect(() => {
     if (ready || !restoreFocus.current) return
@@ -141,19 +153,20 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
       return archive
     }
 
-    async function lookup() {
-      const items = await read().catch((error) => failed(error, t.readFailed))
+    function checkAccess() {
       signal.throwIfAborted()
+      if (release && !release.current()) throw new ApiError(403, t.accessChanged)
+    }
+
+    async function lookup() {
+      checkAccess()
+      const items = await read().catch((error) => failed(error, t.readFailed))
+      checkAccess()
       return items.find((item) => item.name === name && item.version === version)
     }
 
     function verified(item: SoftwareArtifact | undefined, receipt: SoftwareArtifact) {
-      if (
-        !item ||
-        !matches(item, attempt) ||
-        item.id !== receipt.id ||
-        item.sha256 !== receipt.sha256
-      ) {
+      if (!item || !belongsToEnv(item, env) || !matches(receipt, item)) {
         throw new ApiError(409, t.mismatch)
       }
       return item
@@ -167,6 +180,15 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
       if (item) throw new ApiError(409, t.conflict)
     }
 
+    // 直接用于发布时，提交前校验本地文件，确认回执与仓库记录后才允许选用。
+    checkAccess()
+    let digest: string | undefined
+    if (release) {
+      if (!globalThis.crypto?.subtle) throw new ApiError(0, t.checksumMissing)
+      const raw = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+      digest = Array.from(new Uint8Array(raw), (b) => b.toString(16).padStart(2, '0')).join('')
+      checkAccess()
+    }
     previous.current = attempt
     let receipt: SoftwareArtifact
     try {
@@ -177,21 +199,17 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
         failed(error, t.uncertain)
       for (const field of error.fieldErrors) {
         if (field.field === 'name' || field.field === 'version') {
+          focusField.current ??= field.field
           form.setFields([{ name: field.field, errors: [field.message] }])
         }
       }
       throw error
     }
-    signal.throwIfAborted()
-    if (
-      !receipt?.id ||
-      typeof receipt.id !== 'string' ||
-      !matches(receipt, attempt) ||
-      typeof receipt.sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(receipt.sha256)
-    ) {
+    checkAccess()
+    if (!validArtifact(receipt) || !belongsToEnv(receipt, env) || !sameFile(receipt, attempt)) {
       throw new ApiError(0, t.uncertain)
     }
+    if (digest && digest !== receipt.sha256) throw new ApiError(409, t.invalidDigest)
     attempt.receipt = receipt
     return verified(await lookup(), receipt)
   }
@@ -224,6 +242,7 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
     >
       <Form
         form={form}
+        scrollToFirstError={{ focus: true, block: 'center' }}
         onValuesChange={metadata.markDirty}
         onFinish={(values) => {
           if (!ready) {
@@ -268,8 +287,10 @@ export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Pr
             <FileUpload<SoftwareArtifact>
               key={picker}
               multiple={false}
-              maxBytes={archive ? 1024 ** 3 : 128 * 1024 * 1024}
-              validate={validateFile}
+              maxBytes={maxBytes}
+              validate={(file) =>
+                !file.size ? t.empty : acceptable(file, maxBytes) ? undefined : t.filename
+              }
               triggerRef={triggerRef}
               upload={upload}
               onChange={update}

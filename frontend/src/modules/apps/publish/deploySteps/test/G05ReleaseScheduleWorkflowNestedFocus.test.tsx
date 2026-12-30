@@ -1,3 +1,4 @@
+import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -472,7 +473,8 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     expect(latestNodes).toContain('node-101')
   })
 
-  it('发布抽屉内就地 Upload.tsx 校验 UTF-8 字节上限并在服务端 422 时标红、聚焦、保稿', async () => {
+  it('发布抽屉内就地上传软件包 校验 UTF-8 字节上限并在服务端 422 时标红、聚焦、保稿', async () => {
+    vi.stubGlobal('crypto', webcrypto)
     const uploads: string[] = []
     mountRoutes('/console/env/lab/apps/records', (pathname) => {
       uploads.push(pathname)
@@ -498,8 +500,8 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
 
     const dialogs = await screen.findAllByRole('dialog')
     const uploadDlg = within(dialogs[dialogs.length - 1])
-    const nameInput = uploadDlg.getByLabelText('制品名称') as HTMLInputElement
-    const versionInput = uploadDlg.getByLabelText('制品版本') as HTMLInputElement
+    const nameInput = uploadDlg.getByLabelText('软件名称') as HTMLInputElement
+    const versionInput = uploadDlg.getByLabelText('版本号') as HTMLInputElement
     const fileInput = dialogs[dialogs.length - 1].querySelector(
       'input[type="file"]',
     ) as HTMLInputElement
@@ -513,10 +515,11 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     })
     fireEvent.change(fileInput, { target: { files: [pkg] } })
 
-    const submitButtons = uploadDlg.getAllByRole('button', { name: '上传制品' })
+    await uploadDlg.findByText('待上传')
+    const submitButtons = uploadDlg.getAllByRole('button', { name: '上传软件包' })
     fireEvent.click(submitButtons[submitButtons.length - 1])
 
-    expect(await uploadDlg.findByText('请填写有效的软件名称（不超过 128 字节）')).toBeTruthy()
+    expect(await uploadDlg.findByText('请填写软件名称，最多 128 字节。')).toBeTruthy()
     expect(uploads).toHaveLength(0)
     expect(nameInput.value).toBe(longName)
     await waitFor(() => expect(document.activeElement).toBe(nameInput))

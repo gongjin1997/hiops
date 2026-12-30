@@ -1,15 +1,9 @@
+import { validId } from '@/lib/request/identifiers'
+import { belongsToEnv } from '@/lib/env'
 import { readApplications } from '@/domain/ApplicationSelect/api'
 import { isApiError } from '@/lib/request/errors'
 import type { ReleaseInput } from '../api'
-import {
-  availableNodes,
-  belongs,
-  configs,
-  list,
-  unique,
-  validId,
-  type Artifact,
-} from '../catalog/data'
+import { availableNodes, configs, list, unique, type Artifact } from '../catalog/data'
 import { eligible } from '../catalog/ownership'
 import L from './messages.json'
 
@@ -23,10 +17,10 @@ async function applications(env: string, signal: AbortSignal) {
   let cursor = ''
   do {
     const page = await readApplications(env, '', cursor, signal)
-    if (!Array.isArray(page?.items) || signal.aborted || !belongs(page, env))
+    if (!Array.isArray(page?.items) || signal.aborted || !belongsToEnv(page, env))
       throw new Error(L.unavailable)
     for (const row of page.items) {
-      if (!row || !belongs(row, env) || !validId(row.id) || !validId(row.name))
+      if (!row || !belongsToEnv(row, env) || !validId(row.id) || !validId(row.name))
         throw new Error(L.unavailable)
       if (!row.disabled) items.push({ id: row.id, name: row.name })
     }

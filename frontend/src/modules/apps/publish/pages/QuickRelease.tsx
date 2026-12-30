@@ -1,3 +1,4 @@
+import { validSegment } from '@/lib/request/identifiers'
 import { useIntent } from '../../intent'
 // 快速发布只负责选定制品、配置修订和节点，受理后打开部署记录的安装详情。
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -14,8 +15,10 @@ import { validReleaseName } from '../util'
 import { type ReleaseCreateRequest, type ReleaseRecord } from '../api'
 
 import type { Access } from '../catalog/access'
-import { Upload } from '../catalog/Upload'
-import { check, formatName, useCatalog, valid, verifyRelease } from '../catalog/data'
+import { useQueryClient } from '@tanstack/react-query'
+import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
+import { PackageUploadDrawer } from '@/domain/RepositoryFiles/PackageUploadDrawer'
+import { check, formatName, useCatalog, verifyRelease } from '../catalog/data'
 import { ownerLabel } from '../catalog/ownership'
 import L from '../catalog/messages.json'
 import { NodePicker } from '../nodeSelection/Picker'
@@ -29,6 +32,7 @@ import {
   Notice,
   NumberInput,
   Select,
+  toast,
   useConfirm,
   useDraftChanges,
 } from '@/kit'
@@ -50,6 +54,7 @@ interface ReleaseFormValues {
 
 export function QuickRelease({ s }: { s: Access }) {
   const { env } = s
+  const client = useQueryClient()
   const { env: envObj } = useCurrentEnvironment()
   const prod = productionConfirmMeta(envObj, env)
   const navigate = useNavigate()
@@ -124,7 +129,7 @@ export function QuickRelease({ s }: { s: Access }) {
       })
       check(s, signal)
       if (
-        !valid(result?.id) ||
+        !validSegment(result?.id) ||
         result.projectId !== env ||
         result.artifactId !== v.artifactId ||
         (!!v.configVersionId && result.configVersionId !== v.configVersionId) ||
@@ -415,13 +420,19 @@ export function QuickRelease({ s }: { s: Access }) {
           </div>
         </Form>
       </FormDrawer>
-      {upload && (
-        <Upload
-          s={s}
-          close={() => setUpload(false)}
-          choose={(id) => {
+      {upload && createOpen && s.upload && (
+        <PackageUploadDrawer
+          env={env}
+          release={s}
+          onClose={() => setUpload(false)}
+          read={async () => (await artifacts.refetch({ throwOnError: true })).data ?? []}
+          onSaved={({ id }) => {
+            if (!s.current()) return
+            void client.invalidateQueries({ queryKey: warehousePackages(env) })
             draft.markDirty()
             form.setFieldsValue({ artifactId: id, nodeIds: [] })
+            setUpload(false)
+            void toast.success(L.uploadSuccess)
           }}
         />
       )}

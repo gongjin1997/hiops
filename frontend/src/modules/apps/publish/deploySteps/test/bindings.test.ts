@@ -171,7 +171,7 @@ it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
             disabledAt: mode === 'disabled' ? 'now' : null,
           },
         ],
-        configs: [
+        files: [
           { ...config, version: 2, versionId: 'cfg-2' },
           { ...config, versionId: mode === 'wrongVersion' ? 'wrong' : 'cfg-1' },
           { ...config, application: 'other', id: 'prod', versionId: 'foreign-config' },

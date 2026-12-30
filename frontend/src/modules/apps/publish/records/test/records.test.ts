@@ -108,7 +108,9 @@ it.each([
   { seq: '3' },
   { seq: 2 },
   { envId: 'other' },
-  { kind: 'wrong' as DeploymentRecord['kind'] },
+  { environmentId: 'other' },
+  { projectId: 'other' },
+  { kind: null },
   { releaseId: 'other' },
 ])('rejects malformed event %o', (change) => {
   expect(() => progress({ ...event('2'), ...change }, '2', 'e', 'a')).toThrow()

@@ -1,3 +1,4 @@
+import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fieldEl } from '@/testing/field'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -7,6 +8,7 @@ import { TestShell } from '@/testing/shell'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
+import uploadText from '@/domain/RepositoryFiles/packageUpload.json'
 import { DeploymentsPage } from '../../pages/DeploymentsPage'
 import { ConfirmProvider } from '@/kit'
 
@@ -107,7 +109,7 @@ beforeEach(() => {
             address: '192.0.2.9',
           },
         ],
-        configs: [{ id: 'file', name: '订单配置', version: 2, versionId: 'revision' }],
+        files: [{ id: 'file', name: '订单配置', version: 2, versionId: 'revision' }],
       }
       return Response.json({ items: lists[key] ?? [] })
     }),
@@ -403,3 +405,59 @@ it('快速发布修改后取消保留草稿，明确离开后重开清空且没�
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(posts).toHaveLength(0)
 })
+
+it.each(['回读失败', '本地摘要不符', '回执环境错误'])(
+  '快速发布上传制品时阻止误选和重复写入 · %s',
+  async (mode) => {
+    vi.stubGlobal('crypto', webcrypto)
+    mount(['release.release:execute', 'env.settings:read', 'ops.software:write'])
+    fireEvent.click(screen.getByText('快速发布'))
+    const add = await screen.findByRole('button', { name: '上传制品' })
+    await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(add)
+    const panel = within(screen.getAllByRole('dialog').at(-1)!)
+    fireEvent.change(panel.getByLabelText('软件名称'), { target: { value: '增量包' } })
+    fireEvent.change(panel.getByLabelText('版本号'), { target: { value: '2.0' } })
+    const file = new File(['abc'], 'new.bin')
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new TextEncoder().encode('abc').buffer,
+    })
+    const saved = {
+      id: 'file-2',
+      filename: file.name,
+      name: '增量包',
+      version: '2.0',
+      size: 3,
+      sha256:
+        mode === '本地摘要不符'
+          ? 'b'.repeat(64)
+          : 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      projectId: mode === '回执环境错误' ? 'other' : 'lab',
+    }
+    postResponse = () => Response.json(saved, { status: 201 })
+    fireEvent.drop(panel.getByRole('button', { name: '拖入文件，或点击选择' }), {
+      dataTransfer: { types: ['Files'], files: [file] },
+    })
+    await panel.findByText(uploadText.ready)
+    // 先留一份无效的仓库回读，保证成功回执不能独自决定发布制品。
+    details.artifacts = { items: [{ ...saved, sha256: 'c'.repeat(64) }] }
+    fireEvent.click(panel.getByRole('button', { name: '上传软件包' }))
+    await panel.findByText(
+      mode === '回读失败'
+        ? uploadText.mismatch
+        : mode === '本地摘要不符'
+          ? uploadText.invalidDigest
+          : uploadText.uncertain,
+    )
+    expect(posts).toHaveLength(1)
+    expect(posts[0].body).toBeInstanceOf(FormData)
+    expect(panel.getByRole('button', { name: '重试 new.bin' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '发起发布' })).toBeNull()
+    if (mode !== '回读失败') return
+    details.artifacts = { items: [saved] }
+    fireEvent.click(panel.getByRole('button', { name: '重试 new.bin' }))
+    await screen.findByRole('button', { name: '发起发布' })
+    expect(await screen.findByText('增量包 · 2.0')).toBeTruthy()
+    expect(posts).toHaveLength(1)
+  },
+)

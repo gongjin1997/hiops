@@ -4,10 +4,11 @@ import type {
   ConfigFileRevision as Revision,
   CatalogNode,
 } from '@/api/schema'
-import { releasePackages } from '@/domain/RepositoryFiles/catalog'
-import { envApi } from '@/lib/env'
+import { matches } from '@/domain/RepositoryFiles/upload'
+import { validSegment } from '@/lib/request/identifiers'
+import { validArtifact, releasePackages } from '@/domain/RepositoryFiles/catalog'
+import { belongsToEnv, envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
 import type { ReleaseInput } from '../api'
 import type { Access } from './access'
 import { applicationOf, eligible, sameOwner } from './ownership'
@@ -24,38 +25,11 @@ import { MAX_RELEASE_NODES } from '../nodeLimit'
 export type { Artifact, Revision }
 type Scope = Pick<Access, 'env' | 'current'>
 type Config = Pick<Revision, 'id' | 'name' | 'application'> & { versions: Revision[] }
-type Scoped = { projectId?: string; environmentId?: string; envId?: string }
-export function belongs(row: unknown, env: string) {
-  if (!row || typeof row !== 'object') return false
-  const r = row as Scoped
-  return [r.projectId, r.environmentId, r.envId].every((v) => v === undefined || v === env)
-}
-export const validId = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  !!value &&
-  value === value.trim() &&
-  !/[\p{Cc}\p{Cs}]/u.test(value) &&
-  value !== '.' &&
-  value !== '..'
-export const valid = (v: unknown): v is string => validId(v) && !/[\\/]/u.test(v)
 export const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false }
 const base = (s: Access) => [s.env, 'release', 'catalog', s.key] as const
 export function check(s: Scope, signal: AbortSignal) {
   if (!s.current() || signal.aborted) throw new Error(L.denied)
 }
-export function report(error: unknown, submitted = false) {
-  if (isApiError(error) && [401, 403, 404].includes(error.status))
-    return submitted ? L.unavailable : L.denied
-  if (isApiError(error) && error.status === 409) return L.duplicate
-  if (
-    error instanceof Error &&
-    [L.invalid, L.verifyFailed, L.denied, L.unconfirmed, L.checksumMissing].includes(error.message)
-  )
-    return error.message
-  if (!submitted) return L.read
-  return isApiError(error) && error.status >= 400 && error.status < 500 ? L.failed : L.unconfirmed
-}
-
 export async function list<T>(
   s: Scope,
   path: string,
@@ -63,7 +37,7 @@ export async function list<T>(
   query?: Record<string, string | undefined>,
 ) {
   check(s, signal)
-  const value = await api.get<Scoped & { items: (T & Scoped)[] }>(envApi(s.env, path), {
+  const value = await api.get<{ items: T[] }>(envApi(s.env, path), {
     signal,
     query,
     headers: { 'Cache-Control': 'no-store' },
@@ -74,34 +48,25 @@ export async function list<T>(
   })
   const rows = value?.items
   check(s, signal)
-  if (!Array.isArray(rows) || !belongs(value, s.env) || rows.some((r) => !belongs(r, s.env)))
+  if (
+    !Array.isArray(rows) ||
+    !belongsToEnv(value, s.env) ||
+    rows.some((r) => !belongsToEnv(r, s.env))
+  )
     throw new Error(L.invalid)
   return rows
 }
 export function unique<T>(rows: T[], key: (r: T) => string) {
   const ids = rows.map(key)
-  if (new Set(ids).size !== rows.length || !ids.every(valid)) throw new Error(L.invalid)
+  if (new Set(ids).size !== rows.length || !ids.every(validSegment)) throw new Error(L.invalid)
   return rows
-}
-export function artifactOK(a: Artifact) {
-  return (
-    valid(a?.id) &&
-    typeof a.name === 'string' &&
-    !!a.name &&
-    typeof a.version === 'string' &&
-    !!a.version &&
-    valid(a.filename) &&
-    /^[a-f0-9]{64}$/.test(a.sha256) &&
-    Number.isSafeInteger(a.size) &&
-    a.size >= 0
-  )
 }
 export function metadata(row: Artifact) {
   const packageFormat =
     row.packageFormat === 'executable' || row.packageFormat === 'elasticsearch-tar'
       ? row.packageFormat
       : undefined
-  const createdBy = valid(row.createdBy) ? row.createdBy : undefined
+  const createdBy = validSegment(row.createdBy) ? row.createdBy : undefined
   const createdAt =
     typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt))
       ? row.createdAt
@@ -114,7 +79,7 @@ export async function artifacts(s: Access, signal: AbortSignal) {
   if (!s.artifact) throw new Error(L.denied)
   return unique(
     (await list<Artifact>(s, '/artifacts', signal)).map((a) => {
-      if (!artifactOK(a)) throw new Error(L.invalid)
+      if (!validArtifact(a)) throw new Error(L.invalid)
       const { id, name, version, filename, size, sha256, fromVersion } = a
       return { id, name, version, filename, size, sha256, fromVersion, ...metadata(a) }
     }),
@@ -124,8 +89,8 @@ export async function artifacts(s: Access, signal: AbortSignal) {
 export function revision(c: Revision): Revision {
   const { id, versionId, name, version } = c
   if (
-    !valid(id) ||
-    !valid(versionId) ||
+    !validSegment(id) ||
+    !validSegment(versionId) ||
     typeof name !== 'string' ||
     !name ||
     !Number.isSafeInteger(version) ||
@@ -267,10 +232,8 @@ export async function verifyRelease(
     throw new Error(T.stale)
   const artifact = options.find((a) => a.id === body.artifactId)
   if (
-    !artifact ||
-    artifact.packageFormat !== selected.packageFormat ||
-    artifact.sha256 !== selected.sha256 ||
-    artifact.size !== selected.size ||
+    !matches(selected, artifact) ||
+    artifact?.packageFormat !== selected.packageFormat ||
     body.nodeIds.some((id) => !currentNodes.some((n) => n.id === id))
   )
     throw new Error(L.invalid)

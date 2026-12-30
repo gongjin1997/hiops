@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReleaseEvent, ReleaseEventBatch } from '@/api/schema'
-import { envApi } from '@/lib/env'
+import { belongsToEnv, envApi } from '@/lib/env'
 import { openStream } from '@/lib/request/stream'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import type { Access } from '../catalog/access'
-import { belongs } from '../catalog/data'
 import L from '../catalog/messages.json'
 
 /** 服务端 GET /releases/{id} 的 loadReleaseEvents 快照上限（backend/internal/deploy/release/releases.go）。 */
@@ -20,7 +19,7 @@ const compare = (a: string, b: string) => a.length - b.length || (a === b ? 0 : 
 export function progress(data: unknown, seq: string, env: string, id: string) {
   const item = data as ReleaseEvent & { releaseId?: string }
   if (
-    !belongs(item, env) ||
+    !belongsToEnv(item, env) ||
     (item.releaseId !== undefined && item.releaseId !== id) ||
     !sequence(seq) ||
     seq !== item.seq ||

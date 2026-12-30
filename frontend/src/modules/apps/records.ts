@@ -1,3 +1,4 @@
+import { validSegment } from '@/lib/request/identifiers'
 import { useQuery } from '@tanstack/react-query'
 import type { DeploymentPage } from '@/api/schema'
 import { envApi } from '@/lib/env'
@@ -6,7 +7,7 @@ import { listInterval } from '@/lib/executions/state'
 import { api } from '@/lib/request/client'
 import { appsKeys } from './api'
 import type { Access } from './publish/catalog/access'
-import { check, fresh, unique, valid } from './publish/catalog/data'
+import { check, fresh, unique } from './publish/catalog/data'
 import L from './publish/catalog/messages.json'
 
 type Filters = Pick<ListState, 'filters' | 'before' | 'q'>
@@ -19,7 +20,7 @@ export function readPage(s: Access, value: DeploymentPage, { filters, before }: 
     value.items.some(
       (r) =>
         r?.envId !== s.env ||
-        !valid(r.id) ||
+        !validSegment(r.id) ||
         !['template', 'run-group', 'release'].includes(r.kind) ||
         (r.kind === 'release' &&
           (!r.application || !Number.isSafeInteger(r.nodeCount) || r.nodeCount < 0)) ||

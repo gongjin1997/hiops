@@ -29,9 +29,7 @@ function grant(env: string, me?: Me, nav?: Navigation, envs?: Environment[]) {
     ]),
     artifact,
     config,
-    settings,
     upload: artifact && has('ops.software:write'),
-    edit: config && has('config.file:write'),
     create:
       artifact && config && settings && has('node.agent:read') && has('release.release:execute'),
   }

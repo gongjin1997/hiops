@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import type { SoftwareArtifact } from '../api'
-import t from '../i18n/zh-CN/packageUpload.json'
+import t from '@/domain/RepositoryFiles/packageUpload.json'
 import { Component } from '../routes'
 
 const path = '/api/v1/environments/lab/artifacts'

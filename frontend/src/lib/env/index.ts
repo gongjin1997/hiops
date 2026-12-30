@@ -146,3 +146,10 @@ export function switchEnvPath(
   }
   return root + '/' + rest + search
 }
+
+type Scoped = { projectId?: string; environmentId?: string; envId?: string }
+export function belongsToEnv(row: unknown, env: string) {
+  if (!row || typeof row !== 'object') return false
+  const r = row as Scoped
+  return [r.projectId, r.environmentId, r.envId].every((v) => v === undefined || v === env)
+}

@@ -2,17 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/request/client'
 import type { Access } from '../access'
 import { artifacts, configs, metadata, nodes, revision, verifyRelease } from '../data'
-import { acceptable, matches } from '../transfers'
 
 const s: Access = {
   env: 'e',
   key: 'test',
   current: () => true,
-  settings: true,
   artifact: true,
   config: true,
   upload: true,
-  edit: true,
   create: true,
 }
 const artifact = {
@@ -43,15 +40,6 @@ const request = new AbortController()
 const signal = request.signal
 afterEach(() => vi.restoreAllMocks())
 
-it.each([0, 1, 128 * 2 ** 20, 128 * 2 ** 20 + 1])('artifact length %i', (size) => {
-  expect(acceptable({ name: 'sample', size } as File)).toBe(size > 0 && size <= 128 * 2 ** 20)
-})
-it.each(['.', '..', 'bad/name', '\\bad', 'a\nb'])('invalid filename %s', (name) => {
-  expect(acceptable({ name, size: 1 } as File)).toBe(false)
-})
-it.each(['id', 'version', 'size', 'name', 'filename', 'sha256'])('receipt mismatch %s', (key) => {
-  expect(matches(artifact, { ...artifact, [key]: 'mismatch' })).toBe(false)
-})
 it('does not expose configuration content in options', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({ items: [newer, file] })
   const result = await configs(s, signal)
