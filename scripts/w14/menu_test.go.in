@@ -51,11 +51,11 @@ func TestW14FreshMenus(t *testing.T) {
 	}
 	pass := "Qa!" + randomW14(t)[:24]
 	member := "Qr!" + randomW14(t)[:24]
-	srv, e := app.New(t.Context(), db, app.Options{AdminPassword: pass, EnvironmentDSN: dsn, SoftwarePackageRoot: t.TempDir(), SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: randomW14(t), VersionSourceDir: t.TempDir()}})
+	srv, e := app.New(t.Context(), db, app.Options{AdminPassword: pass, DSN: dsn, SoftwarePackageRoot: t.TempDir(), SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: randomW14(t), VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal("W14_APP_INIT")
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	handler := srv.Handler(web.Handler())
 	// Provision exactly one read-only member in the installation's own environment.
 	cookie := identityCookie(identityRequest(t, handler, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": pass}, nil, 200, nil))
@@ -64,7 +64,7 @@ func TestW14FreshMenus(t *testing.T) {
 		Selected bool
 	}
 	identityRequest(t, handler, "GET", "/api/v1/environments", nil, cookie, 200, &envs)
-	if len(envs) != 1 || envs[0].ID == "" {
+	if len(envs) != 1 || envs[0].ID == "" || !envs[0].Selected {
 		t.Fatal("W14_ENVIRONMENT")
 	}
 	var account struct {
