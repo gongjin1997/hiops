@@ -123,21 +123,20 @@ func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *t
 	db := testkit.Platform(t)
 	ctx := t.Context()
 
-	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-
 	origTimeout := auditpkg.AuditPartitionLockTimeout
 	auditpkg.AuditPartitionLockTimeout = 400 * time.Millisecond
 	t.Cleanup(func() { auditpkg.AuditPartitionLockTimeout = origTimeout })
 
-	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	// Use the current partition. A fixed month eventually forces RecordPlatform
+	// to prepare a historical partition in the middle of the timed insert.
+	now := time.Now().UTC()
 	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, now); err != nil {
 		t.Fatal(err)
 	}
 
-	// Seed an expired partition (2025-03) with 2 rows.
-	oldTime := time.Date(2025, 3, 10, 8, 0, 0, 0, time.UTC)
+	// Seed a separate expired partition with two rows.
+	oldTime := time.Date(now.Year()-2, now.Month(), 10, 8, 0, 0, 0, time.UTC)
+	oldPartition := "audit_platform_logs_y" + oldTime.Format("2006m01")
 	for _, id := range []string{"conc-1", "conc-2"} {
 		if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
 			OccurredAt:   oldTime,
@@ -170,11 +169,16 @@ func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *t
 
 	// Reserve the writer before the timed section. Opening a new connection
 	// measures connection setup, not lock contention on the audit table.
-	writer, err := db.Conn(ctx)
+	writer, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer writer.Rollback()
+	// Let PostgreSQL identify a real lock timeout separately from the
+	// elapsed time of the insert and commit, which also includes scheduling.
+	if _, err := writer.ExecContext(ctx, `SET LOCAL lock_timeout='250ms'`); err != nil {
+		t.Fatal(err)
+	}
 
 	// Session 2: run PurgeExpiredAuditPartitions concurrently.
 	var (
@@ -200,9 +204,9 @@ func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *t
 		var waiting bool
 		if err := tx1.QueryRowContext(ctx, `
  SELECT EXISTS (SELECT 1 FROM pg_inherits
-   WHERE inhrelid='audit_platform_logs_y2025m03'::regclass AND inhdetachpending)
+   WHERE inhrelid=$1::regclass AND inhdetachpending)
  AND EXISTS (SELECT 1 FROM pg_locks WHERE locktype='virtualxid' AND NOT granted
-   AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+   AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`, oldPartition).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
@@ -226,10 +230,13 @@ func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *t
 	}); err != nil {
 		t.Fatalf("concurrent writer session-3 failed during partition purge: %v", err)
 	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	elapsed := time.Since(writeStart)
 	t.Logf("audit writer during DETACH: %s", elapsed)
 	if elapsed > 250*time.Millisecond {
-		t.Fatalf("concurrent writer session-3 was blocked by partition purge for %s", elapsed)
+		t.Fatalf("concurrent audit insert and commit exceeded 250ms: %s", elapsed)
 	}
 
 	wg.Wait()
@@ -241,20 +248,20 @@ func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *t
 	}
 	var skippedOld bool
 	for _, p := range purgeRes.SkippedPartitions {
-		if p == "audit_platform_logs_y2025m03" {
+		if p == oldPartition {
 			skippedOld = true
 		}
 	}
 	if !skippedOld {
-		t.Fatalf("expected audit_platform_logs_y2025m03 in SkippedPartitions while session-1 open, got dropped=%v skipped=%v",
+		t.Fatalf("expected %s in SkippedPartitions while session-1 open, got dropped=%v skipped=%v", oldPartition,
 			purgeRes.DroppedPartitions, purgeRes.SkippedPartitions)
 	}
 	var detachPending bool
 	if err := db.QueryRowContext(ctx, `
 SELECT i.inhdetachpending
 FROM pg_inherits i
-WHERE i.inhrelid='audit_platform_logs_y2025m03'::regclass`).Scan(&detachPending); err != nil || !detachPending {
-		t.Fatalf("expected audit_platform_logs_y2025m03 to be marked inhdetachpending=true, got pending=%t err=%v", detachPending, err)
+WHERE i.inhrelid=$1::regclass`, oldPartition).Scan(&detachPending); err != nil || !detachPending {
+		t.Fatalf("expected %s to be marked inhdetachpending=true, got pending=%t err=%v", oldPartition, detachPending, err)
 	}
 
 	// Release Session 1; next purge cycle must execute DETACH ... FINALIZE, write 1 audit, and drop the partition.
@@ -268,7 +275,7 @@ WHERE i.inhrelid='audit_platform_logs_y2025m03'::regclass`).Scan(&detachPending)
 	}
 	var found bool
 	for _, rec := range res2.Records {
-		if rec.Partition == "audit_platform_logs_y2025m03" {
+		if rec.Partition == oldPartition {
 			found = true
 			if rec.RowCount != 2 || len(rec.Digest) != 64 {
 				t.Fatalf("unexpected finalized purge record: %+v", rec)
@@ -276,14 +283,14 @@ WHERE i.inhrelid='audit_platform_logs_y2025m03'::regclass`).Scan(&detachPending)
 		}
 	}
 	if !found {
-		t.Fatalf("expected audit_platform_logs_y2025m03 to be finalized and dropped, got %+v", res2)
+		t.Fatalf("expected %s to be finalized and dropped, got %+v", oldPartition, res2)
 	}
 	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('audit_platform_logs_y2025m03') IS NOT NULL`).Scan(&exists); err != nil || exists {
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, oldPartition).Scan(&exists); err != nil || exists {
 		t.Fatalf("expected finalized partition to be dropped, exists=%t err=%v", exists, err)
 	}
 	var auditCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id='audit_platform_logs_y2025m03'`).Scan(&auditCount); err != nil || auditCount != 1 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id=$1`, oldPartition).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("expected exactly 1 purge audit row after FINALIZE, got %d err=%v", auditCount, err)
 	}
 }
