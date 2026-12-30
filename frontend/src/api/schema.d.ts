@@ -3884,6 +3884,11 @@ export interface SiteSettingsView {
   updatedBy?: string;
 }
 
+export interface SoftwareArchiveReceipt {
+  sha512: string;
+  size: number;
+}
+
 export interface SoftwareFileCandidates {
   items: DistributionFile[];
   nextCursor?: string;
@@ -4765,6 +4770,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/artifacts/{artifact}/archive": {
+    put: { operationId: "putEnvironmentsEnvironmentArtifactsArtifactArchive"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/artifacts/{artifact}/download": {
     get: { operationId: "getEnvironmentsEnvironmentArtifactsArtifactDownload"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5482,9 +5490,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/site/prechecks/{runId}/items/{itemId}/waive": {
     post: { operationId: "postEnvironmentsEnvironmentSitePrechecksRunIdItemsItemIdWaive"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/software-packages/{sha512}": {
-    put: { operationId: "putEnvironmentsEnvironmentSoftwarePackagesSha512"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/telemetry": {
     get: { operationId: "getEnvironmentsEnvironmentTelemetry"; scope: "environment"; error: ErrorEnvelope };

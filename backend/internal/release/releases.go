@@ -145,7 +145,6 @@ type ReleaseTarget struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{environment}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleasePage{}, Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseCreateRequest{}}, s.createRelease)

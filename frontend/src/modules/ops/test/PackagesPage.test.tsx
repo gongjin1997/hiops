@@ -22,6 +22,15 @@ const artifact: SoftwareArtifact = {
   size: 3,
   sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
 }
+const manifest: SoftwareArtifact = {
+  ...artifact,
+  id: 'es 1',
+  name: 'Elasticsearch',
+  filename: 'es.json',
+  version: '8.19.25',
+  packageFormat: 'elasticsearch-tar',
+  fromVersion: true,
+}
 const file = () => new File(['abc'], artifact.filename)
 const saved = (a = artifact) => Response.json(a, { status: 201 })
 const error = (status: number, message = '操作未完成', details = {}) =>
@@ -30,6 +39,7 @@ const list = (items: SoftwareArtifact[]) => Response.json({ items })
 type Request = { body: FormData; signal: AbortSignal }
 type Options = {
   permissions?: string[]
+  put?: (init: RequestInit) => Response | Promise<Response>
   post?: (index: number) => Response | Promise<Response>
   get?: (index: number) => Response | Promise<Response>
 }
@@ -50,6 +60,7 @@ function mount(opts: Options = {}) {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     calls.push(init.method + ' ' + url)
     if (url === '/api/v1/environments/other/artifacts' && init.method === 'GET') return list([])
+    if (init.method === 'PUT' && opts.put) return opts.put(init)
     if (url !== path) throw new Error('unexpected URL')
     if (init.method === 'GET')
       return opts.get ? opts.get(++gets) : list(posts.length ? [artifact] : [])
@@ -106,9 +117,10 @@ async function start() {
 it('只有读取权限时保留列表与下载，隐藏上传', async () => {
   const { posts } = mount({
     permissions: [read],
-    get: () => list([{ ...artifact, fromVersion: true }]),
+    get: () => list([manifest]),
   })
-  await screen.findByText(artifact.filename)
+  await screen.findByText(manifest.filename)
+  expect(screen.queryByRole('button', { name: '上传归档' })).toBeNull()
   expect(screen.getByText('产品版本')).toBeTruthy()
   expect(screen.getByRole('button', { name: '下载' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '上传软件包' })).toBeNull()
@@ -510,4 +522,80 @@ it.each(['文件', '软件名称'])('上传前只填%s也需确认离开，继�
   if (kind === '文件') expect(screen.getByText(t.ready)).toBeTruthy()
   else expect(drawer().getByDisplayValue('待提交')).toBeTruthy()
   expect(posts).toHaveLength(0)
+})
+
+const archive = () => new File(['abc'], 'es.tar.gz', { type: 'application/gzip' })
+async function chooseArchive() {
+  fireEvent.click(await screen.findByRole('button', { name: '上传归档' }))
+  await screen.findByRole('dialog')
+  expect(drawer().getByText(manifest.filename)).toBeTruthy()
+  expect(drawer().queryByRole('textbox')).toBeNull()
+}
+const sendArchive = () => fireEvent.click(drawer().getByRole('button', { name: '上传归档' }))
+
+it('仅安装清单提供归档操作，按制品编号发送二进制，校验不符保留文件供重试', async () => {
+  const put = vi
+    .fn<(init: RequestInit) => Response>()
+    .mockReturnValueOnce(error(422, '归档摘要不一致'))
+    .mockReturnValueOnce(Response.json({ size: 3, sha512: 'f'.repeat(128) }))
+  const { calls, posts } = mount({ get: () => list([artifact, manifest]), put })
+  await chooseArchive()
+  select(archive())
+  await screen.findByText(t.ready)
+  expect(put).not.toHaveBeenCalled()
+  sendArchive()
+  await screen.findByText('归档摘要不一致')
+  fireEvent.click(drawer().getByRole('button', { name: '重试 es.tar.gz' }))
+  await screen.findByText('归档已上传')
+  for (const [req] of put.mock.calls) {
+    expect(req.body).toBeInstanceOf(Blob)
+    expect(req.body).toMatchObject({ type: 'application/octet-stream', size: 3 })
+  }
+  expect(calls.filter((c) => c.startsWith('PUT '))).toEqual(
+    Array(2).fill('PUT ' + path + '/es%201/archive'),
+  )
+  expect(posts).toHaveLength(0)
+})
+
+it('归档超过 1 GiB 时禁止提交，回执长度不符时不报成功', async () => {
+  const put = vi.fn(() => Response.json({ size: 1, sha512: 'a'.repeat(128) }))
+  mount({ get: () => list([manifest]), put })
+  await chooseArchive()
+  const huge = archive()
+  Object.defineProperty(huge, 'size', { value: 1024 ** 3 + 1 })
+  select(huge)
+  await screen.findByText(/文件过大/)
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.click(drawer().getByRole('button', { name: '移除 es.tar.gz' }))
+  select(archive())
+  await screen.findByText(t.ready)
+  sendArchive()
+  await screen.findByText(/未能确认归档/)
+  expect(put).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('归档已上传')).toBeNull()
+})
+
+it('切换环境中止在途归档，迟回不能改变新仓库', async () => {
+  let late!: (res: Response) => void
+  const put = vi.fn<(req: RequestInit) => Promise<Response>>(
+    () =>
+      new Promise((resolve) => {
+        late = resolve
+      }),
+  )
+  const { router } = mount({ get: () => list([manifest]), put })
+  await chooseArchive()
+  select(archive())
+  await screen.findByText(t.ready)
+  sendArchive()
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  await act(async () => {
+    await router.navigate('/console/env/other/ops/packages')
+  })
+  expect(put.mock.calls[0][0].signal?.aborted).toBe(true)
+  await act(async () => {
+    late(Response.json({ size: 3, sha512: 'f'.repeat(128) }))
+  })
+  expect(screen.queryByText('归档已上传')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

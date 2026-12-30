@@ -1,12 +1,11 @@
 package release
 
 import (
+	"context"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"hiops/internal/httpx"
-	"hiops/internal/iam/perm"
 	"io"
 	"mime"
 	"net/http"
@@ -15,6 +14,8 @@ import (
 	"strconv"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -67,21 +68,72 @@ func (s *Service) hostSoftwareDirectory(project string, create bool) (string, er
 	return privateDirectory(root, ReleaseHash([]byte(project)), create)
 }
 
+type SoftwareArchiveReceipt struct {
+	SHA512 string `json:"sha512" label:"清单中的 SHA-512"`
+	Size   int64  `json:"size" label:"归档字节数"`
+}
+
+// 上传和节点领取都从环境内的同一制品读取安装清单。只取清单大小的内容。
+func readSoftwareManifest(ctx context.Context, tx *sql.Tx, env, id string, expected *string) (agentproto.SoftwareManifest, error) {
+	var kind, location, digest string
+	var size int64
+	var raw []byte
+	err := store.InEnvironment(ctx, tx, env, func() error {
+		return tx.QueryRowContext(ctx, `SELECT storage_kind, storage_location, digest, size_bytes,
+ CASE WHEN size_bytes <= $3 THEN body END FROM software_artifacts WHERE id=$1 AND environment_id=$2`,
+			id, env, agentproto.MaxSoftwareManifest).Scan(&kind, &location, &digest, &size, &raw)
+	})
+	if err != nil {
+		return agentproto.SoftwareManifest{}, err
+	}
+	if size > agentproto.MaxSoftwareManifest || (expected != nil && *expected != digest) {
+		return agentproto.SoftwareManifest{}, agentproto.ErrSoftwareManifest
+	}
+	if kind == "local" {
+		raw, err = readArtifactHeader(location, size)
+		if err != nil {
+			return agentproto.SoftwareManifest{}, err
+		}
+	}
+	if ReleaseHash(raw) != digest {
+		return agentproto.SoftwareManifest{}, agentproto.ErrSoftwareManifest
+	}
+	return agentproto.ParseSoftwareManifest(raw)
+}
+
 func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelOperate); !ok {
 		return
 	}
-	sha := r.PathValue("sha512")
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if !agentproto.SoftwareDigest.MatchString(sha) || (mt != "application/gzip" && mt != "application/octet-stream") {
-		httpx.Fail(w, 400, "请提供软件包二进制内容及官方 SHA-512")
+	if mt != "application/gzip" && mt != "application/octet-stream" {
+		httpx.Fail(w, 400, "请上传 gzip 或二进制格式的软件包")
 		return
 	}
 	if r.ContentLength > agentproto.MaxSoftwareArchive {
 		httpx.Fail(w, 413, "软件包超过 1 GiB")
 		return
 	}
-	directory, err := s.hostSoftwareDirectory(r.PathValue("environment"), true)
+	ctx, env := r.Context(), r.PathValue("environment")
+	var manifest agentproto.SoftwareManifest
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		manifest, err = readSoftwareManifest(ctx, tx, env, r.PathValue("artifact"), nil)
+		return err
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		httpx.Fail(w, 404, "当前环境中找不到指定的制品")
+		return
+	case errors.Is(err, agentproto.ErrSoftwareManifest):
+		httpx.Fail(w, 422, "请选择有效的 Elasticsearch 安装清单")
+		return
+	case err != nil:
+		httpx.InternalError(w, err)
+		return
+	}
+	sha := manifest.SHA512
+	directory, err := s.hostSoftwareDirectory(env, true)
 	if err != nil {
 		httpx.Fail(w, 503, "本环境的软件包存储目录不可用")
 		return
@@ -106,7 +158,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if n == 0 || hex.EncodeToString(digest.Sum(nil)) != sha {
-		httpx.Fail(w, 422, "软件包与给定 SHA-512 不一致")
+		httpx.Fail(w, 422, "软件包与安装清单中的 SHA-512 不一致")
 		return
 	}
 	if err = temp.Chmod(0400); err == nil {
@@ -140,7 +192,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sha512": sha, "size": n})
+	httpx.WriteJSON(w, http.StatusOK, SoftwareArchiveReceipt{SHA512: sha, Size: n})
 }
 
 func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Request) {
@@ -170,21 +222,17 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 		httpx.InternalError(w, err)
 		return
 	}
-	var raw []byte
-	err = store.InEnvironment(ctx, tx, agent.Project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type='release' AND octet_length(body)<=4096`, artifactID, agent.Project).Scan(&raw)
-	})
+	manifest, err := readSoftwareManifest(ctx, tx, agent.Project, artifactID, &expected)
+	if errors.Is(err, agentproto.ErrSoftwareManifest) {
+		httpx.Fail(w, 409, "安装清单与作业快照不符")
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, httpx.ReleaseConflict("安装任务不可领取或租约已失效"))
 		return
 	}
 	if err != nil {
 		httpx.InternalError(w, err)
-		return
-	}
-	manifest, err := agentproto.ParseSoftwareManifest(raw)
-	if err != nil || ReleaseHash(raw) != expected {
-		httpx.Fail(w, 409, "安装清单与作业快照不符")
 		return
 	}
 	if err = tx.Commit(); err != nil {

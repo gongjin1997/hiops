@@ -16,6 +16,7 @@ import type {
   Run as KernelRun,
   ScriptPrecheckResult,
   ScriptRecord as OpsScript,
+  SoftwareArchiveReceipt,
   Step as KernelRunStep,
   Target as KernelRunTarget,
 } from '@/api/schema'
@@ -207,6 +208,13 @@ export const uploadSoftwarePackage = (
   fd.append('file', file)
   return api.post<SoftwareArtifact>(envApi(env, '/artifacts'), fd, { signal })
 }
+
+export const uploadSoftwareArchive = (env: string, id: string, file: File, signal: AbortSignal) =>
+  api.put<SoftwareArchiveReceipt>(
+    envApi(env, `/artifacts/${enc(id)}/archive`),
+    file.slice(0, file.size, 'application/octet-stream'),
+    { signal },
+  )
 
 export const softwareDownloadUrl = (env: string, id: string) =>
   apiUrl(envApi(env, `/artifacts/${enc(id)}/download`))

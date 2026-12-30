@@ -16,13 +16,14 @@ type SoftwareManifest struct {
 
 var ErrSoftwareManifest = errors.New("Elasticsearch 安装清单无效")
 var elasticVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}$`)
-var SoftwareDigest = regexp.MustCompile(`^[0-9a-f]{128}$`)
+var softwareDigest = regexp.MustCompile(`^[0-9a-f]{128}$`)
 
+const MaxSoftwareManifest = 4096
 const MaxSoftwareArchive int64 = 1 << 30
 
 func ParseSoftwareManifest(raw []byte) (SoftwareManifest, error) {
 	var result SoftwareManifest
-	if len(raw) > 4096 {
+	if len(raw) > MaxSoftwareManifest {
 		return result, ErrSoftwareManifest
 	}
 	// Check each key as it is parsed so a duplicate cannot substitute a digest.
@@ -43,7 +44,7 @@ func ParseSoftwareManifest(raw []byte) (SoftwareManifest, error) {
 	}
 	end, err := reader.Token()
 	if end != json.Delim('}') || err != nil || len(keys) != 0 || reader.Decode(new(any)) != io.EOF ||
-		result.Kind != "elasticsearch" || !elasticVersion.MatchString(result.Version) || !SoftwareDigest.MatchString(result.SHA512) {
+		result.Kind != "elasticsearch" || !elasticVersion.MatchString(result.Version) || !softwareDigest.MatchString(result.SHA512) {
 		return SoftwareManifest{}, ErrSoftwareManifest
 	}
 	return result, nil

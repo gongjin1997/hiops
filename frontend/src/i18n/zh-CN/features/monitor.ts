@@ -186,7 +186,6 @@ export const monitor = {
       'ops/file-collect': '文件收集',
       'ops/file-dispatch': '文件分发',
       artifacts: '软件仓库',
-      'software-packages': '软件仓库',
       'database-connections': '数据库连接',
       incidents: '告警事件',
       telemetry: '接口统计',

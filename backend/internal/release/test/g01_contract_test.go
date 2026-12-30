@@ -26,7 +26,7 @@ func hasHan(s string) bool {
 
 func isReleaseRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
-	case "/environments/{environment}/software-packages/{sha512}",
+	case "/environments/{environment}/artifacts/{artifact}/archive",
 		"/environments/{environment}/releases",
 		"/environments/{environment}/releases/{release}",
 		"/environments/{environment}/releases/{release}/events",
@@ -81,11 +81,11 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 
 	// Genuine no-body POST and non-JSON upload routes must NOT fabricate Request structs.
 	noJSONBody := map[string]bool{
-		"POST /environments/{environment}/releases/{release}/cancel": true,
-		"POST /environments/{environment}/nodes/{node}/offline":      true,
-		"POST /environments/{environment}/nodes/{node}/rotate":       true,
-		"PUT /environments/{environment}/software-packages/{sha512}": true,
-		"POST /environments/{environment}/artifacts":                 true,
+		"POST /environments/{environment}/releases/{release}/cancel":   true,
+		"POST /environments/{environment}/nodes/{node}/offline":        true,
+		"POST /environments/{environment}/nodes/{node}/rotate":         true,
+		"PUT /environments/{environment}/artifacts/{artifact}/archive": true,
+		"POST /environments/{environment}/artifacts":                   true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {

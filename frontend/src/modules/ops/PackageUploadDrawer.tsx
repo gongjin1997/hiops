@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { FileUpload, type UploadItem, type UploadRequest } from '@/domain/FileUpload/FileUpload'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
-import { uploadSoftwarePackage, type SoftwareArtifact } from './api'
+import { uploadSoftwareArchive, uploadSoftwarePackage, type SoftwareArtifact } from './api'
 import t from './i18n/zh-CN/packageUpload.json'
 import s from './packageUpload.module.css'
 import {
@@ -25,6 +25,7 @@ type Selection = { file: File; start: (values: Metadata) => void }
 type Attempt = Metadata & { file: File; receipt?: SoftwareArtifact }
 type Props = {
   env: string
+  archive?: SoftwareArtifact
   read: () => Promise<SoftwareArtifact[]>
   onClose: () => void
   onSaved: (artifact: SoftwareArtifact) => void
@@ -57,7 +58,7 @@ function validateFile(file: File): string | undefined {
   return undefined
 }
 
-export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
+export function PackageUploadDrawer({ env, archive, read, onClose, onSaved }: Props) {
   const [form] = Form.useForm<Metadata>()
   const metadata = useDraftChanges()
   const [picker, setPicker] = useState(0)
@@ -102,21 +103,13 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
 
   async function upload(file: File, { signal }: UploadRequest) {
     setRequestError(undefined)
-    if (file.size === 0) throw new ApiError(422, t.empty)
-    if (
-      !valid(file.name, 255) ||
-      file.name === '.' ||
-      file.name === '..' ||
-      /[\\/]/.test(file.name)
-    ) {
-      throw new ApiError(422, t.filename)
-    }
     const last = previous.current
     const values =
       last?.file === file
-        ? await form.validateFields().catch(() => {
+        ? (archive ??
+          (await form.validateFields().catch(() => {
             throw new ApiError(422, t.fields)
-          })
+          })))
         : await stage(file, signal)
     signal.throwIfAborted()
     const name = values.name.trim()
@@ -130,6 +123,22 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
         setRequestError(error)
       }
       throw new ApiError(isApiError(error) ? error.status : 0, hint)
+    }
+
+    if (archive) {
+      previous.current = attempt
+      const receipt = await uploadSoftwareArchive(env, archive.id, file, signal).catch((error) => {
+        if (isApiError(error) && error.status > 0 && error.status < 500) throw error
+        return failed(error, t.archiveUnknown)
+      })
+      signal.throwIfAborted()
+      if (
+        receipt?.size !== file.size ||
+        typeof receipt.sha512 !== 'string' ||
+        !/^[a-f0-9]{128}$/.test(receipt.sha512)
+      )
+        throw new ApiError(0, t.archiveUnknown)
+      return archive
     }
 
     async function lookup() {
@@ -201,10 +210,10 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
   return (
     <FormDrawer
       open
-      title={P.uploadTitle}
+      title={archive ? t.archive : P.uploadTitle}
       dirty={metadata.dirty || !!ready || !!row}
       size={480}
-      submitText={P.upload}
+      submitText={archive ? t.archive : P.upload}
       cancelText={msg.common.cancel}
       readOnly={!!row && !ready}
       onClose={onClose}
@@ -221,22 +230,45 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
             setMissing(true)
             return
           }
-          ready.start(values)
+          ready.start(archive ?? values)
           setReady(undefined)
         }}
       >
-        <Form.Item name="name" label={P.name} required rules={[metadataRule('name', 128)]}>
-          <Input disabled={busy || !!previous.current?.receipt} />
-        </Form.Item>
-        <Form.Item name="version" label={P.version} required rules={[metadataRule('version', 64)]}>
-          <Input disabled={busy || !!previous.current?.receipt} />
-        </Form.Item>
-        <Field label={P.file} required error={missing ? P.needFile : undefined} help={t.tip}>
+        {archive ? (
+          <Field label={t.manifest}>
+            <div className="[overflow-wrap:anywhere]">
+              <div>
+                {archive.name} · {archive.version}
+              </div>
+              <bdi>{archive.filename}</bdi>
+            </div>
+          </Field>
+        ) : (
+          <>
+            <Form.Item name="name" label={P.name} required rules={[metadataRule('name', 128)]}>
+              <Input disabled={busy || !!previous.current?.receipt} />
+            </Form.Item>
+            <Form.Item
+              name="version"
+              label={P.version}
+              required
+              rules={[metadataRule('version', 64)]}
+            >
+              <Input disabled={busy || !!previous.current?.receipt} />
+            </Form.Item>
+          </>
+        )}
+        <Field
+          label={P.file}
+          required
+          error={missing ? P.needFile : undefined}
+          help={archive ? t.archiveHint : t.tip}
+        >
           <div className={s.picker} hidden={!!ready}>
             <FileUpload<SoftwareArtifact>
               key={picker}
               multiple={false}
-              maxBytes={128 * 1024 * 1024}
+              maxBytes={archive ? 1024 ** 3 : 128 * 1024 * 1024}
               validate={validateFile}
               triggerRef={triggerRef}
               upload={upload}
@@ -262,7 +294,9 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
             </div>
           )}
           {failure && <Notice type="error">{failure.content ?? failure.text}</Notice>}
-          {row?.status === 'stopped' && <Notice type="warning">{t.stop}</Notice>}
+          {row?.status === 'stopped' && (
+            <Notice type="warning">{archive ? t.archiveStopped : t.stop}</Notice>
+          )}
         </Field>
       </Form>
     </FormDrawer>

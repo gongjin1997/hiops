@@ -1,4 +1,10 @@
 {
+  "archive": "上传归档",
+  "archiveDone": "归档已上传",
+  "manifest": "安装清单",
+  "archiveHint": "请选择与该清单匹配的 Elasticsearch 归档（.tar.gz），最大 1 GiB。上传时按清单校验 SHA-512。",
+  "archiveUnknown": "未能确认归档是否已保存。可以重新上传同一文件。",
+  "archiveStopped": "已中止本次请求。可重新上传与清单匹配的归档。",
   "ready": "待上传",
   "tip": "选择一个非空文件，点击“上传软件包”后开始上传。同名同版本不可覆盖。",
   "name": "请填写软件名称，最多 128 字节。",

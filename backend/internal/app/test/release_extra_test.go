@@ -38,32 +38,6 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	bundle := []byte("synthetic software repository content for transfer verification")
 	sum := sha512.Sum512(bundle)
 	digest := hex.EncodeToString(sum[:])
-	put := func(scope, hash string, body []byte, user *http.Cookie, want int) {
-		t.Helper()
-		req := httptest.NewRequest("PUT", testNativeAPI+"/environments/"+scope+"/software-packages/"+hash, bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/gzip")
-		if user != nil {
-			req.AddCookie(user)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("upload returned %d, want %d: %s", rec.Code, want, rec.Body.String())
-		}
-	}
-	put("main", digest, bundle, viewer, 403)
-	put("unregistered", digest, bundle, admin, 404)
-	put("main", digest, []byte("wrong bytes"), admin, 422)
-	put("main", digest, bundle, admin, 200)
-	put("main", digest, bundle, admin, 200)
-	dir, err := s.ReleaseService().HostSoftwareDirectoryForTest("main", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 1 || files[0].Name() != digest+".tar.gz" {
-		t.Fatal("partial or duplicate software package", err)
-	}
 	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -79,10 +53,60 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	token := "isolated-owner-node"
 	exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('sw-node','main','host','127.0.0.1',$1)", releaseHash([]byte(token)))
-	envExec("INSERT INTO config_files(id,file_name,current_version) VALUES ('sw-config','config',1)")
-	envExec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
 	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ('sw-manifest','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline',$2::bytea)", releaseHash(body), body)
+	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ('plain','main','release','readme','1','note.txt',$1,4,'inline','note')", releaseHash([]byte("note")))
+	put := func(scope, id string, body []byte, user *http.Cookie, want int) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", testNativeAPI+"/environments/"+scope+"/artifacts/"+id+"/archive", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/gzip")
+		if user != nil {
+			req.AddCookie(user)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("upload returned %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+		if want == 200 {
+			var receipt struct {
+				SHA512 string
+				Size   int64
+			}
+			if json.Unmarshal(rec.Body.Bytes(), &receipt) != nil || receipt.SHA512 != digest || receipt.Size != int64(len(bundle)) {
+				t.Fatalf("archive receipt does not identify the verified file")
+			}
+		}
+	}
+	// Product-version manifests may point to a stored file instead of an inline body.
+	location := filepath.Join(t.TempDir(), "package.json")
+	if err := os.WriteFile(location, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location)
+ VALUES ('local-manifest','main','release','stored','1','package.json',$1,$2,'local',$3)`, releaseHash(body), len(body), location)
+	put("main", "local-manifest", bundle, admin, 200)
+	if err := os.WriteFile(location, bytes.Replace(body, []byte("8.19.25"), []byte("8.19.26"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	put("main", "local-manifest", bundle, admin, 422)
+	put("main", "sw-manifest", bundle, viewer, 403)
+	put("unregistered", "sw-manifest", bundle, admin, 404)
+	put("main", "missing", bundle, admin, 404)
+	put("main", "plain", bundle, admin, 422)
+	put("main", "sw-manifest", []byte("wrong bytes"), admin, 422)
+	put("main", "sw-manifest", bundle, admin, 200)
+	put("main", "sw-manifest", bundle, admin, 200)
+	dir, err := s.ReleaseService().HostSoftwareDirectoryForTest("main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || files[0].Name() != digest+".tar.gz" {
+		t.Fatal("partial or duplicate software package", err)
+	}
+	envExec("INSERT INTO config_files(id,file_name,current_version) VALUES ('sw-config','config',1)")
+	envExec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	input := releaseInput{Name: "host installation", Application: "search", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
 	job, fresh, err := s.ReleaseService().CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {

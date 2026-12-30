@@ -1,4 +1,4 @@
-// 软件仓库（页面设计「软件仓库」，列表模式）：管理不可覆盖的发布软件包制品，支持 multipart 上传、SHA-256 复制与下载。
+// 软件仓库（页面设计「软件仓库」，列表模式）：管理不可覆盖的发布软件包制品，支持上传制品与清单对应的归档、SHA-256 复制与下载。
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { releasePackages } from '@/domain/RepositoryFiles/catalog'
@@ -48,7 +48,12 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
   const list = useListState()
 
   const query = useSoftwarePackages(env)
-  const [uploadOpen, setUploadOpen] = useState(false)
+  const [upload, setUpload] = useState<true | SoftwareArtifact>()
+  const archive = upload === true ? undefined : upload
+  function openUpload(target: true | SoftwareArtifact) {
+    toast.destroy('package-upload')
+    setUpload(target)
+  }
   const [saved, setSaved] = useState<{ id: string; filter: string }>()
 
   const rows = useMemo(() => {
@@ -90,7 +95,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: 'ops',
       title: P.cols.actions,
-      width: 100,
+      width: canWrite ? 152 : 100,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -100,6 +105,12 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
               onClick: () =>
                 window.open(softwareDownloadUrl(env, r.id), '_blank', 'noopener,noreferrer'),
             },
+            canWrite &&
+              r.packageFormat === 'elasticsearch-tar' && {
+                key: 'archive',
+                label: t.archive,
+                onClick: () => openUpload(r),
+              },
           ]}
         />
       ),
@@ -123,12 +134,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button
-              onClick={() => {
-                toast.destroy('package-upload')
-                setUploadOpen(true)
-              }}
-            >
+            <Button onClick={() => openUpload(true)}>
               <Upload />
               {P.upload}
             </Button>
@@ -150,16 +156,22 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           )
         }
       />
-      {canWrite && uploadOpen && (
+      {canWrite && upload && (
         <PackageUploadDrawer
           env={env}
-          onClose={() => setUploadOpen(false)}
+          archive={archive}
+          onClose={() => setUpload(undefined)}
           read={async () => (await query.refetch({ throwOnError: true })).data ?? []}
           onSaved={(artifact) => {
-            void client.invalidateQueries({ queryKey: releasePackages(env) })
-            setSaved({ id: artifact.id, filter: list.q })
-            setUploadOpen(false)
-            void toast.success({ key: 'package-upload', content: P.uploaded })
+            if (!archive) {
+              void client.invalidateQueries({ queryKey: releasePackages(env) })
+              setSaved({ id: artifact.id, filter: list.q })
+            }
+            setUpload(undefined)
+            void toast.success({
+              key: 'package-upload',
+              content: archive ? t.archiveDone : P.uploaded,
+            })
           }}
         />
       )}

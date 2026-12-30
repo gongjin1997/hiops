@@ -1681,12 +1681,15 @@ func TestAllRouteContracts(t *testing.T) {
 
 func TestUploadContractsUseActualWireFormat(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
+	if _, ok := doc.Paths["/environments/{environment}/software-packages/{sha512}"]; ok {
+		t.Fatal("unbound software archive upload is still registered")
+	}
 	for _, tc := range []struct{ method, path, media, field string }{
 		{"post", "/environments/{environment}/dictionaries/import", "multipart/form-data", "file"},
 		{"post", "/environments/{environment}/artifacts", "multipart/form-data", "file"},
 		{"put", "/system/environments/{environment}/delivery-files/content", "application/octet-stream", ""},
-		{"put", "/environments/{environment}/software-packages/{sha512}", "application/gzip", ""},
-		{"put", "/environments/{environment}/software-packages/{sha512}", "application/octet-stream", ""},
+		{"put", "/environments/{environment}/artifacts/{artifact}/archive", "application/gzip", ""},
+		{"put", "/environments/{environment}/artifacts/{artifact}/archive", "application/octet-stream", ""},
 	} {
 		op := doc.Paths[tc.path][tc.method].(map[string]any)
 		content := op["requestBody"].(map[string]any)["content"].(map[string]any)

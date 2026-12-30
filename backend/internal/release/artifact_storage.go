@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"hiops/internal/software"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -12,13 +11,16 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"hiops/internal/agentproto"
+	"hiops/internal/software"
 )
 
 // 64 KiB 以内的清单随租约读取。配置软件包目录时，更大的制品按环境分目录存放。
 const (
 	inlineArtifactLimit = 64 << 10
 	releaseArtifactDir  = "release-artifacts"
-	artifactHeaderBytes = 4097
+	artifactHeaderBytes = agentproto.MaxSoftwareManifest + 1
 )
 
 var (
