@@ -1,20 +1,20 @@
 import { usePermissions } from '@/lib/auth'
 import { releaseActive } from '@/lib/executions/state'
 import { useIntent } from '../../intent'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { msg } from '@/i18n'
-import { Checkbox, CheckboxGroup, Notice, useConfirm } from '@/kit'
+import { useConfirm } from '@/kit'
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { deploymentRecordHref } from '@/lib/executions/links'
 import { useAction } from '@/lib/query/action'
 import { useNavigate } from '@/lib/router'
 import { isTerminal } from '@/lib/status'
-import { releaseAction, releaseKeys, type ReleaseNodeTask, type ReleaseRecord } from '../api'
+import { releaseAction, releaseKeys, type ReleaseRecord } from '../api'
 import { appsKeys } from '../../api'
 import type { Access } from '../catalog/access'
 import L from '../catalog/messages.json'
-import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
+import { chooseNodes, NodePick } from './NodePick'
 import { nodeName } from '../nodeSelection/tasks'
 import { readDetail } from './read'
 
@@ -25,66 +25,6 @@ type Request = {
   action: Derive | 'cancel'
   confirmEnvironment?: string
   nodeIds?: string[]
-}
-
-function exclusionNotice(nodes: ReleaseNodeTask[]) {
-  const blocked = nodes.flatMap((n) =>
-    n.releaseBlockedReason ? [R.blockedNode(nodeName(n), n.releaseBlockedReason)] : [],
-  )
-  return blocked.length
-    ? R.excluded(blocked.slice(0, 3).join(msg.common.listSep), blocked.length)
-    : ''
-}
-
-function NodePick({
-  nodes,
-  initial,
-  onChange,
-}: {
-  nodes: ReleaseNodeTask[]
-  initial: string[]
-  onChange: (ids: string[]) => void
-}) {
-  const [value, setValue] = useState(initial)
-  const selected = new Set(value)
-  const maintenance = nodes.filter((n) => n.maintenance && selected.has(n.nodeId)).map(nodeName)
-  const excluded = exclusionNotice(nodes)
-  const update = (next: string[]) => {
-    setValue(next)
-    onChange(next)
-  }
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <MaintenanceNotice names={maintenance} />
-      {excluded && <Notice type="info">{excluded}</Notice>}
-      {nodes.length > 1 && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium">{R.pickNodes}</span>
-            <Checkbox
-              checked={value.length === initial.length}
-              indeterminate={value.length > 0 && value.length < initial.length}
-              onChange={(all) => update(all ? initial : [])}
-            >
-              {R.pickNodesAll(value.length, initial.length)}
-            </Checkbox>
-          </div>
-          <div className="max-h-[15rem] overflow-auto">
-            <CheckboxGroup
-              options={nodes.map((n) => ({
-                value: n.nodeId,
-                label: n.maintenance ? R.maintenanceLabel(nodeName(n)) : nodeName(n),
-                disabled: !!n.releaseBlockedReason,
-              }))}
-              value={value}
-              onChange={(ids) => update(ids.map(String))}
-            />
-          </div>
-          {!value.length && <span className="text-destructive">{R.pickNodesRequired}</span>}
-        </>
-      )}
-    </div>
-  )
 }
 
 // The list and the detail view can both stay open during maintenance changes.
@@ -136,14 +76,13 @@ export function useReleaseActions(access: Access) {
         retry ? n.status === 'failed' || n.status === 'cancelled' : n.status === 'succeeded',
       )
       .sort((a, b) => nodeName(a).localeCompare(nodeName(b)) || a.nodeId.localeCompare(b.nodeId))
-    const initial = nodes.filter((n) => !n.releaseBlockedReason).map((n) => n.nodeId)
-    if (!initial.length) throw new Error(R.noAvailable + exclusionNotice(nodes))
+    const selection = chooseNodes(nodes, retry)
     const request = { id, action, confirmEnvironment: prod.confirmEnvironment }
     if (retry && !prod.isProd && nodes.length === 1 && !nodes[0].maintenance) {
       execute.mutate(request)
       return
     }
-    let picked = initial
+    let picked = selection.initial
     let pending: Promise<ReleaseRecord> | undefined
     const title = retry
       ? prod.isProd
@@ -161,12 +100,13 @@ export function useReleaseActions(access: Access) {
         : R.rollbackBody
     await confirm({
       title,
+      signal,
       content: (
         <div className="flex flex-col gap-3">
           <div>{body}</div>
           <NodePick
             nodes={nodes}
-            initial={initial}
+            selection={selection}
             onChange={(ids) => {
               picked = ids
             }}

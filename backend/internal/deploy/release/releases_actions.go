@@ -98,7 +98,7 @@ SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&
 // ReleaseActionConfirmRequest 只在省略 nodeIds 时处理全部符合条件的节点。
 type ReleaseActionConfirmRequest struct {
 	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
-	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
+	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。回滚目标须来自同一上一发布。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
 }
 
 func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
@@ -291,10 +291,7 @@ FROM release_records WHERE environment_id=$1 AND id=$2 AND application=$3`, proj
 // skippedTarget records a node that a retry or rollback left out, with the reason shown in release events.
 type skippedTarget struct{ Name, Reason string }
 
-// deriveTargets picks the nodes a retry or rollback can act on. Nodes that cannot take part
-// (taken out of service, a newer release of the same application is pending or installed,
-// the installed version moved on, or a different previous version) are skipped instead of
-// failing the whole action; only when no node is left does the action fail.
+// 节点变为不可用时单独跳过。同一张发布单只能恢复一套制品和配置，不能按节点顺序选一个版本。
 func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
 	subset := picked != nil
 	missing := make(map[string]bool, len(picked))
@@ -307,6 +304,7 @@ func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operat
 	var targets []ReleaseTarget
 	var skipped []skippedTarget
 	previous := ""
+	mixed := false
 	for _, n := range source.Nodes {
 		if subset && !missing[n.NodeID] {
 			continue
@@ -330,7 +328,7 @@ func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operat
 		target := ReleaseTarget{ID: n.NodeID, Name: n.currentName, Maintenance: n.Maintenance}
 		if operation == "rollback" {
 			if previous != "" && previous != n.RollbackReleaseID {
-				skip("上一版本与其他节点不同，请单独回滚")
+				mixed = true
 				continue
 			}
 			previous, target.ExpectedTask = n.RollbackReleaseID, n.ID
@@ -339,6 +337,9 @@ func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operat
 	}
 	if len(missing) > 0 {
 		return nil, "", nil, httpx.ReleaseField("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
+	}
+	if mixed {
+		return nil, "", nil, httpx.ReleaseConflict("所选节点的上一发布不同，请按上一发布分别选择节点回滚")
 	}
 	if len(targets) == 0 {
 		if len(skipped) > 0 {

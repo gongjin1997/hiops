@@ -1,6 +1,7 @@
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/compat/useMedia'
+import { findOption } from '@/testing/select'
 import { fieldEl } from '@/testing/field'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -357,6 +358,62 @@ it.each([
     })
   },
 )
+
+it('版本相同而上一发布不同时先选发布，重新选择时不保留另一组节点和维护提醒', async () => {
+  const item = {
+    id: 'rel-1',
+    envId: 'lab',
+    name: '服务升级',
+    projectId: 'lab',
+    kind: 'release',
+    application: 'order-app',
+    status: 'succeeded',
+    operation: 'deploy',
+    canRollback: true,
+    canRetry: false,
+    nodeCount: 3,
+    sourceName: 'sample',
+    sourceVersion: '2.0',
+    createdAt: '2026-12-20T08:00:00Z',
+  }
+  releasesPages[''] = { items: [item] }
+  details[item.id] = {
+    ...item,
+    nodes: ['1', '2', '3'].map((n) => ({
+      id: 't' + n,
+      nodeId: 'n' + n,
+      nodeName: 'host-' + n,
+      status: 'succeeded',
+      maintenance: n === '3',
+      rollbackVersion: '1.0',
+      rollbackReleaseId: n === '2' ? 'config-b' : 'config-a',
+    })),
+  }
+  mount(undefined, 'staging')
+  fireEvent.click(await screen.findByRole('button', { name: '回滚' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const submit = dialog.getByRole('button', { name: '回滚' })
+  const select = async (name: string) => {
+    fireEvent.mouseDown(dialog.getByRole('combobox', { name: '上一发布' }))
+    fireEvent.click(await findOption(name))
+  }
+  expect(dialog.getByText(/节点的上一发布不同/)).toBeTruthy()
+  fireEvent.click(submit)
+  await dialog.findByText(msg.release.releases.pickNodesRequired)
+  expect(posts).toHaveLength(0)
+  await select('1.0 · host-1 等 2 台 · config-a')
+  expect(dialog.getByLabelText('全选（2 / 2）')).toBeTruthy()
+  expect(dialog.getByText(/host-3正在维护/)).toBeTruthy()
+  expect(dialog.queryByLabelText('host-2')).toBeNull()
+  fireEvent.click(dialog.getByLabelText('host-1'))
+  await select('1.0 · host-2 · config-b')
+  expect(dialog.getByLabelText('全选（1 / 1）')).toBeTruthy()
+  expect(dialog.getByLabelText('host-2')).toBeTruthy()
+  expect(dialog.queryByText(/正在维护/)).toBeNull()
+  fireEvent.click(submit)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(JSON.parse(String(posts[0].body))).toEqual({ nodeIds: ['n2'] })
+})
 
 it('缺发布执行权限时不显示新建入口', () => {
   mount(['env.settings:read'])

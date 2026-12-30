@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,4 +148,71 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 		t.Fatal("current host state overwrote the historical maintenance warning")
 	}
 
+}
+
+func TestRollbackGroupsByPreviousReleasePostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Postgres(t)
+	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Envs.Close()
+	seedReleaseConfig(t, s)
+	env, err := s.Envs.Open(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = env.Exec(`INSERT INTO config_files(id,file_name,current_version) VALUES('second','other.properties',1);
+ INSERT INTO config_file_revisions(file_id,revision,contents,version_id,content_encoding) VALUES('second',1,'x=2','other','utf8')`); err != nil {
+		t.Fatal(err)
+	}
+	// 制品相同，配置不同。不能按版本字符串合组或默认拿第一台节点的配置。
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ SELECT n,'main',n,'192.0.2.1','hash-'||n FROM unnest(ARRAY['a','b','c']) n;
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
+ artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
+ SELECT id,'main',id,'service','pkg-'||v,'pkg',v,'file',repeat('a',64),1,cfg,encode(sha256(c::bytea),'hex'),'succeeded','deploy','initial-admin'
+ FROM (VALUES ('prior-a','1','cfg','x=1'),('prior-b','1','other','x=2'),('current','2','cfg','x=1')) r(id,v,cfg,c);
+ INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
+ SELECT 'old-'||n,CASE WHEN n='b' THEN 'prior-b' ELSE 'prior-a' END,n,n,'succeeded' FROM unnest(ARRAY['a','b','c']) n;
+ INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
+ SELECT 'current-'||node_id,'current',node_id,node_id,'succeeded',release_id FROM release_tasks;
+ INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
+ SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+		t.Fatal(err)
+	}
+	service := s.ReleaseService()
+	derive := func(key string, nodes ...string) (string, bool, error) {
+		return service.DeriveReleaseTransaction(ctx, "main", "current", "initial-admin", "rollback", key, release.ReleaseActionConfirmRequest{NodeIDs: nodes})
+	}
+	for _, which := range [][]string{nil, {"a", "b"}, {"b", "c"}} {
+		_, created, err := derive("mixed", which...)
+		var reason *httpx.ReleaseError
+		if created || !errors.As(err, &reason) || reason.Status != 409 || !strings.Contains(reason.Message, "上一发布") {
+			t.Fatalf("mixed %v: created=%v err=%v", which, created, err)
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE operation='rollback'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unexpected rollback %d %v", n, err)
+	}
+	for _, tc := range []struct {
+		cfg   string
+		nodes []string
+	}{{"other", []string{"b"}}, {"cfg", []string{"c", "a"}}} {
+		id, created, err := derive(tc.cfg, tc.nodes...)
+		if !created || err != nil {
+			t.Fatalf("group %v: %v", tc.nodes, err)
+		}
+		detail, err := service.ReadReleaseDetail(ctx, "main", id)
+		if err != nil || detail.ConfigVersionID != tc.cfg || len(detail.Nodes) != len(tc.nodes) || detail.ArtifactVersion != "1" {
+			t.Fatalf("wrong rollback %+v %v", detail, err)
+		}
+		for _, node := range detail.Nodes {
+			if !slices.Contains(tc.nodes, node.NodeID) {
+				t.Errorf("unexpected node %s", node.NodeID)
+			}
+		}
+	}
 }
