@@ -28,6 +28,7 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/app"
 
+	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
@@ -914,7 +915,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	var pagedIDs []string
 	beforeCursor := ""
 	for page := 0; page < 10; page++ {
-		q := "/api/v1/environments/main/releases?limit=2&application=orders"
+		q := "/api/v1/environments/main/deploy/records?limit=2&application=orders"
 		if beforeCursor != "" {
 			q += "&before=" + url.QueryEscape(beforeCursor)
 		}
@@ -922,7 +923,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		if pr.StatusCode != http.StatusOK {
 			t.Fatalf("paged list page %d failed: %d %s", page, pr.StatusCode, string(pb))
 		}
-		var pg release.ReleasePage
+		var pg deployapi.DeploymentPage
 		if err := json.Unmarshal(pb, &pg); err != nil {
 			t.Fatal(err)
 		}
@@ -935,10 +936,10 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 			}
 			pagedIDs = append(pagedIDs, it.ID)
 		}
-		if pg.Next == "" {
+		if pg.NextCursor == "" {
 			break
 		}
-		beforeCursor = pg.Next
+		beforeCursor = pg.NextCursor
 	}
 	// A canceled maintenance release remains visible after two full pages.
 	wantIDs := []string{relInherit.ID, retry3.ID, retry2.ID, relV2.ID, relV1.ID, advisory.ID}
@@ -1018,7 +1019,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	roClient := createUserClient("p606-e2e-ro", "read")
 	outsiderClient := createUserClient("p606-e2e-none", "")
 	for _, rp := range []string{
-		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/deploy/records?kind=release",
 		"/api/v1/environments/main/releases/" + relV1.ID,
 		"/api/v1/environments/main/releases/" + relV1.ID + "/events?after=0",
 		"/api/v1/environments/main/applications",

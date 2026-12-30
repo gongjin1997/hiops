@@ -23,7 +23,7 @@ const (
 type RouteSpec struct {
 	Method             string
 	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{environment}/releases")
-	Permission         string    // Required permission code (e.g. "release.release:read")
+	Permission         string    // Required permission code (e.g. "deploy.record:read")
 	AnyOf              []string  // Optional OR-list of permission codes (any single match permits)
 	PlatformPermission string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
 	Scope              ScopeKind // public, authenticated, platform, environment, application, resource

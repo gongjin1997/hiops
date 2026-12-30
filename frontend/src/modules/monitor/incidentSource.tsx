@@ -30,11 +30,11 @@ export function incidentHref(env: string, item: Incident, has: (key: string) => 
     return envHref(env, 'ops/runs/' + enc(id)) + '?source=ops_job'
   }
   if (item.kind === 'workflow' && has('flow.workflow:read')) {
-    return envHref(env, 'release/workflows/runs/' + enc(id))
+    return envHref(env, 'apps/workflows/runs/' + enc(id))
   }
   const release = item.kind === 'release' ? id : item.kind === 'uncertain' ? item.releaseId : null
-  if (release && validRunId(release) && has('release.release:read')) {
-    return envHref(env, 'release/releases/' + enc(release))
+  if (release && validRunId(release) && has('deploy.record:read')) {
+    return envHref(env, 'apps/records/releases/' + enc(release))
   }
 }
 

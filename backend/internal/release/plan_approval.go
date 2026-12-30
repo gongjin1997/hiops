@@ -10,13 +10,6 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "release_api_v1",
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/releases": {QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "before", "上一页的 next", false),
-				openapi.StringParameter("query", "status", "queued、running、cancelled、failed 或 succeeded", false),
-				openapi.StringParameter("query", "application", "应用标识", false),
-				openapi.StringParameter("query", "q", "检索词", false),
-				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 200}},
-			}},
 			"POST /environments/{environment}/artifacts":                    {SuccessStatus: "201"},
 			"GET /environments/{environment}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
 			"POST /environments/{environment}/releases": {

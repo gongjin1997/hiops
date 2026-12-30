@@ -67,22 +67,18 @@ type ReleaseCreateRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`
 }
 
-type ReleaseListItem struct {
-	ID              string    `json:"id"`
-	ProjectID       string    `json:"projectId"`
-	Name            string    `json:"name"`
-	Application     string    `json:"application"`
-	ArtifactName    string    `json:"artifactName"`
-	ArtifactVersion string    `json:"artifactVersion"`
-	ConfigVersionID string    `json:"configVersionId"`
-	Status          string    `json:"status"`
-	Operation       string    `json:"operation"`
-	NodeCount       int       `json:"nodeCount"`
-	CreatedAt       time.Time `json:"createdAt"`
-}
-
 type ReleaseRecord struct {
-	ReleaseListItem
+	ID                     string         `json:"id"`
+	ProjectID              string         `json:"projectId"`
+	Name                   string         `json:"name"`
+	Application            string         `json:"application"`
+	ArtifactName           string         `json:"artifactName"`
+	ArtifactVersion        string         `json:"artifactVersion"`
+	ConfigVersionID        string         `json:"configVersionId"`
+	Status                 string         `json:"status"`
+	Operation              string         `json:"operation"`
+	NodeCount              int            `json:"nodeCount"`
+	CreatedAt              time.Time      `json:"createdAt"`
 	PackageFormat          string         `json:"packageFormat,omitempty"`
 	ArtifactID             string         `json:"artifactId"`
 	SourceReleaseID        string         `json:"sourceReleaseId,omitempty"`
@@ -142,9 +138,8 @@ type ReleaseTarget struct {
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleasePage{}, Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseCreateRequest{}}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{environment}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "获取软件发布详情"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{environment}/releases/{release}", Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment, Summary: "获取软件发布详情"}, s.getRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/cancel", DuringMaintenance: []string{"*"}, Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "取消软件发布"}, s.cancelRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
@@ -210,49 +205,6 @@ func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (Re
 		return err
 	})
 	return r, err
-}
-
-func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	params, ok := httpx.ReadCursorParams(w, r, "before", 200, 200, "q", "application", "status")
-	if !ok {
-		return
-	}
-	q := params.Values
-	var before releaseCursor
-	var err error
-	if raw := params.Cursor; raw != "" {
-		before, err = parseReleaseCursor(raw)
-		if err != nil {
-			httpx.ChangeHTTP(w, err)
-			return
-		}
-	}
-	application := q.Get("application")
-	if application != "" && !httpx.ValidSlug(application) {
-		httpx.Fail(w, 400, "发布应用筛选无效")
-		return
-	}
-	status := q.Get("status")
-	switch status {
-	case "", "running", "queued", "cancelled", "failed", "succeeded":
-	default:
-		httpx.Fail(w, 400, "发布状态无效")
-		return
-	}
-	term := q.Get("q")
-	if len(term) > 256 {
-		httpx.Fail(w, 400, "搜索文本过长")
-		return
-	}
-	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), params.Limit, before, status, term, application)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func (s *Service) getRelease(w http.ResponseWriter, r *http.Request) {

@@ -111,7 +111,7 @@ func (s *Server) buildHandler() http.Handler {
 	relSvc.RegisterRoutes(m)
 	s.OpsService().RegisterBasicAgent(m)
 	nodeSvc.RegisterRoutes(m)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermDeployRecordRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
 	envSvc.RegisterEnvironment(m)
 	flowSvc := s.FlowService()
 	flowSvc.RegisterFlows(m)

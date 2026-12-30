@@ -1301,6 +1301,34 @@ export interface DeployTemplateVersionCreateRequest {
   version: string;
 }
 
+export interface DeploymentPage {
+  items: DeploymentRecord[];
+  nextCursor?: string;
+}
+
+export interface DeploymentRecord {
+  application?: string;
+  canRetry: boolean;
+  configVersionId?: string;
+  createdAt: string;
+  createdBy: string;
+  envId: string;
+  executionRunId: string;
+  id: string;
+  kind: "template" | "run-group" | "release";
+  memberCount?: number;
+  name: string;
+  nodeCount: number;
+  operation?: string;
+  serviceName?: string;
+  sourceId: string;
+  sourceName: string;
+  sourceRevision?: string;
+  sourceVersion: string;
+  startedAt?: string;
+  status: string;
+}
+
 export interface DictionaryImportItem {
   code: string;
   id: string;
@@ -3027,7 +3055,7 @@ export interface ProjectSummary {
 
 export interface RecentDeployment {
   id: string;
-  kind: "template" | "run-group";
+  kind: "template" | "run-group" | "release";
   name: string;
   serviceName?: string;
   startedAt: string;
@@ -3036,7 +3064,7 @@ export interface RecentDeployment {
 
 export interface RecentDeployments {
   envId: string;
-  hasStacks: boolean;
+  hasDeployments: boolean;
   items: RecentDeployment[];
 }
 
@@ -3191,20 +3219,6 @@ export interface ReleaseInput {
   packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
 }
 
-export interface ReleaseListItem {
-  application: string;
-  artifactName: string;
-  artifactVersion: string;
-  configVersionId: string;
-  createdAt: string;
-  id: string;
-  name: string;
-  nodeCount: number;
-  operation: string;
-  projectId: string;
-  status: string;
-}
-
 export interface ReleaseNode {
   attempt: number;
   id: string;
@@ -3222,11 +3236,6 @@ export interface ReleaseNode {
 export interface ReleaseNodeCreateRequest {
   address: string;
   name: string;
-}
-
-export interface ReleasePage {
-  items: ReleaseListItem[];
-  next: string;
 }
 
 export interface ReleaseRecord {
@@ -3911,26 +3920,6 @@ export interface StackCommandReceipt {
   targetId: string;
 }
 
-export interface StackListItem {
-  canRetry: boolean;
-  createdAt: string;
-  createdBy?: string;
-  executionRunId: string;
-  id: string;
-  memberCount: number;
-  name: string;
-  runGroupId?: string;
-  runGroupName?: string;
-  runGroupVersion?: string;
-  serviceName?: string;
-  startedAt?: string;
-  status: string;
-  templateId?: string;
-  templateName?: string;
-  templateRevision?: string;
-  templateVersion?: string;
-}
-
 export interface StackLogs {
   events: Event[];
   executionRunId: string;
@@ -4004,11 +3993,6 @@ export interface StackOpsViewCommand {
   commandName: string;
   id: string;
   scriptStatus: string;
-}
-
-export interface StackPage {
-  items: StackListItem[];
-  nextCursor?: string;
 }
 
 export interface StackParameterItem {
@@ -4942,6 +4926,9 @@ export interface APIPaths {
   "/environments/{environment}/deploy/recent-deployments": {
     get: { operationId: "recentDeployments"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/deploy/records": {
+    get: { operationId: "listDeployments"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/deploy/run-groups": {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
@@ -4968,7 +4955,6 @@ export interface APIPaths {
     get: { operationId: "checkDeployKittingSQLFile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/stacks": {
-    get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/stacks/parameter-preview": {
@@ -5373,7 +5359,6 @@ export interface APIPaths {
     put: { operationId: "putEnvironmentsEnvironmentRegionRulesId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/releases": {
-    get: { operationId: "getEnvironmentsEnvironmentReleases"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentReleases"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/releases/{release}": {

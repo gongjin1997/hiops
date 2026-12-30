@@ -247,9 +247,9 @@ func verifySameRunReadback(t *testing.T, h *sampleproduct.ClusterHarness, envBas
 	}
 
 	var listResp struct {
-		Items []deployapi.StackListItem `json:"items"`
+		Items []deployapi.DeploymentRecord `json:"items"`
 	}
-	h.API(http.MethodGet, envBase+"/deploy/stacks", nil, http.StatusOK, &listResp)
+	h.API(http.MethodGet, envBase+"/deploy/records", nil, http.StatusOK, &listResp)
 	foundList := false
 	for _, it := range listResp.Items {
 		if it.ID == stackID {

@@ -1,5 +1,6 @@
 // 新建部署堆栈（页面设计「部署堆栈」，整页表单模式）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
+import { useIntent } from '../intent'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
@@ -23,14 +24,7 @@ import S from '../stackSources/messages.json'
 import { StackTemplateCard } from '../templatePicker/StackTemplateCard'
 import type { TemplateChoice } from '../templatePicker/TemplatePicker'
 import M from '../templatePicker/messages.json'
-import {
-  product,
-  runnable,
-  useDetail,
-  useIntent,
-  useVersions,
-  versionHref,
-} from '../versions/requests'
+import { product, runnable, useDetail, useVersions, versionHref } from '../versions/requests'
 import L from '../versions/messages.json'
 import { fixPath, hostAction, stepType } from '../hostOperations/declarations'
 import { stepBlocked } from '../hostOperations/validate'
@@ -209,7 +203,7 @@ function StackRequest({
       return createStack(env, body, intent.key(env, body))
     },
     {
-      invalidate: [appsKeys.stacks(env), appsKeys.template(env, templateId)],
+      invalidate: [appsKeys.records(env), appsKeys.template(env, templateId)],
       success: L.accepted,
       errorToast: false,
     },
@@ -220,7 +214,7 @@ function StackRequest({
   // 等提交成功状态解除草稿离开保护后再进入回执页。
   const savedId = submitMutation.data?.id
   useEffect(() => {
-    if (savedId) navigate(envHref(env, `apps/stacks/${enc(savedId)}`))
+    if (savedId) navigate(envHref(env, `apps/records/stacks/${enc(savedId)}`))
   }, [env, navigate, savedId])
 
   const changeTemplate = async (choice: TemplateChoice) => {
@@ -279,7 +273,7 @@ function StackRequest({
     <FormPage
       actions={
         <>
-          <Button variant="outline" onClick={() => navigate(envHref(env, 'apps/stacks'))}>
+          <Button variant="outline" onClick={() => navigate(envHref(env, 'apps/records'))}>
             {msg.common.cancel}
           </Button>
           <Button

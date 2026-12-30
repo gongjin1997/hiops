@@ -5,15 +5,20 @@ import { TemplateEditorPage } from './pages/TemplateEditorPage'
 import { ComponentsPage } from './pages/ComponentsPage'
 import { ComponentEditorPage } from './pages/ComponentEditorPage'
 import { RunGroupsPage } from './pages/RunGroupsPage'
-import { StacksPage } from './pages/StacksPage'
+import { DeploymentsPage } from './pages/DeploymentsPage'
 import { StackCreatePage } from './pages/StackCreatePage'
 import { StackDetailPage } from './pages/StackDetailPage'
+import { ReleaseDetailPage } from './publish/pages/ReleaseDetailPage'
+import { WorkflowsPage } from './publish/pages/WorkflowsPage'
+import { WorkflowRunDetailPage } from './publish/pages/WorkflowRunDetailPage'
+import { SchedulesPage } from './publish/pages/SchedulesPage'
 import { NotFound, pageGuard } from '@/kit'
 
 const readTemplate = pageGuard('deploy.template:read')
 const writeTemplate = pageGuard('deploy.template:write')
 const writeComponent = pageGuard('deploy.component:write')
-const readStack = pageGuard('deploy.stack:read')
+const readFlow = pageGuard('flow.workflow:read')
+const readRecord = pageGuard('deploy.record:read')
 const runStack = pageGuard('deploy.stack:execute')
 
 export function Component() {
@@ -34,10 +39,14 @@ export function Component() {
       <Route path="components" element={readTemplate(<ComponentsPage />)} />
       <Route path="components/new" element={writeComponent(<ComponentEditorPage />)} />
       <Route path="components/:id/edit" element={writeComponent(<ComponentEditorPage />)} />
-      <Route path="stacks" element={readStack(<StacksPage />)} />
-      <Route path="stacks/new" element={runStack(<StackCreatePage />)} />
-      <Route path="stacks/:id" element={readStack(<StackDetailPage />)} />
-      <Route index element={<Navigate to="templates" replace />} />
+      <Route path="records" element={readRecord(<DeploymentsPage />)} />
+      <Route path="records/new" element={runStack(<StackCreatePage />)} />
+      <Route path="records/stacks/:id" element={readRecord(<StackDetailPage />)} />
+      <Route path="records/releases/:id" element={readRecord(<ReleaseDetailPage />)} />
+      <Route path="workflows" element={readFlow(<WorkflowsPage />)} />
+      <Route path="workflows/runs/:id" element={readFlow(<WorkflowRunDetailPage />)} />
+      <Route path="schedules" element={readFlow(<SchedulesPage />)} />
+      <Route index element={<Navigate to="records" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

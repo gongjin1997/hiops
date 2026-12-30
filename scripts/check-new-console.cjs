@@ -52,16 +52,13 @@ function expectedMenus(env) {
       leaf("params", "工程参数", "tab", "部署规划"),
       leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
     ]),
-    group("release", "发布管理", "release", [
-      leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
-      leaf("workflows", "编排流程", "searchbox", "搜索编排名称"),
-      leaf("schedules", "定时任务", "columnheader", "执行规则"),
-    ]),
     group("deploy", "应用部署", "apps", [
+      leaf("records", "部署记录", "columnheader", "部署名称", { shot: "05-deployments.png" }),
       leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
       leaf("rungroups", "运行分组", "columnheader", "运行组名称", { apiPath: "run-groups", route: "run-groups" }),
       leaf("components", "组件模板", "columnheader", "组件名称"),
-      leaf("stacks", "部署堆栈", "columnheader", "堆栈名称"),
+      leaf("workflows", "编排流程", "searchbox", "搜索编排名称"),
+      leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
     group("assets", "资产管理", "assets", [
       leaf("hosts", "主机资产", "radio", "业务拓扑", { shot: "07-assets-hosts.png" }),

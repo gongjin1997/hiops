@@ -29,6 +29,6 @@ export function executionHref(
   if (type === 'ops_job' && matches('check-runs'))
     return has('observe.metric:read') ? link + '?source=check' : undefined
   if (type === 'release' && matches('releases'))
-    return has('release.release:read') ? envHref(env, `release/releases/${enc(id)}`) : undefined
+    return has('deploy.record:read') ? envHref(env, `apps/records/releases/${enc(id)}`) : undefined
   if (isRecordType(type) && matches(`executions/${type}`)) return link + '?source=' + type
 }

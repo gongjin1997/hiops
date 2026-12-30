@@ -10,7 +10,7 @@ import { recentDeployments } from '../recentDeployments'
 import { HomePage } from '../pages/HomePage'
 
 const env = 'lab',
-  stackRead = 'deploy.stack:read',
+  stackRead = 'deploy.record:read',
   projectRead = 'delivery.project:read'
 const start = '2026-06-15T01:23:45.123456Z'
 const sample = (id: string, startedAt = start) => ({
@@ -21,26 +21,32 @@ const sample = (id: string, startedAt = start) => ({
   startedAt,
   parameters: { key: 'private' },
 })
-const response = { envId: env, hasStacks: true, items: [sample('a')] }
+const response = { envId: env, hasDeployments: true, items: [sample('a')] }
 const rows = (...items: Parameters<typeof recentDeployments>[1]['items']) =>
   recentDeployments(env, { ...response, items }).rows
 describe('最近部署摘要', () => {
   it('保留服务端微秒和同刻顺序、运行组和执行状态，只缓存展示字段', () => {
     const first = sample('a', '2026-06-15T09:23:45.123457+08:00')
     const list = rows({ ...first, kind: 'run-group', status: 'failed' }, sample('z'), sample('b'))
-    expect(list.map((i) => i.key)).toEqual(['a', 'z', 'b'])
+    expect(list.map((i) => i.key)).toEqual(['stack:a', 'stack:z', 'stack:b'])
     expect(list[0]).toMatchObject({
-      kind: '运行组堆栈',
+      kind: '运行分组',
       label: '失败',
       tone: 'error',
       at: first.startedAt,
     })
     expect(JSON.stringify(list)).not.toContain('private')
   })
+  it('同编号的堆栈和软件发布都保留，各自打开详情', () => {
+    const list = rows(sample('a'), { ...sample('a'), kind: 'release', status: 'running' })
+    expect(list.map((r) => r.key)).toEqual(['stack:a', 'release:a'])
+    expect(list[1].to).toBe('/console/env/lab/apps/records/releases/a')
+    expect(list[1].kind).toBe('软件发布')
+  })
   it('八条结果的详情链接使用编码后的堆栈编号', () => {
     const list = rows(sample('id +#'), ...Array.from({ length: 7 }, (_, i) => sample('n' + i)))
     expect(list).toHaveLength(8)
-    expect(list[0].to).toBe('/console/env/lab/apps/stacks/id%20%2B%23')
+    expect(list[0].to).toBe('/console/env/lab/apps/records/stacks/id%20%2B%23')
   })
   it.each([null, '', '0001-01-01T00:00:00Z', '2026-02-30T00:00:00Z', '2026-06-15', 'bad'])(
     '缺少可信时间 %s 时绝不以创建或结束时间代替',
@@ -50,25 +56,25 @@ describe('最近部署摘要', () => {
     },
   )
   it('空列表和没有可核实执行各自呈现', () => {
-    for (const hasStacks of [true, false]) {
-      expect(recentDeployments(env, { envId: env, items: [], hasStacks })).toEqual({
+    for (const hasDeployments of [true, false]) {
+      expect(recentDeployments(env, { envId: env, items: [], hasDeployments })).toEqual({
         rows: [],
-        hasStacks,
+        hasDeployments,
       })
     }
   })
   it.each([
     { envId: 'other' },
     { items: null! },
-    { hasStacks: false },
-    { hasStacks: undefined! },
+    { hasDeployments: false },
+    { hasDeployments: undefined! },
     { items: Array.from({ length: 9 }, (_, i) => sample('n' + i)) },
   ])('拒绝跨环境、缺标记、超出约定上限或矛盾结果 %#', (patch) => {
     expect(() => recentDeployments(env, { ...response, ...patch })).toThrow(/最近部署数据/)
   })
   it('拒绝错误类型、重复堆栈以及与页面冲突的编号', () => {
     const other = { ...sample('other'), kind: 'job' } as unknown as ReturnType<typeof sample>
-    expect(rows(other, sample('s'), sample('s')).map((r) => r.key)).toEqual(['s'])
+    expect(rows(other, sample('s'), sample('s')).map((r) => r.key)).toEqual(['stack:s'])
     expect(rows(...['new', 'App', 'run-groups', '..', 'a/b', ''].map((id) => sample(id)))).toEqual(
       [],
     )
@@ -123,7 +129,7 @@ describe('运维总览按环境授权', () => {
     )
     fireEvent.click(deployment())
     expect((await screen.findByRole('link', { name: '部署a' })).getAttribute('href')).toBe(
-      '/console/env/lab/apps/stacks/a',
+      '/console/env/lab/apps/records/stacks/a',
     )
     expect(screen.getByText('2026-06-15 09:23:45')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: '最近的工程' }))
@@ -134,10 +140,10 @@ describe('运维总览按环境授权', () => {
     ).toBe(false)
   })
   it.each([
-    [false, '本环境还没有部署堆栈'],
+    [false, '本环境还没有部署记录'],
     [true, '暂无可核实开始时间的部署'],
-  ] as const)('按可见堆栈呈现空状态 %s', async (hasStacks, label) => {
-    mount([stackRead], () => Response.json({ envId: env, hasStacks, items: [] }))
+  ] as const)('按可见堆栈呈现空状态 %s', async (hasDeployments, label) => {
+    mount([stackRead], () => Response.json({ envId: env, hasDeployments, items: [] }))
     await screen.findByText(label)
     expect(calls()).toHaveLength(1)
   })
@@ -153,7 +159,7 @@ describe('运维总览按环境授权', () => {
       client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions: [] })
     })
     await waitFor(() => expect(screen.queryByText('部署a')).toBeNull())
-    expect(screen.queryByText('部署堆栈')).toBeNull()
+    expect(screen.queryByText('部署记录')).toBeNull()
     expect(calls()).toHaveLength(1)
   })
   it('刷新回 403 时立即移除旧结果和详情入口', async () => {
@@ -171,7 +177,7 @@ describe('运维总览按环境授权', () => {
       }),
     )
     await waitFor(() => expect(screen.queryByText('部署a')).toBeNull())
-    expect(screen.queryByText('部署堆栈')).toBeNull()
+    expect(screen.queryByText('部署记录')).toBeNull()
     expect(calls()).toHaveLength(2)
   })
 
@@ -217,7 +223,7 @@ describe('运维总览按环境授权', () => {
         )
         fireEvent.click(deployment())
         expect(await screen.findByText('2026-12-15 16:12:42')).toBeTruthy()
-        expect(screen.getByText('运行组堆栈')).toBeTruthy()
+        expect(screen.getByText('运行分组')).toBeTruthy()
         const region = screen.getByRole('region', { name: '最近活动' })
         const cols = Array.from(region.querySelectorAll('[data-table-scroll] colgroup col')).map(
           (c) => (c as HTMLElement).style.width,

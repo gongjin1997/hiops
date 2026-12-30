@@ -73,7 +73,6 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md「地址」)
 		{Key: "overview", DefaultName: "运维总览", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/home", AnyEnvRead: true, DefaultOrder: 10},
 		{Key: "delivery", DefaultName: "交付管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery", DefaultOrder: 30},
-		{Key: "release", DefaultName: "发布管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release", DefaultOrder: 40},
 		{Key: "deploy", DefaultName: "应用部署", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps", DefaultOrder: 50},
 		{Key: "assets", DefaultName: "资产管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/assets", DefaultOrder: 60},
 		{Key: "config", DefaultName: "配置中心", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config", DefaultOrder: 70},
@@ -83,23 +82,20 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "audit", DefaultName: "审计日志", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/audit", RequiredAnyOf: []string{perm.PermAuditLogRead}, DefaultOrder: 110},
 		{Key: "system", DefaultName: "系统管理", Scope: perm.ScopePlatform, Path: "/console/admin", DefaultOrder: 120},
 
-		// 交付管理 (6)
+		// 交付管理 (5)
 		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 10},
 		{Key: "delivery.ledger", ParentKey: "delivery", DefaultName: "交付台账", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/ledger", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 12},
 		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 15},
 		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
 		{Key: "delivery.catalog", ParentKey: "delivery", DefaultName: "服务目录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/service-catalog", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 40},
 
-		// 发布管理 (3)
-		{Key: "release.releases", ParentKey: "release", DefaultName: "发布记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/releases", RequiredAnyOf: []string{perm.PermReleaseRead}, DefaultOrder: 10},
-		{Key: "release.workflows", ParentKey: "release", DefaultName: "编排流程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/workflows", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 30},
-		{Key: "release.schedules", ParentKey: "release", DefaultName: "定时任务", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/schedules", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 40},
-
-		// 应用部署 (4)
+		// 应用部署 (6)
+		{Key: "deploy.records", ParentKey: "deploy", DefaultName: "部署记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/records", RequiredAnyOf: []string{perm.PermDeployRecordRead}, DefaultOrder: 5},
 		{Key: "deploy.templates", ParentKey: "deploy", DefaultName: "部署模板", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/templates", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 10},
 		{Key: "deploy.rungroups", ParentKey: "deploy", DefaultName: "运行分组", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/run-groups", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 15},
 		{Key: "deploy.components", ParentKey: "deploy", DefaultName: "组件模板", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/components", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 20},
-		{Key: "deploy.stacks", ParentKey: "deploy", DefaultName: "部署堆栈", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/stacks", RequiredAnyOf: []string{perm.PermDeployStackRead}, DefaultOrder: 30},
+		{Key: "deploy.workflows", ParentKey: "deploy", DefaultName: "编排流程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/workflows", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 30},
+		{Key: "deploy.schedules", ParentKey: "deploy", DefaultName: "定时任务", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/schedules", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 40},
 
 		// 资产管理 (6)
 		{Key: "assets.hosts", ParentKey: "assets", DefaultName: "主机资产", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/assets/hosts", RequiredAnyOf: []string{perm.PermCMDBAssetRead}, DefaultOrder: 10},

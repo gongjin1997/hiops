@@ -267,14 +267,14 @@ it('相同标识的内核、检查和原生作业具有不同详情，发布原�
       { ...check, name: '历史', detailPath: base + '/executions/ops_job/r1' },
       { ...check, name: '发布', type: 'release', detailPath: base + '/releases/r1' },
     ],
-    [read, observe, 'release.release:read'],
+    [read, observe, 'deploy.record:read'],
   )
   await screen.findByText(check.name)
   const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href')
   expect(href('内核')).toBe(page + '/r1')
   expect(href('历史')).toBe(page + '/r1?source=ops_job')
   expect(href(check.name)).toBe(page + '/r1?source=check')
-  expect(href('发布')).toBe('/console/env/lab/release/releases/r1')
+  expect(href('发布')).toBe('/console/env/lab/apps/records/releases/r1')
 })
 
 it.each(['', '/r1?source=check', '/f1?source=workflow_run', '/k1'])(

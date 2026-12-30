@@ -19,7 +19,7 @@ const history = 'templates/t/versions/v1'
 const access = [
   'deploy.template:read',
   'deploy.template:write',
-  'deploy.stack:read',
+  'deploy.record:read',
   'deploy.stack:execute',
 ]
 const data = (version: string, revision: string, name: string) => ({
@@ -411,7 +411,7 @@ it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async (
             ],
           })
         : undefined,
-    ['deploy.stack:read'],
+    ['deploy.record:read'],
   )
   await screen.findByText('rev-old')
   await screen.findByText('rev-first')
@@ -824,7 +824,7 @@ it('生产环境删除版本要输入版本号', async () => {
 })
 
 it('没有模板写权限时版本行只有查看和导出', async () => {
-  mount(edit, undefined, ['deploy.template:read', 'deploy.stack:read'])
+  mount(edit, undefined, ['deploy.template:read', 'deploy.record:read'])
   await field(current.name)
   await tab(/^版本/)
   const row = await versionRow('v1')

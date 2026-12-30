@@ -115,9 +115,9 @@ function mount(stub: Stub = {}) {
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/apps/*', element: <Component /> },
-      { path: '/console/env/a/apps/stacks/memory', element: <span>内存回执</span> },
+      { path: '/console/env/a/apps/records/stacks/memory', element: <span>内存回执</span> },
     ],
-    { initialEntries: ['/console/env/a/apps/stacks/new?templateId=t1&templateVersion=v1'] },
+    { initialEntries: ['/console/env/a/apps/records/new?templateId=t1&templateVersion=v1'] },
   )
   render(
     <TestShell>

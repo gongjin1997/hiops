@@ -1,4 +1,4 @@
-// 发布与编排分组文案（页面设计「发布管理」，P6-06、P6-07）。
+// 发布与编排分组文案（页面设计「应用部署」，P6-06、P6-07）。
 export const release = {
   eventKinds: {
     deploy: '发布',
@@ -19,18 +19,9 @@ export const release = {
   } as Record<string, string>,
 
   releases: {
-    create: '新建发布',
+    create: '快速发布',
     createTitle: '发起应用发布',
-    cols: {
-      name: '发布名称',
-      app: '应用',
-      artifact: '制品与版本',
-      op: '类型',
-      nodes: '节点数',
-      status: '状态',
-      createdAt: '发起时间',
-      actions: '操作',
-    },
+    cols: { nodes: '节点数' },
     op: { deploy: '部署', retry: '重试', rollback: '回滚' } as Record<string, string>,
     name: '发布名称',
     artifact: '软件包制品',
@@ -68,9 +59,6 @@ export const release = {
     prodRetryBody: '将基于此次发布创建重试任务，向生产环境节点重新下发软件包。',
     prodRollbackTitle: (name: string) => `在生产环境回滚发布“${name}”？`,
     prodRollbackBody: '将基于此次发布创建回滚任务，把生产环境节点恢复到上一版本。',
-    empty: '还没有发布记录',
-    emptyDesc: '选择软件包、配置版本与目标执行节点即可发起一次受控发布。',
-    noMatch: '未找到匹配的发布记录',
     invalidSlug: '标识需以字母或数字开头，仅含字母、数字、下划线和连字符',
     detailPage: {
       nodesTitle: '节点执行明细',

@@ -1664,8 +1664,8 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	}
 
 	// 3. Bearer auth works without CSRF header, inherits owner's level across bound envs, cannot access platform routes, tracks last_used_at/last_used_ip + audit!
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.3", 200, nil)
-	callBearer("GET", "/api/v1/environments/"+env2.ID+"/releases", nil, pat.Token, "10.1.2.3", 200, nil)
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.3", 200, nil)
+	callBearer("GET", "/api/v1/environments/"+env2.ID+"/deploy/records?kind=release", nil, pat.Token, "10.1.2.3", 200, nil)
 	callBearer("GET", "/api/v1/accounts", nil, pat.Token, "10.1.2.3", 403, nil)
 	// Write with Bearer works even with StrictCSRF: true!
 	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
@@ -1686,12 +1686,12 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "pat-cfg-denied", "content": "no",
 	}, pat.Token, "10.1.2.4", 403, nil)
-	// Read still works because read member holds release.release:read.
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 200, nil)
+	// Read still works because read member holds deploy.record:read.
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.4", 200, nil)
 
 	// 5. Revocation immediately invalidates the PAT (401).
 	callCookie("DELETE", "/api/v1/me/tokens/"+pat.Item.ID, nil, opSess, opCSRF, 200, nil)
-	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 401, nil)
+	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.4", 401, nil)
 }
 
 func TestPersonalTokenReadsConfigFiles(t *testing.T) {

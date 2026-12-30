@@ -98,7 +98,7 @@ type RunGroupRecord struct {
 	Revision    string           `json:"revision" label:"修订" required:"true" desc:"修改、另存新版本和删除时回传，用于并发编辑校验"`
 }
 
-// StackInfo 是列表与详情共用的堆栈来源和执行状态。
+// StackInfo 记录堆栈的模板或运行组与执行状态。
 type StackInfo struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -116,12 +116,6 @@ type StackInfo struct {
 	CreatedAt        string `json:"createdAt"`
 	StartedAt        string `json:"startedAt,omitempty"`
 	CanRetry         bool   `json:"canRetry" label:"存在可重试步骤" required:"true"`
-}
-
-// StackListItem 只包含展示和操作入口需要的摘要。
-type StackListItem struct {
-	StackInfo
-	MemberCount int `json:"memberCount" label:"成员数量" required:"true"`
 }
 
 // StackRecord 是建栈、操作和详情使用的完整堆栈。

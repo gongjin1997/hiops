@@ -7,8 +7,6 @@ import (
 	"errors"
 	"hiops/internal/iam/perm"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"hiops/internal/deploy/stack"
@@ -67,92 +65,6 @@ func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord, versionSQL ma
 		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.SourceVersionID, st.RunGroupID, st.RunGroupVersion,
 		string(members), st.ExecutionRunID, string(params), string(bound), st.CreatedBy, now)
 	return err
-}
-
-// StackPage is one page of deploy stacks, newest first.
-type StackPage struct {
-	Items      []StackListItem `json:"items" label:"部署堆栈" required:"true"`
-	NextCursor string          `json:"nextCursor,omitempty" label:"下一页游标" desc:"作为 before 传入取更早的堆栈，没有更多时省略"`
-}
-
-type stackFilter struct {
-	before               int64
-	limit                int
-	needle, kind, status string
-}
-
-func readStackFilter(w http.ResponseWriter, r *http.Request) (stackFilter, bool) {
-	fail := func(field string) (stackFilter, bool) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "堆栈查询参数无效", map[string]any{"field": field})
-		return stackFilter{}, false
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, "before", 100, httpx.MaxPageSize, "q", "kind", "status")
-	if !ok {
-		return stackFilter{}, false
-	}
-	f := stackFilter{needle: strings.ToLower(pg.Query), limit: pg.Limit, kind: pg.Values.Get("kind"), status: pg.Values.Get("status")}
-	if pg.Cursor != "" {
-		var err error
-		f.before, err = strconv.ParseInt(pg.Cursor, 10, 64)
-		if err != nil || f.before < 1 {
-			return fail("before")
-		}
-	}
-	if f.kind != "" && f.kind != "run-group" && f.kind != "template" {
-		return fail("kind")
-	}
-	if f.status != "" && f.status != stackUnavailable && !execution.ValidStatus(f.status) {
-		return fail("status")
-	}
-	return f, true
-}
-
-// handleListStacks pages by creation order (P-16). The search and the filters
-// apply to the whole list, not just to one page.
-func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	f, ok := readStackFilter(w, r)
-	if !ok {
-		return
-	}
-	const retryable = `('failed','cancelled','manual_intervention','succeeded_with_warnings')`
-	rows, err := scope.db.QueryContext(r.Context(), `SELECT `+stackColumns+`,d.seq,jsonb_array_length(d.members),
- CASE WHEN r.status IN `+retryable+`
- THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=r.id AND x.status IN `+retryable+`)
- AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=r.id AND x.status IN ('unconfirmed','manual_intervention'))
- ELSE false END`+stackSource+`
- WHERE ($2::bigint=0 OR d.seq<$2)
- AND ($3='' OR strpos(lower(d.name),$3)>0 OR strpos(lower(d.service_name),$3)>0)
- AND ($4='' OR ($4='run-group')=(d.run_group_id<>''))
- AND ($5='' OR coalesce(r.status,'unavailable')=$5)
- ORDER BY d.seq DESC LIMIT $6`, scope.env, f.before, f.needle, f.kind, f.status, f.limit+1)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	defer rows.Close()
-	page := StackPage{Items: make([]StackListItem, 0, f.limit)}
-	var last int64
-	for rows.Next() {
-		if len(page.Items) == f.limit {
-			page.NextCursor = strconv.FormatInt(last, 10)
-			break
-		}
-		var st StackListItem
-		if err := st.scan(rows, &last, &st.MemberCount, &st.CanRetry); err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		}
-		page.Items = append(page.Items, st)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 // Details, commands and logs require the same execution binding.

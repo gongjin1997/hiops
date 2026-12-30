@@ -143,7 +143,7 @@ func authorizeReleaseFeedTx(ctx context.Context, tx *sql.Tx, project string, cre
 
 	decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
 		SubjectID:  userID,
-		Permission: perm.PermReleaseRead,
+		Permission: perm.PermDeployRecordRead,
 		ScopeType:  perm.ScopeEnvironment,
 		EnvID:      project,
 	})

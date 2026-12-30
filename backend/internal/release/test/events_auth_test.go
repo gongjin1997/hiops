@@ -488,7 +488,7 @@ func TestReleaseEventsAuthMatrixJSONAndSSEPostgres(t *testing.T) {
 		t.Fatalf("expected >=4 events on relA1, got %d", len(wantSeqsA))
 	}
 
-	// 1. Allowed: PAT (admin, read member, operate member) and Cookie can read /releases AND /releases/{id}/events (JSON + SSE).
+	// 1. Allowed: PAT (admin, read member, operate member) and Cookie can read /deploy/records AND /releases/{id}/events (JSON + SSE).
 	for _, tc := range []struct {
 		name   string
 		cookie *http.Cookie
@@ -505,9 +505,9 @@ func TestReleaseEventsAuthMatrixJSONAndSSEPostgres(t *testing.T) {
 			if tc.bearer != "" {
 				hdr["Authorization"] = "Bearer " + tc.bearer
 			}
-			listResp, listRaw := h.doRawRequest(http.MethodGet, "/api/v1/environments/main/releases", tc.cookie, hdr)
+			listResp, listRaw := h.doRawRequest(http.MethodGet, "/api/v1/environments/main/deploy/records?kind=release", tc.cookie, hdr)
 			if listResp.StatusCode != http.StatusOK {
-				t.Fatalf("GET /releases status=%d want 200: %s", listResp.StatusCode, string(listRaw))
+				t.Fatalf("GET /deploy/records status=%d want 200: %s", listResp.StatusCode, string(listRaw))
 			}
 			evResp, evRaw := h.doRawRequest(http.MethodGet, evPathA+"?after=0", tc.cookie, hdr)
 			if evResp.StatusCode != http.StatusOK {

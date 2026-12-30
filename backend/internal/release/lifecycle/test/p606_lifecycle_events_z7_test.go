@@ -511,7 +511,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	if st := vReqJSON(http.MethodPost, "/api/v1/login", map[string]string{"username": "p606-viewer", "password": viewerPass}, nil); st != http.StatusOK {
 		t.Fatalf("viewer login failed: %d", st)
 	}
-	if st := vReqJSON(http.MethodGet, "/api/v1/environments/main/releases", nil, nil); st != http.StatusOK {
+	if st := vReqJSON(http.MethodGet, "/api/v1/environments/main/deploy/records?kind=release", nil, nil); st != http.StatusOK {
 		t.Fatalf("viewer list releases status=%d want 200", st)
 	}
 	if st := vReqJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{

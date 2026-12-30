@@ -68,7 +68,6 @@ export const router = createBrowserRouter([
           { index: true, element: <Navigate to="home" replace /> },
           group('home/*', () => import('@/modules/home/routes')),
           group('delivery/*', () => import('@/modules/delivery/routes')),
-          group('release/*', () => import('@/modules/release/routes')),
           group('apps/*', () => import('@/modules/apps/routes')),
           group('assets/*', () => import('@/modules/assets/routes')),
           group('config/*', () => import('@/modules/config/routes')),

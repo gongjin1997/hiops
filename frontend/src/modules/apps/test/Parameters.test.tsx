@@ -70,7 +70,7 @@ function mount(
     environmentId: 'a',
     permissions: [
       'deploy.template:read',
-      ...(readonly ? [] : ['deploy.template:write', 'deploy.stack:execute', 'deploy.stack:read']),
+      ...(readonly ? [] : ['deploy.template:write', 'deploy.stack:execute', 'deploy.record:read']),
     ],
   })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
@@ -104,7 +104,7 @@ function mount(
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/apps/*', element: <Component /> },
-      { path: '/console/env/:env/apps/stacks/new-stack', element: <span>参数回执</span> },
+      { path: '/console/env/:env/apps/records/new-stack', element: <span>参数回执</span> },
     ],
     { initialEntries: ['/console/env/a/apps/' + page] },
   )

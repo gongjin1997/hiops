@@ -64,7 +64,7 @@ async function pick(name: string) {
 }
 
 it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板和版本', async () => {
-  const { at, lastQuery } = mount('apps/stacks/new')
+  const { at, lastQuery } = mount('apps/records/new')
   fireEvent.click(await screen.findByRole('button', { name: M.choose }))
   const row = (await screen.findByText('支付')).closest('tr')!
   expect(within(row).queryByText('1')).not.toBeNull()
@@ -72,10 +72,10 @@ it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板�
   fireEvent.change(search, { target: { value: '网' } })
   await waitFor(() => expect(screen.queryByText('支付')).toBeNull())
   expect(lastQuery('/deploy/templates').q).toBe('网')
-  expect(at()).toBe('apps/stacks/new')
+  expect(at()).toBe('apps/records/new')
   await pick('网关')
   await screen.findByText('b-v2')
-  expect(at()).toBe('apps/stacks/new?templateId=b&templateVersion=v2')
+  expect(at()).toBe('apps/records/new?templateId=b&templateVersion=v2')
 })
 
 it('运行组：两个成员可以用同一个模板的不同版本，只保存模板和版本号', async () => {

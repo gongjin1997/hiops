@@ -102,9 +102,9 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
               has('flow.workflow:read') && (
                 <Link
                   className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                  to={envHref(env, `release/workflows/runs/${enc(id)}`)}
+                  to={envHref(env, `apps/workflows/runs/${enc(id)}`)}
                 >
-                  {msg.shell.nav['release.workflows']}
+                  {msg.shell.nav['apps.workflows']}
                 </Link>
               )
             }

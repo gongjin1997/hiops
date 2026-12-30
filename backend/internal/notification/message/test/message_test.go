@@ -88,7 +88,7 @@ func TestWebhookBounds(t *testing.T) {
 	obj["base"] = "https://ops.example.com/" + strings.Repeat("a", 600)
 	raw, _ = json.Marshal(obj)
 	m, err = message.Render(f.Identity, raw)
-	if err != nil || len(m.Text) > 2000 || !utf8.ValidString(m.Text) || !strings.Contains(m.Text, "查看："+obj["base"].(string)+"/console/env/env/release/workflows/runs/run\n") {
+	if err != nil || len(m.Text) > 2000 || !utf8.ValidString(m.Text) || !strings.Contains(m.Text, "查看："+obj["base"].(string)+"/console/env/env/apps/workflows/runs/run\n") {
 		t.Fatal("budget or link")
 	}
 	for _, base := range []string{"https://u:p@ops.example.com", "https://ops.example.com/?a=b", "https://ops.example.com/#frag", "file:///tmp/test"} {

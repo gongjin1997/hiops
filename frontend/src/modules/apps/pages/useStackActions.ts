@@ -22,7 +22,7 @@ export function useStackActions(env: string, rows: readonly Row[] | undefined) {
     ({ id, action, body }: Request) => executeStackAction(env, id, action, body),
     {
       invalidate: (_, { id }) => [
-        appsKeys.stacks(env),
+        appsKeys.records(env),
         appsKeys.stack(env, id),
         appsKeys.stackLogs(env, id),
       ],

@@ -22,6 +22,7 @@ CREATE TABLE release_records (
  idempotency_key text,
  request_hash text NOT NULL DEFAULT '',
  cancel_requested boolean NOT NULL DEFAULT false,
+ started_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar','generic-tar')),
@@ -30,6 +31,7 @@ CREATE TABLE release_records (
  flow_run_id text
 );
 CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
+CREATE INDEX ON release_records (environment_id, started_at DESC, id DESC) WHERE started_at IS NOT NULL;
 CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE UNIQUE INDEX ON release_records (environment_id, id);
 

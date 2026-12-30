@@ -1,4 +1,4 @@
-import type { StackListItem, StackMember, StackRecord } from '@/api/schema'
+import type { DeploymentRecord, StackMember, StackRecord } from '@/api/schema'
 import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -35,21 +35,29 @@ function Pinned({ env, row }: { env: string; row: Binding }) {
 }
 
 /** 列表只展示成员数，在执行详情里查看成员的模板版本和修订号。 */
-export function BindingSummary({ env, stack }: { env: string; stack: StackListItem }) {
-  if (!stack.runGroupId)
+export function BindingSummary({ env, stack }: { env: string; stack: DeploymentRecord }) {
+  if (stack.kind === 'template')
     return (
-      <span title={L.revision + ' ' + stack.templateRevision}>
-        <TemplateLink env={env} row={stack} />
+      <span title={L.revision + ' ' + stack.sourceRevision}>
+        <TemplateLink
+          env={env}
+          row={{
+            templateId: stack.sourceId,
+            templateName: stack.sourceName,
+            templateVersion: stack.sourceVersion,
+            templateRevision: stack.sourceRevision,
+          }}
+        />
       </span>
     )
   return (
     <span>
-      <strong>{stack.runGroupName || L.group}</strong>
+      <strong>{stack.sourceName || L.group}</strong>
       <span className="text-muted-foreground">
         {msg.common.titleSep}
-        {stack.runGroupVersion}
+        {stack.sourceVersion}
         {msg.common.titleSep}
-        {msg.apps.stacks.memberCount(stack.memberCount)}
+        {msg.apps.stacks.memberCount(stack.memberCount ?? 0)}
       </span>
     </span>
   )

@@ -39,7 +39,7 @@ export function RecentCard(props: Props) {
     actor &&
     !nav.error &&
     nav.data?.environmentId === env &&
-    nav.data.permissions.includes('deploy.stack:read')
+    nav.data.permissions.includes('deploy.record:read')
   const all = canDelivery && (
     <>
       {props.refresh}
@@ -82,7 +82,7 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           {!query.error && <UpdatedAt at={query.dataUpdatedAt} />}
           <RefreshButton onRefresh={() => void query.refetch()} refreshing={query.isFetching} />
           <Link
-            to={envHref(env, 'apps/stacks')}
+            to={envHref(env, 'apps/records')}
             className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
           >
             {M.list}
@@ -153,8 +153,8 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           ]}
           empty={{
             compact: true,
-            title: query.data?.hasStacks ? M.missing : M.empty,
-            description: query.data?.hasStacks ? M.scope : undefined,
+            title: query.data?.hasDeployments ? M.missing : M.empty,
+            description: query.data?.hasDeployments ? M.scope : undefined,
           }}
         />
       )}

@@ -13,7 +13,7 @@ import { ConfirmProvider } from '@/kit'
 const access = [
   'deploy.template:read',
   'deploy.template:write',
-  'deploy.stack:read',
+  'deploy.record:read',
   'deploy.stack:execute',
 ]
 const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })

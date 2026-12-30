@@ -37,7 +37,7 @@ function mount(
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: ['deploy.stack:read', 'deploy.stack:execute'],
+    permissions: ['deploy.record:read', 'deploy.stack:execute'],
   })
   const posts: { path: string; body: unknown }[] = []
   const stack = {
@@ -104,9 +104,9 @@ function mount(
     return logs()
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/apps/stacks/:id', element: <StackDetailPage /> }],
+    [{ path: '/console/env/:env/apps/records/stacks/:id', element: <StackDetailPage /> }],
     {
-      initialEntries: ['/console/env/lab/apps/stacks/stk-1'],
+      initialEntries: ['/console/env/lab/apps/records/stacks/stk-1'],
     },
   )
   render(
@@ -201,7 +201,7 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: ['deploy.stack:read'],
+    permissions: ['deploy.record:read'],
   })
   const stack = {
     id: 'stk-dual',
@@ -277,9 +277,9 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
     return Response.json({ stackId: 'stk-dual', executionRunId: 'run-dual', events: [] })
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/apps/stacks/:id', element: <StackDetailPage /> }],
+    [{ path: '/console/env/:env/apps/records/stacks/:id', element: <StackDetailPage /> }],
     {
-      initialEntries: ['/console/env/lab/apps/stacks/stk-dual'],
+      initialEntries: ['/console/env/lab/apps/records/stacks/stk-dual'],
     },
   )
   render(
@@ -342,7 +342,7 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: ['deploy.stack:read'],
+    permissions: ['deploy.record:read'],
   })
   const digest = '90a083ab7f781b0da593ca83649ce9a4ed91b8aba7d2c4f90a5d22faa31e3099'
   const stack = {
@@ -476,9 +476,9 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
     return Response.json({ stackId: 'stk-rb', executionRunId: 'run-rb', events: [] })
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/apps/stacks/:id', element: <StackDetailPage /> }],
+    [{ path: '/console/env/:env/apps/records/stacks/:id', element: <StackDetailPage /> }],
     {
-      initialEntries: ['/console/env/lab/apps/stacks/stk-rb'],
+      initialEntries: ['/console/env/lab/apps/records/stacks/stk-rb'],
     },
   )
   render(

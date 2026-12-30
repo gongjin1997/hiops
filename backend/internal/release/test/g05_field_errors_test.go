@@ -176,7 +176,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
 		{"badQueryNodes", http.MethodGet, "/api/v1/environments/main/nodes?application=-bad", ``},
 		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/config-center/files?application=-bad", ``},
-		{"badQueryReleasesStatus", http.MethodGet, "/api/v1/environments/main/releases?status=bogus", ``},
 	}
 	for _, tc := range bad400Cases {
 		t.Run(tc.name, func(t *testing.T) {

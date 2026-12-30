@@ -207,7 +207,7 @@ try {
   await until(async () => (await read()).run.state === "succeeded");
   const end = await read();
   assert.equal(end.steps.find((s) => s.key === "install").releaseId, child);
-  const releases = await req(p + "/releases");
+  const { items: releases } = await req(p + "/deploy/records?kind=release");
   assert.equal(
     releases.filter((s) => s.name === "故障恢复部署 " + tag).length,
     1,
