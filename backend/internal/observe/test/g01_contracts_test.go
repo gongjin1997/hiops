@@ -6,97 +6,44 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode"
 
 	"hiops/internal/app"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
-	"hiops/internal/openapi"
+	"hiops/internal/testkit/contracttest"
 )
 
-func hasHanObserve(s string) bool {
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
-
 func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
-	if typos := openapi.CheckISS24Typos(doc); len(typos) != 0 {
-		t.Fatalf("unexpected ISS-24 typos: %v", typos)
-	}
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
 
-	matchObserveWrites := func(spec httpx.RouteSpec) bool {
-		switch strings.ToUpper(spec.Method) + " " + spec.Pattern {
-		case "POST /environments/{environment}/checks",
-			"PUT /environments/{environment}/checks/{checkId}",
-			"POST /environments/{environment}/checks/{checkId}/run",
-			"POST /environments/{environment}/incidents/{incident}/actions":
-			return true
-		default:
-			return false
-		}
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchObserveWrites); len(problems) != 0 {
-		t.Fatalf("ValidateDomainWriteContracts failed for observe domain: %v", problems)
-	}
-
-	// Ensure no duplicate package-prefixed schema was emitted for ObserveCheckRunRequest.
 	if _, dup := doc.Components.Schemas["ObserveObserveCheckRunRequest"]; dup {
 		t.Fatal("unexpected duplicate ObserveObserveCheckRunRequest schema")
 	}
 
-	observeRoutes := []struct {
-		method, path string
-	}{
-		{"GET", "/environments/{environment}/overview/attention"},
-		{"GET", "/environments/{environment}/overview"},
-		{"GET", "/environments/{environment}/metrics/business"},
-		{"GET", "/system/metrics/business"},
-		{"GET", "/environments/{environment}/telemetry"},
-		{"GET", "/environments/{environment}/incidents"},
-		{"GET", "/environments/{environment}/incidents/{incident}"},
-		{"POST", "/environments/{environment}/incidents/{incident}/actions"},
-		{"GET", "/environments/{environment}/checks"},
-		{"POST", "/environments/{environment}/checks"},
-		{"PUT", "/environments/{environment}/checks/{checkId}"},
-		{"DELETE", "/environments/{environment}/checks/{checkId}"},
-		{"POST", "/environments/{environment}/checks/{checkId}/run"},
-		{"GET", "/environments/{environment}/check-runs"},
-		{"GET", "/environments/{environment}/check-runs/{runId}"},
-		{"GET", "/environments/{environment}/check-metrics"},
-	}
-
-	for _, rt := range observeRoutes {
-		op, ok := doc.Paths[rt.path][strings.ToLower(rt.method)].(map[string]any)
-		if !ok {
-			t.Fatalf("missing operation %s %s in OpenAPI", rt.method, rt.path)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHanObserve(summary) || summary == rt.method+" "+rt.path {
-			t.Fatalf("%s %s missing Chinese summary: %q", rt.method, rt.path, summary)
-		}
-	}
-
-	// Verify POST /checks/{checkId}/run uses ObserveCheckRunRequest with optional body.
-	runOp := doc.Paths["/environments/{environment}/checks/{checkId}/run"]["post"].(map[string]any)
-	rb := runOp["requestBody"].(map[string]any)
-	if req, _ := rb["required"].(bool); req {
-		t.Fatalf("POST /checks/{checkId}/run requestBody.required = true, want false (optional for platform checks)")
-	}
-	ref := rb["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
-	if ref != "#/components/schemas/ObserveCheckRunRequest" {
-		t.Fatalf("POST /checks/{checkId}/run schema $ref = %v, want ObserveCheckRunRequest", ref)
-	}
-	props := doc.Components.Schemas["ObserveCheckRunRequest"].(map[string]any)["properties"].(map[string]any)
+	doc.Operation("GET /environments/{environment}/overview/attention")
+	doc.Operation("GET /environments/{environment}/overview")
+	doc.Operation("GET /environments/{environment}/metrics/business")
+	doc.Operation("GET /system/metrics/business")
+	doc.Operation("GET /environments/{environment}/telemetry")
+	doc.Operation("GET /environments/{environment}/incidents")
+	doc.Operation("GET /environments/{environment}/incidents/{incident}")
+	doc.Operation("POST /environments/{environment}/incidents/{incident}/actions")
+	doc.Validate("POST /environments/{environment}/incidents/{incident}/actions")
+	doc.Operation("GET /environments/{environment}/checks")
+	doc.Operation("POST /environments/{environment}/checks")
+	doc.Validate("POST /environments/{environment}/checks")
+	doc.Operation("PUT /environments/{environment}/checks/{checkId}")
+	doc.Validate("PUT /environments/{environment}/checks/{checkId}")
+	doc.Operation("DELETE /environments/{environment}/checks/{checkId}")
+	props := doc.Request("POST /environments/{environment}/checks/{checkId}/run", "ObserveCheckRunRequest", false)
+	doc.Operation("GET /environments/{environment}/check-runs")
+	doc.Operation("GET /environments/{environment}/check-runs/{runId}")
+	doc.Operation("GET /environments/{environment}/check-metrics")
 	targetProp, ok := props["targetHosts"].(map[string]any)
 	if !ok {
 		t.Fatal("ObserveCheckRunRequest missing targetHosts property")
 	}
-	if title, _ := targetProp["title"].(string); !hasHanObserve(title) {
+	if title, _ := targetProp["title"].(string); !contracttest.HasHan(title) {
 		t.Fatalf("ObserveCheckRunRequest.targetHosts missing Chinese title: %q", title)
 	}
 	if len(props) != reflect.TypeOf(observe.ObserveCheckRunRequest{}).NumField() {
