@@ -170,7 +170,11 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 				}
 				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services, targets)
 			} else {
-				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, services)
+				scope := site.PrecheckScope{Services: services}
+				if p.Scenario == ScenarioRollback {
+					scope.RollbackProject = p.ID
+				}
+				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, scope)
 			}
 			if digest != "" && len(details) == 0 {
 				if result.digest == "" || result.digest == digest {

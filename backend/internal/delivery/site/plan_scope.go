@@ -57,16 +57,15 @@ func servicesIn(names []string) serviceScope {
 
 func (s serviceScope) includes(name string) bool { return name == "" || s == nil || s[name] }
 
-func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []ServiceBinding) []version.PlanningService {
-	choices := BindingsByService(bindings)
+func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, targets map[string]DeploymentTarget) []version.PlanningService {
 	out := make([]version.PlanningService, 0, len(pv.Services))
 	for _, svc := range pv.Services {
 		if !p.names.includes(svc.Name) {
 			continue
 		}
-		target := choices[svc.Name].Resolve(svc)
+		target := targets[svc.Name]
 		out = append(out, version.PlanningService{
-			Name: svc.Name, Tier: svc.Tier, Selectable: svc.DeployMode == "dual", TargetKind: target.Kind, TargetIssue: target.Problem,
+			Name: svc.Name, Tier: svc.Tier, Selectable: svc.DeployMode == "dual", TargetKind: svc.TargetKind(target.Kind), TargetIssue: target.Problem,
 			DefaultReplicas: svc.DefaultReplicas, DefaultSpec: svc.DefaultSpec, Connection: svc.Connection,
 			SQLFile: svc.SQLFile, ContainerManifest: svc.ContainerManifest,
 		})

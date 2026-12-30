@@ -86,7 +86,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	env := "/api/v1/environments/" + h.EnvID
 	prepareDatabaseAddress(t, h)
-	v := importDualVersion(t, h, true)
+	v := importDualVersion(t, h, "1.0", true)
 	var detail version.ProductVersion
 	h.API(http.MethodGet, "/api/v1/system/product-versions/"+v.ID, nil, 200, &detail)
 	for _, receipt := range []version.ProductVersion{v, detail} {
@@ -237,7 +237,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	}
 }
 
-func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, withAuth bool) version.ProductVersion {
+func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, release string, withAuth bool) version.ProductVersion {
 	t.Helper()
 	product := "order-demo"
 	h.AllowLocalOutbound()
@@ -274,8 +274,8 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, withAuth b
 		services[0]["dependsOn"] = []string{"auth"}
 		services = append(services, map[string]any{"name": "auth", "app": "auth", "tier": "M1", "containerManifest": "/auth.yml"})
 	}
-	rel := writeManifestFixture(t, h.KitRoot, "order/1.0", map[string]any{
-		"formatVersion": 2, "product": product, "version": "1.0", "name": "订单服务",
+	rel := writeManifestFixture(t, h.KitRoot, "order/"+release, map[string]any{
+		"formatVersion": 2, "product": product, "version": release, "name": "订单服务",
 		"services": services,
 		"artifactory": []map[string]any{
 			{"id": "art-init", "type": "file", "name": "init.json", "version": "1", "service_name": "api", "path": "/init.json", "size": len(raw), "checksum_sha256": sha256Hex(string(raw))},
@@ -293,7 +293,7 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, withAuth b
 // Changing the next deployment does not relocate live instances or authorize an uninstall.
 func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	v := importDualVersion(t, h, false)
+	v := importDualVersion(t, h, "1.0", false)
 	env := "/api/v1/environments/" + h.EnvID
 	host := h.Agents[0].Name
 	h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v.Product, VersionID: v.ID, Version: v.Version, ServiceName: "api", TargetKey: host, TargetKind: "host", RunningReplicas: 1})
@@ -363,9 +363,51 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 	check("host")
 }
 
+func TestProductTemplateRollbackInputsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	old := importDualVersion(t, h, "1.0", false)
+	next := importDualVersion(t, h, "2.0", false)
+	env := "/api/v1/environments/" + h.EnvID
+	host := h.Agents[0].Name
+	for _, v := range []version.ProductVersion{old, next} {
+		h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v.Product, VersionID: v.ID, Version: v.Version, ServiceName: "api", TargetKey: host, TargetKind: "host", RunningReplicas: 1})
+	}
+	save := func(kind string, params ...site.ParamValueInput) {
+		t.Helper()
+		h.API("PUT", env+"/site/plan", site.SavePlanRequest{Product: old.Product, VersionID: old.ID, Bindings: []site.ServiceBinding{{ServiceName: "api", TargetKind: kind, Replicas: 2}}, Parameters: params}, 200, nil)
+	}
+	save("container")
+	plan := makeRegressionPlan(t, h, version.ProductVersion{Product: old.Product}, "按主机回滚", workflow.ScenarioRollback, "api")
+	check := func(ok bool) {
+		t.Helper()
+		var run site.PrecheckRun
+		h.API("POST", env+"/site/prechecks", map[string]any{"versionId": old.ID, "projectId": plan.ProjectID}, 201, &run)
+		var checked, required bool
+		for _, it := range run.Items {
+			if strings.HasPrefix(it.Category, "k8s") {
+				t.Fatal("checked future cluster while rolling back a host")
+			}
+			if it.Category == "params_valid" && it.Status == site.PrecheckFailed && strings.Contains(it.Message, "DB_HOST") {
+				required = true
+			}
+			if it.Category == "node_online" && it.TargetHost == host && it.Status == site.PrecheckPassed {
+				checked = true
+			}
+		}
+		if !checked || required == ok || run.GateSatisfied != ok {
+			t.Fatalf("host=%t required=%t approved=%t, want approval=%t", checked, required, run.GateSatisfied, ok)
+		}
+		checkStartGate(t, h, plan.ProjectID, ok)
+	}
+	check(false)
+	save("host", site.ParamValueInput{Key: "DB_HOST", Scope: "service", Service: "api", Value: "db.demo"})
+	save("container")
+	check(true)
+}
+
 func TestProjectPlanningRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	v := importDualVersion(t, h, false)
+	v := importDualVersion(t, h, "1.0", false)
 	env := "/api/v1/environments/" + h.EnvID
 	save := func(agent, replicas, port int, service string) {
 		t.Helper()

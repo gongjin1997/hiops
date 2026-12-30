@@ -441,8 +441,9 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	sensitiveByKey := sensitiveSiteKeys(pv)
 	var active planParameters
 	if pv != nil {
-		view.Services = selection.servicesFor(pv, bindings)
-		active = selectParameters(pv.Parameters, bindings, selection.names)
+		targets := resolvedTargets(pv.Services, bindings, selection.names)
+		view.Services = selection.servicesFor(pv, targets)
+		active = selectParameters(pv.Parameters, targets, selection.names)
 		view.Definitions = version.PublicParameters(active.definitions)
 		for key, idx := range submitted.parameters {
 			if active.inactive[key] {

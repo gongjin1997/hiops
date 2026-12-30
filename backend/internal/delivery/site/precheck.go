@@ -55,7 +55,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	plan, scope, targets := in.plan, in.scope, in.hosts
+	plan, scope, targets := in.plan, in.scope.Services, in.hosts
 
 	runID := store.UID()
 	now := time.Now().UTC()
@@ -313,21 +313,29 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	return run, nil
 }
 
+// PrecheckScope 固定服务范围。回滚按工程中每个目标版本的实际实例检查。
+type PrecheckScope struct {
+	Services        []string
+	RollbackProject string
+}
+
 // 先匹配工程和版本，再取服务范围。没有匹配行与合法的空范围（整版）含义不同。
 // 自动回滚没有固定目标，只能选计划中实际回滚到的版本。
-func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
+func projectPrecheckScope(ctx context.Context, q siteQueryer, envID, projectID, versionID string) (PrecheckScope, error) {
+	var scope PrecheckScope
 	var services pq.StringArray
 	err := q.QueryRowContext(ctx, `SELECT coalesce((
   SELECT array_agg(DISTINCT service_name ORDER BY service_name) FROM delivery_v2_plan_items
   WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action NOT IN ('skip','check')
- ),CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END)
+ ),CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END),CASE WHEN p.scenario='rollback' THEN p.id ELSE '' END
  FROM delivery_v2_projects p JOIN delivery_product_versions v ON v.id=$3 AND v.product=p.product
  WHERE p.environment_id=$1 AND p.id=$2 AND (p.target_version_id=$3 OR
   (p.scenario='rollback' AND p.target_version_id='' AND EXISTS (
     SELECT FROM delivery_v2_plan_items
     WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action='rollback'
-  )))`, envID, projectID, versionID).Scan(&services)
-	return services, err
+  )))`, envID, projectID, versionID).Scan(&services, &scope.RollbackProject)
+	scope.Services = services
+	return scope, err
 }
 
 // A project needs the latest precheck covering all of its deployed services.
@@ -344,11 +352,11 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
  WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
 		return readPrecheckRun(ctx, tx, row, false)
 	}
-	need, err := projectPrecheckServices(ctx, tx, envID, projectID, versionID)
+	need, err := projectPrecheckScope(ctx, tx, envID, projectID, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	return coveringPrecheckTx(ctx, tx, envID, versionID, need, false)
+	return coveringPrecheckTx(ctx, tx, envID, versionID, need.Services, false)
 }
 
 // [] covers the whole version. It is the only acceptable scope for a
@@ -371,14 +379,14 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 		return false, []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
 	}
 	defer tx.Rollback()
-	approved, issues := s.ApprovedPrecheckParams(ctx, tx, envID, versionID, services)
+	approved, issues := s.ApprovedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services})
 	return approved != "" && len(issues) == 0, issues
 }
 
 // ApprovedPrecheckParams matches the parameter digest, latest covering
 // precheck and all current inputs on the caller's connection.
-func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string) (string, []httpx.GateViolation) {
-	return s.approvedPrecheckParams(ctx, tx, envID, versionID, services, nil)
+func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope) (string, []httpx.GateViolation) {
+	return s.approvedPrecheckParams(ctx, tx, envID, versionID, scope, nil)
 }
 
 // ProjectTargets 比较的是生成计划的完整服务范围。预检可只包含实际需要执行的服务。
@@ -403,17 +411,17 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
 	}
-	active := selectParameters(v.Parameters, bindings, names)
+	active := selectParameters(v.Parameters, resolvedTargets(v.Services, bindings, names), names)
 	problems, _ := validateParamValues(active.definitions, inputs.Plain, nil)
 	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
 		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
 	}
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, serviceNames: services})
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services}, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, serviceNames: services})
 	return len(problems) == 0, digest, issues
 }
 
-func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, prior *precheckPlan) (string, []httpx.GateViolation) {
-	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, services, true)
+func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope, prior *precheckPlan) (string, []httpx.GateViolation) {
+	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, scope.Services, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -438,7 +446,8 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services, prior)
+	scope.Services = run.Services
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, scope, prior)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return "", []httpx.GateViolation{{
 			Gate:    "params",

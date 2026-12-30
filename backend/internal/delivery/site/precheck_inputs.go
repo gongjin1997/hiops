@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/configcenter"
 	"maps"
 	"slices"
 	"strings"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
@@ -35,7 +35,7 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 		return "", err
 	}
 	defer tx.Rollback()
-	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, nil, nil)
+	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, PrecheckScope{}, nil)
 	return input, err
 }
 
@@ -63,7 +63,7 @@ type manifestCheck struct {
 
 type precheckInputs struct {
 	plan       precheckPlan
-	scope      []string
+	scope      PrecheckScope
 	hosts      precheckHosts
 	cluster    environment.ResolvedK8sCluster
 	configured bool
@@ -77,7 +77,9 @@ type precheckInputs struct {
 func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) {
 	names := servicesIn(scope)
 	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !names.includes(c.ServiceName) })
-	p.targets = resolvedTargets(v.Services, p.bindings, names)
+	for _, target := range p.targets {
+		slices.Sort(target.Hosts)
+	}
 	p.conflicts = portConflicts(p.targets, p.bindings)
 	required := make(map[string]bool)
 	for _, svc := range v.Services {
@@ -89,7 +91,7 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 			continue
 		}
 		p.services = append(p.services, svc)
-		if p.targets[svc.Name].Kind == "container" {
+		if k := p.targets[svc.Name].Kind; k == "container" || k == "dual" {
 			p.containers = append(p.containers, svc.Name)
 		}
 	}
@@ -99,7 +101,7 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 			p.connections = append(p.connections, conn)
 		}
 	}
-	selected := selectParameters(v.Parameters, p.bindings, names)
+	selected := selectParameters(v.Parameters, p.targets, names)
 	p.definitions = selected.definitions
 	p.params = selected.resolve(p.params)
 }
@@ -115,7 +117,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 
 	var in precheckInputs
 	if projectID != "" {
-		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
+		in.scope, err = projectPrecheckScope(ctx, tx, envID, projectID, pv.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return precheckInputs{}, httpx.Rejection("工程与预检版本不匹配，请核对工程目标或回滚计划")
 		}
@@ -123,11 +125,11 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 			return precheckInputs{}, err
 		}
 	}
-	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, in.scope, nil)
+	v := &version.SitePlanVersion{Product: pv.Product, Services: pv.Services, Parameters: pv.Parameters, Connections: pv.Connections}
+	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.ID, v, in.scope, nil)
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.plan.selectInputs(&version.SitePlanVersion{Services: pv.Services, Parameters: pv.Parameters, Connections: pv.Connections}, in.scope)
 	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.targets)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
@@ -139,7 +141,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, dbconn.ErrUnavailable
 	}
-	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, in.plan, in.scope, in.hosts)
+	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, in.plan, in.scope.Services, in.hosts)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
@@ -148,7 +150,8 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 
 // A project review already read these values on the same snapshot. A
 // standalone check reads them here, after selecting its version.
-func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, scope []string, prior *precheckPlan) (precheckPlan, error) {
+func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, versionID string, v *version.SitePlanVersion, sel PrecheckScope, prior *precheckPlan) (precheckPlan, error) {
+	product, scope := v.Product, sel.Services
 	var plan precheckPlan
 	var err error
 	if prior != nil {
@@ -169,12 +172,57 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 	}
 
 	plan.certificates, err = configcenter.ListCertificates(ctx, tx, envID)
-	return plan, err
+	if err != nil {
+		return precheckPlan{}, err
+	}
+	plan.targets = resolvedTargets(v.Services, plan.bindings, servicesIn(scope))
+	if sel.RollbackProject != "" {
+		if err := plan.applyRollbackTargets(ctx, tx, envID, sel.RollbackProject, versionID); err != nil {
+			return precheckPlan{}, err
+		}
+	}
+	plan.selectInputs(v, scope)
+	return plan, nil
+}
+
+// 回滚按目标版本检查计划里的实例。现场可能已为下一次部署改选其他方式。
+// 双模式服务的旧主机和容器可以同时在用，必须同时检查两种方式和各自的参数。
+func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env, project, versionID string) error {
+	actual := map[string]DeploymentTarget{}
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var name, key, kind string
+		var replicas int
+		var spec []byte
+		if err := row.Scan(&name, &kind, &key, &replicas, &spec); err != nil {
+			return err
+		}
+		t, ok := actual[name]
+		if !ok {
+			t.Kind, t.Replicas = kind, replicas
+			if err := json.Unmarshal(spec, &t.Spec); err != nil {
+				return err
+			}
+		} else if t.Kind != kind {
+			t.Kind = "dual"
+		}
+		if kind == "host" {
+			t.Hosts = append(t.Hosts, key)
+		}
+		actual[name] = t
+		return nil
+	}, `SELECT service_name,target_kind,target_key,replicas,spec FROM delivery_v2_plan_items
+ WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container')
+ ORDER BY seq`, env, project, versionID)
+	if err != nil {
+		return err
+	}
+	maps.Copy(p.targets, actual)
+	return nil
 }
 
 // All reads use the caller's connection. A waiting workflow must see
 // changes to the group members, not just the saved group ID.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string, prior *precheckPlan) (string, string, error) {
+func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope, prior *precheckPlan) (string, string, error) {
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
@@ -189,11 +237,10 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 		}
 		v = &loaded
 	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, scope, prior)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, versionID, v, scope, prior)
 	if err != nil {
 		return "", "", err
 	}
-	plan.selectInputs(v, scope)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.targets)
 	if err != nil {
 		return "", "", err
@@ -202,7 +249,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	input, _, err := precheckDigest(ctx, tx, envID, versionID, plan, scope, hosts)
+	input, _, err := precheckDigest(ctx, tx, envID, versionID, plan, scope.Services, hosts)
 	if err != nil {
 		return "", "", err
 	}

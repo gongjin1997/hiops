@@ -1558,6 +1558,22 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		t.Helper()
 		var run site.PrecheckRun
 		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &run)
+		var want, got []string
+		for _, item := range plan.Items {
+			if item.ToVersionID == v.ID && item.Action == workflow.ActionRollback {
+				want = append(want, item.TargetKey)
+			}
+		}
+		for _, it := range run.Items {
+			if it.Category == "node_online" {
+				got = append(got, it.TargetHost)
+			}
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("precheck for %s reached %v, want rollback targets %v", v.Version, got, want)
+		}
 		if !run.GateSatisfied || run.VersionID != v.ID || !slices.Equal(run.Services, []string{"web"}) {
 			t.Fatalf("precheck %s failed", v.Version)
 		}
@@ -1620,11 +1636,8 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		}
 	}
 	reject("PRECHECK_REQUIRED", pv[0], pv[1])
-	// A failed, non-waivable node check is still a failure for its own target.
-	h.API(http.MethodPut, base+"/site/plan", map[string]any{
-		"product": auto.Product, "versionId": pv[1].ID,
-		"bindings": []map[string]any{{"serviceName": "web", "hosts": []string{"offline-node"}}},
-	}, http.StatusOK, nil)
+	// 现场只规划了首台主机。两个目标版本各有另一台待回滚主机暂时不可用。
+	update(`UPDATE node_agents SET disabled_at=now() WHERE id IN ($1,$2)`, h.Agents[1].NodeID, h.Agents[2].NodeID)
 	for _, v := range pv[:2] {
 		var failed site.PrecheckRun
 		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &failed)
@@ -1633,15 +1646,17 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		}
 	}
 	reject("NODE_ONLINE", pv[0], pv[1])
+	update(`UPDATE node_agents SET disabled_at=NULL,last_seen=now() WHERE id IN ($1,$2)`, h.Agents[1].NodeID, h.Agents[2].NodeID)
 	update(`UPDATE delivery_precheck_runs SET environment_id='other' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": auto.Product, "versionId": pv[1].ID,
-		"bindings": []map[string]any{{"serviceName": "web", "hosts": hosts[:1]}},
+		"bindings": []map[string]any{{"serviceName": "web", "hosts": []string{"future-node"}}},
 	}, http.StatusOK, nil)
 	precheck(pv[0])
 	reject("PRECHECK_REQUIRED", pv[1])
 	explicit := makeRegressionPlan(t, h, pv[0], "single-target", workflow.ScenarioRollback, "web")
-	checkStartGate(t, h, explicit.ProjectID, true)
+	// 指定版本会多回滚一台实例，前一次只核对了两台。
+	checkStartGate(t, h, explicit.ProjectID, false)
 	// Waived, completed and non-executing items must not require the second version.
 	lastID := plan.Items[2].ID
 	for _, change := range []string{"waived=true", "execution_status='succeeded'", "execution_status='succeeded_with_warnings'", "execution_status='skipped'", "action='skip'", "action='check'"} {

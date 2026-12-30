@@ -43,16 +43,10 @@ type planParameters struct {
 	inactive    map[string]bool
 }
 
-func selectParameters(defs []version.ParamDefinition, bindings []ServiceBinding, scope serviceScope) planParameters {
-	containers := map[string]bool{}
-	for _, b := range bindings {
-		if b.TargetKind == "container" {
-			containers[b.ServiceName] = true
-		}
-	}
+func selectParameters(defs []version.ParamDefinition, targets map[string]DeploymentTarget, scope serviceScope) planParameters {
 	out := planParameters{inactive: map[string]bool{}}
 	for _, d := range defs {
-		if d.TargetKind != "" && (d.TargetKind == "container") != containers[d.Service] {
+		if kind := targets[d.Service].Kind; d.TargetKind != "" && kind != "dual" && d.TargetKind != kind {
 			out.inactive[paramLookupKey(d.Scope, d.Service, d.Key)] = true
 			continue
 		}
