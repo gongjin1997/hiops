@@ -143,7 +143,7 @@ export function ProjectStepBody({
     )
   }
   if (stepKey === 'verify' || (stepKey === 'execute' && project.scenario === 'dialingTest')) {
-    return <VerifyStep env={env} project={project} canExec={canExec} main={main} />
+    return <VerifyStep env={env} project={project} canExec={canExec} />
   }
   if (stepKey === 'accept') {
     return <AcceptStep env={env} project={project} canExec={canExec} main={main} />
@@ -959,49 +959,16 @@ function useCheckView(items: PlanRow[], env: string, versionId: string) {
   }
 }
 
-function VerifyStep({
-  env,
-  project,
-  canExec,
-  main,
-}: {
-  env: string
-  project: DeliveryProject
-  canExec: boolean
-  main: boolean
-}) {
-  const verify = useProjectAction(
-    env,
-    project.id,
-    () => executeProjectAction(env, project.id, 'verify'),
-    {
-      success: D.detail.actionDone.verify,
-    },
-  )
-
-  const items = useMemo(() => planRows(project), [project])
+function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'project' | 'canExec'>) {
   const dialing = project.scenario === 'dialingTest'
+  const items = useMemo(() => planRows(project), [project])
   const { filtered, tierControl } = usePlanTier(items)
   const checks = useCheckView(dialing ? filtered : items, env, project.targetVersionId)
-  // 保留首次启动的执行确认。调测失败或待验收时在原步骤重测。
-  const canVerify =
-    canExec && projectAllows(project, 'verify') && !(dialing && projectAllows(project, 'start'))
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const rate = verifyPassRate(project.summary) ?? msg.common.empty
 
   return (
     <div className="flex flex-col gap-4">
-      {canVerify && (
-        <StepActions>
-          <Button
-            variant={main ? 'default' : 'outline'}
-            loading={verify.isPending}
-            onClick={() => verify.mutate()}
-          >
-            {D.detail.actions.verify}
-          </Button>
-        </StepActions>
-      )}
       <FailureNotice
         items={items
           .filter((r) => checkState(r) === 'err')

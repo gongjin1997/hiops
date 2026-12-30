@@ -491,7 +491,7 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 	proj.PrecheckPassed = ec.precheckPassed
 	proj.StepTree = EvaluateStepTree(ec)
 	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
-	if slices.Contains(proj.AllowedActions, "start") || slices.Contains(proj.AllowedActions, "retry") {
+	if slices.Contains(proj.AllowedActions, "start") || slices.Contains(proj.AllowedActions, "retry") || slices.Contains(proj.AllowedActions, "verify") {
 		proj.ExecutionRevision = executionRevision(proj, proj.PlanItems)
 	}
 	proj.SuggestedTimeoutSeconds, proj.RolloutPolicies = ComputeRollout(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
@@ -530,8 +530,8 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 		}
 	}
 
-	if preProj.Scenario == ScenarioDialingTest && missingExecutionSnapshot(preProj, preItems) {
-		return Project{}, paramsUnavailableError(sql.ErrNoRows)
+	if preProj.Scenario == ScenarioDialingTest {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "调测工程请使用“执行调测”"}
 	}
 	gate := s.projectPrechecks(ctx, nil, preProj, preItems, false)
 	if len(gate.issues) > 0 {
@@ -578,13 +578,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 		return Project{}, err
 	}
 	proj.PlanDigest = liveDigest
-
-	if proj.Scenario == ScenarioDialingTest {
-		// Starting a check-only project must freeze the plan and admit
-		// the verification together. A rejected check leaves it editable.
-		proj.PlanFrozen = true
-		return s.verifyProjectTx(ctx, tx, proj, items, actor.ID, actor.Username, actor.SubjectType)
-	}
 
 	snap, err := s.createParamSnapshotTx(ctx, tx, proj, items)
 	if err != nil {
@@ -1507,7 +1500,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)
 	dependenciesReady := proj.dependenciesReady()
 	if dependenciesReady && hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
-		!sum.manualConfirmation && (proj.Scenario != ScenarioDialingTest || canVerify) {
+		!sum.manualConfirmation && proj.Scenario != ScenarioDialingTest {
 		actions = append(actions, "start")
 	}
 	if canVerify && commandAllowedStatuses["verify"][proj.Status] {

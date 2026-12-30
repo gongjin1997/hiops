@@ -71,7 +71,7 @@ const missingVerificationSnapshot = "未找到执行时的参数快照，不能�
 
 // VerifyProject executes configured service health checks asynchronously on the unified execution
 // kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
-func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
+func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, actor httpx.Actor, req ActionRequest) (Project, error) {
 	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
@@ -92,15 +92,20 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if missingExecutionSnapshot(proj, items) {
 		return Project{}, paramsUnavailableError(sql.ErrNoRows)
 	}
-	return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
-}
-
-// The caller has locked the project and checked earlier runs. Both a
-// direct verification and a check-only start commit here, exactly once.
-func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, actorID, actorName, actorType string) (Project, error) {
-	envID, projectID := proj.EnvID, proj.ID
+	if err := req.checkRevision(proj, items); err != nil {
+		return Project{}, err
+	}
 	if len(items) == 0 || proj.PlanDigest == "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
+	}
+
+	// 首次独立调测也要在同一事务中冻结计划和参数，失败时都不写。
+	if proj.Scenario == ScenarioDialingTest && !proj.PlanFrozen {
+		if err := httpx.RequireProductionConfirm(ctx, tx, envID, req.ConfirmEnvironment); err != nil {
+			return Project{}, err
+		}
+		proj.PlanDigest = ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
+		proj.PlanFrozen = true
 	}
 
 	// A check-only item never deploys. For every other executable item
@@ -267,8 +272,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			Name:        fmt.Sprintf("服务验证 · %s", proj.Name),
 			ServiceName: proj.Product,
 			SourceRef:   projectID,
-			Actor:       actorID,
-			ActorType:   actorType,
+			Actor:       actor.ID,
+			ActorType:   actor.SubjectType,
 			Steps:       verifySteps,
 			Policy: execution.RunPolicy{
 				OverallTimeoutSeconds: 1800,
@@ -290,10 +295,10 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
  WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actorID, detail); err != nil {
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actor.ID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, detail); err != nil {
+	if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, "delivery.project.verify", projectID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
 	admitted, err := commitProjectSnapshot(ctx, tx, envID, projectID)

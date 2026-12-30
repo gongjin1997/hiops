@@ -172,7 +172,7 @@ func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, path := prepareVerification(t, h, tc.name, true)
-			proj, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			proj, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,7 +228,7 @@ func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 			if planState(t, h) != before {
 				t.Fatal("failed check changed during acceptance")
 			}
-			next, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			next, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 			if err != nil || next.VerifyRunID == run.ID || next.Status != workflow.StatusVerifying || next.Summary.CanAccept {
 				t.Fatalf("cannot restart verification: status=%s err=%v", next.Status, err)
 			}

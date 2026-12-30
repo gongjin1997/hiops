@@ -118,7 +118,7 @@ type Project struct {
 	SelectedServices           []string                `json:"selectedServices"`
 	ForceReinstall             []string                `json:"forceReinstallServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
-	ExecutionRevision          string                  `json:"executionRevision,omitempty" label:"执行范围版本" desc:"开始或重试时原样传回，以核对操作者看到的计划和执行结果"`
+	ExecutionRevision          string                  `json:"executionRevision,omitempty" label:"执行范围版本" desc:"开始、重试或调测时原样传回，以核对操作者看到的计划和执行结果"`
 	PlanFrozen                 bool                    `json:"planFrozen"`
 	ExecutionRunID             string                  `json:"executionRunId,omitempty"`
 	VerifyRunID                string                  `json:"verifyRunId,omitempty"`

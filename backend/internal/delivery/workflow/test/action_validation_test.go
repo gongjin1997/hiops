@@ -76,6 +76,8 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"stop-irrelevant-revision", "/actions/stop", `{"expectedExecutionRevision":"bad"}`, 422, []string{"expectedExecutionRevision"}},
 		{"start-latest", "/actions/start", `{"useLatestParams":true}`, 422, []string{"useLatestParams"}},
 		{"retry-reinstall", "/actions/retry", `{"forceReinstallServices":["lab"]}`, 422, []string{"forceReinstallServices"}},
+		{"verify-strategy", "/actions/verify", `{"batchSize":2,"useLatestParams":true}`, 422, []string{"batchSize", "useLatestParams"}},
+		{"verify-revision", "/actions/verify", `{"expectedExecutionRevision":"short"}`, 422, []string{"expectedExecutionRevision"}},
 		{"verify-command", "/actions/verify", `{"reason":"TEST_VALUE"}`, 422, []string{"reason"}},
 		{"navigation-does-not-advance", "/actions/next", `{}`, 404, nil},
 		{"generation-only-at-plan", "/actions/plan", `{}`, 404, nil},

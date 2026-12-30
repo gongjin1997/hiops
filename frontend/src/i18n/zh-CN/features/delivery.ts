@@ -131,7 +131,6 @@ export const delivery = {
     } as Record<string, string>,
     actionDone: {
       plan: '计划已生成',
-      verify: '已开始调测',
       accept: '工程已验收',
     } as Record<string, string>,
     prerequisiteTitle: (action: string, svc: string, target: string) =>
@@ -176,6 +175,8 @@ export const delivery = {
     replanBody:
       '将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。',
     executionChanged: '计划或执行结果已更新，请重新核对本次范围后再确认。',
+    verifyTitle: (name: string) => `确认调测“${name}”？`,
+    verifyBody: '将按当前计划冻结参数，并在选定的现网实例上执行检查。',
     startTitle: (name: string) => `开始执行“${name}”？`,
     startBody: (n?: number) =>
       n === 0

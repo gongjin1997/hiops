@@ -267,6 +267,23 @@ function ProjectWorkspace({
       project.needsReplan ||
       outsideSelection ||
       (activeKey === 'precheck' && !rows.length))
+  const dialing = project.scenario === 'dialingTest'
+  const canVerify =
+    canExec && projectAllows(project, 'verify') && activeKey === (dialing ? 'execute' : 'verify')
+  const startCheck = () => {
+    const request = { action: 'verify', expectedExecutionRevision: project.executionRevision }
+    if (!dialing || project.planFrozen || !prod.isProd) {
+      act.mutate(request)
+      return
+    }
+    void confirm({
+      title: DT.verifyTitle(project.name),
+      content: DT.verifyBody,
+      okText: DT.actions.verify,
+      ...prod.confirmProps,
+      onOk: () => act.mutateAsync({ ...request, confirmEnvironment: prod.confirmEnvironment }),
+    })
+  }
   const primaryActions = (
     <div className="flex flex-wrap items-center gap-2">
       {canExec && projectAllows(project, 'stop') && (
@@ -321,6 +338,15 @@ function ProjectWorkspace({
           onClick={() => scope.plan(followProject)}
         >
           {DT.actions.plan}
+        </Button>
+      )}
+      {canVerify && (
+        <Button
+          variant={dispatchAction ? 'outline' : 'default'}
+          loading={act.isPending}
+          onClick={startCheck}
+        >
+          {DT.actions.verify}
         </Button>
       )}
       {dispatchAction && (

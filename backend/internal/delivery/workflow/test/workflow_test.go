@@ -609,7 +609,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	// Run precheck for 1.0.0 before starting rollback.
 	var pre5 site.PrecheckRun
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre5)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID, "projectId": proj5.ID}, http.StatusCreated, &pre5)
 	if !pre5.GateSatisfied {
 		t.Fatalf("expected rollback precheck to pass, got %+v", pre5)
 	}
@@ -649,7 +649,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		"scenario": workflow.ScenarioDialingTest,
 	}, http.StatusCreated, &projDT)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &projDT)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/verify", map[string]any{}, http.StatusAccepted, &projDT)
 	projDT = waitProjectSettled(t, h, projDT.ID, 30*time.Second)
 	if projDT.Summary == nil || !projDT.Summary.CanAccept {
 		t.Fatalf("expected dialingTest to complete checks cleanly, got %+v", projDT.Summary)

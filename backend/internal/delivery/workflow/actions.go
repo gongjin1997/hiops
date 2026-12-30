@@ -43,12 +43,15 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 				}
 			}
 		}
-	case "start", "retry":
+	case "start", "retry", "verify":
 		req.ExpectedExecutionRevision = text("expectedExecutionRevision", "执行范围版本")
 		if body.Has("expectedExecutionRevision") && !body.Bad("expectedExecutionRevision") && !validSHA256(req.ExpectedExecutionRevision) {
 			body.Reject("expectedExecutionRevision", "请原样传回工程详情中的执行范围版本")
 		}
 		req.ConfirmEnvironment = text("confirmEnvironment", "生产环境名称")
+		if action == "verify" {
+			break
+		}
 		read("overallTimeoutSeconds", "整体超时秒数须为整数", &req.OverallTimeoutSeconds)
 		read("batchSize", "每批主机数须为整数", &req.BatchSize)
 		read("maxConcurrency", "最大并发数须为整数", &req.MaxConcurrency)
@@ -94,7 +97,7 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 				}
 			}
 		}
-	case "verify", "accept":
+	case "accept":
 		// No options.
 	default:
 		httpx.Fail(w, http.StatusNotFound, "接口不存在")

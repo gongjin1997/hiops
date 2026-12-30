@@ -103,11 +103,14 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
   }
 }
 
-function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = true) {
+function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = true, prod = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
-  client.setQueryData(envKeys.list, [])
+  client.setQueryData(
+    envKeys.list,
+    prod ? [{ id: 'lab', name: '生产区', class: 'production' }] : [],
+  )
   client.setQueryData(authKeys.navigation('lab'), {
     permissions: canExec
       ? ['delivery.project:execute', 'delivery.param:read']
@@ -1123,10 +1126,27 @@ describe('交付工程调测豁免', () => {
     },
   })
 
-  it('只调测的首次执行保留启动确认，不同时提供直接重测', () => {
-    renderProject({ ...dialing, allowedActions: ['start', 'verify'] }, 'execute')
-    expect(screen.getByRole('button', { name: '开始执行' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
+  it('独立调测使用唯一调测入口，生产首次确认环境和版本，不出现部署策略', async () => {
+    const state = { ...dialing, executionRevision: 'checked', allowedActions: ['verify'] }
+    renderProject(state, 'execute', true, true)
+    expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
+    const confirmation = within(await screen.findByRole('dialog'))
+    expect(confirmation.queryByText(msg.delivery.detail.strategy)).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    const active = { ...state, planFrozen: true, status: 'verifying', allowedActions: ['stop'] }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(active))
+      .mockResolvedValueOnce(Response.json(active))
+    fireEvent.change(confirmation.getByRole('textbox'), { target: { value: '生产区' } })
+    fireEvent.click(confirmation.getByRole('button', { name: '执行调测' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止执行' })).toBeTruthy())
+    const request = vi.mocked(fetch).mock.calls[0]!
+    expect(request[0]).toBe(url + '/actions/verify')
+    expect(JSON.parse(String(request[1]?.body))).toEqual({
+      confirmEnvironment: '生产区',
+      expectedExecutionRevision: 'checked',
+    })
   })
 
   it('独立调测失败后可以重测，按层筛选只影响明细', async () => {

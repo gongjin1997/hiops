@@ -136,12 +136,10 @@ func TestDeliveryVerifySnapshotBindingPostgres(t *testing.T) {
 				t.Errorf("missing explanation for an unavailable check: %+v", step)
 			}
 			before := planState(t, h)
-			for _, url := range []string{path, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/start"} {
-				resp := h.DoRaw("POST", url, map[string]any{}, nil)
-				resp.Body.Close()
-				if resp.StatusCode != 422 || before != planState(t, h) {
-					t.Errorf("replaced original execution parameters during verification: %d", resp.StatusCode)
-				}
+			h.API("POST", path, map[string]any{}, 422, nil)
+			h.API("POST", strings.TrimSuffix(path, "verify")+"start", map[string]any{}, 409, nil)
+			if before != planState(t, h) {
+				t.Error("replaced original execution parameters during verification")
 			}
 		})
 	}
@@ -225,7 +223,7 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				project, err := svc.VerifyProject(ctx, h.EnvID, name, "operator", "操作员", "user")
+				project, err := svc.VerifyProject(ctx, h.EnvID, name, planOperator("operator"), workflow.ActionRequest{})
 				if err != nil || project.Status != workflow.StatusPendingAcceptance || len(project.PlanItems) != n {
 					b.Fatalf("verify %d items=%d status=%s err=%v", n, len(project.PlanItems), project.Status, err)
 				}
@@ -275,7 +273,7 @@ func TestDeliveryVerifyVersionBindingPostgres(t *testing.T) {
 	id, _ := prepareVerification(t, h, "按计划指定版本调测", true)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	p, err := h.Server.Workflows.VerifyProject(ctx, h.EnvID, id, "operator", "操作员", "user")
+	p, err := h.Server.Workflows.VerifyProject(ctx, h.EnvID, id, planOperator("operator"), workflow.ActionRequest{})
 	if err != nil || p.Status != workflow.StatusVerifying {
 		t.Fatalf("version binding status=%s err=%v", p.Status, err)
 	}
@@ -354,7 +352,7 @@ func TestDeliveryDialingSkipPostgres(t *testing.T) {
 			t.Errorf("skip did not settle just the requested check: status=%s waived=%t decisions=%d summary=%+v", it.CheckStatus, it.Waived, len(p.Waivers), p.Summary)
 		}
 	}
-	out, err := h.Server.Workflows.VerifyProject(t.Context(), h.EnvID, p.ID, "tester", "核对人", "user")
+	out, err := h.Server.Workflows.VerifyProject(t.Context(), h.EnvID, p.ID, planOperator("tester"), workflow.ActionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +379,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", workflow.ActionRequest{PlanItemID: id, Reason: "本次跳过"}, "tester", "核对人", "user"); err != nil {
 		t.Fatal(err)
 	}
-	project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+	project, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +433,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if replay, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "waive", workflow.ActionRequest{PlanItemID: id, Reason: "重复确认"}, "tester", "核对人", "user"); err != nil || len(replay.Waivers) != 1 {
 				t.Errorf("replayed decision has %d records, err=%v", len(replay.Waivers), err)
 			}
-			project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			project, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -570,7 +568,11 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 					planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='rollback' WHERE id=$1", id)
 					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped',check_status='skipped' WHERE project_id=$1", id)
 				}
-				return id, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/start"
+				action := "verify"
+				if mode == "skip-all" {
+					action = "start"
+				}
+				return id, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/" + action
 			}
 			for _, tc := range []struct{ op, table string }{
 				{"UPDATE", "delivery_v2_projects"},
@@ -601,7 +603,11 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 			}
 			id, path := seed(t)
 			var started workflow.Project
-			h.API(http.MethodPost, path, map[string]any{}, 202, &started)
+			code := http.StatusAccepted
+			if mode == "unconfigured" {
+				code = http.StatusOK
+			}
+			h.API(http.MethodPost, path, map[string]any{}, code, &started)
 			wantStatus, event, action := workflow.StatusPendingAcceptance, "verify.completed", "delivery.project.verify"
 			if mode == "configured" {
 				wantStatus, event = workflow.StatusVerifying, "verify.started"
@@ -620,5 +626,35 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 				t.Errorf("events=%d audits=%d snapshots=%d err=%v", events, audits, snapshots, err)
 			}
 		})
+	}
+}
+
+func TestStandaloneVerificationCommandPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
+	id, path := prepareVerification(t, h, "生产检查", false)
+	project := strings.TrimSuffix(path, "/actions/verify")
+	var p workflow.Project
+	h.API("GET", project, nil, 200, &p)
+	if slices.Contains(p.AllowedActions, "start") || !slices.Contains(p.AllowedActions, "verify") || p.ExecutionRevision == "" {
+		t.Errorf("expected one check action and revision, got %v %s", p.AllowedActions, p.ExecutionRevision)
+	}
+	before := planState(t, h)
+	h.API("POST", project+"/actions/start", map[string]any{}, 409, nil)
+	planExec(t, h.DB, `UPDATE env_environments SET environment_class='production',name='生产区' WHERE id=$1`, h.EnvID)
+	h.API("POST", path, map[string]any{"confirmEnvironment": "其他环境"}, 422, nil)
+	h.API("POST", path, map[string]any{"confirmEnvironment": "生产区", "expectedExecutionRevision": strings.Repeat("c", 64)}, 409, nil)
+	if before != planState(t, h) {
+		t.Fatal("rejected check wrote plan state")
+	}
+	var verified workflow.Project
+	h.API("POST", path, map[string]any{"confirmEnvironment": "生产区", "expectedExecutionRevision": p.ExecutionRevision}, 200, &verified)
+	if verified.ID != id || !verified.PlanFrozen || verified.ParamSnapshotID == "" || verified.ExecutionRunID != "" || slices.Contains(verified.AllowedActions, "start") {
+		t.Error("incorrect verification binding")
+	}
+	var again workflow.Project
+	h.API("POST", path, map[string]any{"expectedExecutionRevision": verified.ExecutionRevision}, 200, &again)
+	if !again.PlanFrozen || again.ParamSnapshotID != verified.ParamSnapshotID {
+		t.Fatal("recheck replaced its original parameters")
 	}
 }
