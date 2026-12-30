@@ -320,13 +320,54 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, list)
 }
 
+type gatewayChange struct {
+	actor           string
+	minimum         perm.Level
+	denied, missing string
+	action, target  string
+}
+
+// 单条变更在同一事务内复核权限、写入环境数据和平台审计，全部成功才返回结果。
+// 批量操作还需要先按固定顺序锁定全部规则，单独处理。
+func (s *NativeService) writeGateway(w http.ResponseWriter, r *http.Request, c *gatewayChange, apply func(*sql.Tx) error) bool {
+	ctx, env := r.Context(), r.PathValue("environment")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	defer tx.Rollback()
+	if err = store.AuthorizeChange(ctx, tx, env, c.actor, c.minimum, &httpx.ReleaseError{Status: http.StatusForbidden, Message: c.denied}); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return false
+	}
+	err = store.InEnvironment(ctx, tx, env, func() error { return apply(tx) })
+	if c.missing != "" && errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, c.missing)
+		return false
+	}
+	if err != nil {
+		gatewayDBError(w, err)
+		return false
+	}
+	if err = audit.Record(ctx, tx, env, c.actor, c.action, c.target); err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	return true
+}
+
 func (s *NativeService) writeUpstreamAPI(w http.ResponseWriter, r *http.Request) {
 	const minimum = perm.LevelManage
 	actor, ok := s.ProjectAuth(w, r, minimum)
 	if !ok {
 		return
 	}
-	ctx, env, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
+	ctx, id := r.Context(), strings.TrimSpace(r.PathValue("id"))
 	creating, deleting := r.Method == http.MethodPost, r.Method == http.MethodDelete
 	if !creating && !validGatewayPathID(id) {
 		httpx.FailField(w, "id", "上游服务编号无效")
@@ -340,46 +381,25 @@ func (s *NativeService) writeUpstreamAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	c := gatewayChange{
+		actor: actor.ID, minimum: minimum,
+		denied: "无权维护上游服务", missing: "上游服务不存在",
+		action: "gateway.upstream.update",
 	}
-	defer tx.Rollback()
-	if err = store.AuthorizeChange(ctx, tx, env, actor.ID, minimum, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-
 	var saved Upstream
-	err = store.InEnvironment(ctx, tx, env, func() error {
+	status := http.StatusOK
+	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
 		if deleting {
+			c.action, c.target = "gateway.upstream.delete", id
 			return deleteUpstream(ctx, tx, id)
 		}
-		return saveUpstream(ctx, tx, id, actor.ID, in, &saved)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "上游服务不存在")
-		return
-	}
-	if err != nil {
-		gatewayDBError(w, err)
-		return
-	}
-
-	action, target, status := "update", saved.Alias, http.StatusOK
-	if creating {
-		action, status = "create", http.StatusCreated
-	}
-	if deleting {
-		action, target = "delete", id
-	}
-	if err = audit.Record(ctx, tx, env, actor.ID, "gateway.upstream."+action, target); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
+		if creating {
+			c.action, status = "gateway.upstream.create", http.StatusCreated
+		}
+		err := saveUpstream(ctx, tx, id, actor.ID, in, &saved)
+		c.target = saved.Alias
+		return err
+	}) {
 		return
 	}
 	if deleting {
@@ -505,19 +525,17 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	paramsJSON, _ := json.Marshal(in.Parameters)
 
 	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
+	if !update {
+		id = store.UID()
 	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, minimum, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
+	c := gatewayChange{
+		actor: a.ID, minimum: minimum,
+		denied: "无权执行当前变更操作",
+		action: "gateway.rule", target: id,
 	}
 	rev := 1
-	var refFields httpx.FieldErrors
-	e = store.InEnvironment(ctx, tx, p, func() error {
+	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
+		var refFields httpx.FieldErrors
 		if in.Service != "" {
 			var enabled bool
 			err := tx.QueryRowContext(ctx, "SELECT enabled FROM gateway_upstreams WHERE alias=$1 FOR SHARE", in.Service).Scan(&enabled)
@@ -543,8 +561,8 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 				refFields.Add("routerId", "引用的路由服务不存在")
 			}
 		}
-		if refFields.Any() {
-			return nil
+		if err := refFields.Err(); err != nil {
+			return err
 		}
 		ruleAppID := strings.TrimSpace(in.AppID)
 		if ruleAppID == "" {
@@ -553,9 +571,6 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		desc := strings.TrimSpace(in.Description)
 		if desc == "" {
 			desc = in.Name
-		}
-		if !update {
-			id = store.UID()
 		}
 		if in.Default {
 			if _, err := tx.ExecContext(ctx, `
@@ -583,7 +598,7 @@ INSERT INTO gateway_rules (
  $20,$20,COALESCE($21::text[],'{}'),$22
 )`, append(values, p)...))
 		}
-		return tx.QueryRowContext(ctx, `
+		err := tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET
  name=$2, app_id=$3, app_key=COALESCE(NULLIF($4,''), app_key), upstream_alias=$5, router_id=$6,
  method=$7, fixed_path=$8, query_keys=$9, strict_query_keys=$10, parameters=$11::jsonb, description=$12,
@@ -591,25 +606,11 @@ UPDATE gateway_rules SET
  updated_by=$20, updated_at=clock_timestamp(), tags=COALESCE($21::text[],tags), revision=revision+1
 WHERE rule_kind='api' AND id=$1 AND revision=$22
 RETURNING revision`, append(values, in.Revision)...).Scan(&rev)
-	})
-	if refFields.Any() {
-		httpx.FailFields(w, refFields.List())
-		return
-	}
-	if errors.Is(e, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusConflict, "接口已更新或删除，请刷新后重试")
-		return
-	}
-	if e != nil {
-		gatewayDBError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.rule", id); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpx.ReleaseConflict("接口已更新或删除，请刷新后重试")
+		}
+		return err
+	}) {
 		return
 	}
 	httpx.WriteJSON(w, 200, RuleSaveResult{ID: id, Revision: rev})
@@ -620,41 +621,15 @@ func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
+	ctx, id := r.Context(), strings.TrimSpace(r.PathValue("id"))
+	c := gatewayChange{
+		actor: a.ID, minimum: perm.LevelOperate,
+		denied: "无权删除接口规则", missing: "接口规则不存在",
+		action: "gateway.rule.delete", target: id,
 	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate, &httpx.ReleaseError{Status: 403, Message: "无权删除接口规则"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	var deleted bool
-	e = store.InEnvironment(ctx, tx, p, func() error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM gateway_rules WHERE rule_kind='api' AND id=$1`, id)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		deleted = n > 0
-		return nil
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if !deleted {
-		httpx.Fail(w, 404, "接口规则不存在")
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.rule.delete", id); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
+	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `DELETE FROM gateway_rules WHERE rule_kind='api' AND id=$1 RETURNING id`, id).Scan(&id)
+	}) {
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"deleted": true, "id": id})
@@ -665,24 +640,19 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
+	ctx, id := r.Context(), strings.TrimSpace(r.PathValue("id"))
 	in, ok := decodeRuleAuthInput(w, r, id)
 	if !ok {
 		return
 	}
 	in.AuthAppIDs = appendRuleApps(nil, in.AuthAppIDs)
 
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
+	c := gatewayChange{
+		actor: a.ID, minimum: perm.LevelOperate,
+		denied: "无权配置接口授权", missing: "接口规则不存在",
+		action: "gateway.rule.auth", target: id,
 	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate, &httpx.ReleaseError{Status: 403, Message: "无权配置接口授权"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	e = store.InEnvironment(ctx, tx, p, func() error {
+	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
 		var revision int
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE", id).Scan(&revision); err != nil {
 			return err
@@ -693,21 +663,7 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		return tx.QueryRowContext(ctx, `
  UPDATE gateway_rules SET need_authorize=$2,auth_app_ids=$3,updated_by=$4,revision=revision+1,updated_at=clock_timestamp()
  WHERE rule_kind='api' AND id=$1 RETURNING revision`, id, in.NeedAuthorize, pq.Array(in.AuthAppIDs), a.ID).Scan(&in.Revision)
-	})
-	if errors.Is(e, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "接口规则不存在")
-		return
-	}
-	if e != nil {
-		httpx.StoreError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.rule.auth", id); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
+	}) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, RuleAuthResult{ID: id, RuleAuthInput: in})

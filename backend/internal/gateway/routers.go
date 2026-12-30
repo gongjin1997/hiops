@@ -3,14 +3,12 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
@@ -99,29 +97,24 @@ func (s *NativeService) writeRouterAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	c := gatewayChange{
+		actor: actor.ID, minimum: minimum,
+		denied: "无权维护接口路由", missing: "路由不存在",
+		action: "gateway.router.update", target: in.Name,
 	}
-	defer tx.Rollback()
-	if err = store.AuthorizeChange(ctx, tx, env, actor.ID, minimum, &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	action, target, status := "update", in.Name, http.StatusOK
+	status := http.StatusOK
 	var saved UnifiedRouterView
-	err = store.InEnvironment(ctx, tx, env, func() error {
+	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
 		if creating {
 			id = store.UID()
-			action, status = "create", http.StatusCreated
+			c.action, status = "gateway.router.create", http.StatusCreated
 		} else if !in.IsDefault {
 			if err := checkRouterRemoval(ctx, tx, id, deleting); err != nil {
 				return err
 			}
 		}
 		if deleting {
-			action, target = "delete", id
+			c.action, c.target = "gateway.router.delete", id
 			return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1", id))
 		}
 		if in.IsDefault {
@@ -139,21 +132,7 @@ RETURNING `+routerColumns, id, env, in.Name, in.URLType, in.DomainName, in.IsDef
 		return saved.scan(tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET name=$2, url_type=$3, domain_name=$4, is_default=$5, updated_by=$6, updated_at=clock_timestamp()
 WHERE rule_kind='router' AND id=$1 RETURNING `+routerColumns, id, in.Name, in.URLType, in.DomainName, in.IsDefault, actor.ID).Scan)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "路由不存在")
-		return
-	}
-	if err != nil {
-		gatewayDBError(w, err)
-		return
-	}
-	if err = audit.Record(ctx, tx, env, actor.ID, "gateway.router."+action, target); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
+	}) {
 		return
 	}
 	if deleting {
