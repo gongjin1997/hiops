@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import type { HostAssetView } from '@/api/schema'
 import { evidence, summarize, type HomeIncident } from '@/lib/overview/health'
-import { inProgress, readProjects } from '@/lib/overview/projects'
+import { inProgress, readPrecheckProjects } from '@/lib/overview/projects'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { HomePage } from '../pages/HomePage'
 import { Component } from '../routes'
@@ -66,10 +66,12 @@ it('进行中与停止、待验收及验证失败分开', () => {
   ).toEqual(['running', 'verifying'])
 })
 
-it('同名按编号和完整游标逐页读回', async () => {
+it('预检匹配的同名工程按编号和完整游标逐页读回', async () => {
   const nextCursor = '+a/b?c=1'
   const fetcher = vi.fn(async (url: string) => {
-    const cursor = new URL(url, 'https://fixture.invalid').searchParams.get('cursor')
+    const params = new URL(url, 'https://fixture.invalid').searchParams
+    expect(params.get('precheckId')).toBe('run+1')
+    const cursor = params.get('cursor')
     if (cursor) expect(cursor).toBe(nextCursor)
     return Response.json({
       items: [{ ...project(cursor ? '2' : '1'), name: 'same' }],
@@ -77,7 +79,7 @@ it('同名按编号和完整游标逐页读回', async () => {
     })
   })
   vi.stubGlobal('fetch', fetcher)
-  const rows = await readProjects('a', new AbortController().signal, () => true)
+  const rows = await readPrecheckProjects('a', 'run+1', new AbortController().signal, () => true)
   expect(rows.map((x) => x.id)).toEqual(['1', '2'])
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
@@ -88,13 +90,15 @@ it.each([
   { items: [], nextCursor: 'b' },
   { items: null },
   { items: [project('')] },
-])('错误续页不发布部分统计 %#', async (page) => {
+])('错误续页不返回部分预检候选 %#', async (page) => {
   const fn = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ items: [project('1')], nextCursor: 'a' }))
     .mockResolvedValueOnce(Response.json(page))
   vi.stubGlobal('fetch', fn)
-  await expect(readProjects('a', new AbortController().signal, () => true)).rejects.toThrow()
+  await expect(
+    readPrecheckProjects('a', 'run+1', new AbortController().signal, () => true),
+  ).rejects.toThrow()
   expect(fn).toHaveBeenCalledTimes(2)
 })
 

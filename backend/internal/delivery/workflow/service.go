@@ -21,6 +21,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/precheck"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
@@ -352,7 +353,12 @@ WHERE environment_id=$1
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
       OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)
  AND ($5='' OR (created_at,id)<($6,$5))
-ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1, StatusRunning, StatusVerifying)
+ AND ($10='' OR p.id IN (
+   SELECT covered.id FROM delivery_precheck_runs latest
+   CROSS JOIN LATERAL (SELECT p.id`+precheck.CoveredProjects+`) covered
+   WHERE latest.environment_id=$1 AND latest.id=$10
+ ))
+ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1, StatusRunning, StatusVerifying, q.precheckID)
 	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }
 

@@ -222,49 +222,19 @@ describe('预检与人工检查点定位', () => {
       serviceName: '',
       at,
     }
-    const latestMap: Record<string, Record<string, unknown>> = {
-      '': {
-        id: 'fresh-b',
-        envId: env,
-        product: 'shared-product',
-        versionId: 'shared-version',
-        gateSatisfied: true,
-        createdAt: at,
-        failedCount: 0,
-        services: ['service-b'],
-      },
-      'p604-a': {
-        id: 'expired-a',
-        envId: env,
-        product: 'shared-product',
-        versionId: 'shared-version',
-        gateSatisfied: true,
-        createdAt: at,
-        failedCount: 0,
-        services: ['service-a'],
-      },
-      'p604-a2': {
-        id: 'expired-a',
-        envId: env,
-        product: 'shared-product',
-        versionId: 'shared-version',
-        gateSatisfied: true,
-        createdAt: at,
-        failedCount: 0,
-        services: ['service-a'],
-      },
-      'p604-b': {
-        id: 'fresh-b',
-        envId: env,
-        product: 'shared-product',
-        versionId: 'shared-version',
-        gateSatisfied: true,
-        createdAt: at,
-        failedCount: 0,
-        services: ['service-b'],
-      },
+    const projectA = {
+      id: 'p604-a',
+      envId: env,
+      product: 'shared-product',
+      targetVersionId: 'shared-version',
+      scenario: 'deploy',
+      name: '项目甲',
+      status: 'planned',
     }
+    let superseded = false
     let ambiguous = false
+    const reads: string[] = []
+    const filters: (string | null)[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string) => {
@@ -286,44 +256,27 @@ describe('预检与人工检查点定位', () => {
           })
         }
         if (u.pathname.endsWith('/delivery/projects')) {
-          const items = [
-            {
-              id: 'p604-a',
-              envId: env,
-              product: 'shared-product',
-              targetVersionId: 'shared-version',
-              scenario: 'deploy',
-              name: '项目甲',
-              status: 'planned',
-            },
-            ...(ambiguous
-              ? [
-                  {
-                    id: 'p604-a2',
-                    envId: env,
-                    product: 'shared-product',
-                    targetVersionId: 'shared-version',
-                    scenario: 'deploy',
-                    name: '项目甲二',
-                    status: 'planned',
-                  },
-                ]
-              : []),
-            {
-              id: 'p604-b',
-              envId: env,
-              product: 'shared-product',
-              targetVersionId: 'shared-version',
-              scenario: 'deploy',
-              name: '项目乙',
-              status: 'planned',
-            },
-          ]
+          const id = u.searchParams.get('precheckId')
+          filters.push(id)
+          const items = [projectA]
+          if (ambiguous) items.push({ ...projectA, id: 'p604-a2', name: '项目甲二' })
+          if (!id) items.push({ ...projectA, id: 'p604-b', name: '项目乙' })
           return Response.json({ items })
         }
         if (u.pathname.endsWith('/site/prechecks/latest')) {
           const pid = u.searchParams.get('projectId') ?? ''
-          return Response.json(latestMap[pid] ?? latestMap[''])
+          reads.push(pid)
+          const scoped = pid.startsWith('p604-a') && !superseded
+          return Response.json({
+            id: scoped ? 'expired-a' : 'fresh-b',
+            envId: env,
+            product: projectA.product,
+            versionId: projectA.targetVersionId,
+            gateSatisfied: true,
+            createdAt: at,
+            failedCount: 0,
+            services: [scoped ? 'service-a' : 'service-b'],
+          })
         }
         throw new Error('unexpected ' + input)
       }),
@@ -371,5 +324,14 @@ describe('预检与人工检查点定位', () => {
     // 3. 强行选择 p604-b 被拒绝（其最新预检为 fresh-b）
     const rejected = await locate(client, env, 'u1', row, new AbortController().signal, 'p604-b')
     expect(rejected).toBeUndefined()
+    expect(filters).toEqual(['expired-a', 'expired-a', 'expired-a'])
+    expect(reads).toEqual(['p604-a', 'p604-a'])
+
+    // 选定另一项要重新核对这项的最新记录，打开预览后产生了更新就不跳转。
+    superseded = true
+    expect(
+      await locate(client, env, 'u1', row, new AbortController().signal, 'p604-a2'),
+    ).toBeUndefined()
+    expect(reads.at(-1)).toBe('p604-a2')
   })
 })

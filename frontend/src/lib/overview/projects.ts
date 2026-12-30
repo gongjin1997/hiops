@@ -28,6 +28,7 @@ type ProjectSearch = {
   q?: string
   scenario?: string
   status?: string
+  precheckId?: string
 }
 
 function projectRequest(signal: AbortSignal, current?: () => boolean, query?: ProjectSearch) {
@@ -53,10 +54,15 @@ export function readProjectPage(
   )
 }
 
-export function readProjects(env: string, signal: AbortSignal, current: () => boolean) {
+export function readPrecheckProjects(
+  env: string,
+  precheckId: string,
+  signal: AbortSignal,
+  current: () => boolean,
+) {
   return readAllPages<DeliveryProjectItem>(
-    (query) => readProjectPage(env, query, signal, current),
-    () => !signal.aborted && current(),
+    (query) => readProjectPage(env, { ...query, precheckId }, signal, current),
+    () => !!precheckId.trim() && !signal.aborted && current(),
     (row) => validProject(env, row),
     L.invalid,
   )

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"hiops/internal/delivery/precheck"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -112,35 +113,8 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-// A version may belong to several projects with different deployed services (D-05).
-// Only return a destination when exactly one usable (non-sealed) project in the same
-// environment and product is covered by latest and has no newer covering precheck.
-// Rollback and dialingTest sources are never inferred.
-const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
- FROM delivery_v2_projects p
- CROSS JOIN LATERAL (
-  SELECT coalesce(jsonb_agg(DISTINCT i.service_name), '[]'::jsonb) AS services
-  FROM delivery_v2_plan_items i
-  WHERE i.environment_id=p.environment_id AND i.project_id=p.id
-    AND i.to_version_id=latest.version_id AND i.action NOT IN ('skip','check')
- ) need
- WHERE p.environment_id=latest.environment_id AND p.product=latest.product
- AND latest.version_id<>'' AND p.target_version_id=latest.version_id
- AND p.scenario NOT IN ('dialingTest','rollback')
- AND p.status NOT IN ('accepted','abandoned')
- AND (
-  jsonb_array_length(latest.services)=0
-  OR (jsonb_array_length(need.services)>0 AND latest.services @> need.services)
- )
- AND NOT EXISTS (
-  SELECT 1 FROM delivery_precheck_runs n
-  WHERE n.environment_id=latest.environment_id AND n.version_id=latest.version_id
-    AND (n.created_at,n.id)>(latest.created_at,latest.id)
-    AND (
-     CASE WHEN jsonb_typeof(n.services)='array' THEN jsonb_array_length(n.services) ELSE 0 END = 0
-     OR (jsonb_array_length(need.services)>0 AND jsonb_typeof(n.services)='array' AND n.services @> need.services)
-    )
- ))`
+// Jump directly only when one unsealed project matches. Sealed projects remain visible in the picker.
+const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END` + precheck.CoveredProjects + ` AND p.status NOT IN ('accepted','abandoned'))`
 
 // Resolve the business version label only from a trusted, ready product version
 // belonging to the same product. Mismatched, importing or missing records yield

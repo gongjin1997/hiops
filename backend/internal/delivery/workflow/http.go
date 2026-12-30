@@ -53,9 +53,10 @@ func init() {
 			"POST /environments/{environment}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
-				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
+				textParam("scenario", "交付场景"), textParam("status", "工程状态，in_progress 包含执行中和验证中"),
+				textParam("precheckId", "最近一次覆盖工程服务范围的预检编号"),
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": deliveryListLimit}},
-				textParam("cursor", "同一主体、环境、场景、状态和检索条件的上一页 nextCursor"),
+				textParam("cursor", "同一主体、环境、场景、状态、预检和检索条件的上一页 nextCursor"),
 			}},
 			"GET " + envLedgerPath:      {QueryParameters: ledgerParams},
 			"GET " + platformLedgerPath: {QueryParameters: append(ledgerParams, textParam("envId", "限定本实例内的环境"))},
@@ -167,15 +168,15 @@ type deliveryCursor struct {
 }
 
 type deliveryList struct {
-	route, subject, actor, env, product, version, scenario, status, search string
-	limit                                                                  int
-	after                                                                  deliveryCursor
+	route, subject, actor, env, product, version, scenario, status, search, precheckID string
+	limit                                                                              int
+	after                                                                              deliveryCursor
 }
 
 // 游标只用于翻页。每页重新鉴权，且必须沿用原主体、接口、环境和筛选条件。
 func (q deliveryList) cursor(id string, at time.Time) string {
 	at = at.UTC()
-	raw, _ := json.Marshal([]any{q.route, q.subject, q.actor, q.env, q.product, q.version, q.scenario, q.status, q.search, id, at})
+	raw, _ := json.Marshal([]any{q.route, q.subject, q.actor, q.env, q.product, q.version, q.scenario, q.status, q.search, q.precheckID, id, at})
 	return httpx.EncodeCursor(deliveryCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
 }
 
@@ -184,7 +185,7 @@ func readDeliveryList(w http.ResponseWriter, r *http.Request, actor httpx.Actor,
 	fields := []string{"scenario", "product", "version"}
 	switch route {
 	case projectsPath:
-		fields = []string{"scenario", "status"}
+		fields = []string{"scenario", "status", "precheckId"}
 	case platformLedgerPath:
 		fields = append(fields, "envId")
 	}
@@ -194,7 +195,7 @@ func readDeliveryList(w http.ResponseWriter, r *http.Request, actor httpx.Actor,
 	}
 	field := func(name string) string { return strings.TrimSpace(p.Values.Get(name)) }
 	q := deliveryList{route: route, subject: actor.SubjectType, actor: actor.ID, env: r.PathValue("environment"),
-		search: p.Query, product: field("product"), version: field("version"), scenario: field("scenario"), status: field("status"), limit: p.Limit}
+		search: p.Query, product: field("product"), version: field("version"), scenario: field("scenario"), status: field("status"), precheckID: field("precheckId"), limit: p.Limit}
 	if route == platformLedgerPath {
 		q.env = field("envId")
 	}

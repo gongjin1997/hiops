@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -123,12 +124,51 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 		t.Fatalf("ambiguous active projects must leave projectId empty: count=%d project=%q", out.CountsByType.PrecheckExpired, out.Items[0].ProjectID)
 	}
 
+	// 列表按预检取同一批工程。已封存工程仅供查看，续页不能换预检编号。
+	projects := "/api/v1/environments/" + env + "/delivery/projects?limit=2&precheckId="
+	page := func(id, cursor string) workflow.DeliveryProjectPage {
+		t.Helper()
+		path := projects + id
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		resp, raw := doReq(t, h, http.MethodGet, path, nil)
+		var result workflow.DeliveryProjectPage
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &result) != nil || result.Items == nil {
+			t.Fatalf("projects for %s: status=%d", id, resp.StatusCode)
+		}
+		return result
+	}
+	first := page("expired-a", "")
+	if len(first.Items) != 2 || first.NextCursor == "" {
+		t.Fatal("expected a second page")
+	}
+	if resp, _ := doReq(t, h, http.MethodGet, projects+"fresh-b&cursor="+url.QueryEscape(first.NextCursor), nil); resp.StatusCode != 400 {
+		t.Fatal("cursor accepted for another precheck")
+	}
+	next := page("expired-a", first.NextCursor)
+	var projectsA []string
+	for _, p := range append(first.Items, next.Items...) {
+		projectsA = append(projectsA, p.ID)
+	}
+	slices.Sort(projectsA)
+	if next.NextCursor != "" || !slices.Equal(projectsA, []string{"p604-a", "p604-a-done", "p604-a2"}) {
+		t.Fatalf("wrong project scope: %v", projectsA)
+	}
+	if got := page("fresh-b", ""); len(got.Items) != 1 || got.Items[0].ID != "p604-b" {
+		t.Fatal("unrelated service affected project scope")
+	}
+
 	// 4. A newer superset precheck covering service-a replaces expired-a.
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
  VALUES('fresh-ab',$1,'shared-product','shared-version','passed',true,now()+interval '1 minute','','["service-a","service-b"]')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 0 || len(out.Items) != 0 {
 		t.Fatalf("superset precheck must clear expired-a: count=%d items=%d", out.CountsByType.PrecheckExpired, len(out.Items))
+	}
+
+	if len(page("expired-a", "").Items) != 0 || len(page("fresh-b", "").Items) != 0 {
+		t.Fatal("superseded run still has destinations")
 	}
 
 	// 5. A whole-version expired precheck (services=[]) is NOT cleared by a narrower scoped run,

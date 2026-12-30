@@ -4,7 +4,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { envApi, envHref } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { readProjects } from '@/lib/overview/projects'
+import { readPrecheckProjects } from '@/lib/overview/projects'
 import { readTasks } from './api'
 import { taskAccess, type AttentionRow } from './attention'
 import type { AttentionItem } from '@/api/schema'
@@ -19,7 +19,6 @@ interface Latest {
   gateSatisfied: boolean
   createdAt: string
   failedCount: number
-  services?: string[]
 }
 interface Step {
   key: string
@@ -165,77 +164,39 @@ export async function locate(
   if (!check) return
   const task = check.expired ? await expiredTask(env, check, active, signal) : undefined
   if (!active() || (check.expired && !task)) return
-  const projects = (await readProjects(env, signal, active)).filter((p) => matching(p, env, check))
+  const projects = (await readPrecheckProjects(env, check.id, signal, active)).filter((p) =>
+    matching(p, env, check),
+  )
   if (!active()) return
-  const latestFor = (projectId?: string) =>
-    api.get<Latest>(envApi(env, '/site/prechecks/latest'), {
-      ...options,
-      query: projectId ? { versionId: check.versionId, projectId } : { versionId: check.versionId },
-    })
-  const jumpTo = (project: Target): Destination => {
-    client.removeQueries({ queryKey: [env, 'delivery', 'project', project.id], type: 'inactive' })
-    client.removeQueries({
-      queryKey: [env, 'delivery', 'precheck', project.id, check.versionId],
-      type: 'inactive',
-    })
-    const path = 'delivery/projects/' + enc(project.id) + '/precheck'
-    return {
-      to: envHref(
-        env,
-        path + '?versionId=' + enc(check.versionId) + '&precheckId=' + enc(check.id),
-      ),
-    }
-  }
-  if (choice) {
-    const chosen = projects.find((p) => p.id === choice)
-    if (!chosen || projectReadOnly(chosen)) return
-    const latest = await latestFor(chosen.id)
-    if (!active() || !sameCheck(env, check, latest)) return
-    return jumpTo(chosen)
-  }
-  const hintProjectId = check.expired ? task?.projectId : check.projectId
-  const hinted = hintProjectId ? projects.find((p) => p.id === hintProjectId) : undefined
-  if (hinted && !projectReadOnly(hinted)) {
-    const latest = await latestFor(hinted.id)
-    if (!active() || !sameCheck(env, check, latest)) return
-    return jumpTo(hinted)
-  }
-  let latest: Latest | undefined
-  let visibleProjects = projects
+  const hint = choice ?? (check.expired ? task?.projectId : check.projectId)
+  const selected = hint ? projects.find((p) => p.id === hint && !projectReadOnly(p)) : undefined
+  if (choice && !selected) return
+
+  // 列表已按服务范围筛选。跳转前再核对选中工程，预览时只需核对一项。
+  const projectId = (selected ?? projects[0])?.id
+  let latest: Latest
   try {
-    const bare = await latestFor()
-    if (!active()) return
-    if (sameCheck(env, check, bare)) latest = bare
-  } catch (e) {
-    if (!isApiError(e) || e.status !== 404) throw e
+    latest = await api.get<Latest>(envApi(env, '/site/prechecks/latest'), {
+      ...options,
+      query: { versionId: check.versionId, projectId },
+    })
+  } catch (error) {
+    if (isApiError(error) && error.status === 404) return
+    throw error
   }
-  const needScopedFilter =
-    (!latest || (Array.isArray(latest.services) && latest.services.length > 0)) &&
-    projects.length > 0
-  if (needScopedFilter) {
-    const matched: typeof projects = []
-    for (const project of projects) {
-      if (!active()) return
-      try {
-        const candidate = await latestFor(project.id)
-        if (!active()) return
-        if (sameCheck(env, check, candidate)) {
-          latest ??= candidate
-          matched.push(project)
-        }
-      } catch (e) {
-        if (!isApiError(e) || e.status !== 404) throw e
-      }
+  if (!active() || !sameCheck(env, check, latest)) return
+  if (!selected)
+    return {
+      preview: { check, projects, createdAt: latest.createdAt, failedCount: latest.failedCount },
     }
-    visibleProjects = matched
-  }
-  if (!active() || !latest) return
+
+  client.removeQueries({ queryKey: [env, 'delivery', 'project', selected.id], type: 'inactive' })
+  client.removeQueries({
+    queryKey: [env, 'delivery', 'precheck', selected.id, check.versionId],
+    type: 'inactive',
+  })
+  const path = 'delivery/projects/' + enc(selected.id) + '/precheck'
   return {
-    preview: {
-      check,
-      projects: visibleProjects,
-      createdAt: latest.createdAt,
-      failedCount: latest.failedCount,
-    },
+    to: envHref(env, path + '?versionId=' + enc(check.versionId) + '&precheckId=' + enc(check.id)),
   }
 }
