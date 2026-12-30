@@ -100,7 +100,7 @@ function expectedMenus(env) {
     group("system", "系统管理", "admin", [
       leaf("environments", "环境管理", "columnheader", "环境名称", { shot: "14-admin-environments.png" }),
       leaf("users", "用户管理", "columnheader", "登录名"),
-      leaf("tokens", "访问令牌", "columnheader", "令牌前缀"),
+      leaf("tokens", "访问令牌", "columnheader", "令牌名称"),
       leaf("menus", "菜单管理", "columnheader", "页面地址", { route: "navigation" }),
       leaf("integrations", "集成配置", "button", "登记存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
       leaf("oplogs", "操作日志", "searchbox", "搜索动作、对象或操作人", { route: "operation-log" }),
@@ -116,6 +116,7 @@ async function getJSON(page, pathname) {
 }
 
 async function submit(page, button, pathname, status) {
+  await button.waitFor();
   const [res] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${base}/api/v1${pathname}`),
     button.click(),
@@ -318,7 +319,7 @@ async function checkProduction(page, environments, home) {
   await formText(drawer, "环境名称").fill(prodName);
   await selectOption(page, drawer.getByRole("combobox", { name: /^\*?\s*环境类型/ }), "生产");
   assert.doesNotMatch(await drawer.innerText(), /审批|受保护/);
-  const res = await submit(page, named(drawer, "button", "新建"), "/system/environments", 201);
+  const res = await submit(page, named(drawer, "button", "创建"), "/system/environments", 201);
   const created = await res.json();
   await drawer.waitFor({ state: "hidden" });
   await page.getByRole("row").filter({ has: named(page, "link", prodName) }).getByText("生产", { exact: true }).waitFor();
@@ -538,24 +539,24 @@ async function checkInspection(page, nodes, env) {
   await named(main, "button", "巡检").click();
   const href = `${nodes.href}/inspection`;
   await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", role: "button", marker: "开始巡检" }, env);
-  await main.getByText("还没有巡检结果", { exact: true }).waitFor();
-  await named(main, "button", "开始巡检").click();
-  const form = named(page, "dialog", "开始巡检");
-  await form.getByText(/^共 \d+ 台，不含已退役的$/).waitFor();
-  const count = Number((await form.getByText(/^共 \d+ 台/).innerText()).match(/\d+/)[0]);
+  // 首次巡检直接在页面上选范围，只有重新巡检才打开弹窗。
+  const total = main.getByText(/^共 \d+ 台，不含已退役的$/);
+  const count = Number((await total.innerText()).match(/\d+/)[0]);
+  const start = named(main, "button", "开始巡检");
   if (!count) {
-    // 没有主机时说明原因，不发请求
-    await named(form, "button", "开始巡检").click();
-    await form.getByText("本环境没有可以巡检的主机", { exact: true }).waitFor();
-    await named(form, "button", "取消").click();
-    await form.waitFor({ state: "hidden" });
+    await start.click();
+    await main.getByText("本环境没有可以巡检的主机", { exact: true }).waitFor();
     return;
   }
-  const res = await submit(page, named(form, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/nodes/inspect`, 200);
+  const res = await submit(page, start, `/environments/${encodeURIComponent(env.id)}/nodes/inspect`, 200);
   const report = await res.json();
   assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
   assert.equal(report.items.length, Math.min(count, 32));
   await main.getByText(`已查完 ${count} / ${count} 台`, { exact: true }).waitFor();
+  await named(main, "button", "重新巡检").click();
+  const form = named(page, "dialog", "重新巡检");
+  await named(form, "button", "取消").click();
+  await form.waitFor({ state: "hidden" });
 }
 
 // 凭据只在内存中使用。Playwright 定位失败时的调用记录可能包含 fill 值。
@@ -583,7 +584,7 @@ async function checkAccount(page, userPage, users) {
   await formText(drawer, "登录名").fill(username);
   await formText(drawer, "姓名").fill("前端验收用户");
   assert.doesNotMatch(await drawer.innerText(), retired);
-  const created = await submit(page, named(drawer, "button", "新建"), "/accounts", 201);
+  const created = await submit(page, named(drawer, "button", "创建"), "/accounts", 201);
   const issued = await created.json();
   passwords.add(issued.temporaryPassword);
   assert.equal(issued.account.username, username);
@@ -714,9 +715,9 @@ async function main() {
     console.log("PASS login, overview, 10+44 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
     const extras = [
-      // 组件总览展示 ErrorState 和 ForbiddenState 两个示例，其余页面不能出现这些状态。
+      // 组件总览依次演示普通错误、区块权限、带请求编号的错误和整页权限。其他页面不应出现任何一项。
       { href: "/console/components", crumbs: ["组件总览"], role: "panel", marker: "颜色", scope: "platform",
-        demoStates: ["读取失败", "没有权限查看"], shot: "16-components.png" },
+        demoStates: ["读取失败", "没有权限查看", "读取失败", "没有权限访问此页面"], shot: "16-components.png" },
       { href: "/account/profile", crumbs: ["个人账号", "基本资料"], role: "navigation", marker: "个人账号分区", scope: "platform" },
     ];
     for (const entry of [...pages, ...extras]) {
@@ -736,7 +737,10 @@ async function main() {
     await page.goto(base + home.href);
     await assertOverview(page, home, env);
     await page.setViewportSize(desktop);
-    for (const pathname of [`${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`]) {
+    for (const pathname of [
+      `${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`,
+      `${root}/apps/stacks`, `${root}/release/releases`, `${root}/release/workflows`, `${root}/release/schedules`,
+    ]) {
       await checkNotFound(page, pathname);
     }
     console.log(`PASS ${pages.length + extras.length} pages at 1440x900 and 1280x720, retired routes and 404`);
@@ -747,7 +751,7 @@ async function main() {
     console.log("PASS delivery creation and server step tree");
     await checkTopology(page, byKey["assets.topology"], env);
     await checkInspection(page, byKey["assets.nodes"], env);
-    console.log("PASS D54/D55 topology sidebar and inspection drawer");
+    console.log("PASS D54/D55 topology sidebar and inspection form");
     await checkAccount(page, await openPage({ width: 390, height: 844 }), byKey["system.users"]);
     await page.context().close();
     assert.deepEqual(pageErrors, [], "unexpected page errors");
