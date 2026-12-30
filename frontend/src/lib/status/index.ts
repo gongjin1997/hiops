@@ -161,7 +161,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     warning: W,
     failed: E,
     pending: N,
-    unconfigured: W,
+    unconfigured: N,
     unchecked: N,
     skipped: N,
     running: P,

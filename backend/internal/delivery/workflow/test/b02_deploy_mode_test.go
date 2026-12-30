@@ -94,7 +94,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		t.Fatalf("expected deployMode=none item action=skip reason='版本声明无需部署', got action=%q reason=%q", plan.Items[0].Action, plan.Items[0].Reason)
 	}
 
-	// Run precheck -> must pass deploy_mode check, then start execution (all skipped -> pending_verification), live inventory must stay empty.
+	// Run precheck -> must pass deploy_mode check, then start execution (all skipped -> pending_acceptance), live inventory must stay empty.
 	var preRun site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{
 		"versionId": noneVer.ID,
@@ -318,7 +318,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	h.TakeFileDownloads()
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, nil)
 	finalOK := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
-	if finalOK.Status != workflow.StatusPendingVerification || len(finalOK.PlanItems) != 1 || finalOK.PlanItems[0].ExecutionStatus != "succeeded" {
+	if finalOK.Status != workflow.StatusPendingAcceptance || len(finalOK.PlanItems) != 1 || finalOK.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("expected restored artifact deploy succeeded, got status=%s items=%+v", finalOK.Status, finalOK.PlanItems)
 	}
 	if dl := h.TakeFileDownloads(); dl != 1 {
@@ -337,7 +337,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	finalReuse := waitProjectSettled(t, h, projReuse.ID, 45*time.Second)
-	if finalReuse.Status != workflow.StatusPendingVerification || len(finalReuse.PlanItems) != 1 || finalReuse.PlanItems[0].ExecutionStatus != "succeeded" {
+	if finalReuse.Status != workflow.StatusPendingAcceptance || len(finalReuse.PlanItems) != 1 || finalReuse.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("expected idempotent re-deploy succeeded, got status=%s items=%+v", finalReuse.Status, finalReuse.PlanItems)
 	}
 	if dl := h.TakeFileDownloads(); dl != 0 {

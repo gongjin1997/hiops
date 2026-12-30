@@ -820,14 +820,11 @@ describe('交付工程计划项', () => {
     [true, false, { ...manual, executionStatus: 'pending', allowedActions: [] }],
     [true, false, { ...manual, scriptName: 'uninstall', allowedActions: [] }],
     [true, false, { ...manual, waived: true, allowedActions: [] }],
-  ])(
-    '限制确认入口，执行权限 %s，工程只读 %s，计划项 %#',
-    (canExec, readOnly, planItem) => {
-      renderProject(project([planItem], { readOnly }), 'deploy_run', canExec)
-      expect(confirmButton()).toBeNull()
-      expect(fetch).not.toHaveBeenCalled()
-    },
-  )
+  ])('限制确认入口，执行权限 %s，工程只读 %s，计划项 %#', (canExec, readOnly, planItem) => {
+    renderProject(project([planItem], { readOnly }), 'deploy_run', canExec)
+    expect(confirmButton()).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
 
   it('手工下线的理由选填，确认后重读详情，清除旧提示并保留其他服务的警告', async () => {
     const data = project([manual], { status: 'running', warnings: [missing] })
@@ -1233,7 +1230,7 @@ describe('交付工程调测豁免', () => {
     expect(descValue('调测跳过')).toBe('1')
     expect(descValue('待调测')).toBe('1')
     expect(row(/node-api/).textContent).toContain('未调测')
-    expect(row(/node-queue/).textContent).toContain('待配置')
+    expect(row(/node-queue/).textContent).toContain('未配置检查')
     expect(row(/node-dns/).textContent).toContain('已豁免')
     expect(row(/node-worker/).textContent).toContain('已跳过')
     expect(screen.getAllByRole('button', { name: '跳过' })).toHaveLength(1)
@@ -1263,6 +1260,30 @@ describe('交付工程调测豁免', () => {
     expect(descValue('通过率')).toBe('100%')
     expect(descValue('调测通过')).toBe('1')
     expect(descValue('调测跳过')).toBe('2')
+  })
+
+  it('部署后没有检查项，回看调测不提供空命令，也不显示为通过', () => {
+    renderProject(
+      project([item('api', { executionStatus: 'succeeded', checkStatus: 'unconfigured' })], {
+        status: 'pending_acceptance',
+        currentStep: 'accept',
+        allowedActions: ['accept'],
+        summary: {
+          ...dialing.summary!,
+          totalItems: 1,
+          checksPassed: 0,
+          checksSkipped: 0,
+          checksWaived: 0,
+          checksPending: 0,
+          checksUnconfigured: 1,
+        },
+      }),
+      'verify',
+    )
+    expect(descValue('通过率')).toBe('—')
+    expect(descValue('调测通过')).toBe('0')
+    expect(descValue('未配置检查')).toBe('1')
+    expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
   })
 
   it('全部豁免时只展示豁免数量，通过率没有分母', () => {

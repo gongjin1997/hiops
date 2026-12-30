@@ -243,14 +243,14 @@ spec:
 		t.Fatalf("B24 #7: after simulated restart while still rolling, expected status=running (no fake success), got %q", midProj.Status)
 	}
 
-	// Unstall both -> freshExecSvc settles project to pending_verification!
+	// Unstall both -> freshExecSvc settles project to pending_acceptance!
 	fakeK8s.setStallName("web-a", false)
 	fakeK8s.setStallName("web-b", false)
 	_, _ = freshExecSvc.AdvanceWithBurst(ctx, envID)
 	var doneProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &doneProj)
-	if doneProj.Status != workflow.StatusPendingVerification {
-		t.Fatalf("B24 #7: expected project pending_verification after unstall on restarted service, got %q", doneProj.Status)
+	if doneProj.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B24 #7: expected project pending_acceptance after unstall on restarted service, got %q", doneProj.Status)
 	}
 
 	// Read the executor's persisted result, not just a second call to the renderer.

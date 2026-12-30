@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,13 +89,13 @@ spec:
 		}
 		h.API("POST", project+"/actions/start", obj{}, 202, nil)
 		result := advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
-		if result["status"] == workflow.StatusPendingVerification {
-			h.API("POST", project+"/actions/verify", obj{}, 200, nil)
-			result = advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
+		h.API("GET", project, nil, 200, &p)
+		if result["status"] != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || p.Summary == nil || !p.Summary.CanAccept ||
+			p.Summary.ChecksUnconfig != len(services) || p.Summary.ChecksPassed != 0 || p.Summary.ChecksPending != 0 ||
+			p.VerifyRunID != "" || slices.Contains(p.AllowedActions, "verify") || !slices.Contains(p.AllowedActions, "accept") {
+			t.Fatalf("%s no checks: %s, current=%s, actions=%v, summary=%+v", binding.TargetKind, p.Status, p.CurrentStep, p.AllowedActions, p.Summary)
 		}
-		if result["status"] != workflow.StatusPendingAcceptance {
-			t.Fatalf("%s end: %v %+v", binding.TargetKind, result["status"], result["summary"])
-		}
+		h.API("POST", project+"/actions/verify", obj{}, 409, nil)
 		var receipt workflow.AcceptanceReport
 		h.API("POST", project+"/actions/accept", obj{}, 200, &receipt)
 		t.Logf("%s delivery accepted, version=%s", binding.TargetKind, v.Version)

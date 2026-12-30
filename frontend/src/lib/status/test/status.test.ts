@@ -47,9 +47,9 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(statusOf('project', 'accepted')).toEqual({ tone: 'success', label: '已验收' })
   })
 
-  it('交付调测区分未调测、待配置、已跳过和已豁免，只有通过标绿', () => {
+  it('交付调测区分未调测、未配置检查、已跳过和已豁免，只有通过标绿', () => {
     expect(statusOf('check', 'pending')).toEqual({ tone: 'neutral', label: '未调测' })
-    expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'warning', label: '待配置' })
+    expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'neutral', label: '未配置检查' })
     expect(statusOf('check', 'skipped')).toEqual({ tone: 'neutral', label: '已跳过' })
     expect(statusOf('check', 'waived')).toEqual({ tone: 'neutral', label: '已豁免' })
     expect(statusOf('check', 'passed')).toEqual({ tone: 'success', label: '通过' })

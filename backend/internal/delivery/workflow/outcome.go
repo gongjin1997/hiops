@@ -116,6 +116,11 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	return sum
 }
 
+// 只有存在待测或可以重测的目标才提供调测命令。未配置不计入通过数。
+func (s ProjectSummary) hasChecks() bool {
+	return s.ChecksPending+s.ChecksFailed+s.ChecksPassed+s.ChecksWaived > 0
+}
+
 // 部署结束后只依据本工程的明细推进。确认下线、跳过的实例不需要重复调测。
 func (s ProjectSummary) afterDeployment() (string, string) {
 	switch {

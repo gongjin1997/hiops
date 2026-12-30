@@ -319,7 +319,7 @@ export function planProgress(rows: PlanRow[]) {
   return [...counts.values()]
 }
 
-/** 只统计通过、不通过和仍待调测的目标，排除待配置、跳过和豁免。 */
+/** 只统计通过、不通过和仍待调测的目标，排除未配置检查、跳过和豁免。 */
 export function verifyPassRate(summary?: {
   checksPassed: number
   checksFailed: number

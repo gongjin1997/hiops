@@ -126,6 +126,10 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		}
 	}
 
+	if !computeProjectSummary(proj, items).hasChecks() {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "本次交付没有需要调测的目标"}
+	}
+
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
 	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
 	if snapshotID == "" {

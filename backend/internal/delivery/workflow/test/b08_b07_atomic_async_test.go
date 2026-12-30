@@ -116,8 +116,8 @@ WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
 	if inconsistent.Load() != 0 {
 		t.Fatalf("observed %d inconsistent snapshots (plan_item=succeeded without live inventory) across %d reads", inconsistent.Load(), reads.Load())
 	}
-	if settled.Status != workflow.StatusPendingVerification || len(settled.PlanItems) != 1 || settled.PlanItems[0].ExecutionStatus != "succeeded" {
-		t.Fatalf("expected settled project pending_verification with succeeded item, got status=%s items=%+v", settled.Status, settled.PlanItems)
+	if settled.Status != workflow.StatusPendingAcceptance || len(settled.PlanItems) != 1 || settled.PlanItems[0].ExecutionStatus != "succeeded" {
+		t.Fatalf("expected settled project pending_acceptance with succeeded item, got status=%s items=%+v", settled.Status, settled.PlanItems)
 	}
 	var invVer, invSnapDigest string
 	if err := h.DB.QueryRowContext(ctx, `SELECT version, param_snapshot_digest FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='svc-atom' AND target_key=$2`,
@@ -134,7 +134,7 @@ WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
 //     returns HTTP 202 in < 1 second with status=running (no synchronous AdvanceRun in HTTP request);
 //   - GET /delivery/projects/{id} also returns in < 1 second without blocking on execution;
 //   - Real background scheduler (`execution.advance` + `delivery.sync`) advances and settles
-//     the project to pending_verification after ~30 seconds, emitting SSE progress events.
+//     the project to pending_acceptance after ~30 seconds, emitting SSE progress events.
 func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -225,8 +225,8 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if settled.Status != workflow.StatusPendingVerification {
-		t.Fatalf("B07: expected project to settle to pending_verification via background scheduler, got %s (items=%+v)", settled.Status, settled.PlanItems)
+	if settled.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B07: expected project to settle to pending_acceptance via background scheduler, got %s (items=%+v)", settled.Status, settled.PlanItems)
 	}
 	if len(settled.PlanItems) != 1 || settled.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("B07: expected succeeded plan item, got %+v", settled.PlanItems)
@@ -337,7 +337,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 				"failurePolicy": map[string]any{"retryCount": 0},
 			},
 			{
-				"name": "report-worker", "app": "p522-race", "tier": "M3", "deployMode": "host",
+				"name": "report-worker", "app": "p522-race", "checks": readyHTTPChecks(t, h), "tier": "M3", "deployMode": "host",
 				"dependsOn":    []string{"cfg-core"},
 				"artifactRefs": []string{"a-rw"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 				"failurePolicy": map[string]any{"retryCount": 0},
@@ -459,7 +459,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		if !slices.Contains(p.AllowedActions, "verify") {
 			t.Fatalf("[%s] expected 'verify' in allowedActions, got %v", label, p.AllowedActions)
 		}
-		if p.Summary == nil || p.Summary.SucceededItems != 2 || p.Summary.RunningItems != 0 {
+		if p.Summary == nil || p.Summary.SucceededItems != 2 || p.Summary.RunningItems != 0 || p.Summary.ChecksUnconfig != 1 || p.Summary.ChecksPending != 1 {
 			t.Fatalf("[%s] expected 2 succeeded and 0 running items, got summary=%+v", label, p.Summary)
 		}
 		for _, it := range p.PlanItems {
@@ -490,11 +490,9 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatalf("DB mismatch: exec_runs=%s item=%s count=%d", runStatus, rwItemStatus, rwAttempt)
 	}
 
-	// Verification entry must be genuinely executable (no 409 EXECUTION_NOT_READY).
-	var verified workflow.Project
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/verify", map[string]any{}, http.StatusOK, &verified)
-	if verified.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("expected verify (unconfigured checks) to keep pending_acceptance, got %s", verified.Status)
+	verified := verifyAndWaitSettled(t, h, proj.ID, 20*time.Second)
+	if verified.Status != workflow.StatusPendingAcceptance || verified.Summary.ChecksPassed != 1 || verified.Summary.ChecksUnconfig != 1 || !verified.Summary.CanAccept {
+		t.Fatalf("mixed targets after retry: %s %+v", verified.Status, verified.Summary)
 	}
 }
 
@@ -594,9 +592,9 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		if stormErrs.Load() != 0 {
 			t.Fatalf("expected 0 errors/deadlocks during concurrent SyncExecution storm, got %d", stormErrs.Load())
 		}
-		if settled.Status != workflow.StatusPendingVerification || len(settled.PlanItems) != 1 ||
+		if settled.Status != workflow.StatusPendingAcceptance || len(settled.PlanItems) != 1 ||
 			settled.PlanItems[0].ExecutionStatus != execution.StatusSucceeded || settled.PlanItems[0].AttemptCount != 2 ||
-			!slices.Contains(settled.AllowedActions, "verify") {
+			!slices.Contains(settled.AllowedActions, "accept") {
 			t.Fatalf("unexpected settled state after storm: status=%s actions=%v items=%+v",
 				settled.Status, settled.AllowedActions, settled.PlanItems)
 		}
@@ -890,9 +888,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Status != workflow.StatusPendingVerification || len(got.PlanItems) != 1 ||
+		if got.Status != workflow.StatusPendingAcceptance || len(got.PlanItems) != 1 ||
 			got.PlanItems[0].ExecutionStatus != execution.StatusSucceeded ||
-			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "verify") {
+			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "accept") {
 			t.Fatalf("Direction A mismatch: status=%s actions=%v items=%+v", got.Status, got.AllowedActions, got.PlanItems)
 		}
 	})
@@ -1004,9 +1002,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Status != workflow.StatusPendingVerification || len(got.PlanItems) != 1 ||
+		if got.Status != workflow.StatusPendingAcceptance || len(got.PlanItems) != 1 ||
 			got.PlanItems[0].ExecutionStatus != execution.StatusSucceeded ||
-			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "verify") {
+			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "accept") {
 			t.Fatalf("Direction B mismatch: status=%s actions=%v items=%+v", got.Status, got.AllowedActions, got.PlanItems)
 		}
 	})

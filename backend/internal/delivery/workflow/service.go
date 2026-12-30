@@ -1069,15 +1069,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
  WHERE environment_id=$1 AND id=$2 AND execution_run_id=$4`, envID, projectID, StatusRunning, run.ID); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		itemIDs := make([]string, len(toRetry))
-		for i, it := range toRetry {
-			itemIDs[i] = it.ID
-		}
-		if err := writePlanRows(ctx, tx, len(itemIDs), `UPDATE delivery_v2_plan_items
- SET execution_status='pending',check_status='pending',check_details='{}',duration_ms=0,
-     attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error=''
- WHERE environment_id=$1 AND project_id=$2 AND execution_id=$3 AND id=ANY($4)`,
-			envID, projectID, run.ID, pq.Array(itemIDs)); err != nil {
+		if err := bindAttemptTx(ctx, tx, proj, run.ID, toRetry, true); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
 		detail := map[string]any{"retryCount": len(toRetry), "reusedRun": true, "runId": run.ID}
@@ -1529,7 +1521,7 @@ func (p *Project) availableCommands(sum ProjectSummary, precheckOK bool) []strin
 	plan := p.planCommand(p.PlanItems)
 	offer(plan, settled && (plan == "plan" || p.PlanDigest != ""))
 	offer("start", canDeploy && hasPlan && precheckOK && !sum.manualConfirmation)
-	offer("verify", hasPlan && !p.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(*p, p.PlanItems))
+	offer("verify", hasPlan && sum.hasChecks() && !p.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(*p, p.PlanItems))
 	offer("stop", true)
 	offer("retry", canDeploy && !p.NeedsReplan && slices.ContainsFunc(p.PlanItems, retryableItem))
 	offer("accept", sum.CanAccept)

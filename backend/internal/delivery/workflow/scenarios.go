@@ -379,9 +379,9 @@ func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
 		node.GateReason = withDetail(fmt.Sprintf(failure, ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 	case ec.Project.Status == StatusVerifyFailed:
 		node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
-	case checksDone && hasPlan && ec.Summary.ChecksSkipped == len(ec.PlanItems):
+	case checksDone && hasPlan && !ec.Summary.hasChecks():
 		node.Status, node.GateSatisfied = StepStatusSkipped, true
-	case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0 || ec.Summary.ChecksWaived > 0):
+	case checksDone && hasPlan:
 		node.Status, node.GateSatisfied = StepStatusDone, true
 	default:
 		node.Status, node.GateReason = StepStatusPending, waiting
@@ -397,7 +397,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		node.Status, node.GateSatisfied = StepStatusDone, true
 		if ec.Project.Scenario == ScenarioRollback && ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
 			node.Status = StepStatusSkipped
-		} else if node.Key == "deploy_run" && ec.Summary.ExecutableItems == 0 && hasPlan {
+		} else if hasPlan && (node.Key == "verify" && !ec.Summary.hasChecks() || node.Key == "deploy_run" && ec.Summary.ExecutableItems == 0) {
 			node.Status = StepStatusSkipped
 		}
 		return

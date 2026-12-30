@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -560,9 +561,16 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc := h.Server.Workflows
 	seedCheckVersion(t, h)
-	id, path := prepareVerification(t, h, "空参数调测", false)
-	var p workflow.Project
-	h.API("POST", path, map[string]any{}, 200, &p)
+	checks, err := json.Marshal(readyHTTPChecks(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, `UPDATE delivery_version_services SET checks=$1 WHERE id='web'`, checks)
+	id, _ := prepareVerification(t, h, "空参数调测", true)
+	p := verifyAndWaitSettled(t, h, id, 20*time.Second)
+	if p.Summary == nil || p.Summary.ChecksPassed != 1 {
+		t.Fatalf("initial check: %s %+v", p.Status, p.Summary)
+	}
 	ref := p.ParamSnapshotID
 	var sealed, digest string
 	if err := h.DB.QueryRowContext(t.Context(), "SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", ref, id).Scan(&sealed, &digest); err != nil {
@@ -596,8 +604,16 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, "UPDATE delivery_v2_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, sealed, digest)
 	checkEmpty()
-	h.API("POST", path, map[string]any{}, 200, &p)
-	if p.ParamSnapshotID != ref || !p.Summary.CanAccept {
+	p = verifyAndWaitSettled(t, h, id, 20*time.Second)
+	if p.ParamSnapshotID != ref || !p.Summary.CanAccept || p.Summary.ChecksPassed != 1 {
 		t.Fatal("valid verification replaced the snapshot or failed the gate")
 	}
+}
+
+func readyHTTPChecks(t *testing.T, h *sampleproduct.ClusterHarness) []version.CheckSpec {
+	t.Helper()
+	h.AllowLocalOutbound()
+	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ready")) }))
+	t.Cleanup(ready.Close)
+	return []version.CheckSpec{{Name: "就绪", Kind: "http", Execution: "platform", Target: ready.URL, ExpectedCode: 200, ExpectedContent: "ready", TimeoutSeconds: 5}}
 }

@@ -178,16 +178,13 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	for _, st := range run.Steps {
 		stepIDByKey[st.StepKey] = st.ID
 	}
-	itemIDs := make([]string, 0, len(execItems))
-	stepIDs := make([]string, 0, len(execItems))
 	for _, group := range groups {
 		stepID := stepIDByKey[group.StepKey]
 		if stepID == "" {
 			return execution.Run{}, 0, planWriteError()
 		}
 		for _, item := range group.Items {
-			itemIDs = append(itemIDs, item.ID)
-			stepIDs = append(stepIDs, stepID)
+			item.ExecutionStepID = stepID
 		}
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
@@ -195,16 +192,27 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
  WHERE environment_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
-	if err := writePlanRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
- SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
-     check_status='pending', check_details='{}', duration_ms=0,
-     attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
- FROM unnest($4::text[], $5::text[]) AS link(item_id, step_id)
- WHERE item.environment_id=$1 AND item.project_id=$2 AND item.id=link.item_id`,
-		proj.EnvID, proj.ID, run.ID, pq.Array(itemIDs), pq.Array(stepIDs)); err != nil {
+	if err := bindAttemptTx(ctx, tx, proj, run.ID, execItems, false); err != nil {
 		return execution.Run{}, 0, err
 	}
 	return run, overallTimeout, nil
+}
+
+// 首次下发、重试原任务、重建任务都从锁定的服务定义开始新的一次执行。
+// 只清空本次目标的旧回执。复用任务时要求任务和步骤的绑定都没有改变。
+func bindAttemptTx(ctx context.Context, tx *sql.Tx, p Project, runID string, items []PlanItem, reuse bool) error {
+	ids, steps, checks := make(pq.StringArray, len(items)), make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
+	for i := range items {
+		ids[i], steps[i], checks[i] = items[i].ID, items[i].ExecutionStepID, items[i].CheckStatus
+	}
+	return writePlanRows(ctx, tx, len(items), `UPDATE delivery_v2_plan_items AS item
+ SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
+     check_status=link.check_state, check_details='{}', duration_ms=0,
+     attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
+ FROM unnest($4::text[], $5::text[], $6::text[]) AS link(item_id, step_id, check_state)
+ WHERE item.environment_id=$1 AND item.project_id=$2 AND item.id=link.item_id
+ AND (NOT $7 OR (item.execution_id=$3 AND item.execution_step_id=link.step_id))`,
+		p.EnvID, p.ID, runID, ids, steps, checks, reuse)
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {

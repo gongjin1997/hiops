@@ -41,7 +41,7 @@ func TestDeliveryVerifyEligibilityPostgres(t *testing.T) {
 		want bool
 	}{
 		{"draft", false}, {"no-digest", false}, {"no-items", false}, {"unfinished", false},
-		{"skipped", false}, {"waived", true}, {"planned-skip", true}, {"check-only", true},
+		{"skipped", false}, {"waived", true}, {"planned-skip", false}, {"check-only", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, path := prepareVerification(t, h, tc.name, false)
@@ -652,9 +652,12 @@ func TestStandaloneVerificationCommandPostgres(t *testing.T) {
 	if verified.ID != id || !verified.PlanFrozen || verified.ParamSnapshotID == "" || verified.ExecutionRunID != "" || slices.Contains(verified.AllowedActions, "start") {
 		t.Error("incorrect verification binding")
 	}
-	var again workflow.Project
-	h.API("POST", path, map[string]any{"expectedExecutionRevision": verified.ExecutionRevision}, 200, &again)
-	if !again.PlanFrozen || again.ParamSnapshotID != verified.ParamSnapshotID {
-		t.Fatal("recheck replaced its original parameters")
+	if verified.ExecutionRevision != "" || slices.Contains(verified.AllowedActions, "verify") || verified.Summary == nil || verified.Summary.ChecksUnconfig != 1 || !verified.Summary.CanAccept {
+		t.Fatalf("empty follow-up check offered: %+v", verified.Summary)
+	}
+	before = planState(t, h)
+	h.API("POST", path, map[string]any{}, 409, nil)
+	if before != planState(t, h) {
+		t.Fatal("empty recheck replaced its original parameters")
 	}
 }

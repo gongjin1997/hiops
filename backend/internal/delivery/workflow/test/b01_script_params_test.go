@@ -175,7 +175,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projU1.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projU1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sU1 := waitProjectSettled(t, h, projU1.ID, 30*time.Second)
-	if sU1.Status != workflow.StatusPendingVerification {
+	if sU1.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("Case 2: v1.0.0 deploy failed: %+v", sU1.Summary)
 	}
 	var outU1 string
@@ -237,7 +237,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projU2.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projU2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sU2 := waitProjectSettled(t, h, projU2.ID, 30*time.Second)
-	if sU2.Status != workflow.StatusPendingVerification {
+	if sU2.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("Case 4: v1.1.0 upgrade with same script digest + new param failed: %+v", sU2.Summary)
 	}
 	var outU2 string

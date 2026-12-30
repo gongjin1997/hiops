@@ -270,20 +270,27 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if err != nil {
 		return registrationGate(err)
 	}
-	templates := make(map[version.ServiceKey]string)
+	type serviceSource struct{ template, check string }
+	sources := make(map[version.ServiceKey]serviceSource)
 	for _, pv := range versions {
 		for _, svc := range pv.Services {
-			if svc.TemplateRef != "" {
-				templates[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = svc.TemplateDigest()
+			state := "pending"
+			if svc.Checks == nil {
+				return planChanged()
 			}
+			if len(svc.Checks) == 0 {
+				state = "unconfigured"
+			}
+			sources[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = serviceSource{svc.TemplateDigest(), state}
 		}
 	}
-	for _, it := range items {
+	for i, it := range items {
 		if !needsExecution(it) || it.PlanIssue != "" || it.manualRemoval() {
 			continue
 		}
 		pv := versions[it.ToVersionID]
-		if it.TargetKind != "container" && templates[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}] != it.TemplateDigest {
+		src, ok := sources[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}]
+		if !ok || it.TargetKind != "container" && src.template != it.TemplateDigest {
 			return planChanged()
 		}
 		if pv.Version != it.ToVersion {
@@ -302,6 +309,10 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		}
 		if cache != nil {
 			cache[it.ToVersionID] = pv
+			items[i].CheckStatus = src.check
+			if it.Action == ActionRemove {
+				items[i].CheckStatus = "skipped"
+			}
 		}
 	}
 	return checkRollbackSources(ctx, tx, batch, p, rollback)

@@ -77,7 +77,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s1 := waitProjectSettled(t, h, p1.ID, 45*time.Second)
-	if s1.Status != workflow.StatusPendingVerification {
+	if s1.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("deploy failed: %+v", s1.Summary)
 	}
 	var out1 string
@@ -105,7 +105,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s2 := waitProjectSettled(t, h, p2.ID, 45*time.Second)
-	if s2.Status != workflow.StatusPendingVerification {
+	if s2.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("upgrade failed: %+v", s2.Summary)
 	}
 	var out2 string
@@ -165,7 +165,7 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s200 := waitProjectSettled(t, h, p200.ID, 45*time.Second)
-	if s200.Status != workflow.StatusPendingVerification {
+	if s200.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("expected 200s-timeout script to succeed, got %s (%+v)", s200.Status, s200.Summary)
 	}
 	var inputTimeout, stepTimeout int

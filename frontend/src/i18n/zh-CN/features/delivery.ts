@@ -422,8 +422,7 @@ export const delivery = {
     viewChecks: '查看检查项',
   },
   verify: {
-    intro:
-      '检查项来自产品版本清单（HTTP、TCP、进程、登记脚本）；清单里没写检查项的服务显示“待配置”，不判失败。',
+    intro: '按产品版本执行 HTTP、TCP、进程或脚本检查。未配置检查的服务不计入通过率。',
     passRate: '通过率',
     failedCheck: (name: string) => `${name}未通过`,
     details: '检查明细',
@@ -439,7 +438,7 @@ export const delivery = {
       checksPending: '待调测',
       checksSkipped: '调测跳过',
       checksWaived: '调测豁免',
-      checksUnconfigured: '检查项待配置',
+      checksUnconfigured: '未配置检查',
     },
     accept: '验收',
     acceptTitle: (name: string) => `验收工程“${name}”？`,

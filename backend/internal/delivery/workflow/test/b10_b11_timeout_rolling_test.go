@@ -242,7 +242,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	}, http.StatusCreated, &pInit)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if sInit := waitProjectSettled(t, h, pInit.ID, 45*time.Second); sInit.Status != workflow.StatusPendingVerification {
+	if sInit := waitProjectSettled(t, h, pInit.ID, 45*time.Second); sInit.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B11 init deploy failed: status=%s items=%+v", sInit.Status, sInit.PlanItems)
 	}
 
@@ -293,7 +293,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 		t.Fatalf("B11 Case 1: expected 1 merged script step + 1 merged sendArtifact step, got script=%d sendArtifact=%d", stepCount, artStepCount)
 	}
 	settledRoll := waitProjectSettled(t, h, pRoll.ID, 60*time.Second)
-	if settledRoll.Status != workflow.StatusPendingVerification {
+	if settledRoll.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B11 Case 1: rolling upgrade failed: %+v", settledRoll.PlanItems)
 	}
 	// Verify sequential non-overlapping target start/finish times across the 4 hosts!
@@ -431,7 +431,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	var startedB2 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB2)
 	settledB2 := waitProjectSettled(t, h, pB2.ID, 45*time.Second)
-	if settledB2.Status != workflow.StatusPendingVerification {
+	if settledB2.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B11 Case 3: batchSize=2 upgrade failed: %+v", settledB2.PlanItems)
 	}
 	// Only the first host got 1.2.0 in case 2. All four still share
@@ -563,7 +563,7 @@ func TestDeliveryRetryScopePostgres(t *testing.T) {
 					}
 				} else if it.ExecutionID != retry.ExecutionRunID || it.ExecutionStatus != "pending" || it.AttemptCount != 2 {
 					t.Errorf("unbound retry: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
-				} else if it.CheckStatus != "pending" || it.CheckDetails != nil || it.DurationMS != 0 {
+				} else if it.CheckStatus != "unconfigured" || it.CheckDetails != nil || it.DurationMS != 0 {
 					t.Errorf("new attempt inherited check=%s details=%+v duration=%d", it.CheckStatus, it.CheckDetails, it.DurationMS)
 				}
 			}

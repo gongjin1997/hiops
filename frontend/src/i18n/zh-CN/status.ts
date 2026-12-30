@@ -234,7 +234,7 @@ export const status = {
     warning: '警告',
     failed: '不通过',
     pending: '未调测',
-    unconfigured: '待配置',
+    unconfigured: '未配置检查',
     unchecked: '未检查',
     skipped: '已跳过',
     running: '检查中',
