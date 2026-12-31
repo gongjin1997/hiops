@@ -463,6 +463,22 @@ describe('预检的独立状态和豁免', () => {
     ).toBeNull()
   })
 
+  it('预检蜂窝的豁免保留实际结论并单独计数', async () => {
+    const records = [
+      failure('port_check', { status: 'waived', targetHost: 'waived-host' }),
+      failure('node_online', { status: 'passed', targetHost: 'passed-host' }),
+    ]
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, records)))
+    mount(project())
+    const b = panel(/1\.1/)
+    fireEvent.click(await b.findByText('蜂窝'))
+    expect(b.getByRole('gridcell', { name: /waived-host，已豁免/ })).toBeTruthy()
+    expect(b.getByRole('button', { name: /^通过\s*1/ })).toBeTruthy()
+    expect(b.getByRole('button', { name: /已豁免\s*1/ })).toBeTruthy()
+  })
+
   it('预检点击蜂窝里的成功项，离开仅异常筛选并定位到该记录所在页', async () => {
     const passed = Array.from({ length: 22 }, (_, i) =>
       failure('port_check', {

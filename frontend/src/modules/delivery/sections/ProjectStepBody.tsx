@@ -11,7 +11,7 @@ import { Link, useNavigate, useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { planServices, usePlanLog } from '../planLinks'
 import { msg } from '@/i18n'
-import { statusOf } from '@/lib/status'
+import { CheckGrid, checkState } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
 import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
@@ -693,28 +693,6 @@ function DeployRunStep({
 
 // ───────────── 服务调测 ─────────────
 
-const checkLabels = {
-  ok: D.precheck.status.passed,
-  warn: D.precheck.status.warning,
-  err: D.precheck.status.failed,
-  idle: D.precheck.status.pending,
-}
-
-function checkState(row: PlanRow) {
-  // 跳过、下线与检查豁免不凭占位状态算通过。执行豁免后仍会产生真实检查结果。
-  if (row.action === 'skip' || row.action === 'remove') return 'idle'
-  switch (row.checkStatus) {
-    case 'passed':
-      return 'ok'
-    case 'warning':
-      return 'warn'
-    case 'failed':
-      return 'err'
-    default:
-      return 'idle'
-  }
-}
-
 // 只显示结构化的检查名称与结论，不展示执行端的原始消息或地址。
 function checkRemark(item: PlanRow) {
   if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
@@ -783,7 +761,7 @@ function CheckDetail({
                     { label: D.precheck.cols.category, value: c.name },
                     {
                       label: D.precheck.cols.status,
-                      value: c.passed ? checkLabels.ok : checkLabels.err,
+                      value: c.passed ? msg.status.check.passed : msg.status.check.failed,
                     },
                     {
                       label: D.run.cols.duration,
@@ -820,24 +798,6 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
     setParams(next, { replace: true })
   }
 
-  const { groups, counts } = useMemo(() => {
-    const map = new Map<string, HexGroup>()
-    const counts: Record<string, number> = {}
-    for (const row of items) {
-      const state = checkState(row)
-      const key = row.serviceName
-      const group = map.get(key) ?? { key, name: key, items: [] }
-      counts[state] = (counts[state] ?? 0) + 1
-      const why =
-        row.action === 'skip' || row.action === 'remove'
-          ? row.actionLabel
-          : statusOf('check', row.checkStatus).label
-      group.items.push({ id: row.id, state, name: row.target || row.serviceName, why })
-      map.set(key, group)
-    }
-    return { groups: [...map.values()], counts }
-  }, [items])
-
   const switcher = items.length >= 20 && (
     <ResultSwitch
       view={hex ? 'hex' : 'table'}
@@ -853,43 +813,15 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
     },
   }
   const grid = hex && (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <HexLegend
-          mode="check"
-          counts={counts}
-          labels={checkLabels}
-          hidden={hidden}
-          onToggle={(st) =>
-            change(
-              'hide',
-              (hidden.includes(st) ? hidden.filter((x) => x !== st) : [...hidden, st]).join(','),
-            )
-          }
-        />
-        {!!selected.size && (
-          <Button variant="outline" size="sm" onClick={() => setMarked(new Set())}>
-            {msg.common.clearSelection} ({selected.size})
-          </Button>
-        )}
-      </div>
-      <HexGrid
-        mode="check"
-        groups={groups}
-        hidden={hidden}
-        labels={checkLabels}
-        selected={selected}
-        onSelect={setMarked}
-        onOpen={(it) => open(it.id)}
-        ariaLabel={D.verify.details}
-        size={hexSizeFor(items.length)}
-        unit={msg.common.defaultUnit}
-        hint={msg.common.hexHint}
-      />
-      <span className="text-13 text-muted-foreground">
-        {msg.common.total(String(items.length))}
-      </span>
-    </div>
+    <CheckGrid
+      items={items}
+      hidden={hidden}
+      onHidden={(values) => change('hide', values.join(','))}
+      selected={selected}
+      onSelect={setMarked}
+      onOpen={(it) => open(it.id)}
+      ariaLabel={D.verify.details}
+    />
   )
   return {
     grid,

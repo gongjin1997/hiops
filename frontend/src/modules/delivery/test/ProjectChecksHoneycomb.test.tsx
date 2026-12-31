@@ -123,8 +123,15 @@ it('按检查状态着色，跳过、下线、未配置检查、豁免和未知�
     { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'waived' },
     { waived: true, checkStatus: 'failed' },
     { waived: true, checkStatus: 'passed' },
+    { checkStatus: 'pending' },
+    { checkStatus: 'skipped' },
   ])
-  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(7)
+  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(3)
+  expect(screen.getAllByRole('gridcell', { name: /已豁免/ })).toHaveLength(2)
+  expect(screen.getByRole('gridcell', { name: /node-2，未配置检查/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-7，检查中/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-13，未调测/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-14，已跳过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-5，警告/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-6，不通过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-8，不通过/ })).toBeTruthy()
@@ -182,7 +189,7 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
 
 it('未配置检查可回看实际状态，只有检查结果可计为通过', async () => {
   mount(20, 'verify', [{ checkStatus: 'unconfigured', toVersionId: 'v-1' }])
-  fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未检查/ }))
+  fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未配置检查/ }))
   const drawer = within(await screen.findByRole('dialog'))
   expect(drawer.getByText('未配置检查')).toBeTruthy()
   expect(drawer.queryByText('通过')).toBeNull()

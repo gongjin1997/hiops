@@ -332,12 +332,6 @@ export const delivery = {
       message: '说明',
       actions: '操作',
     },
-    status: {
-      passed: '通过',
-      warning: '警告',
-      failed: '不通过',
-      pending: '未检查',
-    } as Record<string, string>,
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',

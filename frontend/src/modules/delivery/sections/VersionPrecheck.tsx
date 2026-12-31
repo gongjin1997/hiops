@@ -5,7 +5,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
 import { msg } from '@/i18n'
 import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from '@/domain/Hex/HexGrid'
+import { CheckGrid } from './CheckGrid'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import {
@@ -35,14 +35,6 @@ import {
 } from '@/kit'
 
 const D = msg.delivery
-
-function countHexStates(groups: HexGroup[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const g of groups) {
-    for (const it of g.items) counts[it.state] = (counts[it.state] ?? 0) + 1
-  }
-  return counts
-}
 
 const resultOrder = (item: PrecheckItem) =>
   item.status === 'failed' ? 0 : item.status === 'warning' ? 1 : 2
@@ -165,37 +157,6 @@ export function VersionPrecheck({
   const waiveItem =
     requested &&
     items.find((it) => it.id === requested.id && it.runId === requested.runId && waivable(it))
-  const hexGroups = useMemo<HexGroup[]>(() => {
-    const map = new Map<string, HexGroup>()
-    for (const it of items) {
-      const cat = labelOf(D.precheck.category, it.category, 'delivery.precheckCategory')
-      const g = map.get(cat) ?? { key: it.category, name: cat, items: [] }
-      const st =
-        it.status === 'passed' || it.status === 'waived'
-          ? 'ok'
-          : it.status === 'warning'
-            ? 'warn'
-            : it.status === 'failed'
-              ? 'err'
-              : 'idle'
-      g.items.push({
-        id: it.id,
-        state: st,
-        name: it.targetHost || it.serviceName || it.checkName,
-        why: it.message,
-      })
-      map.set(cat, g)
-    }
-    return [...map.values()]
-  }, [items])
-
-  const checkLabels = {
-    ok: D.precheck.status.passed,
-    warn: D.precheck.status.warning,
-    err: D.precheck.status.failed,
-    idle: D.precheck.status.pending,
-  }
-
   return (
     <div className="flex flex-col gap-3" role="region" aria-label={label} aria-busy={busy}>
       {inspect &&
@@ -275,32 +236,17 @@ export function VersionPrecheck({
           description={canExec ? D.precheck.noRunDesc : undefined}
         />
       ) : view === 'hex' ? (
-        <div className="flex flex-col gap-3">
-          <HexLegend
-            mode="check"
-            counts={countHexStates(hexGroups)}
-            hidden={hidden}
-            labels={checkLabels}
-            onToggle={(st) =>
-              setHidden((prev) =>
-                prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st],
-              )
-            }
-          />
-          <HexGrid
-            mode="check"
-            groups={hexGroups}
-            hidden={hidden}
-            labels={checkLabels}
-            ariaLabel={label}
-            size={hexSizeFor(items.length)}
-            onOpen={({ id }) => {
-              if (!shown.some((it) => it.id === id)) setEverything(true)
-              focus(id)
-              setView('table')
-            }}
-          />
-        </div>
+        <CheckGrid
+          items={items}
+          hidden={hidden}
+          onHidden={setHidden}
+          ariaLabel={label}
+          onOpen={({ id }) => {
+            if (!shown.some((it) => it.id === id)) setEverything(true)
+            focus(id)
+            setView('table')
+          }}
+        />
       ) : (
         <DataTable<PrecheckItem>
           columns={[

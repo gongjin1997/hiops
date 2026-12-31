@@ -41,6 +41,11 @@ const MODES: Record<HexMode, [string, Kind, Tone][]> = {
     ['ok', 'ok', 'success'],
     ['warn', 'warn', 'warning'],
     ['err', 'err', 'error'],
+    ['running', 'run', 'processing'],
+    ['pending', 'idle', 'neutral'],
+    ['waived', 'skip', 'neutral'],
+    ['skipped', 'skip', 'neutral'],
+    ['unconfigured', 'idle', 'neutral'],
     ['idle', 'idle', 'neutral'],
   ],
   version: [
@@ -289,7 +294,11 @@ function GroupedGrid(props: HexGridProps) {
   const list = Array.from(data.summaries.values())
   const names = new Map(
     MODES[mode]
-      .filter(([key]) => mode !== 'run' || key !== 'warn' || data.warnings > 0)
+      .filter(([key]) =>
+        mode === 'check'
+          ? list.some((item) => item.counts.has(key))
+          : mode !== 'run' || key !== 'warn' || data.warnings > 0,
+      )
       .map(([key]) => [key, labelOf(labels, key, `hex.${mode}`)]),
   )
   if (list.some((item) => item.counts.has('unknown'))) names.set('unknown', t.unknown)
