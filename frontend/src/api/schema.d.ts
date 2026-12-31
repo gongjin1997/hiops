@@ -634,15 +634,16 @@ export interface CheckRunList {
 }
 
 export interface CheckSpec {
-  execution: string;
+  execution: "platform" | "node";
   expectedCode?: number;
   expectedContent?: string;
   intervalSeconds?: number;
-  kind: string;
+  kind: "http" | "tcp" | "process" | "script" | "workload" | "connection";
   name: string;
   retries?: number;
   startupWaitSeconds?: number;
   target: string;
+  targetKind?: "host" | "container";
   timeoutSeconds?: number;
 }
 

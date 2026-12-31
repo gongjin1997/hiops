@@ -343,6 +343,11 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 				s.DeployMode = "host"
 			}
 		}
+		for j := range s.Checks {
+			if err := s.Checks[j].normalize(s.DeployMode); err != nil {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的第 %d 项检查无效，%s", s.Name, j+1, err))
+			}
+		}
 		if s.TemplateRef != "" && !s.Supports("host") && !s.Supports("database") {
 			return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
 		}

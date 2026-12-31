@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 func missingServiceWarning(name string) string {
@@ -271,18 +271,17 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if err != nil {
 		return registrationGate(err)
 	}
-	type serviceSource struct{ template, check string }
+	type serviceSource struct {
+		template string
+		checks   []version.CheckSpec
+	}
 	sources := make(map[version.ServiceKey]serviceSource)
 	for _, pv := range versions {
 		for _, svc := range pv.Services {
-			state := "pending"
 			if svc.Checks == nil {
 				return planChanged()
 			}
-			if len(svc.Checks) == 0 {
-				state = "unconfigured"
-			}
-			sources[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = serviceSource{svc.TemplateDigest(), state}
+			sources[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = serviceSource{svc.TemplateDigest(), svc.Checks}
 		}
 	}
 	for i, it := range items {
@@ -310,9 +309,13 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		}
 		if cache != nil {
 			cache[it.ToVersionID] = pv
-			items[i].CheckStatus = src.check
-			if it.Action == ActionRemove {
+			switch {
+			case it.Action == ActionRemove:
 				items[i].CheckStatus = "skipped"
+			case slices.ContainsFunc(src.checks, func(c version.CheckSpec) bool { return c.AppliesTo(it.TargetKind) }):
+				items[i].CheckStatus = "pending"
+			default:
+				items[i].CheckStatus = "unconfigured"
 			}
 		}
 	}

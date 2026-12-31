@@ -26,6 +26,12 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	const jar = "order-jar-content"
 	root := sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{
 		"api/order.jar": jar, "api/install.sh": directoryScript, "api/deployment.yaml": directoryYAML,
+		"api/checks.json": `[
+            {"name":"主机服务","kind":"process","target":"java"},
+            {"name":"主机端口","kind":"http","target":"http://localhost:${HIOPS_PORT}"},
+            {"name":"容器","kind":"workload"},
+            {"name":"网关","kind":"http","target":"https://example.org/ready","retries":1}
+        ]`,
 		"orders-db/init.sql": "SELECT 1;\n", "orders-db/rollback.sql": "SELECT 2;\n",
 		"agent/agent.jar": "agent", "agent/template.json": `{"name":"安装代理","steps":[{"type":"script","key":"setup","name":"安装","config":{"scriptContent":"test -s \"$HIOPS_ARTIFACT_DIR/agent.jar\"\n"}}]}`,
 		"worker/deployment.yaml": strings.Replace(directoryYAML, "api}", "worker}", 1),
@@ -39,6 +45,11 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 		t.Fatalf("unexpected version: %+v", pv)
 	}
 	for _, s := range pv.Services {
+		if s.Name == "api" && (len(s.Checks) != 4 || s.Checks[0].Execution != "node" || s.Checks[0].TargetKind != "host" ||
+			s.Checks[1].TargetKind != "host" || s.Checks[2].TargetKind != "container" || s.Checks[3].TargetKind != "" ||
+			s.Checks[3].Execution != "platform" || s.Checks[3].TimeoutSeconds != 10 || s.Checks[3].IntervalSeconds != 1 || s.Checks[1].ExpectedCode != 200 || s.Checks[0].TimeoutSeconds != 15) {
+			t.Fatalf("deployment checks: %+v", s.Checks)
+		}
 		if s.DeployMode != map[string]string{"api": "dual", "agent": "host", "worker": "container", "orders-db": "database"}[s.Name] ||
 			(s.Name == "orders-db" && (s.Tier != "M1" || s.Connection != "orders-db" || s.SQLVersion != pv.Version)) {
 			t.Fatalf("unexpected service: %+v", s)
@@ -104,6 +115,15 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 		{"install.sh", map[string]string{"api/app.jar": "x"}},
 		{"没有对应", map[string]string{"template.json": "{}", "api/deployment.yaml": directoryYAML}},
 		{"模板制品", map[string]string{"template.json": "{}", "api/app.jar": "x"}},
+		{"检查项数组", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"typo":""}]`}},
+		{"检查项数组", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": "null"}},
+		{"检查目标", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"name":"服务","kind":"tcp"}]`}},
+		{"host", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"name":"服务","kind":"tcp","execution":"node","target":"localhost:8070"}]`}},
+		{"database", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"name":"服务","kind":"connection"}]`}},
+		{"HTTP", map[string]string{"db/init.sql": "SELECT 1;", "db/checks.json": `[{"name":"连接","kind":"connection","expectedCode":200}]`}},
+		{"检查", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"name":"服务","kind":"workload","retries":-3}]`}},
+		{"SERVICE_URL", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"name":"服务","kind":"http","target":"${SERVICE_URL}"}]`}},
+		{"container", map[string]string{"api/deployment.yaml": directoryYAML, "api/app.jar": "x", "api/install.sh": directoryScript, "api/checks.json": `[{"name":"服务","kind":"workload","targetKind":"host"}]`}},
 		{"普通文件", map[string]string{"api/nested/install.sh": directoryScript}},
 		{"", map[string]string{"manifest-v2.json": "{", "api/deployment.yaml": directoryYAML}},
 		{"空文件", map[string]string{"api/app.jar": "", "api/install.sh": directoryScript}},

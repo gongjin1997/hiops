@@ -33,8 +33,9 @@ func (p ParamDefinition) IsSensitive() bool {
 // CheckSpec defines a service health check shipped with a product version.
 type CheckSpec struct {
 	Name            string `json:"name"`
-	Kind            string `json:"kind"`      // "http", "tcp", "process", "script"
-	Execution       string `json:"execution"` // "platform" or "node"
+	Kind            string `json:"kind" enum:"http,tcp,process,script,workload,connection"`
+	Execution       string `json:"execution" enum:"platform,node"`
+	TargetKind      string `json:"targetKind,omitempty" enum:"host,container" label:"适用部署方式"`
 	Target          string `json:"target"`
 	ExpectedCode    int    `json:"expectedCode,omitempty"`
 	ExpectedContent string `json:"expectedContent,omitempty"`

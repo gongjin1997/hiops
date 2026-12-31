@@ -25,7 +25,15 @@ const version = {
       deployMode: 'container',
       defaultReplicas: 2,
       deployTimeoutSeconds: 600,
-      checks: [{ name: '启动就绪', kind: 'http', execution: 'node', target: '/readiness' }],
+      checks: [
+        {
+          name: '启动就绪',
+          kind: 'http',
+          execution: 'platform',
+          target: 'https://gateway/readiness',
+          timeoutSeconds: 10,
+        },
+      ],
     },
     {
       name: 'order',
@@ -37,7 +45,35 @@ const version = {
       artifactRefs: ['order.jar'],
       defaultReplicas: 1,
       deployTimeoutSeconds: 600,
-      checks: [],
+      checks: [
+        {
+          name: '订单进程',
+          kind: 'process',
+          execution: 'node',
+          target: 'java',
+          targetKind: 'host',
+          timeoutSeconds: 15,
+        },
+        {
+          name: '实例就绪',
+          kind: 'workload',
+          execution: 'platform',
+          target: '',
+          targetKind: 'container',
+          timeoutSeconds: 10,
+        },
+        {
+          name: '服务健康',
+          kind: 'http',
+          execution: 'platform',
+          target: 'https://gateway/ready',
+          expectedCode: 200,
+          expectedContent: 'ready',
+          retries: 2,
+          intervalSeconds: 1,
+          timeoutSeconds: 10,
+        },
+      ],
     },
   ],
 }
@@ -414,4 +450,20 @@ it('版本内核对双模式服务的主机模板和容器清单，步骤直接�
   expect(screen.getByText('order.jar')).toBeTruthy()
   expect(screen.getByText('order.yml')).toBeTruthy()
   expect(inventories).toEqual([])
+})
+
+it('筛到一个服务仍能区分主机、容器和共用的检查，重试按引入时的有效值显示', async () => {
+  mount({ tab: 'checks?service=order' })
+  const check = async (name: string) => within((await screen.findByText(name)).closest('tr')!)
+  const host = await check('订单进程')
+  expect(host.getByText('主机')).toBeTruthy()
+  expect(host.getByText('超时 15 秒')).toBeTruthy()
+  const container = await check('实例就绪')
+  expect(container.getByText('Kubernetes')).toBeTruthy()
+  expect(container.getByText('已部署的工作负载')).toBeTruthy()
+  const common = await check('服务健康')
+  expect(common.getByText('主机或 Kubernetes')).toBeTruthy()
+  expect(common.getByText('200 · ready')).toBeTruthy()
+  expect(common.getByText(/每 1 秒重试，最多 2 次/)).toBeTruthy()
+  expect(screen.queryByText('启动就绪')).toBeNull()
 })

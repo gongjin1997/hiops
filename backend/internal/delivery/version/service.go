@@ -18,12 +18,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // Options configures the Product Version service (P5-16).
@@ -360,6 +360,9 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		if err = prepareBundle(ctx, raw, manifest, consumers); err != nil {
 			return httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
 		}
+	}
+	if err := manifest.validateCheckTargets(); err != nil {
+		return err
 	}
 	return manifest.validateScriptRules()
 }

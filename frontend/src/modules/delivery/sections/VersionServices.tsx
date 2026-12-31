@@ -213,12 +213,17 @@ function Services({
 }
 
 type Selection = { services: ServiceSpec[]; filter: FilterDef }
-type CheckRow = CheckSpec & { service: string; key: string }
+type CheckRow = CheckSpec & { context: string; key: string }
 function Checks({ services, filter }: Selection) {
   const rows = services.flatMap((s) =>
     (s.checks ?? []).map((check, index) => ({
       ...check,
-      service: s.name,
+      context: [
+        !filter.value && s.name,
+        s.deployMode === 'dual' && V.mode[check.targetKind ?? 'dual'],
+      ]
+        .filter(Boolean)
+        .join(' · '),
       key: `${s.name}:${index}`,
     })),
   )
@@ -229,7 +234,7 @@ function Checks({ services, filter }: Selection) {
       render: (_, r) => (
         <div>
           {r.name}
-          {!filter.value && <div className="text-13 text-muted-foreground">{r.service}</div>}
+          {r.context && <div className="text-13 text-muted-foreground">{r.context}</div>}
         </div>
       ),
     },
@@ -247,24 +252,30 @@ function Checks({ services, filter }: Selection) {
       width: 80,
       render: (_, r) => labelOf(C.execution, r.execution, 'delivery.checkExec'),
     },
-    { key: 't', title: C.checkCols.target, render: (_, r) => <Mono>{r.target}</Mono> },
+    {
+      key: 't',
+      title: C.checkCols.target,
+      render: (_, r) =>
+        r.target ? (
+          <Mono>{r.target}</Mono>
+        ) : r.kind === 'connection' ? (
+          C.databaseBinding
+        ) : (
+          C.appliedWorkload
+        ),
+    },
     {
       key: 'exp',
       title: C.checkCols.expect,
-      width: 72,
       render: (_, r) =>
-        r.expectedCode ? (
-          <Mono>{String(r.expectedCode)}</Mono>
-        ) : (
-          r.expectedContent || msg.common.empty
-        ),
+        [r.expectedCode, r.expectedContent].filter(Boolean).join(' · ') || msg.common.empty,
     },
     {
       key: 'tm',
       title: C.timing,
       width: 172,
       render: (_, r) =>
-        C.timingValue(r.startupWaitSeconds ?? 0, r.intervalSeconds ?? 5, r.timeoutSeconds ?? 10),
+        C.timingValue(r.startupWaitSeconds, r.retries, r.intervalSeconds, r.timeoutSeconds),
     },
   ]
 

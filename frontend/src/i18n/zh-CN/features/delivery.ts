@@ -1,5 +1,5 @@
 // 交付管理（页面设计「交付管理」产品版本、工程参数）。
-import type { ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
+import type { CheckSpec, ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
 
 export const delivery = {
   sections: { projects: '工程列表', planning: '现场规划', ledger: '交付台账' },
@@ -724,8 +724,14 @@ export const delivery = {
       process: '进程',
       script: '登记脚本',
       workload: '工作负载',
-    } as Record<string, string>,
-    execution: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
+      connection: '数据库连接',
+    } satisfies Record<CheckSpec['kind'], string>,
+    databaseBinding: '规划中的连接',
+    appliedWorkload: '已部署的工作负载',
+    execution: { platform: '平台侧', node: '节点侧' } satisfies Record<
+      CheckSpec['execution'],
+      string
+    >,
     checksEmpty: '还没有配置检查项',
     instanceCols: {
       target: '主机或工作负载',
@@ -821,8 +827,15 @@ export const delivery = {
       database: '数据库',
       external: '外部',
     } as Record<string, string>,
-    timing: '启动时控',
-    timingValue: (d: number, i: number, t: number) => `等 ${d} 秒，隔 ${i} 秒，超时 ${t} 秒`,
+    timing: '等待与重试',
+    timingValue: (delay = 0, retries = 0, interval = 0, timeout = 0) =>
+      [
+        delay && `等待 ${delay} 秒`,
+        retries && `每 ${interval} 秒重试，最多 ${retries} 次`,
+        timeout && `超时 ${timeout} 秒`,
+      ]
+        .filter(Boolean)
+        .join('，'),
     facts: {
       app: '应用标识',
       replicas: '默认实例数',

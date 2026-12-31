@@ -1,6 +1,7 @@
 package version
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,7 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 	}
 	m := ManifestV2{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
 	shared := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == directoryTemplate && e.Type().IsRegular() })
+	remaining := int64(maxVersionFileBytes)
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == directoryTemplate && shared {
@@ -63,7 +65,7 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 		if err != nil {
 			return nil, httpx.Rejection(fmt.Sprintf("无法读取服务目录 %s", name))
 		}
-		if err = m.addServiceFiles(root, name, items, shared); err != nil {
+		if err = m.addServiceFiles(root, name, items, shared, &remaining); err != nil {
 			return nil, err
 		}
 	}
@@ -89,7 +91,7 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 	return json.Marshal(m)
 }
 
-func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirEntry, shared bool) error {
+func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirEntry, shared bool, remaining *int64) error {
 	service := ServiceSpec{Name: name, App: m.Product}
 	reject := func(reason string) error {
 		return httpx.Rejection(fmt.Sprintf("服务 %s，%s。可整理目录或改用 manifest-v2.json", name, reason))
@@ -103,6 +105,15 @@ func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirE
 			return reject("只支持直接放在服务目录里的普通文件")
 		}
 		switch file {
+		case "checks.json":
+			data, err := readKitText(root, key, *remaining)
+			if err != nil {
+				return err
+			}
+			*remaining -= int64(len(data))
+			if httpx.StrictJSON(bytes.NewReader(data), &service.Checks) != nil || service.Checks == nil {
+				return reject("checks.json 需要填写与清单 checks 字段一致的检查项数组")
+			}
 		case "init.sql":
 			service.SQLFile = key
 		case "rollback.sql":

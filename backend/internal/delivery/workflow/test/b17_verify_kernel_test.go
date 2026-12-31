@@ -162,7 +162,8 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 
 	// ---- Case 3: Container service with process check fails "容器服务不支持该检查种类" ----
 	k8sYAML := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-k8s\n"
-	relK8s := sampleproduct.WriteManifest(t, h.KitRoot, "b17/k8s-1.0.0", map[string]any{
+	checks := []map[string]any{{"name": "bad-container-proc", "kind": "process", "execution": "node", "target": "nginx", "timeoutSeconds": 10}}
+	manifest := map[string]any{
 		"formatVersion": 2,
 		"product":       "b17-k8s",
 		"name":          "容器不支持检查种类测试",
@@ -174,14 +175,20 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 			{
 				"name": "web-k8s", "app": "b17-k8s", "tier": "M3", "deployMode": "container",
 				"containerManifest": "web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 60,
-				"checks": []map[string]any{
-					{"name": "bad-container-proc", "kind": "process", "execution": "node", "target": "nginx", "timeoutSeconds": 10},
-				},
+				"checks": checks,
 			},
 		},
-	}, map[string]string{"dummy.conf": art, "web.yaml": k8sYAML})
+	}
+	writeK8s := func() string {
+		return sampleproduct.WriteManifest(t, h.KitRoot, "b17/k8s-1.0.0", manifest, map[string]string{"dummy.conf": art, "web.yaml": k8sYAML})
+	}
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": writeK8s()}, http.StatusUnprocessableEntity, nil)
+	checks[0] = map[string]any{"name": "服务就绪", "kind": "workload"}
+	relK8s := writeK8s()
 	var vK8s version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relK8s}, http.StatusCreated, &vK8s)
+	// 另验持久化的检查声明损坏时不会在执行端被当作通过。
+	planExec(t, h.DB, `UPDATE delivery_version_services SET checks='[{"name":"bad-container-proc","kind":"process","execution":"node","target":"nginx"}]' WHERE version_id=$1`, vK8s.ID)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_kind,target_key,version_id,version)
  VALUES ($1,'b17-k8s','web-k8s','container','container:b17-k8s/web-k8s',$2,$3)`, h.EnvID, vK8s.ID, vK8s.Version)
 	var pK8s workflow.Project
@@ -347,5 +354,48 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	var count int
 	if err = env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE environment_id=$1 AND run_id=$2`, h.EnvID, req.RunID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("invalid check wrote a job: %d %v", count, err)
+	}
+}
+
+// 两种方式并存，版本、副本数、端口相同，也不能合并到同一批检查。
+func TestDualServiceVerificationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ready"))
+	}))
+	defer probe.Close()
+	checks, err := json.Marshal([]version.CheckSpec{
+		{Name: "节点", Kind: "tcp", Execution: "node", Target: probe.Listener.Addr().String()},
+		{Name: "集群", Kind: "http", TargetKind: "container", Target: probe.URL + "/container", ExpectedContent: "ready"},
+		{Name: "共用", Kind: "http", Target: probe.URL + "/shared", ExpectedContent: "ready"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const src = "orders/1.0"
+	sampleproduct.WriteKitFiles(t, h.KitRoot, src, map[string]string{
+		"api/order.jar": "jar", "api/install.sh": "echo ready\n", "api/checks.json": string(checks),
+		"api/deployment.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: gateway}\n",
+	})
+	var v version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: src}, 201, &v)
+	for kind, target := range map[string]string{"host": h.Agents[0].Name, "container": "container:orders/api"} {
+		h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v.Product, ServiceName: "api", TargetKind: kind, TargetKey: target, RunningReplicas: 1, VersionID: v.ID, Version: v.Version})
+	}
+	var p workflow.Project
+	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	h.API("POST", path, map[string]any{"name": "订单调测", "product": v.Product, "scenario": workflow.ScenarioDialingTest}, 201, &p)
+	h.API("POST", path+"/"+p.ID+"/plan", map[string]any{}, 200, nil)
+	p = verifyAndWaitSettled(t, h, p.ID, 30*time.Second)
+	if p.Status != workflow.StatusPendingAcceptance || p.Summary == nil || p.Summary.ChecksPassed != 2 || len(p.PlanItems) != 2 {
+		t.Fatalf("status=%s summary=%+v items=%+v", p.Status, p.Summary, p.PlanItems)
+	}
+	for _, it := range p.PlanItems {
+		want := map[string]string{"host": "节点", "container": "集群"}[it.TargetKind]
+		d := it.CheckDetails
+		if d == nil || d.TotalChecks != 2 || len(d.Checks) != 2 || d.Checks[0].Name != want || d.Checks[1].Name != "共用" {
+			t.Fatalf("target=%s checks=%+v", it.TargetKey, d)
+		}
 	}
 }

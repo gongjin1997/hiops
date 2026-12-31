@@ -172,7 +172,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 			writes.removed = append(writes.removed, it.ID)
 			continue
 		}
-		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName}
+		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName, TargetKind: it.TargetKind}
 		key := groupKey{ref, it.Replicas, it.Port}
 		g := groupIdx[key]
 		if g == nil {
@@ -198,7 +198,6 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		return Project{}, planWriteError()
 	}
 
-	cancelFalse := false
 	var verifySteps []execution.StepSpec
 	var databases []string
 	for groupIndex, g := range groups {
@@ -241,24 +240,12 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 				inputObj["connection"] = def.Connection
 			}
 			rawIn, _ := json.Marshal(inputObj)
-			stepTimeout := ck.TimeoutSeconds + 30
-			if stepTimeout < 30 {
-				stepTimeout = 30
-			}
 			verifySteps = append(verifySteps, execution.StepSpec{
 				Key:          stepKey,
 				Name:         fmt.Sprintf("验证 %s · %s", g.ServiceName, ck.Name),
 				ExecutorType: "serviceCheck",
 				Input:        rawIn,
-				Policy: execution.StepPolicy{
-					RetryCount:              ck.Retries,
-					RetryIntervalSeconds:    ck.IntervalSeconds,
-					StartAfterSeconds:       ck.StartupWaitSec,
-					TimeoutSeconds:          stepTimeout,
-					OnFailure:               execution.OnFailureContinue,
-					FailureTolerancePercent: 100,
-					CancelOthersOnFailure:   &cancelFalse,
-				},
+				Policy:       ck.StepPolicy(),
 			})
 		}
 	}

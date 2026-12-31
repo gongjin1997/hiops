@@ -169,7 +169,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 func (pv ProductVersion) RequiresHostPort(svc ServiceSpec, rollback bool) bool {
 	const ref = "${HIOPS_PORT}"
 	for _, check := range svc.Checks {
-		if strings.Contains(check.Target, ref) {
+		if check.AppliesTo("host") && strings.Contains(check.Target, ref) {
 			return true
 		}
 	}

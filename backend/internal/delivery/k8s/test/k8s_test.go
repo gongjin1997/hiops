@@ -191,7 +191,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 		for i := range m.Services {
 			if m.Services[i].Name == "gateway-k8s" {
 				m.Services[i].DeployMode = "dual"
-				m.Services[i].Checks = []version.CheckSpec{{Name: "核对网关", Kind: "http", Execution: "platform", Target: probe.URL, ExpectedCode: 200, ExpectedContent: "gateway-ready", TimeoutSeconds: 5}}
+				m.Services[i].Checks = []version.CheckSpec{{Name: "仅主机检查", Kind: "process", Target: "java"}, {Name: "核对网关", Kind: "http", Execution: "platform", Target: probe.URL, ExpectedCode: 200, ExpectedContent: "gateway-ready", TimeoutSeconds: 5}}
 			}
 		}
 		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
