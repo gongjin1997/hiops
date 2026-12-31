@@ -135,6 +135,7 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 
 func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	testkit.AddEnvironment(t, h.DB, "different")
 	for _, action := range []string{"accept", "abandon", "verify"} {
 		for _, tc := range []struct{ name, binding, kind, state string }{
 			{"missing plan", "execution_run_id", "delivery_plan", ""},
