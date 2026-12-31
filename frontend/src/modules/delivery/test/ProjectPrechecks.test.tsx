@@ -201,6 +201,17 @@ afterEach(() => {
 })
 
 describe('工作台按版本检查', () => {
+  it.each(['host', 'container', 'database'] as const)(
+    '仅主机操作说明端口冲突和机器资源检查的边界 %s',
+    async (targetKind) => {
+      vi.mocked(fetch).mockImplementation(async () => noCheck())
+      mount(project({ planItems: [planItem(1, versionA, { targetKind })] }))
+      await screen.findByText('还没有执行部署前检查')
+      expect(!!screen.queryByText(/实际端口占用/)).toBe(targetKind === 'host')
+      expect(screen.queryByText(/规划中）/)).toBeNull()
+    },
+  )
+
   it('按计划顺序、当前工程与环境、有效动作筛选，版本同名也分别检查', () => {
     const selected = projectPrechecks(
       project({

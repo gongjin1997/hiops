@@ -62,60 +62,60 @@ func scenarioStep(key, label, description string, children ...StepTemplate) Step
 	return StepTemplate{Key: key, Label: label, Description: description, Children: children}
 }
 
+func deliveryStage(title, action, description string) StepTemplate {
+	return scenarioStep("execute", title, description,
+		scenarioStep("deploy_run", action, description),
+		scenarioStep("verify", "服务调测", "执行本次服务的检查项，没有适用检查的实例直接进入验收"),
+	)
+}
+
+var acceptanceStep = scenarioStep("accept", "验收", "核对执行结果、检查项和豁免理由。验收报告生成后不能修改")
+
 // 场景定义决定创建页的阶段预览、工程进度和详情页的步骤树。
 var scenarioRegistry = []ScenarioDefinition{
 	{
 		Code:            ScenarioDeploy,
 		RequiresVersion: true,
 		Label:           "全量部署",
-		Description:     "基于产品版本与部署规划，按向导完成新站点的全量部署与验收",
+		Description:     "在当前环境部署所选版本的全部或部分服务",
 		Steps: []StepTemplate{
 			scenarioStep("site_plan_params", "部署规划", "确认服务范围、部署目标和参数，生成部署计划"),
 			scenarioStep("precheck", "计划与预检", "核对服务顺序与目标，检查节点、端口、数据库连接与证书"),
-			scenarioStep("execute", "部署与调测", "在统一执行内核上按依赖图或 M1→M2→M3 顺序执行部署，并运行服务检查",
-				scenarioStep("deploy_run", "分层服务部署", "按版本依赖或 M1/M2 串行失败即停、M3 并行策略执行部署"),
-				scenarioStep("verify", "服务全量调测", "执行版本与环境定义的服务健康检查项"),
-			),
-			scenarioStep("accept", "验收", "汇总计划项执行结果、检查结果与豁免依据，由后端校验门控并固化不可变验收报告"),
+			deliveryStage("部署与调测", "分层服务部署", "按服务依赖和层级安装，再核对已部署的实例"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:            ScenarioUpgrade,
 		RequiresVersion: true,
 		Label:           "补丁升级",
-		Description:     "基于现网台账与目标版本差异，仅升级发生变化的服务（可选强制重装）",
+		Description:     "将现网与目标版本对比，只升级有变化的服务，也可指定重装",
 		Steps: []StepTemplate{
 			scenarioStep("site_plan_params", "升级规划", "选择升级范围，核对目标、规格与新增参数，生成升级计划"),
 			scenarioStep("precheck", "计划与预检", "核对现网与目标版本的差异，检查升级目标和连接"),
-			scenarioStep("execute", "升级与调测", "仅对发生变化的服务执行升级部署并验证服务健康",
-				scenarioStep("deploy_run", "服务升级部署", "按依赖顺序执行变更服务的升级"),
-				scenarioStep("verify", "服务调测", "验证已升级服务的运行状态"),
-			),
-			scenarioStep("accept", "验收", "固化不可变升级验收报告并核对现网台账版本更新"),
+			deliveryStage("升级与调测", "服务升级部署", "按计划升级有变化的服务和指定重装的实例"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:        ScenarioScaleOut,
 		Label:       "规格扩容",
-		Description: "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
+		Description: "为现网服务增加主机或容器副本，调整运行规格",
 		Steps: []StepTemplate{
 			scenarioStep("site_plan_params", "扩容规划", "核对需要增加的主机或副本和服务参数，生成扩容计划"),
 			scenarioStep("precheck", "计划与预检", "核对新增主机或副本的变化，检查节点和连接"),
-			scenarioStep("execute", "执行与调测", "仅在新增节点/变更容器副本上执行扩容并运行服务调测",
-				scenarioStep("deploy_run", "服务扩容部署", "在新增主机或容器集群上执行扩容"),
-				scenarioStep("verify", "服务调测", "检查扩容后服务实例健康状态"),
-			),
-			scenarioStep("accept", "验收", "生成不可变扩容验收报告并确认现网台账包含新实例"),
+			deliveryStage("执行与调测", "服务扩容部署", "在新增主机上安装服务，或调整容器副本和规格"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:        ScenarioDialingTest,
 		Label:       "服务调测",
-		Description: "不执行安装或升级，快速校验现网各服务实例的健康检查项",
+		Description: "检查现网服务的运行状态，保持当前部署不变",
 		Steps: []StepTemplate{
 			scenarioStep("scene_confirm", "调测范围", "选择需要调测的服务并生成仅检查计划"),
 			scenarioStep("execute", "服务调测", "批量执行所有选定服务的健康检查项"),
-			scenarioStep("accept", "验收", "汇总调测通过率与豁免项，生成调测验收报告"),
+			scenarioStep("accept", "验收", "核对检查结果和豁免理由。调测验收报告生成后不能修改"),
 		},
 	},
 	{
@@ -124,12 +124,9 @@ var scenarioRegistry = []ScenarioDefinition{
 		Description: "把服务实例回退到现网台账中记录的上一个已运行版本并重新验证",
 		Steps: []StepTemplate{
 			scenarioStep("scene_confirm", "回滚范围", "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划"),
-			scenarioStep("precheck", "回滚前检查", "验证上一版本脚本登记与目标节点在线可用性"),
-			scenarioStep("execute", "回滚与调测", "按依赖逆序/版本策略回退服务版本，随后运行服务调测",
-				scenarioStep("deploy_run", "服务回滚部署", "按上一版本模板与制品执行回滚"),
-				scenarioStep("verify", "服务调测", "验证回滚后的服务健康状态"),
-			),
-			scenarioStep("accept", "验收", "核对现网台账已回到上一版本并固化回滚验收报告"),
+			scenarioStep("precheck", "回滚前检查", "检查目标实例以及上一版本需要的脚本和连接"),
+			deliveryStage("回滚与调测", "服务回滚部署", "按计划把每个实例恢复到上一个运行版本"),
+			acceptanceStep,
 		},
 	},
 }
@@ -365,18 +362,14 @@ func (ec EvalContext) verificationFailure() string {
 // Both a deployment's verification step and standalone dialing use the
 // current check results. A settled failure must not mask pending receipts.
 func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
-	active, waiting, failure := "服务健康检查正在内核中异步执行", "请先执行服务调测检查", "存在 %d 项服务检查失败"
-	if ec.Project.Scenario == ScenarioDialingTest {
-		active, waiting, failure = "服务调测正在内核中执行", "尚未执行服务调测", "存在 %d 项调测失败"
-	}
 	switch {
 	case ec.Project.Status == StatusVerifying:
-		node.Status, node.GateReason = StepStatusActive, active
+		node.Status, node.GateReason = StepStatusActive, "正在执行服务调测"
 	case missingExecutionSnapshot(ec.Project, ec.PlanItems):
 		node.Status, node.GateReason = StepStatusBlocked, missingVerificationSnapshot
 	case ec.Summary.ChecksFailed > 0:
 		node.Status = StepStatusFailed
-		node.GateReason = withDetail(fmt.Sprintf(failure, ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
+		node.GateReason = withDetail(fmt.Sprintf("%d 项服务检查失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 	case ec.Project.Status == StatusVerifyFailed:
 		node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
 	case checksDone && hasPlan && !ec.Summary.hasChecks():
@@ -384,7 +377,7 @@ func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
 	case checksDone && hasPlan:
 		node.Status, node.GateSatisfied = StepStatusDone, true
 	default:
-		node.Status, node.GateReason = StepStatusPending, waiting
+		node.Status, node.GateReason = StepStatusPending, "请执行服务调测"
 	}
 }
 
@@ -473,7 +466,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateSatisfied = true
 		default:
 			node.Status = StepStatusPending
-			node.GateReason = "尚未启动服务部署执行"
+			node.GateReason = "请先开始执行部署"
 		}
 	case "verify":
 		ec.evaluateChecks(node, hasPlan, checksDone)

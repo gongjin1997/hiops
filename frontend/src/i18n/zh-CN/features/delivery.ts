@@ -84,7 +84,6 @@ export const delivery = {
     noVersions: '版本库里还没有可用的版本',
     product: '产品',
     flowTitle: '工程会经过这些步骤',
-    flowNote: '步骤由场景决定；每一步做完、检查通过后才能进入下一步。',
     productRequired: '请选择现网产品',
     noScenarios: '没有可用的交付场景',
     descriptionTooLong: '描述不能超过 500 个字',
@@ -301,9 +300,8 @@ export const delivery = {
     emptyPlan: '当前工程没有可规划的服务',
   },
   precheck: {
-    intro:
-      '先生成执行计划，再做检查。未通过时请修复后重查。证书有效期、数据库连通性、端口冲突和节点离线问题可按提示逐项豁免。',
-    notCheckedNote: '未检查：磁盘、内存、端口占用（规划中）',
+    waivers: '证书有效期、数据库连通性、端口冲突和节点离线问题可按提示逐项豁免。',
+    hostScope: '端口检查只比对部署规划和现网记录。请在主机上核对实际端口占用、磁盘和内存。',
     run: '执行检查',
     rerun: '重新检查',
     planPreview: '计划预览',

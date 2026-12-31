@@ -74,6 +74,14 @@ func TestDeliveryStepContract(t *testing.T) {
 		var keys []string
 		for _, step := range def.Steps {
 			keys = append(keys, step.Key)
+			if step.Key == "execute" && def.Code != workflow.ScenarioDialingTest {
+				if len(step.Children) != 2 || step.Children[0].Key != "deploy_run" || step.Children[1].Key != "verify" || step.Children[1].Label != "服务调测" {
+					t.Errorf("%s: unexpected execution steps %+v", def.Code, step.Children)
+				}
+			}
+			if step.Key == "accept" && !strings.Contains(step.Description, "验收报告") {
+				t.Errorf("%s: missing report reminder", def.Code)
+			}
 		}
 		if !slices.Equal(keys, expected) || len(def.Steps[0].Children) != 0 || len(def.Steps[1].Children) != 0 {
 			t.Fatalf("unexpected stages for %s: %v", def.Code, keys)

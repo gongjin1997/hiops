@@ -324,10 +324,10 @@ function PrecheckStep({
           canExec={canCheck && !missing.length}
         />
       ))}
-      <Hint>
-        {canCheck && !missing.length && D.precheck.intro}
-        {D.precheck.notCheckedNote}
-      </Hint>
+      {canCheck && !missing.length && <Hint>{D.precheck.waivers}</Hint>}
+      {rows.some((r) => r.targetKind === 'host' && r.action !== 'skip') && (
+        <Hint>{D.precheck.hostScope}</Hint>
+      )}
     </>
   )
   const plan = <PlanPreview env={env} project={project} rows={rows} blocked={scope.blocked} />

@@ -195,7 +195,6 @@ function CreateForm({
                   stage.description,
               }))}
             />
-            <span className="text-13 text-muted-foreground">{C.flowNote}</span>
           </AsideSection>
           {needsVersion ? (
             <AsideSection title={C.versionTitle}>
