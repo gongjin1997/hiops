@@ -1255,13 +1255,14 @@ func TestLedgerNullPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].ID != "report-001" || page.Items[0].AcceptedAt.IsZero() || page.Items[0].SignedAt != nil {
 		t.Fatalf("未签字回滚报告的时间错误: %+v", page.Items)
 	}
-	// 关联编号存在但环境不一致时，不应读取另一环境的工程信息。
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('mismatch',$1,'other','other','deploy','accepted')`, f.other)
-	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('wrong-scope','mismatch','main','different','deploy','digest','{}')`)
-	for _, route := range []string{envLedgerPath, allLedgerPath} {
-		if p := f.page("", route+"?product=different"); len(p.Items) != 0 {
-			t.Fatal("台账关联了其他环境的工程")
-		}
+	// 同一现场的台账可汇总多个环境，本环境列表不能带入其他环境的验收结果。
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('remote',$1,'other','different','deploy','accepted')`, f.other)
+	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('remote','remote',$1,'different','deploy','digest','{}')`, f.other)
+	if p := f.page("", envLedgerPath+"?product=different"); len(p.Items) != 0 {
+		t.Fatal("台账关联了其他环境的工程")
+	}
+	if p := f.page("", allLedgerPath+"?product=different"); len(p.Items) != 1 || p.Items[0].EnvID != f.other || p.Items[0].ID != "remote" {
+		t.Fatal("现场台账没有按原环境显示验收结果")
 	}
 }
 

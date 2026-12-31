@@ -317,13 +317,13 @@ func TestOverviewAttentionAccessPostgres(t *testing.T) {
 func TestOverviewAttentionFiltersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env := h.EnvID
-	for _, id := range []string{"take", "waived", "accepted", "abandoned", "wrong-env", "other-action", "automatic", "not-yet", "gone", "stale-id", "stale-version", "stale-digest", "unconfirmed", "container", "other-product", "moved", "other-kind"} {
+	for _, id := range []string{"take", "waived", "accepted", "abandoned", "other-action", "automatic", "not-yet", "gone", "stale-id", "stale-version", "stale-digest", "unconfirmed", "container", "other-product", "moved", "other-kind"} {
 		seedRemoval(t, h, env, "p-"+id, id, id)
 	}
+	seedRemoval(t, h, "main", "p-wrong-env", "wrong-env", "wrong-env")
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET status='accepted' WHERE id='p-accepted';
  UPDATE delivery_v2_projects SET status='abandoned' WHERE id='p-abandoned';
  UPDATE delivery_v2_plan_items SET waived=true WHERE id='waived';
- UPDATE delivery_v2_plan_items SET environment_id='main' WHERE id='wrong-env';
  UPDATE delivery_v2_plan_items SET action='install' WHERE id='other-action';
  UPDATE delivery_v2_plan_items SET script_name='uninstall' WHERE id='automatic';
  UPDATE delivery_v2_plan_items SET execution_status='pending' WHERE id='not-yet';

@@ -371,8 +371,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	})
 	t.Run("foreign item", func(t *testing.T) {
 		seed(t, "foreign")
-		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET environment_id='other' WHERE id='foreign'")
-		if err := confirm("foreign"); err == nil {
+		if _, err := svc.ConfirmItemRemoved(ctx, "main", "foreign", workflow.ActionRequest{PlanItemID: "foreign", Reason: "机房下线"}, "tester", "操作员", "user"); err == nil {
 			t.Error("accepted another environment's item")
 		}
 		read(t, "foreign", false)
@@ -471,8 +470,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					seed(t, id, "failed", "pending")
 				}
 				if state == "foreign" {
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET environment_id='other' WHERE id=$1", id)
-					if err := apply(id, mode, "首次说明"); err == nil {
+					if _, err := svc.SkipOrWaiveItem(ctx, "main", id, mode, workflow.ActionRequest{PlanItemID: id, Reason: "首次说明"}, "tester", "操作员", "user"); err == nil {
 						t.Error("accepted another environment's item")
 					}
 					read(t, id, mode, false)

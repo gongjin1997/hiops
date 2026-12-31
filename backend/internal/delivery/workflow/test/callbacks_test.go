@@ -138,7 +138,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			case "other run":
 				target.RunID = "old-run"
 			case "other environment":
-				setup = "UPDATE delivery_v2_plan_items SET environment_id='another-env' WHERE id='i'"
+				r.EnvID = "main"
 			case "no owner":
 				r.SourceRef = ""
 			case "padded owner":

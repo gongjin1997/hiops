@@ -259,7 +259,8 @@ CREATE TABLE delivery_v2_projects (
  finished_at timestamptz,
  param_snapshot_id text NOT NULL DEFAULT '',
  verify_run_id text NOT NULL DEFAULT '',
- UNIQUE (environment_id, name)
+ UNIQUE (environment_id, name),
+ UNIQUE (environment_id, id)
 );
 CREATE INDEX ON delivery_v2_projects (environment_id, created_at DESC, id);
 CREATE INDEX ON delivery_v2_projects (product, target_version, created_at DESC);
@@ -279,8 +280,9 @@ CREATE INDEX ON delivery_v2_param_snapshots (project_id, created_at DESC, id);
 -- 工程计划里的每一项。
 CREATE TABLE delivery_v2_plan_items (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
+ project_id text NOT NULL,
  environment_id text NOT NULL,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
  seq integer NOT NULL DEFAULT 0,
  service_name text NOT NULL,
  target_key text NOT NULL,
@@ -393,8 +395,9 @@ CREATE VIEW delivery_precheck_projects AS
 -- 步骤的豁免。
 CREATE TABLE delivery_v2_step_waivers (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
+ project_id text NOT NULL,
  environment_id text NOT NULL,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
  step_key text NOT NULL,
  plan_item_id text NOT NULL DEFAULT '',
  reason text NOT NULL,
@@ -407,8 +410,9 @@ CREATE INDEX ON delivery_v2_step_waivers (project_id, created_at);
 -- 工程过程的事件。
 CREATE TABLE delivery_v2_events (
  seq bigserial PRIMARY KEY,
- project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
+ project_id text NOT NULL,
  environment_id text NOT NULL,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
  event_type text NOT NULL,
  step_key text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT '',
@@ -521,8 +525,9 @@ CREATE TABLE delivery_k8s_applied_snapshots (
 -- 验收报告，生成后不能改。
 CREATE TABLE delivery_acceptance_reports (
  id text PRIMARY KEY,
- project_id text NOT NULL UNIQUE REFERENCES delivery_v2_projects ON DELETE CASCADE,
+ project_id text NOT NULL UNIQUE,
  environment_id text NOT NULL,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
  product text NOT NULL,
  scenario text NOT NULL,
  version_id text NOT NULL DEFAULT '',

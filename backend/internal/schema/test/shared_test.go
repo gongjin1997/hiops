@@ -34,6 +34,13 @@ func TestSharedEnvironmentRowsPostgres(t *testing.T) {
 		exec("INSERT INTO config_items(environment_id,id,label_id,key,value) VALUES ($1,'1','red','db',$1)", env)
 		exec("INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by) VALUES ($1,'x.sql','a','b','a')", env)
 	}
+	exec("INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('p','left','orders','orders','deploy','draft')")
+	fails("23503", "INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,service_name,target_key,action) VALUES ('i','right','p','api','host','install')")
+	fails("23503", "INSERT INTO delivery_v2_events(project_id,environment_id,event_type) VALUES ('p','right','started')")
+	fails("23503", "INSERT INTO delivery_v2_step_waivers(id,project_id,environment_id,step_key,reason,actor_id) VALUES ('w','p','right','step','test','actor')")
+	fails("23503", "INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES ('r','p','right','orders','deploy','d','{}')")
+	exec("INSERT INTO delivery_v2_events(project_id,environment_id,event_type) VALUES ('p','left','started')")
+	fails("23503", "UPDATE delivery_v2_projects SET environment_id='right' WHERE id='p'")
 	fails("23502", "INSERT INTO config_labels(id,name) VALUES ('missing','empty')")
 	fails("23505", "INSERT INTO config_labels(environment_id,id,name) VALUES ('left','other','prod')")
 	fails("23503", "INSERT INTO config_labels(environment_id,id,name) VALUES ('missing','red','prod')")
