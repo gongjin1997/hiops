@@ -126,6 +126,28 @@ func TestPreviewSnapshotsSearchPostgres(t *testing.T) {
 	t.Log("evidence page 12 and project name and snapshot ID agree, literal percent underscore and Unicode, project pointer change immediately rechecked")
 }
 
+func TestPreviewSnapshotsPartialRetryPostgres(t *testing.T) {
+	_, h, _ := snapshotFixture(t)
+	catalogExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,param_snapshot_id) VALUES
+ ('web','p-001',$1,'web','container:sample/web','container','upgrade','orphan-history'),
+ ('job','p-001',$1,'job','container:sample/job','container','upgrade','snap-001'),
+ ('host','p-001',$1,'web','node-b','host','upgrade','snap-001')`, h.EnvID)
+	path := snapshotURL(h) + "&q="
+	for _, q := range []string{"End %_Project", "orphan-history"} {
+		page := snapshotPage(t, h, path+url.QueryEscape(q))
+		if len(page.Items) != 1 || page.Items[0].ProjectID != "p-001" || page.Items[0].ParamSnapshotID != "orphan-history" {
+			t.Fatal("retained container lost its own deployment snapshot")
+		}
+	}
+	if len(snapshotPage(t, h, path+"snap-001").Items) != 0 {
+		t.Fatal("host retry replaced the container parameters")
+	}
+	catalogExec(t, h.DB, `UPDATE delivery_v2_plan_items SET param_snapshot_id='snap-001' WHERE id='web'`)
+	if len(snapshotPage(t, h, path+"snap-001").Items) != 1 || len(snapshotPage(t, h, path+"orphan-history").Items) != 0 {
+		t.Fatal("new container attempt did not replace the preview candidate")
+	}
+}
+
 func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	_, h, _ := snapshotFixture(t)
 	base := catalogURL(h, "web", "snapshots")
@@ -202,6 +224,7 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 	db, mux := minimalPreviewCatalog(t)
 	catalogExec(t, db, `CREATE TABLE delivery_v2_projects(id text,name text,environment_id text,product text,param_snapshot_id text,created_at timestamptz);
  CREATE TABLE delivery_v2_param_snapshots(id text,project_id text);
+ CREATE TABLE delivery_v2_plan_items(project_id text,environment_id text,service_name text,target_key text,target_kind text,param_snapshot_id text);
  INSERT INTO delivery_v2_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
  INSERT INTO delivery_v2_param_snapshots VALUES ('s1','p1'),('s2','p2');
  SET default_transaction_read_only=on`)
