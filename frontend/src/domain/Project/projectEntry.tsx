@@ -13,14 +13,15 @@ export const canCreateProject = (access: Access) =>
 export function projectLink(
   env: string,
   access: Access,
-  options: { versionId?: string; label?: string; className?: string },
+  options: { versionId?: string; label?: string; services?: readonly string[] },
 ) {
   if (!canCreateProject(access)) return null
-  const { versionId, label, className } = options
+  const { versionId, label, services } = options
   return (
-    <Button asChild className={className}>
-      <Link to={projectCreateHref(env, versionId)}>
-        {label ?? msg.delivery.create.deployVersion}
+    <Button asChild>
+      <Link to={projectCreateHref(env, versionId, services)}>
+        {label ??
+          (services?.length ? msg.delivery.params.redeploy : msg.delivery.create.deployVersion)}
       </Link>
     </Button>
   )

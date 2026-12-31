@@ -8,9 +8,7 @@ import { hueOf } from '@/lib/kind'
 import { resourceSummary } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
-import { canCreateProject } from '@/domain/Project/projectEntry'
-import { Link } from '@/lib/router'
-import { projectCreateHref } from '@/lib/env/product'
+import { projectLink } from '@/domain/Project/projectEntry'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
@@ -442,16 +440,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           )
         )}
         {names.length > 0 && (
-          <Notice
-            action={
-              !selected?.disabledAt &&
-              canCreateProject(perms) && (
-                <Button variant="outline" asChild>
-                  <Link to={projectCreateHref(env, activeVersionId, names)}>{P.redeploy}</Link>
-                </Button>
-              )
-            }
-          >
+          <Notice>
             {P.outdated(
               P.andMore([...new Set(outdated.flatMap((s) => s.changed))], P.paramUnit),
               P.andMore(names, P.serviceUnit),
@@ -502,9 +491,14 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   }
   const showDatabases = tab === 'plan' && databases.length > 0
   const showSuggestions = canWrite && !!suggested?.length
+  const deploy =
+    selected &&
+    !selected.disabledAt &&
+    !plan.isFetching &&
+    projectLink(env, perms, { versionId: selected.id, services: names })
   const sharedToolbar: ToolbarProps = {
     actions:
-      planReady && (showDatabases || showSuggestions) ? (
+      planReady && (showDatabases || showSuggestions || deploy) ? (
         <>
           {showDatabases && (
             <Button
@@ -525,6 +519,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
               {P.adoptCount(suggested.length)}
             </Button>
           )}
+          {deploy}
         </>
       ) : undefined,
     search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,

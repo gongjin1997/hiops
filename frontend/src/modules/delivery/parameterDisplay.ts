@@ -19,10 +19,19 @@ export function parameterDisplay(
       sensitive,
       hasValue: !!(current?.hasValue || d.hasDefault),
       value: '',
-      source: undefined,
+      source: current?.hasValue
+        ? msg.delivery.sections.planning
+        : d.hasDefault
+          ? P.versionDefault
+          : undefined,
     }
   if (current?.value?.trim())
-    return { sensitive, hasValue: true, value: current.value, source: undefined }
+    return {
+      sensitive,
+      hasValue: true,
+      value: current.value,
+      source: msg.delivery.sections.planning,
+    }
   if (!current && suggestion?.value?.trim())
     return {
       sensitive,

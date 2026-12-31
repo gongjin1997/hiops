@@ -3,9 +3,7 @@ import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
 import { useVersionImport } from '../sections/useVersionImport'
-import { projectLink } from '@/domain/Project/projectEntry'
 import { planHref } from '@/lib/env/product'
-import { usePermissions } from '@/lib/auth'
 import { VersionField } from '../sections/VersionField'
 import { useRequiredEnvId } from '@/lib/env'
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
@@ -61,7 +59,7 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'cat',
       title: P.historyCols.category,
-      width: 104,
+      width: 96,
       render: (_, r) => (
         <Tag hue={hueOf('param', r.category)}>
           {labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}
@@ -71,7 +69,7 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'sc',
       title: P.historyCols.scope,
-      width: 172,
+      width: 148,
       maxWidth: 300,
       ellipsis: true,
       render: (_, r) => {
@@ -114,7 +112,7 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'actor',
       title: P.historyCols.actor,
-      width: 104,
+      width: 96,
       render: (_, r) => r.actorName || r.actorId || msg.common.empty,
     },
   ]
@@ -144,6 +142,7 @@ function ParamHistory({ env }: { env: string }) {
       }}
       variant="bare"
       columns={historyCols}
+      flexMinWidth={144}
       data={history.data?.items}
       rowKey={(r) => r.id}
       query={history}
@@ -164,7 +163,6 @@ function Planning({ env, tab }: { env: string; tab: string }) {
   const id = query.get('versionId') ?? ''
   const panel = useSectionPanel(env, 'delivery.projects', 'planning')
   const navigate = useNavigate()
-  const perms = usePermissions(env)
   const history = tab === 'history'
   const versions = useVersionPage(env, '', '', { enabled: !history, versionId: id })
   const page = versions.data
@@ -197,11 +195,6 @@ function Planning({ env, tab }: { env: string; tab: string }) {
           history
           onChange={(next) => navigate(planHref(env, id || selected?.id, next))}
         />
-        {!history &&
-          selected &&
-          !selected.disabledAt &&
-          !versions.error &&
-          projectLink(env, perms, { versionId: selected.id, className: 'ml-auto' })}
       </div>
       {history ? (
         <ParamHistory env={env} />

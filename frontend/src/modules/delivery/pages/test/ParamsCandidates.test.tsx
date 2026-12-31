@@ -173,6 +173,7 @@ it('从现场规划交付时只带入当前环境、所选版本', async () => {
   mount({ grants: ['delivery.param:read', 'delivery.project:read', 'delivery.project:write'] })
   const link = await screen.findByRole('link', { name: '部署此版本' })
   expect(link.getAttribute('href')).toBe('/console/env/lab/delivery/projects/new?versionId=pv-1')
+  expect(screen.queryByRole('link', { name: P.redeploy })).toBeNull()
 })
 
 describe('工程参数的部署规划与服务候选', () => {
@@ -209,6 +210,7 @@ describe('工程参数的部署规划与服务候选', () => {
       grants: ['delivery.param:read', 'delivery.project:read', 'delivery.project:write'],
     })
     const link = await screen.findByRole('link', { name: P.redeploy })
+    expect(screen.queryByRole('link', { name: msg.delivery.create.deployVersion })).toBeNull()
     expect(link.getAttribute('href')).toBe(
       '/console/env/lab/delivery/projects/new?versionId=pv-1&service=auth-svc&service=order-api',
     )
@@ -221,7 +223,15 @@ describe('工程参数的部署规划与服务候选', () => {
   it.each(['versions', 'plan'])(
     '规划依赖读取失败时隐藏修改入口，重试成功后恢复 %s',
     async (kind) => {
-      const { qc } = mount({ tab: 'plan' })
+      const { qc } = mount({
+        tab: 'plan',
+        grants: [
+          'delivery.param:read',
+          'delivery.param:write',
+          'delivery.project:read',
+          'delivery.project:write',
+        ],
+      })
       const key =
         kind === 'plan'
           ? deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
@@ -243,10 +253,14 @@ describe('工程参数的部署规划与服务候选', () => {
       })
       const retry = await screen.findByRole('button', { name: msg.common.retry })
       expect(screen.queryByRole('button', { name: P.editBinding })).toBeNull()
+      expect(screen.queryByRole('link', { name: msg.delivery.create.deployVersion })).toBeNull()
       vi.mocked(fetch).mockResolvedValueOnce(Response.json(data))
       fireEvent.click(retry)
       await screen.findByText('order-api')
       expect(screen.getAllByRole('button', { name: P.editBinding }).length).toBeGreaterThan(0)
+      expect(
+        await screen.findByRole('link', { name: msg.delivery.create.deployVersion }),
+      ).toBeTruthy()
     },
   )
 
@@ -317,7 +331,8 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
     expect(router.state.location.search).toContain('before=older')
     fireEvent.click(screen.getByRole('button', { name: msg.common.prevPage }))
-    expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
+    const latest = await screen.findByText('LATEST_KEY')
+    expect(Number.parseInt(latest.closest('table')!.style.minWidth, 10)).toBeLessThanOrEqual(1006)
     fireEvent.click(screen.getByRole('button', { name: msg.common.nextPage }))
     expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
     expect(screen.getByText('erp / ' + P.tabs.environment)).toBeTruthy()
@@ -791,6 +806,7 @@ describe('工程参数的部署规划与服务候选', () => {
             type: 'string',
             defaultValue: '5000',
           },
+          { scope: 'service', service: 'auth-svc', key: 'MODE', type: 'string' },
         ],
         envId: 'lab',
         product: 'erp',
@@ -806,6 +822,7 @@ describe('工程参数的部署规划与服务候选', () => {
         ],
         parameters: [
           { key: 'PORT', service: 'auth-svc', scope: 'service', value: '  ', hasValue: true },
+          { key: 'MODE', service: 'auth-svc', scope: 'service', value: 'dev', hasValue: true },
         ],
       })
     })
@@ -813,6 +830,10 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(screen.queryByText(/node-a|node-b|node-c|hidden-node|7070|8080/)).toBeNull()
     const port = within(screen.getByText('PORT').closest('tr')!)
     expect(port.getByText('5000')).toBeTruthy()
+    expect(port.getByText(P.versionDefault)).toBeTruthy()
+    expect(
+      within(screen.getByText('MODE').closest('tr')!).getByText(msg.delivery.sections.planning),
+    ).toBeTruthy()
     expect(port.getByRole('button', { name: P.edit })).toBeTruthy()
   })
 
