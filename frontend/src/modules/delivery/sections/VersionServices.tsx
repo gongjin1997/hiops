@@ -108,6 +108,14 @@ function Services({
   const rows = services.filter(
     (s) => !kw || s.name.toLowerCase().includes(kw) || s.app.toLowerCase().includes(kw),
   )
+  const detailLink = (name: string, tab: keyof typeof C.tabs, text: string) => (
+    <NameLink to={serviceHref(env, versionId, tab, name)}>
+      {text}
+      <span className="sr-only">
+        {name} · {C.tabs[tab]}
+      </span>
+    </NameLink>
+  )
   const serviceCols: Column<ServiceSpec>[] = [
     { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
     {
@@ -134,21 +142,14 @@ function Services({
       key: 'checks',
       title: C.tabs.checks,
       width: 100,
-      render: (_, r) => (
-        <NameLink to={serviceHref(env, versionId, 'checks', r.name)}>
-          {C.tabs.checks} · {r.checks?.length ?? 0}
-        </NameLink>
-      ),
+      render: (_, r) =>
+        r.checks?.length ? detailLink(r.name, 'checks', C.viewChecks(r.checks.length)) : C.noChecks,
     },
     {
       key: 'instances',
       title: C.tabs.instances,
       width: 88,
-      render: (_, r) => (
-        <NameLink to={serviceHref(env, versionId, 'instances', r.name)}>
-          {C.tabs.instances}
-        </NameLink>
-      ),
+      render: (_, r) => detailLink(r.name, 'instances', msg.common.view),
     },
   ]
   return (

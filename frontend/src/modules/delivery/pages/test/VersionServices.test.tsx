@@ -423,10 +423,14 @@ it('版本页直接打开指定服务的检查与实例，查看定义时不请�
   const gateway = await screen.findByText('gateway')
   const service = within(gateway.closest('tr')!)
   expect(Number.parseInt(gateway.closest('table')!.style.minWidth, 10)).toBeLessThanOrEqual(690)
-  expect(service.getByRole('link', { name: '现网实例' })).toBeTruthy()
+  const live = service.getByRole('link', { name: /查看.*gateway.*现网实例/ })
+  expect(live.getAttribute('href')).toBe(
+    '/console/env/lab/delivery/versions/v1/instances?service=gateway',
+  )
+  expect(within(service.getByText('查看').closest('td')!).getByRole('link')).toBe(live)
   fireEvent.click(service.getByRole('button', { name: /展开服务详情/ }))
   expect(await screen.findByText('gw')).toBeTruthy()
-  const checks = service.getByRole('link', { name: /检查项/ })
+  const checks = service.getByRole('link', { name: /查看 1 项.*gateway.*检查项/ })
   expect(checks.getAttribute('href')).toBe(
     '/console/env/lab/delivery/versions/v1/checks?service=gateway',
   )
@@ -437,6 +441,18 @@ it('版本页直接打开指定服务的检查与实例，查看定义时不请�
   expect(await screen.findByText('容器 · gateway')).toBeTruthy()
   expect(screen.queryByText('host-1')).toBeNull()
   expect(inventories).toEqual(['?product=erp'])
+})
+
+it('服务没有配置检查时不显示通向空检查页的链接，仍能查看现网实例', async () => {
+  mount({
+    tab: 'services',
+    detail: { ...version, services: version.services.map((s) => ({ ...s, checks: [] })) },
+  })
+  const row = within((await screen.findByText('gateway')).closest('tr')!)
+  expect(row.getByText('未配置')).toBeTruthy()
+  expect(row.queryByRole('link', { name: /检查项/ })).toBeNull()
+  expect(row.getByRole('link', { name: /现网实例/ })).toBeTruthy()
+  expect(inventories).toEqual([])
 })
 
 it('双模式服务只有主机实例时保留节点安装版本，不展示没有目标的集群操作', async () => {

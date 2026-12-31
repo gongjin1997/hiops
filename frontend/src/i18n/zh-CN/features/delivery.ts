@@ -736,6 +736,8 @@ export const delivery = {
       string
     >,
     checksEmpty: '还没有配置检查项',
+    noChecks: '未配置',
+    viewChecks: (n: number) => `查看 ${n} 项`,
     instanceCols: {
       target: '部署目标',
       kind: '形态',
