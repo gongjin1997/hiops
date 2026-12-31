@@ -485,27 +485,51 @@ export function LogPane({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** 卡片里的分组标题，右侧可带操作。topic 是这一节在说什么，标题左边放它的图标色块；同一页的几节要写都写。 */
+/**
+ * 卡片里的分组标题，右侧可带操作。topic 是这一节在说什么，标题左边放它的图标色块；同一页的几节要写都写。
+ * 间距自己带：放在间距 16 的竖排里，离上一段 32，离自己的内容 12，一眼看得出标题属于下面那段。
+ */
 export function SectionTitle({
   children,
   extra,
+  hint,
   topic,
   id,
 }: {
   children: React.ReactNode
   extra?: React.ReactNode
+  /** 标题下面的一句说明 */
+  hint?: React.ReactNode
   topic?: Topic
   id?: string
 }) {
+  const heading = (
+    <SectionHeading
+      id={id}
+      className={cn('text-15 font-semibold', topic && 'flex items-center gap-2.5')}
+    >
+      {topic && <TopicIcon topic={topic} />}
+      {children}
+    </SectionHeading>
+  )
   return (
-    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <SectionHeading
-        id={id}
-        className={cn('text-15 font-semibold', topic && 'flex items-center gap-2.5')}
-      >
-        {topic && <TopicIcon topic={topic} />}
-        {children}
-      </SectionHeading>
+    <div
+      data-section-title=""
+      className={cn(
+        '-mb-1 flex flex-wrap justify-between gap-x-4 gap-y-2 [&:not(:first-child)]:mt-4',
+        // 有说明时操作和标题那一行对齐，不落到两行中间
+        hint ? 'items-start' : 'items-center',
+        extra && 'min-h-8',
+      )}
+    >
+      {hint ? (
+        <div className="min-w-0">
+          {heading}
+          <p className="mt-1 text-13 text-muted-foreground">{hint}</p>
+        </div>
+      ) : (
+        heading
+      )}
       {extra && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>

@@ -80,8 +80,7 @@ export function GroupEditor({
       <Form.Item name="description" label={G.description}>
         <Textarea rows={2} maxLength={500} />
       </Form.Item>
-      <FormSection>{G.conditions}</FormSection>
-      <p className="mb-3 text-13 text-muted-foreground">{G.conditionsHelp}</p>
+      <FormSection hint={G.conditionsHelp}>{G.conditions}</FormSection>
       <Form.List name="conditions">
         {(rows, { add, remove }, { errors }) => (
           <div className="flex flex-col">

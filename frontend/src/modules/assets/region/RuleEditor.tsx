@@ -93,8 +93,7 @@ export function RuleEditor({
       <Form.Item name="enabled" label={R.enable} valuePropName="checked">
         <Switch />
       </Form.Item>
-      <FormSection>{R.condition}</FormSection>
-      <p className="mb-3 text-13 text-muted-foreground">{R.conditionHelp}</p>
+      <FormSection hint={R.conditionHelp}>{R.condition}</FormSection>
       <Form.Item
         name="cidrs"
         label={R.cidrs}

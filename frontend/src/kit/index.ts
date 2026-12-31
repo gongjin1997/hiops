@@ -76,6 +76,7 @@ export {
 } from './display/text'
 export {
   DescriptionList,
+  Figures,
   ObjectSummary,
   SegmentBar,
   StageBar,
@@ -84,7 +85,7 @@ export {
   Trend,
   UsageBar,
 } from './display/info'
-export type { DescItem, SegmentPart } from './display/info'
+export type { DescItem, SegmentPart, Figure } from './display/info'
 export { Avatar, Spinner } from '@/components/ui/misc'
 export { Tooltip } from '@/components/ui/tooltip'
 export { type TimelineItem, Timeline } from '@/components/common/timeline'

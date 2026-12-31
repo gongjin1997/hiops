@@ -18,9 +18,8 @@ export function ParameterFields({
   change: (key: string, value: string) => void
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <SectionTitle>{L.title}</SectionTitle>
-      <Hint>{L.hint}</Hint>
+    <div className="flex flex-col gap-4">
+      <SectionTitle hint={L.hint}>{L.title}</SectionTitle>
       {problem.message && <Notice type="error">{problem.message}</Notice>}
       {fields.map(({ name, expression }) => {
         const value = values.get(name) ?? ''

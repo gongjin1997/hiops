@@ -157,7 +157,9 @@ export function AcceptanceReportSnapshot({
   showWaivers = true,
 }: {
   env: string
-  report: AcceptanceReport
+  report: Pick<AcceptanceReport, 'scenario'> & {
+    snapshot?: Pick<NonNullable<AcceptanceReport['snapshot']>, 'items' | 'waivers'>
+  }
   showWaivers?: boolean
 }) {
   const items = report.snapshot?.items ?? []
@@ -276,7 +278,7 @@ export function AcceptanceReportSnapshot({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       {items.length > 0 && (
         <>
           <SectionTitle>{D.accept.snapshotItems}</SectionTitle>
@@ -304,6 +306,6 @@ export function AcceptanceReportSnapshot({
           />
         </>
       )}
-    </div>
+    </>
   )
 }

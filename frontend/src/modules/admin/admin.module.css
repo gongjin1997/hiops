@@ -2,7 +2,7 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
   padding: 1.25rem;
 }
 /* 手机左右留 16 */

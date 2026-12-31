@@ -371,7 +371,7 @@ function StackRequest({
       }
     >
       <FormLock locked={submitMutation.isPending}>
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
             <StackTemplateCard
               env={env}

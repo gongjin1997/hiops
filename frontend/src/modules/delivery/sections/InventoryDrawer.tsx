@@ -93,8 +93,9 @@ function Evidence({
       />
       {entry.targetKind === 'host' && (
         <>
-          <SectionTitle>{C.installEvidence}</SectionTitle>
-          <p className="text-muted-foreground">{i ? C.installHint : C.emptyInstallation}</p>
+          <SectionTitle hint={i ? C.installHint : C.emptyInstallation}>
+            {C.installEvidence}
+          </SectionTitle>
           {i && (
             <DescriptionList
               columns={2}
@@ -234,15 +235,14 @@ export function InventoryDrawer({
       onClose={close}
       onSubmit={close}
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <Evidence
           env={env}
           entry={entry}
           canDeploy={canDeploy}
           canReadConfig={perms.has('config.file:read')}
         />
-        <SectionTitle>{C.instanceCols.external}</SectionTitle>
-        <p className="text-muted-foreground">{C.eventHint}</p>
+        <SectionTitle hint={C.eventHint}>{C.instanceCols.external}</SectionTitle>
         <DataTable<InventoryExternalEvent>
           variant="inset"
           rowKey={(r) => r.id}

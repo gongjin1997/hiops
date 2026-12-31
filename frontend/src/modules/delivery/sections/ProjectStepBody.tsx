@@ -73,7 +73,8 @@ import {
   errorContent,
   ErrorState,
   FailureNotice,
-  LongValue,
+  Figures,
+  type Figure,
   Field,
   Form,
   FormDrawer,
@@ -81,6 +82,7 @@ import {
   Hint,
   Input,
   LOADED,
+  LongValue,
   Notice,
   Person,
   type RowActionDef,
@@ -609,7 +611,7 @@ function PlanWarnings({ project }: { project: DeliveryProject }) {
 }
 
 // 只把实际通过的检查计入通过率。调测与验收按同一份工程汇总展示。
-function checkFacts(summary: DeliveryProject['summary'], compact = false) {
+function checkFacts(summary: DeliveryProject['summary'], compact = false): (Figure | false)[] {
   const labels = D.accept.summary
   const failed = summary?.checksFailed ?? 0
   const pending = summary?.checksPending ?? 0
@@ -618,8 +620,12 @@ function checkFacts(summary: DeliveryProject['summary'], compact = false) {
   const waived = summary?.checksWaived ?? 0
   return [
     { label: labels.checksPassed, value: summary?.checksPassed ?? 0 },
-    (!compact || failed > 0) && { label: labels.checksFailed, value: failed },
-    unconfigured > 0 && { label: labels.checksUnconfigured, value: unconfigured },
+    (!compact || failed > 0) && { label: labels.checksFailed, value: failed, tone: 'error' },
+    unconfigured > 0 && {
+      label: labels.checksUnconfigured,
+      value: unconfigured,
+      tone: 'warning',
+    },
     pending > 0 && { label: labels.checksPending, value: pending },
     skipped > 0 && { label: labels.checksSkipped, value: skipped },
     waived > 0 && { label: labels.checksWaived, value: waived },
@@ -1528,20 +1534,8 @@ function VerifyStep({
         </StepActions>
       )}
       <FailureNotice items={failures} onSelect={checks.open} />
-      <DescriptionList
-        layout="inline"
-        items={[
-          { label: D.verify.passRate, value: rate },
-          ...checkFacts(project.summary),
-          dialing && {
-            label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} />,
-          },
-          dialing && {
-            label: D.run.facts.attempts,
-            value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
-          },
-        ]}
+      <Figures
+        items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(project.summary)]}
       />
       {dialing && (
         <DescriptionList
@@ -1558,6 +1552,7 @@ function VerifyStep({
 
       {dialing && <PlanWarnings project={project} />}
       <SectionTitle
+        hint={D.verify.intro}
         extra={
           <div className="flex flex-wrap items-center gap-3">
             <TextLink to={envHref(env, 'delivery/service-catalog')}>{D.run.viewChecks}</TextLink>
@@ -1567,7 +1562,6 @@ function VerifyStep({
       >
         {D.verify.details}
       </SectionTitle>
-      <Hint>{D.verify.intro}</Hint>
       {dialing && <div>{tierControl}</div>}
       {checks.drawer}
       {dialog}
@@ -1646,6 +1640,11 @@ function AcceptStep({
   )
   const sum = project.summary
   const manualOnly = executionPlan(project).manualOnly
+  // 还没验收时先列出要验收的明细，没成功的排最前
+  const pending = useMemo(() => {
+    const bad = (r: PlanRow) => Number(r.hexState === 'err' || checkState(r) === 'err')
+    return planRows(project).sort((a, b) => bad(b) - bad(a))
+  }, [project])
   const canAccept = !!sum?.canAccept && canExec && projectAllows(project, 'accept')
   // 报告签收是验收后独立的接口，只补充签收信息，不再更改已封存的工程。
   const canSign =
@@ -1666,14 +1665,14 @@ function AcceptStep({
 
       {/* 汇总数直接排在卡片上，不画成一排小框（D39） */}
       {sum && (
-        <DescriptionList
-          layout="inline"
+        <Figures
           items={[
             { label: D.accept.summary.total, value: sum.totalItems },
             { label: D.accept.summary.succeeded, value: sum.succeededItems },
             !manualOnly && {
               label: D.accept.summary.failed,
               value: sum.failedItems,
+              tone: 'error',
             },
             sum.cancelledItems > 0 && {
               label: msg.status.execution.cancelled,
@@ -1682,6 +1681,7 @@ function AcceptStep({
             sum.unconfirmedItems > 0 && {
               label: msg.status.execution.unconfirmed,
               value: sum.unconfirmedItems,
+              tone: 'warning',
             },
             { label: D.accept.summary.waived, value: sum.waivedItems },
             ...checkFacts(sum, true),
@@ -1758,6 +1758,14 @@ function AcceptStep({
           />
           <AcceptanceReportSnapshot env={env} report={report.data} showWaivers={false} />
         </>
+      )}
+
+      {!project.acceptanceReportId && project.status !== 'accepted' && (
+        <AcceptanceReportSnapshot
+          env={env}
+          report={{ scenario: project.scenario, snapshot: { items: pending } }}
+          showWaivers={false}
+        />
       )}
 
       {(project.waivers ?? []).length > 0 && (

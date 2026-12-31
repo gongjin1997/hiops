@@ -1049,6 +1049,29 @@ describe('交付工程调测豁免', () => {
     expect(descValue('调测跳过')).toBe('2')
   })
 
+  it('还没验收时列出要验收的明细，没通过的排最前', () => {
+    renderProject(
+      {
+        ...dialing,
+        planItems: [
+          { ...checks[0], checkStatus: 'passed' },
+          { ...checks[1], checkStatus: 'failed' },
+        ],
+        currentStep: 'accept',
+        stepTree: project([]).stepTree?.map((node) =>
+          node.key === 'deploy_run' ? { ...node, key: 'accept' } : node,
+        ),
+      },
+      'accept',
+    )
+    expect(screen.getByRole('heading', { name: '服务部署与检查明细' })).toBeTruthy()
+    const names = screen.getAllByRole('row').map((r) => r.textContent ?? '')
+    const at = (key: string) => names.findIndex((text) => text.includes(key))
+    expect(at(checks[1].targetKey)).toBeGreaterThan(0)
+    expect(at(checks[1].targetKey)).toBeLessThan(at(checks[0].targetKey))
+    expect(row(new RegExp(checks[1].targetKey)).textContent).toContain('不通过')
+  })
+
   it('全部豁免时只展示豁免数量，通过率没有分母', () => {
     renderProject(
       {

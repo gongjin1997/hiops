@@ -295,12 +295,24 @@ export function SettingsForm<V = unknown>({
 }
 
 /** 表单里的分组标题。topic 是这一节在说什么，标题左边放它的图标色块；一张表单里的几节要写都写。 */
-export function FormSection({ topic, children }: { topic?: Topic; children: React.ReactNode }) {
+export function FormSection({
+  topic,
+  hint,
+  children,
+}: {
+  topic?: Topic
+  /** 标题下面的一句说明 */
+  hint?: React.ReactNode
+  children: React.ReactNode
+}) {
   return (
-    <SectionHeading className="col-span-full mb-4 mt-8 flex items-center gap-2.5 text-15 font-semibold first:mt-0">
-      {topic && <TopicIcon topic={topic} />}
-      {children}
-    </SectionHeading>
+    <div className="col-span-full mb-4 mt-8 first:mt-0">
+      <SectionHeading className="flex items-center gap-2.5 text-15 font-semibold">
+        {topic && <TopicIcon topic={topic} />}
+        {children}
+      </SectionHeading>
+      {hint && <p className="mt-1 text-13 text-muted-foreground">{hint}</p>}
+    </div>
   )
 }
 

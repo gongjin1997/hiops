@@ -317,7 +317,7 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
     <FormDrawer open title={A.drawerTitle} onClose={onClose} onSubmit={onClose} readOnly>
       {!inc && <Hint>{detail.isLoading ? T.reading : T.unknown}</Hint>}
       {inc && (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-8">
           <DescriptionList
             columns={2}
             items={[
@@ -335,12 +335,12 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
             ]}
           />
           {inc.kind === 'service_check' && (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-4">
               <SectionTitle>{T.result}</SectionTitle>
               <LatestCheck env={env} id={inc.sourceId} />
             </div>
           )}
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <SectionTitle>{A.timeline}</SectionTitle>
             <Timeline items={items} />
           </div>

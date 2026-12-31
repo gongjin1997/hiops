@@ -128,6 +128,7 @@ export function SchedulerStatus() {
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle
+        hint={L.intro}
         topic="schedule"
         extra={
           <>
@@ -149,7 +150,6 @@ export function SchedulerStatus() {
       >
         {L.title}
       </SectionTitle>
-      <Hint>{L.intro}</Hint>
       <DataTable<KindStatus>
         variant="inset"
         noFoot

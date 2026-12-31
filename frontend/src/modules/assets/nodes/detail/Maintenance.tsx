@@ -19,7 +19,6 @@ import {
   Time,
   TIME_WIDTH,
   useConfirm,
-  Hint,
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
@@ -171,6 +170,7 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
     <PaneSection>
       {busy && <Notice type="info">{M.pending}</Notice>}
       <SectionTitle
+        hint={M.candidatesHint}
         extra={
           canWrite &&
           offered.includes('upgrade') && (
@@ -182,7 +182,6 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
       >
         {M.candidates}
       </SectionTitle>
-      <Hint>{M.candidatesHint}</Hint>
       <DataTable<NodeAgentCandidateView>
         variant="inset"
         noFoot

@@ -42,3 +42,9 @@ it('几个操作排在同一组里，和标题分在两端，不写 size 的按�
   expect(create.className).toContain('h-8')
   expect(exportBtn.className).toContain('h-9')
 })
+
+it('一句说明写在标题下面，读屏读标题时不带上它', () => {
+  render(<SectionTitle hint="保存后所有设备上的登录同时失效">修改密码</SectionTitle>)
+  const heading = screen.getByRole('heading', { name: '修改密码' })
+  expect(heading.nextElementSibling?.textContent).toBe('保存后所有设备上的登录同时失效')
+})

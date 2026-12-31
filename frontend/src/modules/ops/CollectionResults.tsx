@@ -158,7 +158,7 @@ export function CollectionResults({
   ]
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {waiting && <Notice>{T.waiting}</Notice>}
       {authorized &&
         user.id === run.actor &&

@@ -247,8 +247,8 @@ function OverviewTab({
 
   const limit = (n?: number) => (rule.isLimit ? n || A.rules.noLimit : msg.common.empty)
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-4">
         <SectionTitle>{D.overview.basic}</SectionTitle>
         <DescriptionList
           columns={2}
@@ -293,7 +293,7 @@ function OverviewTab({
         />
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <SectionTitle>{D.overview.limits}</SectionTitle>
         <DescriptionList
           columns={4}
@@ -312,7 +312,7 @@ function OverviewTab({
         />
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <SectionTitle>{D.overview.params}</SectionTitle>
         <DataTable<GatewayParameter>
           variant="inset"
@@ -530,7 +530,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
               />
             )}
           </StatRow>
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <SectionTitle extra={toggle}>{D.monitor.daily}</SectionTitle>
             <TimeSeries
               x={x}
@@ -552,7 +552,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
               asTable={asTable}
             />
           </div>
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <SectionTitle>{D.monitor.dailyElapsed}</SectionTitle>
             <TimeSeries
               x={x}
@@ -777,7 +777,7 @@ function TestTab({
         </Notice>
       )}
       {result && (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <SectionTitle>{D.test.resultTitle}</SectionTitle>
           <DescriptionList
             columns={3}

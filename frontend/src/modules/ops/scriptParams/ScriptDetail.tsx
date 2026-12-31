@@ -12,7 +12,7 @@ import {
   DataTable,
   DescriptionList,
   FormDrawer,
-  FormSection,
+  SectionTitle,
   LOADED,
   Mono,
   Notice,
@@ -37,7 +37,7 @@ export function ScriptDetail({
     <FormDrawer open title={script.scriptName} readOnly size={720} onClose={close} onSubmit={close}>
       <div className="flex flex-col gap-4">
         {script.warning && <Notice type="warning">{script.warning}</Notice>}
-        <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
+        <SectionTitle topic="basic">{msg.common.basicInfo}</SectionTitle>
         <DescriptionList
           columns={2}
           items={[
@@ -59,7 +59,7 @@ export function ScriptDetail({
             { label: S.cols.digest, value: <CopyText value={script.sha256} />, span: 'all' },
           ]}
         />
-        <FormSection topic="params">{L.title}</FormSection>
+        <SectionTitle topic="params">{L.title}</SectionTitle>
         {params ? (
           <DataTable<Row>
             variant="inset"
@@ -80,7 +80,7 @@ export function ScriptDetail({
         ) : (
           <Notice type="warning">{L.missing}</Notice>
         )}
-        <FormSection topic="script">{S.content}</FormSection>
+        <SectionTitle topic="script">{S.content}</SectionTitle>
         <CodeViewer
           value={script.content.replace(/\r\n?/g, '\n')}
           language={scriptCodeLanguage(script.type)}

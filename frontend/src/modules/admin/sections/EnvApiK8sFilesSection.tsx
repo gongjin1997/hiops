@@ -69,7 +69,6 @@ import {
   TIME_WIDTH,
   useConfirm,
   useUnsavedGuard,
-  Hint,
 } from '@/kit'
 
 const A = msg.admin.env.apicall
@@ -395,10 +394,13 @@ export function EnvK8sSection({
 
   return (
     <div className={s.section}>
-      <SectionTitle topic="target" extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}>
+      <SectionTitle
+        hint={K.desc}
+        topic="target"
+        extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}
+      >
         {K.title}
       </SectionTitle>
-      <Hint>{K.desc}</Hint>
       {data.source === 'environment' ? (
         <DescriptionList
           columns={2}

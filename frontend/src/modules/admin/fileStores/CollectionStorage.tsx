@@ -16,15 +16,15 @@ import {
   SectionTitle,
   Select,
   useConfirm,
-  Hint,
 } from '@/kit'
 
 export function CollectionStorage({ env, write }: { env: string; write: boolean }) {
   const query = useBinding(env)
   return (
     <div className={s.section}>
-      <SectionTitle topic="upload">{L.binding}</SectionTitle>
-      <Hint>{L.history}</Hint>
+      <SectionTitle hint={L.history} topic="upload">
+        {L.binding}
+      </SectionTitle>
       {query.data ? (
         // 选用变了（别人改的也算），没提交的选择作废
         <Binding

@@ -31,7 +31,7 @@ export function Rules({
   const patch = (item: Row, update: Partial<Row>) =>
     change(rows.map((row) => (row === item ? { ...row, ...update } : row)))
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-4">
       <SectionTitle
         extra={
           <div className="flex flex-wrap items-center gap-2">

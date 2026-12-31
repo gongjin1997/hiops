@@ -19,7 +19,7 @@ export function RawJson({ data, matched, apply, table }: Props) {
   const [editing, setEditing] = useState<RequestData>()
   const close = () => setEditing(undefined)
   return (
-    <div className="flex flex-col gap-2" data-field="body">
+    <div className="flex flex-col gap-4" data-field="body">
       <SectionTitle>{J.advanced}</SectionTitle>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" disabled={!matched} onClick={() => setEditing(data)}>

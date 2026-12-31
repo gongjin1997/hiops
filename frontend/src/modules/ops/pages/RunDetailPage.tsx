@@ -522,7 +522,7 @@ function TargetList({
       {steps
         .filter((st) => st.targets?.length)
         .map((st) => (
-          <div className="flex flex-col gap-2" key={st.id}>
+          <div className="flex flex-col gap-4" key={st.id}>
             <SectionTitle
               extra={steps.length > 1 ? <Status domain="execution" value={st.status} /> : undefined}
             >

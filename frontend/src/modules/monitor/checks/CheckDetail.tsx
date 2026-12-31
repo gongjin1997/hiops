@@ -250,7 +250,7 @@ export function CheckDetail({ env, id, checks, row, onClose }: Props) {
     const longName = Array.from(row.name).length > (compact ? 14 : 32)
     if (!longName) title = C.runsDrawerTitle(row.name)
     content = (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-4">
         <Facts check={row} compact={compact} longName={longName} />
         <SectionTitle>{C.runsHistory}</SectionTitle>
         <History env={env} id={row.id} />

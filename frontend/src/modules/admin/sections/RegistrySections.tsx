@@ -30,7 +30,6 @@ import {
   Switch,
   Tag,
   Textarea,
-  Hint,
 } from '@/kit'
 
 const I = msg.admin.integrations.registry
@@ -186,10 +185,13 @@ export function PlatformRegistrySection() {
     )
   return (
     <div className={s.section}>
-      <SectionTitle topic="repository" extra={<Status domain="integration" value={item.status} />}>
+      <SectionTitle
+        hint={I.desc}
+        topic="repository"
+        extra={<Status domain="integration" value={item.status} />}
+      >
         {I.title}
       </SectionTitle>
-      <Hint>{I.desc}</Hint>
       {result && (
         <Notice type={result.ok ? 'success' : 'error'}>
           {C.testResultLine(result.ok, result.message, result.latencyMs)}

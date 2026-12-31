@@ -15,7 +15,7 @@ import {
   DataTable,
   Digits,
   ErrorState,
-  FormSection,
+  SectionTitle,
   Loading,
   Notice,
   Person,
@@ -96,7 +96,7 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
       ) : (
         <Loading />
       )}
-      <FormSection topic="versions">{T.groupVersions}</FormSection>
+      <SectionTitle topic="versions">{T.groupVersions}</SectionTitle>
       <DataTable<RunGroupVersionRow>
         variant="inset"
         columns={columns}

@@ -59,7 +59,7 @@ export function Overview({
         </Notice>
       )}
       {host.cpu ? (
-        <StatRow>
+        <StatRow bare>
           <StatTile label={O.cpu} value={host.cpu} unit={O.coreUnit} sub={host.arch} />
           <StatTile label={O.memory} {...size(host.memoryBytes)} />
           <StatTile

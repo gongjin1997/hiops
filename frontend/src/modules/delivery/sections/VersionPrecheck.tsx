@@ -195,7 +195,7 @@ export function VersionPrecheck({
   }
 
   return (
-    <div className="flex flex-col gap-3" role="region" aria-label={label} aria-busy={busy}>
+    <div className="flex flex-col gap-4" role="region" aria-label={label} aria-busy={busy}>
       {inspect &&
         !precheck.isFetching &&
         (exact ? (

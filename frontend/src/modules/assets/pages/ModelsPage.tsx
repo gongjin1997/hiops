@@ -108,7 +108,7 @@ function ModelDrawer({
 }) {
   return (
     <Drawer open size={720} title={model.name} onClose={onClose}>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-8">
         <DescriptionList
           columns={2}
           items={[
@@ -125,7 +125,7 @@ function ModelDrawer({
           ]}
         />
         {model.relations.length > 0 && (
-          <section className="flex flex-col gap-2">
+          <section className="flex flex-col gap-4">
             <SectionTitle>{M.relations}</SectionTitle>
             <ul className="flex flex-col gap-2">
               {model.relations.map((r) => {
@@ -142,7 +142,7 @@ function ModelDrawer({
             </ul>
           </section>
         )}
-        <section className="flex flex-col gap-2">
+        <section className="flex flex-col gap-4">
           <SectionTitle>{M.fields}</SectionTitle>
           <DataTable<ModelField>
             variant="inset"

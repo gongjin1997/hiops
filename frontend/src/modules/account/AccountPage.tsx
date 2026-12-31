@@ -212,7 +212,7 @@ function PasswordBlock({ username }: { username: string }) {
   }
   return (
     <section className="flex flex-col gap-4" aria-labelledby="pw-title">
-      <SectionTitle id="pw-title" topic="auth">
+      <SectionTitle hint={T.passwordDesc} id="pw-title" topic="auth">
         {T.password}
       </SectionTitle>
       {error && <Notice type="error">{error}</Notice>}
@@ -339,6 +339,7 @@ function MfaBlock() {
   return (
     <section className="flex flex-col gap-4" aria-labelledby="mfa-title">
       <SectionTitle
+        hint={T.mfaDesc}
         id="mfa-title"
         topic="mfa"
         extra={

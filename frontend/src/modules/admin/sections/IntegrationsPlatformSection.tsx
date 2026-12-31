@@ -34,7 +34,6 @@ import {
   Switch,
   Textarea,
   useConfirm,
-  Hint,
 } from '@/kit'
 
 const I = msg.admin.integrations
@@ -275,8 +274,9 @@ export function IntegrationsSSOSection() {
 
   return (
     <div className={s.section}>
-      <SectionTitle topic="auth">{I.sso.title}</SectionTitle>
-      <Hint>{I.sso.desc}</Hint>
+      <SectionTitle hint={I.sso.desc} topic="auth">
+        {I.sso.title}
+      </SectionTitle>
       <OIDCForm item={oidc} canWrite={canWrite} />
       <div className="mx-0 my-2 h-px bg-border" />
       <LDAPForm item={ldap} canWrite={canWrite} />

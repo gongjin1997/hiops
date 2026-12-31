@@ -141,6 +141,37 @@ export function Trend({ delta, children }: { delta: number; children: React.Reac
   )
 }
 
+export interface Figure {
+  label: React.ReactNode
+  value: React.ReactNode
+  /** 不是零才上色，零是普通的数字 */
+  tone?: 'error' | 'warning'
+}
+
+/** 一步的汇总：几个数字排成一行，第一个最大，是这一步的结论；其余是它的构成。 */
+export function Figures({ items }: { items: (Figure | false | null | undefined)[] }) {
+  const list = items.filter(Boolean) as Figure[]
+  return (
+    <dl className="flex flex-wrap items-end gap-x-9 gap-y-4">
+      {list.map((it, i) => (
+        <div key={i} className="flex min-w-0 flex-col">
+          <dt className="text-13 text-muted-foreground">{it.label}</dt>
+          <dd
+            className={cn(
+              'num-display',
+              i === 0 ? 'text-num-sm' : 'text-lg leading-8',
+              it.value !== 0 && it.tone === 'error' && 'text-destructive',
+              it.value !== 0 && it.tone === 'warning' && 'text-warning',
+            )}
+          >
+            {typeof it.value === 'number' ? formatNumber(it.value) : it.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 /** 整块是链接时空格也能打开。 */
 function spaceOpens(e: React.KeyboardEvent<HTMLAnchorElement>) {
   if (e.key !== ' ' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return

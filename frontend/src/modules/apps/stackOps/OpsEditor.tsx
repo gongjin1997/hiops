@@ -36,7 +36,7 @@ export function OpsEditor({
   if (!query.data) return <Loading />
   return (
     <FormLock locked={pending}>
-      <div ref={box} className="flex flex-col gap-6">
+      <div ref={box} className="flex flex-col gap-4">
         {ops.conflict ? (
           <Notice type="warning">{L.conflict}</Notice>
         ) : (

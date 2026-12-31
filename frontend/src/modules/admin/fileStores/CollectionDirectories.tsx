@@ -17,7 +17,6 @@ import {
   RowActions,
   SectionTitle,
   useConfirm,
-  Hint,
 } from '@/kit'
 
 export function CollectionDirectories({ env }: { env: string }) {
@@ -52,9 +51,10 @@ export function CollectionDirectories({ env }: { env: string }) {
   ]
   return (
     <>
-      <div className="flex flex-col gap-2 px-5 max-md:px-4">
-        <SectionTitle topic="repository">{D.title}</SectionTitle>
-        <Hint>{D.intro}</Hint>
+      <div className="flex flex-col gap-4 px-5 max-md:px-4">
+        <SectionTitle hint={D.intro} topic="repository">
+          {D.title}
+        </SectionTitle>
       </div>
       <DataTable<CollectionDirectory>
         id="admin.collectionDirectories"

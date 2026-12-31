@@ -11,7 +11,7 @@ import { useWorkflowRevision } from '../revisions'
 import { DeployFields, EffectiveBindings } from './Fields'
 import { fields, schedulable, type Bindings } from './model'
 import L from './messages.json'
-import { Button, FormGroup, FormSection, Hint, Notice, useErrorFocus } from '@/kit'
+import { Button, FormGroup, FormSection, Notice, useErrorFocus } from '@/kit'
 
 export function useBindingScope(env: string) {
   const nav = useNavigation(env)
@@ -71,9 +71,10 @@ export function ScheduleBindings({
   // 放在表单最后：标题和说明，然后每个应用发布步骤一组（FormGroup，组与组之间一条分隔线，不画框）
   return (
     <>
-      <FormSection topic="params">{L.bound}</FormSection>
+      <FormSection topic="params" hint={L.overrideTip}>
+        {L.bound}
+      </FormSection>
       <div ref={root} className="flex flex-col gap-6">
-        <Hint>{L.overrideTip}</Hint>
         {topErrors.length > 0 && <Notice type="error">{topErrors.join(msg.common.listSep)}</Notice>}
         {rows.map((st) => {
           const group = groups.get(st.key)!
