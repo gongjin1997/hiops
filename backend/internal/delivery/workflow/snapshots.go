@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -120,7 +119,6 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
 	snapID := store.UID()
-	now := time.Now().UTC()
 	valuesEnc, digest, err := site.SealSnapshotValues(s.CredentialKey, snapID, frozen.Plain)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
@@ -131,8 +129,8 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	}
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
-) VALUES($1,$2,$3,$4,$5,$6)`,
-		snapID, proj.ID, now, digest, valuesEnc, redJSON,
+) VALUES($1,$2,clock_timestamp(),$3,$4,$5)`,
+		snapID, proj.ID, digest, valuesEnc, redJSON,
 	); err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
