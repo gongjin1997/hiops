@@ -401,7 +401,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	it := PlanItem{PlanInput: PlanInput{ServiceName: in.ServiceName, TargetKey: req.TargetKey, Action: ActionRemove}}
 	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.port,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
- WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id`,
+ WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id AND i.param_snapshot_id=p.param_snapshot_id`,
 		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.Port, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
 	if err != nil {
 		return fmt.Errorf("找不到已绑定的下线计划项：%w", err)

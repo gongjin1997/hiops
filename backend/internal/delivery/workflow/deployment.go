@@ -22,7 +22,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, in dispatchInputs, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
+func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, in dispatchInputs, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
@@ -68,7 +68,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		roll := budget.plan(proj.Scenario, &first, len(g.Items), settings, ov)
 		timeoutSec := roll.timeout
 		deps := g.DependsOn
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain, paramSnapshotID)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -200,7 +200,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
- WHERE environment_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
+ WHERE environment_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, proj.ParamSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
 	if err := bindAttemptTx(ctx, tx, proj, run.ID, execItems, false); err != nil {
@@ -226,16 +226,16 @@ func bindAttemptTx(ctx context.Context, tx *sql.Tx, p Project, runID string, ite
 		ids[i], steps[i], checks[i] = items[i].ID, items[i].ExecutionStepID, items[i].CheckStatus
 	}
 	return writePlanRows(ctx, tx, len(items), `UPDATE delivery_v2_plan_items AS item
- SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
+ SET execution_id=$3, execution_step_id=link.step_id, param_snapshot_id=$8, execution_status='pending',
      check_status=link.check_state, check_details='{}', duration_ms=0,
      attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
  FROM unnest($4::text[], $5::text[], $6::text[]) AS link(item_id, step_id, check_state)
  WHERE item.environment_id=$1 AND item.project_id=$2 AND item.id=link.item_id
- AND (NOT $7 OR (item.execution_id=$3 AND item.execution_step_id=link.step_id))`,
-		p.EnvID, p.ID, runID, ids, steps, checks, reuse)
+ AND (NOT $7 OR (item.execution_id=$3 AND item.execution_step_id=link.step_id AND item.param_snapshot_id=$8))`,
+		p.EnvID, p.ID, runID, ids, steps, checks, reuse, p.ParamSnapshotID)
 }
 
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
+func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep) (string, map[string]any, error) {
 	timeoutSec := svcSpec.DeployTimeoutSeconds
 	if it.TargetKind == "container" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
@@ -251,7 +251,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"replicas":              it.Replicas,
 			"spec":                  it.Spec,
 			"rolloutTimeoutSeconds": timeoutSec,
-			"paramSnapshotId":       paramSnapshotID,
+			"paramSnapshotId":       proj.ParamSnapshotID,
 			"managedByWorkflow":     true,
 		}, nil
 	}
@@ -260,7 +260,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			if len(chain) == 0 {
 				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
 			}
-			return "sqlTool", rollbackStepInput(proj, it, chain, paramSnapshotID), nil
+			return "sqlTool", rollbackStepInput(proj, it, chain), nil
 		}
 		conn, ok := version.ResolveServiceConnection(pv, svcSpec)
 		if !ok {
@@ -273,7 +273,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"sqlFile":         svcSpec.SQLFile,
 			"sqlVersion":      svcSpec.SQLVersion,
 			"timeoutSeconds":  timeoutSec,
-			"paramSnapshotId": paramSnapshotID,
+			"paramSnapshotId": proj.ParamSnapshotID,
 			"connection":      conn,
 			"targetKey":       it.TargetKey,
 		}, nil
@@ -293,7 +293,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"scriptDigest":    matchedScript.SHA256,
 			"timeout":         timeoutSec,
 			"hosts":           []string{it.TargetKey},
-			"paramSnapshotId": paramSnapshotID,
+			"paramSnapshotId": proj.ParamSnapshotID,
 		}, nil
 	}
 	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)

@@ -223,6 +223,7 @@ type PlanItem struct {
 	PlanIssue              string               `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
 	CheckDetails           *VerificationDetails `json:"checkDetails,omitempty" label:"检查明细"`
 	ExecutionID            string               `json:"executionId,omitempty" label:"内核执行编号"`
+	ParamSnapshotID        string               `json:"paramSnapshotId,omitempty" label:"本实例实际下发的参数快照编号"`
 	ExecutionStepID        string               `json:"executionStepId,omitempty" label:"内核步骤编号"`
 	AttemptCount           int                  `json:"attemptCount" label:"尝试次数"`
 	PendingPrerequisite    *PendingPrerequisite `json:"pendingPrerequisite,omitempty" label:"当前待核对的前置步骤"`

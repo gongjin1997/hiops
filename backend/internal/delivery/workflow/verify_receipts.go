@@ -139,8 +139,8 @@ func (d VerificationDetails) status() string {
 
 type verifyItem struct {
 	instanceKey
-	id, kind, versionID, version, status string
-	details                              VerificationDetails
+	id, kind, versionID, version, status, snapshotID string
+	details                                          VerificationDetails
 }
 
 type verifyRecord struct {
@@ -176,7 +176,7 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 			metas[step] = meta
 		}
 		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID ||
-			meta.Product != proj.Product || meta.ParamSnapshotID != proj.ParamSnapshotID {
+			meta.Product != proj.Product || meta.ParamSnapshotID == "" {
 			continue
 		}
 		if tgt.ServiceName != meta.ServiceName || tgt.TargetKind != meta.TargetKind || !meta.Check.AppliesTo(meta.TargetKind) {
@@ -201,7 +201,7 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var v verifyItem
 		var raw []byte
-		if err := rows.Scan(&v.service, &v.target, &v.id, &v.kind, &v.versionID, &v.version, &raw); err != nil {
+		if err := rows.Scan(&v.service, &v.target, &v.id, &v.kind, &v.versionID, &v.version, &v.snapshotID, &raw); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(raw, &v.details); err != nil {
@@ -212,15 +212,15 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		}
 		*plans[v.instanceKey] = v
 		return nil
-	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
+	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,coalesce(i.param_snapshot_id,$5),i.check_details
  FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
  AND i.check_status NOT IN ('waived','skipped')
  AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`,
-		proj.EnvID, proj.ID, services, targets)
+		proj.EnvID, proj.ID, services, targets, proj.ParamSnapshotID)
 }
 
 func (v *verifyItem) matches(meta *VerificationInput, tgt *execution.Target) bool {
-	return v.id != "" && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
+	return v.id != "" && v.snapshotID == meta.ParamSnapshotID && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
 		v.versionID == meta.VersionID && v.version == meta.Version
 }
 

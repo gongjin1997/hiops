@@ -271,7 +271,8 @@ CREATE TABLE delivery_v2_param_snapshots (
  created_at timestamptz NOT NULL DEFAULT now(),
  digest text NOT NULL,
  values_enc text NOT NULL,
- redacted_json jsonb NOT NULL DEFAULT '[]'
+ redacted_json jsonb NOT NULL DEFAULT '[]',
+ UNIQUE (project_id,id)
 );
 CREATE INDEX ON delivery_v2_param_snapshots (project_id, created_at DESC, id);
 
@@ -302,6 +303,9 @@ CREATE TABLE delivery_v2_plan_items (
  check_details jsonb NOT NULL DEFAULT '{}',
  execution_id text NOT NULL DEFAULT '',
  execution_step_id text NOT NULL DEFAULT '',
+ -- 只随本项下发更新，其他实例重试不改变已部署参数。
+ param_snapshot_id text,
+ FOREIGN KEY (project_id,param_snapshot_id) REFERENCES delivery_v2_param_snapshots(project_id,id),
  attempt_count integer NOT NULL DEFAULT 0,
  waived boolean NOT NULL DEFAULT false,
  waive_reason text NOT NULL DEFAULT '',

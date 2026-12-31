@@ -189,16 +189,24 @@ describe('交付工程现场规划', () => {
     return renderProject(p, key)
   }
 
-  it.each(['snapshot', 'stale', 'otherProject'])(
+  it.each(['snapshot', 'stale', 'otherProject', 'otherBatch', 'mixed'])(
     '冻结计划取执行快照，拒绝错配或泄露敏感值 %s',
     async (state) => {
-      const p = project([item('orders', {})], {
-        currentStep: key,
-        planFrozen: true,
-        status: 'failed',
-        paramSnapshotId: 's1',
-        allowedActions: ['retry'],
-      })
+      const p = project(
+        [
+          item('orders', { paramSnapshotId: 's1' }),
+          ...(state === 'mixed'
+            ? [item('other', { paramSnapshotId: 's2', serviceName: 'orders' })]
+            : []),
+        ],
+        {
+          currentStep: key,
+          planFrozen: true,
+          status: 'failed',
+          paramSnapshotId: 's1',
+          allowedActions: ['retry'],
+        },
+      )
       p.stepTree = p.stepTree!.map((s) =>
         s.key === 'deploy_run' ? { ...s, key, label: '部署规划' } : s,
       )
@@ -216,7 +224,19 @@ describe('交付工程现场规划', () => {
             snapshot: {
               id: state === 'stale' ? 's2' : 's1',
               entries: [
+                ...(state === 'mixed'
+                  ? [
+                      {
+                        snapshotId: 's2',
+                        scope: 'service',
+                        serviceName: 'orders',
+                        key: 'DB_HOST',
+                        value: 'db-after-retry',
+                      },
+                    ]
+                  : []),
                 {
+                  snapshotId: state === 'otherBatch' ? 'unused' : 's1',
                   scope: 'service',
                   serviceName: 'orders',
                   key: 'DB_HOST',
@@ -226,6 +246,7 @@ describe('交付工程现场规划', () => {
                 {
                   scope: 'environment',
                   key: 'DB_PASSWORD',
+                  snapshotId: 's1',
                   sensitive: true,
                   value: 'do-not-render',
                 },
@@ -236,7 +257,15 @@ describe('交付工程现场规划', () => {
       })
       renderProject(p, key)
       expect(await screen.findByText(R.frozenPlan)).toBeTruthy()
-      if (state === 'snapshot') {
+      if (state === 'mixed') {
+        expect(await screen.findByText('db-at-install')).toBeTruthy()
+        expect(screen.queryByText('db-after-retry')).toBeNull()
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: R.snapshotTarget }))
+        fireEvent.click(await screen.findByRole('option', { name: 'orders · node-other' }))
+        expect(await screen.findByText('db-after-retry')).toBeTruthy()
+        expect(screen.queryByText('db-at-install')).toBeNull()
+      } else if (state === 'snapshot') {
+        expect(screen.queryByLabelText(R.snapshotTarget)).toBeNull()
         expect(await screen.findByText('db-at-install')).toBeTruthy()
         expect(screen.getByText(msg.delivery.params.sensitive)).toBeTruthy()
       } else {

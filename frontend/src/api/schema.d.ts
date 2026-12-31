@@ -2820,6 +2820,7 @@ export interface PlanItem {
   lastError?: string;
   manifestRevisionId?: string;
   manualRollback?: boolean;
+  paramSnapshotId?: string;
   pendingPrerequisite?: PendingPrerequisite;
   planIssue?: string;
   port?: number;
@@ -3160,6 +3161,7 @@ export interface RedactedParamEntry {
   scope: string;
   sensitive: boolean;
   serviceName?: string;
+  snapshotId?: string;
   targetKind?: "host" | "container";
   value: string;
   versionId?: string;

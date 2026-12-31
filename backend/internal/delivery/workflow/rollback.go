@@ -236,12 +236,12 @@ func rollbackTimeout(chain []SQLRollbackStep) int {
 	return min(timeout, MaxOverallTimeoutSeconds)
 }
 
-func rollbackStepInput(proj Project, it PlanItem, chain []SQLRollbackStep, snapshotID string) map[string]any {
+func rollbackStepInput(proj Project, it PlanItem, chain []SQLRollbackStep) map[string]any {
 	first, last := chain[0], chain[len(chain)-1]
 	return map[string]any{
 		"envId": proj.EnvID, "serviceName": it.ServiceName, "versionId": first.VersionID, "sqlFile": first.SQLFile,
 		"sqlVersion": last.SQLVersion, "isRollback": true, "rollbackFromSqlVersion": first.RollbackFromSQLVersion,
-		"timeoutSeconds": rollbackTimeout(chain), "paramSnapshotId": snapshotID, "rollbackChain": chain,
+		"timeoutSeconds": rollbackTimeout(chain), "paramSnapshotId": proj.ParamSnapshotID, "rollbackChain": chain,
 		"connection": first.Connection, "targetKey": it.TargetKey,
 	}
 }

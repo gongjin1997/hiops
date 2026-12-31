@@ -159,12 +159,12 @@ func (s *Service) StepParameters(ctx context.Context, req execution.DispatchRequ
 	var enc, digest string
 	err := s.DB.QueryRowContext(ctx, `SELECT s.values_enc, s.digest
  FROM delivery_v2_param_snapshots s
- JOIN delivery_v2_projects p ON p.id=s.project_id AND p.param_snapshot_id=s.id
+ JOIN delivery_v2_projects p ON p.id=s.project_id
  JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
  WHERE p.environment_id=$1 AND s.id=$2 AND p.product=$3 AND i.service_name=$4
  AND i.target_kind=$5 AND i.target_key=$6 AND i.to_version_id=$7 AND i.to_version=$8
- AND (($9='' AND p.execution_run_id=$10 AND i.execution_id=$10)
-   OR ($9<>'' AND p.id=$9 AND p.verify_run_id=$10))`,
+ AND (($9='' AND p.execution_run_id=$10 AND i.execution_id=$10 AND i.param_snapshot_id=s.id AND p.param_snapshot_id=s.id)
+   OR ($9<>'' AND p.id=$9 AND p.verify_run_id=$10 AND coalesce(i.param_snapshot_id,p.param_snapshot_id)=s.id))`,
 		req.EnvID, src.SnapshotID, src.Product, src.ServiceName, req.TargetKind, req.TargetKey, src.VersionID, src.Version, src.VerifyProjectID, req.RunID).Scan(&enc, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("参数快照与本次执行的交付计划不一致，请重新核对计划")

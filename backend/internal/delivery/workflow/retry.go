@@ -89,7 +89,7 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			continue
 		}
 		r := receipts.steps[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}]
-		if it.ExecutionID != run.ID || r.target == nil || !r.matchesService(it) || r.target.ID == "" || targets[r.target.ID] {
+		if it.ExecutionID != run.ID || it.ParamSnapshotID != p.ParamSnapshotID || r.target == nil || !r.matchesService(it) || r.target.ID == "" || targets[r.target.ID] {
 			return nil, retryUncertain(p.ExecutionRunID)
 		}
 		targets[r.target.ID] = true
@@ -147,7 +147,7 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 		}
 		svc.DeployTimeoutSeconds = rolloutBudget{}.plan(p.Scenario, &it, 1, input, ExecutionOverrides{}).timeout
 	}
-	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain, p.ParamSnapshotID)
+	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain)
 	if err != nil || executor != step.ExecutorType {
 		return false
 	}

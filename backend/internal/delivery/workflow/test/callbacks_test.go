@@ -19,8 +19,8 @@ func oneReceipt(step execution.Step, target execution.Target) []execution.Termin
 func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run, execution.Step) {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id)
-    VALUES ('p',$1,'p','sample','deploy','running','deploy_run','r','v')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id,param_snapshot_id)
+    VALUES ('p',$1,'p','sample','deploy','running','deploy_run','r','v','checks')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
     VALUES ('i','p',$1,'svc','host:h','check','r','s')`, h.EnvID)
 	run := execution.Run{ID: "r", EnvID: h.EnvID, SourceRef: "p", Kind: execution.KindDeliveryPlan, Status: execution.StatusSucceeded}

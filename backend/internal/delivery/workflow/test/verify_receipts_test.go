@@ -24,7 +24,7 @@ func checkFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run) {
 func checkReceipt(env string, index, total int, status string) execution.TerminalTarget {
 	id := fmt.Sprintf("check-%d", index)
 	step := &execution.Step{ID: id, RunID: "v", ExecutorType: "serviceCheck",
-		Input: json.RawMessage(fmt.Sprintf(`{"envId":%q,"projectId":"p","product":"sample","targetKind":"host","serviceName":"svc","versionId":"one","version":"v1","checkIndex":%d,"totalChecks":%d,
+		Input: json.RawMessage(fmt.Sprintf(`{"envId":%q,"projectId":"p","product":"sample","paramSnapshotId":"checks","targetKind":"host","serviceName":"svc","versionId":"one","version":"v1","checkIndex":%d,"totalChecks":%d,
  "check":{"name":"存活","kind":"tcp","target":"port-%d","execution":"platform"}}`, env, index, total, index))}
 	target := &execution.Target{ID: "result-" + id, StepID: id, RunID: "v", TargetKind: execution.TargetHost, TargetKey: "host:h", ServiceName: "svc", Status: status}
 	return execution.TerminalTarget{Step: step, Target: target}

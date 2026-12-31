@@ -26,15 +26,15 @@ func executionRevision(p Project, items []PlanItem) string {
 		p.PlanDigest, p.ExecutionRunID, p.VerifyRunID, p.ParamSnapshotID})
 	_ = out.Encode(p.PlanFrozen)
 	type itemState struct {
-		ID, Service, Target, Version, Action, Run, Step, Status, Check, Issue string
-		Attempt                                                               int
-		Waived                                                                bool
+		ID, Service, Target, Version, Action, Run, Step, Snapshot, Status, Check, Issue string
+		Attempt                                                                         int
+		Waived                                                                          bool
 	}
 	var state itemState
 	for i := range items {
 		it := &items[i]
 		state = itemState{
-			it.ID, it.ServiceName, it.TargetKey, it.ToVersionID, it.Action, it.ExecutionID, it.ExecutionStepID,
+			it.ID, it.ServiceName, it.TargetKey, it.ToVersionID, it.Action, it.ExecutionID, it.ExecutionStepID, it.ParamSnapshotID,
 			it.ExecutionStatus, it.CheckStatus, it.PlanIssue, it.AttemptCount, it.Waived,
 		}
 		_ = out.Encode(&state)

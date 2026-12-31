@@ -236,6 +236,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 
 // RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
 type RedactedParamEntry struct {
+	SnapshotID  string `json:"snapshotId,omitempty" label:"所属参数快照编号"`
 	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的参数所属版本编号"`
 	TargetKind  string `json:"targetKind,omitempty" enum:"host,container" label:"仅该部署方式生效"`
 	Scope       string `json:"scope" label:"作用域"`

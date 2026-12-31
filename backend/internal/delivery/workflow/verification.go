@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/lib/pq"
 
@@ -148,14 +147,13 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 	}
 
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
-	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
-	if snapshotID == "" {
+	if proj.ParamSnapshotID == "" {
 		snap, serr := s.createParamSnapshotTx(ctx, tx, proj, items)
 		if serr != nil {
 			return Project{}, serr
 		}
-		snapshotID = snap.ID
-	} else if _, err := s.readFrozenParamsTx(ctx, tx, proj); err != nil {
+		proj.ParamSnapshotID = snap.ID
+	} else if _, err := s.readFrozenParamsTx(ctx, tx, proj, items); err != nil {
 		return Project{}, err
 	}
 
@@ -163,8 +161,8 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 	// a rolling upgrade. Only identical check inputs can share a step.
 	type groupKey struct {
 		version.CheckRef
-		replicas, port            int
-		renderDigest, executionID string
+		replicas, port                        int
+		renderDigest, executionID, snapshotID string
 	}
 	type verifyGroup struct {
 		groupKey
@@ -191,7 +189,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 			continue
 		}
 		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName, TargetKind: it.TargetKind}
-		key := groupKey{CheckRef: ref, replicas: it.Replicas, port: it.Port}
+		key := groupKey{CheckRef: ref, replicas: it.Replicas, port: it.Port, snapshotID: it.snapshotID(proj)}
 		if it.TargetKind == "container" {
 			key.renderDigest, key.executionID = it.RenderDigest, it.ExecutionID
 		}
@@ -243,7 +241,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 				stepKey = fmt.Sprintf("verify:%s:%d", g.ServiceName, ckIdx)
 			}
 			in := VerificationInput{
-				CheckRef: g.CheckRef, EnvID: envID, ProjectID: projectID, Product: proj.Product, ParamSnapshotID: snapshotID,
+				CheckRef: g.CheckRef, EnvID: envID, ProjectID: projectID, Product: proj.Product, ParamSnapshotID: g.snapshotID,
 				Check: ck, Connection: def.Connection, CheckIndex: &ckIdx, TotalChecks: len(def.Checks), ExpectedReplicas: g.replicas, Port: g.port,
 			}
 			if ck.Kind == "workload" {
@@ -313,7 +311,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 	// no active run, even when the project has been checked before.
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, plan_digest=$7, plan_frozen=$8, updated_at=now()
- WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, proj.ParamSnapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actor.ID, detail); err != nil {

@@ -47,7 +47,7 @@ func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRe
  JOIN delivery_product_versions pv ON pv.id=i.to_version_id AND pv.product=p.product
  JOIN delivery_version_services v ON v.version_id=pv.id AND v.service_name=i.service_name
  WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.target_kind='database'
- AND i.service_name=$4 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
+ AND i.service_name=$4 AND i.param_snapshot_id=$5 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
 		req.EnvID, req.RunID, req.StepID, in.ServiceName, in.ParamSnapshotID).Scan(&in.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest, &it.Action, &file, &sqlVersion, &connection)
 	if err != nil || req.TargetKind != execution.TargetDatabase || it.TargetKey != req.TargetKey || it.TargetKey != in.TargetKey || in.IsRollback != (it.Action == ActionRollback) {
 		return errors.New("找不到已绑定的数据库计划项")

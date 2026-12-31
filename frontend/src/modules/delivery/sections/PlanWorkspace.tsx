@@ -23,7 +23,7 @@ import { labelOf } from '@/lib/status'
 import { DatabaseEditor, type DatabaseDraft } from './DatabaseEditor'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
-import { projectAllows, planRows } from '../util'
+import { projectAllows, planRows, type PlanRow } from '../util'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { RedactedParamEntry } from '@/api/schema'
 import { OneLine, PlanPreview } from './PlanPreview'
@@ -46,6 +46,8 @@ import {
   Mono,
   Notice,
   Segmented,
+  Select,
+  Field,
   PasswordInput,
   RowActions,
   StatusDot,
@@ -98,10 +100,11 @@ export function ProjectPlanning(props: ScopeProps) {
   const perms = usePermissions(env)
   const canRead = !perms.error && perms.has('delivery.param:read')
   if (project.planFrozen || projectReadOnly(project)) {
+    const rows = planRows(project)
     return (
       <div className="flex min-w-0 flex-col gap-3">
         <Hint>{R.snapshotNote}</Hint>
-        <PlanPreview env={env} project={project} rows={planRows(project)} />
+        <PlanPreview env={env} project={project} rows={rows} />
         {perms.loading ? (
           <Loading rows={1} />
         ) : !canRead ? (
@@ -109,7 +112,7 @@ export function ProjectPlanning(props: ScopeProps) {
         ) : !project.paramSnapshotId ? (
           <Hint>{R.noSnapshot}</Hint>
         ) : (
-          <FrozenParameters env={env} project={project} />
+          <FrozenParameters env={env} project={project} rows={rows} />
         )}
       </div>
     )
@@ -132,27 +135,64 @@ export function ProjectPlanning(props: ScopeProps) {
   )
 }
 
-function FrozenParameters({ env, project }: { env: string; project: DeliveryProject }) {
+function FrozenParameters({
+  env,
+  project,
+  rows,
+}: {
+  env: string
+  project: DeliveryProject
+  rows: PlanRow[]
+}) {
+  const [chosen, choose] = useState<string>()
   const query = useSitePlan(env, project.product, project.targetVersionId, project)
   if (query.isLoading) return <Loading rows={2} />
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   const view = query.data
   const snapshot = view?.snapshot
+  const targets = rows.filter((r) => r.action !== 'skip')
+  const ids = new Set(targets.map((r) => r.paramSnapshotId || project.paramSnapshotId))
+  if (!ids.size) ids.add(project.paramSnapshotId)
   if (
     !snapshot ||
     view?.envId !== env ||
     view.product !== project.product ||
     view.projectId !== project.id ||
     view.versionId !== project.targetVersionId ||
-    snapshot.id !== project.paramSnapshotId
+    snapshot.id !== project.paramSnapshotId ||
+    snapshot.entries?.some((e) => !e.snapshotId || !ids.has(e.snapshotId))
   ) {
     return <Notice type="warning">{R.staleSnapshot}</Notice>
   }
+  const mixed = ids.size > 1 || new Set(targets.map((r) => r.toVersionId)).size > 1
+  const target = mixed ? (targets.find((r) => r.id === chosen) ?? targets[0]) : undefined
+  const entries = (snapshot.entries ?? []).filter(
+    (r) =>
+      !target ||
+      (r.snapshotId === (target.paramSnapshotId || snapshot.id) &&
+        (!r.versionId || r.versionId === target.toVersionId) &&
+        (!r.serviceName || r.serviceName === target.serviceName) &&
+        (!r.targetKind || r.targetKind === target.targetKind)),
+  )
   return (
     <>
       <SectionTitle>{R.frozenParameters}</SectionTitle>
+      {target && (
+        <Field label={R.snapshotTarget} help={R.snapshotHelp}>
+          <Select<string>
+            searchable
+            aria-label={R.snapshotTarget}
+            value={target.id}
+            onChange={choose}
+            options={targets.map((r) => ({
+              value: r.id,
+              label: [r.serviceName, r.target, r.toVersion].filter(Boolean).join(' · '),
+            }))}
+          />
+        </Field>
+      )}
       <DataTable<RedactedParamEntry>
-        data={snapshot.entries ?? []}
+        data={entries}
         query={LOADED}
         variant="inset"
         rowKey={(row) =>

@@ -132,7 +132,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			"product":   sampleproduct.ProductCode,
 			"versionId": v100.ID,
 			"bindings": []map[string]any{
-				{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+				{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name, h.Agents[1].Name}, "replicas": 1},
 				{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 				{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 				{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
@@ -392,15 +392,15 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 
 	// Model a failed deployment, including the concrete target. A successful
 	// target with a failed plan item is conflicting evidence, not a retry.
-	planExec(t, h.DB, `UPDATE exec_targets SET status='failed',external_ref='' WHERE step_id IN
- (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core')`, projRetry.ID)
-	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core')`, projRetry.ID); err != nil {
+	planExec(t, h.DB, `UPDATE exec_targets SET status='failed',external_ref='' WHERE target_key=$2 AND step_id IN
+ (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name)
+	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_runs SET status='failed' WHERE id=(SELECT execution_run_id FROM delivery_v2_projects WHERE id=$1)`, projRetry.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1 AND service_name='cfg-core'`, projRetry.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2`, projRetry.ID, h.Agents[0].Name); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='failed' WHERE id=$1`, projRetry.ID); err != nil {
@@ -477,6 +477,76 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
  AND payload->>'oldDigest'=$2 AND payload->>'newDigest'=$3 AND payload->>'oldSnapshotId'=$4 AND payload->>'newSnapshotId'=$5`,
 		projRetry.ID, oldDig, newDig, oldSnapID, retried.ParamSnapshotID).Scan(&evCount); err != nil || evCount != 1 {
 		t.Fatalf("Case 4: expected retry event containing both old (%s) and new (%s) snapshot digests, got count=%d err=%v", oldDig, newDig, evCount, err)
+	}
+	// Only cfg-core on the first host was retried. The second host and auth-svc retain their deployment values.
+	verified := verifyAndWaitSettled(t, h, projRetry.ID, 30*time.Second)
+	if verified.Status != workflow.StatusPendingAcceptance || verified.VerifyRunID == "" {
+		t.Fatalf("verification did not settle after retry: %s", verified.Status)
+	}
+	for _, tc := range []struct{ service, host, want string }{
+		{"cfg-core", h.Agents[0].Name, retried.ParamSnapshotID},
+		{"cfg-core", h.Agents[1].Name, oldSnapID},
+		{"auth-svc", h.Agents[0].Name, oldSnapID},
+	} {
+		var snapshot string
+		if err := h.DB.QueryRowContext(ctx, `SELECT s.input_json->>'paramSnapshotId' FROM exec_steps s
+ JOIN exec_targets t ON t.run_id=s.run_id AND t.step_id=s.id
+ WHERE s.run_id=$1 AND t.service_name=$2 AND t.target_key=$3`, verified.VerifyRunID, tc.service, tc.host).Scan(&snapshot); err != nil || snapshot != tc.want {
+			t.Errorf("%s on %s was checked with a different snapshot than it was deployed with (err=%v)", tc.service, tc.host, err)
+		}
+	}
+	req.RunID = verified.VerifyRunID
+	src.VerifyProjectID = verified.ID
+	src.ServiceName = "auth-svc"
+	if params, err := h.Server.Sites.StepParameters(ctx, req, src); err != nil || params["SERVICE_PORT_BASE"] != "18080" {
+		t.Errorf("retained service lost deployment values: %v", err)
+	}
+	src.SnapshotID = retried.ParamSnapshotID
+	if _, err := h.Server.Sites.StepParameters(ctx, req, src); err == nil {
+		t.Error("verification accepted another service's retry snapshot")
+	}
+
+	checkSnapshots := func(entries []site.RedactedParamEntry) {
+		t.Helper()
+		ports := map[string]string{}
+		for _, e := range entries {
+			switch e.Key {
+			case "SERVICE_PORT_BASE":
+				ports[e.SnapshotID] = e.Value
+			case "DB_PASSWORD", "PROTECTED_LABEL":
+				if !e.Sensitive || e.Value != "已设置" {
+					t.Fatal("snapshot lost protection")
+				}
+			}
+			if e.ServiceName == "auth-svc" && e.SnapshotID != oldSnapID {
+				t.Fatal("showed unused service parameters for retry")
+			}
+		}
+		if len(ports) != 2 || ports[oldSnapID] != "18080" || ports[retried.ParamSnapshotID] != "31337" {
+			t.Error("missing mixed environment values")
+		}
+	}
+	var plan site.SitePlanView
+	env := "/api/v1/environments/" + h.EnvID
+	h.API("GET", env+"/site/plan?versionId="+v100.ID+"&projectId="+verified.ID, nil, 200, &plan)
+	if plan.Snapshot == nil || plan.Snapshot.ID != retried.ParamSnapshotID {
+		t.Fatal("missing deployment snapshots")
+	}
+	checkSnapshots(plan.Snapshot.Entries)
+	var accepted workflow.AcceptanceReport
+	h.API("POST", env+"/delivery/projects/"+verified.ID+"/actions/accept", map[string]any{}, 200, &accepted)
+	checkSnapshots(accepted.Snapshot.RedactedParams)
+	for _, it := range accepted.Snapshot.Items {
+		if it.Action == workflow.ActionSkip {
+			continue
+		}
+		want := oldSnapID
+		if it.ServiceName == "cfg-core" && it.TargetKey == h.Agents[0].Name {
+			want = retried.ParamSnapshotID
+		}
+		if it.ParamSnapshotID != want {
+			t.Errorf("report lost snapshot for %s", it.ServiceName)
+		}
 	}
 }
 

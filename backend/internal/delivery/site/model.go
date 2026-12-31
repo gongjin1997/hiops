@@ -80,7 +80,7 @@ type ParamValueView struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// ParameterSnapshotView 是工程最近一次下发的参数。敏感值不解密。
+// ParameterSnapshotView 以最近一次快照标识工程，明细按实际下发的快照区分。敏感值不解密。
 type ParameterSnapshotView struct {
 	ID      string               `json:"id" label:"参数快照编号"`
 	Entries []RedactedParamEntry `json:"entries" label:"脱敏参数"`
