@@ -108,7 +108,8 @@ function mount(
               {
                 id: paramKey,
                 envId: env,
-                scope: env,
+                scope: 'environment',
+                product: 'erp',
                 category: 'site_plan',
                 paramKey,
                 sensitive: false,
@@ -319,7 +320,8 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: msg.common.nextPage }))
     expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
-    fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'LATEST' } })
+    expect(screen.getByText('erp / ' + P.tabs.environment)).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText(P.historySearch), { target: { value: 'LATEST' } })
     fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
     await waitFor(() => expect(router.state.location.search).toBe('?q=LATEST'))
     expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
@@ -550,12 +552,26 @@ describe('工程参数的部署规划与服务候选', () => {
   })
 
   it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
-    const { writes } = mount({ tab: 'plan', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
+    const { writes, reads } = mount({ tab: 'plan', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
     await screen.findByText(/DB_PASSWORD.*可以分几次保存/)
     const row = (await screen.findByText('order-api')).closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: P.spec }))
+    const history = within(dialog).getByRole('combobox', { name: R.revision })
+    fireEvent.mouseDown(history)
+    await waitFor(() => {
+      const path = reads.find((path) => path.includes('/plan/history?'))
+      expect(path).toBeTruthy()
+      const query = new URL(path!, location.origin).searchParams
+      expect(Object.fromEntries(query)).toMatchObject({
+        product: 'erp',
+        category: 'spec',
+        serviceName: 'order-api',
+        key: R.resourceKey,
+      })
+    })
+    fireEvent.keyDown(history, { key: 'Escape' })
     const amount = within(dialog).getByRole('textbox', { name: P.specCpuApply })
     fireEvent.change(amount, { target: { value: '375' } })
     await within(dialog).findByText(/750 毫核/)

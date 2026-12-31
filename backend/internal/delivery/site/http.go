@@ -23,7 +23,8 @@ func init() {
 				openapi.StringParameter("query", "projectId", "限制在该工程的版本和所选服务内", false),
 			}},
 			"GET /environments/{environment}/site/plan/history": {QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "q", "键名或描述的关键字", false),
+				openapi.StringParameter("query", "q", "产品、服务、参数名或操作人", false),
+				openapi.StringParameter("query", "product", "限定产品标识", false),
 				openapi.StringParameter("query", "category", "类别，site_plan 或 spec", false),
 				openapi.StringParameter("query", "serviceName", "服务名称", false),
 				openapi.StringParameter("query", "key", "参数名", false),

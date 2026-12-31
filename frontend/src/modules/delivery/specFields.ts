@@ -162,7 +162,8 @@ export function specRevisions(
   return rows.flatMap((row) => {
     if (
       row.envId !== env ||
-      row.scope !== product ||
+      row.product !== product ||
+      row.scope !== 'service' ||
       row.serviceName !== service ||
       row.category !== 'spec' ||
       row.paramKey !== L.resourceKey ||

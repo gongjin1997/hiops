@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/lib/pq"
 
@@ -34,7 +33,7 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 		}
 	}
 	if len(req.Bindings) > 0 {
-		if err := w.writeBindingsTx(ctx, tx, req.VersionID, req.Bindings); err != nil {
+		if err := w.writeBindingsTx(ctx, tx, req.Bindings); err != nil {
 			return err
 		}
 	}
@@ -46,15 +45,7 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 			return err
 		}
 	}
-	actorName = strings.TrimSpace(actorName)
-	if actorName == "" {
-		actorName = actorID
-	}
-	for i := range w.history {
-		row := &w.history[i]
-		row.EnvID, row.ActorID, row.ActorName = envID, actorID, actorName
-	}
-	return insertHistoryTx(ctx, tx, w.history)
+	return w.insertHistoryTx(ctx, tx, actorName)
 }
 
 func (w *planWrite) priorBindingsTx(ctx context.Context, tx *sql.Tx, bindings []ServiceBinding) (map[string]ServiceBinding, error) {
@@ -79,7 +70,7 @@ func (w *planWrite) priorBindingsTx(ctx context.Context, tx *sql.Tx, bindings []
 	return prior, err
 }
 
-func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID string, bindings []ServiceBinding) error {
+func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, bindings []ServiceBinding) error {
 	prior, err := w.priorBindingsTx(ctx, tx, bindings)
 	if err != nil {
 		return err
@@ -98,7 +89,7 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID s
 			b.ID = store.UID()
 		}
 		if next := resourceRevision(b.Replicas, b.Spec); next != previous {
-			w.history = append(w.history, ParamHistoryItem{Category: "spec", Scope: w.product, ServiceName: b.ServiceName, ParamKey: "工程规格与容量", Action: action, OldValue: previous, NewValue: next, Description: versionID})
+			w.history = append(w.history, ParamHistoryItem{Category: "spec", Scope: "service", ServiceName: b.ServiceName, ParamKey: "工程规格与容量", Action: action, OldValue: previous, NewValue: next})
 		}
 	}
 	// now() is the transaction start, often before the lock wait. Never
@@ -178,7 +169,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 		changes = append(changes, row)
 		w.history = append(w.history, ParamHistoryItem{
 			Category: "site_plan", Scope: p.Scope, ServiceName: p.Service, ParamKey: p.Key, Action: action,
-			OldValue: old.Value, NewValue: p.Value, Sensitive: p.Sensitive, Description: w.product,
+			OldValue: old.Value, NewValue: p.Value, Sensitive: p.Sensitive,
 		})
 	}
 	if len(changes) == 0 {

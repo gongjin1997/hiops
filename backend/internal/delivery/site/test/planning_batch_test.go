@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestSitePlanBatchInputPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product='local')+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product='local')+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description='local' OR scope='local'))+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product='local')+
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id='local' AND action='site.plan.save')`, h.EnvID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("invalid batch left %d rows: %v", n, err)
 	}
@@ -122,6 +123,34 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	values, err := readSavedValues(t, h, "local")
 	if err != nil || values["environment||PORT"] != "global" || values["service|api|PORT"] != "local-1" || values["service|worker|PORT"] != "local-2" {
 		t.Errorf("same name in different scopes must remain independent: %v", err)
+	}
+}
+
+func TestSiteHistoryProductPagePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	for i, product := range []string{"erp", "erp", "other"} {
+		h.API("PUT", base, site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{{
+			ServiceName: "api", Hosts: []string{"node1"}, Replicas: i + 1,
+		}}}, 200, nil)
+	}
+	path := base + "/history?category=spec&serviceName=api&limit=1&product="
+	var page site.ParamHistoryPage
+	h.API("GET", path+"erp", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].Product != "erp" || page.Items[0].Scope != "service" || !strings.Contains(page.Items[0].NewValue, `"replicas":2`) || page.NextCursor == "" {
+		t.Fatalf("同名服务串了其他产品：%+v", page)
+	}
+	before := "&before=" + page.NextCursor
+	h.API("GET", path+"other"+before, nil, 400, nil)
+	h.API("GET", path+"erp&product=other", nil, 400, nil)
+	page.NextCursor = ""
+	h.API("GET", path+"erp"+before, nil, 200, &page)
+	if len(page.Items) != 1 || !strings.Contains(page.Items[0].NewValue, `"replicas":1`) || page.NextCursor != "" {
+		t.Fatalf("上一版规格丢失：%+v", page)
+	}
+	h.API("GET", base+"/history?q=other", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].Product != "other" {
+		t.Fatal("参数历史没有按产品检索")
 	}
 }
 
@@ -176,7 +205,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(DISTINCT tab) FROM planning_statements),
  (SELECT count(*) FROM planning_statements),count(*),count(*) FILTER (WHERE action='update'),
  count(*) FILTER (WHERE sensitive AND param_key='LOGIN' AND new_value='已设置' AND old_value='')
- FROM delivery_param_history WHERE environment_id=$1 AND (description='app' OR scope='app')`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
+ FROM delivery_param_history WHERE environment_id=$1 AND product='app'`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
 		t.Fatal(err)
 	}
 	if history != 8 || updates != 2 || hidden != 1 {
@@ -223,7 +252,7 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 			if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 AND replicas>3)+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 AND value_text='updated')+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2) AND action='update'),
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product=$2 AND action='update'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`, h.EnvID, req.Product).Scan(&changes, &events); err != nil || changes != 0 || events != 1 {
 				t.Fatalf("after rollback changes=%d events=%d err=%v", changes, events, err)
 			}
@@ -289,7 +318,7 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		t.Fatal("save still blocked")
 	}
 	var n int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND description=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND product=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("history following prior save=%d err=%v", n, err)
 	}
 }

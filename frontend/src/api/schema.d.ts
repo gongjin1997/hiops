@@ -2668,12 +2668,12 @@ export interface ParamHistoryItem {
   actorName?: string;
   category: string;
   createdAt: string;
-  description?: string;
   envId: string;
   id: string;
   newValue?: string;
   oldValue?: string;
   paramKey: string;
+  product: string;
   scope: string;
   sensitive: boolean;
   serviceName?: string;

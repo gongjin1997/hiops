@@ -181,20 +181,21 @@ CREATE INDEX ON delivery_site_param_values (environment_id, product);
 CREATE TABLE delivery_param_history (
  id text PRIMARY KEY,
  environment_id text NOT NULL REFERENCES env_environments,
+ product text NOT NULL CHECK (btrim(product)<>''),
  category text NOT NULL CHECK (category IN ('spec','site_plan')),
- scope text NOT NULL DEFAULT '',
+ scope text NOT NULL CHECK (scope IN ('environment','service')),
  service_name text NOT NULL DEFAULT '',
  param_key text NOT NULL,
  action text NOT NULL CHECK (action IN ('create','update')),
  old_value text NOT NULL DEFAULT '',
  new_value text NOT NULL DEFAULT '',
  sensitive boolean NOT NULL DEFAULT false,
- description text NOT NULL DEFAULT '',
  actor_id text NOT NULL DEFAULT '',
  actor_name text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON delivery_param_history (environment_id, created_at DESC, id);
+CREATE INDEX ON delivery_param_history (environment_id, created_at DESC, id DESC);
+CREATE INDEX ON delivery_param_history (environment_id, product, created_at DESC, id DESC);
 
 -- 一次预检。
 CREATE TABLE delivery_precheck_runs (

@@ -44,9 +44,8 @@ func outdatedServicesTx(ctx context.Context, tx *sql.Tx, view *SitePlanView) ([]
 ), changed AS (
  SELECT d.service_name,d.common_version,h.param_key
  FROM deployed d
- JOIN delivery_param_history h ON h.environment_id=$1 AND h.created_at>d.at AND CASE h.category
-  WHEN 'spec' THEN h.scope=$2 AND h.service_name=d.service_name
-  ELSE h.description=$2 AND (h.scope='environment' OR h.service_name=d.service_name) END
+ JOIN delivery_param_history h ON h.environment_id=$1 AND h.product=$2 AND h.created_at>d.at
+  AND (h.scope='environment' OR h.service_name=d.service_name)
  LEFT JOIN delivery_version_params v ON h.category='site_plan' AND v.version_id=d.version_id
   AND v.scope=h.scope AND v.service_name=h.service_name AND v.param_key=h.param_key
  -- 服务自有的值和版本默认值都覆盖同名环境值，目标专用参数只在对应的部署方式生效。

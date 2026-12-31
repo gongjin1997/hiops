@@ -677,10 +677,11 @@ export const delivery = {
     unitCore: '核',
     unitMilli: '毫核',
     empty: '这个版本没有定义参数',
+    historySearch: '搜索产品、服务、参数或操作人',
     historyCols: {
       at: '变更时间',
       category: '类别',
-      scope: '服务 / 范围',
+      scope: '产品 / 适用范围',
       key: '参数名',
       action: '动作',
       oldValue: '变更前',

@@ -71,11 +71,13 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'sc',
       title: P.historyCols.scope,
-      width: 116,
-      maxWidth: 200,
-      render: (_, r) =>
-        r.serviceName ||
-        (r.scope === 'environment' ? P.tabs.environment : r.scope || msg.common.empty),
+      width: 172,
+      maxWidth: 300,
+      ellipsis: true,
+      render: (_, r) => {
+        const text = r.product + ' / ' + (r.serviceName || P.tabs.environment)
+        return <span title={text}>{text}</span>
+      },
     },
     {
       key: 'k',
@@ -121,7 +123,7 @@ function ParamHistory({ env }: { env: string }) {
     <DataTable<ParamHistoryEntry>
       id="delivery.paramHistory"
       toolbar={{
-        search: { value: list.q, onChange: list.setQ, placeholder: P.search },
+        search: { value: list.q, onChange: list.setQ, placeholder: P.historySearch },
         filters: [
           {
             key: 'cat',

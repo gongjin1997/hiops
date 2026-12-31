@@ -102,7 +102,7 @@ export function ServicePlanEditor({
   const [loadHistory, setLoadHistory] = useState(false)
   const history = useDeliveryParamHistory(
     env,
-    { category: 'spec', key: L.resourceKey, serviceName },
+    { product, category: 'spec', key: L.resourceKey, serviceName },
     loadHistory,
   )
   const options = specRevisions(history.data?.items ?? [], env, product, serviceName)

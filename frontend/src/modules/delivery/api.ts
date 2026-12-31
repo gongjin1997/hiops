@@ -96,6 +96,7 @@ export type {
 }
 
 type HistoryFilters = {
+  product?: string
   category?: string
   key?: string
   serviceName?: string

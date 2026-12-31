@@ -58,7 +58,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 			if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2)+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2)+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2))+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product=$2)+
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`,
 				h.EnvID, req.Product).Scan(&remaining); err != nil {
 				t.Fatal(err)
