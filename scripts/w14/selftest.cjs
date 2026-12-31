@@ -51,7 +51,19 @@ async function checkMonitorClose(browser) {
         m.set(last)
         await start(stalled ? 'partial' : 'me')
         m.set(initial)
-        if (!stalled) await start('error')
+        if (!stalled) {
+          await start('error')
+          // Simulate a periodic refresh falling between the last idle check and
+          // Chromium actually closing the tab. Delay only this disposable tab.
+          const close = page.close.bind(page)
+          page.close = async () => {
+            await page.evaluate(() => {
+              setTimeout(() => void fetch('/api/v1/me'), 0)
+            })
+            await new Promise((resolve) => setTimeout(resolve, 100))
+            await close()
+          }
+        }
         const before = Date.now()
         await m.close(stalled ? 600 : 2500)
         if (stalled) {
@@ -77,6 +89,7 @@ async function checkMonitorClose(browser) {
             initial.requests[1].status === 503 && classify(initial).includes('http5xx'),
             'late HTTP error still fails',
           )
+          expect(initial.requests.length === 2, 'no new timer request during tab teardown')
         }
       } finally {
         if (!page.isClosed()) await page.close()
