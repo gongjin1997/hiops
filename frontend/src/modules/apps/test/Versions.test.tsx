@@ -406,6 +406,14 @@ it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async (
   expect(screen.queryByRole('link')).toBeNull()
   expect(calls.some((c) => c.path.startsWith('/templates'))).toBe(false)
 })
+it('再次部署的关联服务是可修改的，按当前模板读取参数', async () => {
+  mount('records/new?templateId=t&templateVersion=v1&serviceName=orders-api')
+  await field('v1')
+  const input = await screen.findByDisplayValue('orders-api')
+  change(input, 'stock-api')
+  expect(screen.getByDisplayValue('stock-api')).toBe(input)
+})
+
 it('建栈按所选版本读取参数，防连点，网络不明时同意图复用幂等键', async () => {
   const pending = delayedResponse()
   mount('records/new?templateId=t', (r) =>

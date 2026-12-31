@@ -30,7 +30,10 @@ function mount(
     canConfirm?: boolean
     canAbandon?: boolean
     configChanges?: { count: number; changed: number; parameterNames?: string[] }
+    templateRevision?: string
     runGroupId?: string
+    runGroupVersion?: string
+    parameters?: Record<string, string>
   } = {},
   grants: string[] = [],
 ) {
@@ -60,7 +63,7 @@ function mount(
     executionRunId: 'run-1',
     createdBy: 'u1',
     createdAt: '2026-12-20T08:00:00Z',
-    parameters: {},
+    parameters: options.parameters ?? {},
     run: {
       id: 'run-1',
       status,
@@ -125,6 +128,35 @@ function mount(
   )
   return { posts, client, stack, logs }
 }
+
+it('失败后可按模板版本和服务改参部署，原执行仍可单独重试，未公开的参数不计为零', async () => {
+  mount('failed', 'failed', { templateRevision: 'reva', canRetry: true }, ['deploy.template:read'])
+  const link = await screen.findByRole('link', { name: S.deployAgain })
+  expect(link.getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/new?templateId=tpl-1&templateVersion=1.0.0&sourceRevision=reva&serviceName=redis',
+  )
+  expect(screen.getByRole('button', { name: S.retry })).toBeTruthy()
+  expect(screen.queryByRole('tab', { name: /可见参数/ })).toBeNull()
+})
+it('从组合部署详情再次部署只传来源与服务，不传可见参数', async () => {
+  mount(
+    'succeeded',
+    'succeeded',
+    { runGroupId: 'group', runGroupVersion: 'v1', parameters: { PORT: '6380' } },
+    ['deploy.template:read'],
+  )
+  const link = await screen.findByRole('link', { name: S.deployAgain })
+  expect(link.getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/new?templateId=group&templateVersion=v1&templateKind=group&serviceName=redis',
+  )
+  fireEvent.click(screen.getByRole('tab', { name: /可见参数/ }))
+  expect(screen.getByText('6380')).toBeTruthy()
+})
+it('待核对的详情先处理当前执行', async () => {
+  mount('unconfirmed', 'unconfirmed', { canConfirm: true }, ['deploy.template:read'])
+  await screen.findByText('redis-deploy')
+  expect(screen.queryByRole('link', { name: S.deployAgain })).toBeNull()
+})
 
 const granted = ['delivery.project:read', 'delivery.project:write', 'config.item:read']
 it.each([undefined, 'bundle'])(

@@ -117,7 +117,9 @@ it('再次部署带着原来的模板和版本去新建页', async () => {
   fireEvent.click((await row('成功的')).getByRole('button', { name: S.deployAgain }))
   await waitFor(() =>
     expect(at()).toBe(
-      'apps/records/new?templateId=tpl-1&templateVersion=1.0.0&sourceRevision=' + 'a'.repeat(32),
+      'apps/records/new?templateId=tpl-1&templateVersion=1.0.0&sourceRevision=' +
+        'a'.repeat(32) +
+        '&serviceName=redis',
     ),
   )
 })
@@ -129,7 +131,9 @@ it('再次部署组合时预选原组合及版本，交给新建部署重新核�
   })
   fireEvent.click((await row('准备')).getByRole('button', { name: S.deployAgain }))
   await waitFor(() =>
-    expect(at()).toBe('apps/records/new?templateId=g1&templateVersion=v1&templateKind=group'),
+    expect(at()).toBe(
+      'apps/records/new?templateId=g1&templateVersion=v1&templateKind=group&serviceName=redis',
+    ),
   )
 })
 it('只有执行权限时没有再次部署', async () => {

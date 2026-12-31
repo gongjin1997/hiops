@@ -1,4 +1,4 @@
-// 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
+// 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、可见参数。
 import type { Target } from '@/api/schema'
 import { useQueryClient } from '@tanstack/react-query'
 import { configChangeKeys } from '@/lib/query/config'
@@ -19,6 +19,7 @@ import { labelOf, statusOf } from '@/lib/status'
 import G from '../groupText.json'
 import { StackOperations } from '../stackOps/StackOperations'
 import { Bindings } from '../versions/Bindings'
+import { redeployHref } from '../versions/requests'
 import L from '../versions/messages.json'
 import { useStack, useStackLogs } from '../api'
 import { eventsToLogLines, hasTargetReadback, readTargetReadback } from '../util'
@@ -82,7 +83,7 @@ export function StackDetailPage() {
 
   const canExec = perms.has('deploy.stack:execute')
 
-  const [tab, setTab] = useState('execution')
+  const [choice, setTab] = useState('execution')
   const [selectedStepId, setSelectedStepId] = useState('')
 
   const stackQuery = useStack(env, id)
@@ -99,6 +100,18 @@ export function StackDetailPage() {
   }, [client, env, id, stack?.executionRunId, changed])
   usePageCrumbs([stack && { label: stack.name }])
   const running = isRunning(stack?.status)
+  const paramEntries = useMemo(
+    () => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })),
+    [stack?.parameters],
+  )
+  const tabs = [
+    { key: 'execution', label: D.tabs.execution },
+    ...(!stack?.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
+    ...(paramEntries.length
+      ? [{ key: 'params', label: D.tabs.params, count: paramEntries.length }]
+      : []),
+  ]
+  const tab = tabs.find((item) => item.key === choice)?.key ?? 'execution'
   const logsQuery = useStackLogs(env, !stackQuery.error && tab === 'execution' ? stack : undefined)
 
   const act = useStackActions(env, canExec && !stackQuery.error && stack ? [stack] : undefined)
@@ -117,15 +130,6 @@ export function StackDetailPage() {
   const failures = useMemo(() => failedTargets(steps), [steps])
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
   const settle = canExec && request?.stack === stack ? request?.action : undefined
-  const paramEntries = useMemo(
-    () =>
-      Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({
-        key,
-        value: String(value),
-      })),
-    [stack?.parameters],
-  )
-
   if (stackQuery.isLoading) {
     return (
       <SplitPanel
@@ -144,6 +148,12 @@ export function StackDetailPage() {
   if (stackQuery.error || !stack) {
     return <ErrorState error={stackQuery.error} onRetry={() => void stackQuery.refetch()} />
   }
+
+  const again =
+    canExec &&
+    perms.has('deploy.template:read') &&
+    ['succeeded', 'succeeded_with_warnings', 'failed', 'cancelled'].includes(stack.status) &&
+    redeployHref(env, stack)
 
   const formatTargetSummary = (target: Target): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
@@ -298,6 +308,11 @@ export function StackDetailPage() {
         title={D.runTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
+            {again && (
+              <Button variant="outline" asChild>
+                <Link to={again}>{S.deployAgain}</Link>
+              </Button>
+            )}
             {stack.status === 'succeeded' && projectLink(env, perms, { label: D.deliver })}
             {canExec && stack.canReconcile && (
               <Button
@@ -345,11 +360,7 @@ export function StackDetailPage() {
         tabs={{
           active: tab,
           onChange: setTab,
-          items: [
-            { key: 'execution', label: D.tabs.execution },
-            ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
-            { key: 'params', label: D.tabs.params, count: paramEntries.length },
-          ],
+          items: tabs,
         }}
       >
         {tab === 'execution' && (
@@ -443,10 +454,10 @@ export function StackDetailPage() {
               { key: 'k', title: D.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
               { key: 'v', title: D.paramCols.value, render: (_, r) => <Mono>{r.value}</Mono> },
             ]}
+            empty={{ title: D.noParams }}
             data={paramEntries}
             rowKey={(r) => r.key}
             query={LOADED}
-            empty={{ title: D.noParams }}
           />
         )}
       </Panel>

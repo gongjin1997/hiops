@@ -19,7 +19,7 @@ import { QuickRelease } from '../publish/pages/QuickRelease'
 import { labelOf } from '@/lib/status'
 import L from '../publish/catalog/messages.json'
 import { BindingSummary } from '../versions/Bindings'
-import { deployHref } from '../versions/requests'
+import { redeployHref } from '../versions/requests'
 import {
   Button,
   ConfirmProvider,
@@ -90,28 +90,15 @@ function DeploymentList({ s }: { s: Access }) {
     key: 'ops',
     title: S.cols.actions,
     width: canExec && canRead ? 184 : 110,
-    render: (_, r) =>
-      r.kind === 'release' ? (
-        <RowActions max={2} actions={releases.choices(r)} />
-      ) : r.status === 'unavailable' ? null : (
+    render: (_, r) => {
+      if (r.kind === 'release') return <RowActions max={2} actions={releases.choices(r)} />
+      if (r.status === 'unavailable') return null
+      const again = canExec && canRead && redeployHref(env, r)
+      return (
         <RowActions
           max={2}
           actions={[
-            canExec && canRead && r.sourceId && r.sourceVersion
-              ? {
-                  key: 'again',
-                  label: S.deployAgain,
-                  onClick: () =>
-                    navigate(
-                      deployHref(env, {
-                        id: r.sourceId,
-                        version: r.sourceVersion,
-                        revision: r.kind === 'template' ? r.sourceRevision : undefined,
-                        kind: r.kind === 'run-group' ? 'group' : undefined,
-                      }),
-                    ),
-                }
-              : false,
+            again ? { key: 'again', label: S.deployAgain, onClick: () => navigate(again) } : false,
             canExec && r.canRetry
               ? {
                   key: 'retry',
@@ -133,7 +120,8 @@ function DeploymentList({ s }: { s: Access }) {
               : false,
           ]}
         />
-      ),
+      )
+    },
   }
 
   const cols: Column<DeploymentRecord>[] = [

@@ -39,7 +39,10 @@ export function useStackChoice(env: string) {
       setSp(deploymentQuery({ id: templateId, version: currentVersion, kind }), { replace: true })
   }, [version, templateId, kind, currentVersion, setSp])
   const name = useState(() => generateStackName())
-  const service = useState('')
+  const service = useState(() => {
+    const [name = '', duplicate] = sp.getAll('serviceName')
+    return duplicate === undefined && templateId && version ? name : ''
+  })
   return { kind, templateId, version, revision, list, select, name, service }
 }
 

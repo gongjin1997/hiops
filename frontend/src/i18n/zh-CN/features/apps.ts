@@ -386,7 +386,7 @@ export const apps = {
       countOf: (n: number) => `${n} 个`,
     },
     detailPage: {
-      tabs: { execution: '执行与日志', ops: '堆栈运维', params: '执行参数' },
+      tabs: { execution: '执行与日志', ops: '堆栈运维', params: '可见参数' },
       runTitle: '执行情况',
       stepsTitle: '步骤列表',
       deliver: '继续交付产品',
@@ -422,7 +422,7 @@ export const apps = {
         exitCode: (code: number) => `退出码 ${code}`,
       },
       noLogs: '暂无执行事件输出',
-      noParams: '此次执行未传入自定义参数',
+      noParams: '暂无可展示的参数',
       paramCols: { key: '参数名', value: '参数值' },
     },
   },
