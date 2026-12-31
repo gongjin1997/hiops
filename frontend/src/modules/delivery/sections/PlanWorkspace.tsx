@@ -1,4 +1,6 @@
 import { ServiceScope, type ScopeProps } from './ServiceScope'
+import { ClusterNotice } from '@/domain/Manifests/ClusterNotice'
+import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { ServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -292,6 +294,10 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   )
 
   const services = useMemo(() => plan.data?.services ?? [], [plan.data])
+  const cluster = useManifestCluster(
+    env,
+    tab === 'plan' && planReady && services.some((s) => s.targetKind === 'container'),
+  )
   const databases = plan.data?.databases ?? []
   const databaseByName = new Map(databases.map((d) => [d.name, d]))
   const missing = databases.filter((d) => !d.registered).map((d) => d.name)
@@ -487,6 +493,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   return (
     <>
       {project && canWrite && <div className="text-13 text-muted-foreground">{D.shared}</div>}
+      <ClusterNotice cluster={cluster} />
       {tab === 'plan' ? (
         <DataTable
           variant={variant}

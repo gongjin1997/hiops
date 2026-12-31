@@ -1,3 +1,4 @@
+import { ClusterNotice } from './ClusterNotice'
 import type { ManifestRef } from '@/lib/env/product'
 // 容器清单的渲染预览：选产品版本和工程参数，由服务端渲染。配置文件和部署模板共用。
 import type {
@@ -72,14 +73,6 @@ export function ManifestPreview({
   notice?: ReactNode
 }) {
   const cluster = useManifestCluster(env)
-  const m = msg.config.files.manifests
-  const warning = cluster.failedTest
-    ? m.clusterFailed
-    : cluster.state === 'missing'
-      ? m.clusterMissing
-      : cluster.state === 'disabled'
-        ? m.clusterDisabled
-        : ''
   const target = [...manifestKeys.revisions(env, service), 'preview', revisionId] as const
   const [picked, setPicked] = useState<ManifestPreviewVersion>()
   const [params, setParams] = useState(current.id)
@@ -168,20 +161,7 @@ export function ManifestPreview({
       </div>
       <div className={s.scroll}>
         {notice}
-        {warning && (
-          <Notice
-            type="warning"
-            action={
-              cluster.canManage && (
-                <Link to={`/console/admin/environments/${encodeURIComponent(env)}/k8s`}>
-                  {m.manageCluster}
-                </Link>
-              )
-            }
-          >
-            {warning}
-          </Notice>
-        )}
+        <ClusterNotice cluster={cluster} />
         {first.error ? (
           <Notice
             type="error"

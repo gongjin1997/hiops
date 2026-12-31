@@ -282,6 +282,63 @@ describe('交付工程现场规划', () => {
     },
   )
 
+  it.each([
+    ['container', true, 1],
+    ['host', true, 0],
+    ['container', false, 0],
+  ] as const)(
+    '规划只为有权核对的容器目标读取环境登记 %s %s',
+    async (targetKind, canRead, count) => {
+      const p = project([], { currentStep: key, allowedActions: ['plan'] })
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+      )
+      let requests = 0
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const path = String(input)
+        if (path.includes('/site/plan'))
+          return Response.json({
+            envId: 'lab',
+            versionId: 'target',
+            product: 'sample',
+            projectId: 'p1',
+            services: [
+              {
+                name: 'orders',
+                targetKind,
+                containerManifest: targetKind === 'container' ? 'app.yaml' : '',
+                tier: 'M2',
+              },
+            ],
+          })
+        if (path.endsWith('/lab/integrations/k8s_cluster')) {
+          requests++
+          return Response.json({ scope: 'lab', kind: 'k8s_cluster', source: 'unconfigured' })
+        }
+        return Response.json(path.endsWith('/projects/p1') ? p : { items: [] })
+      })
+      const client = renderProject(p, key)
+      act(() => {
+        client.setQueryData(authKeys.navigation('lab'), {
+          permissions: [
+            'delivery.project:read',
+            'delivery.param:read',
+            ...(canRead ? ['env.settings:read'] : []),
+          ],
+        })
+      })
+      await screen.findByText('orders')
+      const m = msg.config.files.manifests
+      if (count) {
+        expect(
+          (await screen.findByRole('link', { name: m.manageCluster })).getAttribute('href'),
+        ).toBe('/console/admin/environments/lab/k8s')
+        expect(screen.getByText(m.clusterMissing)).toBeTruthy()
+      } else expect(screen.queryByText(m.clusterMissing)).toBeNull()
+      expect(requests).toBe(count)
+    },
+  )
+
   it('直接在工程里填写本版本的参数，按工程保存并重新核对', async () => {
     const p = project([], { currentStep: key, allowedActions: ['plan'] })
     p.stepTree = p.stepTree!.map((s) =>

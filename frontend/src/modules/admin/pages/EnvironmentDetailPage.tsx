@@ -7,7 +7,8 @@ import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from '@/lib/env'
 import { labelOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
-import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from '../api'
+import { useClusterSummary } from '@/lib/env/manifestCluster'
+import { useSystemEnvironment, type SystemEnvironment } from '../api'
 import {
   EnvApiCallSection,
   EnvDeliveryFilesSection,
@@ -230,10 +231,7 @@ export function EnvironmentDetailPage({
   const { id = '', section = fixed ?? 'basic' } = useParams()
   const envQuery = useSystemEnvironment(id)
   const env = envQuery.data
-  const overview = useEnvIntegration(
-    !clusterPage && env && !envQuery.error ? env.id : '',
-    'k8s_cluster',
-  )
+  const overview = useClusterSummary(!clusterPage && env && !envQuery.error ? env.id : '')
   const cluster = clusterPage?.query ?? overview
   const settings = usePermissions(id)
   const known = SECTIONS.includes(section as EnvSection)

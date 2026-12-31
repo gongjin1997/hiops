@@ -1,17 +1,11 @@
 // 镜像仓库：平台默认的在“集成配置”，环境自己的在“环境详情”。两处的字段一样，存在不同的接口。
 import { useEffect, useState } from 'react'
-import type { EnvRegistrySettingsRequest } from '@/api/schema'
+import type { EnvRegistrySettingsRequest, IntegrationTestResult } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
-import {
-  adminApi,
-  adminKeys,
-  useEnvRegistry,
-  usePlatformIntegrations,
-  type IntegrationTestResult,
-} from '../api'
+import { adminApi, adminKeys, useEnvRegistry, usePlatformIntegrations } from '../api'
 import s from '../admin.module.css'
 import {
   Button,

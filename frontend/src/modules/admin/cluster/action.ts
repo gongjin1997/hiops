@@ -3,7 +3,9 @@ import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
-import { adminApi, adminKeys, type IntegrationTestResult, type IntegrationView } from '../api'
+import { adminApi } from '../api'
+import type { IntegrationTestResult, IntegrationView } from '@/api/schema'
+import { clusterKey } from '@/lib/env/manifestCluster'
 import { belongs, type ClusterAccess, type useClusterQuery } from './access'
 
 type Action = 'save' | 'remove' | 'test'
@@ -34,7 +36,7 @@ function confirmed(saved: IntegrationView, actual: IntegrationView) {
       'allowInsecureTls',
       'apiServer',
       'caCertPem',
-    ].every((key) => saved.config[key] === actual.config[key])
+    ].every((key) => saved.config?.[key] === actual.config?.[key])
   )
 }
 
@@ -82,7 +84,7 @@ export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof
 
       // 使原平台分区的状态点在下次进入时更新。只重取本页，不唤起其它分区。
       await client.invalidateQueries({
-        queryKey: adminKeys.envIntegration(id, 'k8s_cluster'),
+        queryKey: clusterKey(id),
         exact: true,
         refetchType: 'none',
       })

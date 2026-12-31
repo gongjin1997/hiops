@@ -18,6 +18,8 @@ import type {
   EnvQueueBreakdown,
   EnvRegistrySettingsRequest,
   IntegrationStates,
+  IntegrationTestResult,
+  IntegrationView,
   PermissionCatalog,
   PlatformUpgradeDetail,
   PlatformUpgradeHistoryItem,
@@ -63,36 +65,6 @@ export interface RegistrySettingsView {
   revision: number
   hasCredentials: boolean
   source: string
-}
-
-export interface IntegrationView {
-  scope: string
-  kind: string
-  name: string
-  configured: boolean
-  enabled: boolean
-  status: string
-  statusLabel: string
-  source: string
-  config: Record<string, unknown>
-  hasCredentials: boolean
-  lastTestStatus: string
-  lastTestMessage?: string
-  lastTestedAt?: string | null
-  updatedBy?: string
-  updatedAt?: string | null
-}
-
-export interface IntegrationTestResult {
-  ok: boolean
-  scope: string
-  kind: string
-  status: string
-  statusLabel: string
-  testStatus: string
-  message: string
-  testedAt: string
-  latencyMs: number
 }
 
 /** 平台用户账号（backend/internal/iam/native_accounts.go）。 */
@@ -193,8 +165,6 @@ export const adminKeys = {
   envMembers: (id: string) => ['platform', 'environments', id, 'members'] as const,
   envSettings: (id: string) => ['platform', 'environments', id, 'settings'] as const,
   envRegistry: (id: string) => ['platform', 'environments', id, 'registry'] as const,
-  envIntegration: (id: string, kind: string) =>
-    ['platform', 'environments', id, 'integrations', kind] as const,
   envApiCallRules: (id: string) => ['platform', 'environments', id, 'api-call-rules'] as const,
   envFiles: (id: string, prefix: string, page: number) =>
     ['platform', 'environments', id, 'delivery-files', prefix, page] as const,
@@ -334,14 +304,6 @@ export function useEnvRegistry(id: string) {
     queryKey: adminKeys.envRegistry(id),
     queryFn: () => api.get<RegistrySettingsView>(`/system/environments/${enc(id)}/registry`),
     enabled: !!id,
-  })
-}
-
-export function useEnvIntegration(id: string, kind: string) {
-  return useQuery({
-    queryKey: adminKeys.envIntegration(id, kind),
-    queryFn: () => api.get<IntegrationView>(`/environments/${enc(id)}/integrations/${enc(kind)}`),
-    enabled: !!id && !!kind,
   })
 }
 

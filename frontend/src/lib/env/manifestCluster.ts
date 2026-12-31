@@ -1,20 +1,29 @@
+import type { IntegrationView } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { usePermissions } from '@/lib/auth'
 
-interface IntegrationView {
-  scope: string
-  kind: string
-  source: string
-  enabled: boolean
-  configured: boolean
-  status: string
-  config?: { namespace?: string }
+type ClusterSummary = Pick<
+  IntegrationView,
+  'scope' | 'kind' | 'source' | 'enabled' | 'configured' | 'status'
+>
+
+export const clusterKey = (env: string) =>
+  ['platform', 'environments', env, 'integrations', 'k8s_cluster'] as const
+
+/** 环境概览、交付规划和清单共享登记状态。编辑页另外核对操作身份和变更结果。 */
+export function useClusterSummary(env: string, enabled = true) {
+  return useQuery({
+    queryKey: clusterKey(env),
+    queryFn: ({ signal }) =>
+      api.get<IntegrationView>(envApi(env, '/integrations/k8s_cluster'), { signal }),
+    enabled: enabled && !!env,
+  })
 }
 
 // 同环境、已启用且有效的登记即可。连接测试结果只作提示，预览不连接集群。
-export function manifestClusterState(env: string, data?: IntegrationView) {
+export function manifestClusterState(env: string, data?: ClusterSummary) {
   if (!data || data.kind !== 'k8s_cluster' || data.scope !== env) return 'unknown'
   if (data.source === 'unconfigured') return 'missing'
   if (data.source !== 'environment') return 'unknown'
@@ -22,16 +31,11 @@ export function manifestClusterState(env: string, data?: IntegrationView) {
   return data.configured ? 'ready' : 'unknown'
 }
 
-export function useManifestCluster(env: string) {
+export function useManifestCluster(env: string, enabled = true) {
   const permissions = usePermissions(env)
-  const allowed = permissions.any('env.settings:read', 'system.environment:read')
-  // 复用环境详情的查询标识，管理页保存、移除和测试集群后同时失效。
-  const query = useQuery({
-    queryKey: ['platform', 'environments', env, 'integrations', 'k8s_cluster'],
-    queryFn: ({ signal }) =>
-      api.get<IntegrationView>(envApi(env, '/integrations/k8s_cluster'), { signal }),
-    enabled: allowed && !!env,
-  })
+  const allowed =
+    !permissions.error && enabled && permissions.any('env.settings:read', 'system.environment:read')
+  const query = useClusterSummary(env, allowed)
   const state = !allowed
     ? 'denied'
     : query.error
@@ -42,7 +46,7 @@ export function useManifestCluster(env: string) {
   return {
     state,
     ready,
-    canManage: permissions.has('system.environment:read'),
+    env,
     failedTest: ready && query.data?.status === 'test_failed',
     namespace: ready && typeof namespace === 'string' ? namespace : '',
   }

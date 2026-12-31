@@ -8,6 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
 import { msg } from '@/i18n'
+import { clusterKey } from '@/lib/env/manifestCluster'
 import { adminKeys } from '../api'
 import { Component } from '../routes'
 
@@ -407,7 +408,7 @@ it('平台读权限沿用原详情和分区，读取权限不产生编辑入口'
   await screen.findByText(msg.shell.states.forbiddenBlockTitle)
   act(() => {
     client.setQueryData(adminKeys.env('a'), { id: 'a', name: '甲区', class: 'staging' })
-    client.setQueryData(adminKeys.envIntegration('a', 'k8s_cluster'), { enabled: false })
+    client.setQueryData(clusterKey('a'), { enabled: false })
     client.setQueryData(adminKeys.envSettings('a'), data('甲'))
     client.setQueryData(authKeys.me, { user: { ...me.user, isAdmin: true } })
     client.setQueryData(authKeys.navigation('a'), {

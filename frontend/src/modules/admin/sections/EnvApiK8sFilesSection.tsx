@@ -7,7 +7,9 @@ import type {
   APICallRuleInput,
   DeliveryFileEntry,
   DeliveryFilePage,
+  IntegrationView,
 } from '@/api/schema'
+import type { useClusterSummary } from '@/lib/env/manifestCluster'
 import type { ClusterAccess, useClusterQuery } from '../cluster/access'
 import { denied, useClusterAction } from '../cluster/action'
 import { cluster as KC } from '../integrationMessages.json'
@@ -21,8 +23,6 @@ import {
   deliveryFileDownloadUrl,
   useEnvApiCallRules,
   useEnvDeliveryFiles,
-  type useEnvIntegration,
-  type IntegrationView,
 } from '../api'
 import { formatBytes } from '../util'
 import s from '../admin.module.css'
@@ -355,7 +355,7 @@ interface K8sFormVals {
   kubeconfig: string
 }
 
-type ClusterQuery = ReturnType<typeof useEnvIntegration>
+type ClusterQuery = ReturnType<typeof useClusterSummary>
 
 export function clusterStatus(envId: string, query: ClusterQuery) {
   const data = query.data
