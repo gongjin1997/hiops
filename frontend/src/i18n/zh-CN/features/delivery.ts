@@ -588,7 +588,7 @@ export const delivery = {
       '需要声明依赖、升级来源或签名时，请在版本目录提供 manifest-v2.json。目录中有清单时只按清单引入。',
     ],
     publicKey: '签名公钥',
-    publicKeyHelp: '选填。用 Base64 编码的 Ed25519 公钥校验清单所带的签名。',
+    publicKeyHelp: '用 Base64 编码的 Ed25519 公钥校验清单签名。',
     requireSignature: '必须带有效签名',
     startImport: '开始引入',
     disabledTag: '已停用',

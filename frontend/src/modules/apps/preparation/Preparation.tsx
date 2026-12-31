@@ -131,7 +131,7 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
             <Field label={L.params}>
               <div className="[overflow-wrap:anywhere]">
                 {keys
-                  .map(({ key, required }) => (required ? key : L.optional.replace('{name}', key)))
+                  .map(({ key, required }) => (required ? '* ' + key : key))
                   .join(msg.common.listSep)}
               </div>
             </Field>

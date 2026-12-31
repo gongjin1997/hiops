@@ -283,11 +283,9 @@ it('按两个脚本的声明和所选环境输出合并必填项', async () => {
   }
   const view = page([setup, ready])
   await pick()
-  await screen.findByText(/DB_JDBC_URL（可选）/)
+  await screen.findByText('* DB_PORT、INSTALL_ROOT、DB_JDBC_URL')
   fireEvent.click(screen.getByRole('checkbox', { name: 'DB_JDBC_URL' }))
-  expect(screen.queryByText(/DB_JDBC_URL（可选）/)).toBeNull()
-  expect(screen.getByText(/INSTALL_ROOT（可选）/)).toBeDefined()
-  expect(screen.queryByText(/DB_PORT（可选）/)).toBeNull()
+  expect(screen.getByText('* DB_PORT、INSTALL_ROOT、* DB_JDBC_URL')).toBeDefined()
   expect(prepare('db', setup, ready, '', ['DB_JDBC_URL']).parameters).toMatchObject([
     { key: 'db.hosts', required: true },
     { key: 'DB_PORT', required: true },
