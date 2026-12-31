@@ -377,6 +377,7 @@ async function openHost() {
 it('实例详情分开展示验收工程、安装制品和配置修订，读者可以追到来源但不能核对', async () => {
   mount()
   const dialog = await openHost()
+  expect(dialog.getByText('0.9.0')).toBeTruthy()
   expect(dialog.getByRole('link', { name: '冬季交付' }).getAttribute('href')).toBe(
     '/console/env/lab/delivery/projects/prj/accept',
   )
@@ -417,7 +418,10 @@ it('只提交选中的变更，主机级记录在确认前说明共享范围', a
 
 it('版本页直接打开指定服务的检查与实例，查看定义时不请求现网台账', async () => {
   mount({ tab: 'services' })
-  const service = within((await screen.findByText('gateway')).closest('tr')!)
+  const gateway = await screen.findByText('gateway')
+  const service = within(gateway.closest('tr')!)
+  expect(Number.parseInt(gateway.closest('table')!.style.minWidth, 10)).toBeLessThanOrEqual(690)
+  expect(service.getByRole('link', { name: '现网实例' })).toBeTruthy()
   fireEvent.click(service.getByRole('button', { name: /展开服务详情/ }))
   expect(await screen.findByText('gw')).toBeTruthy()
   const checks = service.getByRole('link', { name: /检查项/ })
@@ -431,6 +435,16 @@ it('版本页直接打开指定服务的检查与实例，查看定义时不请�
   expect(await screen.findByText('container:erp/gateway')).toBeTruthy()
   expect(screen.queryByText('host-1')).toBeNull()
   expect(inventories).toEqual(['?product=erp'])
+})
+
+it('双模式服务只有主机实例时保留节点安装版本，不展示没有目标的集群操作', async () => {
+  mount({ tab: 'instances?service=order' })
+  const row = within((await screen.findByText('host-1')).closest('tr')!)
+  expect(row.getByRole('button', { name: '2.1' })).toBeTruthy()
+  expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '容器漂移检查' })).toBeNull()
+  fireEvent.click(row.getByRole('button', { name: '2.1' }))
+  expect(await screen.findByText('节点安装回执')).toBeTruthy()
 })
 
 it('版本缺少指定服务时不擅自改选，主动查看全部后才能读台账', async () => {
@@ -465,9 +479,13 @@ it('筛到一个服务仍能区分主机、容器和共用的检查，重试按�
   mount({ tab: 'checks?service=order' })
   const check = async (name: string) => within((await screen.findByText(name)).closest('tr')!)
   const host = await check('订单进程')
+  const name = screen.getByText('订单进程')
+  expect(Number.parseInt(name.closest('table')!.style.minWidth, 10)).toBeLessThanOrEqual(690)
+  expect(host.getByText('节点侧')).toBeTruthy()
   expect(host.getByText('主机')).toBeTruthy()
   expect(host.getByText('超时 15 秒')).toBeTruthy()
   const container = await check('实例就绪')
+  expect(container.getByText('平台侧')).toBeTruthy()
   expect(container.getByText('Kubernetes')).toBeTruthy()
   expect(container.getByText('已部署的工作负载')).toBeTruthy()
   const common = await check('服务健康')

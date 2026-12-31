@@ -20,8 +20,8 @@ import {
   type LiveInventoryEntry,
   type ServiceSpec,
 } from '../api'
-import { InventoryDrawer } from '../sections/InventoryDrawer'
-import { LiveSpecModal } from '../sections/LiveSpecModal'
+import { InventoryDrawer } from './InventoryDrawer'
+import { LiveSpecModal } from './LiveSpecModal'
 import { labelOf } from '@/lib/status'
 import { instanceTarget, groupByTier, tierLabel } from '../util'
 import {
@@ -112,26 +112,27 @@ function Services({
     {
       key: 'tier',
       title: V.serviceCols.tier,
-      width: 104,
+      width: 84,
       render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{tierLabel(r.tier)}</Tag>,
     },
     {
       key: 'deps',
       title: V.serviceCols.depends,
-      width: 160,
+      width: 98,
+      maxWidth: 240,
       render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(', ') : msg.common.empty),
     },
     {
       key: 'mode',
       title: V.serviceCols.mode,
-      width: 88,
+      width: 156,
       render: (_, r) => labelOf(V.mode, r.deployMode, 'delivery.deployMode'),
     },
 
     {
       key: 'checks',
       title: C.tabs.checks,
-      width: 82,
+      width: 100,
       render: (_, r) => (
         <NameLink to={serviceHref(env, versionId, 'checks', r.name)}>
           {C.tabs.checks} · {r.checks?.length ?? 0}
@@ -141,7 +142,7 @@ function Services({
     {
       key: 'instances',
       title: C.tabs.instances,
-      width: 94,
+      width: 88,
       render: (_, r) => (
         <NameLink to={serviceHref(env, versionId, 'instances', r.name)}>
           {C.tabs.instances}
@@ -153,6 +154,7 @@ function Services({
     <DataTable
       variant="inset"
       columns={serviceCols}
+      flexMinWidth={124}
       data={rows}
       rowKey={(r) => r.name}
       query={LOADED}
@@ -233,31 +235,42 @@ function Checks({ services, filter }: Selection) {
       title: C.checkCols.name,
       render: (_, r) => (
         <div>
-          {r.name}
-          {r.context && <div className="text-13 text-muted-foreground">{r.context}</div>}
+          <div className="truncate" title={r.name}>
+            {r.name}
+          </div>
+          {r.context && (
+            <div className="truncate text-13 text-muted-foreground" title={r.context}>
+              {r.context}
+            </div>
+          )}
         </div>
       ),
     },
     {
       key: 'k',
       title: C.checkCols.kind,
-      width: 84,
+      width: 112,
       render: (_, r) => (
-        <Tag hue={hueOf('probe', r.kind)}>{labelOf(C.checkKind, r.kind, 'delivery.checkKind')}</Tag>
+        <div>
+          <Tag hue={hueOf('probe', r.kind)}>
+            {labelOf(C.checkKind, r.kind, 'delivery.checkKind')}
+          </Tag>
+          <div className="text-13 text-muted-foreground">
+            {labelOf(C.execution, r.execution, 'delivery.checkExec')}
+          </div>
+        </div>
       ),
-    },
-    {
-      key: 'ex',
-      title: C.checkCols.execution,
-      width: 80,
-      render: (_, r) => labelOf(C.execution, r.execution, 'delivery.checkExec'),
     },
     {
       key: 't',
       title: C.checkCols.target,
+      width: 146,
+      maxWidth: 360,
       render: (_, r) =>
         r.target ? (
-          <Mono>{r.target}</Mono>
+          <span title={r.target}>
+            <Mono>{r.target}</Mono>
+          </span>
         ) : r.kind === 'connection' ? (
           C.databaseBinding
         ) : (
@@ -267,13 +280,16 @@ function Checks({ services, filter }: Selection) {
     {
       key: 'exp',
       title: C.checkCols.expect,
+      width: 106,
+      maxWidth: 240,
       render: (_, r) =>
         [r.expectedCode, r.expectedContent].filter(Boolean).join(' · ') || msg.common.empty,
     },
     {
       key: 'tm',
       title: C.timing,
-      width: 172,
+      width: 166,
+      maxWidth: 324,
       render: (_, r) =>
         C.timingValue(r.startupWaitSeconds, r.retries, r.intervalSeconds, r.timeoutSeconds),
     },
@@ -312,10 +328,8 @@ function Instances({
   const svcInstances = (inventory.data ?? []).filter(
     (it) => it.envId === env && it.product === product && names.has(it.serviceName),
   )
-  const showContainer =
-    cluster.ready &&
-    (services.some((s) => s.deployMode === 'container' || s.deployMode === 'dual') ||
-      svcInstances.some((i) => i.targetKind === 'container'))
+  const hasHost = svcInstances.some((i) => i.targetKind === 'host')
+  const showContainer = cluster.ready && svcInstances.some((i) => i.targetKind === 'container')
   const selectedName = filter.value || (services.length === 1 ? services[0].name : undefined)
   const current = (row?: LiveInventoryEntry) =>
     row &&
@@ -360,7 +374,8 @@ function Instances({
     {
       key: 'ver',
       title: C.instanceCols.version,
-      width: 76,
+      width: 92,
+      maxWidth: 164,
       render: (_, r) => (
         <span
           title={
@@ -386,9 +401,9 @@ function Instances({
     {
       key: 'installed',
       title: C.instanceCols.installation,
-      width: 98,
-      ellipsis: true,
-      defaultHidden: showContainer,
+      width: 104,
+      defaultHidden: !hasHost,
+      showFrom: showContainer ? 800 : undefined,
       render: (_, r) =>
         r.installation ? (
           <NameLink onClick={() => setDetail(r)}>
@@ -409,8 +424,8 @@ function Instances({
     {
       key: 'tpl',
       title: C.instanceCols.template,
-      width: 100,
-      ellipsis: true,
+      width: 120,
+      showFrom: 800,
       render: (_, r) => {
         const ver = r.templateVersion?.trim()
         const ref = r.templateRef?.trim()
@@ -443,7 +458,7 @@ function Instances({
     {
       key: 'exec',
       title: C.instanceCols.lastExecution,
-      width: 80,
+      width: 88,
       render: (_, r) =>
         r.lastExecutionId && perms.has('ops.record:read') ? (
           <span title={r.lastExecutionId}>
@@ -458,7 +473,7 @@ function Instances({
     {
       key: 'chk',
       title: C.instanceCols.lastCheck,
-      width: 84,
+      width: 108,
       render: (_, r) =>
         r.lastCheckStatus ? (
           <Tooltip content={r.lastCheckAt ? formatTime(r.lastCheckAt) : undefined}>
@@ -480,7 +495,7 @@ function Instances({
     {
       key: 'external',
       title: C.instanceCols.external,
-      width: 104,
+      width: 110,
       render: (_, r) => (
         <NameLink onClick={() => setDetail(r)}>
           {r.externalChanges > 0 ? (
@@ -496,7 +511,7 @@ function Instances({
           {
             key: 'ops',
             title: C.instanceCols.actions,
-            width: 100,
+            width: 116,
             render: (_unknown: unknown, r: LiveInventoryEntry) =>
               r.targetKind === 'container' ? (
                 <RowActions
@@ -536,6 +551,7 @@ function Instances({
             ) : undefined,
         }}
         columns={instCols}
+        flexMinWidth={170}
         data={svcInstances}
         rowKey={(r) => `${r.serviceName}:${r.targetKey}`}
         query={inventory}

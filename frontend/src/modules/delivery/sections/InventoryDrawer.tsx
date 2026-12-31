@@ -74,6 +74,10 @@ function Evidence({
           },
           { label: C.instanceCols.version, value: <Mono>{entry.version || blank}</Mono> },
           {
+            label: C.instanceCols.previousVersion,
+            value: <Mono>{entry.previousVersion || blank}</Mono>,
+          },
+          {
             label: C.instanceCols.template,
             value: <Mono>{entry.templateVersion || entry.templateRef || blank}</Mono>,
           },

@@ -703,8 +703,7 @@ export const delivery = {
     },
     checkCols: {
       name: '名称',
-      kind: '类型',
-      execution: '执行位置',
+      kind: '类型与位置',
       target: '目标',
       expect: '期望',
     },
