@@ -131,7 +131,7 @@ func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirE
 		if host || service.ContainerManifest != "" {
 			return reject("数据库和应用需要分成两个服务目录")
 		}
-		service.Tier, service.SQLVersion, service.Connection = "M1", m.Version, name
+		service.Tier, service.Connection = "M1", name
 		m.Connections = append(m.Connections, ConnectionSpec{Name: name, Type: "postgres"})
 	case service.SQLRollbackFile != "":
 		return reject("rollback.sql 对应的 init.sql 缺失")

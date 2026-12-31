@@ -142,7 +142,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 			}
 		case "sqlTool":
 			var sql step.DatabaseScript
-			if httpx.StrictJSON(bytes.NewReader(input), &sql) != nil || svc.SQLFile == "" || sql.SQLFile != svc.SQLFile || sql.SQLVersion != cmp.Or(svc.SQLVersion, m.Version) ||
+			if httpx.StrictJSON(bytes.NewReader(input), &sql) != nil || svc.SQLFile == "" || sql.SQLFile != svc.SQLFile || sql.SQLVersion != svc.SQLVersion ||
 				sql.ForceExecute || len(sql.Replace) > 0 || sql.StatementTimeoutSeconds != 0 || sql.LockTimeoutSeconds != 0 ||
 				sql.ConnectionRef != "" || st.Policy.TimeoutSeconds > 86400 {
 				issue("config", "请使用本服务的 SQL 文件、版本与工程连接。独立 SQL 操作请使用环境部署模板")

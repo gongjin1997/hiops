@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/library"
+	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/store"
@@ -89,6 +90,8 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 				if _, err := ParseContainerManifest(content); err != nil {
 					return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", svc.Name, ref.path))
 				}
+			} else if err := sqlstep.ValidateScript(content); err != nil {
+				return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 无法执行，%s", svc.Name, ref.path, err))
 			}
 			files = append(files, VersionFile{ID: store.UID(), ServiceName: svc.Name, Kind: ref.kind, RelPath: ref.path, SHA256: store.SHA256Hex(data), SizeBytes: len(data), Content: content})
 		}

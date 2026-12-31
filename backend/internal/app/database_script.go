@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path"
+	"time"
 
+	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/binding"
+	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -60,10 +65,64 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		return execution.DispatchResult{}, err
 	}
 	defer db.Close()
-	result, skipped, err := step.ExecuteDatabaseScript(ctx, db, cfg, script)
+	result, skipped, err := step.ExecuteDatabaseScript(ctx, db, req.EnvID, cfg, script)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	out, _ := json.Marshal(map[string]any{"summary": result, "skippedIdempotent": skipped})
 	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: result}, nil
+}
+
+func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	var in workflow.DatabaseStep
+	if err := json.Unmarshal(req.StepInput, &in); err != nil {
+		return execution.DispatchResult{}, errors.New("数据库脚本输入解析失败")
+	}
+	if in.ParamSnapshotID == "" {
+		return s.dispatchDatabaseScript(ctx, req)
+	}
+	if err := s.Workflows.LoadDatabaseStep(ctx, req, &in); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	c, err := s.registeredDatabase(ctx, req.EnvID, in.Connection.Name)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	db, err := c.Open(ctx)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	defer db.Close()
+
+	timeout := in.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 300
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(min(timeout, 86400))*time.Second)
+	defer cancel()
+	owner := sqlstep.Scope{Environment: req.EnvID, Product: in.Product, Service: in.ServiceName}
+	var result sqlstep.Result
+	if in.IsRollback {
+		undo := make([]sqlstep.Undo, len(in.RollbackChain))
+		for i, r := range in.RollbackChain {
+			undo[i] = sqlstep.Undo{From: sqlstep.AppliedVersion{Version: r.RollbackFromSQLVersion, Digest: r.ForwardDigest}, Script: r.Content, Timeout: time.Duration(r.TimeoutSeconds) * time.Second}
+		}
+		last := in.RollbackChain[len(in.RollbackChain)-1]
+		result, err = sqlstep.Rollback(runCtx, db, owner, undo, sqlstep.AppliedVersion{Version: last.SQLVersion, Digest: last.TargetSQLDigest})
+		result.Digest = in.RollbackChain[0].RollbackDigest
+	} else {
+		result, err = sqlstep.Apply(runCtx, db, owner, sqlstep.Step{Version: in.SQLVersion, File: path.Base(in.SQLFile), Script: in.SQLContent, StatementTimeout: time.Duration(timeout) * time.Second})
+	}
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	action := "SQL 脚本执行成功"
+	if result.Skipped {
+		action = "SQL 版本已执行且摘要一致，跳过重复执行"
+	} else if in.IsRollback {
+		action = fmt.Sprintf("已在单事务内执行 %d 个 SQL 回退脚本", len(in.RollbackChain))
+	}
+	summary := fmt.Sprintf("%s（耗时 %d ms，影响 %d 行）", action, result.DurationMS, result.RowsAffected)
+	out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": result.Digest, "isRollback": in.IsRollback, "skippedIdempotent": result.Skipped, "durationMs": result.DurationMS, "rowsAffected": result.RowsAffected, "summary": summary})
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 }

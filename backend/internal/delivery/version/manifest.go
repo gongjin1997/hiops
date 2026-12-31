@@ -313,6 +313,13 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
 		s.Connection = strings.TrimSpace(s.Connection)
+		s.SQLVersion = strings.TrimSpace(s.SQLVersion)
+		if s.SQLFile != "" && s.SQLVersion == "" {
+			s.SQLVersion = m.Version
+		}
+		if s.SQLFile == "" && (s.SQLRollbackFile != "" || s.SQLVersion != "") {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 只有声明 sqlFile 后才能指定 SQL 版本和回退文件", s.Name)
+		}
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)

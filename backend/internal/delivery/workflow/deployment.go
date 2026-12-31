@@ -246,16 +246,12 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		if !ok {
 			return "", nil, fmt.Errorf("服务 %s 缺少数据库连接声明", it.ServiceName)
 		}
-		sqlVer := svcSpec.SQLVersion
-		if sqlVer == "" {
-			sqlVer = it.ToVersion
-		}
 		return "sqlTool", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
 			"versionId":       pv.ID,
 			"sqlFile":         svcSpec.SQLFile,
-			"sqlVersion":      sqlVer,
+			"sqlVersion":      svcSpec.SQLVersion,
 			"timeoutSeconds":  timeoutSec,
 			"paramSnapshotId": paramSnapshotID,
 			"connection":      conn,

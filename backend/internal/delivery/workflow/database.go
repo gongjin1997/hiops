@@ -1,0 +1,83 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/execution"
+)
+
+// DatabaseStep holds the frozen references in a product SQL execution.
+// Product and SQL text come from the admitted project and version store.
+type DatabaseStep struct {
+	Product             string                 `json:"-"`
+	EnvID               string                 `json:"envId"`
+	VersionID           string                 `json:"versionId"`
+	ServiceName         string                 `json:"serviceName"`
+	ParamSnapshotID     string                 `json:"paramSnapshotId"`
+	Connection          version.ConnectionSpec `json:"connection"`
+	SQLFile             string                 `json:"sqlFile"`
+	SQLContent          string                 `json:"sqlContent"`
+	SQLVersion          string                 `json:"sqlVersion"`
+	IsRollback          bool                   `json:"isRollback"`
+	RollbackChain       []SQLRollbackStep      `json:"rollbackChain"`
+	RollbackFromVersion string                 `json:"rollbackFromSqlVersion"`
+	TimeoutSeconds      int                    `json:"timeoutSeconds"`
+}
+
+// LoadDatabaseStep binds both forward and reverse scripts to the exact plan
+// before loading any executable text. Never accept inline SQL for a product.
+func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRequest, in *DatabaseStep) error {
+	if in.EnvID == "" || in.EnvID != req.EnvID || in.Connection.Name == "" || in.SQLContent != "" {
+		return errors.New("交付 SQL 需要本环境的版本脚本和产品声明的数据库连接")
+	}
+	var it PlanItem
+	var file, sqlVersion, connection string
+	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.service_name,i.target_key,i.from_version,i.to_version_id,i.artifact_digest,i.action,
+ v.sql_file,v.sql_version,v.connection_name
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ JOIN delivery_product_versions pv ON pv.id=i.to_version_id AND pv.product=p.product
+ JOIN delivery_version_services v ON v.version_id=pv.id AND v.service_name=i.service_name
+ WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.target_kind='database'
+ AND i.service_name=$4 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
+		req.EnvID, req.RunID, req.StepID, in.ServiceName, in.ParamSnapshotID).Scan(&in.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest, &it.Action, &file, &sqlVersion, &connection)
+	if err != nil || in.IsRollback != (it.Action == ActionRollback) {
+		return errors.New("找不到已绑定的数据库计划项")
+	}
+	if !in.IsRollback {
+		if in.VersionID != it.ToVersionID || file != in.SQLFile || connection != in.Connection.Name || sqlVersion != in.SQLVersion {
+			return errors.New("SQL 文件、版本或数据库连接与计划不符")
+		}
+		path, content, _, err := version.LoadVersionFileContent(ctx, s.DB, it.ToVersionID, it.ServiceName, "sql")
+		if err != nil {
+			return err
+		}
+		in.SQLContent = strings.TrimSpace(content)
+		if path != file || in.SQLContent == "" {
+			return errors.New("版本库中的 SQL 文件与计划不符")
+		}
+		return nil
+	}
+	var proj Project
+	proj.EnvID, proj.Product = req.EnvID, in.Product
+	live, err := s.readLiveSource(ctx, proj, it)
+	if err != nil {
+		return err
+	}
+	chain, err := s.rollbackChain(ctx, live, it.ToVersionID)
+	if err != nil {
+		return err
+	}
+	if rollbackDigest(chain) != it.ArtifactDigest || rollbackDigest(in.RollbackChain) != it.ArtifactDigest {
+		return staleSource(it, "数据库回退链已变更")
+	}
+	first := chain[0]
+	if first.VersionID != in.VersionID || first.SQLFile != in.SQLFile || first.RollbackFromSQLVersion != in.RollbackFromVersion ||
+		chain[len(chain)-1].SQLVersion != in.SQLVersion || first.Connection != in.Connection {
+		return errors.New("回退脚本、SQL 版本或数据库连接与计划不符")
+	}
+	in.RollbackChain = chain
+	return nil
+}

@@ -1,6 +1,44 @@
-package step
+package sqlstep
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+// ValidateScript checks the same statements during product import and execution.
+func ValidateScript(script string) error {
+	_, err := statements(script)
+	return err
+}
+
+func statements(script string) ([]string, error) {
+	stmts := splitSQLStatements(script)
+	if len(stmts) == 0 {
+		return nil, errors.New("SQL 脚本内容为空")
+	}
+	for _, stmt := range stmts {
+		// The splitter has already replaced comments by spaces. Only examine top-level commands.
+		first, rest := keyword(stmt)
+		switch first {
+		case "BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE":
+			return nil, ErrTransactionControl
+		case "START", "PREPARE":
+			if second, _ := keyword(rest); second == "TRANSACTION" {
+				return nil, ErrTransactionControl
+			}
+		}
+	}
+	return stmts, nil
+}
+
+func keyword(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	i := 0
+	for i < len(s) && nameByte(s[i]) {
+		i++
+	}
+	return strings.ToUpper(s[:i]), s[i:]
+}
 
 // splitSQLStatements splits a script on top-level semicolons. Strings, quoted
 // names, dollar-quoted blocks and comments may contain semicolons themselves.

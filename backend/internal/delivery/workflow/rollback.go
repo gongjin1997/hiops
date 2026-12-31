@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
-	"hiops/internal/execution"
 	"hiops/internal/store"
 )
 
@@ -122,13 +121,9 @@ func (s *Service) databaseVersion(ctx context.Context, product, service string, 
 	if err != nil || file != sv.SQLFile || strings.TrimSpace(content) == "" {
 		return databaseVersion{}, fmt.Errorf("版本 %s 的 SQL 文件缺失或校验失败", pv.Version)
 	}
-	sqlVer := sv.SQLVersion
-	if sqlVer == "" {
-		sqlVer = pv.Version
-	}
 	// Match the normalized text hashed by dispatchKernelSQLTool on installation.
 	sum := sha256.Sum256([]byte(strings.TrimSpace(content)))
-	return databaseVersion{pv: pv, svc: sv, sqlVersion: sqlVer, forwardDigest: hex.EncodeToString(sum[:]), digest: version.ComputeServiceComponentDigests(pv)[service].Combined}, nil
+	return databaseVersion{pv: pv, svc: sv, sqlVersion: sv.SQLVersion, forwardDigest: hex.EncodeToString(sum[:]), digest: version.ComputeServiceComponentDigests(pv)[service].Combined}, nil
 }
 
 func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntry, targetID string) ([]SQLRollbackStep, error) {
@@ -249,32 +244,4 @@ func rollbackStepInput(proj Project, it PlanItem, chain []SQLRollbackStep, snaps
 		"timeoutSeconds": rollbackTimeout(chain), "paramSnapshotId": snapshotID, "rollbackChain": chain,
 		"connection": first.Connection,
 	}
-}
-
-// LoadRollbackDispatch verifies the queued chain against both the stored plan
-// and current instance history. All files are loaded and hashed before SQL #1.
-func (s *Service) LoadRollbackDispatch(ctx context.Context, req execution.DispatchRequest, serviceName, snapshotID string, queued []SQLRollbackStep) ([]SQLRollbackStep, error) {
-	var proj Project
-	var it PlanItem
-	proj.EnvID = req.EnvID
-	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.service_name,i.target_key,i.from_version,i.to_version_id,i.artifact_digest
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
- WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.action='rollback' AND i.target_kind='database'
- AND i.service_name=$4 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
-		req.EnvID, req.RunID, req.StepID, serviceName, snapshotID).Scan(&proj.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest)
-	if err != nil {
-		return nil, fmt.Errorf("找不到已绑定的数据库回退计划项：%w", err)
-	}
-	live, err := s.readLiveSource(ctx, proj, it)
-	if err != nil {
-		return nil, err
-	}
-	chain, err := s.rollbackChain(ctx, live, it.ToVersionID)
-	if err != nil {
-		return nil, err
-	}
-	if rollbackDigest(chain) != it.ArtifactDigest || rollbackDigest(queued) != it.ArtifactDigest {
-		return nil, staleSource(it, "数据库回退链已变更")
-	}
-	return chain, nil
 }

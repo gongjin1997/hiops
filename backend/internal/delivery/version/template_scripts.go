@@ -1,7 +1,6 @@
 package version
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -42,7 +41,7 @@ func (tpl *bundledTemplate) completeAction(m *ManifestV2, svc *ServiceSpec) (int
 	st := ProductStep{Name: "部署 " + svc.Name}
 	if svc.SQLFile != "" {
 		st.Type = "sqlTool"
-		st.Config = contract.Document{"sqlFile": svc.SQLFile, "sqlVersion": cmp.Or(svc.SQLVersion, m.Version)}
+		st.Config = contract.Document{"sqlFile": svc.SQLFile, "sqlVersion": svc.SQLVersion}
 	} else {
 		i := slices.IndexFunc(m.Scripts, func(sc ScriptEntry) bool { return sc.Service == svc.Name && sc.Action == "install" })
 		if i < 0 {
