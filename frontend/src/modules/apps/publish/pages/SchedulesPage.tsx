@@ -265,6 +265,7 @@ function EnvironmentSchedules({
     },
     {
       key: 'next',
+      sort: 'nextRunAt',
       label: site ? S.cols.nextRun : S.utcNextRun,
       title: site ? (
         <Tooltip content={S.siteAt(site)}>
@@ -395,6 +396,7 @@ function EnvironmentSchedules({
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
+        sort={list.sorting}
         rowKey={(r) => r.id}
         query={query}
         noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}

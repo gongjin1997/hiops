@@ -143,7 +143,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	project := r.PathValue("environment")
-	q, ok := httpx.ReadSingleQuery(w, r, "type", "status", "from", "to", "timezone", "object", "q", "host", "limit", "offset")
+	q, ok := httpx.ReadSingleQuery(w, r, "type", "status", "from", "to", "timezone", "object", "q", "host", "sort", "limit", "offset")
 	if !ok {
 		return
 	}
@@ -192,6 +192,10 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	order, ok := httpx.ReadSort(w, q, recordOrders)
+	if !ok {
+		return
+	}
 	offset := 0
 	if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
 		n, err := strconv.Atoi(rawOffset)
@@ -204,7 +208,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 
 	// 数据库时间精确到微秒，将两端都包含的查询区间转成左闭右开。
 	selection := recordQuery{env: project, host: host, types: selectedTypes, statuses: selectedStatuses,
-		object: strings.TrimSpace(q.Get("object")), keyword: strings.TrimSpace(q.Get("q")),
+		object: strings.TrimSpace(q.Get("object")), keyword: strings.TrimSpace(q.Get("q")), order: order,
 		until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	if fromTime != nil {
 		selection.from = fromTime.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
@@ -294,6 +298,7 @@ func init() {
 			openapi.StringParameter("query", "object", "匹配执行编号、名称或目标对象", false),
 			openapi.StringParameter("query", "q", "检索词", false),
 			openapi.StringParameter("query", "host", "主机资产编号，只列在这台主机上执行过的记录", false),
+			openapi.StringParameter("query", "sort", "排序字段 startedAt、duration 或 name，前面加 - 从大到小，不传按开始时间从新到旧。耗时算到现在的只有正在执行的", false),
 			openapi.StringParameter("query", "limit", "返回条数", false),
 			openapi.StringParameter("query", "offset", "偏移量", false),
 		}},

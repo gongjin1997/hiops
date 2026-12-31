@@ -166,6 +166,7 @@ function EnvironmentChecks({
   const columns: Column<CheckDefinition>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: C.cols.name,
       render: (_, r) =>
         canRead ? (
@@ -225,6 +226,7 @@ function EnvironmentChecks({
     },
     {
       key: 'lastRun',
+      sort: '-lastRunAt',
       title: C.cols.lastRun,
       width: TIME_WIDTH,
       showFrom: 1080,
@@ -325,7 +327,10 @@ function EnvironmentChecks({
         notice={notifications.feedback}
         columns={columns}
         rowKey={(r) => r.id}
-        {...localPage(list, items ? rows : undefined)}
+        {...localPage(list, items ? rows : undefined, {
+          name: (r) => r.name,
+          lastRunAt: (r) => r.lastRunAt,
+        })}
         query={link.open && checks.error ? { ...checks, error: null } : checks}
         empty={{
           title: C.emptyTitle,

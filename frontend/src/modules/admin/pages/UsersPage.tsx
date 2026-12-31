@@ -104,6 +104,7 @@ export function UsersPage() {
   const columns: Column<AdminAccount>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: U.cols.name,
       render: (_, r) => (
         <NameLink
@@ -116,6 +117,7 @@ export function UsersPage() {
     },
     {
       key: 'username',
+      sort: 'username',
       title: U.cols.username,
       width: 168,
       render: (_, r) => <Mono>{r.username}</Mono>,
@@ -225,7 +227,15 @@ export function UsersPage() {
         id="admin.users"
         rowKey={(r) => r.id}
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(
+          list,
+          rows,
+          {
+            name: (r) => r.name,
+            username: (r) => r.username,
+          },
+          'username',
+        )}
         query={accounts}
         noMatch={list.filtered && { title: U.noMatch, onClear: list.reset }}
         empty={{ title: U.emptyTitle }}

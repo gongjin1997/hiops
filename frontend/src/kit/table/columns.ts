@@ -20,6 +20,8 @@ export interface Column<T> {
   /** 内容长短不一的列（应用、制品、规则、地址）：表格有余量时从 width 放宽到这么宽，不让名称列独占 */
   maxWidth?: number
   align?: 'left' | 'center' | 'right'
+  /** 能按这一列排序：写第一次点时的顺序，'name' 从小到大，'-startedAt' 从大到小（sort.tsx） */
+  sort?: string
   /** 单行显示、放不下用省略号；默认是，操作列除外 */
   ellipsis?: boolean
   /** 页面自己写的勾选列：手机卡片把它放在标题左边，不当成标题 */

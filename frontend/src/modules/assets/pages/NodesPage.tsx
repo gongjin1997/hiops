@@ -62,11 +62,18 @@ function NodeList({ env }: { env: string }) {
   const columns: Column<AgentNode>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: A.cols.name,
       ellipsis: true,
       render: (_, r) => <NameLink to={href(r.id)}>{r.name}</NameLink>,
     },
-    { key: 'addr', title: A.cols.address, width: 136, render: (_, r) => <Mono>{r.address}</Mono> },
+    {
+      key: 'addr',
+      sort: 'address',
+      title: A.cols.address,
+      width: 136,
+      render: (_, r) => <Mono>{r.address}</Mono>,
+    },
     {
       key: 'st',
       title: A.cols.status,
@@ -83,6 +90,7 @@ function NodeList({ env }: { env: string }) {
     },
     {
       key: 'seen',
+      sort: '-lastSeen',
       title: A.cols.seen,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.lastSeen} />,
@@ -152,7 +160,11 @@ function NodeList({ env }: { env: string }) {
           toolbar={toolbar}
           rowKey={(r) => r.id}
           columns={columns}
-          {...localPage(list, rows)}
+          {...localPage(list, rows, {
+            name: (r) => r.name,
+            address: (r) => r.address,
+            lastSeen: (r) => r.lastSeen,
+          })}
           query={nodes}
           empty={{ title: A.empty, description: A.emptyDesc }}
           noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}

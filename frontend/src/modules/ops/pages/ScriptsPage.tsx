@@ -110,6 +110,7 @@ function Registry({
   const cols: Column<OpsScript>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: S.cols.name,
       render: (_, r) => <NameLink onClick={() => setViewing(r.id)}>{r.scriptName}</NameLink>,
     },
@@ -142,6 +143,7 @@ function Registry({
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: S.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -189,7 +191,10 @@ function Registry({
       <DataTable<OpsScript>
         id="ops.scripts"
         columns={cols}
-        {...localPage(list, query.isError || !query.data ? undefined : rows)}
+        {...localPage(list, query.isError || !query.data ? undefined : rows, {
+          name: (r) => r.scriptName,
+          updatedAt: (r) => r.updatedAt,
+        })}
         rowKey={(r) => r.id}
         query={query}
         noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}

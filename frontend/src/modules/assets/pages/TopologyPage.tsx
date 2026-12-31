@@ -27,7 +27,7 @@ import { useNavigate, useSearchParams } from '@/lib/router'
 import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import type { Host } from '../api'
 import { ALL, type AssetNode, levelName, UNASSIGNED } from '../assetTree'
-import { hostColumns } from '../hosts/columns'
+import { HOST_SORT, hostColumns } from '../hosts/columns'
 import { useHostActions } from '../hosts/useHostActions'
 import { AssetSidebar, type TreeState, useAssetTree } from '../sections/AssetSidebar'
 import { type NodeActions, useNodeActions } from '../topology/useNodeActions'
@@ -231,6 +231,7 @@ function Children({
   const columns: Column<AssetNode>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: B.name,
       ellipsis: true,
       render: (_, r) => (
@@ -242,6 +243,7 @@ function Children({
     { key: 'level', title: B.level, width: 96, render: (_, r) => levelName(r) },
     {
       key: 'children',
+      sort: '-children',
       title: B.facts.children,
       width: 96,
       align: 'right',
@@ -249,6 +251,7 @@ function Children({
     },
     {
       key: 'hosts',
+      sort: '-hosts',
       title: B.facts.host,
       width: 88,
       align: 'right',
@@ -287,7 +290,11 @@ function Children({
       }}
       rowKey={(r) => r.key}
       columns={columns}
-      {...localPage(list, found)}
+      {...localPage(list, found, {
+        name: (r) => r.label,
+        children: (r) => r.children.length,
+        hosts: (r) => r.count ?? 0,
+      })}
       query={state.query}
       empty={{ title: B.noMatch }}
     />
@@ -327,7 +334,7 @@ function NodeHosts({ state }: { state: TreeState }) {
               }
             : undefined
         }
-        {...localPage(list, rows)}
+        {...localPage(list, rows, HOST_SORT, 'name')}
         query={hosts}
         empty={{ title: B.noHosts }}
         noMatch={list.filtered && { title: msg.assets.hosts.noMatch, onClear: list.reset }}

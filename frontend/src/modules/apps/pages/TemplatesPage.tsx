@@ -55,7 +55,12 @@ function Templates({ env }: { env: string }) {
   const canExec = perms.has('deploy.stack:execute')
   const list = useListState()
   const { q, page, pageSize } = list
-  const query = usePagedTemplates(env, { page, pageSize, q: q || undefined })
+  const query = usePagedTemplates(env, {
+    page,
+    pageSize,
+    q: q || undefined,
+    sort: list.sort || undefined,
+  })
   useLastPage(list, query.data?.total)
 
   const [exportTarget, setExportTarget] = useState<DeployTemplateListItem>()
@@ -105,6 +110,7 @@ function Templates({ env }: { env: string }) {
   const columns: Column<DeployTemplateListItem>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: T.cols.name,
       width: 152,
       render: (_, r) => (
@@ -161,6 +167,7 @@ function Templates({ env }: { env: string }) {
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: T.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -237,6 +244,7 @@ function Templates({ env }: { env: string }) {
         pageSize={pageSize}
         total={query.data?.total}
         onPageChange={list.setPage}
+        sort={list.sorting}
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         empty={{ title: T.empty, description: T.emptyDesc }}
       />

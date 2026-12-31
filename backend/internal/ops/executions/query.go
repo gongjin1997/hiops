@@ -56,12 +56,18 @@ const releaseRows = `SELECT id,'release','','/releases/',
  name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
  FROM release_records WHERE environment_id=$1`
 
+// 耗时：跑完的看起止时间，还在跑的算到现在，卡住的会排在前面。等着执行和不知道何时结束的没有耗时。
+const spent = `CASE WHEN finished IS NOT NULL THEN finished-started WHEN status IN ('running','cancelling') THEN now()-started END`
+
+var recordOrders = map[string]string{"startedAt": "started", "duration": "spent", "name": "name"}
+
 type recordQuery struct {
 	env             string
 	from, until     time.Time
 	types, statuses []string
 	host            string
 	object, keyword string
+	order           string
 }
 
 func (q recordQuery) includes(t string) bool { return q.types == nil || slices.Contains(q.types, t) }
@@ -147,15 +153,17 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 	for typ := range validExecutionTypes {
 		p.CountsByType[typ] = 0
 	}
+	// 默认先看新的。同样大小的再按时间、编号和来源排，翻页不重不漏。
+	order := q.order + ` started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC`
 	err := s.readRecords(ctx, tx, q, func(base string, args []any) error {
-		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按路由关联。
-		stmt := base + `, keys AS (SELECT id,typ,started,route FROM matching), batch AS (
- SELECT id,route FROM keys ORDER BY started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC
+		// 不同来源可以同号，取本页详情时还要按路由关联。
+		stmt := base + `, keys AS (SELECT id,typ,started,route,name,` + spent + ` AS spent FROM matching), batch AS (
+ SELECT id,route,spent FROM keys ORDER BY ` + order + `
  LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2) + `), page AS (
- SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,` + store.PersonName("actor") + ` AS actor,summary
+ SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,` + store.PersonName("actor") + ` AS actor,summary,started,spent
  FROM batch JOIN sources USING(id,route))
  SELECT (SELECT COALESCE(json_object_agg(typ,n),'{}') FROM (SELECT typ,count(*) n FROM keys GROUP BY typ) totals),
- (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC),'[]') FROM page)`
+ (SELECT COALESCE(json_agg(page ORDER BY ` + order + `),'[]') FROM page)`
 		if q.host != "" {
 			stmt += " FROM selected_host"
 		}

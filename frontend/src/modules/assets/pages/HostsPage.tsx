@@ -23,7 +23,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { localPage, useListState } from '@/lib/list'
 import { abnormal, useHealth } from '@/lib/overview/health'
 import L from '@/lib/overview/summary.json'
 import { useMasterData } from '@/lib/query/config'
@@ -33,7 +33,7 @@ import { labelOptions, statusOptions } from '@/lib/status'
 import { assetKeys, type Host } from '../api'
 import s from '../assets.module.css'
 import { ALL } from '../assetTree'
-import { hostColumns } from '../hosts/columns'
+import { HOST_SORT, hostColumns } from '../hosts/columns'
 import { EmptyEnvironment } from '../hosts/EmptyEnvironment'
 import { HostHexView } from '../hosts/HostHexView'
 import { useHostActions } from '../hosts/useHostActions'
@@ -221,8 +221,6 @@ function EnvironmentHosts({ env }: { env: string }) {
   )
   // 第一次读取时就是这张表的骨架行
   const reading = hosts.isLoading && !state.denied && !state.query.isError
-  // 筛选以后当前页可能超出范围，停在最后一页
-  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
 
   return (
     <>
@@ -248,11 +246,7 @@ function EnvironmentHosts({ env }: { env: string }) {
                   }
                 : undefined
             }
-            data={rows.slice((page - 1) * list.pageSize, page * list.pageSize)}
-            total={rows.length}
-            page={page}
-            pageSize={list.pageSize}
-            onPageChange={list.setPage}
+            {...localPage(list, rows, HOST_SORT, 'name')}
             query={hosts}
             empty={{ title: H.emptyTitle }}
           />

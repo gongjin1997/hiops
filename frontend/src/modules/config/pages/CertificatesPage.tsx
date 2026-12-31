@@ -3,6 +3,7 @@ import type { Certificate } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useSiteTimezone } from '@/lib/auth'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
+import { localPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import {
   type Column,
@@ -31,6 +32,7 @@ export function CertificatesPage() {
 
 function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
   const certs = useCertificates(env)
+  const list = useListState()
   const serviceOptions = [
     ...new Set(certs.data?.map((c) => c.serviceName).filter((n): n is string => !!n)),
   ].map((name) => ({ label: name, value: name }))
@@ -73,7 +75,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
   )
 
   const certCols: Column<Certificate>[] = [
-    { key: 'n', title: P.certCols.name, ellipsis: true, dataIndex: 'name' },
+    { key: 'n', sort: 'name', title: P.certCols.name, ellipsis: true, dataIndex: 'name' },
     {
       key: 'svc',
       title: P.certCols.service,
@@ -97,6 +99,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
     },
     {
       key: 'exp',
+      sort: 'expiresAt',
       title: P.certCols.expiresAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.expiresAt} />,
@@ -118,6 +121,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: P.certCols.updatedAt,
       width: TIME_WIDTH,
       defaultHidden: true,
@@ -147,7 +151,16 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
           create: canWrite && { label: P.addCert, onClick: () => openCert() },
         }}
         columns={certCols}
-        data={certs.data}
+        {...localPage(
+          list,
+          certs.data,
+          {
+            name: (r) => r.name,
+            expiresAt: (r) => r.expiresAt,
+            updatedAt: (r) => r.updatedAt,
+          },
+          'expiresAt',
+        )}
         rowKey={(r) => r.id}
         query={certs}
         empty={{ title: P.empty }}

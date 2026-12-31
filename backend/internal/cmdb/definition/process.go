@@ -74,16 +74,21 @@ var selectProcessHosts = `SELECT x.process_id,h.id,h.name,h.address,h.lifecycle,
 
 type processQuery struct {
 	text, host, state string
+	order             string
 	ids, names        []string
 	size, offset      int
 }
 
 func processFilters(w http.ResponseWriter, r *http.Request) (processQuery, bool) {
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "filter[hostId]", "filter[state]")
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "filter[hostId]", "filter[state]", "sort")
 	if !ok {
 		return processQuery{}, false
 	}
-	f := processQuery{text: page.Query, host: strings.TrimSpace(page.Values.Get("filter[hostId]")), state: strings.TrimSpace(page.Values.Get("filter[state]")), size: page.PageSize, offset: page.Offset()}
+	order, ok := httpx.ReadSort(w, page.Values, map[string]string{"name": "p.name", "port": "nullif(p.port,0)", "updatedAt": "p.updated_at"})
+	if !ok {
+		return processQuery{}, false
+	}
+	f := processQuery{order: order, text: page.Query, host: strings.TrimSpace(page.Values.Get("filter[hostId]")), state: strings.TrimSpace(page.Values.Get("filter[state]")), size: page.PageSize, offset: page.Offset()}
 	if !slices.Contains([]string{"", "running", "missing", "unknown"}, f.state) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "进程筛选条件无效", nil)
 		return processQuery{}, false
@@ -122,7 +127,7 @@ func (f processQuery) read(ctx context.Context, tx *sql.Tx, env string) (out CMD
 	out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, p *CMDBProcess) error {
 		p.Hosts = []CMDBProcessHost{}
 		return row.Scan(&p.ID, &p.Name, &p.ProcessName, &p.Port, &p.WorkDir, &p.UpdatedBy, &p.UpdatedAt)
-	}, `SELECT p.id,p.name,p.process_name,p.port,p.work_dir,p.updated_by,p.updated_at`+from+` ORDER BY p.name,p.id LIMIT nullif($7::integer,0) OFFSET $8`, append(args, f.size, f.offset)...)
+	}, `SELECT p.id,p.name,p.process_name,p.port,p.work_dir,p.updated_by,p.updated_at`+from+` ORDER BY `+f.order+`p.name,p.id LIMIT nullif($7::integer,0) OFFSET $8`, append(args, f.size, f.offset)...)
 	if err != nil || len(out.Items) == 0 {
 		return out, err
 	}

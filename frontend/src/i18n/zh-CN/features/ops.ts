@@ -125,11 +125,14 @@ export const ops = {
       targetsTitle: '目标',
       facts: {
         kind: '类型',
+        origin: '来自',
         actor: '执行人',
         createdAt: '创建时间',
         finishedAt: '结束时间',
         runId: '执行编号',
       },
+      originStack: '部署记录',
+      originProject: '交付工程',
       // 执行内核记下的来源（backend/internal/execution/model.go 的 Kind*）；运维作业再按步骤的执行器细分
       kinds: {
         template: '部署堆栈',
@@ -221,6 +224,8 @@ export const ops = {
       filename: '文件名',
       digest: 'SHA-256 摘要',
       size: '大小',
+      uploader: '上传人',
+      uploadedAt: '上传时间',
       actions: '操作',
     },
     delivery: '产品版本',

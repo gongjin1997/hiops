@@ -63,6 +63,7 @@ function Groups(scope: DefinitionScope) {
   const columns: Column<DynamicGroup>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: G.cols.name,
       width: 200,
       ellipsis: true,
@@ -90,6 +91,7 @@ function Groups(scope: DefinitionScope) {
     },
     {
       key: 'matched',
+      sort: '-hostCount',
       title: G.cols.matched,
       width: 104,
       align: 'right',
@@ -105,6 +107,7 @@ function Groups(scope: DefinitionScope) {
     },
     {
       key: 'updated',
+      sort: '-updatedAt',
       title: msg.assets.processes.cols.updated,
       width: TIME_WIDTH,
       showFrom: 1000,
@@ -118,7 +121,16 @@ function Groups(scope: DefinitionScope) {
       <DataTable<DynamicGroup>
         id="assets.groups"
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(
+          list,
+          rows,
+          {
+            name: (r) => r.name,
+            hostCount: (r) => r.hostCount,
+            updatedAt: (r) => r.updatedAt,
+          },
+          'name',
+        )}
         rowKey={(r) => r.id}
         query={query}
         empty={{ title: G.empty, description: G.emptyDesc }}

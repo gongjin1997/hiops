@@ -139,7 +139,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       access(env, nav?.data, me?.data, envs?.data)?.key === scope
     )
   }
-  const query = useExecutionAccountPage(env, scope, list.page, list.pageSize, list.q)
+  const query = useExecutionAccountPage(env, scope, list)
   const data = query.error || query.isFetching ? undefined : query.data
   const display = useDisplayedPage(scope, data, query.isFetching && !query.error)
   const status = isApiError(query.error) ? query.error.status : undefined
@@ -238,6 +238,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
   const cols: Column<ExecutionAccount>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: A.cols.name,
       render: (_, row) => (
         <NameLink disabled={!data} pressed={row.id === selected} onClick={() => select(row.id)}>
@@ -247,6 +248,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     },
     {
       key: 'user',
+      sort: 'username',
       title: A.cols.username,
       width: 136,
       render: (_, r) => <Mono>{r.username}</Mono>,
@@ -261,6 +263,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: A.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -305,6 +308,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
         page={display?.page ?? list.page}
         pageSize={display?.pageSize ?? list.pageSize}
         onPageChange={data ? list.setPage : undefined}
+        sort={list.sorting}
         rowKey={(r) => r.id}
         query={{
           isLoading: query.isFetching,

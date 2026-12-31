@@ -36,6 +36,7 @@ import { Pagination } from './pagination'
 import { PhoneCards } from './phone-cards'
 import { useTablePrefs, type Density } from './prefs'
 import { TableSettings } from './settings'
+import { ariaSort, SortHeader, SortMenu, type TableSort } from './sort'
 
 /*
  * 数据表格：工具栏、表格、合计与分页、批量操作和四种状态。页面只给列、数据和工具栏。
@@ -89,6 +90,8 @@ export interface DataTableProps<T> {
   page?: number
   pageSize?: number
   onPageChange?: (page: number, pageSize: number) => void
+  /** 表头排序；列上写了 sort 的才能点 */
+  sort?: TableSort
   /** 只能前后翻的数据（审计、执行记录），不显示总页数 */
   cursor?: { hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void }
   empty: {
@@ -191,6 +194,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     page = 1,
     pageSize = 20,
     onPageChange,
+    sort,
     cursor,
     empty,
     noMatch,
@@ -341,10 +345,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
             <th
               key={c.key}
               scope="col"
+              aria-sort={ariaSort(c.sort, sort)}
               className={cn(headCell, pad, align(c), p.className)}
               style={p.style}
             >
-              <span className="block truncate">{c.title}</span>
+              {c.sort && sort ? (
+                <SortHeader column={c} first={c.sort} sort={sort} />
+              ) : (
+                <span className="block truncate">{c.title}</span>
+              )}
             </th>
           )
         })}
@@ -565,17 +574,19 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   // 只有标题没有工具栏时，表格设置放进卡片头，不为一个图标单独占一行
   const settingsInHead = variant === 'panel' && !!panel?.title && !toolbar && !batch && !!settings
   // 手机上工具栏只剩一个刷新时，刷新跟着合计走，不为一个图标空出一行
-  const refreshInFoot = phone && !noFoot && !failed && !batch && onlyRefresh(toolbar)
+  const sortMenu = phone && sort && !batch && rows.length > 1 && columns.some((c) => c.sort)
+  const refreshInFoot = phone && !noFoot && !failed && !batch && !sortMenu && onlyRefresh(toolbar)
   const head =
-    !settingsInHead && (toolbar || settings || batch) ? (
+    !settingsInHead && (toolbar || settings || batch || sortMenu) ? (
       <Toolbar
         {...toolbar}
         onRefresh={refreshInFoot ? undefined : toolbar?.onRefresh}
         inset={inset}
         batch={batch}
         tools={
-          (toolbar?.tools || settings) && (
+          (toolbar?.tools || settings || sortMenu) && (
             <>
+              {sortMenu && <SortMenu columns={columns} sort={sort} />}
               {toolbar?.tools}
               {settings}
             </>

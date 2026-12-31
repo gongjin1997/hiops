@@ -136,6 +136,7 @@ export function EnvironmentsPage() {
   const columns: Column<SystemEnvironment>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: E.cols.name,
       render: (_, r) => (
         <div className="flex flex-wrap items-center gap-2">
@@ -227,7 +228,9 @@ export function EnvironmentsPage() {
         id="admin.environments"
         rowKey={(r) => r.id}
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(list, rows, {
+          name: (r) => r.name,
+        })}
         query={envs}
         noMatch={list.filtered && { title: E.noMatch, onClear: list.reset }}
         empty={{ title: E.emptyTitle, description: E.emptyDesc }}

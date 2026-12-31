@@ -129,7 +129,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := listpage.Read(w, r)
+	page, ok := listpage.Read(w, r, map[string]string{"name": "g.name", "updatedAt": "v.updated_at"})
 	if !ok {
 		return
 	}
@@ -144,7 +144,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY g.seq DESC LIMIT $2 OFFSET $3`,
+	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY `+page.Order+`g.seq DESC LIMIT $2 OFFSET $3`,
 		page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)

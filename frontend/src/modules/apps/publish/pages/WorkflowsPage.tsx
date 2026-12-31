@@ -616,6 +616,7 @@ function Workspace({ session }: { session: Session }) {
   const tplCols = compact<Column<WorkflowTemplateSummary>>([
     {
       key: 'name',
+      sort: 'name',
       title: W.tplCols.name,
       render: (_, r) => <NameLink onClick={() => setRunsOf(r)}>{r.name}</NameLink>,
     },
@@ -634,6 +635,7 @@ function Workspace({ session }: { session: Session }) {
     },
     {
       key: 'last',
+      sort: '-lastRunAt',
       title: W.tplCols.lastRun,
       width: 256,
       render: (_, r) => {
@@ -652,6 +654,7 @@ function Workspace({ session }: { session: Session }) {
     },
     {
       key: 'at',
+      sort: '-createdAt',
       title: W.tplCols.createdAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
@@ -816,7 +819,16 @@ function Workspace({ session }: { session: Session }) {
             : undefined,
         }}
         columns={tplCols}
-        {...localPage(list, query.data && !query.error ? filteredTemplates : undefined)}
+        {...localPage(
+          list,
+          query.data && !query.error ? filteredTemplates : undefined,
+          {
+            name: (r) => r.name,
+            lastRunAt: (r) => lastRuns.get(r.id)?.createdAt,
+            createdAt: (r) => r.createdAt,
+          },
+          'name',
+        )}
         rowKey={(r) => `${r.id}:${r.revision}`}
         query={query}
         noMatch={list.filtered && { title: W.noMatch, onClear: list.reset }}

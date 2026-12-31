@@ -132,7 +132,7 @@ it('第 200、201 条用记录号区分，刷新和同用户名查询均按页�
 })
 
 it.each([10, 20, 50, 100])('链接按每页 %i 项和字面检索请求，不发送其他条件', async (n) => {
-  mount(() => page([row(1)], 1, 1, n), '?q=_%25&pageSize=' + n + '&limit=200&sort=name')
+  mount(() => page([row(1)], 1, 1, n), '?q=_%25&pageSize=' + n + '&limit=200&order=name')
   await view('边界_100%')
   expect(Object.fromEntries(calls[0].searchParams)).toEqual({
     q: '_%',
@@ -210,13 +210,13 @@ it.each(['换搜索', '换人', '换环境', '撤写权', '撤读权', '移除�
       if (kind === '移除环境') client.setQueryData(envKeys.list, [{ id: 'other' }])
     })
     await waitFor(() => expect(first.aborted).toBe(true))
-const denied = kind === '撤读权' || kind === '移除环境'
+    const denied = kind === '撤读权' || kind === '移除环境'
     if (!denied) await view('边界_100%')
     await act(async () => {
       resolve(page([row(2)]))
       await pending
     })
-expect(ids()).toEqual(denied ? [] : ['record-1'])
+    expect(ids()).toEqual(denied ? [] : ['record-1'])
     if (denied || kind === '撤写权') expect(screen.queryByText('新建执行账号')).toBeNull()
     expect(calls).toHaveLength(denied ? 1 : 2)
   },

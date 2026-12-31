@@ -37,6 +37,7 @@ func init() {
 					{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 					{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 					{"name": "q", "in": "query", "description": "按账号名称或系统用户名匹配字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
+					openapi.StringParameter("query", "sort", "排序字段 name、username 或 updatedAt，前面加 - 从大到小，不传按原来的顺序", false),
 				}},
 			"GET /environments/{environment}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
@@ -137,11 +138,15 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q")
+	p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "sort")
 	if !ok {
 		return
 	}
-	page, err := s.readAccounts(r.Context(), r.PathValue("environment"), p)
+	order, ok := httpx.ReadSort(w, p.Values, map[string]string{"name": "name", "username": "username", "updatedAt": "updated_at"})
+	if !ok {
+		return
+	}
+	page, err := s.readAccounts(r.Context(), r.PathValue("environment"), order, p)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -183,7 +188,7 @@ func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 
 // Read the total and rows from one snapshot, even when the requested page
 // is past the end. Candidates intentionally have different identity rules.
-func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams) (ExecutionAccountPage, error) {
+func (s *Service) readAccounts(ctx context.Context, env, order string, p httpx.PageParams) (ExecutionAccountPage, error) {
 	const scope = ` FROM ops_execution_accounts WHERE environment_id=$1 AND deleted_at IS NULL AND
  ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
 	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
@@ -197,7 +202,7 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 	}
 	result.Page, result.PageSize = p.Page, p.PageSize
 	rows, err := tx.QueryContext(ctx, accountColumns+
-		scope+` ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, env, p.Query, p.PageSize, p.Offset())
+		scope+` ORDER BY `+order+`created_at DESC,id DESC LIMIT $3 OFFSET $4`, env, p.Query, p.PageSize, p.Offset())
 	if err != nil {
 		return result, err
 	}

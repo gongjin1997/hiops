@@ -96,6 +96,7 @@ export function ProjectsPage() {
   const projectCols: Column<DeliveryProjectItem>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: L.cols.name,
       render: (_, r) => (
         <NameLink to={envHref(env, `delivery/projects/${enc(r.id)}`)}>{r.name}</NameLink>
@@ -150,6 +151,7 @@ export function ProjectsPage() {
     },
     {
       key: 'at',
+      sort: '-createdAt',
       title: L.cols.createdAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
@@ -228,6 +230,7 @@ export function ProjectsPage() {
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
+        sort={{ ...list.sorting, initial: '-createdAt' }}
         noFoot={!projects.isSuccess}
         rowKey={(r) => r.id}
         query={projects}

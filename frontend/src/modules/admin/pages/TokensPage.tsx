@@ -68,6 +68,7 @@ export function TokensPage() {
   const columns: Column<AdminTokenView>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: TK.cols.name,
       render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
@@ -97,6 +98,7 @@ export function TokensPage() {
     },
     {
       key: 'created',
+      sort: '-createdAt',
       title: TK.cols.createdAt,
       width: TIME_WIDTH,
       showFrom: 1360,
@@ -104,6 +106,7 @@ export function TokensPage() {
     },
     {
       key: 'expires',
+      sort: 'expiresAt',
       title: TK.cols.expiresAt,
       width: TIME_WIDTH,
       showFrom: 940,
@@ -111,6 +114,7 @@ export function TokensPage() {
     },
     {
       key: 'lastUsed',
+      sort: '-lastUsedAt',
       title: TK.cols.lastUsed,
       width: TIME_WIDTH,
       render: (_, r) =>
@@ -169,7 +173,17 @@ export function TokensPage() {
       id="admin.tokens"
       rowKey={(r) => r.id}
       columns={columns}
-      {...localPage(list, tokens.isError ? undefined : rows)}
+      {...localPage(
+        list,
+        tokens.isError ? undefined : rows,
+        {
+          name: (r) => r.name,
+          createdAt: (r) => r.createdAt,
+          expiresAt: (r) => r.expiresAt,
+          lastUsedAt: (r) => r.lastUsedAt,
+        },
+        '-createdAt',
+      )}
       query={tokens}
       noMatch={list.filtered && { title: TK.noMatch, onClear: list.reset }}
       empty={{ title: TK.emptyTitle, description: TK.emptyDesc }}

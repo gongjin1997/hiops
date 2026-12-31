@@ -338,7 +338,7 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
       OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)`
 	query := `SELECT ` + projectListColumns + `, execution_run_id, verify_run_id,` + projectClosureColumns + filter
-	order := ` ORDER BY created_at DESC,id DESC LIMIT $7`
+	order := ` ORDER BY ` + q.order + `created_at DESC,id DESC LIMIT $7`
 	args := []any{q.env, q.scenario, q.status, q.search, StatusRunning, StatusVerifying}
 	scan := func(row *sql.Rows, it *DeliveryProjectItem) error {
 		var p Project

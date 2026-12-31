@@ -54,7 +54,12 @@ function Components({ env }: { env: string }) {
   const [view, setView] = useState('')
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize })
+  const query = useComponents(env, {
+    q: list.q,
+    page: list.page,
+    pageSize: list.pageSize,
+    sort: list.sort,
+  })
   useLastPage(list, query.data?.total)
   const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
     invalidate: [appsKeys.components(env)],
@@ -68,6 +73,7 @@ function Components({ env }: { env: string }) {
   const cols: Column<ComponentRecord>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: C.name,
       render: (_, r) => <NameLink onClick={() => setView(r.id)}>{r.name}</NameLink>,
     },
@@ -96,6 +102,7 @@ function Components({ env }: { env: string }) {
     },
     {
       key: 'updated',
+      sort: '-updatedAt',
       title: C.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -149,6 +156,7 @@ function Components({ env }: { env: string }) {
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
+        sort={list.sorting}
         empty={{ title: C.empty, description: C.emptyDesc }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         toolbar={{

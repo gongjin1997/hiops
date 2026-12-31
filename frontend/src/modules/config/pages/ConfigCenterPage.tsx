@@ -62,6 +62,7 @@ export function ConfigCenterPage() {
       : { labelId: list.filters.label }),
     page: list.page,
     pageSize: list.pageSize,
+    sort: list.sorting.value,
   }
   const items = useQuery({
     queryKey: [...configCenterKey(env), 'items', query],
@@ -96,6 +97,7 @@ export function ConfigCenterPage() {
   const columns = compact<Column<ConfigItem>>([
     {
       key: 'key',
+      sort: 'key',
       title: T.items.cols.key,
       width: 224,
       ellipsis: true,
@@ -143,6 +145,7 @@ export function ConfigCenterPage() {
     },
     {
       key: 'updatedAt',
+      sort: '-updatedAt',
       title: T.items.cols.updatedAt,
       width: TIME_WIDTH,
       showFrom: 900,
@@ -238,6 +241,7 @@ export function ConfigCenterPage() {
           page={list.page}
           pageSize={list.pageSize}
           onPageChange={list.setPage}
+          sort={list.sorting}
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,

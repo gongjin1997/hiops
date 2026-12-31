@@ -11,6 +11,8 @@ export interface ListState {
   page: number
   pageSize: number
   before: string
+  /** 表头排序：'name' 从小到大，'-startedAt' 从大到小；空的是默认顺序 */
+  sort: string
   filters: Record<string, string>
 }
 
@@ -19,6 +21,8 @@ export interface ListStateApi extends ListState {
   setFilter: (key: string, value: string | undefined | null) => void
   setPage: (page: number, pageSize?: number) => void
   setBefore: (cursor: string | undefined) => void
+  /** 直接交给 DataTable 的 sort */
+  sorting: { value: string; onChange: (sort: string | undefined) => void }
   reset: () => void
   /** 是否有任何筛选条件生效（决定“重置”是否出现、空态显示“未找到匹配的…”） */
   filtered: boolean
@@ -66,6 +70,7 @@ export function useListState(
       page,
       pageSize: (PAGE_SIZES as readonly number[]).includes(ps) ? ps : DEFAULT_PAGE_SIZE,
       before: sp.get('before') ?? '',
+      sort: sp.get('sort') ?? '',
       filters,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,6 +109,16 @@ export function useListState(
           setOrDelete(p, 'pageSize', pageSize !== DEFAULT_PAGE_SIZE ? String(pageSize) : '')
       }),
     setBefore: (cursor) => update((p) => setOrDelete(p, 'before', cursor ?? '')),
+    sorting: {
+      value: state.sort,
+      // 换了顺序，原来的页码和游标就对不上了
+      onChange: (sort) =>
+        update((p) => {
+          setOrDelete(p, 'sort', sort)
+          p.delete('page')
+          p.delete('before')
+        }),
+    },
     reset: () =>
       update((p) => {
         for (const f of [...keys, 'q', 'page', 'before']) p.delete(f)
@@ -112,6 +127,7 @@ export function useListState(
     query: {
       ...state.filters,
       ...(state.q ? { q: state.q } : {}),
+      ...(state.sort ? { sort: state.sort } : {}),
       page: state.page,
       pageSize: state.pageSize,
     },
@@ -127,17 +143,50 @@ export function useLastPage(list: ListStateApi, total: number | undefined) {
   }, [list, last])
 }
 
+type SortValue = string | number | null | undefined
+/** 能排的字段怎么取值；名字和列上写的 sort 一样 */
+export type SortFields<T> = Record<string, (row: T) => SortValue>
+
+const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
+/**
+ * 整份数据已经在页面里时，按表头选的顺序排。没有值的始终在最后；不认识的字段照原来的顺序。
+ * 时间传接口给的 ISO 字符串就行，按文字比较和按时间比较结果一样。
+ */
+function sortRows<T>(rows: T[] | undefined, sort: string, fields: SortFields<T>): T[] | undefined {
+  const down = sort.startsWith('-')
+  const key = down ? sort.slice(1) : sort
+  if (!rows || !Object.hasOwn(fields, key)) return rows
+  const value = fields[key]!
+  const none = (v: SortValue) => v === null || v === undefined || v === ''
+  return [...rows].sort((a, b) => {
+    const x = value(a)
+    const y = value(b)
+    if (none(x) || none(y)) return Number(none(x)) - Number(none(y))
+    const order =
+      typeof x === 'number' && typeof y === 'number' ? x - y : natural.compare(String(x), String(y))
+    return down ? -order : order
+  })
+}
+
 /**
  * 整份数据已经在页面里的列表（DESIGN.md「分页」）：按地址里的页码切出当前页，展开到 DataTable 上。
  * 删掉几行或换了筛选以后页码可能超出，停在最后一页；`rows` 为空值表示还没拿到数据。
+ * 写了 `fields` 就能按表头排序，先排再切；`initial` 是接口给的顺序，表头上照样标出来。
  */
 export function localPage<T>(
-  list: Pick<ListStateApi, 'page' | 'pageSize' | 'setPage'>,
+  list: Pick<ListStateApi, 'page' | 'pageSize' | 'setPage' | 'sorting'>,
   rows: T[] | undefined,
+  fields?: SortFields<T>,
+  initial?: string,
 ) {
   const page = Math.min(list.page, Math.max(1, Math.ceil((rows?.length ?? 0) / list.pageSize)))
   return {
-    data: rows?.slice((page - 1) * list.pageSize, page * list.pageSize),
+    data: (fields ? sortRows(rows, list.sorting.value, fields) : rows)?.slice(
+      (page - 1) * list.pageSize,
+      page * list.pageSize,
+    ),
+    sort: fields && { ...list.sorting, initial },
     total: rows?.length,
     page,
     pageSize: list.pageSize,

@@ -20,6 +20,8 @@ type Metadata struct {
 type Page struct {
 	Metadata
 	Query string
+	// Order 是放在默认顺序前面的排序，没选时是空的
+	Order string
 }
 
 // Offset is the number of rows before this page.
@@ -30,6 +32,7 @@ func Operation(search string) openapi.OperationOverride {
 	return openapi.OperationOverride{
 		QueryParameters: []map[string]any{
 			{"name": "q", "in": "query", "description": search + "，按字面匹配，忽略大小写及首尾空白", "schema": map[string]any{"type": "string"}},
+			openapi.StringParameter("query", "sort", "排序字段 name 或 updatedAt，前面加 - 从大到小，不传按新建时间从新到旧", false),
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 			{"name": "pageSize", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": 100}},
 		},
@@ -37,10 +40,15 @@ func Operation(search string) openapi.OperationOverride {
 }
 
 // Read parses the query string, or answers the request with an error.
-func Read(w http.ResponseWriter, r *http.Request) (Page, bool) {
-	pg, ok := httpx.ReadPageParams(w, r, 100, "q")
+// Columns are the sort fields and the columns they stand for.
+func Read(w http.ResponseWriter, r *http.Request, columns map[string]string) (Page, bool) {
+	pg, ok := httpx.ReadPageParams(w, r, 100, "q", "sort")
 	if !ok {
 		return Page{}, false
 	}
-	return Page{Metadata: Metadata{Page: pg.Page, PageSize: pg.PageSize}, Query: pg.Query}, true
+	order, ok := httpx.ReadSort(w, pg.Values, columns)
+	if !ok {
+		return Page{}, false
+	}
+	return Page{Metadata: Metadata{Page: pg.Page, PageSize: pg.PageSize}, Query: pg.Query, Order: order}, true
 }

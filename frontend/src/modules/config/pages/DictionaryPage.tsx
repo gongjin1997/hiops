@@ -136,6 +136,7 @@ function Directory({ scope }: { scope: Access }) {
   const columns = compact<Column<DictItem>>([
     {
       key: 'code',
+      sort: 'code',
       title: D.cols.code,
       width: 148,
       render: (_, r) =>
@@ -348,7 +349,9 @@ function Directory({ scope }: { scope: Access }) {
           notice={tableNotice}
           columns={columns}
           rowKey={(r) => r.id}
-          {...localPage(list, dict.isSuccess ? children : undefined)}
+          {...localPage(list, dict.isSuccess ? children : undefined, {
+            code: (r) => r.code,
+          })}
           query={dict}
           empty={
             category
