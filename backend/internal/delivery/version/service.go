@@ -473,8 +473,11 @@ func queryVersions(ctx context.Context, db store.Queryer, page string, args []an
 			&pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying, &pv.UpgradeAllowed); err != nil {
 			return err
 		}
-		if deployed.Int64 > 0 || deploying.Bool {
-			pv.Deployment = &VersionDeployment{DeployedServiceCount: deployed.Int64, Deploying: deploying.Bool}
+		if inventoryEnv != "" {
+			pv.Deployment = &VersionDeployment{DeployedServiceCount: deployed.Int64}
+			if deploying.Valid {
+				pv.Deployment.Deploying = &deploying.Bool
+			}
 		}
 		return nil
 	}, query+`

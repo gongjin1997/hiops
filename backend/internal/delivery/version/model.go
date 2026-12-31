@@ -175,11 +175,11 @@ type ProductVersionListItem struct {
 	Deployment     *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
 }
 
-// VersionDeployment contains only positive evidence for this environment.
-// A missing ledger entry or run is not an assertion of non-deployment.
+// VersionDeployment reports the visible running services. A missing flag
+// means the caller could not inspect the in-progress executions.
 type VersionDeployment struct {
-	DeployedServiceCount int64 `json:"deployedServiceCount,omitempty" label:"现网已部署服务数" minimum:"1" desc:"按本版本现网服务去重，证据缺失时省略"`
-	Deploying            bool  `json:"deploying,omitempty" label:"部署中" desc:"仅有权且有在途交付执行时返回 true"`
+	DeployedServiceCount int64 `json:"deployedServiceCount" required:"true" label:"现网运行服务数" minimum:"0" desc:"按本环境运行副本数大于零的本版本服务去重"`
+	Deploying            *bool `json:"deploying,omitempty" label:"部署中" desc:"有执行记录读权限时返回是否有正在部署的计划项"`
 }
 
 type ProductVersionList struct {

@@ -4613,7 +4613,7 @@ export interface VerificationDetails {
 }
 
 export interface VersionDeployment {
-  deployedServiceCount?: number;
+  deployedServiceCount: number;
   deploying?: boolean;
 }
 

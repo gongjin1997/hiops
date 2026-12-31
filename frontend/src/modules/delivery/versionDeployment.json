@@ -2,6 +2,6 @@
   "title": "本环境部署情况",
   "unknown": "未知",
   "active": "部署中",
-  "none": "未部署",
+  "none": "暂无现网记录",
   "count": "{deployed} / {total} 个服务"
 }

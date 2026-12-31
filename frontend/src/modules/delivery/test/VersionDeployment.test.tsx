@@ -81,7 +81,6 @@ it('从当前页直接读各版部署证据，正在部署优先，服务状态�
       version('complete', { deployedServiceCount: 3 }),
       version('none', live(0)),
       version('running', live(0, true)),
-      version('only-active', { deploying: true }),
       version('some-active', live(1, true)),
       version('one', live(1)),
       version('big', live(1200), { serviceCount: 1234 }),
@@ -91,8 +90,8 @@ it('从当前页直接读各版部署证据，正在部署优先，服务状态�
   expect(deployment('partial')).toBe('2 / 3 个服务')
   expect(deployment('complete')).toBe('3 / 3 个服务')
   expect(deployment('one')).toBe('1 / 3 个服务')
-  expect(deployment('none')).toBe(L.none)
-  for (const id of ['running', 'only-active', 'some-active']) expect(deployment(id)).toBe(L.active)
+  expect(deployment('none')).toBe('暂无现网记录')
+  for (const id of ['running', 'some-active']) expect(deployment(id)).toBe(L.active)
   expect(deployment('big')).toBe('1,200 / 1,234 个服务')
   expect(requests).toEqual([list('a')])
 })
@@ -105,6 +104,7 @@ it('无证据、越界和其他台账都不推断部署情况', async () => {
     'none',
     {},
     { deploying: false },
+    { deploying: true },
     { deployedServiceCount: 0 },
     { deployedServiceCount: 1, deploying: 'true' },
     { deploying: 1 },
