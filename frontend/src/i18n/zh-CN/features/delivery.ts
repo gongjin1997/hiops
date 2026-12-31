@@ -381,7 +381,7 @@ export const delivery = {
       M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
       M3: 'M3 层并行部署，每个服务等它依赖的服务成功后开始；一个失败只跳过依赖它的服务，其余照常。',
     } as Record<string, string>,
-    mode: { serial: '逐个执行，失败即停', parallel: '并行执行' },
+    mode: { serial: '逐个执行，失败即停', parallel: '按依赖并行', mixed: '分层执行，M3 可并行' },
     facts: { mode: '执行方式', digest: '计划摘要', items: '计划项', attempts: '执行次数' },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: '全部',

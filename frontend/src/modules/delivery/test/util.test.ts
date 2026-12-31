@@ -7,7 +7,8 @@ import {
   formatSpecQuantity,
   specParts,
   planItemRemark,
-  tierOrder,
+  groupByTier,
+  tierLabel,
   verifyPassRate,
 } from '../util'
 import type { StepNode } from '@/api/schema'
@@ -95,11 +96,19 @@ describe('delivery/util', () => {
     }
   })
 
-  it('sorts tiers M1 < M2 < M3', () => {
-    expect(['M3', 'M1', 'M2'].sort((a, b) => tierOrder(a) - tierOrder(b))).toEqual([
-      'M1',
-      'M2',
-      'M3',
+  it('分层与版本清单一致，省略的层级归入 M3，每层保留原计划顺序', () => {
+    const items = [
+      { name: 'first' },
+      { name: 'db', tier: 'M1' },
+      { name: 'core', tier: 'M2' },
+      { name: 'second', tier: 'M3' },
+    ]
+    expect(
+      groupByTier(items).map(([tier, rows]) => [tierLabel(tier), rows.map((r) => r.name)]),
+    ).toEqual([
+      ['M1 基础', ['db']],
+      ['M2 核心', ['core']],
+      ['M3 外围', ['first', 'second']],
     ])
   })
 

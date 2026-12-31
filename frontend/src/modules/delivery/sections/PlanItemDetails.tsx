@@ -1,6 +1,6 @@
 import { msg } from '@/i18n'
 import type { PlanItem } from '../api'
-import { instanceTarget, type PlanRow } from '../util'
+import { instanceTarget, tierLabel, type PlanRow } from '../util'
 import M from './planItemMessages.json'
 import L from '../planMessages.json'
 import { resourceSummary } from '../specFields'
@@ -30,7 +30,7 @@ export function PlanItemDetails({ row, extra = [] }: { row: Snapshot; extra?: De
             label: M.sequence,
             value: (
               <Mono>
-                {row.seq} · {row.tier}
+                {row.seq} · {tierLabel(row.tier)}
               </Mono>
             ),
           },

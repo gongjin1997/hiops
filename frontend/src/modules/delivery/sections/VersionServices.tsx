@@ -23,7 +23,7 @@ import {
 import { InventoryDrawer } from '../sections/InventoryDrawer'
 import { LiveSpecModal } from '../sections/LiveSpecModal'
 import { labelOf } from '@/lib/status'
-import { instanceTarget, tierOrder } from '../util'
+import { instanceTarget, groupByTier, tierLabel } from '../util'
 import {
   Button,
   type Column,
@@ -52,8 +52,8 @@ const V = msg.delivery.versions
 type Props = { env: string; version: ProductVersion; view: ServiceView; service?: string }
 export function VersionServices({ env, version, view, service }: Props) {
   const navigate = useNavigate()
-  const services = [...(version.services ?? [])].sort(
-    (a, b) => tierOrder(a.tier) - tierOrder(b.tier) || a.name.localeCompare(b.name),
+  const services = groupByTier(version.services ?? []).flatMap(([, rows]) =>
+    rows.sort((a, b) => a.name.localeCompare(b.name)),
   )
   if (!services.length) return <EmptyState title={msg.delivery.scene.noServices} />
   if (view === 'services')
@@ -112,8 +112,8 @@ function Services({
     {
       key: 'tier',
       title: V.serviceCols.tier,
-      width: 64,
-      render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
+      width: 104,
+      render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{tierLabel(r.tier)}</Tag>,
     },
     {
       key: 'deps',

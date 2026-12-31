@@ -15,7 +15,7 @@ import {
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import { type DeliveryProject, useLiveInventory, useProductVersion } from '../api'
 import { draftDependencies, type Dependency, type ProjectScope } from '../projectScope'
-import { planRows, projectAllows, tierOrder } from '../util'
+import { planRows, projectAllows, groupByTier, tierLabel } from '../util'
 import L from '../planMessages.json'
 import { StepActions } from './StepActions'
 
@@ -78,15 +78,7 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
   }, [env, project.product, services, selectedSet, inventory.data])
   const grouped = useMemo(() => {
     const kw = search.trim().toLowerCase()
-    const map = new Map<string, string[]>()
-    for (const sv of services) {
-      if (kw && !sv.name.toLowerCase().includes(kw)) continue
-      const tier = sv.tier || 'M2'
-      const arr = map.get(tier) ?? []
-      arr.push(sv.name)
-      map.set(tier, arr)
-    }
-    return [...map.entries()].sort((a, b) => tierOrder(a[0]) - tierOrder(b[0]))
+    return groupByTier(kw ? services.filter((sv) => sv.name.toLowerCase().includes(kw)) : services)
   }, [services, search])
 
   const toggle = (name: string) => {
@@ -166,7 +158,7 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
       {grouped.length === 0 ? (
         <EmptyState title={live ? L.noLive : D.scene.noServices} />
       ) : (
-        grouped.map(([tier, names]) => (
+        grouped.map(([tier, rows]) => (
           <div
             key={tier}
             role="group"
@@ -174,11 +166,11 @@ export function ServiceScope({ env, project, canWrite, scope }: ScopeProps) {
             className="flex flex-col gap-2"
           >
             <div id={`${groupId}-${tier}`}>
-              <span className="font-medium">{tier}</span>{' '}
+              <span className="font-medium">{live ? L.live : tierLabel(tier)}</span>{' '}
               <Hint>{D.scene.tierDesc[tier] ?? ''}</Hint>
             </div>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
-              {names.map((name) => (
+              {rows.map(({ name }) => (
                 <Checkbox
                   key={name}
                   disabled={!editable || scope.busy || scope.stale}

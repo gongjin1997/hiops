@@ -43,7 +43,8 @@ import {
   checkEntries,
   planProgress,
   planRows,
-  tierOrder,
+  groupByTier,
+  tierLabel,
   verifyPassRate,
   type PlanRow,
 } from '../util'
@@ -359,14 +360,11 @@ function PrecheckStep({
 // 分层只筛选明细。调测总数和通过率始终来自整个工程。
 function usePlanTier(items: PlanRow[]) {
   const [selection, setTier] = useState('ALL')
-  const tiers = [...new Set(items.map((it) => it.tier).filter(Boolean))].sort(
-    (a, b) => tierOrder(a) - tierOrder(b),
-  )
-  const tier = tiers.length > 1 && tiers.includes(selection) ? selection : 'ALL'
-  const filtered = useMemo(
-    () => (tier === 'ALL' ? items : items.filter((i) => i.tier === tier)),
-    [items, tier],
-  )
+  const tiers = useMemo(() => groupByTier(items), [items])
+  const chosen = tiers.length > 1 ? tiers.find(([key]) => key === selection) : undefined
+  const tier = chosen?.[0] ?? 'ALL'
+  const filtered = chosen?.[1] ?? items
+  const groups = useMemo(() => (chosen ? [chosen] : tiers), [chosen, tiers])
   const tierControl = tiers.length > 1 && (
     <Segmented
       size="sm"
@@ -374,11 +372,11 @@ function usePlanTier(items: PlanRow[]) {
       onChange={(v) => setTier(String(v))}
       options={[
         { value: 'ALL', label: D.run.allTiers },
-        ...tiers.map((value) => ({ value, label: D.run.tierShort[value] || value })),
+        ...tiers.map(([value]) => ({ value, label: tierLabel(value) })),
       ]}
     />
   )
-  return { tier, setTier, filtered, tierControl }
+  return { tier, setTier, filtered, tierControl, groups }
 }
 
 function DeployRunStep({
@@ -397,7 +395,7 @@ function DeployRunStep({
   const [state, setState] = useState<string>()
 
   const items = useMemo(() => planRows(project), [project])
-  const { tier, setTier, filtered, tierControl } = usePlanTier(items)
+  const { tier, setTier, filtered, tierControl, groups } = usePlanTier(items)
   const progress = useMemo(() => planProgress(filtered), [filtered])
   // 点图例只看一种状态；那种状态已经没有了就回到全部
   const only = progress.some((p) => p.state === state) ? state : undefined
@@ -421,22 +419,32 @@ function DeployRunStep({
     setView('table')
   }
 
-  const hexGroups = useMemo<HexGroup[]>(() => {
-    const map = new Map<string, HexGroup>()
-    for (const it of filtered) {
-      const k = it.tier || 'M2'
-      const g = map.get(k) ?? { key: k, name: D.run.tier(k), items: [] }
-      g.items.push({
-        id: it.id,
-        state: it.hexState,
-        name: it.target ? msg.common.withNote(it.serviceName, it.target) : it.serviceName,
-        why: [it.source, it.remark].filter(Boolean).join(msg.common.titleSep),
-      })
-      map.set(k, g)
-    }
-    return [...map.values()].sort((a, b) => tierOrder(a.key) - tierOrder(b.key))
-  }, [filtered])
+  const hexGroups = useMemo<HexGroup[]>(
+    () =>
+      groups.map(([key, rows]) => ({
+        key,
+        name: D.run.tier(tierLabel(key)),
+        items: rows.map((it) => ({
+          id: it.id,
+          state: it.hexState,
+          name: it.target ? msg.common.withNote(it.serviceName, it.target) : it.serviceName,
+          why: [it.source, it.remark].filter(Boolean).join(msg.common.titleSep),
+        })),
+      })),
+    [groups],
+  )
 
+  const active = groups.filter(([, rows]) =>
+    rows.some((row) => row.action !== 'skip' && row.action !== 'check'),
+  )
+  const mode = active.some(([key]) => key === 'M3')
+    ? active.length > 1
+      ? D.run.mode.mixed
+      : D.run.mode.parallel
+    : active.length
+      ? D.run.mode.serial
+      : msg.common.empty
+  const intro = active.length === 1 && D.run.intro[active[0][0]]
   const runCounts = Object.fromEntries(progress.map((p) => [p.state, p.count]))
   const runLabels = {
     ok: D.run.legend.ok,
@@ -534,9 +542,7 @@ function DeployRunStep({
         <ResultSwitch view={view} change={setView} />
       </div>
 
-      {!manualOnly && !projectReadOnly(project) && tier !== 'ALL' && D.run.intro[tier] && (
-        <Hint>{D.run.intro[tier]}</Hint>
-      )}
+      {!manualOnly && !projectReadOnly(project) && intro && <Hint>{intro}</Hint>}
       {view === 'hex' ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1">
@@ -616,11 +622,7 @@ function DeployRunStep({
         items={[
           {
             label: D.run.facts.mode,
-            value: manualOnly
-              ? msg.status.execution.pending_manual_confirm
-              : tier === 'M3'
-                ? D.run.mode.parallel
-                : D.run.mode.serial,
+            value: manualOnly ? msg.status.execution.pending_manual_confirm : mode,
           },
           { label: D.run.facts.items, value: filtered.length },
           {

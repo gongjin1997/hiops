@@ -64,13 +64,19 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   }
 }
 
-export function tierOrder(tier?: string): number {
-  const t = (tier ?? '').toUpperCase()
-  if (t === 'M1') return 1
-  if (t === 'M2') return 2
-  if (t === 'M3') return 3
-  return 9
+// 清单省略层级时，版本引入和计划执行都将它归入 M3。组内保留计划顺序。
+export function groupByTier<T extends { tier?: string }>(items: readonly T[]) {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const key = item.tier || 'M3'
+    const rows = groups.get(key)
+    if (rows) rows.push(item)
+    else groups.set(key, [item])
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b))
 }
+
+export const tierLabel = (tier: string) => labelOf(run.tierShort, tier || 'M3', 'delivery.tier')
 
 /** 解析 CPU / 内存规格值（如 500m、2、4Gi、512Mi），供结构化数值+单位表单使用（D26）。 */
 export function specParts(raw: string | undefined, defaultUnit: string) {

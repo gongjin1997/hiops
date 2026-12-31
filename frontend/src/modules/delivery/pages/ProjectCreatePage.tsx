@@ -21,7 +21,7 @@ import {
   useLiveProducts,
   useProductVersion,
 } from '../api'
-import { tierOrder } from '../util'
+import { groupByTier, tierLabel } from '../util'
 import {
   AsideSection,
   Button,
@@ -133,11 +133,7 @@ function CreateForm({
       form.setFieldValue('name', name)
     }
   }, [form, target, scenario, startedAt, failed])
-  const tierCounts = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const sv of picked.data?.services ?? []) m.set(sv.tier, (m.get(sv.tier) ?? 0) + 1)
-    return [...m.entries()].sort(([a], [b]) => tierOrder(a) - tierOrder(b))
-  }, [picked.data])
+  const tierCounts = useMemo(() => groupByTier(picked.data?.services ?? []), [picked.data])
 
   const create = useAction((body: CreateProjectRequest) => createProject(env, body), {
     invalidate: [deliveryKeys.projects(env)],
@@ -230,7 +226,11 @@ function CreateForm({
                     {
                       label: C.versionFacts.services,
                       value: tierCounts.length
-                        ? tierCounts.map(([t, n]) => C.tierCount(t, n)).join(msg.common.listSep)
+                        ? tierCounts
+                            .map(([tier, services]) =>
+                              C.tierCount(tierLabel(tier), services.length),
+                            )
+                            .join(msg.common.listSep)
                         : msg.common.empty,
                       span: 'all',
                     },

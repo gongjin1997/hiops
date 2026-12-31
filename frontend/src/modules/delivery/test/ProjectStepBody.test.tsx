@@ -433,6 +433,29 @@ describe('交付工程现场规划', () => {
 })
 
 describe('交付工程计划项', () => {
+  it('只部署 M3 服务时执行方式按依赖并行', () => {
+    renderProject(project([item('api', { tier: 'M3' }), item('job', { tier: 'M3' })]))
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+  it('按实际部署层级区分混合、串行和并行', () => {
+    renderProject(project([item('core', { tier: 'M2' }), item('report', { tier: 'M3' })]))
+    expect(descValue('执行方式')).toBe('分层执行，M3 可并行')
+    fireEvent.click(screen.getByText('M2 核心'))
+    expect(descValue('执行方式')).toBe('逐个执行，失败即停')
+    fireEvent.click(screen.getByText('M3 外围'))
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+  it('只需调测和跳过的层级不改变部署方式', () => {
+    renderProject(
+      project([
+        item('api', { tier: 'M3' }),
+        item('data', { ...skip, tier: 'M1' }),
+        item('job', { tier: 'M2', action: 'check' }),
+      ]),
+    )
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+
   it.each([true, false])('按实例定位原执行的日志，读取权限为 %s', (allowed) => {
     renderProject(
       project([
