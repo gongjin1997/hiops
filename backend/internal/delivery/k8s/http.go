@@ -3,13 +3,10 @@ package k8s
 import (
 	"database/sql"
 	"errors"
-	"fmt"
-	"hiops/internal/delivery/kubeyaml"
 	"net/http"
 	"strings"
 
 	"hiops/internal/delivery/site"
-	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -77,14 +74,14 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.previewCatalogHandler(previewSnapshotsPath, previewSnapshots))
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
-		Pattern:     "/environments/{environment}/k8s/workloads/{name}/live-spec",
+		Pattern:     "/environments/{environment}/k8s/workloads/{product}/{service}/live-spec",
 		Permission:  perm.PermDeliveryProjectRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "delivery",
-		OperationID: "getK8sLiveWorkloadSpec",
-		Summary:     "直接从环境 Kubernetes 集群读取运行中工作负载副本数与资源规格",
-		Response:    LiveWorkloadSpec{},
-	}, a.handleGetLiveWorkload)
+		OperationID: "getServiceWorkloads",
+		Summary:     "按实际部署清单读取本产品服务的工作负载和运行规格",
+		Response:    ServiceWorkloads{},
+	}, a.handleServiceWorkloads)
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
@@ -155,51 +152,22 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleDriftCheck)
 }
 
-func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
+func (a API) handleServiceWorkloads(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	envID, name := r.PathValue("environment"), strings.TrimSpace(r.PathValue("name"))
-	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
-	ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
-	if kind == "" {
-		kind = "Deployment"
-	}
-	// 名称和命名空间直接拼进集群地址，先按 Kubernetes 的命名规则拦住，只读工作负载两种类型。
-	var invalid httpx.FieldErrors
-	if kind != "Deployment" && kind != "StatefulSet" {
-		invalid.Add("kind", "只能读取 Deployment 或 StatefulSet")
-	}
-	if !kubeyaml.ValidObjectName(name) {
-		invalid.Add("name", "工作负载名称只能用小写字母、数字、连字符和点，不超过 253 个字符")
-	}
-	if ns != "" && !kubeyaml.ValidNamespace(ns) {
-		invalid.Add("namespace", "命名空间只能用小写字母、数字和连字符，不超过 63 个字符")
-	}
-	if invalid.Any() {
-		httpx.FailFields(w, invalid.List())
-		return
-	}
-	cluster, ok, err := environment.ResolveK8sCluster(r.Context(), a.DB, a.CredentialKey, envID)
+	w.Header().Set("Cache-Control", "no-store")
+	source := WorkloadSource{EnvID: r.PathValue("environment"), Product: r.PathValue("product"), Service: r.PathValue("service")}
+	result, err := source.Read(r.Context(), a.DB, a.CredentialKey, "")
 	if err != nil {
-		httpx.InternalError(w, err)
+		status := http.StatusBadGateway
+		if _, ok := errors.AsType[httpx.Rejection](err); ok {
+			status = http.StatusUnprocessableEntity
+		}
+		httpx.Fail(w, status, httpx.PublicMessage(w, err, "读取集群工作负载失败，请检查集群连接和读取权限"))
 		return
 	}
-	if !ok {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
-		return
-	}
-	live, err := ReadLiveWorkload(r.Context(), cluster, kind, ns, name)
-	if errors.Is(err, ErrLiveWorkloadNotFound) {
-		// 只拼已校验过的类型、命名空间和名称，不把错误原文写进响应（TestE03NoRawInternalErrors）
-		httpx.Fail(w, http.StatusNotFound, fmt.Sprintf("%s %s/%s/%s", ErrLiveWorkloadNotFound.Error(), kind, LiveWorkloadNamespace(cluster, ns), name))
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusBadGateway, httpx.PublicMessage(w, err, "读取集群工作负载失败，请检查集群连接和读取权限"))
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, live)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {

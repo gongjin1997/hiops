@@ -474,8 +474,8 @@ users:
 		t.Fatalf("expected HiOPS ownership labels on applied Deployment, got: %s", rawDep100)
 	}
 
-	// Verify /k8s/workloads/gateway-k8s/live-spec AND /site/inventory/running-specs match K8s API!
-	resp, body = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/workloads/gateway-k8s/live-spec?namespace=sample-erp", envID), nil)
+	// Verify /k8s/workloads/sample-erp/gateway-k8s/live-spec AND /site/inventory/running-specs match K8s API!
+	resp, body = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/workloads/sample-erp/gateway-k8s/live-spec", envID), nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"readyReplicas":2`) || !strings.Contains(string(body), `"harbor.site.local/prod/gateway-k8s:1.0.0"`) {
 		t.Fatalf("unexpected live-spec after 1.0.0 deploy (%d): %s", resp.StatusCode, body)
 	}

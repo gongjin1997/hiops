@@ -14,13 +14,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/step"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // ComputePlanDigest 只比较计划的执行输入。执行顺序由序号确定，依赖在同一项内按集合比较。
@@ -363,6 +363,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 				}
 				item.Action, item.ExecutionStatus = ActionCheck, "skipped"
 				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+				if live.TargetKind == "container" {
+					item.RenderDigest = live.ArtifactDigest
+				}
 				item.Reason = "服务调测（仅执行健康检查）"
 			case ScenarioRollback:
 				var rbTargetPV version.ProductVersion

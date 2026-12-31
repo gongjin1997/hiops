@@ -36,10 +36,12 @@ printf 'ready' >%[1]q
 		"orders-db/init.sql":     "CREATE TABLE delivery_probe AS SELECT 17 AS value;",
 		"orders-db/rollback.sql": "DROP TABLE delivery_probe;",
 		"api/orders.jar":         payload, "api/install.sh": script,
+		"api/checks.json": `[{"name":"订单工作负载","kind":"workload"}]`,
 		"api/deployment.yaml": `apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: orders
+  namespace: backend
 spec:
   replicas: 1
   selector:
@@ -89,12 +91,26 @@ spec:
 		h.API("POST", project+"/actions/start", obj{}, 202, nil)
 		result := advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
 		h.API("GET", project, nil, 200, &p)
-		if result["status"] != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || p.Summary == nil || !p.Summary.CanAccept ||
-			p.Summary.ChecksUnconfig != len(services) || p.Summary.ChecksPassed != 0 || p.Summary.ChecksPending != 0 ||
-			p.VerifyRunID != "" || slices.Contains(p.AllowedActions, "verify") || !slices.Contains(p.AllowedActions, "accept") {
-			t.Fatalf("%s no checks: %s, current=%s, actions=%v, summary=%+v", binding.TargetKind, p.Status, p.CurrentStep, p.AllowedActions, p.Summary)
+		if binding.TargetKind == "container" {
+			if p.Status != workflow.StatusPendingVerification || p.Summary == nil || p.Summary.ChecksPending != 1 {
+				t.Fatalf("workload status=%s summary=%+v", p.Status, p.Summary)
+			}
+			h.API("POST", project+"/actions/verify", obj{}, 202, nil)
+			advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 15*time.Second)
+			h.API("GET", project, nil, 200, &p)
+			d := p.PlanItems[0].CheckDetails
+			if p.Status != workflow.StatusPendingAcceptance || p.Summary == nil || p.Summary.ChecksPassed != 1 ||
+				d == nil || len(d.Checks) != 1 || d.Checks[0].Target != "StatefulSet/backend/orders" || !d.Checks[0].Passed {
+				t.Fatalf("checks status=%s result=%+v", p.Status, d)
+			}
+		} else {
+			if result["status"] != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || p.Summary == nil || !p.Summary.CanAccept ||
+				p.Summary.ChecksUnconfig != len(services) || p.Summary.ChecksPassed != 0 || p.Summary.ChecksPending != 0 ||
+				p.VerifyRunID != "" || slices.Contains(p.AllowedActions, "verify") || !slices.Contains(p.AllowedActions, "accept") {
+				t.Fatalf("%s no checks: %s, current=%s, actions=%v, summary=%+v", binding.TargetKind, p.Status, p.CurrentStep, p.AllowedActions, p.Summary)
+			}
+			h.API("POST", project+"/actions/verify", obj{}, 409, nil)
 		}
-		h.API("POST", project+"/actions/verify", obj{}, 409, nil)
 		var receipt workflow.AcceptanceReport
 		h.API("POST", project+"/actions/accept", obj{}, 200, &receipt)
 		t.Logf("%s delivery accepted, version=%s", binding.TargetKind, v.Version)
@@ -111,11 +127,28 @@ spec:
 		"apiServer": cluster.URL(), "namespace": "orders", "rolloutTimeoutSeconds": 10,
 	}, "credentials": obj{"bearerToken": "test-orders"}}, 200, nil)
 	deliver(site.ServiceBinding{ServiceName: "api", TargetKind: "container", Replicas: 2}, []string{"api"})
-	if _, ok := cluster.Object("Deployment", "orders", "orders"); !ok {
-		t.Fatal("missing Deployment")
+	if _, ok := cluster.Object("StatefulSet", "backend", "orders"); !ok {
+		t.Fatal("missing StatefulSet")
 	}
 	var kinds string
 	if err := h.DB.QueryRow(`SELECT string_agg(target_kind,',' ORDER BY target_kind) FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND version_id=$3`, h.EnvID, v.Product, v.ID).Scan(&kinds); err != nil || kinds != "container,database,host" {
 		t.Fatalf("inventory: %q %v", kinds, err)
+	}
+	// 独立调测复用现网下发结果。主机与数据库不应有检查，容器异常先失败，恢复后可重测。
+	var dial workflow.Project
+	h.API("POST", env+"/delivery/projects", obj{"name": "订单复查", "product": v.Product, "scenario": workflow.ScenarioDialingTest}, 201, &dial)
+	path := env + "/delivery/projects/" + dial.ID
+	h.API("POST", path+"/plan", obj{}, 200, nil)
+	for _, stalled := range []bool{true, false} {
+		cluster.SetStallName("orders", stalled)
+		h.API("POST", path+"/actions/verify", obj{}, 202, nil)
+		advanceUntilProjectSettled(t, h, h.EnvID, dial.ID, 15*time.Second)
+		var current workflow.Project
+		h.API("GET", path, nil, 200, &current)
+		sum := current.Summary
+		if sum == nil || sum.ChecksUnconfig != 2 || stalled && (current.Status != workflow.StatusVerifyFailed || sum.ChecksFailed != 1) ||
+			!stalled && (current.Status != workflow.StatusPendingAcceptance || sum.ChecksPassed != 1) {
+			t.Fatalf("recheck stalled=%t status=%s summary=%+v items=%+v", stalled, current.Status, sum, current.PlanItems)
+		}
 	}
 }

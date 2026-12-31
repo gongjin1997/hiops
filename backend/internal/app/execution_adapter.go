@@ -26,10 +26,11 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
-	"hiops/internal/environment"
+	"hiops/internal/deploy/step"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
@@ -564,7 +565,8 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		ParamSnapshotID  string                 `json:"paramSnapshotId"`
 		ExpectedReplicas int                    `json:"expectedReplicas"`
 		Port             int                    `json:"port"`
-		Namespace        string                 `json:"namespace"`
+		RenderDigest     string                 `json:"renderDigest"`
+		DeploymentRunID  string                 `json:"deploymentRunId"`
 		Connection       version.ConnectionSpec `json:"connection"`
 		Check            version.CheckSpec      `json:"check"`
 	}
@@ -614,6 +616,14 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		return complete(out)
 	}
 
+	if !in.Check.AppliesTo(targetKind) {
+		return failOutcome("检查与当前部署方式不匹配")
+	}
+	if in.Check.TimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(in.Check.TimeoutSeconds)*time.Second)
+		defer cancel()
+	}
 	if len(missing) > 0 {
 		return failOutcome("检查目标引用了未定义或为空的参数：" + strings.Join(missing, "、"))
 	}
@@ -622,7 +632,39 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if isContainer {
 		switch kind {
 		case "workload":
-			return complete(s.executeContainerWorkloadCheck(ctx, req.EnvID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check))
+			if req.TargetKey != step.ContainerTargetKey(in.Product, in.ServiceName) || in.VersionID == "" || in.RenderDigest == "" {
+				return failOutcome("无法确认容器服务的部署记录")
+			}
+			source := k8s.WorkloadSource{
+				EnvID: req.EnvID, Product: in.Product, Service: in.ServiceName, VersionID: in.VersionID,
+				ExecutionID: in.DeploymentRunID, RenderDigest: in.RenderDigest, Replicas: in.ExpectedReplicas,
+			}
+			start := time.Now()
+			result, err := source.Read(ctx, s.DB, s.options.Delivery.CredentialKey, target)
+			if err != nil {
+				if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
+					return failOutcome(rejection.Error())
+				}
+				return failOutcome("无法读取集群工作负载，请检查集群连接和读取权限")
+			}
+			for _, item := range result.Items {
+				workload := item.Applied
+				name := workload.Kind + "/" + workload.Namespace + "/" + workload.Name
+				if item.Current == nil {
+					return failOutcome("集群中未找到工作负载 " + name)
+				}
+				if item.Failed {
+					return failOutcome("容器任务已失败 " + name)
+				}
+				if !item.Ready {
+					return failOutcome(fmt.Sprintf("工作负载 %s 未就绪，当前 %d/%d", name, item.Current.ReadyReplicas, item.Current.DesiredReplicas))
+				}
+				if len(result.Items) == 1 {
+					target = name
+				}
+			}
+			return complete(workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true,
+				Message: fmt.Sprintf("已核对本次部署的 %d 个工作负载，全部就绪", len(result.Items)), LatencyMS: time.Since(start).Milliseconds()})
 		case "http", "tcp":
 			return platform(in.Check)
 		default:
@@ -665,60 +707,6 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 
 	// B17 #6: Any unrecognized check kind fails closed (never defaults to pass!).
 	return failOutcome(fmt.Sprintf("不支持的检查种类：%s", in.Check.Kind))
-}
-
-func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, serviceName, namespace, target string, expectedReplicas int, spec version.CheckSpec) workflow.CheckOutcome {
-	start := time.Now()
-	out := workflow.CheckOutcome{
-		Name:      spec.Name,
-		Kind:      spec.Kind,
-		Execution: "platform",
-		Target:    target,
-	}
-	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, s.options.Delivery.CredentialKey, envID)
-	if err != nil {
-		out.Message = "读取 Kubernetes 集群配置失败: " + err.Error()
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
-	}
-	if !ok {
-		out.Message = "当前环境未配置已启用的 Kubernetes 集群集成"
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
-	}
-	ns := strings.TrimSpace(namespace)
-	if ns == "" {
-		ns = strings.TrimSpace(cluster.Namespace)
-	}
-	if ns == "" {
-		ns = "default"
-	}
-	wlName := strings.TrimSpace(target)
-	if wlName == "" || strings.HasPrefix(wlName, "container:") {
-		wlName = strings.TrimSpace(serviceName)
-	}
-	out.Target = ns + "/" + wlName
-	live, err := k8s.ReadLiveWorkload(ctx, cluster, "Deployment", ns, wlName)
-	if err != nil {
-		out.Message = "查询容器工作负载状态失败: " + err.Error()
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
-	}
-	want := expectedReplicas
-	if want <= 0 {
-		want = live.DesiredReplicas
-	}
-	if want <= 0 {
-		want = 1
-	}
-	if live.ReadyReplicas != want {
-		out.Message = fmt.Sprintf("容器工作负载 %s 就绪副本数 %d 不等于期望值 %d", wlName, live.ReadyReplicas, want)
-	} else {
-		out.Passed = true
-		out.Message = fmt.Sprintf("容器工作负载 %s 就绪副本数 %d/%d 检查通过", wlName, live.ReadyReplicas, want)
-	}
-	out.LatencyMS = time.Since(start).Milliseconds()
-	return out
 }
 
 func (s *Server) dispatchKernelNodeServiceCheck(

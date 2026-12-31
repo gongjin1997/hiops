@@ -73,8 +73,7 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, product, ser
 		for _, expected := range snap.RenderedDocs {
 			kind, ns, name := docIdentity(expected, snap.Namespace)
 			live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-			gotKind, gotNS, gotName := docIdentity(live, ns)
-			if err != nil || exists && (gotKind != kind || gotNS != ns || gotName != name) {
+			if err != nil {
 				return K8sDriftReport{}, httpx.Rejection("读取集群对象失败，漂移检查未完成，请检查集群连接和读取权限")
 			}
 			report.CheckedObjects++

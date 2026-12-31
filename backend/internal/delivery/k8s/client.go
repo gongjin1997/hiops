@@ -36,6 +36,7 @@ type TrackedWorkload struct {
 	Name               string `json:"name"`
 	DesiredReplicas    int    `json:"desiredReplicas"`
 	ExpectedGeneration int64  `json:"expectedGeneration"`
+	UID                string `json:"uid"`
 }
 
 // ApplyResult summarizes a direct platform-to-Kubernetes deployment run.
@@ -131,7 +132,8 @@ func ApplyRenderedObjects(
 		appliedResources = append(appliedResources, docKey(kind, ns, name))
 		if isRolloutTrackedKind(kind) {
 			meta, _ := applied["metadata"].(map[string]any)
-			workloads = append(workloads, TrackedWorkload{
+			uid, _ := meta["uid"].(string)
+			workloads = append(workloads, TrackedWorkload{UID: uid,
 				Kind:               kind,
 				Namespace:          ns,
 				Name:               name,
@@ -150,87 +152,6 @@ func isRolloutTrackedKind(kind string) bool {
 	default:
 		return false
 	}
-}
-
-// CheckWorkloadsReadiness performs one non-blocking live check of every tracked workload.
-// Returns allReady=true when every workload has completed rolling out; failedErr != nil
-// if a workload (e.g. Job) has terminally failed; or allReady=false, failedErr=nil while still rolling.
-func CheckWorkloadsReadiness(ctx context.Context, cluster environment.ResolvedK8sCluster, workloads []TrackedWorkload) (allReady bool, failedErr error, primaryLive *LiveWorkloadSpec) {
-	if len(workloads) == 0 {
-		return true, nil, nil
-	}
-	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
-	if err != nil {
-		return false, nil, nil
-	}
-	allReady = true
-	for _, wl := range workloads {
-		doc, exists, gerr := getResource(ctx, client, cluster, wl.Kind, wl.Namespace, wl.Name)
-		if gerr != nil {
-			return false, nil, nil
-		}
-		if !exists {
-			allReady = false
-			continue
-		}
-		live := extractLiveWorkloadSpec(wl.Kind, wl.Namespace, wl.Name, doc)
-		status, _ := doc["status"].(map[string]any)
-		observedGen := asInt64(status["observedGeneration"])
-		expectedGen := wl.ExpectedGeneration
-		if expectedGen == 0 {
-			expectedGen = live.Generation
-		}
-
-		switch wl.Kind {
-		case "Deployment", "StatefulSet":
-			updated := asInt(status["updatedReplicas"])
-			if updated == 0 && live.ReadyReplicas > 0 {
-				updated = live.ReadyReplicas
-			}
-			desired := wl.DesiredReplicas
-			if desired <= 0 {
-				desired = live.DesiredReplicas
-			}
-			ready := (expectedGen == 0 || observedGen >= expectedGen) && updated >= desired && live.ReadyReplicas >= desired
-			if !ready {
-				allReady = false
-			}
-			cp := live
-			primaryLive = &cp
-
-		case "DaemonSet":
-			desiredSched := asInt(status["desiredNumberScheduled"])
-			updatedSched := asInt(status["updatedNumberScheduled"])
-			readySched := asInt(status["numberReady"])
-			if desiredSched <= 0 {
-				desiredSched = 1
-			}
-			live.DesiredReplicas = desiredSched
-			live.ReadyReplicas = readySched
-			ready := (expectedGen == 0 || observedGen >= expectedGen) && updatedSched >= desiredSched && readySched >= desiredSched
-			if !ready {
-				allReady = false
-			}
-			cp := live
-			primaryLive = &cp
-
-		case "Job":
-			succeeded := asInt(status["succeeded"])
-			failed := asInt(status["failed"])
-			active := asInt(status["active"])
-			if failed > 0 && active == 0 && succeeded == 0 {
-				return false, fmt.Errorf("容器任务 Job/%s/%s 执行失败（failed=%d）", wl.Namespace, wl.Name, failed), &live
-			}
-			if succeeded < 1 {
-				allReady = false
-			}
-			live.ReadyReplicas = succeeded
-			live.DesiredReplicas = 1
-			cp := live
-			primaryLive = &cp
-		}
-	}
-	return allReady, nil, primaryLive
 }
 
 // RollbackServiceObjects reverts the ENTIRE service back to prevDocs via Server-Side Apply
@@ -275,42 +196,10 @@ func RollbackServiceObjects(
 	return firstErr == nil, firstErr
 }
 
-// ErrLiveWorkloadNotFound marks a workload that the cluster does not have, so the API can answer 404.
-var ErrLiveWorkloadNotFound = errors.New("集群中未找到工作负载")
-
-// ReadLiveWorkload directly queries the Kubernetes API Server for the actual running
-// replicas, container images, and CPU/memory resource specifications of a Deployment/StatefulSet.
-// LiveWorkloadNamespace 是读运行规格实际用的命名空间：没填用集群登记的默认命名空间，再没有用 default。
-func LiveWorkloadNamespace(cluster environment.ResolvedK8sCluster, namespace string) string {
-	if namespace == "" {
-		namespace = cluster.Namespace
-	}
-	if namespace == "" {
-		namespace = "default"
-	}
-	return namespace
-}
-
-func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluster, kind, namespace, name string) (LiveWorkloadSpec, error) {
-	if kind == "" {
-		kind = "Deployment"
-	}
-	namespace = LiveWorkloadNamespace(cluster, namespace)
-	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
-	if err != nil {
-		return LiveWorkloadSpec{}, err
-	}
-	doc, exists, err := getResource(ctx, client, cluster, kind, namespace, name)
-	if err != nil {
-		return LiveWorkloadSpec{}, err
-	}
-	if !exists {
-		return LiveWorkloadSpec{}, fmt.Errorf("%w %s/%s/%s", ErrLiveWorkloadNotFound, kind, namespace, name)
-	}
-	return extractLiveWorkloadSpec(kind, namespace, name, doc), nil
-}
-
 func getResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) (map[string]any, bool, error) {
+	if !kubeyaml.ValidNamespace(ns) || !kubeyaml.ValidObjectName(name) {
+		return nil, false, errors.New("容器资源的名称或命名空间无效")
+	}
 	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return nil, false, err
@@ -341,30 +230,22 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, false, err
 	}
+	if k, n, id := docIdentity(out, ns); k != kind || n != ns || id != name {
+		return nil, false, errors.New("集群返回的对象与指定资源不一致")
+	}
 	return out, true, nil
 }
 
 // 无对象时只能创建。已有对象需同时属于当前环境、产品和服务，更新或删除均携带前置条件。
 func readOwnedVersion(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]string, error) {
-	want, _ := doc["metadata"].(map[string]any)
-	if !kubeyaml.ValidNamespace(ns) || !kubeyaml.ValidObjectName(name) {
-		return nil, errors.New("容器资源的名称或命名空间无效")
-	}
 	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
 	if err != nil || !exists {
 		return nil, err
 	}
 	meta, _ := live["metadata"].(map[string]any)
-	for _, field := range []string{LabelManagedBy, LabelEnv, AnnotationProduct, LabelService} {
-		group := "labels"
-		if field == AnnotationProduct {
-			group = "annotations"
-		}
-		a, _ := want[group].(map[string]any)
-		b, _ := meta[group].(map[string]any)
-		if id, _ := a[field].(string); id == "" || b[field] != id {
-			return nil, fmt.Errorf("资源 %s 归属不符，已保留。请核对命名空间和对象名称", docKey(kind, ns, name))
-		}
+	owner := ownerOf(doc)
+	if !owner.valid() || ownerOf(live) != owner {
+		return nil, fmt.Errorf("资源 %s 归属不符，已保留。请核对命名空间和对象名称", docKey(kind, ns, name))
 	}
 	version := make(map[string]string, 2)
 	for _, key := range []string{"uid", "resourceVersion"} {
@@ -466,11 +347,17 @@ func deleteOwnedResource(ctx context.Context, client *http.Client, cluster envir
 
 func extractDesiredReplicas(doc map[string]any) int {
 	spec, _ := doc["spec"].(map[string]any)
-	r := asInt(spec["replicas"])
-	if r <= 0 {
-		return 1
+	switch doc["kind"] {
+	case "Job":
+		return max(1, asInt(spec["completions"]))
+	case "DaemonSet":
+		return 0
+	default:
+		if spec["replicas"] == nil {
+			return 1
+		}
+		return asInt(spec["replicas"])
 	}
-	return r
 }
 
 func extractLiveWorkloadSpec(kind, ns, name string, doc map[string]any) LiveWorkloadSpec {

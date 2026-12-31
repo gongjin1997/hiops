@@ -18,7 +18,8 @@ import type {
   LedgerEntry,
   InventoryExternalEvent,
   LiveInventoryEntry,
-  LiveWorkloadSpec,
+  WorkloadStatus,
+  ServiceWorkloads,
   ParamDefinition,
   ParamHistoryItem as ParamHistoryEntry,
   ParamHistoryPage,
@@ -73,7 +74,7 @@ export type {
   LedgerEntry,
   InventoryExternalEvent,
   LiveInventoryEntry,
-  LiveWorkloadSpec,
+  WorkloadStatus,
   ParamDefinition,
   ParamHistoryEntry,
   ParamValueView,
@@ -123,6 +124,8 @@ export const deliveryKeys = {
   precheck: (env: string, projectId: string, versionId: string) =>
     [...deliveryKeys.prechecks(env, projectId), versionId] as const,
   inventory: (env: string, product: string) => [env, 'delivery', 'inventory', product] as const,
+  workloads: (env: string, product: string, service: string) =>
+    [env, 'delivery', 'workloads', product, service] as const,
   liveProducts: (env: string) => [env, 'delivery', 'live-products'] as const,
   runningSpecs: (env: string, product: string) =>
     [env, 'delivery', 'running-specs', product] as const,
@@ -558,14 +561,16 @@ export const runK8sDriftCheck = (env: string, product: string, serviceName: stri
     },
   )
 
-export type WorkloadKind = 'Deployment' | 'StatefulSet'
-/** 直接从环境登记的容器集群读一个工作负载的运行规格（P6-04）；命名空间留空用集群的默认命名空间。 */
-export const readLiveWorkload = (
-  env: string,
-  name: string,
-  kind: WorkloadKind,
-  namespace?: string,
-) =>
-  api.get<LiveWorkloadSpec>(envApi(env, `/k8s/workloads/${enc(name)}/live-spec`), {
-    query: { kind, namespace: namespace || undefined },
+export const useServiceWorkloads = (env: string, product: string, service: string) =>
+  useQuery({
+    queryKey: deliveryKeys.workloads(env, product, service),
+    queryFn: ({ signal }) =>
+      api.get<ServiceWorkloads>(
+        envApi(env, `/k8s/workloads/${enc(product)}/${enc(service)}/live-spec`),
+        { signal },
+      ),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnMount: 'always',
   })

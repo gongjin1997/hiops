@@ -145,18 +145,26 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		}
 	}
 
-	canonical, err := json.Marshal(docs)
+	renderDigest, err := renderedDigest(docs)
 	if err != nil {
 		return RenderedBundle{}, err
 	}
-	sum := sha256.Sum256(canonical)
 	return RenderedBundle{
 		Namespace:       ns,
 		Docs:            docs,
-		RenderDigest:    hex.EncodeToString(sum[:]),
+		RenderDigest:    renderDigest,
 		RewrittenImages: rewrittenImages,
 		images:          images,
 	}, nil
+}
+
+func renderedDigest(docs []map[string]any) (string, error) {
+	canonical, err := json.Marshal(docs)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func patchWorkloadContainers(doc map[string]any, kind string, opts RenderOptions, images map[string]versionImage) ([]string, error) {

@@ -409,7 +409,7 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		return execution.QueryResult{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
 
-	ready, failedErr, live := CheckWorkloadsReadiness(ctx, cluster, receipt.Workloads)
+	ready, failedErr, live := receipt.readiness(ctx, cluster)
 	if ready {
 		if live == nil {
 			return execution.QueryResult{}, errors.New("容器部署没有可核对的工作负载")
@@ -430,7 +430,9 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		if failedErr != nil {
 			msg = failedErr.Error()
 		}
-		msg += e.rollbackRollout(ctx, cluster, &receipt)
+		if !errors.Is(failedErr, changedWorkload) {
+			msg += e.rollbackRollout(ctx, cluster, &receipt)
+		}
 		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Output: receipt.output(live), Message: msg}, nil
 	}
 

@@ -3839,6 +3839,11 @@ export interface ServiceSpec {
   tier: string;
 }
 
+export interface ServiceWorkloads {
+  appliedRunId: string;
+  items?: WorkloadStatus[];
+}
+
 export interface SessionResponse {
   id: string;
   isAdmin: boolean;
@@ -4710,6 +4715,13 @@ export interface WorkflowTemplateSummary {
   stepCount: number;
 }
 
+export interface WorkloadStatus {
+  applied: LiveWorkloadSpec;
+  current?: LiveWorkloadSpec;
+  failed: boolean;
+  ready: boolean;
+}
+
 export interface accountListView {
   createdAt?: string;
   credentialType: string;
@@ -5226,8 +5238,8 @@ export interface APIPaths {
   "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore": {
     post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/workloads/{name}/live-spec": {
-    get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/k8s/workloads/{product}/{service}/live-spec": {
+    get: { operationId: "getServiceWorkloads"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/master-data": {
     get: { operationId: "getEnvironmentsEnvironmentMasterData"; scope: "environment"; error: ErrorEnvelope };

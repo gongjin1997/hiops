@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { ConfirmProvider } from '@/kit'
 import { VersionDetailPage } from '../VersionDetailPage'
 
-// 产品版本 › 现网实例 › 读集群规格（页面设计「产品版本」，P6-04）：容器实例按需从集群读运行规格，和台账对照；只读。
+// 产品版本 › 现网实例 › 读集群规格（页面设计「产品版本」，P6-04）：容器实例按需从集群读运行规格，和已下发的规格对照，只读。
 const version = {
   id: 'v1',
   manifestSha256: 'test',
@@ -137,6 +137,26 @@ const live = {
     image: 'reg.local/gw:1.0.0',
   },
 }
+const report = {
+  appliedRunId: 'run-c1',
+  items: [
+    {
+      applied: {
+        ...live,
+        desiredReplicas: ledger.runningReplicas,
+        runningSpec: ledger.runningSpec,
+      },
+      current: live,
+      ready: false,
+      failed: false,
+    },
+    {
+      applied: { ...live, kind: 'StatefulSet', namespace: 'data', name: 'cache' },
+      ready: false,
+      failed: false,
+    },
+  ],
+}
 type Reply = () => Response
 let reads: string[] = []
 const inventories: string[] = []
@@ -230,7 +250,7 @@ function mount(
     }
     if (path.endsWith('/live-spec')) {
       reads.push(path.replace('/environments/lab', '') + url.search)
-      return (opts.reply ?? (() => Response.json(live)))()
+      return (opts.reply ?? (() => Response.json(report)))()
     }
     return Response.json({ items: [] })
   })
@@ -272,22 +292,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('默认按服务名读 Deployment，副本和规格逐项与台账对照', async () => {
+it('点一次读取本服务的所有工作负载，各自和下发规格对比', async () => {
   mount()
   const dialog = await openLive()
   expect(dialog.getByText('集群里的运行规格 · gateway')).toBeTruthy()
-  expect(dialog.getByLabelText<HTMLInputElement>('工作负载名称').value).toBe('gateway')
-  fireEvent.click(dialog.getByRole('button', { name: '读取' }))
+  expect(dialog.queryByRole('textbox')).toBeNull()
   expect(await dialog.findByText('就绪 2 / 期望 3')).toBeTruthy()
   expect(inventories).toEqual(['?product=erp'])
-  expect(reads).toEqual(['/k8s/workloads/gateway/live-spec?kind=Deployment'])
+  expect(reads).toEqual(['/k8s/workloads/erp/gateway/live-spec'])
   expect(dialog.getByText('Deployment/erp/gateway')).toBeTruthy()
+  expect(dialog.getByText('未就绪')).toBeTruthy()
+  expect(dialog.getByText('StatefulSet/data/cache')).toBeTruthy()
+  expect(dialog.getByText('对象缺失')).toBeTruthy()
   expect(dialog.getByText('reg.local/agent:1.0')).toBeTruthy()
   const verdict = (label: string) => {
     const cell = dialog.getByText(label, { selector: 'dt' }).parentElement!
-    return within(cell).queryByText('与台账不同')
+    return within(cell).queryByText('与下发不同')
       ? 'differs'
-      : within(cell).queryByText('与台账一致')
+      : within(cell).queryByText('与下发一致')
         ? 'same'
         : 'none'
   }
@@ -295,48 +317,35 @@ it('默认按服务名读 Deployment，副本和规格逐项与台账对照', as
   expect(verdict('镜像')).toBe('same')
   expect(verdict('CPU 请求 / 上限')).toBe('same')
   expect(verdict('内存请求 / 上限')).toBe('differs')
-  expect(dialog.getByText('台账：512Mi / 1Gi')).toBeTruthy()
+  expect(dialog.getByText('已下发 512Mi / 1Gi')).toBeTruthy()
 })
 
-it('换类型和命名空间再读；集群里没有时写明原因，字段不合规则时标在字段下面', async () => {
-  let reply: Reply = () =>
-    Response.json(
-      { error: { code: 'NOT_FOUND', message: '集群中未找到工作负载 StatefulSet/data/gateway' } },
-      { status: 404 },
-    )
+it('刷新失败时清空旧结果，重试只读原产品和服务', async () => {
+  let reply: Reply = () => Response.json(report)
   mount({ reply: () => reply() })
   const dialog = await openLive()
-  fireEvent.click(dialog.getByText('StatefulSet'))
-  fireEvent.change(dialog.getByLabelText('命名空间'), { target: { value: ' data ' } })
-  fireEvent.click(dialog.getByRole('button', { name: '读取' }))
-  expect(await screen.findByText('集群中未找到工作负载 StatefulSet/data/gateway')).toBeTruthy()
-  expect(reads).toEqual(['/k8s/workloads/gateway/live-spec?kind=StatefulSet&namespace=data'])
-
+  await dialog.findByText('Deployment/erp/gateway')
   reply = () =>
     Response.json(
       {
         error: {
           code: 'VALIDATION_FAILED',
-          message: '请求字段校验失败',
-          details: {
-            fields: [
-              {
-                field: 'name',
-                message: '工作负载名称只能用小写字母、数字、连字符和点，不超过 253 个字符',
-              },
-            ],
-          },
+          message: '集群对象归属或修订已变化，请核对当前部署记录',
         },
       },
       { status: 422 },
     )
-  fireEvent.change(dialog.getByLabelText('工作负载名称'), { target: { value: 'Gate' } })
-  fireEvent.click(dialog.getByRole('button', { name: '读取' }))
-  expect(
-    await dialog.findByText('工作负载名称只能用小写字母、数字、连字符和点，不超过 253 个字符'),
-  ).toBeTruthy()
-  expect(screen.queryByText('请求字段校验失败')).toBeNull()
-  await waitFor(() => expect(reads).toHaveLength(2))
+  fireEvent.click(dialog.getByRole('button', { name: '刷新' }))
+  await dialog.findByText(/集群对象归属或修订已变化/)
+  expect(dialog.queryByText('Deployment/erp/gateway')).toBeNull()
+  reply = () =>
+    Response.json({
+      appliedRunId: 'run-c2',
+      items: [{ applied: live, current: live, ready: true, failed: false }],
+    })
+  fireEvent.click(dialog.getByRole('button', { name: '重试' }))
+  await dialog.findByText('已就绪')
+  expect(reads).toEqual(Array(3).fill('/k8s/workloads/erp/gateway/live-spec'))
 })
 
 it('主机实例和没有登记集群的环境都没有这个操作', async () => {
