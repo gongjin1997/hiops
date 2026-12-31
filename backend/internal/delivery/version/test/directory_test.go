@@ -70,7 +70,16 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "manifest-v2.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("source changed: %v", err)
 	}
-	h.API("POST", n06System+"/import", req, http.StatusUnprocessableEntity, nil)
+	// A repeated standard-directory import must detect the immutable version before re-reading a changed package.
+	if err := os.Truncate(filepath.Join(root, "api/order.jar"), 0); err != nil {
+		t.Fatal(err)
+	}
+	resp := h.DoRaw("POST", n06System+"/import", req, nil)
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(resp.Body)
+	if readErr != nil || resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "产品版本已存在") {
+		t.Fatalf("duplicate status=%d body=%s err=%v", resp.StatusCode, body, readErr)
+	}
 
 	pub, priv, err := sampleproduct.GenerateSigningKeyPair()
 	if err != nil {

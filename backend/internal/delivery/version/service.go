@@ -77,6 +77,8 @@ func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey
 	return rel, pubKey, fe
 }
 
+const errVersionExists = httpx.Rejection("产品版本已存在（版本不可变，禁止覆盖）")
+
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
 //  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
 //  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
@@ -117,7 +119,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if req.RequireSignature || len(parsedKey) > 0 {
 			return ProductVersion{}, httpx.Rejection("校验签名需要已签名的 manifest-v2.json 或具体的清单文件路径")
 		}
-		rawManifest, err = directoryManifest(ctx, prodRoot, dir)
+		rawManifest, err = s.directoryManifest(ctx, prodRoot, dir)
 	}
 	if err != nil {
 		return ProductVersion{}, err
@@ -170,7 +172,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	)); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
-			return ProductVersion{}, httpx.Rejection("产品版本已存在（版本不可变，禁止覆盖）")
+			return ProductVersion{}, errVersionExists
 		}
 		return ProductVersion{}, err
 	}

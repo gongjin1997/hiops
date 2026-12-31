@@ -55,10 +55,19 @@ func directoryArray[T any](root *os.Root, key, label string, remaining *int64, d
 }
 
 // 只处理结构确定的交付包。每个目录生成一个普通服务，仍由清单校验、登记和规划决定能否执行。
-func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, error) {
+func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, error) {
 	product, release := path.Base(path.Dir(dir)), path.Base(dir)
 	if !versionStrPattern.MatchString(product) || !versionStrPattern.MatchString(release) {
 		return nil, httpx.Rejection("请填写产品编码/版本号，或直接填写清单路径")
+	}
+	// 标准目录已经确定产品和版本。已就绪的版本不再读包，首次并发引入仍由版本锁和唯一约束裁决。
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delivery_product_versions
+ WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, product, release).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, errVersionExists
 	}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil || len(entries) == 0 {

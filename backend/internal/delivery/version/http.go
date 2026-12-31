@@ -200,6 +200,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if !decodeFields(w, r, &req, 1<<20) {
 		return
 	}
+	httpx.AllowLongTransfer(w)
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
