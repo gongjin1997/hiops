@@ -112,7 +112,7 @@ func (def CheckDefinition) NodeWork(script scriptread.Registration) (*agentproto
 		TimeoutSeconds:     def.TimeoutSeconds,
 	}
 	if def.CheckType == CheckTypeScript {
-		if script.ID == "" || script.ID != def.Config.ScriptID {
+		if script.ScriptID == "" || script.ScriptID != def.Config.ScriptID {
 			return nil, errors.New("检查脚本的登记已变化")
 		}
 		if script.User != "" {
@@ -121,7 +121,7 @@ func (def CheckDefinition) NodeWork(script scriptread.Registration) (*agentproto
 			}
 			work.ScriptUser = script.User
 		}
-		work.ScriptBinding = script.Binding()
+		work.ScriptBinding = script.ScriptBinding
 	}
 	if !work.Valid() {
 		return nil, errors.New("节点侧检查参数校验未通过")

@@ -205,7 +205,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
-		if script.Digest != digest {
+		if script.ScriptDigest != digest {
 			return execution.DispatchResult{}, errors.New("部署脚本与计划的摘要不一致，请重新核对")
 		}
 		if in.ExpectedUser != "" && in.ExpectedUser != script.User {
@@ -244,7 +244,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	work := agentproto.OperationWork{
 		User:          execUser,
 		Timeout:       timeout,
-		ScriptBinding: script.Binding(),
+		ScriptBinding: script.ScriptBinding,
 		Parameters:    workParams,
 	}
 	fpSum := sha256.Sum256([]byte("kernel:" + req.RunID + ":" + req.StepID + ":" + host + ":" + req.IdempotencyKey))

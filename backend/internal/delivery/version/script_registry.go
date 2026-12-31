@@ -79,7 +79,7 @@ func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, produc
 	if err != nil {
 		return scriptread.Registration{}, err
 	}
-	if declared == "" && row.Name != name || declared != "" && (row.Digest != digest || row.Kind != scriptKind(kind) || row.User != user) {
+	if declared == "" && row.Name != name || declared != "" && (row.ScriptDigest != digest || row.ScriptType != scriptKind(kind) || row.User != user) {
 		return scriptread.Registration{}, missing
 	}
 	return row, nil

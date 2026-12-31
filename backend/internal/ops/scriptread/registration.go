@@ -13,13 +13,9 @@ import (
 
 // Registration 仅在派发前使用。不要把脚本正文与参数声明写入执行回执。
 type Registration struct {
-	ID, Name, Kind, User, Digest, Content string
-	Rules                                 []byte
-	Revision                              int64
-}
-
-func (r Registration) Binding() agentproto.ScriptBinding {
-	return agentproto.BindScript(r.ID, r.Revision, r.Kind, r.Digest)
+	agentproto.ScriptBinding
+	Name, User, Content string
+	Rules               []byte
 }
 
 const ErrContentChanged httpx.Rejection = "脚本内容与登记时不一致"
@@ -40,16 +36,16 @@ func ByID(ctx context.Context, tx *sql.Tx, env, id string) (Registration, error)
 func read(src *sql.Row) (Registration, error) {
 	var row Registration
 	var status string
-	if err := src.Scan(&row.ID, &row.Name, &row.Kind, &row.User, &row.Digest, &row.Content, &row.Rules, &status, &row.Revision); err != nil {
+	if err := src.Scan(&row.ScriptID, &row.Name, &row.ScriptType, &row.User, &row.ScriptDigest, &row.Content, &row.Rules, &status, &row.ScriptRevision); err != nil {
 		return Registration{}, err
 	}
-	row.Kind = agentproto.CanonicalScriptType(row.Kind)
+	row.ScriptType = agentproto.CanonicalScriptType(row.ScriptType)
 	switch {
 	case status != Approved:
 		return Registration{}, httpx.Rejection(fmt.Sprintf("脚本当前状态为「%s」，尚未登记为可执行", StatusLabel(status)))
-	case strings.TrimSpace(row.Content) == "" || agentproto.ScriptContentDigest(row.Content) != row.Digest:
+	case strings.TrimSpace(row.Content) == "" || agentproto.ScriptContentDigest(row.Content) != row.ScriptDigest:
 		return Registration{}, ErrContentChanged
-	case !row.Binding().Valid():
+	case !row.ScriptBinding.Valid():
 		return Registration{}, httpx.Rejection("脚本登记的编号、修订号或脚本类型无效")
 	default:
 		return row, nil
@@ -67,7 +63,7 @@ func ResolveCommand(ctx context.Context, tx *sql.Tx, env, digest, id, name, kind
 	if err != nil {
 		return Registration{}, err
 	}
-	if row.Name != name || row.Digest != digest || row.Kind != agentproto.CanonicalScriptType(kind) || row.User != "" && row.User != account {
+	if row.Name != name || row.ScriptDigest != digest || row.ScriptType != agentproto.CanonicalScriptType(kind) || row.User != "" && row.User != account {
 		return Registration{}, sql.ErrNoRows
 	}
 	return row, nil

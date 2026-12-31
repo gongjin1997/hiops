@@ -92,7 +92,7 @@ func (s *Service) runStackCommand(
 	}
 	jobID := store.UID()
 	work := agentproto.OperationWork{
-		User: user, ScriptBinding: script.Binding(), Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
+		User: user, ScriptBinding: script.ScriptBinding, Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
 	}
 	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, script.Content, work)
 	if err != nil {

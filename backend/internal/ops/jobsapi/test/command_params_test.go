@@ -369,7 +369,7 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := commandRequest().ScriptDigest
-	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != nil || row.ID != "script-300" || !strings.Contains(string(row.Rules), "zone") {
+	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != nil || row.ScriptID != "script-300" || !strings.Contains(string(row.Rules), "zone") {
 		t.Fatal("lost original parameter rules", err)
 	}
 	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "second", "demo-second", "shell", "other"); err != nil || row.User != "other" {

@@ -227,7 +227,7 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 			}
 			return execution.DispatchResult{}, err
 		}
-		def.Config.ScriptID = script.ID
+		def.Config.ScriptID = script.ScriptID
 		def.Config.ScriptArgs, err = scriptParameters(script.Rules, params)
 		if err != nil {
 			return failed(err)

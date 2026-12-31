@@ -199,7 +199,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		return nil, nil
 	}
-	registered := row.Digest
+	registered := row.ScriptDigest
 	if !validDigest(registered) || (digest != "" && registered != digest) {
 		e.config("scriptDigest", "登记版本已变化，请重新选择脚本")
 		return nil, nil
@@ -241,7 +241,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	if !c.run {
 		e.st.Config["scriptDigest"] = registered
 	}
-	return map[string]any{"hosts": hosts, "scriptId": row.ID, "scriptName": row.Name, "scriptType": row.Kind, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
+	return map[string]any{"hosts": hosts, "scriptId": row.ScriptID, "scriptName": row.Name, "scriptType": row.ScriptType, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
 func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {

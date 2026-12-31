@@ -225,7 +225,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.AgentPollError(w, r, err)
 			return
 		}
-		if err != nil || *binding != row.Binding() || row.User != "" && user != row.User {
+		if err != nil || *binding != row.ScriptBinding || row.User != "" && user != row.User {
 			finish(agentproto.OperationResult{Message: "排队期间脚本登记已变化，请核对后重新执行"})
 			return
 		}

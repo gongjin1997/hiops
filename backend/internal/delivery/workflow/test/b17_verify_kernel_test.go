@@ -404,8 +404,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		defer tx.Rollback()
 		key := version.ServiceKey{VersionID: "v-health", Name: service}
 		registration, err := key.ResolveScript(ctx, tx, envID, product, "health", true)
-		if (err == nil) != ok || ok && (registration.ID != "health" || registration.User != "") {
-			t.Fatalf("wrong script for %s/%s in %s: id %s, error %v", product, service, envID, registration.ID, err)
+		if (err == nil) != ok || ok && (registration.ScriptID != "health" || registration.User != "") {
+			t.Fatalf("wrong script for %s/%s in %s: id %s, error %v", product, service, envID, registration.ScriptID, err)
 		}
 	}
 	verify("sample", "api", h.EnvID, true)

@@ -160,7 +160,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		title = "命令执行:" + script.Name
 	}
 	input, err := json.Marshal(map[string]any{
-		"hosts": req.Hosts, "scriptId": script.ID, "scriptName": script.Name, "scriptDigest": digest, "scriptType": script.Kind,
+		"hosts": req.Hosts, "scriptId": script.ScriptID, "scriptName": script.Name, "scriptDigest": digest, "scriptType": script.ScriptType,
 		"executeUser": req.ExecuteUser, "timeout": req.Timeout, "params": params,
 	})
 	if err != nil {
