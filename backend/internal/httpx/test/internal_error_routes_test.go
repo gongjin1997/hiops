@@ -139,7 +139,8 @@ func TestE03BusinessResponses(t *testing.T) {
 		{"config-begin", "PATCH", p, `{}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"config-read", "PATCH", p, `{}`, "read", 422, validation, "", ""},
 		{"stream-read", "GET", p + "/events", "", "query", 500, httpx.ErrCodeInternal, "", ""},
-		{"report-read", "GET", report, "", "query", 422, validation, "", ""},
+		{"report-format", "GET", report + "?format=csv", "", "input", 400, httpx.ErrCodeBadRequest, "报告格式", ""},
+		{"report-read", "GET", report, "", "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-begin", "POST", "executions", validRun, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-create", "POST", "executions", validRun, "admit", 400, validation, "", ""},
@@ -183,7 +184,13 @@ func TestE03BusinessResponses(t *testing.T) {
 			audit.RequestContextMiddleware(mux).ServeHTTP(rec, req)
 			var env httpx.ErrorEnvelope
 			if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &env) != nil || env.Error.Code != tc.code || rec.Header().Get(httpx.RequestIDHeader) != id {
-				t.Fatalf("unexpected response %d", rec.Code)
+				t.Fatalf("unexpected response %d, want %d (%s)", rec.Code, tc.status, tc.code)
+			}
+			if tc.code == httpx.ErrCodeInternal && env.Error.Details["requestId"] != id {
+				t.Fatal("request ID missing from internal error")
+			}
+			if tc.mode == "input" && c.hits != 0 {
+				t.Fatal("invalid input reached the database")
 			}
 			if tc.label == "run-create" && (env.Error.Details != nil || c.hits != 1) {
 				t.Fatal("internal transaction failure incorrectly classified as editable input")
