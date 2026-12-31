@@ -12,6 +12,7 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/scheduler"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -30,6 +31,14 @@ func seedSyncBatch(t testing.TB, h *sampleproduct.ClusterHarness, n int) string 
 	exec(`INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
            SELECT id,$1,$1,id,1,'running' FROM exec_targets WHERE run_id=$1`, id)
 	return id
+}
+
+func TestCanceledDeliverySyncWritePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id := seedSyncBatch(t, h, 1)
+	testkit.CheckCanceledWrite(t, h.DB, h.Server.Handler(nil), h.AdminCookie,
+		"/api/v1/environments/"+h.EnvID+"/delivery/projects/"+id,
+		"LOCK TABLE delivery_v2_plan_items IN SHARE MODE")
 }
 
 func TestDeliverySyncBatchPostgres(t *testing.T) {

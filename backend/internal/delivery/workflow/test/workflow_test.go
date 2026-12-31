@@ -1175,7 +1175,9 @@ func TestLedgerPagingPostgres(t *testing.T) {
 	if json.Unmarshal(raw, &report) != nil || report.ID != row.ID || report.EnvID != row.EnvID || report.ProjectID != row.ProjectID || report.ReportDigest != row.ReportDigest {
 		t.Fatal("wrong target report")
 	}
-	f.read("wrong", "/api/v1/environments/main/delivery/projects/"+row.ProjectID+"/acceptance-report", 404)
+	for _, suffix := range []string{"", "/plan", "/events", "/acceptance-report"} {
+		f.read("wrong environment "+suffix, "/api/v1/environments/main/delivery/projects/"+row.ProjectID+suffix, 404)
+	}
 	t.Log("evidence limit 200 plus 21, default 50, literal product/version/project and wildcard characters, rollback exact version, bound report and wrong env 404")
 }
 

@@ -236,7 +236,7 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := s.listProjects(r.Context(), q)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, page)
@@ -252,7 +252,7 @@ func (s *Service) handleProjectOverview(w http.ResponseWriter, r *http.Request) 
 	}
 	view, err := s.projectOverview(r.Context(), r.PathValue("environment"))
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -303,11 +303,7 @@ func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	}
 	proj, err := s.GetProject(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "交付工程不存在")
-			return
-		}
-		httpx.InternalError(w, err)
+		httpx.ReadOneError(w, r, err, "交付工程不存在")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, proj)
@@ -353,7 +349,7 @@ func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.GetPlan(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
-		writeWorkflowErr(w, err)
+		httpx.ReadOneError(w, r, err, "交付工程或计划项不存在")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, plan)
@@ -485,11 +481,7 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	status, through, err := s.projectEventPosition(ctx, envID, projectID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeProjectAccessError(w, err)
-		} else {
-			httpx.ReadError(w, r, err)
-		}
+		httpx.ReadOneError(w, r, err, "交付工程不存在")
 		return
 	}
 	sse, err := httpx.NewSSEWriter(w)
@@ -540,7 +532,7 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
-		writeProjectAccessError(w, err)
+		httpx.ReadOneError(w, r, err, "交付工程或验收报告不存在")
 		return
 	}
 	var data []byte
@@ -630,7 +622,7 @@ func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, actor 
 	}
 	page, err := s.ledgerPage(r.Context(), q)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, page)

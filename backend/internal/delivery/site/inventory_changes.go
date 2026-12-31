@@ -31,7 +31,7 @@ func (s *Service) handleInventoryChanges(w http.ResponseWriter, r *http.Request)
 	}
 	page, err := s.ListInventoryChanges(r.Context(), r.PathValue("environment"), service, target, state == "reviewed", pg)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, page)

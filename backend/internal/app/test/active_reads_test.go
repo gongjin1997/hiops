@@ -2,17 +2,19 @@ package app_test
 
 import (
 	"context"
-	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"hiops/internal/cmdb/host"
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/api"
 	"hiops/internal/envapi"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
 	"hiops/internal/ops/executions"
 	"hiops/internal/testkit"
@@ -39,6 +41,11 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	api.NewService(api.Options{
 		DB: db, ExecutionService: kernel, Routes: routes, ProjectAuth: auth,
 	}).RegisterRoutes(mux)
+	plans := site.NewService(site.Options{DB: db, Routes: routes, ProjectAuth: auth})
+	plans.RegisterRoutes(mux)
+	workflow.NewService(workflow.Options{
+		DB: db, ExecutionService: kernel, SiteService: plans, Routes: routes, ProjectAuth: auth,
+	}).RegisterRoutes(mux)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	expired, done := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -49,6 +56,11 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 		env + "metrics/business", "system/metrics/business",
 		env + "hosts", env + "hosts/h", env + "hosts/h/uses", env + "hosts/h/history",
 		env + "executions", env + "executions/r",
+		env + "delivery/projects", env + "delivery/project-overview", env + "delivery/ledger",
+		env + "delivery/projects/p", env + "delivery/projects/p/events",
+		env + "delivery/projects/p/plan", env + "delivery/projects/p/acceptance-report",
+		env + "site/plan?product=orders", env + "site/plan/history?product=orders",
+		env + "site/prechecks/latest?projectId=p&versionId=v", env + "site/inventory/changes?serviceName=api&targetKey=h",
 		env + "deploy/records", env + "deploy/stacks/s", env + "deploy/stacks/s/logs",
 		env + "deploy/templates", env + "deploy/templates/t", env + "deploy/templates/t/versions",
 		env + "deploy/run-groups", env + "deploy/run-groups/g", env + "deploy/components",
@@ -79,38 +91,5 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 func TestCanceledIncidentWritePostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	ctx, done := context.WithTimeout(t.Context(), 15*time.Second)
-	defer done()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "LOCK TABLE observe_incidents IN SHARE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	reqCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/v1/environments/main/incidents", nil)
-	req.AddCookie(admin)
-	w := httptest.NewRecorder()
-	finished := make(chan struct{})
-	go func() { defer close(finished); h.ServeHTTP(w, req) }()
-	defer func() {
-		cancel()
-		_ = tx.Rollback()
-		<-finished
-	}()
-	if err := testkit.WaitBlockedWriter(ctx, tx, finished); err != nil {
-		t.Fatalf("incident writer did not reach the lock: %v", err)
-	}
-	cancel()
-	select {
-	case <-ctx.Done():
-		t.Fatal("database write ignored cancellation")
-	case <-finished:
-	}
-	if w.Code != 500 || w.Body.Len() == 0 || w.Header().Get(httpx.RequestIDHeader) == "" {
-		t.Fatalf("canceled incident write not reported: status=%d bytes=%d", w.Code, w.Body.Len())
-	}
+	testkit.CheckCanceledWrite(t, s.DB, h, admin, "/api/v1/environments/main/incidents", "LOCK TABLE observe_incidents IN SHARE MODE")
 }

@@ -114,7 +114,7 @@ func (s *Service) handleListHistory(w http.ResponseWriter, r *http.Request) {
  AND ($7='' OR (created_at,id)<($8,$7))
  ORDER BY created_at DESC,id DESC LIMIT $9`, env, product, category, key, svc, pg.Query, cur.ID, cur.At, pg.Limit+1)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, ParamHistoryPage{Items: items, NextCursor: next})

@@ -354,9 +354,18 @@ func InternalError(w http.ResponseWriter, err error) {
 	writeInternalError(w, ErrCodeInternal, err)
 }
 
+// WriteFailure 标记读取期间同步状态的写入错误。即使请求已经断开也要保留错误编号。
+type WriteFailure struct{ Err error }
+
+func (WriteFailure) Error() string   { return "同步状态写入失败" }
+func (f WriteFailure) Unwrap() error { return f.Err }
+
 // queryCanceled 只识别断开请求引起的查询中止。仍在等待、超时或其他数据库故障都要报错。
 func queryCanceled(r *http.Request, err error) bool {
 	if r.Context().Err() != context.Canceled {
+		return false
+	}
+	if _, writing := errors.AsType[WriteFailure](err); writing {
 		return false
 	}
 	var pg *pq.Error

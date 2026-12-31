@@ -429,7 +429,7 @@ func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, 
 			return EvalContext{}, err
 		}
 		if err := s.syncExecution(ctx, envID, projectID, false); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return EvalContext{}, err
+			return EvalContext{}, httpx.WriteFailure{Err: err}
 		}
 		return s.projectSnapshot(ctx, envID, projectID, false)
 	}

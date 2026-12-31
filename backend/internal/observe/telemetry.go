@@ -244,19 +244,13 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 		return err
 	}
 	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(maintenance)); e != nil {
-		return incidentWriteFailure{e}
+		return httpx.WriteFailure{Err: e}
 	}
 	if e = tx.Commit(); e != nil {
-		return incidentWriteFailure{e}
+		return httpx.WriteFailure{Err: e}
 	}
 	return nil
 }
-
-// A client may cancel while the incident list is still gathering inputs.
-// Once synchronization starts writing, retain the failure and its request ID.
-type incidentWriteFailure struct{ error }
-
-func (f incidentWriteFailure) Unwrap() error { return f.error }
 
 func (s *Service) SweepIncidents(ctx context.Context) error {
 	if err := s.sampleOnlineNodes(ctx); err != nil {
@@ -405,11 +399,7 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
 	if e := s.SyncIncidents(ctx, p); e != nil {
-		if _, writing := errors.AsType[incidentWriteFailure](e); writing {
-			httpx.InternalError(w, e)
-		} else {
-			httpx.ReadError(w, r, e)
-		}
+		httpx.ReadError(w, r, e)
 		return
 	}
 	// Apply the metric's scope before the recent-history cap. A later
