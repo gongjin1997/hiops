@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
+import { formatActorName, formatTarget } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import {
   executeKernelAction,
@@ -474,7 +474,8 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
         if (failures.length < 3) {
           failures.push({
             id: target.id,
-            name: steps.length > 1 ? `${step.name} · ${target.targetKey}` : target.targetKey,
+            name:
+              steps.length > 1 ? `${step.name} · ${formatTarget(target)}` : formatTarget(target),
             reason: target.errorMessage,
           })
         }
@@ -534,7 +535,9 @@ function TargetList({
       ellipsis: true,
       render: (_, r) => (
         <NameLink pressed={active === r.id} onClick={() => choose(r.id)}>
-          <Mono>{r.targetKey}</Mono>
+          <span title={r.targetKey}>
+            <Mono>{formatTarget(r)}</Mono>
+          </span>
         </NameLink>
       ),
     },
@@ -595,7 +598,7 @@ function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelR
         { label: D.targetCols.attempts, value: `${target.attemptCount}/${target.maxAttempts}` },
         kind !== 'host' && {
           label: D.targetCols.kind,
-          value: labelOf(D.targetKinds, kind, 'ops.targetKind'),
+          value: labelOf(msg.common.targetKinds, kind, 'ops.targetKind'),
         },
         !!step && { label: D.targetCols.step, value: step.name },
         // 上面的失败提示一行放不下时省略，完整的原因在这里
@@ -620,7 +623,7 @@ function TargetOutput({ runId, target }: { runId: string; target?: KernelRunTarg
       title={
         <div className="flex items-center gap-2">
           <span className="font-medium">{D.outputTitle}</span>
-          {target && <Mono>{target.targetKey}</Mono>}
+          {target && <Mono>{formatTarget(target)}</Mono>}
         </div>
       }
     />

@@ -2,6 +2,10 @@
 export const common = {
   product: '运维平台',
   titleSep: ' · ',
+  targetKinds: { host: '主机', container: '容器', database: '数据库', external: '外部' } as Record<
+    string,
+    string
+  >,
   envLevels: { manage: '管理', operate: '实施', read: '只读' },
   empty: '—',
   yes: '是',

@@ -11,6 +11,7 @@ import { Link, useNavigate, useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { planServices, usePlanLog } from '../planLinks'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { CheckGrid, checkState } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
@@ -36,7 +37,6 @@ import {
   type PlanItem,
 } from '../api'
 import {
-  instanceTarget,
   executionPlan,
   projectAllows,
   type projectPrechecks,
@@ -209,7 +209,7 @@ function RollbackScope({ env, project }: Pick<StepBodyProps, 'env' | 'project'>)
           {
             key: 'tgt',
             title: D.run.cols.target,
-            render: (_, r) => <OneLine mono value={instanceTarget(r)} />,
+            render: (_, r) => <OneLine mono value={formatTarget(r)} />,
           },
           {
             key: 'cur',
@@ -495,7 +495,7 @@ function DeployRunStep({
           {!canExec
             ? D.run.itemDenied
             : selected
-              ? D.run.located(selected.serviceName, instanceTarget(selected))
+              ? D.run.located(selected.serviceName, formatTarget(selected))
               : D.run.itemGone}
           <Button
             variant="link"
@@ -642,7 +642,7 @@ function DeployRunStep({
         open={attemptsItem !== null}
         title={
           attemptsItem
-            ? D.detail.attemptsTitle(attemptsItem.serviceName, instanceTarget(attemptsItem))
+            ? D.detail.attemptsTitle(attemptsItem.serviceName, formatTarget(attemptsItem))
             : ''
         }
         onClose={() => setAttemptsItem(null)}

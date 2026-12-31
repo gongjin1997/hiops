@@ -117,8 +117,8 @@ export function AcceptanceReportView({
     planColumns.service,
     planColumns.action,
     { ...planColumns.version, width: 112 },
-    { ...planColumns.execution, width: 84 },
-    { ...planColumns.check, width: 84 },
+    planColumns.execution,
+    planColumns.check,
     {
       key: 'log',
       title: D.run.log,

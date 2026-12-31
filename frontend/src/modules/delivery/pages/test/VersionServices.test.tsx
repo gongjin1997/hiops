@@ -275,7 +275,7 @@ function mount(
 }
 
 async function openLive() {
-  const row = (await screen.findByText('container:erp/gateway')).closest('tr')!
+  const row = (await screen.findByText('容器 · gateway')).closest('tr')!
   fireEvent.click(await within(row).findByRole('button', { name: '读集群规格' }))
   return within(await screen.findByRole('dialog'))
 }
@@ -350,7 +350,7 @@ it('刷新失败时清空旧结果，重试只读原产品和服务', async () =
 
 it('主机实例和没有登记集群的环境都没有这个操作', async () => {
   mount()
-  await screen.findByText('container:erp/gateway')
+  await screen.findByText('容器 · gateway')
   const hostCell = (await screen.findByText('host-1')).closest('tr')!
   expect(within(hostCell).queryByRole('button', { name: '读集群规格' })).toBeNull()
   // 主机现网实例展示模板版本、最近执行记录链接和最近检查结果，且不凭空伪造未提供字段
@@ -361,13 +361,13 @@ it('主机实例和没有登记集群的环境都没有这个操作', async () =
   cleanup()
 
   mount({ cluster: false })
-  const row = (await screen.findByText('container:erp/gateway')).closest('tr')!
+  const row = (await screen.findByText('容器 · gateway')).closest('tr')!
   expect(within(row).queryByRole('button', { name: '读集群规格' })).toBeNull()
   expect(within(row).queryByRole('link', { name: '执行记录' })).toBeNull()
 })
 
 async function openHost() {
-  await screen.findByText('container:erp/gateway')
+  await screen.findByText('容器 · gateway')
   fireEvent.click(await screen.findByRole('button', { name: 'host-1' }))
   const dialog = within(await screen.findByRole('dialog'))
   await dialog.findByText('紧急修复')
@@ -432,7 +432,7 @@ it('版本页直接打开指定服务的检查与实例，查看定义时不请�
   expect(await screen.findByText('启动就绪')).toBeTruthy()
   expect(inventories).toEqual([])
   fireEvent.click(screen.getByRole('tab', { name: /现网实例/ }))
-  expect(await screen.findByText('container:erp/gateway')).toBeTruthy()
+  expect(await screen.findByText('容器 · gateway')).toBeTruthy()
   expect(screen.queryByText('host-1')).toBeNull()
   expect(inventories).toEqual(['?product=erp'])
 })
@@ -452,7 +452,7 @@ it('版本缺少指定服务时不擅自改选，主动查看全部后才能读�
   expect(await screen.findByText(/这个版本不包含/)).toBeTruthy()
   expect(inventories).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: '全部服务' }))
-  expect(await screen.findByText('container:erp/gateway')).toBeTruthy()
+  expect(await screen.findByText('容器 · gateway')).toBeTruthy()
   expect(screen.getByText('host-1')).toBeTruthy()
 })
 

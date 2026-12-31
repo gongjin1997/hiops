@@ -152,12 +152,6 @@ export const ops = {
         attempts: '尝试',
         message: '说明',
       },
-      targetKinds: {
-        host: '主机',
-        container: '容器',
-        database: '数据库',
-        external: '外部服务',
-      } as Record<string, string>,
       outputTitle: '输出',
       outputRunning: '执行中，还没有输出',
       noOutput: '这个目标没有输出',

@@ -1,6 +1,7 @@
 import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 import { type Key, useState } from 'react'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { deploymentRecordHref } from '@/lib/executions/links'
@@ -30,7 +31,6 @@ import {
   type LiveInventoryEntry,
   useInventoryChanges,
 } from '../api'
-import { instanceTarget } from '../util'
 
 const C = msg.delivery.catalog
 const blank = msg.common.empty
@@ -236,7 +236,7 @@ export function InventoryDrawer({
       open
       readOnly
       size={960}
-      title={C.instanceTitle(entry.serviceName, instanceTarget(entry))}
+      title={C.instanceTitle(entry.serviceName, formatTarget(entry))}
       onClose={close}
       onSubmit={close}
     >

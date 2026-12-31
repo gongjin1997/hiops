@@ -831,12 +831,19 @@ describe('交付工程计划项', () => {
           {
             serviceName: 'web',
             targetKey: 'host-a',
+            targetKind: 'host',
             port: 8011,
             version: '1.2',
             previousVersion: '1.1',
           },
-          { serviceName: 'web', targetKey: 'host-b', version: '1.3', previousVersion: '1.2' },
-          { serviceName: 'web', targetKey: 'host-c', version: '1.4' },
+          {
+            serviceName: 'web',
+            targetKind: 'host',
+            targetKey: 'host-b',
+            version: '1.3',
+            previousVersion: '1.2',
+          },
+          { serviceName: 'web', targetKind: 'host', targetKey: 'host-c', version: '1.4' },
         ],
       }),
     )
@@ -922,6 +929,25 @@ describe('交付工程计划项', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: /收起计划明细/ }))
     }
+  })
+
+  it('数据库、容器和带端口主机显示可读目标，定位仍用原始标识', () => {
+    const rows = planRows(
+      project([
+        item('db', { targetKind: 'database', targetKey: 'database:orders/main-db' }),
+        item('api', { targetKind: 'container', targetKey: 'container:orders/api' }),
+        item('host', { targetKind: 'host', targetKey: '::1', port: 8011 }),
+        item('raw', { targetKind: 'external', targetKey: 'container:orders/api' }),
+      ]),
+    )
+    expect(rows.map((r) => r.target)).toEqual([
+      '数据库 · main-db',
+      '容器 · api',
+      '[::1]:8011',
+      'container:orders/api',
+    ])
+    expect(rows[0].targetKey).toBe('database:orders/main-db')
+    expect(rows[1].targetKey).toBe('container:orders/api')
   })
 
   it('计划项按自身标记区分人工回退、普通不变和扩容跳过，不解析说明文字', () => {

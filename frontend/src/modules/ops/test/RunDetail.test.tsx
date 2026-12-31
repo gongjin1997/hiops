@@ -130,6 +130,21 @@ it('成功的作业：类型写中文，卡片头没有按钮，左栏目标表�
   ).toEqual(['目标', '状态'])
 })
 
+it('执行记录用可读连接名选择目标，仍可核对完整标识', async () => {
+  const detail = run('succeeded')
+  Object.assign(detail.steps![0]!.targets![0]!, {
+    targetKind: 'database',
+    targetKey: 'database:shop/inventory',
+  })
+  mount(detail)
+  expect(
+    (await screen.findByRole('button', { name: '数据库 · inventory' })).getAttribute(
+      'aria-pressed',
+    ),
+  ).toBe('true')
+  expect(screen.getByTitle('database:shop/inventory')).toBeTruthy()
+})
+
 it('失败的作业：重试在卡片头，默认选中失败目标，右栏写失败原因', async () => {
   mount(run('failed'))
   expect(await screen.findByRole('button', { name: '重试失败项' })).toBeTruthy()

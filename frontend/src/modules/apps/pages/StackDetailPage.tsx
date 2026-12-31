@@ -12,7 +12,7 @@ import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatActorName, middleEllipsis } from '@/lib/format'
+import { formatActorName, formatTarget, middleEllipsis } from '@/lib/format'
 import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
 import { labelOf, statusOf } from '@/lib/status'
@@ -72,7 +72,7 @@ const failedTargets = (steps: Step[]) =>
   steps.flatMap((st) =>
     (st.targets ?? [])
       .filter((t) => statusOf('execution', t.status).tone === 'error')
-      .map((t) => ({ id: t.id, name: `${st.name} · ${t.targetKey}`, reason: t.errorMessage })),
+      .map((t) => ({ id: t.id, name: `${st.name} · ${formatTarget(t)}`, reason: t.errorMessage })),
   )
 
 export function StackDetailPage() {
@@ -174,7 +174,7 @@ export function StackDetailPage() {
     ? rowExpansion<Target>({
         show: D.targetReadback.showDetail,
         hide: D.targetReadback.hideDetail,
-        name: (r) => r.targetKey,
+        name: formatTarget,
         can: (r) => hasTargetReadback(readTargetReadback(r, activeStep?.executorType)),
         render: (r) => {
           const rb = readTargetReadback(r, activeStep?.executorType)
@@ -201,7 +201,7 @@ export function StackDetailPage() {
               : []),
           ]
           return (
-            <div role="group" aria-label={`${D.targetReadback.detailTitle} · ${r.targetKey}`}>
+            <div role="group" aria-label={`${D.targetReadback.detailTitle} · ${formatTarget(r)}`}>
               <DescriptionList columns={2} items={items} />
             </div>
           )
@@ -217,7 +217,7 @@ export function StackDetailPage() {
       ellipsis: true,
       render: (_, r) => (
         <span title={r.targetKey}>
-          <Mono>{r.targetKey}</Mono>
+          <Mono>{formatTarget(r)}</Mono>
         </span>
       ),
     },
@@ -227,7 +227,7 @@ export function StackDetailPage() {
       width: 84,
       render: (_, r) => (
         <Tag hue={hueOf('target', r.targetKind)}>
-          {labelOf(D.targetKinds, r.targetKind, 'apps.targetKind')}
+          {labelOf(msg.common.targetKinds, r.targetKind, 'apps.targetKind')}
         </Tag>
       ),
     },

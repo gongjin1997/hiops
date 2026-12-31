@@ -409,7 +409,6 @@ export const apps = {
         attempts: '尝试',
         message: '说明',
       },
-      targetKinds: { host: '主机', container: '容器', external: '外部' } as Record<string, string>,
       targetReadback: {
         showDetail: '展开目标回读',
         hideDetail: '收起目标回读',

@@ -1,6 +1,7 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { DeliveryProjectItem, StepNode } from '@/api/schema'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
@@ -268,13 +269,6 @@ function planItemStatus(status: string): { label: string; tone: Tone } {
   return statusOf('execution', status)
 }
 
-// 端口随实例展示。台账定位、执行跳转和回滚匹配仍使用原始主机名。
-export function instanceTarget({ targetKey, port }: Pick<PlanItem, 'targetKey' | 'port'>) {
-  if (!port) return targetKey
-  const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey
-  return `${host}:${port}`
-}
-
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
 export function planRows(project: Pick<DeliveryProject, 'id' | 'envId' | 'planItems'>) {
   const items = (project.planItems ?? []).filter((item) => inProject(item, project))
@@ -300,7 +294,7 @@ export function planRows(project: Pick<DeliveryProject, 'id' | 'envId' | 'planIt
             status === 'pending' || status === 'pending_manual_confirm',
           )
         : ''
-    const target = missingService ? undefined : instanceTarget(item)
+    const target = missingService ? undefined : formatTarget(item)
     const targetVersion = item.action === 'remove' || missingService ? undefined : item.toVersion
     const hexState = executionHexStates.get(status) ?? status
     return {

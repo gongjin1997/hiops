@@ -300,11 +300,29 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
           ],
         },
         {
+          id: 'st-database',
+          stepKey: 'init-sql',
+          name: '初始化数据库',
+          executorType: 'sqlTool',
+          position: 2,
+          status: 'succeeded',
+          targets: [
+            {
+              id: 't-db',
+              targetKey: 'database:orders/postgres',
+              targetKind: 'database',
+              status: 'succeeded',
+              attemptCount: 1,
+              maxAttempts: 1,
+            },
+          ],
+        },
+        {
           id: 'st-api',
           stepKey: 'notify-upstream',
           name: '受控HTTPS回调通知',
           executorType: 'sendAPI',
-          position: 2,
+          position: 3,
           status: 'failed',
           targets: [
             {
@@ -356,6 +374,9 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
   expect(screen.getByText('接口响应与预期不符，请先核对上游结果')).toBeTruthy()
   expect(screen.queryByText('sendAPI')).toBeNull()
   expect(screen.queryByText('external')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /初始化数据库/ }))
+  expect(await screen.findByText('数据库 · postgres')).toBeTruthy()
+  expect(screen.getByText('数据库')).toBeTruthy()
 
   cleanup()
   render(

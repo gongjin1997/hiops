@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
-import { formatTime } from '@/lib/format'
+import { formatTarget, formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
@@ -23,7 +23,7 @@ import {
 import { InventoryDrawer } from './InventoryDrawer'
 import { LiveSpecModal } from './LiveSpecModal'
 import { labelOf } from '@/lib/status'
-import { instanceTarget, groupByTier, tierLabel } from '../util'
+import { groupByTier, tierLabel } from '../util'
 import {
   Button,
   type Column,
@@ -350,7 +350,7 @@ function Instances({
       render: (_, r) => (
         <div>
           <NameLink pressed={selected === r} onClick={() => setDetail(r)}>
-            <Mono>{instanceTarget(r)}</Mono>
+            <Mono>{formatTarget(r)}</Mono>
           </NameLink>
           {!filter.value && (
             <div className="truncate text-13 text-muted-foreground" title={r.serviceName}>
@@ -367,7 +367,7 @@ function Instances({
       defaultHidden: true,
       render: (_, r) => (
         <Tag hue={hueOf('target', r.targetKind)}>
-          {labelOf(C.kind, r.targetKind, 'delivery.targetKind')}
+          {labelOf(msg.common.targetKinds, r.targetKind, 'delivery.targetKind')}
         </Tag>
       ),
     },

@@ -3,10 +3,11 @@ import { projectReadOnly } from '@/lib/overview/projectStage'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { Notice, ReasonModal, type RowActionDef } from '@/kit'
 import { deliveryKeys, executeProjectAction, type DeliveryProject, type PlanItem } from '../api'
 import { useProjectAction } from '../projectActions'
-import { instanceTarget, findDownstreamServices } from '../util'
+import { findDownstreamServices } from '../util'
 
 const D = msg.delivery.detail
 type ItemAction =
@@ -21,7 +22,7 @@ interface Selection {
 
 function title({ action, item }: Selection) {
   const name = item.serviceName
-  const target = instanceTarget(item)
+  const target = formatTarget(item)
   if (item.pendingPrerequisite) return D.prerequisiteTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':

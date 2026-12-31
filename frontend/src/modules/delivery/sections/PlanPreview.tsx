@@ -50,10 +50,10 @@ export const planColumns = {
   execution: {
     key: 'ex',
     title: D.run.cols.exec,
-    width: 96,
+    width: 116,
     render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
   },
-  check: { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+  check: { key: 'ck', title: D.run.cols.check, width: 116, render: (_, r) => checkResult(r) },
   version: {
     key: 'ver',
     title: D.precheck.planCols.version,

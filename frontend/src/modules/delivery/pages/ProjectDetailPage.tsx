@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ActionRequest } from '@/api/schema'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { statusOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { StepTree } from '@/domain/StepTree/StepTree'
@@ -437,7 +438,7 @@ function ProjectWorkspace({
             {!readOnly && missing.length > 0 && (
               <Notice type="error">
                 {D.precheck.missingVersion(
-                  missing.map((it) => msg.common.withNote(it.serviceName, it.targetKey)),
+                  missing.map((it) => msg.common.withNote(it.serviceName, formatTarget(it))),
                 )}
               </Notice>
             )}

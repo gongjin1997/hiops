@@ -3,6 +3,26 @@ import { msg } from '@/i18n'
 import { calendarDay, dateLabel, wallTime, zoneId } from './calendar'
 import { currentSiteTimezone } from './site'
 
+/** 执行目标使用稳定标识定位。这里只格式化给人看的名称，避免把主机名中的标点当作目标类型。 */
+export function formatTarget({
+  targetKind,
+  targetKey,
+  port,
+}: {
+  targetKind: string
+  targetKey: string
+  port?: number
+}) {
+  if (targetKind === 'container' || targetKind === 'database') {
+    const match = /^(container|database):[^/]+\/(.+)$/.exec(targetKey)
+    if (match && match[1] === targetKind)
+      return msg.common.targetKinds[targetKind] + msg.common.titleSep + match[2]
+  }
+  if (!port || targetKind !== 'host') return targetKey
+  const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey
+  return `${host}:${port}`
+}
+
 /** 将后端保留的内置账号标识（如 initial-admin）转换为可读中文显示名。 */
 export function formatActorName(value?: string | null): string {
   const v = (value ?? '').trim()

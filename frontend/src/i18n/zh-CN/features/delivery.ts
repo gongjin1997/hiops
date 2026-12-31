@@ -723,7 +723,7 @@ export const delivery = {
     >,
     checksEmpty: '还没有配置检查项',
     instanceCols: {
-      target: '主机或工作负载',
+      target: '部署目标',
       kind: '形态',
       version: '交付版本',
       installation: '节点安装',
@@ -809,13 +809,6 @@ export const delivery = {
       differs: '与下发不同',
       same: '与下发一致',
     },
-    kind: {
-      host: '主机',
-      container: '容器',
-      k8s: '容器',
-      database: '数据库',
-      external: '外部',
-    } as Record<string, string>,
     timing: '等待与重试',
     timingValue: (delay = 0, retries = 0, interval = 0, timeout = 0) =>
       [
