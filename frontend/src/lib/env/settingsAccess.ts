@@ -3,13 +3,22 @@ import { authKeys, useMe, type Me, type Navigation } from '@/lib/auth'
 import { envKeys, useEnvironments, type Environment } from '@/lib/env'
 import { api } from '@/lib/request/client'
 
+export type SettingsArea = 'k8s' | 'files'
+
 const usable = (id: string) =>
   !!id && id === id.trim() && !/[\\/\p{Cc}]/u.test(id) && !['.', '..'].includes(id)
 
-function grants(id: string, me?: Me, envs?: Environment[], direct?: Navigation, live?: Navigation) {
+function grants(
+  area: SettingsArea,
+  id: string,
+  me?: Me,
+  envs?: Environment[],
+  direct?: Navigation,
+  live?: Navigation,
+) {
   const user = me?.user
   if (!usable(id) || !user?.id || !direct || !Array.isArray(envs)) return
-  const member = envs.find((e) => e.id === id)
+  const member = envs.find((e) => e?.id === id)
   const has = (source: 'platformPermissions' | 'envPermissions', permission: string) =>
     [direct, ...(live ? [live] : [])].every(
       (n) =>
@@ -20,28 +29,31 @@ function grants(id: string, me?: Me, envs?: Environment[], direct?: Navigation, 
         n.permissions.includes(permission),
     )
   const platform = !!user.isAdmin && has('platformPermissions', 'system.environment:read')
-  const manage = !!member && has('envPermissions', 'env.settings:write')
-  if (!platform && !manage) return
+  const read = !!member && has('envPermissions', 'env.settings:read')
+  // 交付文件维护分区要求管理权；集群可以只读。管理权限不能从另一分区或环境带过来。
+  const manage =
+    !!member && (area === 'files' || read) && has('envPermissions', 'env.settings:write')
+  if (!platform && !(area === 'k8s' ? read : manage)) return
   const write = manage || (platform && has('platformPermissions', 'system.environment:write'))
   return {
     id,
     platform,
     write,
     name: member?.name,
-    key: JSON.stringify([id, !!member, user.subjectType, user.id, platform, write]),
+    key: JSON.stringify([area, id, !!member, user.subjectType, user.id, platform, write]),
   }
 }
 
 type Check = { value: Navigation; observed: number; errors: number }
 
 // 独立核地址目标，避免平台外壳首个环境的权限被用于另一个环境。
-export function useFilesAccess(id: string) {
+export function useSettingsAccess(id: string, area: SettingsArea) {
   const client = useQueryClient()
   const me = useMe()
   const envs = useEnvironments()
   const subject = me.data?.user
   const shared = authKeys.navigation(id)
-  const key = [...shared, 'delivery-files', subject?.id, subject?.isAdmin, subject?.subjectType]
+  const key = [...shared, area, subject?.id, subject?.isAdmin, subject?.subjectType] as const
   const nav = useQuery({
     queryKey: key,
     enabled: usable(id) && !!subject?.id && !me.error && envs.isSuccess,
@@ -89,6 +101,7 @@ export function useFilesAccess(id: string) {
       return
     // 请求期间发生的降权优先，其他页面的缓存不能自行授予此页访问权。
     return grants(
+      area,
       id,
       actor?.data,
       list?.data,
@@ -102,4 +115,4 @@ export function useFilesAccess(id: string) {
     : undefined
   return { access, loading, failure }
 }
-export type FilesAccess = NonNullable<ReturnType<typeof useFilesAccess>['access']>
+export type SettingsAccess = NonNullable<ReturnType<typeof useSettingsAccess>['access']>

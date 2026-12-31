@@ -5,7 +5,7 @@ import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import type { DeliveryFileEntry, DeliveryFilePage } from '@/api/schema'
 import { adminApi, adminKeys } from '../api'
-import type { FilesAccess } from './access'
+import type { SettingsAccess } from '@/lib/env/settingsAccess'
 import { validKey } from './model'
 import { locate, type Located } from './lookup'
 import L from './messages.json'
@@ -21,7 +21,7 @@ type Draft = {
 type Issue = 'conflict' | 'unknown' | 'follow'
 
 export function useChange(
-  access: FilesAccess,
+  access: SettingsAccess,
   view: DeliveryFilePage,
   move: (d: DeliveryFilePage) => void,
 ) {

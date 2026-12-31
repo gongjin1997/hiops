@@ -10,7 +10,8 @@ import type {
   IntegrationView,
 } from '@/api/schema'
 import { clusterKey, clusterUrl } from '@/lib/env/manifestCluster'
-import { belongs, type ClusterAccess, type useClusterQuery } from './access'
+import type { SettingsAccess } from '@/lib/env/settingsAccess'
+import { belongs, type useClusterQuery } from './access'
 
 type Action = 'save' | 'remove' | 'test'
 type State = {
@@ -45,7 +46,10 @@ function confirmed(saved: IntegrationView, actual: IntegrationView) {
 }
 
 // 仅处理本次进入集群页发出的动作。中断浏览器等待不代表已撤销写入，回到原环境后重读。
-export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof useClusterQuery>) {
+export function useClusterAction(
+  access: SettingsAccess,
+  query: ReturnType<typeof useClusterQuery>,
+) {
   const client = useQueryClient()
   const [state, setState] = useState<State>({})
   const active = useRef<AbortController | null>(null)

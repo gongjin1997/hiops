@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Button, FormDrawer, Loading, Notice } from '@/kit'
 import { clusterKey } from '@/lib/env/manifestCluster'
 import { ClusterForm } from './ClusterForm'
-import { useClusterAccess, useClusterQuery, type ClusterAccess } from './access'
+import { useSettingsAccess, type SettingsAccess } from '@/lib/env/settingsAccess'
+import { useClusterQuery } from './access'
 import { denied, useClusterAction } from './action'
 import L from './messages.json'
 
@@ -40,13 +41,13 @@ function Status({ drawer, message }: { drawer: Drawer; message?: string }) {
 
 // 只有用户打开抽屉才单独复核本环境的授权。管理页和规划页共用同一条保存及回读路径。
 function Registration({ env, close }: { env: string; close: () => void }) {
-  const { access, loading } = useClusterAccess(env)
+  const { access, loading } = useSettingsAccess(env, 'k8s')
   const drawer = { title: L.title.replace('{env}', access?.name || env), close }
   if (!access?.write) return <Status drawer={drawer} message={loading ? undefined : L.denied} />
   return <CheckSource key={access.key} access={access} drawer={drawer} />
 }
 
-function CheckSource({ access, drawer }: { access: ClusterAccess; drawer: Drawer }) {
+function CheckSource({ access, drawer }: { access: SettingsAccess; drawer: Drawer }) {
   const query = useClusterQuery(access)
   const action = useClusterAction(access, query)
   if (action.denied || denied(query.error)) return <Status drawer={drawer} message={L.denied} />

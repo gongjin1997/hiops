@@ -9,7 +9,7 @@ import type {
   DeliveryFilePage,
 } from '@/api/schema'
 import type { useClusterSummary } from '@/lib/env/manifestCluster'
-import type { ClusterAccess, useClusterQuery } from '@/domain/Cluster/access'
+import type { useClusterQuery } from '@/domain/Cluster/access'
 import { denied, useClusterAction } from '@/domain/Cluster/action'
 import { ClusterForm } from '@/domain/Cluster/ClusterForm'
 import KC from '@/domain/Cluster/messages.json'
@@ -29,7 +29,7 @@ import s from '../admin.module.css'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { isApiError } from '@/lib/request/errors'
-import type { FilesAccess } from '../deliveryFiles/access'
+import type { SettingsAccess } from '@/lib/env/settingsAccess'
 import { ancestors, type Position } from '../deliveryFiles/model'
 import { useChange } from '../deliveryFiles/useChange'
 import Files from '../deliveryFiles/messages.json'
@@ -349,7 +349,7 @@ export function EnvK8sSection({
   access,
   query,
 }: {
-  access: ClusterAccess
+  access: SettingsAccess
   query: ReturnType<typeof useClusterQuery>
 }) {
   const action = useClusterAction(access, query)
@@ -415,7 +415,7 @@ export function EnvK8sSection({
   )
 }
 
-export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
+export function EnvDeliveryFilesSection({ access }: { access: SettingsAccess }) {
   const client = useQueryClient()
   const [position, setPosition] = useState<Position>({ prefix: '', page: 1 })
   const parents = useRef(new Map<string, number>())
@@ -486,7 +486,7 @@ function DirectoryTable({
   home,
   showResult,
 }: {
-  access: FilesAccess
+  access: SettingsAccess
   view: DeliveryFilePage
   updatedAt: number
   refresh: () => void

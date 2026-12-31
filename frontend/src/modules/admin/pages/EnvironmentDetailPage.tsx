@@ -15,9 +15,9 @@ import {
   EnvK8sSection,
   clusterStatus,
 } from '../sections/EnvApiK8sFilesSection'
-import { useFilesAccess, type FilesAccess } from '../deliveryFiles/access'
+import { useSettingsAccess, type SettingsAccess, type SettingsArea } from '@/lib/env/settingsAccess'
 import Files from '../deliveryFiles/messages.json'
-import { useClusterAccess, useClusterQuery, type ClusterAccess } from '@/domain/Cluster/access'
+import { useClusterQuery } from '@/domain/Cluster/access'
 import KC from '@/domain/Cluster/messages.json'
 import { useDatabaseAccess, type DatabaseAccess } from '@/domain/DatabaseSelect/access'
 import { EnvDatabaseSection } from '../sections/EnvDatabaseSection'
@@ -65,82 +65,53 @@ const SECTIONS = [
 
 type EnvSection = (typeof SECTIONS)[number]
 
-export function EnvironmentFilesPage() {
+export function EnvironmentSettingsPage({ area }: { area: SettingsArea }) {
   const { id = '' } = useParams()
-  const { access, loading, failure } = useFilesAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
-  if (failure)
-    return (
-      <Panel padding="none">
-        <ErrorState error={null} onRetry={() => void failure.refetch()} />
-      </Panel>
-    )
+  const { access, loading, failure } = useSettingsAccess(id, area)
   if (!access)
     return (
       <Panel padding="none">
-        <ForbiddenState description={Files.denied} />
+        {loading ? (
+          <Loading />
+        ) : failure ? (
+          <ErrorState error={null} onRetry={() => void failure.refetch()} />
+        ) : (
+          <ForbiddenState description={area === 'k8s' ? KC.denied : Files.denied} />
+        )}
       </Panel>
     )
-  return access.platform ? (
-    <EnvironmentDetailPage key={access.key} files={access} />
-  ) : (
-    <MemberFiles key={access.key} access={access} />
-  )
-}
-
-function MemberFiles({ access }: { access: FilesAccess }) {
-  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.files }])
+  if (area === 'k8s') return <ClusterPage key={access.key} access={access} />
+  if (access.platform) return <EnvironmentDetailPage key={access.key} files={access} />
   return (
-    <Panel padding="none">
+    <MemberPanel key={access.key} access={access} area={area}>
       <EnvDeliveryFilesSection access={access} />
-    </Panel>
+    </MemberPanel>
   )
 }
 
-export function EnvironmentClusterPage() {
-  const { id = '' } = useParams()
-  const { loading, failure, access } = useClusterAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
-  if (failure)
-    return (
-      <Panel padding="none">
-        <ErrorState error={null} onRetry={() => void failure.refetch()} />
-      </Panel>
-    )
-  if (!access)
-    return (
-      <Panel padding="none">
-        <ForbiddenState description={KC.denied} />
-      </Panel>
-    )
-  return <ClusterPage key={access.key} access={access} />
-}
-
-function ClusterPage({ access }: { access: ClusterAccess }) {
+function ClusterPage({ access }: { access: SettingsAccess }) {
   const query = useClusterQuery(access)
   if (access.platform) return <EnvironmentDetailPage clusterPage={{ access, query }} />
-  return <MemberCluster access={access} query={query} />
+  return (
+    <MemberPanel area="k8s" access={access}>
+      <EnvK8sSection access={access} query={query} />
+    </MemberPanel>
+  )
 }
 
-type ClusterProps = { access: ClusterAccess; query: ReturnType<typeof useClusterQuery> }
+type ClusterProps = { access: SettingsAccess; query: ReturnType<typeof useClusterQuery> }
 
-function MemberCluster({ access, query }: ClusterProps) {
-  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.k8s }])
-  return (
-    <Panel padding="none">
-      <EnvK8sSection access={access} query={query} />
-    </Panel>
-  )
+function MemberPanel({
+  access,
+  area,
+  children,
+}: {
+  access: SettingsAccess
+  area: SettingsArea
+  children: React.ReactNode
+}) {
+  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections[area] }])
+  return <Panel padding="none">{children}</Panel>
 }
 
 // 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
@@ -223,7 +194,7 @@ export function EnvironmentDetailPage({
   files,
   section: fixed,
 }: {
-  files?: FilesAccess
+  files?: SettingsAccess
   clusterPage?: ClusterProps
   database?: DatabaseAccess
   section?: EnvSection
