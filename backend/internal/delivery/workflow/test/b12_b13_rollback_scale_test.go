@@ -20,6 +20,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -1488,6 +1489,7 @@ func checkNoStart(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 
 func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	h, pv, _ := setupRemoval(t, true)
+	testkit.AddEnvironment(t, h.DB, "other")
 	hosts := h.AgentNames()
 	base := "/api/v1/environments/" + h.EnvID
 	auto := version.ProductVersion{Product: pv[0].Product}

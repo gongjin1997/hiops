@@ -508,8 +508,18 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 	}
 }
 
+// Sibling data must belong to a real project. A foreign key prevents attaching
+// another environment's data to the project under test.
+func addOtherProject(t *testing.T, h *sampleproduct.ClusterHarness) {
+	t.Helper()
+	testkit.AddEnvironment(t, h.DB, "other")
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+ VALUES ('other-p','other','test','sample','deploy','planned')`)
+}
+
 func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	addOtherProject(t, h)
 	ctx, svc := t.Context(), h.Server.Workflows
 	// Store the chain in reverse order. A second target of the same service
 	// must carry the same warning, but only one service name is returned.
@@ -521,7 +531,7 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
  VALUES('dup','p',$1,241,'svc-1','node-x','install',ARRAY['svc-0'],''),
  ('other','p',$1,242,'isolated','node','install','{}',''),
- ('foreign','p','other',243,'foreign','node','install',ARRAY['svc-0'],'')`, h.EnvID)
+ ('foreign','other-p','other',243,'foreign','node','install',ARRAY['svc-0'],'')`, h.EnvID)
 	apply := func() (workflow.Project, error) {
 		return svc.SkipOrWaiveItem(ctx, h.EnvID, "p", "skip", workflow.ActionRequest{PlanItemID: "item-0", Reason: "已确认"}, "tester", "操作员", "user")
 	}
