@@ -197,6 +197,22 @@ async function firstLabel() {
   await screen.findByDisplayValue('east')
 }
 
+it('关联服务连续输入只预览最终名称，输入期间旧值立即失效且不能提交', async () => {
+  mount({ preview: (r) => Response.json(snapshot(r, r.serviceName || 'east')) })
+  await firstLabel()
+  await ready()
+  const field = screen.getByRole('textbox', { name: '关联服务名称' })
+  const initial = previews.length
+  for (const value of ['o', 'or', 'orders', 'orders-api']) {
+    fireEvent.change(field, { target: { value } })
+    expect(submit().disabled).toBe(true)
+    expect(screen.queryByDisplayValue('east')).toBeNull()
+  }
+  await ready()
+  expect(region().value).toBe('orders-api')
+  expect(previews.slice(initial).map((r) => r.serviceName)).toEqual(['orders-api'])
+})
+
 it('环境、标签和手工 false 同步，预览不传值，创建只带手动值和核对令牌', async () => {
   mount()
   await firstLabel()

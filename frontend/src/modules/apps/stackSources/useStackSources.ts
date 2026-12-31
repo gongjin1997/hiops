@@ -37,6 +37,7 @@ export function useStackSources(
   const [attempt, refresh] = useState(0)
   const [locked, setLocked] = useState<string>()
   const [reply, setReply] = useState<Reply>()
+  const [previewService, setPreviewService] = useState(serviceName || undefined)
   const enabled = mode !== 'template' && !!template?.parameters.length
   const empty = mode === 'labels' && !labels.length
   // 键集不变时不因每个输入字符重新预览，手填值只留在表单中。
@@ -58,6 +59,10 @@ export function useStackSources(
   useEffect(() => {
     setReply(undefined)
     if (!request) return
+    if (request.serviceName !== previewService) {
+      const timer = window.setTimeout(() => setPreviewService(request.serviceName), 300)
+      return () => window.clearTimeout(timer)
+    }
     const controller = new AbortController()
     const { signal } = controller
     api
@@ -72,7 +77,7 @@ export function useStackSources(
         if (!signal.aborted) setReply({ attempt, request, failure: failure(err) })
       })
     return () => controller.abort()
-  }, [env, request, attempt])
+  }, [env, request, attempt, previewService])
 
   const latest =
     request && reply?.request === request && reply.attempt === attempt ? reply : undefined
