@@ -12,7 +12,7 @@ import (
 )
 
 // TemplateStepAdapter hooks bridge kernel step executors to concrete domain backends
-// (node ops / sqlTool / sendAPI / release / checks) without creating import cycles.
+// (node ops / sqlTool / checks) without creating import cycles.
 type TemplateStepAdapter struct {
 	UpdateConfig ConfigUpdateTx
 	Dispatch     func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
@@ -42,7 +42,6 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "批量登记环境参数或修改已有普通配置项，整批一起提交", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
-	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
 	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
 }
@@ -94,49 +93,6 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 			reg.MustRegister(delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter})
 		}
 	}
-}
-
-func extractHostsFromInput(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil
-	}
-	var out []string
-	appendHost := func(v any) {
-		switch t := v.(type) {
-		case string:
-			for _, part := range strings.Split(t, ",") {
-				if s := strings.TrimSpace(part); s != "" {
-					out = append(out, s)
-				}
-			}
-		case map[string]any:
-			for _, k := range []string{"hostName", "hostname", "name", "nodeId", "ip", "address"} {
-				if s, ok := t[k].(string); ok && strings.TrimSpace(s) != "" {
-					out = append(out, strings.TrimSpace(s))
-					return
-				}
-			}
-		}
-	}
-	for _, key := range []string{"hosts", "targetHosts", "nodeIds", "targets"} {
-		if arr, ok := obj[key].([]any); ok {
-			for _, item := range arr {
-				appendHost(item)
-			}
-		}
-	}
-	if len(out) == 0 {
-		for _, key := range []string{"host", "target", "hostName"} {
-			if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
-				appendHost(s)
-			}
-		}
-	}
-	return out
 }
 
 type baseBuiltinExecutor struct {
@@ -308,64 +264,66 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return out, nil
 	}
-	// 产品版本中的脚本、制品、数据库和检查都绑定具体服务。运行记录保留产品名。
+	kind := e.desc.Type
+	check := kind == "serviceCheck"
+	database := kind == "sqlTool" && req.RunKind == KindDeliveryPlan
+	if !e.desc.TargetsHosts && !check && !database {
+		return []TargetSpec{{Kind: TargetExternal, Key: kind + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
+	}
+	// 只接受上游编译后的具体主机。分发、安装和检查共用同一个实例标识。
+	var in struct {
+		ServiceName string   `json:"serviceName"`
+		TargetKey   string   `json:"targetKey"`
+		Hosts       []string `json:"hosts"`
+		Targets     []string `json:"targets"`
+	}
+	if json.Unmarshal(req.StepInput, &in) != nil {
+		return nil, errors.New("步骤目标格式无效")
+	}
 	service := req.ServiceName
-	check := e.desc.Type == "serviceCheck"
-	var keys []string
 	if req.RunKind == KindDeliveryPlan || check {
-		var in struct {
-			ServiceName string   `json:"serviceName"`
-			TargetKey   string   `json:"targetKey"`
-			Hosts       []string `json:"hosts"`
-			Targets     []string `json:"targets"`
-		}
-		if json.Unmarshal(req.StepInput, &in) != nil || strings.TrimSpace(in.ServiceName) == "" {
+		if strings.TrimSpace(in.ServiceName) == "" {
 			return nil, errors.New("交付步骤缺少服务名")
 		}
 		service = in.ServiceName
-		if e.desc.Type == "sqlTool" {
-			if !strings.HasPrefix(in.TargetKey, "database:") {
-				return nil, errors.New("产品 SQL 缺少数据库目标")
-			}
-			return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
+	}
+	if database {
+		if !strings.HasPrefix(in.TargetKey, "database:") {
+			return nil, errors.New("产品 SQL 缺少数据库目标")
 		}
-		keys = in.Hosts
+		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
+	}
+	keys := in.Hosts
+	if check {
+		keys = in.Targets
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("步骤缺少目标实例")
+	}
+	out := make([]TargetSpec, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if strings.TrimSpace(key) != key || key == "" {
+			return nil, errors.New("步骤目标不能为空或带首尾空格")
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		kind := TargetHost
 		if check {
-			keys = in.Targets
+			switch {
+			case strings.HasPrefix(key, "container:"):
+				kind = TargetContainer
+			case strings.HasPrefix(key, "database:"):
+				kind = TargetDatabase
+			case strings.HasPrefix(key, "none:"):
+				kind = TargetExternal
+			}
 		}
-		if len(keys) == 0 {
-			return nil, errors.New("交付步骤缺少实例")
-		}
-	} else if e.desc.TargetsHosts {
-		keys = extractHostsFromInput(req.StepInput)
+		out = append(out, TargetSpec{Kind: kind, Key: key, ServiceName: service})
 	}
-	if len(keys) > 0 {
-		out := make([]TargetSpec, 0, len(keys))
-		seen := make(map[string]bool, len(keys))
-		for _, key := range keys {
-			if strings.TrimSpace(key) == "" {
-				return nil, errors.New("步骤目标不能为空")
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			kind := TargetHost
-			if check {
-				switch {
-				case strings.HasPrefix(key, "container:"):
-					kind = TargetContainer
-				case strings.HasPrefix(key, "database:"):
-					kind = TargetDatabase
-				case strings.HasPrefix(key, "none:"):
-					kind = TargetExternal
-				}
-			}
-			out = append(out, TargetSpec{Kind: kind, Key: key, ServiceName: service})
-		}
-		return out, nil
-	}
-	return []TargetSpec{{Kind: TargetExternal, Key: e.desc.Type + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
+	return out, nil
 }
 func (e delegatedStepExecutor) Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error) {
 	if e.adapter.Dispatch == nil {

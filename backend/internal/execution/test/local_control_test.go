@@ -159,3 +159,40 @@ func TestDelayedControlPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestCompiledHostTargets(t *testing.T) {
+	r := execution.NewRegistry()
+	execution.RegisterBuiltins(r, execution.TemplateStepAdapter{})
+	for _, kind := range []string{"sendFile", "script", "sendArtifact"} {
+		t.Run(kind, func(t *testing.T) {
+			e, ok := r.Get(kind)
+			if !ok {
+				t.Fatal(kind)
+			}
+			req := execution.ExpandRequest{RunKind: execution.KindTemplate, ServiceName: "work"}
+			for _, raw := range []string{`{"host":"one"}`, `{"nodeIds":["one"]}`, `{"hosts":[{"ip":"one"}]}`, `{"targets":["one"]}`, `{"hosts":[]}`, `{"hosts":[" one"]}`} {
+				req.StepInput = []byte(raw)
+				if _, err := e.ExpandTargets(t.Context(), req); err == nil {
+					t.Errorf("accepted %s", raw)
+				}
+			}
+			req.StepInput = []byte(`{"hosts":["node-2","node-1","node-2","with,comma"],"serviceName":"api"}`)
+			for _, run := range []string{execution.KindTemplate, execution.KindDeliveryPlan} {
+				req.RunKind = run
+				service := req.ServiceName
+				if run == execution.KindDeliveryPlan {
+					service = "api"
+				}
+				targets, err := e.ExpandTargets(t.Context(), req)
+				if err != nil || len(targets) != 3 {
+					t.Fatalf("targets=%+v err=%v", targets, err)
+				}
+				for i, key := range []string{"node-2", "node-1", "with,comma"} {
+					if targets[i].Key != key || targets[i].ServiceName != service || targets[i].Kind != execution.TargetHost {
+						t.Errorf("%s: %+v", run, targets[i])
+					}
+				}
+			}
+		})
+	}
+}
