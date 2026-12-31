@@ -383,14 +383,19 @@ func (h *ClusterHarness) ReleaseArtifact(name, app, artifact, config, node strin
 		h.T.Fatal("发布响应缺少编号")
 	}
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
-		var detail struct{ Status string }
+		var detail struct {
+			Status string
+			Nodes  []struct{ Status, Message string }
+		}
 		h.API(http.MethodGet, path+"/"+created.ID, nil, http.StatusOK, &detail)
 		switch detail.Status {
 		case "succeeded":
 			return
-		case "queued", "running":
+		case "queued", "running", "unconfirmed":
+			// 激活开始后要等最终回执，待核对仍计入同一轮等待时限。
+			continue
 		default:
-			h.T.Fatalf("发布 %s 的状态为 %q", created.ID, detail.Status)
+			h.T.Fatalf("发布 %s 的状态为 %q，节点回执 %v", created.ID, detail.Status, detail.Nodes)
 		}
 	}
 	h.T.Fatalf("等待发布 %s 完成超时", created.ID)
