@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -102,9 +101,8 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if len(scripted) == 0 {
 		return versions, nil
 	}
-	identities := map[string]string{}
 	if !verifyOnly {
-		if err := p.target.registerLocked(ctx, p.tx, scripted, p.actor, identities); err != nil {
+		if err := p.target.registerLocked(ctx, p.tx, scripted, p.actor); err != nil {
 			return nil, planRegistryError(err)
 		}
 	}
@@ -115,12 +113,9 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	}
 	for _, pv := range scripted {
 		for _, sc := range pv.Scripts {
-			digest := strings.ToLower(sc.SHA256)
-			row := rows[digest]
-			if !verifyOnly && identities[digest] != row.user {
-				return nil, planRegistryError(errRegistrationConflict)
-			}
-			if !links[scriptKey{pv.ID, sc.Name}].matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
+			link := links[scriptKey{pv.ID, sc.Name}]
+			row := rows.resolve(sc, link, "")
+			if !link.matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
 				return nil, planRegistryError(errRegistrationConflict)
 			}
 		}

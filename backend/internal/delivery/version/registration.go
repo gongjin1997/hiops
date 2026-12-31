@@ -157,7 +157,7 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
-	if err := target.registerLocked(ctx, tx, []ProductVersion{pv}, actor, nil); err != nil {
+	if err := target.registerLocked(ctx, tx, []ProductVersion{pv}, actor); err != nil {
 		return VersionScriptsView{}, err
 	}
 	view, err := target.view(ctx, tx, pv)

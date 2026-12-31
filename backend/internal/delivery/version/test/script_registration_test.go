@@ -536,8 +536,8 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 		{"deleted", `DELETE FROM ops_scripts WHERE id=$1`},
 		{"revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`},
 		{"changed", `UPDATE ops_scripts SET content='private-marker' WHERE id=$1`},
-		{"ambiguousIdentity", `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
-   SELECT environment_id,'other-script','conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
+		{"sameAccountRevision", `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
+   SELECT environment_id,'other-script','conflict',type,content,sha256,execute_user,param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer execVersionFixture(t, h.DB, `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
@@ -554,6 +554,27 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 			}
 		})
 	}
+	t.Run("independentAccount", func(t *testing.T) {
+		id := first.Items[0].OpsScriptID
+		execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
+ SELECT environment_id,'other-script','different',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE environment_id=$1 AND id=$2`, h.EnvID, id)
+		before := registrationSnapshot(t, h)
+		var view registeredView
+		registrationAPI(t, h, "POST", path+"/register", map[string]string{}, 200, &view)
+		if !view.AllApproved || view.Items[0].OpsScriptID != id || registrationSnapshot(t, h) != before {
+			t.Fatal("another account changed or invalidated a bound script")
+		}
+		execVersionFixture(t, h.DB, `DELETE FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2 AND ops_script_id=$3`, h.EnvID, pv.ID, id)
+		unbound := registrationSnapshot(t, h)
+		registrationAPI(t, h, "POST", path+"/register", map[string]string{}, 409, nil)
+		if registrationSnapshot(t, h) != unbound {
+			t.Fatal("ambiguous automatic registration modified the registry")
+		}
+		registrationAPI(t, h, "POST", path+"/register", map[string]string{"executeUser": "sample-runner"}, 200, &view)
+		if !view.AllApproved || view.Items[0].OpsScriptID != id {
+			t.Fatal("explicit account did not reuse its registration")
+		}
+	})
 	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "GET", path, nil, 500, nil)
 	registrationAPI(t, h, "POST", path+"/register", nil, 500, nil)

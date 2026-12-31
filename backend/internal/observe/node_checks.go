@@ -75,6 +75,22 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 }
 
 func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env string, def CheckDefinition) (*agentproto.ServiceCheckWork, error) {
+	var script scriptread.Registration
+	if def.CheckType == CheckTypeScript {
+		var err error
+		script, err = scriptread.ByID(ctx, tx, env, def.Config.ScriptID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("脚本库中未找到指定的检查脚本")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return def.NodeWork(script)
+}
+
+// NodeWork 将监控或产品检查编译成同一种节点任务，执行时按登记的账号和摘要定位脚本。
+func (def CheckDefinition) NodeWork(script scriptread.Registration) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -96,24 +112,17 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env str
 		TimeoutSeconds:     def.TimeoutSeconds,
 	}
 	if def.CheckType == CheckTypeScript {
-		var scriptType, content, rawStatus, storedDigest string
-		err := tx.QueryRowContext(ctx, `SELECT lower(type),content,script_status,lower(sha256)
- FROM ops_scripts WHERE environment_id=$1 AND id=$2`, env, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errors.New("脚本库中未找到指定的检查脚本")
+		if script.ID == "" || script.ID != def.Config.ScriptID {
+			return nil, errors.New("检查脚本的登记已变化")
 		}
-		if err != nil {
-			return nil, err
+		if script.User != "" {
+			if work.ScriptUser != "" && work.ScriptUser != script.User {
+				return nil, errors.New("检查账号与脚本登记不一致")
+			}
+			work.ScriptUser = script.User
 		}
-		if rawStatus != scriptread.Approved {
-			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", scriptread.StatusLabel(rawStatus))
-		}
-		computedDigest := agentproto.ScriptContentDigest(content)
-		if storedDigest != computedDigest {
-			return nil, errors.New("检查脚本内容与登记时不一致")
-		}
-		work.ScriptType = scriptType
-		work.ScriptDigest = computedDigest
+		work.ScriptType = script.Kind
+		work.ScriptDigest = script.Digest
 	}
 	if !work.Valid() {
 		return nil, errors.New("节点侧检查参数校验未通过")

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/store"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +18,8 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -334,13 +335,24 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, tc := range []struct{ id, user, name string }{{"script-300", "runner", "demo-300"}, {"second", "other", "demo-second"}} {
-		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, tc.id, tc.name, "shell", tc.user)
+		r, err := scriptread.ResolveCommand(t.Context(), tx, "main", commandRequest().ScriptDigest, tc.id, tc.name, "shell", tc.user)
 		if err != nil || r.User != tc.user {
 			t.Fatal("plain command resolved the wrong account", err)
 		}
 	}
-	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+	if _, err := scriptread.ResolveCommand(t.Context(), tx, "main", commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
 		t.Fatal("ambiguous command should require a selection")
+	}
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision)
+ SELECT environment_id,'updated','updated',type,execute_user,content,sha256,'{}',script_status,5 FROM ops_scripts WHERE environment_id='main' AND id='script-300'`); err != nil {
+		t.Fatal(err)
+	}
+	digest := commandRequest().ScriptDigest
+	if _, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != sql.ErrNoRows {
+		t.Fatal("resolved superseded parameter rules")
+	}
+	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "second", "demo-second", "shell", "other"); err != nil || row.User != "other" {
+		t.Fatal("another account was affected", err)
 	}
 }
 

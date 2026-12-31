@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
 	"maps"
 	"net/http"
 	"regexp"
@@ -17,7 +16,9 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 )
 
 const commandPath = "/environments/{environment}/ops/commands"
@@ -135,13 +136,12 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)
-	script, err := ResolveCommandRegistration(ctx, tx, src.env, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
+	script, err := scriptread.ResolveCommand(ctx, tx, src.env, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if err != nil || (script.Kind != "shell" && script.Kind != "python") ||
-		strings.TrimSpace(script.Content) == "" || agentproto.ScriptContentDigest(script.Content) != digest {
+	if err != nil {
 		httpx.Fail(w, 409, "脚本登记或摘要已变化，请重新选择")
 		return
 	}

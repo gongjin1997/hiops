@@ -338,6 +338,41 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if len(args) != 3 || args["HIOPS_ACTION"] != "check" || args["HIOPS_HOST"] != req.TargetKey || args["REGION"] != "west" {
 		t.Errorf("expected check action with declared values only: %v", args)
 	}
+	// 另一个账号登记同名同内容的脚本。环境名称不能猜，版本的原绑定仍能精确选中。
+	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,registry_revision)
+ SELECT environment_id,'another',script_name,type,'runner',content,sha256,'approved',2 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
+	req.AttemptNo++
+	result, err = check.Dispatch(ctx, req)
+	if err != nil || !result.Done || result.Status != execution.StatusFailed || !strings.Contains(result.Message, "同名") {
+		t.Fatalf("accepted ambiguous check: %+v %v", result, err)
+	}
+	planExec(t, env, `INSERT INTO delivery_product_versions (id,product,version,manifest_sha256) VALUES('v-health','sample','v1','manifest')`)
+	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,sha256)
+ SELECT 'check','v-health','health','api',sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
+	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,reused_existing)
+ SELECT $1,version_id,script_name,sha256,'health',true FROM delivery_version_scripts WHERE id='check'`, h.EnvID)
+	verify := func(product, service, envID string, ok bool) {
+		t.Helper()
+		tx, err := env.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		key := version.ServiceKey{VersionID: "v-health", Name: service}
+		registration, err := key.ResolveScript(ctx, tx, envID, product, "health", true)
+		if (err == nil) != ok || ok && (registration.ID != "health" || registration.User != "") {
+			t.Fatalf("wrong script for %s/%s in %s: id %s, error %v", product, service, envID, registration.ID, err)
+		}
+	}
+	verify("sample", "api", h.EnvID, true)
+	verify("another", "api", h.EnvID, false)
+	verify("sample", "gateway", h.EnvID, false)
+	verify("sample", "api", "main", false)
+	planExec(t, env, `DELETE FROM ops_scripts WHERE environment_id=$1 AND id='another'`, h.EnvID)
+	planExec(t, env, `UPDATE delivery_version_script_links SET sha256='stale' WHERE environment_id=$1 AND version_id='v-health'`, h.EnvID)
+	verify("sample", "api", h.EnvID, false)
+	planExec(t, env, `DELETE FROM delivery_version_script_links WHERE environment_id=$1 AND version_id='v-health'`, h.EnvID)
+	verify("sample", "api", h.EnvID, false)
 	planExec(t, env, `UPDATE ops_scripts SET param_rules='{"HIOPS_ACTION":"install"}' WHERE environment_id=$1 AND id='health'`, h.EnvID)
 	req.AttemptNo++
 	result, err = check.Dispatch(ctx, req)

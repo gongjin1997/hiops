@@ -40,10 +40,53 @@ func scriptKind(kind string) string {
 	return agentproto.CanonicalScriptType(kind)
 }
 
-// Dispatch selects the most recent approved row by digest. The
-// signed registry deduplicates by digest, type AND account. Check both:
-// two identities cannot safely be resolved by picking the newest one.
-func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions []ProductVersion, write bool) (map[scriptKey]scriptLink, map[string]registryScript, error) {
+// ResolveScript 优先使用产品、服务、版本在当前环境的绑定。未声明的检查才按环境登记名引用。
+func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, product, name string, check bool) (scriptread.Registration, error) {
+	missing := httpx.Rejection("服务脚本与当前环境的登记不一致，请核对产品版本和登记")
+	var id, declared, service, kind, digest string
+	if key.VersionID != "" {
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(s.script_name,''),coalesce(s.service_name,''),coalesce(s.script_type,''),
+ coalesce(lower(s.sha256),''),coalesce(l.ops_script_id,'')
+ FROM delivery_product_versions p
+ LEFT JOIN delivery_version_scripts s ON s.version_id=p.id AND s.script_name=$3
+ LEFT JOIN delivery_version_script_links l ON l.environment_id=$1 AND l.version_id=p.id AND l.script_name=s.script_name AND lower(l.sha256)=lower(s.sha256)
+ WHERE p.id=$2 AND p.product=$4 AND p.`+readyVersion, env, key.VersionID, name, product).
+			Scan(&declared, &service, &kind, &digest, &id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return scriptread.Registration{}, missing
+		}
+		if err != nil {
+			return scriptread.Registration{}, err
+		}
+	}
+	if declared == "" && check {
+		err := tx.QueryRowContext(ctx, `SELECT min(id) FROM ops_scripts
+ WHERE environment_id=$1 AND script_name=$2 AND script_status='approved' HAVING count(*)=1`, env, name).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return scriptread.Registration{}, httpx.Rejection("当前环境未登记该检查脚本，或有多个同名登记")
+		}
+		if err != nil {
+			return scriptread.Registration{}, err
+		}
+	}
+	if id == "" || service != "" && service != key.Name {
+		return scriptread.Registration{}, missing
+	}
+	row, err := scriptread.ByID(ctx, tx, env, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return scriptread.Registration{}, missing
+	}
+	if err != nil {
+		return scriptread.Registration{}, err
+	}
+	if declared == "" && row.Name != name || declared != "" && (row.Digest != digest || row.Kind != scriptKind(kind)) {
+		return scriptread.Registration{}, missing
+	}
+	return row, nil
+}
+
+// 一个摘要对应多种执行身份时，自动登记不能靠创建顺序猜测账号。
+func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions []ProductVersion, write bool) (map[scriptKey]scriptLink, registryByDigest, error) {
 	var ids, digests pq.StringArray
 	for _, pv := range versions {
 		if len(pv.Scripts) == 0 {
@@ -58,7 +101,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 		return nil, nil, nil
 	}
 	links := make(map[scriptKey]scriptLink)
-	scripts := make(map[string]registryScript)
+	scripts := make(registryByDigest)
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var key scriptKey
 		var link scriptLink
@@ -87,21 +130,52 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 			return err
 		}
 		row.kind = agentproto.CanonicalScriptType(row.kind)
-		row.invalid = status != scriptread.Approved || row.id == "" || row.name == "" ||
+		accounts := scripts.accounts(digest)
+		key := scriptAccount{row.kind, row.user}
+		if _, ok := accounts[key]; ok || status != scriptread.Approved {
+			return nil
+		}
+		row.invalid = row.id == "" || row.name == "" ||
 			(row.kind != "shell" && row.kind != "python") || (row.user != "" && !executionAccount.MatchString(row.user)) ||
 			strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
 			json.Unmarshal(rules, &row.rules) != nil || row.rules == nil
-		if latest, ok := scripts[digest]; ok {
-			if status == scriptread.Approved && (latest.user != row.user || latest.kind != row.kind) {
-				latest.invalid = true
-				scripts[digest] = latest
-			}
-			return nil
-		}
-		scripts[digest] = row
+		accounts[key] = row
 		return nil
 	}, query, t.env, digests)
 	return links, scripts, err
+}
+
+type scriptAccount struct{ kind, user string }
+type registryByDigest map[string]map[scriptAccount]registryScript
+
+func (r registryByDigest) accounts(digest string) map[scriptAccount]registryScript {
+	if r[digest] == nil {
+		r[digest] = map[scriptAccount]registryScript{}
+	}
+	return r[digest]
+}
+
+// 同摘要按语言和账号各保留一份生效登记。已有绑定不受其他账号的新登记影响。
+// 没有绑定时，仅能沿用唯一匹配的账号。已撤销的登记不能自动重建。
+func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string) registryScript {
+	accounts, exists := r[strings.ToLower(sc.SHA256)]
+	if !exists {
+		return registryScript{}
+	}
+	var selected registryScript
+	for identity, row := range accounts {
+		if identity.kind != scriptKind(sc.Type) || user != "" && identity.user != user || link.id != "" && link.id != row.id {
+			continue
+		}
+		if selected.id != "" {
+			return registryScript{invalid: true}
+		}
+		selected = row
+	}
+	if selected.id == "" {
+		selected.invalid = true
+	}
+	return selected
 }
 
 func (r registryScript) matches(sc ScriptEntry, rules map[string]string) bool {
@@ -172,7 +246,7 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 	return row, nil
 }
 
-func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, versions []ProductVersion, actor registrationActor, identities map[string]string) error {
+func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, versions []ProductVersion, actor registrationActor) error {
 	links, scripts, err := t.snapshot(ctx, tx, versions, true)
 	if err != nil || links == nil {
 		return err
@@ -188,22 +262,17 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 				return errInvalidScript
 			}
 			rules := ComputeScriptParamRules(sc, pv.Parameters)
-			row, found := scripts[digest]
+			link, linked := links[scriptKey{pv.ID, sc.Name}]
 			user := t.request.ExecuteUser
-			if found {
-				if row.invalid || row.kind != scriptKind(sc.Type) || (user != "" && user != row.user) {
-					return errRegistrationConflict
-				}
+			row := scripts.resolve(sc, link, user)
+			if row.invalid {
+				return errRegistrationConflict
+			}
+			if row.id != "" {
 				user = row.user
 			}
-			if identities != nil {
-				if previous, ok := identities[digest]; ok && previous != user {
-					return errRegistrationConflict
-				}
-				identities[digest] = user
-			}
 			reuse := row.matches(sc, rules)
-			if link, ok := links[scriptKey{pv.ID, sc.Name}]; ok {
+			if linked {
 				// A stale link must never silently recreate a deleted/revoked row.
 				if !reuse || !link.matches(sc, row) {
 					return errRegistrationConflict
@@ -222,7 +291,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 					return err
 				}
 				row = created
-				scripts[digest] = row
+				scripts.accounts(digest)[scriptAccount{row.kind, row.user}] = row
 				registered++
 			}
 			seen[digest] = true
@@ -305,8 +374,8 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 			ChangedFromPrev: changed[sc.Name],
 		}
 
-		row := scripts[strings.ToLower(sc.SHA256)]
 		link, linked := links[scriptKey{pv.ID, sc.Name}]
+		row := scripts.resolve(sc, link, "")
 		if row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) && (!linked || link.matches(sc, row)) {
 			item.Status = scriptread.Approved
 			item.OpsScriptID = row.id

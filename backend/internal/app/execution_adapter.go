@@ -33,7 +33,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 )
 
@@ -202,14 +202,22 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, err
 	}
 
-	// Verify script is registered in ops_scripts (latest revision wins), matches digest,
-	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
 	if req.StepKey == execution.StepOpsCommand {
-		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, req.EnvID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		script, lookupErr := scriptread.ResolveCommand(ctx, tx, req.EnvID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
 		if lookupErr != nil {
 			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
+		}
+		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
+	} else if in.VersionID != "" {
+		service := version.ServiceKey{VersionID: in.VersionID, Name: in.ServiceName}
+		script, err := service.ResolveScript(ctx, tx, req.EnvID, in.Product, in.ScriptName, false)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		if script.Digest != digest {
+			return execution.DispatchResult{}, errors.New("部署脚本与计划的摘要不一致，请重新核对")
 		}
 		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
 	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
@@ -704,7 +712,8 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		if kind != "http" && kind != "tcp" && kind != "process" && kind != "script" {
 			return failOutcome(fmt.Sprintf("不支持的节点检查种类：%s", in.Check.Kind))
 		}
-		return s.dispatchKernelNodeServiceCheck(ctx, req, in.VersionID, in.Check, kind, target, params)
+		service := version.ServiceKey{VersionID: in.VersionID, Name: in.ServiceName}
+		return s.dispatchKernelNodeServiceCheck(ctx, req, service, in.Product, in.Check, kind, target, params)
 	}
 
 	// Platform-side http / tcp checks.
@@ -719,7 +728,8 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 func (s *Server) dispatchKernelNodeServiceCheck(
 	ctx context.Context,
 	req execution.DispatchRequest,
-	versionID string,
+	service version.ServiceKey,
+	product string,
 	spec version.CheckSpec,
 	kind, target string,
 	params map[string]string,
@@ -729,91 +739,61 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 		return execution.DispatchResult{}, errors.New("节点侧检查缺少目标主机")
 	}
 
-	timeoutSec := spec.TimeoutSeconds
-	if timeoutSec <= 0 {
-		timeoutSec = 15
-	}
-	if timeoutSec > 120 {
-		timeoutSec = 120
-	}
-	workSpec := &agentproto.ServiceCheckWork{
-		CheckID:        req.TargetID,
-		CheckName:      spec.Name,
-		CheckType:      kind,
-		TimeoutSeconds: timeoutSec,
-	}
-	switch kind {
-	case "http", "tcp":
-		def, err := networkCheck(spec, target)
-		if err != nil {
-			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
-		}
-		cfg := def.Config
-		workSpec.URL, workSpec.Method = cfg.URL, cfg.Method
-		workSpec.ExpectStatusMin, workSpec.ExpectStatusMax = cfg.ExpectStatusMin, cfg.ExpectStatusMax
-		workSpec.ExpectBodyContains = cfg.ExpectBodyContains
-		workSpec.Host, workSpec.Port = cfg.Host, cfg.Port
-	case "process":
-		if strings.HasPrefix(target, "regex:") {
-			workSpec.ProcessPattern = strings.TrimSpace(strings.TrimPrefix(target, "regex:"))
-		} else {
-			workSpec.ProcessName = strings.TrimSpace(target)
-		}
-		workSpec.MinInstances = 1
-	case "script":
-		// Resolve registered ops_scripts entry (prefer matching product version script digest when versionId is known).
-		var wantDigest string
-		if strings.TrimSpace(versionID) != "" {
-			_ = s.DB.QueryRowContext(ctx, `SELECT lower(coalesce(sha256,'')) FROM delivery_version_scripts WHERE version_id=$1 AND script_name=$2 LIMIT 1`, versionID, target).Scan(&wantDigest)
-		}
-		var scriptType, scriptSHA, execUser string
-		var rulesRaw []byte
-		var qerr error
-		if wantDigest != "" {
-			qerr = s.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE environment_id=$1 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$2
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID, wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
-		} else {
-			qerr = s.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE environment_id=$1 AND lower(coalesce(script_status,''))='approved' AND (script_name=$2 OR lower(coalesce(sha256,''))=lower($2))
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID, target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
-		}
-		if qerr != nil {
-			if errors.Is(qerr, sql.ErrNoRows) {
-				return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点检查脚本 %q 未在当前环境登记", target)}, nil
-			}
-			return execution.DispatchResult{}, fmt.Errorf("查询节点检查脚本 %q 失败: %w", target, qerr)
-		}
-		scriptType = agentproto.CanonicalScriptType(scriptType)
-		if scriptType == "" {
-			scriptType = "shell"
-		}
-		workSpec.ScriptType = scriptType
-		workSpec.ScriptDigest = scriptSHA
-		workSpec.ScriptUser = execUser
-		var err error
-		workSpec.ScriptArgs, err = scriptParameters(rulesRaw, params)
-		if err != nil {
-			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
-		}
-	}
-	if !workSpec.Valid() {
-		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点检查参数无效（种类 %s，目标 %s）", kind, target)}, nil
-	}
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	defer tx.Rollback()
-	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
-	if err != nil {
+	failed := func(err error) (execution.DispatchResult, error) {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
+	if err != nil {
+		return failed(err)
+	}
+
+	def := observe.CheckDefinition{ID: req.TargetID, Name: spec.Name, Executor: observe.ExecutorNode, CheckType: kind, TimeoutSeconds: spec.TimeoutSeconds}
+	if def.TimeoutSeconds == 0 {
+		def.TimeoutSeconds = 15
+	}
+	var script scriptread.Registration
+	switch kind {
+	case "http", "tcp":
+		network, err := networkCheck(spec, target)
+		if err != nil {
+			return failed(err)
+		}
+		def.Config = network.Config
+	case "process":
+		if pattern, ok := strings.CutPrefix(target, "regex:"); ok {
+			def.Config.ProcessPattern = strings.TrimSpace(pattern)
+		} else {
+			def.Config.ProcessName = strings.TrimSpace(target)
+		}
+		def.Config.MinInstances = 1
+	case "script":
+		script, err = service.ResolveScript(ctx, tx, req.EnvID, product, target, true)
+		if err != nil {
+			if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
+				return failed(rejection)
+			}
+			return execution.DispatchResult{}, err
+		}
+		def.Config.ScriptID = script.ID
+		def.Config.ScriptArgs, err = scriptParameters(script.Rules, params)
+		if err != nil {
+			return failed(err)
+		}
+	}
+	workSpec, err := def.NodeWork(script)
+	if err != nil {
+		return failed(err)
+	}
+
 	targets, err := execpkg.QueueNodeChecksTx(ctx, tx, req.EnvID, execpkg.NodeCheck{
 		Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
-		Spec:   workSpec, Deadline: time.Duration(max(20, timeoutSec+15)+30) * time.Second,
+		Spec:   workSpec, Deadline: time.Duration(def.TimeoutSeconds+30) * time.Second,
 	}, []execpkg.Target{agentTarget})
 	if err != nil {
 		return execution.DispatchResult{}, err
