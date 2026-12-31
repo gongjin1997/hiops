@@ -13,11 +13,9 @@ import (
 	"hiops/internal/ops/collect"
 
 	"hiops/internal/store"
-	"io"
 	"log"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
@@ -385,14 +383,8 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		return
 	}
 	defer rc.Close()
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/octet-stream")
-	httpx.AllowLongTransfer(w)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.WriteHeader(http.StatusOK)
-	buf := make([]byte, 256<<10)
-	_, _ = io.CopyBuffer(w, io.LimitReader(rc, size), buf)
+	httpx.SendAgentFile(w, rc, size)
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {

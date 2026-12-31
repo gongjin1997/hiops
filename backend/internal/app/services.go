@@ -41,9 +41,9 @@ func (s *Server) NodeService() *node.Service {
 
 func (s *Server) OpsService() *ops.Service {
 	return &ops.Service{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		SendStageArtifact: s.sendKernelStageArtifact,
+		DB:            s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		StageLocation: version.StageLocation,
 	}
 }
 

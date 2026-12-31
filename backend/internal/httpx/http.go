@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -216,4 +217,19 @@ func AllowLongTransfer(w http.ResponseWriter) {
 	deadline := time.Now().Add(LongTransferTimeout)
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
+}
+
+// AgentFileHeaders 用于节点领取的分块文件和制品。
+func AgentFileHeaders(w http.ResponseWriter, size int64) {
+	AllowLongTransfer(w)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+}
+
+// SendAgentFile 按作业或发布快照限定的长度发送制品。写响应时调用方不得再持有数据库连接。
+func SendAgentFile(w http.ResponseWriter, src io.Reader, size int64) {
+	AgentFileHeaders(w, size)
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.CopyBuffer(w, io.LimitReader(src, size), make([]byte, 256<<10))
 }

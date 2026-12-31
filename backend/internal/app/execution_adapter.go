@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"net/http"
 	"os"
 	"path"
 	"slices"
@@ -455,41 +453,6 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 		size: artSize, digest: artSHA, fingerprint: fp,
 		message: fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", in.Filename, agentTarget.HostName, in.StageRoot, relPath),
 	})
-}
-
-// sendKernelStageArtifact streams a product-version artifact directly from local storage to hiops-agent
-// in O(1) memory when handling GET /operations/{id}/file for sendArtifact work orders (B02 Step 2).
-func (s *Server) sendKernelStageArtifact(w http.ResponseWriter, r *http.Request, _ *sql.Tx, _ ops.BasicNodeIdentity, c ops.BasicClaim) bool {
-	if len(c.Parameters()) == 0 {
-		return false
-	}
-	var work agentproto.OperationWork
-	if err := json.Unmarshal(c.Parameters(), &work); err != nil || work.StageArtifact == nil {
-		return false
-	}
-	var storageLoc string
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2`,
-		work.StageArtifact.VersionID, work.StageArtifact.ArtifactID).Scan(&storageLoc); err != nil || strings.TrimSpace(storageLoc) == "" {
-		http.Error(w, "版本制品存储路径不存在", http.StatusNotFound)
-		return true
-	}
-	f, err := os.Open(storageLoc)
-	if err != nil {
-		http.Error(w, "读取版本制品失败", http.StatusNotFound)
-		return true
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		http.Error(w, "版本制品不是有效常规文件", http.StatusNotFound)
-		return true
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	w.Header().Set("Cache-Control", "no-store")
-	buf := make([]byte, 256<<10)
-	_, _ = io.CopyBuffer(w, f, buf)
-	return true
 }
 
 func (s *Server) queryKernelBasicTarget(ctx context.Context, envID, targetID string) (execution.QueryResult, error) {

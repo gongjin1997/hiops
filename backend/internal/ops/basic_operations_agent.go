@@ -17,6 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/scriptread"
+	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -32,7 +33,7 @@ func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
 }
 
 func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
@@ -47,7 +48,7 @@ func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.AgentPollError(w, r, e)
 		return
@@ -59,7 +60,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 		httpx.AgentPollError(w, r, err)
 		return
 	}
-	tx, a, e = s.BasicAgentTx(r)
+	tx, a, e = s.basicAgentTx(r)
 	if e != nil {
 		httpx.AgentPollError(w, r, e)
 		return
@@ -93,7 +94,7 @@ func writeScriptRegistry(w http.ResponseWriter, r *http.Request, bundle *agentpr
 }
 
 func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
@@ -115,11 +116,11 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type BasicNodeIdentity struct{ id, project, name, address, hash string }
+type basicNodeIdentity struct{ id, project, name, address, hash string }
 
-func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, error) {
+func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
 	id, hash := httpx.AgentHeader(r)
-	a := BasicNodeIdentity{id: id, hash: hash}
+	a := basicNodeIdentity{id: id, hash: hash}
 	denied := &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	if id == "" {
 		return nil, a, denied
@@ -141,7 +142,7 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 }
 
 func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.AgentPollError(w, r, e)
 		return
@@ -176,7 +177,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finish := func(out agentproto.OperationResult) {
-		err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, out)
+		err := completeBasicTarget(ctx, tx, basicClaim{env: a.project, id: id, job: job, kind: kind}, out)
 		if err == nil {
 			err = tx.Commit()
 		}
@@ -256,7 +257,8 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"work": work})
 }
 
-type BasicClaim struct {
+type basicClaim struct {
+	canceled                           bool
 	env, id, job, kind, status, digest string
 	size                               int64
 	receipt                            []byte
@@ -264,17 +266,17 @@ type BasicClaim struct {
 	fingerprint                        string
 }
 
-func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClaim, error) {
-	c := BasicClaim{env: a.project, id: r.PathValue("target")}
+func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
+	c := basicClaim{env: a.project, id: r.PathValue("target")}
 	lease := r.Header.Get("X-Lease-Token")
 	if len(lease) != 64 {
 		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,j.parameters,j.fingerprint,t.cancel_requested_at IS NOT NULL
  FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
- WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, a.project, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
+ WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, a.project, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint, &c.canceled)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -291,38 +293,19 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 }
 
 func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	c, e := LoadBasicClaim(r, tx, a)
+	c, e := loadBasicClaim(r, tx, a)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
 	}
-	ctx := r.Context()
 	if r.Method == "GET" {
-		if c.kind != "sendfile" || c.status != "running" {
-			httpx.Fail(w, 409, "此作业没有可领取的文件")
-			return
-		}
-		if s.SendStageArtifact != nil && s.SendStageArtifact(w, r, tx, a, c) {
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Length", strconv.FormatInt(c.size, 10))
-		w.Header().Set("Cache-Control", "no-store")
-		for offset := int64(0); offset < c.size; offset += 1 << 20 {
-			var chunk []byte
-			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $3::integer FOR 1048576) FROM ops_jobs WHERE environment_id=$1 AND id=$2", a.project, c.job, offset+1).Scan(&chunk); e != nil {
-				return
-			}
-			if _, e = w.Write(chunk); e != nil {
-				return
-			}
-		}
+		s.downloadJobFile(w, r, tx, c)
 		return
 	}
 	if !strings.HasPrefix(c.fingerprint, collect.Prefix) {
@@ -350,11 +333,77 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 	s.receiveStream(w, r, tx, a, c, digest)
 }
 
+// 下发与作业领取共用短事务。慢速下载期间节点可继续心跳，其他作业也能取得连接。
+func (s *Service) downloadJobFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, c basicClaim) {
+	ctx := r.Context()
+	var work agentproto.OperationWork
+	if c.kind != "sendfile" || c.status != "running" || c.canceled || json.Unmarshal(c.parameters, &work) != nil {
+		httpx.Fail(w, 409, "此作业没有可领取的文件")
+		return
+	}
+	var location string
+	if ref := work.StageArtifact; ref != nil {
+		if s.StageLocation == nil {
+			httpx.Fail(w, 409, "版本制品未配置")
+			return
+		}
+		var err error
+		location, err = s.StageLocation(ctx, tx, *ref, c.size, c.digest)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, 409, "制品与作业快照不一致")
+			return
+		}
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if work.StageArtifact != nil {
+		file, err := software.OpenStored("local", location, c.size, nil)
+		if err != nil {
+			httpx.Fail(w, 409, "版本制品不可用或大小发生变化")
+			return
+		}
+		defer file.Close()
+		httpx.SendAgentFile(w, file, c.size)
+		return
+	}
+	// 普通文件保存在作业中，分块读取，每次核对仍属于同一份未结束的作业。
+	if c.size == 0 {
+		httpx.AgentFileHeaders(w, 0)
+		return
+	}
+	for offset := int64(0); offset < c.size; offset += 1 << 20 {
+		var chunk []byte
+		err := s.DB.QueryRowContext(ctx, `SELECT substring(j.payload FROM $4::integer FOR 1048576)
+ FROM ops_jobs j JOIN ops_job_targets t ON t.environment_id=j.environment_id AND t.job=j.id
+ WHERE j.environment_id=$1 AND j.id=$2 AND t.id=$3 AND j.status='running' AND t.status='running'
+ AND j.digest=$5 AND j.fingerprint=$6 AND t.cancel_requested_at IS NULL AND j.deadline>clock_timestamp()`,
+			c.env, c.job, c.id, offset+1, c.digest, c.fingerprint).Scan(&chunk)
+		if err != nil || int64(len(chunk)) != min(c.size-offset, 1<<20) {
+			if offset == 0 {
+				httpx.Fail(w, 409, "作业已停止或源文件与快照不一致")
+			}
+			return
+		}
+		if offset == 0 {
+			httpx.AgentFileHeaders(w, c.size)
+		}
+		if _, err = w.Write(chunk); err != nil {
+			return
+		}
+	}
+}
+
 // heartbeatBasicOperation handles periodic 5s Agent heartbeats during long-running
 // operation execution, returning {"status":"canceled"} as soon as cancel_requested_at
 // is set or the target was canceled (B20).
 func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
@@ -402,13 +451,13 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.BasicAgentTx(r)
+	tx, a, e := s.basicAgentTx(r)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	c, e := LoadBasicClaim(r, tx, a)
+	c, e := loadBasicClaim(r, tx, a)
 	if e != nil {
 		httpx.RespondReleaseError(w, e)
 		return
@@ -474,7 +523,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agentproto.OperationResult) error {
+func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, out agentproto.OperationResult) error {
 	raw, e := json.Marshal(out)
 	if e != nil {
 		return e
@@ -530,7 +579,7 @@ func ExpireBasicJob(ctx context.Context, db *sql.DB, env string) (bool, error) {
 
 // receiveStream releases the claim transaction before reading the body.
 // The frozen locator remains durable even if the final receipt rolls back.
-func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim, digest string) {
+func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a basicNodeIdentity, c basicClaim, digest string) {
 	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, c.id, digest)
 	if err != nil {
 		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")
@@ -549,13 +598,13 @@ func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.
 		httpx.Fail(w, 422, "文件流未通过核验")
 		return
 	}
-	finish, node, err := s.BasicAgentTx(r)
+	finish, node, err := s.basicAgentTx(r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer finish.Rollback()
-	latest, err := LoadBasicClaim(r, finish, node)
+	latest, err := loadBasicClaim(r, finish, node)
 	if err != nil || node != a || latest.id != c.id || latest.job != c.job || latest.status != "running" || latest.fingerprint != c.fingerprint {
 		httpx.Fail(w, 409, "收集任务或租约已变化")
 		return

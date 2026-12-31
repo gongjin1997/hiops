@@ -141,7 +141,7 @@ const boundJob = ` FROM ops_jobs j JOIN ops_job_targets b ON b.environment_id=j.
  AND j.request_key=$3||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
  AND NOT EXISTS(SELECT 1 FROM ops_job_targets x WHERE x.environment_id=j.environment_id AND x.job=j.id AND x.id<>b.id)`
 
-// Claim is called only after BasicAgentTx has authenticated the exact node
+// Claim is called only after the server has authenticated the exact node
 // and the queue has locked its pending job. Rebuild work from the kernel.
 func Claim(ctx context.Context, tx *sql.Tx, key, env, node, host, id, job, fp string) (agentproto.OperationWork, bool) {
 	var b binding

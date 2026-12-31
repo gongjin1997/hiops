@@ -1,16 +1,14 @@
 package ops
 
 import (
+	"context"
 	"database/sql"
-	"encoding/json"
-	"net/http"
-)
 
-func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
+	"hiops/internal/agentproto"
+)
 
 type Service struct {
 	DB            *sql.DB
 	CredentialKey string
-
-	SendStageArtifact func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool
+	StageLocation func(context.Context, *sql.Tx, agentproto.StageArtifactWork, int64, string) (string, error)
 }

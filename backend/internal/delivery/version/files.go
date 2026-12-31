@@ -2,6 +2,7 @@ package version
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -146,4 +147,12 @@ func (a *ArtifactEntry) copyVerified(ctx context.Context, src, stage *os.Root, n
 	}
 	a.Size = n
 	return nil
+}
+
+// StageLocation 在节点领取事务中核对下发时确定的版本、制品、长度和摘要。
+func StageLocation(ctx context.Context, tx *sql.Tx, ref agentproto.StageArtifactWork, size int64, digest string) (string, error) {
+	var location string
+	err := tx.QueryRowContext(ctx, `SELECT storage_location FROM delivery_version_artifacts
+ WHERE version_id=$1 AND artifact_id=$2 AND size_bytes=$3 AND sha256=$4`, ref.VersionID, ref.ArtifactID, size, digest).Scan(&location)
+	return location, err
 }
