@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import tarfile
 import stat
 import subprocess
 import sys
@@ -57,6 +58,59 @@ class CiE2EScriptTest(unittest.TestCase):
                 self.assertIn(f"清单版本 {release}", proc.stdout)
             self.assertEqual(manifest.read_text(), "existing")
             self.assertEqual(list(out.iterdir()), [manifest])
+
+    def test_package_from_linked_worktree_has_committed_revision_and_manifest(self):
+        # 最小 Go 工程真实交叉编译，前端用空任务，检查交付清单和文档随包分发。
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src, tree, out = (root / name for name in ("src", "tree", "out"))
+
+            def write(file, data):
+                path = src / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data)
+                return path
+
+            write("scripts/package", (SCRIPTS_DIR / "package").read_text()).chmod(0o700)
+            for name in ("local", "backup", "restore", "restore-host-content", "content-queries.sh"):
+                write("scripts/" + name, name)
+            for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
+                write("docs/" + name + ".md", name)
+            write("docs/发行包使用.md", "[交付清单](交付清单格式.md)")
+            write("backend/go.mod", "module hiops\n\ngo 1.26.0\n")
+            write("backend/internal/httpx/info.go", "package httpx\nvar BuildTime, BuildVersion string\n")
+            write("backend/tools/genapitypes/main.go", 'package main\nimport "fmt"\nfunc main(){fmt.Println("{}")}')
+            for name in ("hiops", "hiops-agent", "hiops-upgrader"):
+                write("backend/cmd/" + name + "/main.go", '''package main
+import ("fmt"; "hiops/internal/httpx")
+func main(){
+    fmt.Println("程序版本:", httpx.BuildVersion)
+    fmt.Println("构建时间:", httpx.BuildTime)
+    fmt.Println("数据库结构版本: v1")
+    fmt.Println("  --config file")
+}''')
+            write("npm", "#!/bin/sh\nexit 0\n").chmod(0o700)
+            git = ["git", "-C", src]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=test", "-c", "user.email=test@example.org",
+                                  "commit", "-qm", "fixture", "--no-gpg-sign"], check=True)
+            subprocess.run(git + ["worktree", "add", "-q", "--detach", tree], check=True)
+            commit = subprocess.check_output(git + ["rev-parse", "HEAD"]).strip()
+            env = dict(os.environ, PATH=str(src) + os.pathsep + os.environ["PATH"], candidate="9.9.9.9")
+            proc = subprocess.run([tree / "scripts/package", out, "1.2.3"], cwd=tree, env=env,
+                                  text=True, capture_output=True, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            manifest = json.loads((out / "release.json").read_bytes())
+            self.assertEqual(manifest["version"], "1.2.3.0")
+            archive = out / "hiops-1.2.3-linux-amd64.tar.gz"
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), manifest["sha256"])
+            with tarfile.open(archive) as bundle:
+                self.assertEqual(bundle.extractfile("hiops/REVISION").read().strip(), commit)
+                self.assertEqual(bundle.extractfile("hiops/docs/交付清单格式.md").read().decode(), "交付清单格式")
+                self.assertIn("(docs/交付清单格式.md)", bundle.extractfile("hiops/README.md").read().decode())
+                binary = bundle.extractfile("hiops/bin/hiops").read()
+                self.assertEqual(hashlib.sha256(binary).hexdigest(), manifest["binarySha256"])
 
     def test_platform_upgrade_rejects_untrusted_digest_before_startup(self):
         with tempfile.TemporaryDirectory() as d:
