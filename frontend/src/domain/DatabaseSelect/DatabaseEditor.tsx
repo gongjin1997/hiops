@@ -152,6 +152,7 @@ export function DatabaseEditor({ env, original, declaredName, onClose, onSaved, 
       // 同名连接可被多个产品和部署模板直接引用，列表、选择器和规划一起重读。
       for (const queryKey of [
         [env.id, 'database-connections'],
+        [env.id, 'apps', 'step-types'],
         [env.id, 'delivery', 'site-plan'],
         [env.id, 'delivery', 'project'],
         [env.id, 'delivery', 'precheck'],

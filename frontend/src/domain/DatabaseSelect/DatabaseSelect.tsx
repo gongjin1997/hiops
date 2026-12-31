@@ -1,8 +1,7 @@
 import type { CandidateListResponse, CandidateItem } from '@/api/schema'
 import { RemoteSelect, type RemoteSelectSingleProps } from '@/kit'
-import { usePermissions } from '@/lib/auth'
 import { envApi } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
 import L from './messages.json'
 
 type Props = Pick<
@@ -20,7 +19,6 @@ type Props = Pick<
 
 /** 连接名只在当前环境有效。部署模板和交付清单都按名称引用。 */
 export function DatabaseSelect({ env, value, onChange, ...rest }: Props) {
-  const canRegister = usePermissions(env).all('env.settings:read', 'env.settings:write')
   return (
     <RemoteSelect<CandidateItem>
       {...rest}
@@ -35,21 +33,7 @@ export function DatabaseSelect({ env, value, onChange, ...rest }: Props) {
         )
         return { ...page, items: page.items.map((c) => ({ ...c, id: c.name })) }
       }}
-      emptyHint={
-        <>
-          {L.noConnection}
-          {canRegister && (
-            <a
-              href={`/console/admin/environments/${enc(env)}/database-connections`}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={L.newTab}
-            >
-              {L.register}
-            </a>
-          )}
-        </>
-      }
+      emptyHint={L.noConnection}
       value={value || undefined}
       onChange={(name) => {
         if (name) onChange?.(name)

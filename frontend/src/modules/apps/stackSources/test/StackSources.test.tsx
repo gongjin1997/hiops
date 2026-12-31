@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 
 import { TestShell } from '@/testing/shell'
+import { fieldEl } from '@/testing/field'
+import { msg } from '@/i18n'
+import DB from '@/domain/DatabaseSelect/databaseMessages.json'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
@@ -61,6 +64,7 @@ const previews: StackParameterPreviewRequest[] = []
 const writes: Record<string, unknown>[] = []
 type Stub = {
   sql?: boolean
+  emptyDatabase?: boolean
   access?: string[]
   preview?: (r: StackParameterPreviewRequest) => Response | Promise<Response>
   write?: () => Response
@@ -70,13 +74,14 @@ function mount(stub: Stub = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'a', class: 'test' }, { id: 'b' }])
+  client.setQueryData(envKeys.list, [{ id: 'a', name: '样例环境', class: 'test' }, { id: 'b' }])
   client.setQueryData(authKeys.me, { user: { id: 'reader' } })
   client.setQueryData(authKeys.navigation('a'), {
     environmentId: stub.env ?? 'a',
     permissions: stub.access ?? permissions,
   })
   client.setQueryData(authKeys.navigation('b'), { environmentId: 'b', permissions: [] })
+  let registered = !stub.emptyDatabase
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init: RequestInit) => {
@@ -91,13 +96,26 @@ function mount(stub: Stub = {}) {
         writes.push(JSON.parse(String(init.body)))
         return stub.write?.() ?? Response.json({ id: 'memory' }, { status: 202 })
       }
+      if (path === base + '/database-connections' && init.method === 'POST') {
+        registered = true
+        return Response.json(
+          { id: 'conn', revision: 1, name: JSON.parse(String(init.body)).name },
+          { status: 201 },
+        )
+      }
       if (path.endsWith('/database-connections/candidates'))
-        return Response.json({ items: [{ id: 'conn', name: 'order-db' }] })
+        return Response.json({ items: registered ? [{ id: 'conn', name: 'order-db' }] : [] })
       if (path.endsWith('/step-types'))
         return Response.json({
           items: [
             { type: 'startStep', displayName: '开始', available: true, inputFields: [] },
-            { type: 'sqlTool', displayName: '数据库脚本', available: true, inputFields: [] },
+            {
+              type: 'sqlTool',
+              displayName: '数据库脚本',
+              available: registered,
+              unavailableReason: registered ? undefined : '尚未登记',
+              inputFields: [],
+            },
           ],
         })
       if (path === choices)
@@ -340,4 +358,37 @@ it('SQL 参数在部署时直接选择连接，提交名称不传编号和模板
   fireEvent.click(submit())
   await screen.findByText('内存回执')
   expect(writes[0].parameters).toEqual({ region: 'order-db' })
+})
+
+it('部署前可在原表单登记第一条连接，重新检查步骤并保留其他输入，不自动部署', async () => {
+  mount({
+    sql: true,
+    emptyDatabase: true,
+    access: [read, execute, 'env.settings:read', 'env.settings:write'],
+  })
+  const add = await screen.findByRole('button', { name: DB.add })
+  expect(submit().disabled).toBe(true)
+  const name = document.querySelector<HTMLInputElement>('#stack-name')!
+  fireEvent.change(name, { target: { value: 'order-service' } })
+  fireEvent.click(add)
+  const dialog = await screen.findByRole('dialog')
+  const fields = {
+    name: 'order-db',
+    host: 'pg.example.test',
+    dbname: 'orders',
+    username: 'app',
+    password: 'test-input-only',
+  }
+  for (const [key, value] of Object.entries(fields))
+    fireEvent.change(fieldEl(key, dialog)!, { target: { value } })
+  fireEvent.click(within(dialog).getByRole('button', { name: msg.common.register }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await ready()
+  expect(calls.filter((p) => p.endsWith('/step-types'))).toHaveLength(2)
+  expect(writes).toEqual([])
+  expect(name.value).toBe('order-service')
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'order-db' })
+  expect(JSON.stringify(writes)).not.toContain(fields.password)
 })

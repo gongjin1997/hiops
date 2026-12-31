@@ -12,6 +12,7 @@ import { envKeys } from '@/lib/env'
 import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../../api'
 import R from '../../planMessages.json'
+import DB from '@/domain/DatabaseSelect/messages.json'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
@@ -603,7 +604,7 @@ describe('工程参数的部署规划与服务候选', () => {
     await act(async () => {
       qc.setQueryData(key, databasePlan)
     })
-    fireEvent.click(await screen.findByRole('button', { name: R.databaseRegister }))
+    fireEvent.click(await screen.findByRole('button', { name: DB.declared }))
     const editor = await screen.findByRole('dialog')
     expect(fieldEl('name', editor)?.value).toBe('业务库')
     expect(fieldEl('name', editor)?.readOnly).toBe(true)
@@ -626,7 +627,7 @@ describe('工程参数的部署规划与服务候选', () => {
       },
     ])
     expect(reads.filter((p) => p.includes('/site/plan'))).toHaveLength(1)
-    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
+    expect(screen.queryByRole('button', { name: DB.declared })).toBeNull()
     expect(screen.getByRole('button', { name: P.databasePlan(0) })).toBeTruthy()
     expect(screen.queryByText(R.databaseMissing)).toBeNull()
     expect(JSON.stringify(qc.getQueriesData({}))).not.toContain(values.password)
@@ -643,7 +644,7 @@ describe('工程参数的部署规划与服务候选', () => {
         ],
       })
     })
-    fireEvent.click(await screen.findByRole('button', { name: R.databaseRegister }))
+    fireEvent.click(await screen.findByRole('button', { name: DB.declared }))
     const menu = within(await screen.findByRole('menu'))
     expect(menu.queryByText('批量')).toBeNull()
     fireEvent.click(menu.getByText('报表'))
@@ -656,7 +657,7 @@ describe('工程参数的部署规划与服务候选', () => {
       })
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
+    expect(screen.queryByRole('button', { name: DB.declared })).toBeNull()
     expect(writes).toEqual([])
   })
   async function openDatabase(readOnly = false) {
@@ -667,7 +668,7 @@ describe('工程参数的部署规划与服务候选', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: P.databasePlan(1) }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
+    expect(screen.queryByRole('button', { name: DB.declared })).toBeNull()
     expect(dialog.getByText(R.databaseAll)).toBeTruthy()
     expect(dialog.getByText(['orders', 'stock'].join(msg.common.listSep))).toBeTruthy()
     return { ...ctx, dialog, key }

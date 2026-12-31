@@ -20,7 +20,8 @@ import {
 } from '../api'
 import { parameterInput, parameterRows, type ParameterRow } from '../parameterDisplay'
 import { labelOf } from '@/lib/status'
-import { DatabaseBindings, RegisterDeclaredDatabase, type DatabaseDraft } from './DatabaseBindings'
+import { RegisterConnection } from '@/domain/DatabaseSelect/RegisterConnection'
+import { DatabaseBindings, type DatabaseDraft } from './DatabaseBindings'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
 import { projectAllows, planRows, type PlanRow } from '../util'
@@ -448,7 +449,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           {canWrite &&
             missing.length > 0 &&
             perms.all('env.settings:read', 'env.settings:write') && (
-              <RegisterDeclaredDatabase key={JSON.stringify(target)} env={env} names={missing} />
+              <RegisterConnection key={JSON.stringify(target)} env={env} names={missing} />
             )}
         </>
       ) : canWrite && planReady && suggested?.length ? (
