@@ -4,6 +4,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"hiops/cmd/hiops/cli"
 )
 
 func TestLANAcceptsOnlyOnLinkPeers(t *testing.T) {
@@ -16,7 +18,7 @@ func TestLANAcceptsOnlyOnLinkPeers(t *testing.T) {
 	if err := raw.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	listener := newSubnetListener(raw, &net.IPNet{IP: loopback, Mask: net.CIDRMask(32, 32)})
+	listener := cli.NewSubnetListener(raw, &net.IPNet{IP: loopback, Mask: net.CIDRMask(32, 32)})
 	for _, ip := range []net.IP{net.IPv4(127, 0, 0, 2), loopback} {
 		conn, err := net.DialTCP("tcp4", &net.TCPAddr{IP: ip}, raw.Addr().(*net.TCPAddr))
 		if err != nil {

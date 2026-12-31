@@ -159,7 +159,7 @@ func Run(args []string, stdout io.Writer) error {
 	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		return err
 	}
-	options, err := configuredPlatform(cfg, sec)
+	options, err := ConfiguredPlatform(cfg, sec)
 	if err != nil {
 		return err
 	}

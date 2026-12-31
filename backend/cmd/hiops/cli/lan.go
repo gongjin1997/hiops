@@ -5,8 +5,8 @@ import (
 	"net"
 )
 
-// NewSubnetListenerForTest wraps a listener so only peers on subnet are accepted.
-func NewSubnetListenerForTest(l net.Listener, subnet *net.IPNet) net.Listener {
+// NewSubnetListener wraps a listener so only peers on subnet are accepted.
+func NewSubnetListener(l net.Listener, subnet *net.IPNet) net.Listener {
 	return subnetListener{Listener: l, subnet: subnet}
 }
 
@@ -46,7 +46,7 @@ func listenLAN(host, port string) (net.Listener, error) {
 			if err != nil {
 				return nil, err
 			}
-			return subnetListener{Listener: l, subnet: subnet}, nil
+			return NewSubnetListener(l, subnet), nil
 		}
 	}
 	return nil, fmt.Errorf("HIOPS_SERVER_LAN_IP %s 未分配给本机接口", host)

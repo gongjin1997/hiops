@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"hiops/cmd/hiops/cli"
 	"hiops/internal/conf"
 	"hiops/internal/software"
 )
@@ -30,7 +31,7 @@ func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
 	t.Setenv("HIOPS_DATABASE_URL", "")
 	t.Setenv("DATABASE_URL", "")
 	var out bytes.Buffer
-	if err := run([]string{"api"}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL") {
+	if err := cli.Run([]string{"api"}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL") {
 		t.Fatal("expected the startup database configuration error", err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -63,8 +64,8 @@ func TestStageDirFromYAMLOnlyUsedByDownloadStage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("conf.Load failed: %v", err)
 	}
-	if _, err := configuredPlatform(cfg, sec); err != nil {
-		t.Fatalf("configuredPlatform failed: %v", err)
+	if _, err := cli.ConfiguredPlatform(cfg, sec); err != nil {
+		t.Fatalf("cli.ConfiguredPlatform failed: %v", err)
 	}
 	workspace, release, err := software.NewDownloadStage()
 	if err != nil {
@@ -86,7 +87,7 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := run([]string{"admin", "config", "check", "--config", yamlPath}, &out); err != nil {
+	if err := cli.Run([]string{"admin", "config", "check", "--config", yamlPath}, &out); err != nil {
 		t.Fatalf("hiops admin config check failed: %v", err)
 	}
 	text := out.String()
@@ -115,7 +116,7 @@ func TestAdminConfigCheckFailsWhenRequiredFieldsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := run([]string{"admin", "config", "check", "--config", emptyYAML}, &out); err == nil {
+	if err := cli.Run([]string{"admin", "config", "check", "--config", emptyYAML}, &out); err == nil {
 		t.Fatal("expected admin config check to fail when database and credential_key are missing")
 	}
 
@@ -125,13 +126,13 @@ func TestAdminConfigCheckFailsWhenRequiredFieldsMissing(t *testing.T) {
 	if err := os.WriteFile(onlyDBYAML, []byte("database:\n  url_file: \""+dbFile+"\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"admin", "config", "check", "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+	if err := cli.Run([]string{"admin", "config", "check", "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
 		t.Fatalf("expected missing credential key error, got: %v", err)
 	}
 	// Issue 11: serve, api, and worker startup MUST also refuse to start without credential_key_file.
 	for _, mode := range []string{"serve", "api", "worker"} {
 		out.Reset()
-		if err := run([]string{mode, "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+		if err := cli.Run([]string{mode, "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
 			t.Fatalf("expected %s startup without credential key to fail with config hint, got: %v", mode, err)
 		}
 	}

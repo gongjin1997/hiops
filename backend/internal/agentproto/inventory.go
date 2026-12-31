@@ -49,9 +49,9 @@ const MaxInventoryEntries = 4096
 func CollectLocalInventory() InventorySnapshot {
 	out := InventorySnapshot{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCount: runtime.NumCPU()}
 	if runtime.GOOS == "linux" {
-		out.MemoryBytes = localMemory(os.DirFS("/proc"))
+		out.MemoryBytes = LocalMemory(os.DirFS("/proc"))
 		out.Disks, out.DiskBytes = localDisks(os.DirFS("/proc"))
-		out.Processes = localProcesses(os.DirFS("/proc"))
+		out.Processes = LocalProcesses(os.DirFS("/proc"))
 	}
 	out.Interfaces = localInterfaces()
 	return out
@@ -157,10 +157,8 @@ func localInterfaces() []HostInterface {
 	return out
 }
 
-func LocalMemoryForTest(proc fs.FS) int64       { return localMemory(proc) }
-func LocalProcessesForTest(proc fs.FS) []string { return localProcesses(proc) }
-
-func localMemory(proc fs.FS) int64 {
+// LocalMemory returns total RAM in bytes, or zero when /proc is unavailable.
+func LocalMemory(proc fs.FS) int64 {
 	file, err := proc.Open("meminfo")
 	if err != nil {
 		return 0
@@ -180,7 +178,8 @@ func localMemory(proc fs.FS) int64 {
 	return 0
 }
 
-func localProcesses(proc fs.FS) []string {
+// LocalProcesses lists distinct process names visible in the supplied /proc filesystem.
+func LocalProcesses(proc fs.FS) []string {
 	entries, err := fs.ReadDir(proc, ".")
 	if err != nil {
 		return nil

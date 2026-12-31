@@ -16,10 +16,10 @@ func TestLocalInventoryReadsOnlyFixedFields(t *testing.T) {
 		"sys/comm":  {Data: []byte("not-a-process\n")},
 		"meminfo":   {Data: []byte("MemTotal: 524288 kB\n")},
 	}
-	if got := agentproto.LocalProcessesForTest(proc); !reflect.DeepEqual(got, []string{"fixture-worker", "health-daemon"}) {
+	if got := agentproto.LocalProcesses(proc); !reflect.DeepEqual(got, []string{"fixture-worker", "health-daemon"}) {
 		t.Fatalf("process names: %v", got)
 	}
-	if got := agentproto.LocalMemoryForTest(proc); got != 536870912 {
+	if got := agentproto.LocalMemory(proc); got != 536870912 {
 		t.Fatalf("memory bytes = %d", got)
 	}
 }

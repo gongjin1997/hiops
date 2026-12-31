@@ -21,6 +21,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/cmd/hiops/cli"
 	"hiops/internal/app"
 	"hiops/internal/conf"
 )
@@ -87,9 +88,9 @@ security:
 	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		t.Fatalf("ValidateRequiredForRun failed: %v", err)
 	}
-	opts, err := configuredPlatform(cfg, sec)
+	opts, err := cli.ConfiguredPlatform(cfg, sec)
 	if err != nil {
-		t.Fatalf("configuredPlatform failed: %v", err)
+		t.Fatalf("cli.ConfiguredPlatform failed: %v", err)
 	}
 	srv, err := app.New(context.Background(), db, opts)
 	if err != nil {
