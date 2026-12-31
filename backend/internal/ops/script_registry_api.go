@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 	"strings"
@@ -39,7 +38,6 @@ type ScriptRegistryAPI struct {
 	Routes *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
-	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 }
 
 type ScriptList struct {
@@ -51,7 +49,7 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
-	scriptread.Register(reg, a.ProjectAuth, a.OpenEnvDB)
+	scriptread.Register(reg, a.ProjectAuth, a.Ops.DB)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
@@ -61,12 +59,7 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (a ScriptRegistryAPI) begin(w http.ResponseWriter, r *http.Request, readOnly bool) (*sql.Tx, bool) {
-	db, err := a.OpenEnvDB(r.Context(), r.PathValue("environment"))
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return nil, false
-	}
-	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: readOnly})
+	tx, err := a.Ops.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return nil, false

@@ -24,7 +24,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
@@ -65,12 +65,9 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
- ('m','台账名称','192.0.2.1','maintenance'),('other','missing','192.0.2.2','active')`); err != nil {
+	env := srv.DB
+	if _, err := env.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
+ ('main','m','台账名称','192.0.2.1','maintenance'),('main','other','missing','192.0.2.2','active')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,retired_at)

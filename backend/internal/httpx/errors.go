@@ -371,6 +371,15 @@ func AgentPollError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// ReadOneError 显式处理详情缺失，其余失败按只读请求处理。
+func ReadOneError(w http.ResponseWriter, r *http.Request, err error, missing string) {
+	if errors.Is(err, sql.ErrNoRows) {
+		Fail(w, http.StatusNotFound, missing)
+		return
+	}
+	ReadError(w, r, err)
+}
+
 func ReadError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Method != http.MethodGet || !queryCanceled(r, err) {
 		InternalError(w, err)

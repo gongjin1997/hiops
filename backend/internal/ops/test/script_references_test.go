@@ -1,7 +1,6 @@
 package ops_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -31,24 +30,25 @@ type refFixture struct {
 // command and a check that use it.
 func refSeed(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_scripts(id,script_name,script_status,registry_revision,sha256) VALUES
-     ('script-demo','demo','approved',7,repeat('a',64)),('same-digest','twin','approved',7,repeat('a',64));
-    INSERT INTO deploy_templates(id,current_version) SELECT 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
-    INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
-      SELECT 'tpl-'||lpad(i::text,3,'0'),'r','v2',true,CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,'[{"key":"PRIVATE_MARK"}]',
+	statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,script_status,registry_revision,sha256) VALUES
+     ('main','script-demo','demo','approved',7,repeat('a',64)),('main','same-digest','twin','approved',7,repeat('a',64));
+    INSERT INTO deploy_templates(environment_id,id,current_version) SELECT 'main', 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
+    INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+      SELECT 'main', 'tpl-'||lpad(i::text,3,'0'),'r','v2',true,CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,'[{"key":"PRIVATE_MARK"}]',
        '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"type":"script","config":{"scriptId":"script-demo"}}]',now(),now()
       FROM generate_series(1,221)i;
-    INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id)
-      VALUES ('a','tpl-221','v2','PRIVATE_MARK','script-demo'),('b','tpl-221','v2','duplicate','script-demo');
-    INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config)
-      VALUES ('a','tpl-221','v2','PRIVATE_MARK','script','{"scriptId":"script-demo","scriptArgs":{"k":"PRIVATE_MARK"}}')`)
+    INSERT INTO deploy_template_stack_commands(environment_id,id,template_id,template_version,command_name,script_id)
+      VALUES ('main','a','tpl-221','v2','PRIVATE_MARK','script-demo'),('main','b','tpl-221','v2','duplicate','script-demo');
+    INSERT INTO deploy_template_stack_checks(environment_id,id,template_id,template_version,name,check_type,config)
+      VALUES ('main','a','tpl-221','v2','PRIVATE_MARK','script','{"scriptId":"script-demo","scriptArgs":{"k":"PRIVATE_MARK"}}')`)
 }
 
 func refSetup(t *testing.T) *refFixture {
 	t.Helper()
 	platform := testkit.Platform(t)
-	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), actor: "reader"}
-	envs := map[string]*sql.DB{"main": f.db, "foreign": testkit.AddEnvironment(t, platform, "foreign")}
+	testkit.AddEnvironment(t, platform, "main")
+	f := &refFixture{db: platform, mux: http.NewServeMux(), actor: "reader"}
+	testkit.AddEnvironment(t, platform, "foreign")
 	f.db.SetMaxOpenConns(1)
 	statusSQL(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
         ('reader','reader','reader','x',false),('reader2','reader2','reader2','x',false),('admin','admin','admin','x',true);
@@ -65,7 +65,7 @@ func refSetup(t *testing.T) *refFixture {
 			}
 			return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 		},
-		OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil },
+		Ops: &ops.Service{DB: f.db},
 	}.RegisterRoutes(f.mux)
 	return f
 }
@@ -139,7 +139,7 @@ func TestScriptReferencesPagesPostgres(t *testing.T) {
 func TestScriptReferencesVersionsPostgres(t *testing.T) {
 	f := refSetup(t)
 	const step = `[{"key":"a","type":"script","config":{"scriptId":"script-demo"}}]`
-	statusSQL(t, f.db, `INSERT INTO deploy_templates(id,current_version) VALUES('model','v3')`)
+	statusSQL(t, f.db, `INSERT INTO deploy_templates(environment_id,id,current_version) VALUES('main','model','v3')`)
 	for _, v := range [][3]string{
 		{"v1", "First", step}, {"v2", "Past", `[{"key":"a","type":"script","disable":true,"config":{"scriptId":"script-demo"}}]`},
 		{"v3", "Current", `[{"key":"a","type":"script","config":{"scriptId":"other"}}]`}, {"v4", "Fourth", "[]"}, {"v5", "Fifth", "[]"},
@@ -147,19 +147,19 @@ func TestScriptReferencesVersionsPostgres(t *testing.T) {
 		{"v6", "Sixth", `[{"key":"a","type":"script","config":{"scriptName":"script-demo","scriptDigest":"script-demo","params":{"scriptId":"script-demo"}}},
 			{"key":"b","type":"sleepStep","config":{"scriptId":"script-demo"}}]`},
 	} {
-		statusSQL(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
- VALUES('model',$1,$1,true,$2,'[]',$3,now(),now())`, v[0], v[1], v[2])
+		statusSQL(t, f.db, `INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+ VALUES('main','model',$1,$1,true,$2,'[]',$3,now(),now())`, v[0], v[1], v[2])
 	}
-	statusSQL(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
- VALUES('model','replaced','v4',false,'Replaced','[]',$1,now(),now())`, step)
-	statusSQL(t, f.db, `INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id) VALUES
-        ('c1','model','v3','x','script-demo'),('c2','model','v5','x','script-demo'),
-        ('c3','model','absent','x','script-demo'),('c5','model','v6','x','script-demo-2');
-    INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config) VALUES
-        ('k1','model','v4','x','script','{"scriptId":"script-demo"}'),
-        ('k2','model','v5','x','script','{"scriptId":"script-demo"}'),
-        ('k3','model','v1','x','http','{"scriptId":"script-demo"}'),
-        ('k5','model','v6','x','script','{"scriptName":"script-demo","scriptArgs":{"scriptId":"script-demo"}}')`)
+	statusSQL(t, f.db, `INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+ VALUES('main','model','replaced','v4',false,'Replaced','[]',$1,now(),now())`, step)
+	statusSQL(t, f.db, `INSERT INTO deploy_template_stack_commands(environment_id,id,template_id,template_version,command_name,script_id) VALUES
+        ('main','c1','model','v3','x','script-demo'),('main','c2','model','v5','x','script-demo'),
+        ('main','c3','model','absent','x','script-demo'),('main','c5','model','v6','x','script-demo-2');
+    INSERT INTO deploy_template_stack_checks(environment_id,id,template_id,template_version,name,check_type,config) VALUES
+        ('main','k1','model','v4','x','script','{"scriptId":"script-demo"}'),
+        ('main','k2','model','v5','x','script','{"scriptId":"script-demo"}'),
+        ('main','k3','model','v1','x','http','{"scriptId":"script-demo"}'),
+        ('main','k5','model','v6','x','script','{"scriptName":"script-demo","scriptArgs":{"scriptId":"script-demo"}}')`)
 	base := refPath + "?q=model&limit=1"
 	path := base
 	for i, want := range []string{"First step", "Past step", "Current command", "Fourth check", "Fifth command,check"} {

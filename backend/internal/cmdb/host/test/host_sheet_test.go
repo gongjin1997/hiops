@@ -174,10 +174,10 @@ func TestHostSheetBatchIdentityPostgres(t *testing.T) {
 func TestHostSheetSelectedRowsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	path := "/api/v1/environments/" + h.EnvID + "/hosts"
-	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,labels) VALUES
- ('first','first','192.0.2.4','active','{}'),
- ('other','other','192.0.2.5','active','{"bad":7}'),
- ('last','last','192.0.2.6','active','{}')`); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,labels) VALUES
+ ($1,'first','first','192.0.2.4','active','{}'),
+ ($1,'other','other','192.0.2.5','active','{"bad":7}'),
+ ($1,'last','last','192.0.2.6','active','{}')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	// 未选中的主机标签损坏，不应影响表头或其他主机。
@@ -201,7 +201,7 @@ func TestHostSheetReplacedHostPostgres(t *testing.T) {
 	path := "/api/v1/environments/" + h.EnvID + "/hosts/import"
 	seed := func(id string) {
 		t.Helper()
-		if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES($1,'orders','192.0.2.9','active')`, id); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES($1,$2,'orders','192.0.2.9','active')`, h.EnvID, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -211,7 +211,7 @@ func TestHostSheetReplacedHostPostgres(t *testing.T) {
 	if p.Updated != 1 {
 		t.Fatalf("preview: %+v", p)
 	}
-	if _, err := h.EnvDB().Exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id='before'`); err != nil {
+	if _, err := h.DB.Exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE environment_id=$1 AND id='before'`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	seed("after")

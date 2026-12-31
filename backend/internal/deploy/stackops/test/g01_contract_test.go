@@ -3,7 +3,6 @@ package stackops_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,7 +110,6 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, errors.New("synthetic stop after decode") },
 	}
 	svc.RegisterRoutes(mux)
 

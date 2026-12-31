@@ -36,13 +36,8 @@ func (d *Download) Write(ctx context.Context, dst io.Writer) error {
 }
 
 func (e Executor) Download(ctx context.Context, env, actor, run, id string) (*Download, error) {
-	tx, err := e.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	d := &Download{}
-	err = store.InEnvironment(ctx, tx, env, func() error {
+	err := store.Write(ctx, e.DB, func(tx *sql.Tx) error {
 		b, err := lookup(ctx, tx, env, id)
 		if err != nil {
 			return err
@@ -86,9 +81,6 @@ func (e Executor) Download(ctx context.Context, env, actor, run, id string) (*Do
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrDenied
-	}
-	if err == nil {
-		err = tx.Commit()
 	}
 	if err != nil {
 		_ = d.Close()

@@ -25,7 +25,7 @@ type ContainerDeployExecutor struct {
 	DB                *sql.DB
 	CredentialKey     string
 	SiteService       *site.Service
-	LoadParamSnapshot func(ctx context.Context, snapshotID, versionID, serviceName string) (map[string]string, error)
+	LoadParamSnapshot func(ctx context.Context, envID, snapshotID, versionID, serviceName string) (map[string]string, error)
 }
 
 func (e *ContainerDeployExecutor) Type() string       { return "containerDeploy" }
@@ -162,7 +162,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		if e.LoadParamSnapshot == nil {
 			return execution.DispatchResult{}, errors.New("未挂载参数快照加载器，无法解密容器部署参数")
 		}
-		loaded, perr := e.LoadParamSnapshot(ctx, strings.TrimSpace(in.ParamSnapshotID), in.VersionID, in.ServiceName)
+		loaded, perr := e.LoadParamSnapshot(ctx, envID, strings.TrimSpace(in.ParamSnapshotID), in.VersionID, in.ServiceName)
 		if perr != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载容器部署参数快照失败: %w", perr)
 		}

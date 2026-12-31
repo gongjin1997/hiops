@@ -128,7 +128,6 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
@@ -417,10 +416,10 @@ func TestSubmissionContracts(t *testing.T) {
 	action := props("ActionRequest")
 	wantAction := map[string]string{
 		"planItemId": "string", "stepKey": "string", "reason": "string",
-		"confirmEnvironment": "string", "forceReinstallServices": "array", "useLatestParams": "boolean",
+		"confirmEnvironment": "string", "useLatestParams": "boolean",
 		"batchSize": "integer", "maxConcurrency": "integer", "overallTimeoutSeconds": "integer", "failureTolerancePercent": "integer",
 		"expectedProjectUpdatedAt": "string", "expectedExecutionRevision": "string",
-		"expectedTransferTargetId": "string", "expectedTransferAttemptCount": "integer",
+		"expectedPrerequisiteTargetId": "string", "expectedPrerequisiteAttemptCount": "integer",
 		"expectedAttemptCount": "integer", "expectedExecutionRunId": "string", "expectedVerifyRunId": "string",
 	}
 	for key, kind := range wantAction {
@@ -434,10 +433,12 @@ func TestSubmissionContracts(t *testing.T) {
 			t.Errorf("unexpected ActionRequest field %q", key)
 		}
 	}
-	reinstall, _ := action["forceReinstallServices"].(map[string]any)
-	item, _ := reinstall["items"].(map[string]any)
-	if item["type"] != "string" {
-		t.Error("ActionRequest.forceReinstallServices must contain service names")
+	for _, schema := range []string{"CreateProjectRequest", "UpdateProjectConfigRequest"} {
+		reinstall, _ := props(schema)["forceReinstallServices"].(map[string]any)
+		item, _ := reinstall["items"].(map[string]any)
+		if reinstall["type"] != "array" || item["type"] != "string" {
+			t.Errorf("%s.forceReinstallServices must contain service names", schema)
+		}
 	}
 	if len(props("ExecutionCreateStep")) != 6 ||
 		len(props("StepPolicy")) != 9 || len(props("OpsCommandRequest")) != 11 ||
@@ -459,7 +460,6 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	admin := loginOpsUser(t, srv.Handler(nil), "admin", pass)
 	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "read")
 	iam := srv.IAM
@@ -477,7 +477,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}})
 	ex := execution.NewService(execution.Options{DB: db, Registry: registry, Routes: routes, ProjectAuth: iam.Project})
 	ex.RegisterRoutes(mux)
-	jobsapi.NewService(jobsapi.Options{ControlDB: db, OpenEnvDB: srv.Envs.Open, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
+	jobsapi.NewService(jobsapi.Options{DB: db, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
 	workflow.NewService(workflow.Options{DB: db, Routes: routes, ProjectAuth: iam.Project}).RegisterRoutes(mux)
 	h := audit.RequestContextMiddleware(mux)
 	const base = "/api/v1/environments/main/"

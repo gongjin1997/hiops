@@ -72,17 +72,8 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	if _, ok := perm.ParseMemberLevel(member); !ok {
 		return ErrDenied
 	}
-	var bound bool
-	if err := tx.QueryRowContext(ctx, "SELECT "+registered, s.Env).Scan(&bound); err != nil {
-		return err
-	}
-	if !bound {
-		return ErrUnavailable
-	}
 	return nil
 }
-
-const registered = `EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`
 
 const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $1
  THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
@@ -94,7 +85,7 @@ func (s Source) Load(ctx context.Context, ref string) (string, error) {
 		return "", ErrUnavailable
 	}
 	var data []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM delivery_files WHERE key=$2 AND `+eligible+` AND EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$3 AND namespace=current_schema())`, maxBytes, key, s.Env).Scan(&data)
+	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM delivery_files WHERE environment_id=$3 AND key=$2 AND `+eligible, maxBytes, key, s.Env).Scan(&data)
 	if err != nil || !utf8.Valid(data) {
 		return "", ErrUnavailable
 	}
@@ -115,7 +106,7 @@ func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int
 			return i, ErrUnavailable
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT key FROM delivery_files WHERE key=ANY($2::text[]) AND `+eligible+` ORDER BY key FOR SHARE`, maxBytes, pq.Array(keys))
+	rows, err := tx.QueryContext(ctx, `SELECT key FROM delivery_files WHERE environment_id=$3 AND key=ANY($2::text[]) AND `+eligible+` ORDER BY key FOR SHARE`, maxBytes, pq.Array(keys), s.Env)
 	if err != nil {
 		return 0, err
 	}

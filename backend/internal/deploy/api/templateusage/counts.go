@@ -13,17 +13,17 @@ type Version struct{ TemplateID, Version string }
 
 // StackCounts counts the stacks started from each version of the templates,
 // directly or as a member of a run group. A stack counts once per version.
-func StackCounts(ctx context.Context, tx *sql.Tx, ids []string) (map[Version]int64, error) {
+func StackCounts(ctx context.Context, tx *sql.Tx, env string, ids []string) (map[Version]int64, error) {
 	counts := map[Version]int64{}
 	if len(ids) == 0 {
 		return counts, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT template_id,version,count(*) FROM (
-  SELECT id,template_id,template_version AS version FROM deploy_stacks WHERE template_id=ANY($1::text[])
+  SELECT id,template_id,template_version AS version FROM deploy_stacks WHERE environment_id=$1 AND template_id=ANY($2::text[])
   UNION
   SELECT s.id,m->>'templateId',m->>'templateVersion' FROM deploy_stacks s CROSS JOIN LATERAL jsonb_array_elements(s.members) m
-   WHERE m->>'templateId'=ANY($1::text[])
- ) used GROUP BY template_id,version`, pq.Array(ids))
+   WHERE s.environment_id=$1 AND m->>'templateId'=ANY($2::text[])
+ ) used GROUP BY template_id,version`, env, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}

@@ -108,7 +108,7 @@ func readRegistrationScripts(ctx context.Context, tx *sql.Tx, id string, lock bo
 // Take the same lock as native script writers before rechecking current IAM.
 // Lock the subject and membership until the environment and control rows commit.
 func (t registrationTarget) lock(ctx context.Context, tx *sql.Tx, actor registrationActor) error {
-	if err := store.InEnvironment(ctx, tx, t.env, func() error { return store.LockScripts(ctx, tx, false) }); err != nil {
+	if err := store.LockScripts(ctx, tx, t.env, false); err != nil {
 		return err
 	}
 	return actor.lock(ctx, tx, t.env, perm.PermOpsScriptWrite)

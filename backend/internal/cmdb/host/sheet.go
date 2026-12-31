@@ -117,7 +117,7 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	}
 	hosts, err := readHosts(r.Context(), scope.DB, scope.Env, ids, false)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	a.send(w, r, scope, "", func(table sheet.Table, tree topology.Directory) ([]byte, error) {
@@ -135,10 +135,10 @@ func (a API) template(w http.ResponseWriter, r *http.Request) {
 
 // send 读出基础数据和业务拓扑，做好表格发出去。
 func (a API) send(w http.ResponseWriter, r *http.Request, scope envapi.Scope, suffix string, build func(sheet.Table, topology.Directory) ([]byte, error)) {
-	master, err := masterdata.Load(r.Context(), scope.DB)
+	master, err := masterdata.Load(r.Context(), scope.DB, scope.Env)
 	var tree topology.Directory
 	if err == nil {
-		tree, err = topology.Load(r.Context(), scope.DB)
+		tree, err = topology.Load(r.Context(), scope.DB, scope.Env)
 	}
 	var book []byte
 	table := hostTable(master, tree)
@@ -146,7 +146,7 @@ func (a API) send(w http.ResponseWriter, r *http.Request, scope envapi.Scope, su
 		book, err = build(table, tree)
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	table.Send(w, suffix, book)
@@ -171,7 +171,7 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 			addresses[i] = canonicalIP(address)
 			batch = batch && row.Values["id"] == ""
 		}
-		in.byName, in.taken, err = SheetHosts(e.ctx, tx, names, addresses)
+		in.byName, in.taken, err = SheetHosts(e.ctx, tx, scope.Env, names, addresses)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
@@ -186,7 +186,7 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 // SheetHosts 只锁定表内引用的在用主机，主机表格和进程表格按同一规则解析名称。
-func SheetHosts(ctx context.Context, tx *sql.Tx, names, addresses []string) (map[string]string, map[string]bool, error) {
+func SheetHosts(ctx context.Context, tx *sql.Tx, env string, names, addresses []string) (map[string]string, map[string]bool, error) {
 	byName, taken := make(map[string]string), make(map[string]bool)
 	if len(names) == 0 && len(addresses) == 0 {
 		return byName, taken, nil
@@ -198,8 +198,8 @@ func SheetHosts(ctx context.Context, tx *sql.Tx, names, addresses []string) (map
 		}
 		byName[name], taken[address] = id, true
 		return nil
-	}, `SELECT id,name,address FROM cmdb_hosts h WHERE `+hostref.InUse("h")+`
- AND (name=ANY($1) OR address=ANY($2)) ORDER BY id FOR SHARE`, pq.Array(names), pq.Array(addresses))
+	}, `SELECT id,name,address FROM cmdb_hosts h WHERE h.environment_id=$1 AND `+hostref.InUse("h")+`
+ AND (name=ANY($2) OR address=ANY($3)) ORDER BY id FOR SHARE`, env, pq.Array(names), pq.Array(addresses))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -89,8 +89,8 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
 		var name string
-		if err := tx.QueryRowContext(r.Context(), `UPDATE env_api_call_rules SET deleted_at=now(),deleted_by=$2,credentials_encrypted=''
- WHERE id=$1 AND deleted_at IS NULL RETURNING name`, id, scope.Actor.ID).Scan(&name); err != nil {
+		if err := tx.QueryRowContext(r.Context(), `UPDATE env_api_call_rules SET deleted_at=now(),deleted_by=$3,credentials_encrypted=''
+ WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING name`, scope.Env, id, scope.Actor.ID).Scan(&name); err != nil {
 			return err
 		}
 		return scope.Audit(r.Context(), tx, "deploy.api_call_rule.delete", id, map[string]any{"name": name})

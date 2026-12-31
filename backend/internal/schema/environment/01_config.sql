@@ -2,7 +2,8 @@
 
 -- 数据字典。
 CREATE TABLE config_dictionaries (
- id text PRIMARY KEY,
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
  namespace text NOT NULL CHECK (namespace IN ('platform','delivery')),
  parent_code varchar(512),
  item_type text NOT NULL DEFAULT '',
@@ -20,18 +21,20 @@ CREATE TABLE config_dictionaries (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_by text,
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (namespace, code),
+ UNIQUE (environment_id, namespace, code),
  CHECK (parent_code IS DISTINCT FROM code),
- FOREIGN KEY (namespace, parent_code) REFERENCES config_dictionaries (namespace, code)
-   ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
+ FOREIGN KEY (environment_id, namespace, parent_code) REFERENCES config_dictionaries (environment_id, namespace, code)
+   ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+ PRIMARY KEY (environment_id, id)
 );
-CREATE INDEX ON config_dictionaries (namespace, parent_code);
-CREATE INDEX ON config_dictionaries (namespace, order_num DESC NULLS LAST, created_at DESC, code);
+CREATE INDEX ON config_dictionaries (environment_id, namespace, parent_code);
+CREATE INDEX ON config_dictionaries (environment_id, namespace, order_num DESC NULLS LAST, created_at DESC, code);
 
 -- 基础数据：企业下有区域，区域下有安全域。
 CREATE TABLE config_master_data (
- id text PRIMARY KEY,
- parent_id text REFERENCES config_master_data ON DELETE RESTRICT,
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
+ parent_id text,
  level text NOT NULL CHECK (level IN ('enterprise','region','security_domain')),
  name text NOT NULL,
  code text NOT NULL DEFAULT '',
@@ -39,24 +42,30 @@ CREATE TABLE config_master_data (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK ((level = 'enterprise') = (parent_id IS NULL)),
- UNIQUE (id, parent_id),
- CONSTRAINT config_master_data_name UNIQUE NULLS NOT DISTINCT (parent_id, name)
+ UNIQUE (environment_id, id, parent_id),
+ CONSTRAINT config_master_data_name UNIQUE NULLS NOT DISTINCT (environment_id, parent_id, name),
+ PRIMARY KEY (environment_id, id),
+ FOREIGN KEY (environment_id, parent_id) REFERENCES config_master_data ON DELETE RESTRICT
 );
-CREATE UNIQUE INDEX config_master_data_code ON config_master_data (parent_id, code) NULLS NOT DISTINCT WHERE code <> '';
+CREATE UNIQUE INDEX config_master_data_code ON config_master_data (environment_id, parent_id, code) NULLS NOT DISTINCT WHERE code <> '';
 
 -- 标签用于显式覆盖。服务参数和环境参数不带标签。
 CREATE TABLE config_labels (
- id text PRIMARY KEY,
- name text NOT NULL CONSTRAINT config_labels_name UNIQUE,
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
+ name text NOT NULL,
  description text NOT NULL DEFAULT '',
  updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (environment_id, id),
+ CONSTRAINT config_labels_name UNIQUE (environment_id, name)
 );
 
 -- 配置项。敏感的值只存密文。
 CREATE TABLE config_items (
- id text PRIMARY KEY,
- label_id text REFERENCES config_labels ON DELETE RESTRICT,
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
+ label_id text,
  service_name text NOT NULL DEFAULT '' CHECK (length(service_name)<=128 AND (service_name='' OR label_id IS NULL)),
  key text NOT NULL,
  value text NOT NULL DEFAULT '',
@@ -67,11 +76,14 @@ CREATE TABLE config_items (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK (CASE WHEN sensitive THEN value = '' AND secret IS NOT NULL ELSE secret IS NULL END),
- CONSTRAINT config_items_key UNIQUE NULLS NOT DISTINCT (label_id, service_name, key)
+ CONSTRAINT config_items_key UNIQUE NULLS NOT DISTINCT (environment_id, label_id, service_name, key),
+ PRIMARY KEY (environment_id, id),
+ CONSTRAINT config_items_label_id_fkey FOREIGN KEY (environment_id, label_id) REFERENCES config_labels ON DELETE RESTRICT
 );
 
 -- 配置项的每次修改，只能加不能改。敏感的值不进历史。
 CREATE TABLE config_item_revisions (
+ environment_id text NOT NULL REFERENCES env_environments,
  item_id text,
  revision integer CHECK (revision>0),
  label_name text NOT NULL,
@@ -82,12 +94,13 @@ CREATE TABLE config_item_revisions (
  description text NOT NULL,
  updated_by text NOT NULL,
  updated_at timestamptz NOT NULL,
- PRIMARY KEY (item_id, revision)
+ PRIMARY KEY (environment_id, item_id, revision)
 );
 
 -- 配置文件。
 CREATE TABLE config_files (
- id text PRIMARY KEY,
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
  application text NOT NULL DEFAULT '',
  file_name text NOT NULL,
  current_version integer NOT NULL CHECK (current_version > 0),
@@ -95,26 +108,30 @@ CREATE TABLE config_files (
  updated_by text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (file_name)
+ CONSTRAINT config_files_file_name_key UNIQUE (environment_id, file_name),
+ PRIMARY KEY (environment_id, id)
 );
-CREATE INDEX ON config_files (application, file_name);
+CREATE INDEX ON config_files (environment_id, application, file_name);
 
 -- 配置文件的每个版本。
 CREATE TABLE config_file_revisions (
- file_id text REFERENCES config_files ON DELETE CASCADE,
+ environment_id text NOT NULL REFERENCES env_environments,
+ file_id text,
  revision integer CHECK (revision > 0),
  contents bytea NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- version_id text NOT NULL UNIQUE CHECK (version_id <> ''),
+ version_id text NOT NULL CHECK (version_id <> ''),
  content_encoding text NOT NULL DEFAULT 'sealed' CHECK (content_encoding IN ('sealed','utf8')),
  created_by text NOT NULL DEFAULT '',
- PRIMARY KEY (file_id, revision)
+ PRIMARY KEY (environment_id, file_id, revision),
+ FOREIGN KEY (environment_id, file_id) REFERENCES config_files ON DELETE CASCADE,
+ UNIQUE (environment_id, version_id)
 );
 
 -- 软件仓库里的制品，发布用的定下后不能改。
 CREATE TABLE software_artifacts (
- id text PRIMARY KEY,
- environment_id text NOT NULL CHECK (environment_id <> ''),
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
  artifact_type text NOT NULL CHECK (artifact_type IN ('release','kitting')),
  name text NOT NULL,
  version text NOT NULL,
@@ -131,7 +148,8 @@ CREATE TABLE software_artifacts (
  -- 上传时通过 UTF-8 文本检查的文件记录修改时间。其余文件不能用来分发文本。
  text_mtime_ns bigint,
  created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (environment_id, id)
 );
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
@@ -141,11 +159,13 @@ CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C")
 
 -- 内置交付文件库，地址写成 s3://delivery/<key>。内容不压缩，才能只读中间一段。
 CREATE TABLE delivery_files (
- key text COLLATE "C" PRIMARY KEY,
+ environment_id text NOT NULL REFERENCES env_environments,
+ key text COLLATE "C",
  contents bytea STORAGE EXTERNAL NOT NULL,
  sha256 bytea NOT NULL,
  updated_by text NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (environment_id, key)
 );
 
 CREATE FUNCTION hiops_deny_config_history_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -157,6 +177,7 @@ CREATE TRIGGER config_item_revisions_frozen BEFORE DELETE OR UPDATE ON config_it
 CREATE FUNCTION hiops_deny_config_revision_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF current_setting('hiops.key_rotate_rewrap', true) = 'on'
+    AND NEW.environment_id = OLD.environment_id
     AND NEW.file_id = OLD.file_id
     AND NEW.revision = OLD.revision
     AND NEW.version_id = OLD.version_id

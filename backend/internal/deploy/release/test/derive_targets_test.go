@@ -23,12 +23,9 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	seedReleaseConfig(t, s)
-	env, err := s.Envs.Open(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := s.DB
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at,host_asset_id)
  SELECT n,'main',n,'192.0.2.1',CASE WHEN n='pending' THEN '' ELSE 'hash-'||n END,
  CASE WHEN n='disabled' THEN now() END, CASE WHEN n='retired' THEN now() END,
@@ -47,8 +44,8 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
  SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
- ('maint-a','maint-a','192.0.2.1','maintenance'),('maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
+ ('main','maint-a','maint-a','192.0.2.1','maintenance'),('main','maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := s.ReleaseService()
@@ -157,14 +154,11 @@ func TestRollbackGroupsByPreviousReleasePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	seedReleaseConfig(t, s)
-	env, err := s.Envs.Open(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = env.Exec(`INSERT INTO config_files(id,file_name,current_version) VALUES('second','other.properties',1);
- INSERT INTO config_file_revisions(file_id,revision,contents,version_id,content_encoding) VALUES('second',1,'x=2','other','utf8')`); err != nil {
+	env := s.DB
+	if _, err = env.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','second','other.properties',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','second',1,'x=2','other','utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	// 制品相同，配置不同。不能按版本字符串合组或默认拿第一台节点的配置。

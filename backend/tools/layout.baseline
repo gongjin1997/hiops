@@ -8,4 +8,3 @@
 forwarder backend/cmd/hiops/cli 1
 forwarder backend/internal/agentproto 7
 forwarder backend/internal/httpx 1
-forwarder backend/internal/store 1

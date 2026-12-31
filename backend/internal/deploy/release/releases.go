@@ -30,7 +30,6 @@ import (
 type Service struct {
 	DB                  *sql.DB
 	Routes              *httpx.RouteRegistry
-	OpenEnvDB           func(context.Context, string) (*sql.DB, error)
 	SoftwarePackageRoot string
 	CredentialKey       string
 	ProjectAuth         httpx.ProjectAuth
@@ -162,27 +161,25 @@ config_version_id,status,operation,COALESCE(source_release_id,''),cancel_request
 }
 
 func loadReleaseNodes(ctx context.Context, tx *sql.Tx, r *ReleaseRecord) error {
-	return store.InEnvironment(ctx, tx, r.ProjectID, func() error {
-		nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
-			if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt,
-				&n.currentName, &n.Maintenance, &n.operation, &n.ReleaseBlockedReason, &n.RollbackReleaseID, &n.RollbackVersion); err != nil {
-				return err
-			}
-			if n.ReleaseBlockedReason == "" {
-				r.CanRetry = r.CanRetry || n.operation == "retry"
-				r.CanRollback = r.CanRollback || n.operation == "rollback"
-			}
-			if n.operation != "rollback" || n.ReleaseBlockedReason != "" {
-				n.RollbackReleaseID, n.RollbackVersion = "", ""
-			}
-			return nil
-		}, `SELECT t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at,
+	nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
+		if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt,
+			&n.currentName, &n.Maintenance, &n.operation, &n.ReleaseBlockedReason, &n.RollbackReleaseID, &n.RollbackVersion); err != nil {
+			return err
+		}
+		if n.ReleaseBlockedReason == "" {
+			r.CanRetry = r.CanRetry || n.operation == "retry"
+			r.CanRollback = r.CanRollback || n.operation == "rollback"
+		}
+		if n.operation != "rollback" || n.ReleaseBlockedReason != "" {
+			n.RollbackReleaseID, n.RollbackVersion = "", ""
+		}
+		return nil
+	}, `SELECT t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at,
        t.current_name,h.id IS NOT NULL,coalesce(t.operation,''),t.blocked_reason,coalesce(t.previous_release_id,''),coalesce(t.rollback_version,'')
- FROM release_task_options t LEFT JOIN cmdb_hosts h ON h.id=t.host_asset_id AND h.deleted_at IS NULL AND h.lifecycle='maintenance'
+ FROM release_task_options t LEFT JOIN cmdb_hosts h ON h.environment_id=t.environment_id AND h.id=t.host_asset_id AND h.deleted_at IS NULL AND h.lifecycle='maintenance'
  WHERE t.release_id=$1 AND t.environment_id=$2 ORDER BY t.queue_seq`, r.ID, r.ProjectID)
-		r.Nodes, r.NodeCount = nodes, len(nodes)
-		return err
-	})
+	r.Nodes, r.NodeCount = nodes, len(nodes)
+	return err
 }
 
 func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
@@ -310,20 +307,13 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 	var header []byte
 	var storageKind, storageLocation string
 	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
-	err := store.InEnvironment(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
+	err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
 	 CASE WHEN $3 THEN substring(body from 1 for $4) END
 	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
-			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header); err != nil {
-			return err
-		}
-		if needsHeader && storageKind == "local" {
-			var err error
-			header, err = readArtifactHeader(storageLocation, x.Size)
-			return err
-		}
-		return nil
-	})
+		Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header)
+	if err == nil && needsHeader && storageKind == "local" {
+		header, err = readArtifactHeader(storageLocation, x.Size)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		fe.Add("artifactId", "当前环境中找不到指定的制品")
 	} else if err != nil {
@@ -376,23 +366,16 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	if len(ids) == 0 {
 		return found, nil
 	}
-	err := store.InEnvironment(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,`+nodeAvailability+nodeMaintenanceFrom+`
-   WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
-		if err != nil {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var id string
+		var st releaseNodeState
+		if err := rows.Scan(&id, &st.name, &st.blocked, &st.maintenance); err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var st releaseNodeState
-			if err := rows.Scan(&id, &st.name, &st.blocked, &st.maintenance); err != nil {
-				return err
-			}
-			found[id] = st
-		}
-		return rows.Err()
-	})
+		found[id] = st
+		return nil
+	}, `SELECT n.id,n.name,`+nodeAvailability+nodeMaintenanceFrom+`
+   WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	return found, err
 }
 

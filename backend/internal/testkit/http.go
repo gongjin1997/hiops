@@ -41,9 +41,6 @@ func FreshDB(t testing.TB, dsn string) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if e := DropEnvironmentSchemas(admin, schema); e != nil {
-			t.Errorf("cleanup environment schemas: %v", e)
-		}
 		if _, e := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); e != nil {
 			t.Errorf("cleanup test schema: %v", e)
 		}

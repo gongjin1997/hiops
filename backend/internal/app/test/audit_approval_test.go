@@ -108,7 +108,7 @@ func TestAuditSigningAndSearchAcrossDomains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {

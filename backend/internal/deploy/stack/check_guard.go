@@ -27,9 +27,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, mode OpsRead) err
 	grants := []string{perm.PermDeployRecordRead}
 	if mode.locks() {
 		var name, class string
-		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e JOIN env_storages b
-            ON b.environment_id=e.id AND b.namespace=current_schema()
-            WHERE e.id=$1 FOR SHARE OF e,b`, s.Env).Scan(&name, &class)
+		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e WHERE e.id=$1 AND e.deleted_at IS NULL FOR SHARE`, s.Env).Scan(&name, &class)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrCheckDenied
 		}
@@ -86,7 +84,7 @@ func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error
 	if !d.Allowed {
 		return "", ErrCheckDenied
 	}
-	scripts, err := scriptRegistry(ctx, tx, b.Config, true)
+	scripts, err := scriptRegistry(ctx, tx, b.Env, b.Config, true)
 	if err != nil {
 		return "", err
 	}

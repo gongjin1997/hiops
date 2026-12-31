@@ -68,12 +68,12 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	at := today.AddDate(0, 0, -1).Add(10 * time.Hour)
 
 	t.Run("EqualTotalsDifferentIdentities", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "n02-identity")
+		env := u01CreateEnv(t, h, "n02-identity")
 		u01SeedExecRun(t, h.DB, env, "template", execution.KindTemplate, "shared", "succeeded", at)
 		u01SeedExecRun(t, h.DB, env, "sent", execution.KindOpsJob, "shared", "succeeded", at)
 		u01SeedExecRun(t, h.DB, env, "failed", execution.KindOpsJob, "shared", "failed", at)
-		u01SeedKernelOpsSubJob(t, db, "sub-pass", "sent", "success", at)
-		u01SeedKernelOpsSubJob(t, db, "sub-fail", "failed", "fail", at)
+		u01SeedKernelOpsSubJob(t, h.DB, env, "sub-pass", "sent", "success", at)
+		u01SeedKernelOpsSubJob(t, h.DB, env, "sub-fail", "failed", "fail", at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at,finished_at) VALUES
  ('manual',$1,'manual','failed',$2,$2),('periodic',$1,'periodic','timeout',$2,$2),
  ('stack-child',$1,'stack','failed',$2,$2)`, env, at)
@@ -104,7 +104,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	})
 
 	t.Run("CrossWindowLinksAndFilters", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "n02-window")
+		env := u01CreateEnv(t, h, "n02-window")
 		first := today.AddDate(0, 0, -13)
 		u01SeedRelease(t, h.DB, env, "outside", "failed", "", first.Add(-time.Microsecond))
 		u01SeedRelease(t, h.DB, env, "native", "failed", "", first)
@@ -135,7 +135,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	})
 
 	t.Run("WorkflowDetailAndCrossTypeChildren", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "n02-flow")
+		env := u01CreateEnv(t, h, "n02-flow")
 		u01Exec(t, h.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'tpl','sample',1)`, env)
 		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{"name":"sample","steps":[{"key":"step","kind":"deploy","release":{"name":"子发布","application":"u01-app","artifactId":"art-sub-release","configVersionId":"cfg-sub-release","nodeIds":["n1"]}}]}')`, env)
 		u01Exec(t, h.DB, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
@@ -166,11 +166,11 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	})
 
 	t.Run("UncappedStablePages", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "n02-paging")
+		env := u01CreateEnv(t, h, "n02-paging")
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at,started_at)
  SELECT 'run-'||lpad(n::text,4,'0'),$1,'ops_job','failed',$2::timestamptz-interval '30 days',$2 FROM generate_series(1,503)n`, env, at)
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
-SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin','job-'||n,$1,$1 FROM generate_series(1,501)n`, at)
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
+SELECT $1, 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin','job-'||n,$2,$2 FROM generate_series(1,501)n`, env, at)
 		q := n02Window(t, h, env, 7, 1004, 1004) + "&status=failed"
 		for offset := 0; offset <= 1200; offset += 200 {
 			p := n02List(t, h, env, q+fmt.Sprintf("&offset=%d&limit=200", offset))
@@ -191,7 +191,7 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 	})
 
 	t.Run("SelectedSources", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "n02-selected")
+		env := u01CreateEnv(t, h, "n02-selected")
 		u01SeedExecRun(t, h.DB, env, "verify", execution.KindDeliveryVerify, "project", "failed", at)
 		u01SeedExecRun(t, h.DB, env, "plan", execution.KindDeliveryPlan, "project", "succeeded", at)
 		u01SeedExecRun(t, h.DB, env, "container", execution.KindTemplate, "", "succeeded", at)
@@ -211,7 +211,7 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 	})
 
 	t.Run("SourceReadErrors", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "n02-errors")
+		env := u01CreateEnv(t, h, "n02-errors")
 		path := "/api/v1/environments/" + env + "/executions?status=failed"
 		u01Exec(t, h.DB, `ALTER TABLE observe_check_runs RENAME COLUMN trigger_type TO unavailable`)
 		res := h.DoRaw("GET", path, nil, nil)
@@ -237,7 +237,8 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 		if res.StatusCode != 500 {
 			t.Errorf("kernel read error got HTTP %d", res.StatusCode)
 		}
-		u01Exec(t, db, `ALTER TABLE ops_jobs RENAME COLUMN started_at TO unavailable`)
+		u01Exec(t, h.DB, `ALTER TABLE ops_jobs RENAME COLUMN started_at TO unavailable`)
+		defer u01Exec(t, h.DB, `ALTER TABLE ops_jobs RENAME COLUMN unavailable TO started_at`)
 		res = h.DoRaw("GET", path, nil, nil)
 		res.Body.Close()
 		if res.StatusCode != 500 {
@@ -246,10 +247,10 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 	})
 
 	t.Run("HistoricDetailsAndIDCollisions", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "n02-history")
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline) VALUES
- ('older','older','runscript','success','{}','initial-admin','older',$1::timestamptz-interval '30 days',$1),
- ('shared','shared','runscript','fail','{}','initial-admin','shared',$1,$1)`, at)
+		env := u01CreateEnv(t, h, "n02-history")
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline) VALUES
+ ($1,'older','older','runscript','success','{}','initial-admin','older',$2::timestamptz-interval '30 days',$2),
+ ($1,'shared','shared','runscript','fail','{}','initial-admin','shared',$2,$2)`, env, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at)
  VALUES('shared',$1,'manual','passed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "shared", execution.KindOpsJob, "", "succeeded", at)

@@ -480,8 +480,8 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	rows, err := mainEnvDB(t, s).Query(`SELECT relname FROM pg_class
+
+	rows, err := s.DB.Query(`SELECT relname FROM pg_class
  WHERE relnamespace=ANY(SELECT unnest(current_schemas(false))::regnamespace) AND relkind IN ('r','p') AND NOT relispartition ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +500,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	}
 	for _, name := range tables {
 		var any bool
-		if err := mainEnvDB(t, s).QueryRow("SELECT EXISTS(SELECT 1 FROM " + name + ")").Scan(&any); err != nil {
+		if err := s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM " + name + ")").Scan(&any); err != nil {
 			t.Fatal(err)
 		}
 		if any {
@@ -508,7 +508,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 		}
 	}
 	want := []string{
-		"audit_platform_logs", "env_environments", "env_storages",
+		"audit_platform_logs", "env_environments",
 		"iam_auth_settings", "iam_memberships", "iam_password_history", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {

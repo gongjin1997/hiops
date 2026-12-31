@@ -43,7 +43,7 @@ func TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres(t *testing.T) {
 	}
 
 	// 2) A copy has its own revision.
-	original := sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{
+	original := sampleproduct.SaveTemplate(t, h.DB, h.EnvID, deployapi.TemplateRecord{
 		ID: "order", Name: "erp-order-tpl", Version: "1.0.0",
 		Steps: []deployapi.TemplateStep{
 			{Key: "s1", Name: "准备阶段", Type: "startStep"},

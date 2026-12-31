@@ -191,9 +191,6 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 		request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 500, nil)
 	}()
 	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 201, &env)
-	if _, err := s.Envs.Open(ctx, env.ID); err != nil {
-		t.Fatal(err)
-	}
 	account := grantProjectionUser(t, h, admin, env.ID, "delete-operator", "operate")
 	member := loginProjectionUser(t, h, account.Username)
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": env.ID}, member, 200, nil)

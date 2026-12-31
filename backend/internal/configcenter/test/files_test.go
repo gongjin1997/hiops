@@ -25,12 +25,6 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB, err := s.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	adminSession := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(adminSession)); err != nil {
 		t.Fatal(err)
@@ -149,8 +143,8 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	}
 
 	// 修订从 1 开始，非法编号不得影响当前版本或历史。
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES($1,0,'invalid-revision','test','utf8')`, cfgID); err == nil {
+	if _, err := db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES('main',$1,0,'invalid-revision','test','utf8')`, cfgID); err == nil {
 		t.Fatal("accepted nonpositive revision")
 	}
 	if items := callAs(adminSession, http.MethodGet, "config-center/files/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any); len(items) != 3 {
@@ -231,7 +225,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Fatalf("revoked operator update status=%d, want 403/404", recRev.Code)
 	}
 	var finalVer int
-	if err := envDB.QueryRow(`SELECT current_version FROM config_files WHERE id=$1`, cfgID).Scan(&finalVer); err != nil || finalVer != 3 {
+	if err := db.QueryRow(`SELECT current_version FROM config_files WHERE environment_id='main' AND id=$1`, cfgID).Scan(&finalVer); err != nil || finalVer != 3 {
 		t.Fatalf("unauthorized writes mutated config version: got %d err=%v", finalVer, err)
 	}
 }

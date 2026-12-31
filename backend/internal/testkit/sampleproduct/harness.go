@@ -215,7 +215,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	t.Cleanup(func() { srv.Envs.Close() })
 
 	api, downloads := srv.Handler(nil), new(atomic.Int64)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -584,16 +583,6 @@ func (h *ClusterHarness) SeedInventory(t testing.TB, entry site.LiveInventoryEnt
 	testkit.InTx(t, h.Server.Sites.DB, func(tx *sql.Tx) error {
 		return h.Server.Sites.RecordExecutionSuccessTx(t.Context(), tx, entry)
 	})
-}
-
-// EnvDB returns the PostgreSQL handle scoped to the harness's random environment schema.
-func (h *ClusterHarness) EnvDB() *sql.DB {
-	h.T.Helper()
-	db, err := h.Server.Envs.Open(context.Background(), h.EnvID)
-	if err != nil {
-		h.T.Fatalf("OpenEnvironmentDB(%s): %v", h.EnvID, err)
-	}
-	return db
 }
 
 // AgentNames returns the host names of all enrolled ManagedAgents.

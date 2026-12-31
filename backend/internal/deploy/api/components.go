@@ -145,8 +145,8 @@ func scanComponent(row rowScanner) (ComponentRecord, error) {
 	return c, nil
 }
 
-func readComponent(ctx context.Context, q reader, id string) (ComponentRecord, error) {
-	return scanComponent(q.QueryRowContext(ctx, `SELECT `+componentColumns+` FROM deploy_components WHERE id=$1 AND deleted_at IS NULL`, id))
+func readComponent(ctx context.Context, q reader, env, id string) (ComponentRecord, error) {
+	return scanComponent(q.QueryRowContext(ctx, `SELECT `+componentColumns+` FROM deploy_components WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, env, id))
 }
 
 // component reads the component named in the path.
@@ -155,7 +155,7 @@ func (s *Service) component(w http.ResponseWriter, r *http.Request, level perm.L
 	if !ok {
 		return scope, ComponentRecord{}, false
 	}
-	c, err := readComponent(r.Context(), scope.db, r.PathValue("id"))
+	c, err := readComponent(r.Context(), scope.db, scope.env, r.PathValue("id"))
 	return scope, c, componentFound(w, r, err)
 }
 
@@ -199,14 +199,14 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	const match = ` FROM deploy_components WHERE deleted_at IS NULL AND NOT (disabled AND $2)
- AND ($1='' OR strpos(lower(name),lower($1))>0 OR strpos(lower(code),lower($1))>0) `
+	const match = ` FROM deploy_components WHERE environment_id=$1 AND deleted_at IS NULL AND NOT (disabled AND $3)
+ AND ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(code),lower($2))>0) `
 	out := ComponentList{Items: []ComponentRecord{}, Page: pg.Page, PageSize: pg.PageSize}
-	if err := tx.QueryRowContext(r.Context(), `SELECT count(*)`+match, pg.Query, usable).Scan(&out.Total); err != nil {
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*)`+match, scope.env, pg.Query, usable).Scan(&out.Total); err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT `+componentColumns+match+`ORDER BY seq DESC LIMIT $3 OFFSET $4`, pg.Query, usable, pg.PageSize, pg.Offset())
+	rows, err := tx.QueryContext(r.Context(), `SELECT `+componentColumns+match+`ORDER BY seq DESC LIMIT $4 OFFSET $5`, scope.env, pg.Query, usable, pg.PageSize, pg.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -331,7 +331,7 @@ func (s *Service) saveComponent(op string) http.HandlerFunc {
 		id, revision, status := store.UID(), int64(1), http.StatusCreated
 		if op == "update" {
 			id, status = r.PathValue("id"), http.StatusOK
-			old, err := readComponent(r.Context(), tx, id)
+			old, err := readComponent(r.Context(), tx, scope.env, id)
 			if !componentFound(w, r, err) || !componentRevision(w, in.Revision, old.Revision) {
 				return
 			}
@@ -341,7 +341,7 @@ func (s *Service) saveComponent(op string) http.HandlerFunc {
 			httpx.FailFields(w, issues)
 			return
 		}
-		if !scope.checkRepositoryFiles(w, r, tx, in.Steps) || !componentUnique(w, r, tx, id, in.ComponentInput) {
+		if !scope.checkRepositoryFiles(w, r, tx, in.Steps) || !componentUnique(w, r, tx, scope.env, id, in.ComponentInput) {
 			return
 		}
 		steps, err := encodeSteps(in.Steps)
@@ -349,11 +349,11 @@ func (s *Service) saveComponent(op string) http.HandlerFunc {
 			httpx.InternalError(w, err)
 			return
 		}
-		saved, err := scanComponent(tx.QueryRowContext(r.Context(), `INSERT INTO deploy_components(id,name,code,category,description,disabled,revision,steps,updated_by,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
- ON CONFLICT (id) DO UPDATE SET name=excluded.name,code=excluded.code,category=excluded.category,description=excluded.description,disabled=excluded.disabled,
+		saved, err := scanComponent(tx.QueryRowContext(r.Context(), `INSERT INTO deploy_components(environment_id,id,name,code,category,description,disabled,revision,steps,updated_by,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+ ON CONFLICT (environment_id,id) DO UPDATE SET name=excluded.name,code=excluded.code,category=excluded.category,description=excluded.description,disabled=excluded.disabled,
   revision=excluded.revision,steps=excluded.steps,updated_by=excluded.updated_by,updated_at=excluded.updated_at
- RETURNING `+componentColumns, id, in.Name, in.Code, in.Category, in.Description, in.Disabled, revision, string(steps), scope.actor.ID))
+ RETURNING `+componentColumns, scope.env, id, in.Name, in.Code, in.Category, in.Description, in.Disabled, revision, string(steps), scope.actor.ID))
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -364,10 +364,10 @@ func (s *Service) saveComponent(op string) http.HandlerFunc {
 	}
 }
 
-func componentUnique(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id string, in ComponentInput) bool {
+func componentUnique(w http.ResponseWriter, r *http.Request, tx *sql.Tx, env, id string, in ComponentInput) bool {
 	var code, name bool
-	err := tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_or(code=$2),false),coalesce(bool_or(name=$3),false)
- FROM deploy_components WHERE deleted_at IS NULL AND id<>$1`, id, in.Code, in.Name).Scan(&code, &name)
+	err := tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_or(code=$3),false),coalesce(bool_or(name=$4),false)
+ FROM deploy_components WHERE environment_id=$1 AND deleted_at IS NULL AND id<>$2`, env, id, in.Code, in.Name).Scan(&code, &name)
 	switch {
 	case err != nil:
 		httpx.InternalError(w, err)
@@ -406,11 +406,11 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	c, err := readComponent(r.Context(), tx, r.PathValue("id"))
+	c, err := readComponent(r.Context(), tx, scope.env, r.PathValue("id"))
 	if !componentFound(w, r, err) || version != 0 && !componentRevision(w, version, c.Revision) {
 		return
 	}
-	if _, err := (exactWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_components SET deleted_by=$2,deleted_at=now() WHERE id=$1`, c.ID, scope.actor.ID); err != nil {
+	if _, err := (exactWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_components SET deleted_by=$3,deleted_at=now() WHERE environment_id=$1 AND id=$2`, scope.env, c.ID, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

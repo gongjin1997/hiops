@@ -63,8 +63,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	// 建库和启动服务不占用调度测试的时间。HTTP 操作和直接推进共用同一截止时间。
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -76,7 +75,7 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	envExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,12 +93,12 @@ func TestSchedulePostgres(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "artifact-" + suffix, Env: "main", Name: "package", Version: suffix, Filename: "fixture", Content: body})
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "artifact-" + suffix, Env: "main", Name: "package", Version: suffix, Filename: "fixture", Content: body})
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,'main',$1,'fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	envExec(`INSERT INTO config_files(id,file_name,current_version) VALUES('settings','options',2)`)
+	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','settings','options',2)`)
 	for i := 1; i <= 2; i++ {
-		envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
+		envExec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
 	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{
@@ -444,18 +443,17 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	_, e = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('n','main','fixture','local','test')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec(`INSERT INTO config_files(id,file_name,current_version) VALUES('cfg','settings',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
+	_, e = s.DB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','cfg','settings',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "art", Env: "main", Name: "software", Version: "1", Filename: "file", Content: []byte("bytes")})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "art", Env: "main", Name: "software", Version: "1", Filename: "file", Content: []byte("bytes")})
 	input := releaseInput{Name: "并发验证", Application: "service", ArtifactID: "art", ConfigVersionID: "v1", NodeIDs: []string{"n"}}
 	const n = 16
 	start := make(chan struct{})
@@ -538,7 +536,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		t.Fatalf("version arbitration: %v", counts)
 	}
 	var versions, taskCount int
-	if e = envDB.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
+	if e = s.DB.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
 		t.Fatalf("versions=%d tasks=%d: %v", versions, taskCount, e)
 	}
 }
@@ -571,19 +569,15 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 	prodID := createEnv(prodName, "production")
 	stgID := createEnv(stgName, "staging")
 
-	// Seed minimal stack records in both env schemas so handleStackAction reaches the Z6 check cleanly.
+	// Seed minimal stack records in both environments so handleStackAction reaches the Z6 check cleanly.
 	for _, eid := range []string{prodID, stgID} {
-		envDB, err := s.Envs.Open(t.Context(), eid)
-		if err != nil {
-			t.Fatalf("open env %s: %v", eid, err)
-		}
-		if _, err := envDB.Exec(`WITH run AS (
+		if _, err := s.DB.Exec(`WITH run AS (
  INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status,inputs_json)
  VALUES('run-'||$1::text,$1,'template','tpl-z6','admin','failed',
         '{"templateId":"tpl-z6","templateVersion":"one","templateRevision":"r1"}')
  RETURNING id,actor,source_ref,inputs_json)
- INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
- SELECT 'stk-z6','stk-z6',source_ref,inputs_json->>'templateVersion',inputs_json->>'templateRevision',id,actor,now() FROM run`, eid); err != nil {
+ INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
+ SELECT $1, 'stk-z6','stk-z6',source_ref,inputs_json->>'templateVersion',inputs_json->>'templateRevision',id,actor,now() FROM run`, eid); err != nil {
 			t.Fatal(err)
 		}
 	}

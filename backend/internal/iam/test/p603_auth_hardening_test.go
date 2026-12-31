@@ -45,7 +45,6 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New failed (type=%T)", err)
 	}
-	t.Cleanup(func() { s.Envs.Close() })
 
 	siteStub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

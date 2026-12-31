@@ -29,8 +29,6 @@ import (
 type Service struct {
 	PrecheckMaxAge func() time.Duration
 	DB             *sql.DB
-	Trends         executions.TrendService
-	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
 	Routes         *httpx.RouteRegistry
 
 	ProjectAuth     httpx.ProjectAuth
@@ -205,8 +203,9 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 // The same snapshot determines both newly detected and recovered source episodes.
 var incidentSources = `WITH sources AS MATERIALIZED (
  SELECT 'node' AS kind,id AS source_id,name FROM node_agents n WHERE n.environment_id=$1 AND ` + hostref.NodeStale("n") + `
- AND NOT (id=ANY(coalesce($5::text[],ARRAY[]::text[])))
- UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
+ AND NOT (id=ANY(coalesce($2::text[],ARRAY[]::text[])))
+ UNION ALL SELECT 'job',id,name FROM ops_jobs WHERE ` + executions.StandaloneJobs + `
+ AND status='fail' AND started_at>=now()-interval '168 hours' AND started_at<now()
  UNION ALL SELECT 'release',id,name FROM release_records WHERE environment_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
  UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.environment_id=r.environment_id WHERE r.environment_id=$1 AND t.result_uncertain
  UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.environment_id,t.id)=(r.environment_id,r.template) WHERE r.environment_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
@@ -221,11 +220,11 @@ var incidentSources = `WITH sources AS MATERIALIZED (
  name=EXCLUDED.name
  ), recovered AS (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
- WHERE i.environment_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
+ WHERE i.environment_id=$1 AND i.source_resolved_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
  RETURNING i.id,i.revision,i.kind,i.source_id)
  INSERT INTO observe_incident_histories(incident,revision,actor,action,reason)
- SELECT id,revision,'worker','resolve',CASE WHEN kind='node' AND source_id=ANY($5::text[])
+ SELECT id,revision,'worker','resolve',CASE WHEN kind='node' AND source_id=ANY($2::text[])
  THEN '主机进入维护，暂停节点失联告警，维护结束后重新判断' ELSE '本轮观测已无该异常' END FROM recovered`
 
 func (s *Service) SyncIncidents(ctx context.Context, p string) error {
@@ -237,10 +236,6 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:incident:"+p); e != nil {
 		return e
 	}
-	ids, names, jobsRead, e := s.Trends.FailedJobsTx(ctx, tx, p)
-	if e != nil {
-		return e
-	}
 	// Maintenance pauses only node disconnect incidents. Do not alter heartbeat
 	// evidence, failed releases, failed jobs or service checks on the same host.
 	maintenance, err := hostref.MaintenanceNodes(ctx, tx, p, nil)
@@ -250,7 +245,7 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead, pq.Array(maintenance)); e != nil {
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(maintenance)); e != nil {
 		return incidentWriteFailure{e}
 	}
 	if e = tx.Commit(); e != nil {
@@ -292,22 +287,9 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 		if e = s.SyncIncidents(ctx, p); e != nil {
 			return e
 		}
-		if s.OpenEnvDB != nil {
-			envDB, err := s.OpenEnvDB(ctx, p)
-			if err != nil {
-				return err
-			}
-			if envDB != nil {
-				if _, err := envDB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); err != nil {
-					return err
-				}
-			}
-		}
 	}
-	if s.OpenEnvDB == nil {
-		if _, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); e != nil {
-			return e
-		}
+	if _, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); e != nil {
+		return e
 	}
 	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")
 	return e

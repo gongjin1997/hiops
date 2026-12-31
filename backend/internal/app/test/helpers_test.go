@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 
@@ -84,15 +82,6 @@ func New(ctx context.Context, db *sql.DB, opts Options) (*Server, error) {
 	return app.New(ctx, db, opts)
 }
 
-func mainEnvDB(t *testing.T, s *Server) *sql.DB {
-	t.Helper()
-	db, err := s.Envs.Open(t.Context(), store.InstalledEnvironment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
@@ -146,8 +135,6 @@ func environmentTestDB(t *testing.T) *sql.DB {
 	return testkit.FreshDB(t, dsn)
 }
 
-func environmentNamespace(base, id string) string { return store.EnvironmentNamespace(base, id) }
-
 func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	t.Helper()
 	db := environmentTestDB(t)
@@ -160,36 +147,6 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = s.Envs.Close()
-		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM env_storages")
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		var names []string
-		for rows.Next() {
-			var central, envID, namespace string
-			if err = rows.Scan(&central, &envID, &namespace); err != nil {
-				t.Error(err)
-				break
-			}
-			if namespace == environmentNamespace(central, envID) {
-				names = append(names, namespace)
-			}
-		}
-		if err = rows.Err(); err != nil {
-			t.Error(err)
-		}
-		if err = rows.Close(); err != nil {
-			t.Error(err)
-		}
-		for _, name := range names {
-			if _, err := db.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
-				t.Error(err)
-			}
-		}
-	})
 	mux := s.Handler(nil)
 	return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -289,15 +246,6 @@ func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envID
 	setFirstPassword(t, h, user, credential.TemporaryPassword, testEnvironmentPassword)
 	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+envID+"/members/"+credential.Account.ID, map[string]string{"level": level}, admin, 200, nil)
 	return credential.Account
-}
-
-func projectionSchema(t *testing.T, s *Server, envID string) string {
-	t.Helper()
-	var namespace string
-	if err := s.DB.QueryRow("SELECT namespace FROM env_storages WHERE environment_id=$1", envID).Scan(&namespace); err != nil {
-		t.Fatal(err)
-	}
-	return pq.QuoteIdentifier(namespace)
 }
 
 // provisionEnvironmentMember creates a local account through the administrator's requester,

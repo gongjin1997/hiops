@@ -91,7 +91,7 @@ func (in *InspectRequest) check() error {
 
 var selectHosts = `SELECT t.id,coalesce(n.id,''),CASE WHEN h.id IS NULL THEN 'gone' WHEN n.id IS NULL THEN 'none' WHEN n.disabled_at IS NOT NULL THEN 'disabled'
  WHEN ` + hostref.AgentResponding("n") + ` THEN 'online' ELSE 'offline' END
- FROM unnest($2::text[]) t(id) LEFT JOIN cmdb_hosts h ON h.id=t.id AND ` + hostref.InUse("h") + `
+ FROM unnest($2::text[]) t(id) LEFT JOIN cmdb_hosts h ON h.environment_id=$1 AND h.id=t.id AND ` + hostref.InUse("h") + `
  LEFT JOIN node_agents n ON n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL AND n.token_hash<>'' ORDER BY t.id`
 
 func (a API) inspect(w http.ResponseWriter, r *http.Request) {

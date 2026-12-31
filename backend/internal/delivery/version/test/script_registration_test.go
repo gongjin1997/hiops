@@ -118,7 +118,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	}
 
 	// Build and verify the in-memory registry only. No node or job is created.
-	tx, err := h.EnvDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := h.DB.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 		}
 		var name, account, sha string
 		var raw []byte
-		if err := h.EnvDB().QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE id=$1 AND script_status='approved'`, item.OpsScriptID).Scan(&name, &account, &sha, &raw); err != nil {
+		if err := h.DB.QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE environment_id=$1 AND id=$2 AND script_status='approved'`, h.EnvID, item.OpsScriptID).Scan(&name, &account, &sha, &raw); err != nil {
 			t.Fatal(err)
 		}
 		if name == "" || name != item.OpsScriptName || utf8.RuneCountInString(name) > 32 || !utf8.ValidString(name) || seen[name] || account != user || sha != item.SHA256 {
@@ -171,24 +171,11 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 
 func registrationSnapshot(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
-	var snap strings.Builder
-	for _, db := range []*sql.DB{h.DB, h.EnvDB()} {
-		queries := []string{"delivery_product_versions", "delivery_version_scripts", "delivery_version_script_links", "delivery_version_artifacts",
-			"delivery_version_services", "delivery_version_params", "delivery_version_files",
-			"audit_env_events WHERE action IN ('script.register.from_version','product_version.register_artifacts') AND outcome='success'",
-			"audit_platform_logs WHERE action='product_version.import' AND outcome='success'", "exec_runs"}
-		if db != h.DB {
-			queries = []string{"ops_scripts", "ops_script_registry_meta", "software_artifacts"}
-		}
-		for _, table := range queries {
-			var digest string
-			if err := db.QueryRow(`SELECT md5(coalesce(string_agg(row_to_json(r)::text,',' ORDER BY row_to_json(r)::text),'')) FROM (SELECT * FROM ` + table + `) r`).Scan(&digest); err != nil {
-				t.Fatal(table, err)
-			}
-			snap.WriteString(digest)
-		}
-	}
-	return snap.String()
+	return testkit.StateDigest(t, h.DB, "delivery_product_versions", "delivery_version_scripts", "delivery_version_script_links", "delivery_version_artifacts",
+		"delivery_version_services", "delivery_version_params", "delivery_version_files",
+		"audit_env_events WHERE action IN ('script.register.from_version','product_version.register_artifacts') AND outcome='success'",
+		"audit_platform_logs WHERE action='product_version.import' AND outcome='success'", "exec_runs",
+		"ops_scripts", "ops_script_registry_meta", "software_artifacts")
 }
 
 func TestVersionRegistrationBatchPostgres(t *testing.T) {
@@ -427,7 +414,7 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 			ids[item.ArtifactID] = true
 		}
 		var n int
-		if err := h.EnvDB().QueryRow("SELECT count(*) FROM software_artifacts WHERE environment_id=$1 AND artifact_type='kitting'", h.EnvID).Scan(&n); err != nil {
+		if err := h.DB.QueryRow("SELECT count(*) FROM software_artifacts WHERE environment_id=$1 AND artifact_type='kitting'", h.EnvID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n != len(ids) || copyID == "" || len(first) != got.Total || (pass == 0 && created != n) || (pass == 1 && created != 0) {
@@ -475,10 +462,10 @@ func TestImportIndependentOfEnvironmentsPostgres(t *testing.T) {
 	if _, err := h.Server.Versions.ImportManifestV2(t.Context(), req, uid, "script-writer", "user"); err == nil {
 		t.Fatal("an operator published a platform version")
 	}
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
 	var pv version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", req, 201, &pv)
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
 	assertNoRegistration(t, h, pv)
 	registrationAPI(t, operator.h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", nil, 200, nil)
 	assertRegistration(t, h, pv, "")
@@ -510,25 +497,25 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 		}
 	})
 	t.Run("artifactFailure", func(t *testing.T) {
-		execVersionFixture(t, h.EnvDB(), `CREATE FUNCTION fail_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
+		execVersionFixture(t, h.DB, `CREATE FUNCTION fail_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'private-marker'; END $$;
  CREATE TRIGGER fail_artifact BEFORE INSERT ON software_artifacts FOR EACH ROW EXECUTE FUNCTION fail_artifact()`)
 		registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 500, nil)
 		if registrationSnapshot(t, h) != before {
 			t.Fatal("artifact failure left script rows or success audit")
 		}
-		execVersionFixture(t, h.EnvDB(), `DROP TRIGGER fail_artifact ON software_artifacts`)
+		execVersionFixture(t, h.DB, `DROP TRIGGER fail_artifact ON software_artifacts`)
 	})
 	t.Run("skippedArtifact", func(t *testing.T) {
-		defer testkit.SkipWrite(t, h.EnvDB(), "INSERT", "software_artifacts")()
+		defer testkit.SkipWrite(t, h.DB, "INSERT", "software_artifacts")()
 		registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 500, nil)
 		if registrationSnapshot(t, h) != before {
 			t.Fatal("missing write left registration or success audit")
 		}
 	})
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
 	assertNoRegistration(t, h, pv)
 	registrationAPI(t, h, "POST", n06Scripts(other.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, &other, pv, "sample-runner")
@@ -544,17 +531,17 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 	if len(first.Items) != 4 {
 		t.Fatal("need four live bindings")
 	}
-	execVersionFixture(t, h.EnvDB(), `CREATE TABLE registration_fixture AS SELECT * FROM ops_scripts`)
+	execVersionFixture(t, h.DB, `CREATE TABLE registration_fixture AS SELECT * FROM ops_scripts`)
 	for i, tc := range []struct{ name, statement string }{
 		{"deleted", `DELETE FROM ops_scripts WHERE id=$1`},
 		{"revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`},
 		{"changed", `UPDATE ops_scripts SET content='private-marker' WHERE id=$1`},
-		{"ambiguousIdentity", `INSERT INTO ops_scripts(id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
-   SELECT 'other-script','conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
+		{"ambiguousIdentity", `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
+   SELECT environment_id,'other-script','conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer execVersionFixture(t, h.EnvDB(), `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
-			execVersionFixture(t, h.EnvDB(), tc.statement, first.Items[i].OpsScriptID)
+			defer execVersionFixture(t, h.DB, `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
+			execVersionFixture(t, h.DB, tc.statement, first.Items[i].OpsScriptID)
 			before := registrationSnapshot(t, h)
 			var view registeredView
 			registrationAPI(t, h, "GET", path, nil, 200, &view)
@@ -567,10 +554,10 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 			}
 		})
 	}
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "GET", path, nil, 500, nil)
 	registrationAPI(t, h, "POST", path+"/register", nil, 500, nil)
-	execVersionFixture(t, h.EnvDB(), `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
 }
 
 func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
@@ -587,8 +574,8 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 	if len(view.Items) != 4 || view.Items[3].OpsScriptName == "" || len([]rune(view.Items[3].ScriptName)) < 44 {
 		t.Fatal("long original name not preserved")
 	}
-	execVersionFixture(t, h.EnvDB(), `INSERT INTO ops_scripts(id,script_name,type,content,script_status)
-  VALUES('reserved',$1,'shell','private-marker','revoked')`, view.Items[3].OpsScriptName)
+	execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,script_status)
+  VALUES($1,'reserved',$2,'shell','private-marker','revoked')`, h.EnvID, view.Items[3].OpsScriptName)
 	before := registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {
@@ -624,7 +611,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 		}
 	}
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND b.registry_revision<=(SELECT revision FROM ops_script_registry_meta) AND
+	if err := h.DB.QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND b.registry_revision<=(SELECT revision FROM ops_script_registry_meta) AND
  a.execute_user=b.execute_user AND a.param_rules ? 'DB_PASSWORD' AND NOT (b.param_rules ? 'DB_PASSWORD')
  AND b.param_rules ? 'SERVICE_PORT_BASE' FROM ops_scripts a CROSS JOIN ops_scripts b WHERE a.id=$1 AND b.id=$2`, oldID, newID).Scan(&ok); err != nil || !ok {
 		t.Fatal("B01 rules or identity lost")
@@ -647,12 +634,12 @@ func TestArtifactRegistrationIndependentPostgres(t *testing.T) {
 
 	// Hold the script library writer lock for the entire operation. Software
 	// registration must still make progress and concurrent requests must converge.
-	hold, err := h.EnvDB().Begin()
+	hold, err := h.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hold.Rollback()
-	if err := store.LockScripts(t.Context(), hold, false); err != nil {
+	if err := store.LockScripts(t.Context(), hold, h.EnvID, false); err != nil {
 		t.Fatal(err)
 	}
 	const n = 6
@@ -676,7 +663,7 @@ func TestArtifactRegistrationIndependentPostgres(t *testing.T) {
 		}
 	}
 	var total, unique int
-	if err := h.EnvDB().QueryRow(`SELECT count(*),count(DISTINCT (name,version,digest)) FROM software_artifacts`).Scan(&total, &unique); err != nil || total == 0 || total != unique {
+	if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT (name,version,digest)) FROM software_artifacts`).Scan(&total, &unique); err != nil || total == 0 || total != unique {
 		t.Fatalf("concurrent registration count %d distinct %d err %v", total, unique, err)
 	}
 	assertNoRegistration(t, h, pv)
@@ -729,7 +716,7 @@ func TestVersionRegistrationConcurrentPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='script.register.from_version' AND environment_id=$1 AND resource_id=$2`, h.EnvID, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("expected one success audit", err)
 	}
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts`).Scan(&total); err != nil || total != 4 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM ops_scripts`).Scan(&total); err != nil || total != 4 {
 		t.Fatal("duplicate rows after concurrent registration")
 	}
 }
@@ -741,13 +728,16 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{SourcePath: rel}, 201, &pv)
 	_, uid := n06Account(t, h, "waiting-user", h.EnvID, "operate")
 	before := registrationSnapshot(t, h)
-	holder, err := h.EnvDB().Begin()
+	holder, err := h.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRow(`SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
+	if err := store.LockScripts(t.Context(), holder, h.EnvID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.QueryRow("SELECT pg_backend_pid()").Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)

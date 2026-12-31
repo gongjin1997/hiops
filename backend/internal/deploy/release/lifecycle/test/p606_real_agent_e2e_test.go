@@ -136,7 +136,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 
 	// Lightweight download hold gate used ONLY during the real Agent in-flight cancel test
 	// so whichever node claims the single maxConcurrentInstalls=1 slot first is deterministically

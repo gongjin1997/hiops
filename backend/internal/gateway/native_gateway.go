@@ -244,7 +244,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 func (s *NativeService) readGateway(w http.ResponseWriter, r *http.Request, missing string, read func(*sql.Tx) error) bool {
 	ctx := r.Context()
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		return store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error { return read(tx) })
+		return read(tx)
 	})
 	if missing != "" && errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, missing)
@@ -263,7 +263,7 @@ SELECT id, name, app_id, app_key, upstream_alias, router_id, method, fixed_path,
  need_authorize, auth_app_ids, enabled, is_default, revision,
  created_by, updated_by, created_at, updated_at,tags
 FROM gateway_rules
-WHERE rule_kind='api'`
+WHERE environment_id=$1 AND rule_kind='api'`
 
 func (r *UnifiedRuleView) scan(scan func(...any) error) error {
 	var pRaw []byte
@@ -283,7 +283,7 @@ const selectGatewayCalls = `
 SELECT c.id, c.rule_id, c.rule_name, c.caller_type, c.caller_id, c.app_id, c.method, c.request_path,
  c.status, c.upstream_status, c.elapsed_ms, c.outcome, c.created_at, c.ended_at
 FROM gateway_calls c
-WHERE true`
+WHERE c.environment_id=$1`
 
 func (c *UnifiedCallView) scan(scan func(...any) error) error {
 	if err := scan(
@@ -303,7 +303,7 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	ctx, p := r.Context(), r.PathValue("environment")
 	var list GatewayUpstreamList
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		if err := store.InEnvironment(ctx, tx, p, func() error { return list.load(ctx, tx) }); err != nil {
+		if err := list.load(ctx, tx, p); err != nil {
 			return err
 		}
 		defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
@@ -340,7 +340,7 @@ func (s *NativeService) writeGateway(w http.ResponseWriter, r *http.Request, c *
 		httpx.ChangeHTTP(w, err)
 		return false
 	}
-	err = store.InEnvironment(ctx, tx, env, func() error { return apply(tx) })
+	err = apply(tx)
 	if c.missing != "" && errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, c.missing)
 		return false
@@ -390,12 +390,12 @@ func (s *NativeService) writeUpstreamAPI(w http.ResponseWriter, r *http.Request)
 	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
 		if deleting {
 			c.action, c.target = "gateway.upstream.delete", id
-			return deleteUpstream(ctx, tx, id)
+			return deleteUpstream(ctx, tx, r.PathValue("environment"), id)
 		}
 		if creating {
 			c.action, status = "gateway.upstream.create", http.StatusCreated
 		}
-		err := saveUpstream(ctx, tx, id, actor.ID, in, &saved)
+		err := saveUpstream(ctx, tx, r.PathValue("environment"), id, actor.ID, in, &saved)
 		c.target = saved.Alias
 		return err
 	}) {
@@ -418,11 +418,11 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var preds []string
-	var args []any
+	args := []any{p}
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
 		args = append(args, v)
-		preds = append(preds, `(strpos(lower(name),lower($1))>0 OR strpos(lower(description),lower($1))>0
- OR strpos(lower(fixed_path),lower($1))>0 OR strpos(lower(app_key),lower($1))>0)`)
+		preds = append(preds, `(strpos(lower(name),lower($2))>0 OR strpos(lower(description),lower($2))>0
+ OR strpos(lower(fixed_path),lower($2))>0 OR strpos(lower(app_key),lower($2))>0)`)
 	}
 	if q.Has("tag") {
 		tag := strings.TrimSpace(q.Get("tag"))
@@ -487,7 +487,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 	}
 	result := GatewayRuleDetail{EnvID: p, CallerAppID: p}
 	if !s.readGateway(w, r, "接口规则不存在", func(tx *sql.Tx) error {
-		return result.Rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+" AND id=$1", id).Scan)
+		return result.Rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+" AND id=$2", p, id).Scan)
 	}) {
 		return
 	}
@@ -537,7 +537,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		var refFields httpx.FieldErrors
 		if in.Service != "" {
 			var enabled bool
-			err := tx.QueryRowContext(ctx, "SELECT enabled FROM gateway_upstreams WHERE alias=$1 FOR SHARE", in.Service).Scan(&enabled)
+			err := tx.QueryRowContext(ctx, "SELECT enabled FROM gateway_upstreams WHERE environment_id=$1 AND alias=$2 FOR SHARE", p, in.Service).Scan(&enabled)
 			if errors.Is(err, sql.ErrNoRows) {
 				defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
 				if err != nil {
@@ -553,7 +553,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.RouterID != "" {
 			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE `+routerSelector+` FOR SHARE)`, in.RouterID).Scan(&exists); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE `+routerSelector+` FOR SHARE)`, p, in.RouterID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
@@ -573,15 +573,15 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Default {
 			if _, err := tx.ExecContext(ctx, `
-UPDATE gateway_rules SET is_default=false,revision=revision+1,updated_by=$2,updated_at=clock_timestamp()
-WHERE rule_kind='api' AND is_default AND id<>$1`, id, a.ID); err != nil {
+UPDATE gateway_rules SET is_default=false,revision=revision+1,updated_by=$3,updated_at=clock_timestamp()
+WHERE environment_id=$1 AND rule_kind='api' AND is_default AND id<>$2`, p, id, a.ID); err != nil {
 				return err
 			}
 		}
 		values := []any{
 			id, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID,
 			in.Method, in.Path, pq.Array(in.QueryKeys), strictQuery, string(paramsJSON), desc,
-			isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, in.Enabled, in.Default, a.ID, pq.Array(in.Tags),
+			isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, in.Enabled, in.Default, a.ID, pq.Array(in.Tags), p,
 		}
 		if !update {
 			return store.RequireOne(tx.ExecContext(ctx, `
@@ -595,7 +595,7 @@ INSERT INTO gateway_rules (
  $7,$8,$9,$10,$11::jsonb,$12,
  $13,$14,$15,$16,$17,$18,$19,
  $20,$20,COALESCE($21::text[],'{}'),$22
-)`, append(values, p)...))
+)`, values...))
 		}
 		err := tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET
@@ -603,7 +603,7 @@ UPDATE gateway_rules SET
  method=$7, fixed_path=$8, query_keys=$9, strict_query_keys=$10, parameters=$11::jsonb, description=$12,
  is_limit=$13, per_minute=$14, per_hour=$15, per_day=$16, need_authorize=$17, enabled=$18, is_default=$19,
  updated_by=$20, updated_at=clock_timestamp(), tags=COALESCE($21::text[],tags), revision=revision+1
-WHERE rule_kind='api' AND id=$1 AND revision=$22
+WHERE rule_kind='api' AND id=$1 AND environment_id=$22 AND revision=$23
 RETURNING revision`, append(values, in.Revision)...).Scan(&rev)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpx.ReleaseConflict("接口已更新或删除，请刷新后重试")
@@ -627,7 +627,7 @@ func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
 		action: "gateway.rule.delete", target: id,
 	}
 	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `DELETE FROM gateway_rules WHERE rule_kind='api' AND id=$1 RETURNING id`, id).Scan(&id)
+		return tx.QueryRowContext(ctx, `DELETE FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND id=$2 RETURNING id`, r.PathValue("environment"), id).Scan(&id)
 	}) {
 		return
 	}
@@ -653,15 +653,15 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 	}
 	if !s.writeGateway(w, r, &c, func(tx *sql.Tx) error {
 		var revision int
-		if err := tx.QueryRowContext(ctx, "SELECT revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE", id).Scan(&revision); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND id=$2 FOR UPDATE", r.PathValue("environment"), id).Scan(&revision); err != nil {
 			return err
 		}
 		if revision != in.Revision {
 			return httpx.ReleaseConflict("接口已更新或删除，请刷新后重试")
 		}
 		return tx.QueryRowContext(ctx, `
- UPDATE gateway_rules SET need_authorize=$2,auth_app_ids=$3,updated_by=$4,revision=revision+1,updated_at=clock_timestamp()
- WHERE rule_kind='api' AND id=$1 RETURNING revision`, id, in.NeedAuthorize, pq.Array(in.AuthAppIDs), a.ID).Scan(&in.Revision)
+ UPDATE gateway_rules SET need_authorize=$3,auth_app_ids=$4,updated_by=$5,revision=revision+1,updated_at=clock_timestamp()
+ WHERE environment_id=$1 AND rule_kind='api' AND id=$2 RETURNING revision`, r.PathValue("environment"), id, in.NeedAuthorize, pq.Array(in.AuthAppIDs), a.ID).Scan(&in.Revision)
 	}) {
 		return
 	}
@@ -679,7 +679,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var preds []string
-	var args []any
+	args := []any{p}
 	if v := strings.TrimSpace(q.Get("ruleId")); v != "" {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("c.rule_id = $%d", len(args)))
@@ -740,7 +740,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.readGateway(w, r, "", func(tx *sql.Tx) error {
 		query, params := where, args
 		if before == "" {
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&resp.Total); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE c.environment_id=$1"+where, args...).Scan(&resp.Total); err != nil {
 				return err
 			}
 		} else {
@@ -774,7 +774,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var item UnifiedCallView
 	if !s.readGateway(w, r, "调用记录不存在", func(tx *sql.Tx) error {
-		return item.scan(tx.QueryRowContext(ctx, selectGatewayCalls+" AND c.id=$1", id).Scan)
+		return item.scan(tx.QueryRowContext(ctx, selectGatewayCalls+" AND c.id=$2", r.PathValue("environment"), id).Scan)
 	}) {
 		return
 	}
@@ -812,6 +812,18 @@ func authorizeExternalCaller(rule UnifiedRuleView, envAppID string, claims []str
 	return &httpx.ReleaseError{Status: 403, Message: "当前应用未获该对外接口调用授权"}
 }
 
+func dispatchFailure(w http.ResponseWriter, err error) {
+	var de dispatchError
+	switch {
+	case !errors.As(err, &de):
+		httpx.InternalError(w, err)
+	case de.status == http.StatusUnprocessableEntity:
+		httpx.FailField(w, "parameters", de.message)
+	default:
+		httpx.ChangeHTTP(w, &httpx.ReleaseError{Status: de.status, Message: de.message})
+	}
+}
+
 func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	minimum := perm.LevelRead
 	if r.Method == "POST" {
@@ -844,123 +856,76 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var rule UnifiedRuleView
-	var dest *url.URL
-	var timeout time.Duration
-	var callID string
-	var callHeaders http.Header
-	var httpErr error
-	var validation httpx.FieldErrors
-	var retryAfter int
-	var allowHeader string
+	// An explicit ID wins over the app key and name. The default is local to this environment.
+	err := rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+`
+ AND (($2='default' AND is_default) OR ($2<>'default' AND (id=$2 OR app_key=$2 OR name=$2)))
+ ORDER BY (id=$2) DESC,(app_key=$2) DESC LIMIT 1`, p, ruleRef).Scan)
+	if err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	if !rule.Enabled {
+		httpx.Fail(w, http.StatusConflict, "接口规则已停用")
+		return
+	}
+	if err := authorizeExternalCaller(rule, p, r.Header.Values("X-Caller-App")); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	if strings.ToUpper(rule.Method) != r.Method {
+		w.Header().Set("Allow", strings.ToUpper(rule.Method))
+		httpx.Fail(w, http.StatusMethodNotAllowed, "方法与已登记规则不符")
+		return
+	}
+	dest, timeout, err := resolveTargetURL(ctx, tx, p, rule, r.Header)
+	if err != nil {
+		dispatchFailure(w, err)
+		return
+	}
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.FailField(w, "query", "查询参数无效")
+		return
+	}
+	if rule.StrictQueryKeys {
+		for k, v := range params {
+			if !slices.Contains(rule.QueryKeys, k) || len(v) != 1 || len(v[0]) > 2048 {
+				httpx.FailField(w, "query", "请求含未登记、重复或过长的查询参数")
+				return
+			}
+		}
+	}
+	mergedParams := dest.Query()
+	for key, values := range params {
+		mergedParams[key] = append(mergedParams[key], values...)
+	}
+	callHeaders := http.Header{"Accept": []string{"application/json, text/plain"}}
+	body, err = applyParameters(r, callHeaders, mergedParams, body, rule.Parameters)
+	if err != nil {
+		dispatchFailure(w, err)
+		return
+	}
+	dest.RawQuery = mergedParams.Encode()
+	dest.RawPath = ""
 
-	e = store.InEnvironment(ctx, tx, p, func() error {
-		// The same row supplies list, detail and invocation. Resolve explicit IDs before
-		// external keys or names. "default" follows the environment's current default.
-		err := rule.scan(tx.QueryRowContext(ctx, selectGatewayRules+`
- AND (($1='default' AND is_default) OR ($1<>'default' AND (id=$1 OR app_key=$1 OR name=$1)))
- ORDER BY (id=$1) DESC,(app_key=$1) DESC LIMIT 1`, ruleRef).Scan)
-		if errors.Is(err, sql.ErrNoRows) {
-			httpErr = sql.ErrNoRows
-			return nil
-		}
+	if rule.IsLimit {
+		retryAfter, err := reserveGatewayQuota(ctx, tx, p, rule, a.ID)
 		if err != nil {
-			return err
+			httpx.InternalError(w, err)
+			return
 		}
-
-		if !rule.Enabled {
-			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
-			return nil
+		if retryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			httpx.Fail(w, 429, "该账号的调用限额已用完")
+			return
 		}
-		if err := authorizeExternalCaller(rule, p, r.Header.Values("X-Caller-App")); err != nil {
-			httpErr = err
-			return nil
-		}
-		if strings.ToUpper(rule.Method) != r.Method {
-			allowHeader = strings.ToUpper(rule.Method)
-			httpErr = &httpx.ReleaseError{Status: 405, Message: "方法与已登记规则不符"}
-			return nil
-		}
-		dest, timeout, err = resolveTargetURL(ctx, tx, p, rule, r.Header)
-		if err != nil {
-			var de dispatchError
-			if errors.As(err, &de) {
-				httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
-				return nil
-			}
-			return err
-		}
-		params, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil {
-			validation.Add("query", "查询参数无效")
-			return nil
-		}
-		if rule.StrictQueryKeys {
-			allowed := map[string]bool{}
-			for _, k := range rule.QueryKeys {
-				allowed[k] = true
-			}
-			for k, v := range params {
-				if !allowed[k] || len(v) != 1 || len(v[0]) > 2048 {
-					validation.Add("query", "请求含未登记、重复或过长的查询参数")
-					return nil
-				}
-			}
-		}
-		mergedParams := dest.Query()
-		for k, vals := range params {
-			for _, v := range vals {
-				mergedParams.Add(k, v)
-			}
-		}
-		callHeaders = http.Header{"Accept": []string{"application/json, text/plain"}}
-		if len(rule.Parameters) > 0 {
-			body, err = applyParameters(r, callHeaders, mergedParams, body, rule.Parameters)
-			if err != nil {
-				var de dispatchError
-				if errors.As(err, &de) {
-					if de.status == http.StatusUnprocessableEntity {
-						validation.Add("parameters", de.message)
-						return nil
-					}
-					httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
-					return nil
-				}
-				return err
-			}
-		}
-		dest.RawQuery = mergedParams.Encode()
-		dest.RawPath = ""
-
-		if rule.IsLimit {
-			retryAfter, err = reserveGatewayQuota(ctx, tx, rule, a.ID)
-			if err != nil || retryAfter > 0 {
-				return err
-			}
-		}
-		callID = store.UID()
-		return store.RequireOne(tx.ExecContext(ctx, `
+	}
+	callID := store.UID()
+	if err := store.RequireOne(tx.ExecContext(ctx, `
 INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_type, caller_id, app_id, method, request_path)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			callID, p, rule.ID, rule.Name, callerType, a.ID, p, r.Method, dest.EscapedPath()))
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if validation.Any() {
-		httpx.FailFields(w, validation.List())
-		return
-	}
-	if retryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		httpx.Fail(w, 429, "该账号的调用限额已用完")
-		return
-	}
-	if httpErr != nil {
-		if allowHeader != "" {
-			w.Header().Set("Allow", allowHeader)
-		}
-		httpx.ChangeHTTP(w, httpErr)
+		callID, p, rule.ID, rule.Name, callerType, a.ID, p, r.Method, dest.EscapedPath())); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if e = tx.Commit(); e != nil {
@@ -990,29 +955,18 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 }
 
 func (s *NativeService) finishGatewayCall(ctx context.Context, environment, callID string, code, up int, delivered bool) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	statusText := "fail"
+	if delivered && code >= 200 && code < 400 {
+		statusText = "success"
 	}
-	defer tx.Rollback()
-	err = store.InEnvironment(ctx, tx, environment, func() error {
-		statusText := "fail"
-		if delivered && code >= 200 && code < 400 {
-			statusText = "success"
-		}
-		return store.RequireOne(tx.ExecContext(ctx, `
+	return store.RequireOne(s.DB.ExecContext(ctx, `
 UPDATE gateway_calls
 SET ended_at = statement_timestamp(),
-    status = $2,
-    upstream_status = NULLIF($3, 0),
+    status = $3,
+    upstream_status = NULLIF($4, 0),
     elapsed_ms = greatest(0, extract(epoch from statement_timestamp() - created_at) * 1000)::bigint,
-    outcome = $4
-WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText))
-	})
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+    outcome = $5
+WHERE environment_id=$1 AND id = $2 AND ended_at IS NULL`, environment, callID, code, up, statusText))
 }
 
 func (s *NativeService) callGateway(ctx context.Context, method, dest, call string, timeout time.Duration, extraHeaders http.Header, body []byte) (code, up int, kind string, out []byte) {

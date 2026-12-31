@@ -266,8 +266,8 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	}
 	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status,inputs_json)
  VALUES('run',$1,'template','tpl','initial-admin','succeeded','{"templateId":"tpl","templateVersion":"1","templateRevision":"rev"}')`, h.EnvID)
-	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
- VALUES('stack','instance','tpl','1','rev','run','initial-admin',now())`); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
+ VALUES($1,'stack','instance','tpl','1','rev','run','initial-admin',now())`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	record(site.ExternalSource{Kind: "deploy_stack", RunID: "run", ServiceName: "database"})

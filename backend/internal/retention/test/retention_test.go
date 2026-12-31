@@ -81,16 +81,16 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 
 func TestRetentionBatchAtomicPostgres(t *testing.T) {
 	db := testkit.Platform(t)
-	env := testkit.AddEnvironment(t, db, "east")
-	other := testkit.AddEnvironment(t, db, "west")
+	testkit.AddEnvironment(t, db, "east")
+	testkit.AddEnvironment(t, db, "west")
 	now := time.Now().UTC().Truncate(time.Second)
 	policy := retention.DefaultPolicy()
 	cutoff := now.AddDate(0, 0, -policy.GatewayCallDays)
-	if _, err := env.Exec(`INSERT INTO gateway_calls(id,created_at)
-		SELECT n::text,$1::timestamptz-make_interval(secs=>n) FROM generate_series(0,3) n`, cutoff); err != nil {
+	if _, err := db.Exec(`INSERT INTO gateway_calls(environment_id,id,created_at)
+		SELECT 'east', n::text,$1::timestamptz-make_interval(secs=>n) FROM generate_series(0,3) n`, cutoff); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.Exec(`INSERT INTO gateway_calls(id,created_at) VALUES('west',$1)`, cutoff.Add(-time.Hour)); err != nil {
+	if _, err := db.Exec(`INSERT INTO gateway_calls(environment_id,id,created_at) VALUES('west','west',$1)`, cutoff.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	// 第二批写成功审计时报错。该批删除必须回滚，已提交的第一批仍然要出现在报告中。
@@ -116,7 +116,7 @@ func TestRetentionBatchAtomicPostgres(t *testing.T) {
 	}
 	purge(2, true)
 	var ids string
-	if err := env.QueryRow(`SELECT string_agg(id,',' ORDER BY id) FROM gateway_calls`).Scan(&ids); err != nil || ids != "0,1" {
+	if err := db.QueryRow(`SELECT string_agg(id,',' ORDER BY id) FROM gateway_calls WHERE environment_id='east'`).Scan(&ids); err != nil || ids != "0,1" {
 		t.Fatalf("failed batch deleted records: %q %v", ids, err)
 	}
 	purge(1, false)
@@ -124,10 +124,10 @@ func TestRetentionBatchAtomicPostgres(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*),sum((detail->>'rows')::int) FROM audit_platform_logs WHERE resource_id='east:gateway_calls'`).Scan(&n, &rows); err != nil || n != 2 || rows != 3 {
 		t.Errorf("audit: %d %d %v", n, rows, err)
 	}
-	if err := other.QueryRow("SELECT count(*) FROM gateway_calls").Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRow("SELECT count(*) FROM gateway_calls WHERE environment_id='west'").Scan(&n); err != nil || n != 1 {
 		t.Errorf("other environment: %d %v", n, err)
 	}
-	if err := env.QueryRow("SELECT id FROM gateway_calls").Scan(&ids); err != nil || ids != "0" {
+	if err := db.QueryRow("SELECT id FROM gateway_calls WHERE environment_id='east'").Scan(&ids); err != nil || ids != "0" {
 		t.Errorf("cutoff: %q %v", ids, err)
 	}
 }

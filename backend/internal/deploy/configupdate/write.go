@@ -12,7 +12,6 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -87,63 +86,68 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 		return execution.ConfigChanges{}, err
 	}
 	result := execution.ConfigChanges{Count: len(batch.Rows)}
-	ids := make([]string, 0, len(batch.Rows))
-	if err = store.InEnvironment(ctx, tx, b.Env, func() error {
-		now, err := current(ctx, tx, batch.Rows, true)
-		var busy *pq.Error
-		if errors.As(err, &busy) && busy.Code == "55P03" {
-			return ErrConflict
-		}
-		if err != nil {
-			return err
-		}
-		for i, problem := range verify(batch.Rows, now) {
-			if problem != nil {
-				return rowError{i, problem}
-			}
-		}
-		for i, row := range batch.Rows {
-			id := row.ItemID
-			if row.Parameter != "" {
-				result.ParameterNames = append(result.ParameterNames, row.Parameter)
-				if now[i].ID != "" {
-					continue
-				}
-				id, err = configcenter.RegisterParameter(ctx, tx, row.Parameter, row.Value, b.Actor)
-				if errors.Is(err, sql.ErrNoRows) {
-					return rowError{i, ErrConflict}
-				}
-			} else {
-				err = configcenter.UpdateValue(ctx, tx, id, row.Value, b.Actor)
-			}
-			if err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		return configcenter.KeepRevision(ctx, tx, ids...)
-	}); err != nil {
+	if err = applyRows(ctx, tx, b, batch, &result); err != nil {
 		return execution.ConfigChanges{}, err
 	}
-	result.Changed = len(ids)
 	return result, audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
 		Action: "deploy.config.update", ResourceType: "config", ResourceID: targetID, Outcome: "success",
 		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": result.Count, "changed": result.Changed}})
 }
 
+func applyRows(ctx context.Context, tx *sql.Tx, b Binding, batch batch, result *execution.ConfigChanges) error {
+	ids := make([]string, 0, len(batch.Rows))
+	if err := configcenter.LockChanges(ctx, tx, b.Env); err != nil {
+		return err
+	}
+	now, err := current(ctx, tx, b.Env, batch.Rows, true)
+	var busy *pq.Error
+	if errors.As(err, &busy) && busy.Code == "55P03" {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	for i, problem := range verify(batch.Rows, now) {
+		if problem != nil {
+			return rowError{i, problem}
+		}
+	}
+	for i, row := range batch.Rows {
+		id := row.ItemID
+		if row.Parameter != "" {
+			result.ParameterNames = append(result.ParameterNames, row.Parameter)
+			if now[i].ID != "" {
+				continue
+			}
+			id, err = configcenter.RegisterParameter(ctx, tx, b.Env, row.Parameter, row.Value, b.Actor)
+			if errors.Is(err, sql.ErrNoRows) {
+				return rowError{i, ErrConflict}
+			}
+		} else {
+			err = configcenter.UpdateValue(ctx, tx, b.Env, id, row.Value, b.Actor)
+		}
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	result.Changed = len(ids)
+	return configcenter.KeepRevision(ctx, tx, b.Env, ids...)
+}
+
 // ValidateSnapshot 在重试前核对这一批还能不能执行。
-func ValidateSnapshot(ctx context.Context, control, db *sql.DB, key string, b Binding, input json.RawMessage) error {
+func ValidateSnapshot(ctx context.Context, db *sql.DB, key string, b Binding, input json.RawMessage) error {
 	batch, err := open(key, b, input)
 	if err != nil {
 		return err
 	}
-	if err = checkToken(ctx, control, b.Actor, batch.TokenID, false); err != nil {
+	if err = checkToken(ctx, db, b.Actor, batch.TokenID, false); err != nil {
 		return err
 	}
-	now, err := current(ctx, db, batch.Rows, false)
+	now, err := current(ctx, db, b.Env, batch.Rows, false)
 	if err != nil {
 		return err
 	}

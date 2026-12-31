@@ -127,15 +127,15 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	ctx := r.Context()
 	// Match the registry lock before selecting a digest.
 	// A concurrent new registration may supersede even an unchanged row.
-	if err := store.LockScripts(ctx, tx, true); err != nil {
+	if err := store.LockScripts(ctx, tx, src.env, true); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx) {
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) {
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)
-	script, err := ResolveCommandRegistration(ctx, tx, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
+	script, err := ResolveCommandRegistration(ctx, tx, src.env, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return

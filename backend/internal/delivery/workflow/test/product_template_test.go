@@ -66,7 +66,7 @@ if test ! -f "$path.attempt"; then touch "$path.attempt"; exit 1; fi`)
 		t.Fatalf("expected check to block output: status %s, %s", run.Status, run.ErrorMessage)
 	}
 	var n int
-	if err := h.EnvDB().QueryRow("SELECT count(*) FROM config_items WHERE key='DB_HOST'").Scan(&n); err != nil || n != 0 {
+	if err := h.DB.QueryRow("SELECT count(*) FROM config_items WHERE key='DB_HOST'").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("premature parameter: count=%d err=%v", n, err)
 	}
 	path := base + "/" + stack.ID

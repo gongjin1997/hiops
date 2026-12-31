@@ -73,7 +73,6 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -113,7 +112,7 @@ func newFixture(t *testing.T) *fixture {
 	registerName(t, admin)
 	t.Cleanup(func() {
 		var clean bool
-		err := admin.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_jobs)`).Scan(&clean)
+		err := admin.DB.QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_jobs)`).Scan(&clean)
 		if err != nil || !clean {
 			t.Error("unexpected execution state")
 		}
@@ -126,19 +125,10 @@ func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
  VALUES($1,$2,'demo-db','demo','unusable'::bytea,1,'fixture')`, store.UID(), h.EnvID)
 }
 
-// A second environment has its own tables, h.EnvDB() are those of the first.
-func environmentDB(t *testing.T, h *sampleproduct.ClusterHarness) *sql.DB {
-	t.Helper()
-	db, err := h.Server.Envs.Open(t.Context(), h.EnvID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
+// A second environment has its own tables, h.DB are those of the first.
 func file(t *testing.T, h *sampleproduct.ClusterHarness, key, value string) {
 	t.Helper()
-	testkit.SaveDeliveryFile(t, environmentDB(t, h), key, value)
+	testkit.SaveDeliveryFile(t, h.DB, h.EnvID, key, value)
 }
 func base(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -149,7 +139,7 @@ func template(file string) document {
 func state(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var hash string
-	if err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
+	if err := h.DB.QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM deploy_templates t),
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY seq) FROM deploy_template_versions t),
  (SELECT count(*) FROM audit_env_events WHERE action LIKE 'deploy.%' AND outcome='success'),
@@ -224,7 +214,7 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 		status         int
 	}{
 		{"revoke", `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`, 403},
-		{"remove", `DELETE FROM delivery_files WHERE key='migrations/upgrade.sql'`, 409},
+		{"remove", `DELETE FROM delivery_files WHERE environment_id='main' AND key='migrations/upgrade.sql'`, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -232,12 +222,12 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 			file(t, h, sampleKey, sampleBody)
 			url := base(h) + "/templates"
 			before := state(t, h)
-			tx, err := h.EnvDB().BeginTx(t.Context(), nil)
+			tx, err := h.DB.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+			if err = contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan int, 1)
@@ -328,7 +318,7 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 
 func TestSQLDispatchSourcePostgres(t *testing.T) {
 	h := newFixture(t).member
-	db := h.EnvDB()
+	db := h.DB
 	s := sqlfiles.Source{DB: db, Env: h.EnvID}
 	ref := sourcePrefix + sampleKey
 	file(t, h, sampleKey, sampleBody)
@@ -346,7 +336,7 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- changed")
 	expect(ref, "-- changed")
-	execFixture(t, db, `UPDATE delivery_files SET sha256=sha256('other'::bytea) WHERE key=$1`, sampleKey)
+	execFixture(t, db, `UPDATE delivery_files SET sha256=sha256('other'::bytea) WHERE environment_id=$1 AND key=$2`, h.EnvID, sampleKey)
 	expect(ref, "")
 	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)+1)} {
 		file(t, h, sampleKey, body)
@@ -356,7 +346,9 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	expect(ref, sampleBody)
 	s.Env = "other"
 	expect(ref, "")
+	testkit.AddEnvironment(t, db, s.Env)
+	testkit.SaveDeliveryFile(t, db, s.Env, sampleKey, "select 2")
+	expect(ref, "select 2")
 	s.Env = h.EnvID
-	execFixture(t, h.DB, `DELETE FROM env_storages WHERE environment_id=$1`, h.EnvID)
-	expect(ref, "")
+	expect(ref, sampleBody)
 }

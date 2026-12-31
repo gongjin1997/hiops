@@ -177,9 +177,9 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		var id, name, kind, user, registered string
 		var rules []byte
 		err := c.db.QueryRowContext(c.ctx, `SELECT id,script_name,coalesce(type,'shell'),coalesce(execute_user,''),lower(sha256),coalesce(param_rules,'{}'::jsonb)
- FROM ops_scripts WHERE script_status='approved' AND lower(sha256)=
- CASE WHEN $1='' THEN $2 ELSE (SELECT lower(sha256) FROM ops_scripts WHERE id=$1 AND script_status='approved') END
- ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1`, in.ID, digest).Scan(&id, &name, &kind, &user, &registered, &rules)
+ FROM ops_scripts WHERE environment_id=$1 AND script_status='approved' AND lower(sha256)=
+ CASE WHEN $2='' THEN $3 ELSE (SELECT lower(sha256) FROM ops_scripts WHERE environment_id=$1 AND id=$2 AND script_status='approved') END
+ ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1`, c.env, in.ID, digest).Scan(&id, &name, &kind, &user, &registered, &rules)
 		if errors.Is(err, sql.ErrNoRows) {
 			key := "scriptId"
 			if in.ID == "" {
@@ -318,13 +318,6 @@ func repositoryStepError(w http.ResponseWriter, err error) {
 // Check each permission separately. AnyOf would allow a reader to edit a
 // template. Admission already has its own execution gate and needs only read.
 func repositoryAccess(ctx context.Context, tx *sql.Tx, env, actor string, maintain bool) error {
-	var bound bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, env).Scan(&bound); err != nil {
-		return err
-	}
-	if !bound {
-		return errRepositoryAccess
-	}
 	grants := []string{perm.PermOpsRecordRead}
 	if maintain {
 		grants = append(grants, perm.PermDeployTemplateWrite)

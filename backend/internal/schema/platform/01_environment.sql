@@ -21,12 +21,6 @@ CREATE TABLE env_environments (
 );
 CREATE UNIQUE INDEX env_environments_name_key ON env_environments (name) WHERE deleted_at IS NULL;
 
--- 每个环境的业务数据放在哪个 schema。
-CREATE TABLE env_storages (
- environment_id text PRIMARY KEY REFERENCES env_environments,
- namespace text NOT NULL UNIQUE
-);
-
 -- 环境里的应用。
 CREATE TABLE env_apps (
  environment_id text REFERENCES env_environments,

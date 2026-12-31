@@ -44,12 +44,6 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
-	var pre site.PrecheckRun
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &pre)
-	if !pre.GateSatisfied {
-		t.Fatalf("expected precheck passed, got %+v", pre)
-	}
-
 	// Create Plan A (selected: cfg-core only)
 	var projA workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
@@ -59,11 +53,15 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 		"targetVersionId":  pv.ID,
 		"selectedServices": []string{"cfg-core"},
 	}, http.StatusCreated, &projA)
-	var planA workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, &planA)
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID, "projectId": projA.ID}, http.StatusCreated, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("expected precheck passed, got %+v", pre)
+	}
+
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// Plan A starts directly, without any approval step.
-	_ = planA
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 	// Z4: Plan B targeting a disabled host in the environment MUST be rejected with 422.
@@ -119,7 +117,7 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 	// Create 1 inline artifact and 1 release config version.
 	payload := []byte("generic-service-bundle-payload-v1")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "cap-svc", Version: "1.0.0", Filename: "cap-svc.tar.gz", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "cap-svc", Version: "1.0.0", Filename: "cap-svc.tar.gz", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

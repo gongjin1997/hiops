@@ -3,7 +3,6 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 
@@ -64,7 +63,6 @@ type Options struct {
 	Routes           *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
-	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -157,7 +155,7 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	availability, err := s.loadStepAvailability(r.Context(), scope.env, scope.db)
+	availability, err := s.loadStepAvailability(r.Context(), scope.env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

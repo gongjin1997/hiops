@@ -28,7 +28,7 @@ const nodeAvailability = `n.blocked_reason,
 var nodeListColumns = `SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
  (n.blocked_reason='' AND ` + hostref.LockedHeartbeat("n") + `),` + hostref.NodeRetired("n") + `,` + nodeAvailability
 
-const nodeListFrom = ` FROM release_nodes n LEFT JOIN cmdb_hosts h ON h.id=n.host_asset_id AND h.deleted_at IS NULL`
+const nodeListFrom = ` FROM release_nodes n LEFT JOIN cmdb_hosts h ON h.environment_id=n.environment_id AND h.id=n.host_asset_id AND h.deleted_at IS NULL`
 
 // 批量查询只需要维护中的关联，让数据库在连接前先筛掉其他主机。
 const nodeMaintenanceFrom = nodeListFrom + ` AND h.lifecycle='maintenance'`

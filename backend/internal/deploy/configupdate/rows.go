@@ -126,7 +126,7 @@ func badValue(value string) string {
 }
 
 // current 按配置编号或同名环境键读取，返回顺序与输入行一致。
-func current(ctx context.Context, q store.Queryer, rows []Row, lock bool) ([]configcenter.Parameter, error) {
+func current(ctx context.Context, q store.Queryer, env string, rows []Row, lock bool) ([]configcenter.Parameter, error) {
 	ids, keys := make(map[string]int), make(map[string]int)
 	for i, row := range rows {
 		if row.Parameter != "" {
@@ -135,7 +135,7 @@ func current(ctx context.Context, q store.Queryer, rows []Row, lock bool) ([]con
 			ids[row.ItemID] = i
 		}
 	}
-	found, err := configcenter.ChangeTargets(ctx, q, slices.Collect(maps.Keys(ids)), slices.Collect(maps.Keys(keys)), lock)
+	found, err := configcenter.ChangeTargets(ctx, q, env, slices.Collect(maps.Keys(ids)), slices.Collect(maps.Keys(keys)), lock)
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +173,8 @@ func verify(rows []Row, now []configcenter.Parameter) []error {
 }
 
 // 同一部署中每个配置只能由一个步骤写入。组合模板按成员共享登记表。
-func Check(ctx context.Context, db *sql.DB, rows []Row, path string, fields *httpx.FieldErrors, claimed map[string]bool) error {
-	now, err := current(ctx, db, rows, false)
+func Check(ctx context.Context, db *sql.DB, env string, rows []Row, path string, fields *httpx.FieldErrors, claimed map[string]bool) error {
+	now, err := current(ctx, db, env, rows, false)
 	if err != nil {
 		return err
 	}

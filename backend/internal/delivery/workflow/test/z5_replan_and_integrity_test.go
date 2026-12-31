@@ -24,6 +24,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/lib/pq"
@@ -240,10 +241,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatal(err)
 	}
 	// Also tamper content in env ops_scripts without updating sha256 so the server skips it when re-signing.
-	if _, err := h.EnvDB().ExecContext(ctx, `UPDATE ops_scripts SET content = content || E'\n# tampered' WHERE lower(sha256)=$1`, cfgDigest); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_scripts SET content = content || E'\n# tampered' WHERE environment_id=$1 AND lower(sha256)=$2`, h.EnvID, cfgDigest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision = revision + 1, updated_at = now()`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision = revision + 1, updated_at = now()`); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -836,24 +837,8 @@ func planOperator(id string) httpx.Actor {
 
 func planState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
-	var result strings.Builder
-	other := *h
-	other.EnvID = "main"
-	for _, db := range []*sql.DB{h.DB, h.EnvDB(), other.EnvDB()} {
-		tables := []string{"ops_scripts", "ops_script_registry_meta"}
-		if db == h.DB {
-			tables = []string{"delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_links", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
-				"audit_env_events WHERE outcome='success' AND (action='script.register.from_version' OR action LIKE 'delivery.plan.%' OR action LIKE 'delivery.project.%')"}
-		}
-		for _, table := range tables {
-			var digest string
-			if err := db.QueryRowContext(t.Context(), `SELECT md5(coalesce(string_agg(row_to_json(r)::text,',' ORDER BY row_to_json(r)::text),'')) FROM (SELECT * FROM `+table+`) r`).Scan(&digest); err != nil {
-				t.Fatal(table, err)
-			}
-			result.WriteString(digest)
-		}
-	}
-	return result.String()
+	return testkit.StateDigest(t, h.DB, "ops_scripts", "ops_script_registry_meta", "delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_links", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
+		"audit_env_events WHERE outcome='success' AND (action='script.register.from_version' OR action LIKE 'delivery.plan.%' OR action LIKE 'delivery.project.%')")
 }
 
 func (f planRegistryFixture) injectSecond(t *testing.T) {
@@ -1069,7 +1054,7 @@ func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
 	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_links WHERE environment_id=$1`, f.h.EnvID)
-	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts`)
+	planExec(t, f.h.DB, `DELETE FROM ops_scripts WHERE environment_id=$1`, f.h.EnvID)
 }
 
 func (f planRegistryFixture) failWrites(t *testing.T, table, action string) func() {
@@ -1473,7 +1458,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if current.ParamSnapshotID != want || current.PlanFrozen || current.ExecutionRunID != "" || current.VerifyRunID != "" {
 				t.Error("new draft did not match its retained history")
 			}
-			if _, err := workflow.LoadParamSnapshotByID(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, original.ParamSnapshotID); err != nil {
+			if _, err := workflow.LoadParamSnapshot(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, f.h.EnvID, original.ParamSnapshotID); err != nil {
 				t.Fatal("replan lost original receipt parameters", err)
 			}
 		})
@@ -1557,8 +1542,8 @@ func TestPlanRegistrationFinalIdentityPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	// Change an earlier row during the second registration without changing
 	// its digest, ID or rules. Only final identity verification can catch it.
-	planExec(t, f.h.EnvDB(), `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN UPDATE ops_scripts SET execute_user='different' WHERE id<>NEW.id; RETURN NEW; END $$;
+	planExec(t, f.h.DB, `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN UPDATE ops_scripts SET execute_user='different' WHERE environment_id=NEW.environment_id AND id<>NEW.id; RETURN NEW; END $$;
  CREATE TRIGGER drift AFTER INSERT ON ops_scripts FOR EACH ROW EXECUTE FUNCTION inject_account_drift()`)
 	f.rejected(t, "/plan", 409)
 	f.assertAccounts(t, nil)
@@ -1591,7 +1576,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, f.versions[2].ID)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
-	planExec(t, h.EnvDB(), `UPDATE ops_scripts SET script_status='revoked' WHERE sha256=$1`, f.versions[0].Scripts[0].SHA256)
+	planExec(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND sha256=$2`, h.EnvID, f.versions[0].Scripts[0].SHA256)
 	f.rejected(t, "/plan", 409)
 }
 
@@ -1600,13 +1585,16 @@ func (f planRegistryFixture) behindWriter(t *testing.T, client *sampleproduct.Cl
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	holder, err := f.h.EnvDB().BeginTx(ctx, nil)
+	holder, err := f.h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
+	if err := store.LockScripts(t.Context(), holder, f.h.EnvID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.QueryRow("SELECT pg_backend_pid()").Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 	body := map[string]any{}

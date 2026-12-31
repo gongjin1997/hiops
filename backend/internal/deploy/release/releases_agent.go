@@ -147,20 +147,13 @@ func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project str
 
 // 列表只提示有待领工作。实际领取时会在事务里重新核对节点、登记和执行权限。
 func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]string, error) {
-	if s.OpenEnvDB == nil {
-		return nil, errors.New("节点作业环境未配置")
-	}
-	db, err := s.OpenEnvDB(ctx, project)
-	if err != nil {
-		return nil, err
-	}
 	var out pq.StringArray
-	err = db.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
+	err := s.DB.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NULL) THEN $3::text END,
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NOT NULL) THEN $4::text END,
  CASE WHEN EXISTS(SELECT 1 FROM node_peer_probes WHERE source_node=$1 AND environment_id=$2 AND status='queued') THEN $5::text END,
- CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
- WHERE t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
+ CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
+ WHERE t.environment_id=$2 AND t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
  ],NULL)`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out)
 	return out, err
 }
@@ -366,11 +359,9 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err == nil {
 		defer readTx.Rollback()
-		err = store.InEnvironment(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
+		err = readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
  FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
-				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
-		})
+			Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		if err == nil {
 			err = readTx.Commit()
 		}

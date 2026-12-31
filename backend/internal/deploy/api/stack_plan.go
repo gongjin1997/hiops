@@ -22,17 +22,17 @@ type GroupDeployment struct {
 	Issues           []string                 `json:"issues,omitempty" label:"需要修正的配置"`
 }
 
-func readGroupPlan(ctx context.Context, tx *sql.Tx, id, version string) (stackPlan, error) {
+func readGroupPlan(ctx context.Context, tx *sql.Tx, env string, id, version string) (stackPlan, error) {
 	var plan stackPlan
-	g, err := readRunGroup(ctx, tx, id, version)
+	g, err := readRunGroup(ctx, tx, env, id, version)
 	if err != nil {
 		return plan, err
 	}
-	return groupPlan(ctx, tx, g)
+	return groupPlan(ctx, tx, env, g)
 }
 
-func groupPlan(ctx context.Context, q reader, g RunGroupRecord) (stackPlan, error) {
-	templates, err := readMemberTemplates(ctx, q, g.Members, true)
+func groupPlan(ctx context.Context, q reader, env string, g RunGroupRecord) (stackPlan, error) {
+	templates, err := readMemberTemplates(ctx, q, env, g.Members, true)
 	plan := stackPlan{group: &g, members: g.Members, templates: templates}
 	if err != nil {
 		return plan, err
@@ -49,11 +49,11 @@ func groupPlan(ctx context.Context, q reader, g RunGroupRecord) (stackPlan, erro
 	return plan, nil
 }
 
-func readStackPlan(ctx context.Context, tx *sql.Tx, id, version string, group bool) (stackPlan, error) {
+func readStackPlan(ctx context.Context, tx *sql.Tx, env string, id, version string, group bool) (stackPlan, error) {
 	if group {
-		plan, err := readGroupPlan(ctx, tx, id, version)
+		plan, err := readGroupPlan(ctx, tx, env, id, version)
 		if errors.Is(err, sql.ErrNoRows) && version != "" {
-			if _, e := runGroupHeader(ctx, tx, id, ""); e == nil {
+			if _, e := runGroupHeader(ctx, tx, env, id, ""); e == nil {
 				plan.fields.Add("templateVersion", "组合模板版本不存在，请重新选择")
 				return plan, nil
 			} else if !errors.Is(e, sql.ErrNoRows) {
@@ -62,7 +62,7 @@ func readStackPlan(ctx context.Context, tx *sql.Tx, id, version string, group bo
 		}
 		return plan, err
 	}
-	t, err := readTemplate(ctx, tx, id, version, "")
+	t, err := readTemplate(ctx, tx, env, id, version, "")
 	if err != nil {
 		return stackPlan{}, err
 	}

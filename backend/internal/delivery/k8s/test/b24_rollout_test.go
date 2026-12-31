@@ -72,8 +72,7 @@ func newRolloutHarness(t *testing.T, serverURL string) *sampleproduct.ClusterHar
 // timer after the last PATCH. Advance each deadline separately, without sleeps.
 func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 	h := newRolloutHarness(t, fake.URL())
 	svc := h.Server.Execution
 	executor, ok := svc.Registry.Get("containerDeploy")
@@ -272,8 +271,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 	for _, kind := range []string{execution.KindTemplate, execution.KindDeliveryPlan} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
-			fake := sampleproduct.NewKubernetes("test-only")
-			defer fake.Close()
+			fake := sampleproduct.NewKubernetes(t, "test-only")
 			h := newRolloutHarness(t, fake.URL())
 			svc := h.Server.Execution
 			cfg, _, _ := strings.Cut(manifestV1, "---")

@@ -65,13 +65,13 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 		}
 	}
 	if lock {
-		if err := configcenter.LockParameters(ctx, tx); err != nil {
+		if err := configcenter.LockParameters(ctx, tx, b.Env); err != nil {
 			return s, err
 		}
 	}
 	var err error
 	ids := b.Request.ConfigLabelIDs
-	s.Labels, err = configcenter.ReadLabels(ctx, tx, ids)
+	s.Labels, err = configcenter.ReadLabels(ctx, tx, b.Env, ids)
 	if err != nil {
 		return s, err
 	}
@@ -79,7 +79,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 	for i, k := range keys {
 		requested[i] = configcenter.ParameterKey{Service: b.Request.ServiceName, Key: k}
 	}
-	matches, err := configcenter.ReadParameters(ctx, tx, requested, ids)
+	matches, err := configcenter.ReadParameters(ctx, tx, b.Env, requested, ids)
 	if err != nil {
 		return s, err
 	}

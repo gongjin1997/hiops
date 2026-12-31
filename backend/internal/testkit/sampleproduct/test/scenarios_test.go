@@ -394,7 +394,7 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	}
 	var kind string
 	var hasBody bool
-	if err := h.EnvDB().QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
+	if err := h.DB.QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
 		t.Fatalf("catalog upload storage kind=%s body=%v err=%v", kind, hasBody, err)
 	}
 	var cfgResp struct {

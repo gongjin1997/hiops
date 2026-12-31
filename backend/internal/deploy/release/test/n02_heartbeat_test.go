@@ -25,7 +25,7 @@ func TestAgentHeartbeatKeepsNodeOnlinePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	token := rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('busy','main','busy','192.0.2.9',$1,now()-interval '40 minutes')`, store.TokenDigest(token)); err != nil {

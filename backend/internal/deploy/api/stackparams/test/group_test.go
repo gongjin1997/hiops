@@ -131,7 +131,7 @@ func TestGroupDraftAndLaunchUseSameStepsPostgres(t *testing.T) {
 		call(t, h, "POST", path+"/preview", obj{"members": bad}, 422, nil, nil)
 	}
 	var n int
-	if err := h.EnvDB().QueryRow("SELECT count(*) FROM deploy_run_groups").Scan(&n); err != nil || n != 0 || before != count(t, h) {
+	if err := h.DB.QueryRow("SELECT count(*) FROM deploy_run_groups").Scan(&n); err != nil || n != 0 || before != count(t, h) {
 		t.Fatal("draft preview changed state", err)
 	}
 	var group deployapi.RunGroupRecord

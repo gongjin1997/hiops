@@ -64,18 +64,16 @@ func (s *Service) ListInventoryChanges(ctx context.Context, env, service, target
 			return err
 		}
 		// 堆栈由执行编号反查，避免为每个目标、每一步重复存储映射。
-		return store.InEnvironment(ctx, tx, env, func() error {
-			ids, err := binding.StackIDs(ctx, tx, env, runs)
-			if err != nil {
-				return err
+		ids, err := binding.StackIDs(ctx, tx, env, runs)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			if page.Items[i].SourceKind == "deploy_stack" {
+				page.Items[i].StackID = ids[page.Items[i].RunID]
 			}
-			for i := range page.Items {
-				if page.Items[i].SourceKind == "deploy_stack" {
-					page.Items[i].StackID = ids[page.Items[i].RunID]
-				}
-			}
-			return nil
-		})
+		}
+		return nil
 	})
 	if err != nil {
 		return InventoryEventPage{}, err

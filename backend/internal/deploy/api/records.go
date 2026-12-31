@@ -126,7 +126,7 @@ const recordsSQL = `WITH page AS MATERIALIZED (
  d.template_version||d.run_group_version AS source_version,d.template_revision,
  jsonb_array_length(d.members),'' AS operation,'' AS config_version_id,coalesce(r.id,'') AS run_id,
  coalesce(r.status,'unavailable') AS status,d.created_by,d.created_at,r.started_at,d.seq` + stackSource + `
- WHERE $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
+ WHERE d.environment_id=$1 AND $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
  AND ($3='' OR coalesce(r.status,'unavailable')=$3)
  AND ($4='' OR strpos(lower(concat_ws(' ',d.name,d.service_name,d.template_name,g.name)),lower($4))>0)
  AND ($6='' OR d.service_name=$6)

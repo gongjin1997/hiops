@@ -46,10 +46,10 @@ func repoFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	f := newJobFixture(t)
 	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('c','main','runner','runner')`)
-	addRepositoryText(t, f.env)
+	addRepositoryText(t, f.db)
 	// A stored release never changes. The tests below change one, to see that
 	// admission still compares the digest it was shown.
-	jobSQL(t, f.env, "ALTER TABLE software_artifacts DISABLE TRIGGER immutable_release_software_artifacts")
+	jobSQL(t, f.db, "ALTER TABLE software_artifacts DISABLE TRIGGER immutable_release_software_artifacts")
 	return f
 }
 
@@ -70,7 +70,7 @@ func repoPage(t *testing.T, f *jobFixture, url string) software.SoftwareFileCand
 // 排除上传时没有通过文本检查的制品，不能在翻页时重新推断类型。
 func TestOpsRepositoryClassificationPostgres(t *testing.T) {
 	f := repoFixture(t)
-	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+	jobSQL(t, f.db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
     SELECT 'unclassified', environment_id, artifact_type, name, 'unknown', filename, storage_kind, body, size_bytes, digest
     FROM software_artifacts WHERE id='repo-221' `)
 	if len(repoPage(t, f, repoFiles+"?q=unclassified").Items) != 0 {
@@ -82,9 +82,9 @@ func TestOpsRepositoryClassificationPostgres(t *testing.T) {
 
 func TestOpsRepositoryPagesPostgres(t *testing.T) {
 	f := repoFixture(t)
-	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+	jobSQL(t, f.db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
     SELECT 'bad-'||i,'main','release','binary','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
-	jobSQL(t, f.env, "SET default_transaction_read_only=on")
+	jobSQL(t, f.db, "SET default_transaction_read_only=on")
 	path := repoFiles
 	n := 0
 	for i := 1; i <= 12; i++ {
@@ -174,7 +174,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 		in.User != "runner" || in.Group != "ops" || in.Mode != 420 || len(in.Hosts) != 1 || in.Hosts[0] != "node-demo" {
 		t.Fatal("private input mismatch")
 	}
-	jobSQL(t, f.env, "DELETE FROM software_artifacts")
+	jobSQL(t, f.db, "DELETE FROM software_artifacts")
 	again := f.expect(t, filePost, "key", req, 202, "")
 	if w.Body.String() != again.Body.String() || again.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatal("idempotency")
@@ -199,7 +199,7 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	}
 	for _, change := range []string{"storage_kind='object_store',storage_location='bucket/demo.conf',body=NULL", "storage_kind='local'", "storage_kind='other'",
 		"storage_location='conflict'", "body=NULL", "body=''", "size_bytes=91"} {
-		_, err := f.env.Exec("UPDATE software_artifacts SET " + change + " WHERE id='repo-221'")
+		_, err := f.db.Exec("UPDATE software_artifacts SET " + change + " WHERE id='repo-221'")
 		var pg *pq.Error
 		if !errors.As(err, &pg) || pg.Constraint != "artifact_source" {
 			t.Fatalf("inconsistent source %s: %v", change, err)
@@ -209,15 +209,15 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
 	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "filename='../bad'",
 		"storage_kind='local',storage_location='missing-file',body=NULL"} {
-		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
+		jobSQL(t, f.db, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		if len(repoPage(t, f, repoSearch).Items) != 0 {
 			t.Fatal(change)
 		}
-		jobSQL(t, f.env, restore)
+		jobSQL(t, f.db, restore)
 	}
 	// 登记的摘要和内容不匹配时拒绝分发。
-	jobSQL(t, f.env, "UPDATE software_artifacts SET digest='"+strings.Repeat("a", 64)+"' WHERE id='repo-221'")
+	jobSQL(t, f.db, "UPDATE software_artifacts SET digest='"+strings.Repeat("a", 64)+"' WHERE id='repo-221'")
 	f.expect(t, filePost, "bad", repoRequest, 409, "")
 	f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")
 	for _, body := range [][]byte{{0}, {0xff}, []byte("changed")} {
@@ -227,7 +227,7 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		}
 		sum := sha256.Sum256(body)
 		digest := hex.EncodeToString(sum[:])
-		jobSQL(t, f.env, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3,text_mtime_ns=$4 WHERE id='repo-221'`, body, len(body), digest, checked)
+		jobSQL(t, f.db, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3,text_mtime_ns=$4 WHERE id='repo-221'`, body, len(body), digest, checked)
 		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		p := repoPage(t, f, repoSearch)
 		if len(body) == 1 {
@@ -239,7 +239,7 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 			t.Fatal("replacement")
 		}
 	}
-	jobSQL(t, f.env, `DELETE FROM software_artifacts WHERE id='repo-221'`)
+	jobSQL(t, f.db, `DELETE FROM software_artifacts WHERE id='repo-221'`)
 	f.expect(t, filePost, "bad", repoRequest, 409, "")
 	f.counts(t, 0)
 	t.Log("evidence mixed source and bad fields refused, changed digest, foreign environment, binary, NUL and deleted files unavailable without admission")
@@ -247,18 +247,14 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 
 func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
 	f := repoFixture(t)
-	var schema string
-	if err := f.env.QueryRow("SELECT current_schema()").Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
+	f.db.SetMaxOpenConns(2)
 	for _, change := range []bool{false, true} {
 		tx, err := f.db.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		table := schema + ".software_artifacts"
-		if _, err = tx.Exec("SELECT 1 FROM " + table + " WHERE id='repo-221' FOR UPDATE"); err != nil {
+		if _, err = tx.Exec("SELECT 1 FROM software_artifacts WHERE environment_id='main' AND id='repo-221' FOR UPDATE"); err != nil {
 			t.Fatal(err)
 		}
 		ch := make(chan int, 1)
@@ -280,7 +276,7 @@ func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
 		statement := "UPDATE iam_memberships SET level='read'"
 		want := 403
 		if change {
-			statement = "UPDATE " + table + " SET body='changed',size_bytes=7,digest=encode(sha256('changed'::bytea),'hex') WHERE id='repo-221'"
+			statement = "UPDATE software_artifacts SET body='changed',size_bytes=7,digest=encode(sha256('changed'::bytea),'hex') WHERE id='repo-221'"
 			want = 409
 		}
 		if _, err = tx.Exec(statement); err != nil {
@@ -309,7 +305,7 @@ func TestOpsRepositorySizePostgres(t *testing.T) {
 		}
 		sum := sha256.Sum256(body)
 		digest := hex.EncodeToString(sum[:])
-		jobSQL(t, f.env, `UPDATE software_artifacts SET storage_kind='local',storage_location=$1,body=NULL,size_bytes=$2,digest=$3 WHERE id='repo-221'`, path, n, digest)
+		jobSQL(t, f.db, `UPDATE software_artifacts SET storage_kind='local',storage_location=$1,body=NULL,size_bytes=$2,digest=$3 WHERE id='repo-221'`, path, n, digest)
 		return digest
 	}
 	over := setSize(contract.MaxArchive + 1)

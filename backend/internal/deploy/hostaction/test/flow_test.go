@@ -52,11 +52,7 @@ func setup(t *testing.T, withKey bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
-	env, err := s.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := s.DB
 	f := &fixture{t: t, server: s, db: env, h: s.Handler(nil)}
 	login := f.http("POST", httpx.APIV1Prefix+"/login", doc{"username": "admin", "password": opts.AdminPassword}, nil, 200)
 	f.cookie = login.Result().Cookies()[0]

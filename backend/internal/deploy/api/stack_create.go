@@ -75,7 +75,7 @@ func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope env
 		return
 	}
 	defer tx.Rollback()
-	plan, err = readStackPlan(ctx, tx, req.TemplateID, req.TemplateVersion, req.TemplateKind == stackparams.Group)
+	plan, err = readStackPlan(ctx, tx, scope.env, req.TemplateID, req.TemplateVersion, req.TemplateKind == stackparams.Group)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -145,7 +145,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
+	availability, err := s.loadStepAvailability(ctx, scope.env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -189,7 +189,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	st, action := plan.stack, "deploy.stack.create"
 	binding := map[string]any{"templateId": st.TemplateID, "templateVersion": st.TemplateVersion, "templateRevision": st.TemplateRevision}
 	if plan.group != nil {
-		group, err := runGroupHeader(ctx, tx, plan.group.ID, plan.group.Version)
+		group, err := runGroupHeader(ctx, tx, scope.env, plan.group.ID, plan.group.Version)
 		if err != nil {
 			writeFailure(w, r, err)
 			return
@@ -199,7 +199,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			return
 		}
 	}
-	if !s.templatesUnchanged(w, r, tx, plan) {
+	if !s.templatesUnchanged(w, r, tx, scope.env, plan) {
 		return
 	}
 	if plan.group != nil {
@@ -234,7 +234,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		return
 	}
 	st.ID, st.ExecutionRunID, st.CreatedBy = store.UID(), run.ID, scope.actor.ID
-	if err := insertStack(ctx, tx, &st); err != nil {
+	if err := insertStack(ctx, tx, scope.env, &st); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -254,8 +254,8 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 }
 
 // Recheck current and pinned versions together while holding the model lock.
-func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx *sql.Tx, plan stackPlan) bool {
-	locked, err := readMemberTemplates(r.Context(), tx, plan.members, false)
+func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx *sql.Tx, env string, plan stackPlan) bool {
+	locked, err := readMemberTemplates(r.Context(), tx, env, plan.members, false)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false

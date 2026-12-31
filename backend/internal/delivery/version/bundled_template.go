@@ -178,7 +178,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 			return nil, fmt.Errorf("第 %d 步的 %s 无效，%s", i+1, fields.List()[0].Field, fields.Error())
 		}
 	}
-	if len(graph.Ends()) != 1 {
+	if !graph.EndsAt(tpl.Steps[last].Key) {
 		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
 	for key := range parameterKeys(raw) {

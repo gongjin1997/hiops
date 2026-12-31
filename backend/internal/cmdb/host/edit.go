@@ -47,10 +47,10 @@ func begin(r *http.Request, tx *sql.Tx, scope envapi.Scope) (*editor, error) {
 		return nil, err
 	}
 	e := &editor{ctx: ctx, tx: tx, scope: scope}
-	if e.master, err = masterdata.Load(ctx, tx); err != nil {
+	if e.master, err = masterdata.Load(ctx, tx, scope.Env); err != nil {
 		return nil, err
 	}
-	e.tree, err = topology.Load(ctx, tx)
+	e.tree, err = topology.Load(ctx, tx, scope.Env)
 	return e, err
 }
 
@@ -77,7 +77,7 @@ func (a API) edit(w http.ResponseWriter, r *http.Request, body any, check func(*
 // hosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。
 func (e *editor) hosts(ids ...string) ([]HostAssetView, error) {
 	// 先锁再读：读的那条语句要连着别的表，等锁期间别人改的内容它看不全。
-	if _, err := e.tx.ExecContext(e.ctx, `SELECT 1 FROM cmdb_hosts WHERE id=ANY($1) ORDER BY id FOR UPDATE`, pq.Array(ids)); err != nil {
+	if _, err := e.tx.ExecContext(e.ctx, `SELECT 1 FROM cmdb_hosts WHERE environment_id=$1 AND id=ANY($2) ORDER BY id FOR UPDATE`, e.scope.Env, pq.Array(ids)); err != nil {
 		return nil, err
 	}
 	hosts, err := readHosts(e.ctx, e.tx, e.scope.Env, ids, true)
@@ -105,9 +105,9 @@ func (e *editor) save(v HostAssetView) error {
 	if err != nil {
 		return err
 	}
-	return store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET name=$2,address=$3,lifecycle=$4,retired_at=$5,retire_reason=$6,
- region_id=nullif($7,''),zone_id=nullif($8,''),location_manual=$9,topology_node_id=nullif($10,''),topology_manual=$11,
- description=$12,labels=$13,revision=revision+1,updated_at=now() WHERE id=$1`,
+	return store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET name=$3,address=$4,lifecycle=$5,retired_at=$6,retire_reason=$7,
+ region_id=nullif($8,''),zone_id=nullif($9,''),location_manual=$10,topology_node_id=nullif($11,''),topology_manual=$12,
+ description=$13,labels=$14,revision=revision+1,updated_at=now() WHERE environment_id=$1 AND id=$2`, e.scope.Env,
 		v.ID, v.HostName, v.Address, v.LifecycleStatus, v.RetiredAt, v.RetireReason,
 		v.RegionID, v.SecurityZoneID, v.LocationManual, v.TopologyNodeID, v.TopologyManual, v.Description, labels))
 }
@@ -178,11 +178,11 @@ func (e *editor) insert(hosts []HostAssetView) ([]HostAssetView, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := e.tx.ExecContext(e.ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle,region_id,zone_id,location_manual,topology_node_id,topology_manual,description,labels)
- SELECT id,"hostName",address,"lifecycleStatus","regionId","securityZoneId","locationManual","topologyNodeId","topologyManual",coalesce(description,''),labels
- FROM jsonb_to_recordset($1) AS h(id text,"hostName" text,address text,"lifecycleStatus" text,"regionId" text,"securityZoneId" text,
+	result, err := e.tx.ExecContext(e.ctx, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,region_id,zone_id,location_manual,topology_node_id,topology_manual,description,labels)
+ SELECT $1,id,"hostName",address,"lifecycleStatus","regionId","securityZoneId","locationManual","topologyNodeId","topologyManual",coalesce(description,''),labels
+ FROM jsonb_to_recordset($2) AS h(id text,"hostName" text,address text,"lifecycleStatus" text,"regionId" text,"securityZoneId" text,
  "locationManual" boolean,"topologyNodeId" text,"topologyManual" boolean,description text,labels jsonb)
- ON CONFLICT DO NOTHING`, rows)
+ ON CONFLICT DO NOTHING`, e.scope.Env, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -324,8 +324,8 @@ func (e *editor) free(v HostAssetView, name, address bool) error {
 
 func (e *editor) taken(v HostAssetView) (name, address bool, err error) {
 	err = e.tx.QueryRowContext(e.ctx, `SELECT
- EXISTS(SELECT 1 FROM cmdb_hosts WHERE name=$2 AND lifecycle<>'retired' AND deleted_at IS NULL AND id<>$1),
- EXISTS(SELECT 1 FROM cmdb_hosts WHERE address=$3 AND lifecycle<>'retired' AND deleted_at IS NULL AND id<>$1)`, v.ID, v.HostName, v.Address).Scan(&name, &address)
+ EXISTS(SELECT 1 FROM cmdb_hosts WHERE environment_id=$1 AND name=$3 AND lifecycle<>'retired' AND deleted_at IS NULL AND id<>$2),
+ EXISTS(SELECT 1 FROM cmdb_hosts WHERE environment_id=$1 AND address=$4 AND lifecycle<>'retired' AND deleted_at IS NULL AND id<>$2)`, e.scope.Env, v.ID, v.HostName, v.Address).Scan(&name, &address)
 	return name, address, err
 }
 
@@ -435,7 +435,7 @@ func (a API) assign(w http.ResponseWriter, r *http.Request) {
 // 批量调整只改归属。主机和节点已在同一批锁下读出，清空人工选择时先算出最终位置，
 // 这样恢复成原规则的主机不会因为中间步骤写两次，也不会凭空增加修订和历史。
 func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error) {
-	rules, err := region.Rules(e.ctx, e.tx, true)
+	rules, err := region.Rules(e.ctx, e.tx, e.scope.Env, true)
 	if err != nil {
 		return HostBatchResult{}, err
 	}
@@ -469,7 +469,7 @@ func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error
 	if err != nil || len(rows) == 0 {
 		return result, err
 	}
-	if err := region.WriteAssignments(e.ctx, e.tx, rows, true); err != nil {
+	if err := region.WriteAssignments(e.ctx, e.tx, e.scope.Env, rows, true); err != nil {
 		return result, err
 	}
 	return result, audit.RecordEnvBatch(e.ctx, e.tx, events)

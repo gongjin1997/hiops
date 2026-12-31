@@ -11,11 +11,6 @@ import (
 	"hiops/internal/store"
 )
 
-type TrendService struct {
-	InEnvironment  func(context.Context, *sql.Tx, string, func() error) error
-	CheckJobPrefix string
-}
-
 type Day struct {
 	Day       string `json:"day"`
 	Total     int64  `json:"total"`
@@ -33,7 +28,7 @@ type Overview struct {
 }
 
 // OverviewTx 和列表共用来源。用站点自然日的实际起点分组，包括 23 或 25 小时的日期。
-func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, days int, loc *time.Location) (Overview, error) {
+func OverviewTx(ctx context.Context, tx *sql.Tx, envID string, days int, loc *time.Location) (Overview, error) {
 	var now time.Time
 	var out Overview
 	if err := tx.QueryRowContext(ctx, "SELECT CURRENT_TIMESTAMP").Scan(&now); err != nil {
@@ -49,7 +44,7 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 		}
 	}
 	q := recordQuery{env: envID, from: bounds[0], until: bounds[days]}
-	err := s.readRecords(ctx, tx, q, func(base string, args []any) error {
+	err := readRecords(ctx, tx, q, func(base string, args []any) error {
 		sqlDays := base + `SELECT width_bucket(started,$` + strconv.Itoa(len(args)+1) + `::timestamptz[])-1,
   count(*),count(*) FILTER(WHERE status IN ('succeeded','succeeded_with_warnings')),count(*) FILTER(WHERE status='failed'),
   count(*) FILTER(WHERE typ='ops_job'), count(*) FILTER(WHERE typ='ops_job' AND status IN ('succeeded','succeeded_with_warnings')),

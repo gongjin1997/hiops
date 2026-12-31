@@ -168,16 +168,15 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 			f.exec(`UPDATE iam_users SET account_status='disabled'`)
 		}},
 		{"token-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`UPDATE iam_tokens SET revoked_at=now()`) }},
-		{"wrong-namespace", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`UPDATE env_storages SET namespace=namespace||'x'`)
-			f.t.Cleanup(func() { f.exec(`UPDATE env_storages SET namespace=rtrim(namespace,'x')`) })
+		{"deleted-environment", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE env_environments SET deleted_at=now() WHERE id=$1`, apiEnv)
 		}},
 		{"new-production-name", func(f *apiFixture, _ *execution.DispatchRequest) {
 			f.exec(`UPDATE env_environments SET environment_class='production',name='changed'`)
 		}},
 		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`DELETE FROM env_api_call_rules`) }},
 		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type) VALUES('replacement','longer',$1,'none')`, apiBase+"/submit")
+			f.exec(`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type) VALUES('lab','replacement','longer',$1,'none')`, apiBase+"/submit")
 		}},
 		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.changeRule() }},
 		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) {

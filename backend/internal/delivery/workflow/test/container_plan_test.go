@@ -43,12 +43,12 @@ data:
 func TestPlanContainerWithoutScriptLockPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	p := seedContainerProject(t, h, 1)
-	lock, err := h.EnvDB().Begin()
+	lock, err := h.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Rollback()
-	if err := store.LockScripts(t.Context(), lock, false); err != nil {
+	if err := store.LockScripts(t.Context(), lock, h.EnvID, false); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -158,7 +158,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}
-	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.Workflows.CredentialKey, queued.ParamSnapshotID)
+	snap, err := workflow.LoadParamSnapshot(t.Context(), h.DB, h.Server.Workflows.CredentialKey, h.EnvID, queued.ParamSnapshotID)
 	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1", "container")["TITLE"] != "initial" ||
 		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2", "container")["TITLE"] != "service-default" {
 		t.Fatal("execution lost the approved container parameters")

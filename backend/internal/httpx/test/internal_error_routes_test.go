@@ -108,11 +108,11 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
 		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm",
-			"", now, now, "{}", "{}", "", c.mode == "frozen", "", "", "", "", nil)
+			"", now, now, "{}", "{}", "", "", c.mode == "frozen", "", "", "", "", nil)
 	case "terminal":
 		if strings.Contains(q, "FROM exec_runs ") {
 			b := []byte("{}")
-			return e03Row("run", "lab", "template", "fixture", "", "tpl", "", "u", "user", "succeeded", b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
+			return e03Row("run", "lab", execution.KindOpsJob, "fixture", "", "", "", "u", "user", "succeeded", b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
 		}
 		return &e03Rows{n: 1}, nil
 	}
@@ -172,7 +172,7 @@ func TestE03BusinessResponses(t *testing.T) {
 			mux := http.NewServeMux()
 			ex := execution.NewService(execution.Options{DB: db, Routes: reg, ProjectAuth: auth})
 			ex.RegisterRoutes(mux)
-			jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
+			jobsapi.NewService(jobsapi.Options{DB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
 			workflow.NewService(workflow.Options{DB: db, Routes: reg, ProjectAuth: auth, ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, perm.LevelRead) }}).RegisterRoutes(mux)
 			path := "/api/v1/environments/lab/" + tc.path
 

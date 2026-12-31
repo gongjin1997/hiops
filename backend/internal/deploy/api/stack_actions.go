@@ -96,7 +96,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, readErr)
 			return
 		}
-		availability, checkErr := s.loadStepAvailability(ctx, scope.env, scope.db)
+		availability, checkErr := s.loadStepAvailability(ctx, scope.env)
 		if checkErr != nil {
 			httpx.InternalError(w, checkErr)
 			return

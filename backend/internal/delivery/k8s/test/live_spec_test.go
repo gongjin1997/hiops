@@ -14,8 +14,7 @@ import (
 // P6-04：服务目录 › 现网实例按需读集群里的运行规格。没登记集群 422，类型、名称、命名空间不合规则 422，
 // 集群里没有这个工作负载 404，Deployment 和 StatefulSet 都能读回副本数、镜像和第一个容器的资源规格。
 func TestLiveWorkloadSpecValidationNotFoundAndReadPostgres(t *testing.T) {
-	fake := sampleproduct.NewKubernetes("live-spec-token")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "live-spec-token")
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	url := func(name, query string) string {

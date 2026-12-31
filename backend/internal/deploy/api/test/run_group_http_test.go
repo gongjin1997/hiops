@@ -13,7 +13,7 @@ import (
 
 func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "组合检查", "version": "1.0", "steps": []stepMap{{"type": "startStep", "name": "初始", "key": "one"}}}, 201, &tpl)
@@ -53,7 +53,7 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 // deleted, while stacks already started keep running from their snapshot.
 func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	var first, second deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "版本一", "version": "1.0", "steps": []stepMap{{"type": "startStep", "name": "初始", "key": "one"}}}, 201, &first)
@@ -243,7 +243,7 @@ func TestRunGroupSensitiveParameterPostgres(t *testing.T) {
 		}
 	}
 	var saved bool
-	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%isolated-marker%' FROM deploy_stacks s WHERE id=$1`, st.ID).Scan(&saved); err != nil || saved {
+	if err := h.DB.QueryRow(`SELECT row_to_json(s)::text LIKE '%isolated-marker%' FROM deploy_stacks s WHERE id=$1`, st.ID).Scan(&saved); err != nil || saved {
 		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }
@@ -265,7 +265,7 @@ func TestStackKeepsSensitiveParametersOutPostgres(t *testing.T) {
 		}
 	}
 	var saved bool
-	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%new-marker%' FROM deploy_stacks s WHERE id=$1`, stack.ID).Scan(&saved); err != nil || saved {
+	if err := h.DB.QueryRow(`SELECT row_to_json(s)::text LIKE '%new-marker%' FROM deploy_stacks s WHERE id=$1`, stack.ID).Scan(&saved); err != nil || saved {
 		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }

@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/cmdb/region"
-	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -87,10 +86,10 @@ var selectHosts = `SELECT h.id,h.name,h.address,h.lifecycle,h.retired_at,h.retir
  FROM cmdb_hosts h
  LEFT JOIN LATERAL (` + hostref.NodeForHost + `) n ON true
  LEFT JOIN node_reports p ON p.node_id=n.id
- LEFT JOIN config_master_data r ON r.id=h.region_id LEFT JOIN config_master_data z ON z.id=h.zone_id
- LEFT JOIN cmdb_topology_nodes t ON t.id=h.topology_node_id LEFT JOIN cmdb_region_rules l ON l.id=h.rule_id
- LEFT JOIN cmdb_host_uses u ON u.host_id=h.id AND u.returned_at IS NULL LEFT JOIN iam_users iu ON iu.id=u.user_id
- WHERE h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.name,h.updated_at DESC,h.id`
+ LEFT JOIN config_master_data r ON r.environment_id=h.environment_id AND r.id=h.region_id LEFT JOIN config_master_data z ON z.environment_id=h.environment_id AND z.id=h.zone_id
+ LEFT JOIN cmdb_topology_nodes t ON t.environment_id=h.environment_id AND t.id=h.topology_node_id LEFT JOIN cmdb_region_rules l ON l.environment_id=h.environment_id AND l.id=h.rule_id
+ LEFT JOIN cmdb_host_uses u ON u.environment_id=h.environment_id AND u.host_id=h.id AND u.returned_at IS NULL LEFT JOIN iam_users iu ON iu.id=u.user_id
+ WHERE h.environment_id=$1 AND h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.name,h.updated_at DESC,h.id`
 
 func scanHost(row *sql.Rows, v *HostAssetView) error {
 	var labels, disks, interfaces []byte
@@ -143,7 +142,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	}
 	hosts, err := readHosts(r.Context(), scope.DB, scope.Env, nil, false)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, HostList{Items: hosts})
@@ -156,7 +155,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 	}
 	host, err := one(r.Context(), scope.DB, scope.Env, r.PathValue("id"))
 	if err != nil {
-		envapi.Fail(w, err, missing)
+		httpx.ReadOneError(w, r, err, missing)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, host)

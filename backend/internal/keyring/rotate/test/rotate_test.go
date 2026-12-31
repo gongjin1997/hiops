@@ -32,7 +32,8 @@ import (
 func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Platform(t)
-	env := testkit.AddEnvironment(t, db, "east")
+	testkit.AddEnvironment(t, db, "east")
+	testkit.AddEnvironment(t, db, "main")
 	oldKey, newKey := randomKey(t), randomKey(t)
 	before, _ := connectionRing(t, "old", map[string]string{"old": oldKey})
 	_, both := connectionRing(t, "new", map[string]string{"old": oldKey, "new": newKey})
@@ -45,7 +46,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := env.ExecContext(ctx, `INSERT INTO config_files(id,application,file_name,current_version) VALUES('f1','g','app.conf',1)`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('east','f1','g','app.conf',1)`); err != nil {
 		t.Fatal(err)
 	}
 	registry := environment.EnvRegistryConfiguration{URL: "https://registry.invalid", Namespace: "ns", TokenRealm: "realm", Mode: "basic", CACertPEM: "ca", AllowInsecureHTTP: true}
@@ -83,29 +84,29 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"delivery_v2_param_snapshots.values_enc": {site.SnapshotSecretOwner("s1"), marked,
 			`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('s1','proj','d',$1)`},
 		"deploy_template_passwords.sealed": {deployapi.PasswordOwner("east", "tpl", "digest"), bytea,
-			`INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES('pw1','tpl','digest',$1)`},
+			`INSERT INTO deploy_template_passwords(environment_id,id,template_id,step_digest,sealed) VALUES('east','pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,
-			`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','r1','https://api.invalid/','bearer',$1)`},
+			`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type,credentials_encrypted) VALUES('east','r1','r1','https://api.invalid/','bearer',$1)`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
-			`INSERT INTO config_items(id,key,sensitive,secret) VALUES('i1','K',true,$1)`},
-		"config_file_revisions.contents": {configcenter.FileSecretOwner("f1"), bytea,
-			`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('f1',1,'f1:1',$1,'sealed')`},
+			`INSERT INTO config_items(environment_id,id,key,sensitive,secret) VALUES('east','i1','K',true,$1)`},
+		"config_file_revisions.contents": {configcenter.FileSecretOwner("east", "f1"), bytea,
+			`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('east','f1',1,'f1:1',$1,'sealed')`},
 	}
 	for name, f := range fixtures {
 		sealed, err := keyring.SealCredential(before, f.owner, "secret of "+name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := env.ExecContext(ctx, f.insert, f.form(sealed)); err != nil {
+		if _, err := db.ExecContext(ctx, f.insert, f.form(sealed)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	// Values that are not sealed are not touched.
 	for _, q := range []string{
 		`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
-		`INSERT INTO config_items(id,key,value) VALUES('i2','PORT','8080')`,
+		`INSERT INTO config_items(environment_id,id,key,value) VALUES('east','i2','PORT','8080')`,
 	} {
-		if _, err := env.ExecContext(ctx, q); err != nil {
+		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -154,7 +155,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		t.Errorf("malformed parameter not reported: err=%v failed=%d", err, v.Failed)
 	}
 	var raw []byte
-	if err := env.QueryRowContext(ctx, `SELECT secret FROM config_items WHERE id='i1'`).Scan(&raw); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT secret FROM config_items WHERE environment_id='east' AND id='i1'`).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := keyring.OpenCredential(after, configcenter.ItemSecretOwner("east", "i1"), raw); err != nil || got != "secret of config_items.secret" {

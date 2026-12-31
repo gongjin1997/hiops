@@ -1199,7 +1199,7 @@ func TestSecureLoginCookies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.Envs.Close() })
+
 		return s.Handler(http.NotFoundHandler())
 	}
 	h := start()
@@ -1756,15 +1756,14 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		}
 	}
 
-	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
+	sealedFile, err := keyring.SealCredential(credKey, "config/main/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('cfg-file-1','order-svc','app.properties',1)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','cfg-file-1','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents) VALUES('main','cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
 	// Personal access token of a read member can fetch config files via Bearer auth.
@@ -1786,9 +1785,9 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('main','order-svc','订单')`); err != nil {
 		t.Fatal(err)
 	}
-	other := testkit.AddEnvironment(t, db, "outside")
-	if _, err := other.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES ('outside','order-svc','orders.yaml',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('outside',1,'outside-r1','other','utf8')`); err != nil {
+	testkit.AddEnvironment(t, db, "outside")
+	if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES ('outside','outside','order-svc','orders.yaml',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('outside','outside',1,'outside-r1','other','utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	var created struct {
@@ -2385,7 +2384,6 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -2572,7 +2570,7 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Envs.Close()
+
 			// Startup already ran recovery. Exercise an explicit early lookup too.
 			if configured {
 				if _, err := s.Versions.CleanupStaleImports(t.Context()); err != nil {
@@ -2661,7 +2659,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	cached := s.Versions
 	handlers := make([]http.Handler, 6)
 	var wg sync.WaitGroup
@@ -3450,7 +3448,6 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{

@@ -49,27 +49,19 @@ func (p *Platform) ready() bool {
 	return p != nil && p.DB != nil && p.Send != nil && keyring.ValidateRequiredCredentialKey(p.Key) == nil
 }
 
-func (p *Platform) scope(ctx context.Context, tx *sql.Tx, s Scope, lock bool, fn func(ValidationContext) error) error {
+func (p *Platform) scope(ctx context.Context, tx *sql.Tx, s Scope, fn func(ValidationContext) error) error {
 	if !p.ready() || s.Env == "" {
 		return unavailable
-	}
-	if lock {
-		var ok int
-		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM env_storages WHERE environment_id=$1 FOR SHARE NOWAIT", s.Env).Scan(&ok); err != nil {
-			return unavailable
-		}
 	}
 	policy, err := strictPolicy(ctx, tx)
 	if err != nil {
 		return unavailable
 	}
-	return store.InEnvironment(ctx, tx, s.Env, func() error {
-		rules, err := listRules(ctx, tx, s.Env)
-		if err != nil {
-			return unavailable
-		}
-		return fn(ValidationContext{EnvID: s.Env, Rules: rules, OutboundPolicy: &policy})
-	})
+	rules, err := listRules(ctx, tx, s.Env)
+	if err != nil {
+		return unavailable
+	}
+	return fn(ValidationContext{EnvID: s.Env, Rules: rules, OutboundPolicy: &policy})
 }
 
 func (p *Platform) Available(ctx context.Context, env string) bool {
@@ -81,7 +73,7 @@ func (p *Platform) Available(ctx context.Context, env string) bool {
 		return false
 	}
 	defer tx.Rollback()
-	return p.scope(ctx, tx, Scope{Env: env}, false, func(v ValidationContext) error {
+	return p.scope(ctx, tx, Scope{Env: env}, func(v ValidationContext) error {
 		for _, r := range v.Rules {
 			valid := r.AuthType == AuthTypeNone && !r.HasCredentials ||
 				(r.AuthType == AuthTypeBearer || r.AuthType == AuthTypeBasic || r.AuthType == AuthTypeHMACSHA256) && r.HasCredentials
@@ -134,7 +126,7 @@ func checkActor(ctx context.Context, tx *sql.Tx, s Scope, tokenID, confirm strin
 		}
 	}
 	var name, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1`+suffix, s.Env).Scan(&name, &class) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND deleted_at IS NULL`+suffix, s.Env).Scan(&name, &class) != nil {
 		return unavailable
 	}
 	permission := perm.PermDeployTemplateWrite
@@ -163,13 +155,13 @@ func checkActor(ctx context.Context, tx *sql.Tx, s Scope, tokenID, confirm strin
 // one second. Never put credentials or that digest into public receipts.
 func ruleStamp(ctx context.Context, tx *sql.Tx, r APICallRule, lock bool) (string, error) {
 	q := `SELECT updated_at,encode(sha256(convert_to(credentials_encrypted,'UTF8')),'hex') FROM env_api_call_rules
- WHERE id=$1 AND https_prefix=$2 AND auth_type=$3 AND (credentials_encrypted<>'')=$4 AND deleted_at IS NULL`
+ WHERE environment_id=$1 AND id=$2 AND https_prefix=$3 AND auth_type=$4 AND (credentials_encrypted<>'')=$5 AND deleted_at IS NULL`
 	if lock {
 		q += " FOR SHARE NOWAIT"
 	}
 	var stamp time.Time
 	var fingerprint string
-	if r.ID == "" || r.EnvID == "" || (r.AuthType == AuthTypeNone) == r.HasCredentials || tx.QueryRowContext(ctx, q, r.ID, r.HTTPSPrefix, r.AuthType, r.HasCredentials).Scan(&stamp, &fingerprint) != nil {
+	if r.ID == "" || r.EnvID == "" || (r.AuthType == AuthTypeNone) == r.HasCredentials || tx.QueryRowContext(ctx, q, r.EnvID, r.ID, r.HTTPSPrefix, r.AuthType, r.HasCredentials).Scan(&stamp, &fingerprint) != nil {
 		return "", unavailable
 	}
 	return store.TokenDigest(r.ID + "\x00" + r.HTTPSPrefix + "\x00" + r.AuthType + "\x00" + stamp.UTC().Format(time.RFC3339Nano) + "\x00" + fingerprint), nil
@@ -195,7 +187,7 @@ func (p *Platform) Prepare(ctx context.Context, s Scope, raw []byte, path, token
 	}
 	var out json.RawMessage
 	var seconds int
-	err = p.scope(ctx, tx, s, false, func(v ValidationContext) error {
+	err = p.scope(ctx, tx, s, func(v ValidationContext) error {
 		v.PolicyTimeoutSeconds = timeout
 		v.AllowTemplateURL = true
 		in, n, ok := resolveInput(raw, v, path, fields, resolve, s.Step != "")
@@ -248,7 +240,7 @@ func (p *Platform) verify(ctx context.Context, tx *sql.Tx, s Scope, pl plan, loc
 	if checkActor(ctx, tx, s, pl.TokenID, pl.Confirm, lock) != nil {
 		return unavailable
 	}
-	return p.scope(ctx, tx, s, lock, func(v ValidationContext) error {
+	return p.scope(ctx, tx, s, func(v ValidationContext) error {
 		v.PolicyTimeoutSeconds = pl.Timeout
 		var issues httpx.FieldErrors
 		_, n, ok := resolveInput(pl.Input, v, "config", &issues, nil, true)

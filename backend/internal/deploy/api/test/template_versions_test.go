@@ -38,7 +38,7 @@ func versionInput(key string) stepMap {
 func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var digest string
-	err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
+	err := h.DB.QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_templates d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY template_id,revision) FROM deploy_template_versions d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_run_groups d),
@@ -50,7 +50,7 @@ func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return digest + deploymentState(t, h.EnvDB())
+	return digest + deploymentState(t, h.DB)
 }
 
 func unchangedVersions(t *testing.T, h *sampleproduct.ClusterHarness, before string) {
@@ -152,7 +152,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 		t.Fatal("replay or group binding mismatch")
 	}
 	// A lost HTTP replay entry must leave the committed deployment intact.
-	writeFixture(t, h.EnvDB(), `DELETE FROM api_idempotency_keys WHERE idem_key=$1`, key[httpx.IdempotencyKeyHeader])
+	writeFixture(t, h.DB, `DELETE FROM api_idempotency_keys WHERE idem_key=$1`, key[httpx.IdempotencyKeyHeader])
 	state := versionState(t, h)
 	configHTTP(t, h, "POST", url, pairRequest, 409, nil, key)
 	unchangedVersions(t, h, state)
@@ -227,7 +227,7 @@ func TestTemplateVersionsRollbackPostgres(t *testing.T) {
 	id := configSave(t, h, versionInput("first"))
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "group", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
-	db := h.EnvDB()
+	db := h.DB
 	writeFixture(t, db, `CREATE FUNCTION reject_version_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private-fault-marker'; END $$`)
 	for _, tc := range []struct {
 		table, path string
@@ -258,7 +258,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 	base := configURL(h)
 	id := configSave(t, h, versionInput("first"))
 	path := base + "/templates/" + id
-	db := h.EnvDB()
+	db := h.DB
 	user, member := configUser(t, h)
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "waiting", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
@@ -300,7 +300,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+			if err = contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			statuses := make(chan int, n)
@@ -310,7 +310,8 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 			deadline := time.Now().Add(8 * time.Second)
 			for {
 				var waiting int
-				if err := db.QueryRow(`SELECT count(*) FROM pg_locks l JOIN pg_locks b USING(locktype,database,classid,objid,objsubid) WHERE l.locktype='advisory' AND NOT l.granted AND b.granted AND b.pid IN (SELECT pid FROM pg_stat_activity WHERE query LIKE '%:hiops-appmodel%' AND state='idle in transaction')`).Scan(&waiting); err != nil {
+				if err := tx.QueryRow(`SELECT count(*) FROM pg_locks
+ WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`).Scan(&waiting); err != nil {
 					t.Fatal(err)
 				}
 				if waiting >= n {
@@ -377,7 +378,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	path := base + "/templates/" + id
-	db := h.EnvDB()
+	db := h.DB
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two", "steps": versionInput("b")["steps"]}, 201, nil, nil)
 	before := versionState(t, h)
 	for _, value := range []any{nil, "", " ", 1} {
@@ -429,7 +430,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 
 func TestTemplateVersionsSkippedWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	writeFixture(t, db, `CREATE FUNCTION skip_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
@@ -459,12 +460,12 @@ func TestTemplateVersionsConfigPostgres(t *testing.T) {
 	path := base + "/templates/" + id
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "modified", "steps": versionInput("b")["steps"]}, 201, nil, nil)
 	configStack(t, h, id)
-	assertConfigRow(t, h.EnvDB(), "first", "initial", 0)
+	assertConfigRow(t, h, "first", "initial", 0)
 	raw := configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "templateVersion": "1.0.0"}, 202, nil, nil)
 	if bytes.Contains(raw, []byte("old-input")) || bytes.Contains(raw, []byte("sealed")) {
 		t.Fatal("configuration material exposed")
 	}
-	assertConfigRow(t, h.EnvDB(), "first", "old-input", 1)
+	assertConfigRow(t, h, "first", "old-input", 1)
 }
 
 func TestTemplateVersionsControlledAPI(t *testing.T) {
@@ -746,7 +747,7 @@ func TestTemplateVersionDeletePostgres(t *testing.T) {
 	configHTTP(t, h, "DELETE", base+"/run-groups/"+group.ID, nil, 200, nil, nil)
 	configHTTP(t, h, "DELETE", path+"/versions/two?revision="+two.Revision, nil, 200, nil, nil)
 	var audits int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.version.delete' AND resource_id=$1 AND outcome='success'`, one.ID).Scan(&audits); err != nil || audits != 2 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.version.delete' AND resource_id=$1 AND outcome='success'`, one.ID).Scan(&audits); err != nil || audits != 2 {
 		t.Fatalf("audits=%d err=%v", audits, err)
 	}
 }

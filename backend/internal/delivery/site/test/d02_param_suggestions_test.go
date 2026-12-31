@@ -4,8 +4,10 @@ import (
 	"net/http"
 	"testing"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -27,19 +29,18 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
  WHERE version_id=$1 AND param_key='DB_PASSWORD'`, pv.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().Exec(`INSERT INTO config_items(id,key,value,service_name) VALUES
- ('env-user','DB_USERNAME','env-user',''),
- ('other','DB_USERNAME','other-user','other'),
- ('port','SERVICE_PORT_BASE','19090',''),
- ('pass','DB_PASSWORD','not-offered',''),
- ('s-rate','ORDER_RATE_LIMIT','350','order-api'),
- ('other-rate','ORDER_RATE_LIMIT','400','other-api'),
- ('e-rate','ORDER_RATE_LIMIT','1','');
- INSERT INTO config_items(id,key,secret,sensitive) VALUES('jdbc','DB_JDBC_URL','x',true);
- INSERT INTO config_labels(id,name) VALUES('extra','自选');
- INSERT INTO config_items(id,key,value,label_id) VALUES('tag','DB_USERNAME','wrong','extra')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.ExecEnv(t, h.DB, h.EnvID,
+		`INSERT INTO config_items(environment_id,id,key,value,service_name) VALUES
+ ($1,'env-user','DB_USERNAME','env-user',''),
+ ($1,'other','DB_USERNAME','other-user','other'),
+ ($1,'port','SERVICE_PORT_BASE','19090',''),
+ ($1,'pass','DB_PASSWORD','not-offered',''),
+ ($1,'s-rate','ORDER_RATE_LIMIT','350','order-api'),
+ ($1,'other-rate','ORDER_RATE_LIMIT','400','other-api'),
+ ($1,'e-rate','ORDER_RATE_LIMIT','1','')`,
+		`INSERT INTO config_items(environment_id,id,key,secret,sensitive) VALUES($1,'jdbc','DB_JDBC_URL','x',true)`,
+		`INSERT INTO config_labels(environment_id,id,name) VALUES($1,'extra','自选')`,
+		`INSERT INTO config_items(environment_id,id,key,value,label_id) VALUES($1,'tag','DB_USERNAME','wrong','extra')`)
 	path := "/api/v1/environments/" + h.EnvID + "/site/plan?product=" + sampleproduct.ProductCode + "&versionId=" + pv.ID
 	suggested := func() map[string]site.ParamSuggestion {
 		t.Helper()
@@ -86,7 +87,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	const portKey = "environment||SERVICE_PORT_BASE"
 	change := func(query string) {
 		t.Helper()
-		if _, err := h.EnvDB().Exec(query); err != nil {
+		if _, err := h.DB.Exec(query, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,32 +114,35 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	for _, update := range []string{
 		"value='invalid'", "value=''", "sensitive=true,secret='protected'",
 	} {
-		change("UPDATE config_items SET " + update + ",revision=revision+1 WHERE id='s-rate'")
+		change("UPDATE config_items SET " + update + ",revision=revision+1 WHERE environment_id=$1 AND id='s-rate'")
 		if _, ok := suggested()[rateKey]; ok {
 			t.Fatal("a broken or protected service value fell back to the environment")
 		}
 	}
-	change("DELETE FROM config_items WHERE id='s-rate'")
+	change("DELETE FROM config_items WHERE environment_id=$1 AND id='s-rate'")
 	fallback := suggested()[rateKey]
 	if fallback.Value != "1" || fallback.Service != "order-api" || fallback.ConfigSource.ID != "e-rate" || fallback.ConfigSource.Service != "" {
 		t.Fatal("environment value must be suggested for the service only when no service value is present")
 	}
-	change("INSERT INTO config_items(id,key,service_name,value) VALUES('new-rate','ORDER_RATE_LIMIT','order-api','750')")
+	change("INSERT INTO config_items(environment_id,id,key,service_name,value) VALUES($1,'new-rate','ORDER_RATE_LIMIT','order-api','750')")
 	save(http.StatusConflict, port, input(fallback))
 	rate := input(suggested()[rateKey])
-	change("UPDATE config_items SET revision=revision+1 WHERE id='port'")
+	change("UPDATE config_items SET revision=revision+1 WHERE environment_id=$1 AND id='port'")
 	save(http.StatusConflict, rate, port)
 	fresh := suggested()
 	if len(fresh) != 2 || fresh[portKey].ConfigSource.Revision != 2 {
 		t.Fatal("partial save, or stale revision offered")
 	}
 	port = input(fresh[portKey])
-	busy, err := h.EnvDB().Begin()
+	busy, err := h.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer busy.Rollback()
-	if _, err = busy.Exec("UPDATE config_items SET revision=revision+1 WHERE id='port'"); err != nil {
+	if err = configcenter.LockChanges(t.Context(), busy, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = busy.Exec("UPDATE config_items SET revision=revision+1 WHERE environment_id=$1 AND id='port'", h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	save(http.StatusConflict, port, rate)
@@ -149,7 +153,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	if len(view.Suggestions) != 0 {
 		t.Fatal("offered adopted values again")
 	}
-	change("UPDATE config_items SET value='30',revision=revision+1 WHERE id='new-rate'")
+	change("UPDATE config_items SET value='30',revision=revision+1 WHERE environment_id=$1 AND id='new-rate'")
 	h.API(http.MethodGet, path, nil, http.StatusOK, &view)
 	values := map[string]string{}
 	for _, p := range view.Parameters {

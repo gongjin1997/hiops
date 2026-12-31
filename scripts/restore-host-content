@@ -22,7 +22,6 @@ LOCK_FILE_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-
 MARKER_FILE_RE = re.compile(r'\.hiops_import_[A-Za-z0-9_.-]+')
 RELEASE_ARTIFACT_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 INCOMING_FILE_RE = re.compile(r'\.incoming-[A-Za-z0-9._-]+')
-SCHEMA_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,62}')
 SHA256_RE = re.compile(r'[0-9a-f]{64}')
 
 MAX_ENV_PACKAGE_BYTES = 1 << 30
@@ -238,21 +237,14 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
     expected = {}
     env_hashes = set()
     for row in rows:
-        schema = row.get('schema', 'public')
-        storage_env_id = row.get('storageEnvId')
         environment_id = row.get('environmentId')
         artifact_id = row.get('id')
         digest = row.get('digest')
         size_bytes = row.get('sizeBytes')
         storage_location = row.get('storageLocation')
         has_body = row.get('hasBody', False)
-        if not isinstance(schema, str) or not SCHEMA_IDENT_RE.fullmatch(schema):
-            raise ValueError("发布制品命名空间无效")
         if not isinstance(environment_id, str) or not environment_id or '\x00' in environment_id:
             raise ValueError("发布制品所属环境无效")
-        if storage_env_id is not None:
-            if not isinstance(storage_env_id, str) or storage_env_id != environment_id:
-                raise ValueError("发布制品记录所属环境与命名空间不一致")
         if not isinstance(has_body, bool) or has_body:
             raise ValueError("本地发布制品不应同时包含库内正文")
         if not isinstance(artifact_id, str) or not RELEASE_ARTIFACT_ID_RE.fullmatch(artifact_id):
@@ -282,7 +274,6 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
         if key in expected:
             raise ValueError("发布制品路径重复")
         expected[key] = {
-            'schema': schema,
             'environment_id': environment_id,
             'env_hash': env_hash,
             'id': artifact_id,
@@ -623,12 +614,8 @@ _RELEASE_REWRITE_STATIC_DO = """DO $hiops_release_rewrite$
 DECLARE
   payload_b64 text;
   payload_json jsonb;
-  srec record;
-  rrec record;
-  trig_count integer;
   orig_tgenabled text;
   post_tgenabled text;
-  trig_proc text;
   updated_rows integer;
 BEGIN
   SELECT coalesce(string_agg(chunk, '' ORDER BY seq), '')
@@ -640,93 +627,46 @@ BEGIN
     RAISE EXCEPTION '发布制品路径迁移数据无效';
   END IF;
 
-  FOR srec IN
-    SELECT DISTINCT elem->>'schema' AS schema_name
-    FROM jsonb_array_elements(payload_json) AS elem
-    ORDER BY 1
-  LOOP
-    IF srec.schema_name IS NULL OR srec.schema_name !~ '^[A-Za-z_][A-Za-z0-9_]{0,62}$' THEN
-      RAISE EXCEPTION '发布制品命名空间无效';
-    END IF;
-    IF to_regclass(format('%I.software_artifacts', srec.schema_name)) IS NULL THEN
-      RAISE EXCEPTION '发布制品数据表不存在';
-    END IF;
+  LOCK TABLE public.software_artifacts IN ACCESS EXCLUSIVE MODE;
+  SELECT t.tgenabled::text INTO STRICT orig_tgenabled
+  FROM pg_trigger t
+  WHERE t.tgrelid = 'public.software_artifacts'::regclass
+    AND t.tgname = 'immutable_release_software_artifacts'
+    AND t.tgfoid = 'public.deny_immutable_release_artifact()'::regprocedure
+    AND NOT t.tgisinternal;
+  IF orig_tgenabled NOT IN ('O', 'A', 'R') THEN
+    RAISE EXCEPTION '发布制品不可变触发器处于异常状态(%): 拒绝自动迁移路径', orig_tgenabled;
+  END IF;
 
-    SELECT count(*), min(t.tgenabled::text), min(p.proname::text)
-    INTO trig_count, orig_tgenabled, trig_proc
-    FROM pg_trigger t
-    JOIN pg_class c ON c.oid = t.tgrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    JOIN pg_proc p ON p.oid = t.tgfoid
-    WHERE n.nspname = srec.schema_name
-      AND c.relname = 'software_artifacts'
-      AND t.tgname = 'immutable_release_software_artifacts'
-      AND NOT t.tgisinternal;
+  ALTER TABLE public.software_artifacts DISABLE TRIGGER immutable_release_software_artifacts;
+  UPDATE public.software_artifacts a
+  SET storage_location = r."newLocation"
+  FROM jsonb_to_recordset(payload_json) AS r(
+    "environmentId" text, id text, sha256 text, "sizeBytes" bigint, "oldLocation" text, "newLocation" text
+  )
+  WHERE a.environment_id = r."environmentId" AND a.id = r.id
+    AND a.artifact_type = 'release' AND a.storage_kind = 'local' AND a.body IS NULL
+    AND a.size_bytes = r."sizeBytes" AND lower(a.digest) = r.sha256
+    AND a.storage_location = r."oldLocation" AND r."oldLocation" <> r."newLocation";
+  GET DIAGNOSTICS updated_rows = ROW_COUNT;
+  IF updated_rows <> jsonb_array_length(payload_json) THEN
+    RAISE EXCEPTION '发布制品路径迁移校验失败';
+  END IF;
 
-    IF trig_count > 1 THEN
-      RAISE EXCEPTION '发布制品不可变触发器数量异常';
-    END IF;
-    IF trig_count = 1 THEN
-      IF trig_proc IS DISTINCT FROM 'deny_immutable_release_artifact' THEN
-        RAISE EXCEPTION '发布制品不可变触发器定义异常';
-      END IF;
-      IF orig_tgenabled NOT IN ('O', 'A', 'R') THEN
-        RAISE EXCEPTION '发布制品不可变触发器处于异常状态(%): 拒绝自动迁移路径', coalesce(orig_tgenabled, 'NULL');
-      END IF;
-      EXECUTE format('ALTER TABLE %I.software_artifacts DISABLE TRIGGER immutable_release_software_artifacts', srec.schema_name);
-    END IF;
-
-    FOR rrec IN
-      SELECT
-        elem->>'id' AS id,
-        elem->>'environmentId' AS environment_id,
-        elem->>'sha256' AS sha256,
-        (elem->>'sizeBytes')::bigint AS size_bytes,
-        elem->>'oldLocation' AS old_location,
-        elem->>'newLocation' AS new_location
-      FROM jsonb_array_elements(payload_json) AS elem
-      WHERE elem->>'schema' = srec.schema_name
-      ORDER BY elem->>'environmentId', elem->>'id'
-    LOOP
-      IF rrec.old_location IS NULL OR rrec.new_location IS NULL OR rrec.old_location = rrec.new_location THEN
-        RAISE EXCEPTION '发布制品路径迁移记录无效';
-      END IF;
-      EXECUTE format(
-        'UPDATE %I.software_artifacts SET storage_location = $1 WHERE id = $2 AND environment_id = $3 AND artifact_type = ''release'' AND storage_kind = ''local'' AND body IS NULL AND size_bytes = $4 AND lower(digest) = $5 AND storage_location = $6',
-        srec.schema_name
-      )
-      USING rrec.new_location, rrec.id, rrec.environment_id, rrec.size_bytes, rrec.sha256, rrec.old_location;
-
-      GET DIAGNOSTICS updated_rows = ROW_COUNT;
-      IF updated_rows <> 1 THEN
-        RAISE EXCEPTION '发布制品路径迁移校验失败';
-      END IF;
-    END LOOP;
-
-    IF trig_count = 1 THEN
-      IF orig_tgenabled = 'O' THEN
-        EXECUTE format('ALTER TABLE %I.software_artifacts ENABLE TRIGGER immutable_release_software_artifacts', srec.schema_name);
-      ELSIF orig_tgenabled = 'A' THEN
-        EXECUTE format('ALTER TABLE %I.software_artifacts ENABLE ALWAYS TRIGGER immutable_release_software_artifacts', srec.schema_name);
-      ELSIF orig_tgenabled = 'R' THEN
-        EXECUTE format('ALTER TABLE %I.software_artifacts ENABLE REPLICA TRIGGER immutable_release_software_artifacts', srec.schema_name);
-      END IF;
-
-      SELECT t.tgenabled::text
-      INTO post_tgenabled
-      FROM pg_trigger t
-      JOIN pg_class c ON c.oid = t.tgrelid
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = srec.schema_name
-        AND c.relname = 'software_artifacts'
-        AND t.tgname = 'immutable_release_software_artifacts'
-        AND NOT t.tgisinternal;
-
-      IF post_tgenabled IS DISTINCT FROM orig_tgenabled THEN
-        RAISE EXCEPTION '发布制品不可变触发器恢复状态校验失败';
-      END IF;
-    END IF;
-  END LOOP;
+  IF orig_tgenabled = 'O' THEN
+    ALTER TABLE public.software_artifacts ENABLE TRIGGER immutable_release_software_artifacts;
+  ELSIF orig_tgenabled = 'A' THEN
+    ALTER TABLE public.software_artifacts ENABLE ALWAYS TRIGGER immutable_release_software_artifacts;
+  ELSE
+    ALTER TABLE public.software_artifacts ENABLE REPLICA TRIGGER immutable_release_software_artifacts;
+  END IF;
+  SELECT t.tgenabled::text INTO STRICT post_tgenabled
+  FROM pg_trigger t
+  WHERE t.tgrelid = 'public.software_artifacts'::regclass
+    AND t.tgname = 'immutable_release_software_artifacts';
+  IF post_tgenabled IS DISTINCT FROM orig_tgenabled THEN
+    RAISE EXCEPTION '发布制品不可变触发器恢复状态校验失败';
+  END IF;
 END $hiops_release_rewrite$;
 """
 
@@ -736,7 +676,7 @@ def build_release_location_rewrite_sql(release_artifacts, target_root='/host-sof
 
     External record values are never interpolated as raw literals into the SQL script:
     they are passed as Base64-encoded UTF-8 JSON via COPY into a transaction-scoped temp table
-    and bound through PL/pgSQL EXECUTE ... USING parameters.
+    and read as typed rows by jsonb_to_recordset.
     """
     if (
         not isinstance(target_root, str)
@@ -758,7 +698,6 @@ def build_release_location_rewrite_sql(release_artifacts, target_root='/host-sof
         if spec['storage_location'] == new_loc:
             continue
         migrations.append({
-            'schema': spec['schema'],
             'environmentId': spec['environment_id'],
             'id': spec['id'],
             'sha256': spec['sha256'],

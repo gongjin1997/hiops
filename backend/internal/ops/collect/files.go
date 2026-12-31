@@ -39,10 +39,10 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND n.name=t.node_name AND n.address=t.address
  AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL
  AND NOT `+hostref.NodeRetired("n")+`)
- FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
+ FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
  JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id
- WHERE t.id=$1 AND r.environment_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
+ WHERE t.id=$1 AND t.environment_id=$2 AND r.environment_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=j.run_id AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND j.parameters->'collection'=s.input_json->'collection'
@@ -129,16 +129,16 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	var saved string
 	if err = tx.QueryRowContext(ctx, `UPDATE ops_collection_objects o SET expires_at=t.finished_at+interval '24 hours'
  FROM ops_job_targets t WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3
- AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, b.Env, b.Job, b.Target).Scan(&saved); err != nil {
+ AND t.environment_id=o.environment_id AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, b.Env, b.Job, b.Target).Scan(&saved); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(b.Range)
 	if err != nil {
 		return err
 	}
-	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET payload=NULL,digest=$2,size_bytes=$3,
- parameters=jsonb_set(parameters,'{collectionRange}',$4::jsonb)
- WHERE id=$1 AND deadline>clock_timestamp() RETURNING id`, b.Job, digest, size, raw).Scan(&saved)
+	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET payload=NULL,digest=$3,size_bytes=$4,
+ parameters=jsonb_set(parameters,'{collectionRange}',$5::jsonb)
+ WHERE environment_id=$1 AND id=$2 AND deadline>clock_timestamp() RETURNING id`, b.Env, b.Job, digest, size, raw).Scan(&saved)
 }
 
 func (b binding) verifyArchive(ctx context.Context, tx *sql.Tx, key string, spool io.Writer) error {

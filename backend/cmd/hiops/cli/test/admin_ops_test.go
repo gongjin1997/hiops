@@ -22,7 +22,6 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/keyring"
-	"hiops/internal/testkit"
 )
 
 func isolatedSchemaDSN(t *testing.T) (string, *sql.DB, string) {
@@ -45,7 +44,6 @@ func isolatedSchemaDSN(t *testing.T) (string, *sql.DB, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = testkit.DropEnvironmentSchemas(adminDB, schema)
 		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
 	})
 
@@ -128,7 +126,7 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New after admin init failed: %v", err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 
 	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/login", strings.NewReader(`{"username":"admin","password":"`+initPw+`"}`))
@@ -228,11 +226,6 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New failed: %v", err)
 	}
-	defer srv.Envs.Close()
-	envDB, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	registryOwner := environment.RegistrySecretOwner("main", environment.EnvRegistryConfiguration{URL: "https://reg.invalid", Namespace: "hiops", Mode: "basic"})
 	registry, err := keyring.SealCredential(k1, registryOwner, `{"username":"u","password":"reg-password"}`)
@@ -243,18 +236,18 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
  VALUES('main','https://reg.invalid','hiops','','basic',$1,1)`, registry); err != nil {
 		t.Fatal(err)
 	}
-	revision, err := keyring.SealCredential(k1, configcenter.FileSecretOwner("cfg-1"), "secret-app-config=true")
+	revision, err := keyring.SealCredential(k1, configcenter.FileSecretOwner("main", "cfg-1"), "secret-app-config=true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('cfg-1','default','app.properties',1)`); err != nil {
+	if _, err := srv.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','cfg-1','default','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg-1',1,'cfg-1:v1',$1,'sealed')`, revision); err != nil {
+	if _, err := srv.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','cfg-1',1,'cfg-1:v1',$1,'sealed')`, revision); err != nil {
 		t.Fatal(err)
 	}
 	// A published revision is read-only for everything except the rotation.
-	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents=$1 WHERE file_id='cfg-1' AND revision=1`, []byte("tampered")); err == nil {
+	if _, err := srv.DB.Exec(`UPDATE config_file_revisions SET contents=$1 WHERE file_id='cfg-1' AND revision=1`, []byte("tampered")); err == nil {
 		t.Fatal("a published revision was changed")
 	}
 	// This row was already rotated when the previous run stopped.
@@ -263,8 +256,8 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := base64.StdEncoding.EncodeToString(both.Seal(apicall.RuleSecretOwner("main", "rule-1"), []byte(`{"token":"api-bearer-secret"}`)))
-	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted)
- VALUES('rule-1','billing','https://api.invalid/v1','bearer',$1)`, rule); err != nil {
+	if _, err := srv.DB.Exec(`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type,credentials_encrypted)
+ VALUES('main','rule-1','billing','https://api.invalid/v1','bearer',$1)`, rule); err != nil {
 		t.Fatal(err)
 	}
 	if err := audit.RecordPlatform(t.Context(), db, audit.Event{
@@ -323,7 +316,7 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 		t.Fatalf("wrong registry secret after the rotation: %q %v", got, err)
 	}
 
-	if _, err := envDB.Exec(`UPDATE env_api_call_rules SET credentials_encrypted=$1 WHERE id='rule-1'`, base64.StdEncoding.EncodeToString([]byte("corrupted-bytes"))); err != nil {
+	if _, err := srv.DB.Exec(`UPDATE env_api_call_rules SET credentials_encrypted=$1 WHERE id='rule-1'`, base64.StdEncoding.EncodeToString([]byte("corrupted-bytes"))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run("key", "rotate", "--config", bothConfig); err == nil || !strings.Contains(err.Error(), "env_api_call_rules") || !strings.Contains(err.Error(), "rule-1") {

@@ -19,8 +19,7 @@ import (
 // both leave evidence that rollback is incomplete.
 func TestB24P520FailureRollbackPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 	var mode atomic.Value
 	mode.Store("")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +113,7 @@ metadata: {name: reject}
 // snapshot is a rollback error, including when stopping an in-flight rollout.
 func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 	fake.SetStall(true)
 	h := newRolloutHarness(t, fake.URL())
 	svc := h.Server.Execution
@@ -232,8 +230,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 // inventory together. The workflow has a separate inventory callback.
 func TestContainerAppliedInventoryPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 	h := newRolloutHarness(t, fake.URL())
 	executor, _ := h.Server.Execution.Registry.Get("containerDeploy")
 	cfg, _, _ := strings.Cut(manifestV1, "---")
@@ -313,8 +310,7 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 }
 
 func TestSharedNamespaceProductOwnershipPostgres(t *testing.T) {
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 	var race atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && race.Swap(false) {

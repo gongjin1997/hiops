@@ -84,10 +84,10 @@ func fieldsOf(model any, keys ...string) []CMDBModelField {
 	return out
 }
 
-const countModels = `SELECT 'host',count(*) FROM cmdb_hosts WHERE deleted_at IS NULL
- UNION ALL SELECT 'process',count(*) FROM cmdb_processes
- UNION ALL SELECT level,count(*) FROM cmdb_topology_nodes GROUP BY level
- UNION ALL SELECT CASE level WHEN 'security_domain' THEN 'zone' ELSE level END,count(*) FROM config_master_data GROUP BY level`
+const countModels = `SELECT 'host',count(*) FROM cmdb_hosts WHERE environment_id=$1 AND deleted_at IS NULL
+ UNION ALL SELECT 'process',count(*) FROM cmdb_processes WHERE environment_id=$1
+ UNION ALL SELECT level,count(*) FROM cmdb_topology_nodes WHERE environment_id=$1 GROUP BY level
+ UNION ALL SELECT CASE level WHEN 'security_domain' THEN 'zone' ELSE level END,count(*) FROM config_master_data WHERE environment_id=$1 GROUP BY level`
 
 func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)
@@ -103,7 +103,7 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 		}
 		counts[code] = n
 		return nil
-	}, countModels)
+	}, countModels, scope.Env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

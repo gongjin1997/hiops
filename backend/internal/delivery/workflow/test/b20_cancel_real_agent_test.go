@@ -213,7 +213,6 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 
 	// Wait until script step has been claimed by Agent (ops_job_targets status='running'), then cancel immediately
 	// while the 1.5s script is still running (so it finishes cleanly BEFORE the 5s cancel heartbeat!).
-	envDB := h.EnvDB()
 	claimedRace := false
 	for range 80 {
 		_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
@@ -224,7 +223,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 					parts := strings.SplitN(st.Targets[0].ExternalRef, ":", 3)
 					if len(parts) == 3 {
 						var btStatus string
-						if envDB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
+						if h.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
 							claimedRace = true
 						}
 					}
@@ -791,8 +790,6 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	execSvc.Registry.MustRegister(pausedScript)
 	t.Cleanup(func() { execSvc.Registry.MustRegister(realScript) })
 
-	envDB := h.EnvDB()
-
 	lockCount := func(runID string) int {
 		var n int
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id=$1`, runID).Scan(&n); err != nil {
@@ -951,7 +948,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	}
 	partsA := strings.SplitN(extRefA, ":", 3)
 	var cancelReqAt *time.Time
-	if err := envDB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
 		t.Fatalf("Case A: query ops_job_targets cancel_requested_at: %v", err)
 	}
 	if cancelReqAt == nil {
@@ -962,7 +959,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	deadlineA := stopStartA.Add(12 * time.Second)
 	for time.Now().Before(deadlineA) {
 		var btStatus string
-		if envDB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
+		if h.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -1067,7 +1064,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	doneOnNode := false
 	for range 80 {
 		var btStatus string
-		if envDB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
+		if h.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
 			doneOnNode = true
 			break
 		}

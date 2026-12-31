@@ -31,7 +31,7 @@ func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []st
 	}
 	payload := []byte("r04-payload")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

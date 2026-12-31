@@ -79,7 +79,7 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 		}
 	}
 
-	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{ListEnvs: envs.get, OpenEnvDB: s.Envs.Open}))
+	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{ListEnvs: envs.get, DB: s.DB}))
 	logReg("observe", s.ObserveService().RegisterScheduledTasks(r))
 	logReg("flow", flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
 		DB: s.DB,

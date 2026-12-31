@@ -14,13 +14,15 @@ import (
 )
 
 func TestBasicDispatchBatchPostgres(t *testing.T) {
-	db := testkit.AddEnvironment(t, testkit.Platform(t), "env")
+	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "env")
+	testkit.AddEnvironment(t, db, "other")
 	if _, err := db.Exec(`
  INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'node-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,32) i;
-INSERT INTO ops_jobs(id,name,kind,parameters,requester,fingerprint,deadline)
-VALUES('job','test','runscript','{}','actor','test',now()+interval '3 min');
-INSERT INTO ops_scripts(id,script_name,type,script_status,approved_at,sha256,content) VALUES('example','example','shell','approved',now(),encode(sha256('example'::bytea),'hex'),'example');
+INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,requester,fingerprint,deadline)
+VALUES('env','job','test','runscript','{}','actor','test',now()+interval '3 min');
+INSERT INTO ops_scripts(environment_id,id,script_name,type,script_status,approved_at,sha256,content) VALUES('env','example','example','shell','approved',now(),encode(sha256('example'::bytea),'hex'),'example');
 INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
 SELECT n.id,n.environment_id,n.name,1,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`); err != nil {
 		t.Fatal(err)
@@ -69,7 +71,7 @@ UPDATE ops_node_script_sync SET node_name='renamed' WHERE node_id='node-3'`)
 		if _, err = tx.Exec(`UPDATE ops_node_script_sync s SET environment_id=n.environment_id,node_name=n.name FROM node_agents n WHERE n.id=s.node_id`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = tx.Exec(`INSERT INTO ops_scripts(id,script_name,type,script_status,sha256,content) SELECT 'other','same-content',type,'revoked',sha256,content FROM ops_scripts WHERE id='example'`); err != nil {
+		if _, err = tx.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,type,script_status,sha256,content) SELECT 'env', 'other','same-content',type,'revoked',sha256,content FROM ops_scripts WHERE id='example'`); err != nil {
 			t.Fatal(err)
 		}
 		for _, id := range []string{"missing", "other"} {

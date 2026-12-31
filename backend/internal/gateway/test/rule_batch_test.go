@@ -12,7 +12,7 @@ import (
 
 func TestNativeRuleBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env := h.EnvDB()
+	env := h.DB
 	if _, err := env.Exec(`INSERT INTO gateway_rules(id,environment_id,name,need_authorize,auth_app_ids)
  SELECT 'rule-'||n,$1,'rule-'||n,true,CASE WHEN n=3 THEN ARRAY['keep','new'] ELSE ARRAY['keep'] END FROM generate_series(1,200)n`, h.EnvID); err != nil {
 		t.Fatal(err)

@@ -176,7 +176,7 @@ def create_delivery(env):
         ("project.created", "draft"), ("project.abandoned", "abandoned")]
     assert all(e["projectId"] == created["id"] and e["envId"] == env for e in events)
     assert events[0]["seq"] < events[1]["seq"] and reason in events[1]["message"]
-    # 业务拓扑放在每个环境自己的库里，恢复后逐库比对。
+    # 恢复后按环境比对业务拓扑，两个环境允许同名。
     request("/api/v1/environments/" + env + "/cmdb/topology", {"level": "business", "name": "恢复验证业务"})
     return created["id"]
 
@@ -312,12 +312,12 @@ python3 "$root/scripts/verify_restore_versions.py" \
  --restored-origin "http://127.0.0.1:$restored_port" \
  --repeated-origin "http://127.0.0.1:$repeated_port"
 python3 - "$verify_dir" "$browser" <<'PY'
-import hashlib,pathlib,re,subprocess,sys
+import hashlib,pathlib,subprocess,sys
 base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_apps','iam_memberships','env_storages','env_registries','node_agents','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','schema_version']:
+for table in ['env_environments','env_apps','iam_memberships','env_registries','node_agents','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','schema_version']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
@@ -352,10 +352,6 @@ q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM env_environmen
 assert read(src,q)==read(dst,q), "environment settings"
 q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM env_registries r"
 assert read(src,q)==read(dst,q), "registry settings and scoped ciphertext"
-query="SELECT namespace FROM env_storages ORDER BY namespace"
-namespaces=read(src,query).splitlines()
-assert len(namespaces)>=2 and namespaces==read(dst,query).splitlines(), "environment namespaces"
-assert all(re.fullmatch(r'env_[0-9a-f]{32}',name) for name in namespaces)
 # Current project state and append-only history must survive.
 for table, order in (("delivery_v2_projects","id"), ("delivery_v2_events","seq")):
  q=f"SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY {order})) FROM {table} r"
@@ -366,19 +362,12 @@ q="""SELECT count(*),count(DISTINCT p.environment_id),count(*) FILTER (WHERE e.e
  JOIN delivery_v2_events e ON (e.environment_id,e.project_id)=(p.environment_id,p.id)
  WHERE p.product='restore-fixture' AND p.name='恢复测试' AND p.status='abandoned'"""
 assert read(dst,q)=="4|2|2|2", "restored v1 delivery history"
-q="SELECT md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM "
-non_empty=0
-for namespace in namespaces:
- qualified=namespace+".cmdb_topology_nodes"
- snapshot=read(src,q+qualified+" t")
- assert snapshot==read(dst,q+qualified+" t"), qualified
- non_empty+=bool(snapshot)
-assert non_empty>=2, "environment topology"
-# New SPA browser verification exercises /api/v1 delivery & environments directly.
+q="SELECT environment_id,md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM cmdb_topology_nodes t GROUP BY environment_id ORDER BY environment_id"
+snapshot=read(src,q)
+assert len(snapshot.splitlines())>=2 and snapshot==read(dst,q), "environment topology"
 assert read(dst,"select count(*) from iam_sessions")=='0'
-for namespace in namespaces:
- q=f"select coalesce(string_agg(id||':'||digest,',' order by id),'') from {namespace}.software_artifacts"
- assert read(src,q)==read(dst,q), namespace+".software_artifacts"
+q="SELECT environment_id,id,digest FROM software_artifacts ORDER BY environment_id,id"
+assert read(src,q)==read(dst,q), "environment artifacts"
 pointers=list((src/'node').rglob('current'));assert pointers
 for a in pointers:
  b=dst/'node'/a.relative_to(src/'node')

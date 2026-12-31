@@ -48,8 +48,7 @@ func init() {
 
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
-	OpenEnvDB        func(context.Context, string) (*sql.DB, error)
-	ControlDB        *sql.DB
+	DB               *sql.DB
 	CredentialKey    string
 	ExecutionService *execution.Service
 	Routes           *httpx.RouteRegistry
@@ -91,7 +90,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.repositoryRoutes(reg)
 	base := "/environments/{environment}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
-		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})
+		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.DB, Key: s.CredentialKey})
 	}
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
@@ -167,7 +166,7 @@ func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
-	row := s.ControlDB.QueryRowContext(r.Context(), accountColumns+` FROM ops_execution_accounts
+	row := s.DB.QueryRowContext(r.Context(), accountColumns+` FROM ops_execution_accounts
  WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, r.PathValue("environment"), id)
 	a, err := scanAccount(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -187,7 +186,7 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 	const scope = ` FROM ops_execution_accounts WHERE environment_id=$1 AND deleted_at IS NULL AND
  ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
 	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
-	tx, err := s.ControlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return result, err
 	}
@@ -249,7 +248,7 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("environment")
 	id := store.UID()
 	ctx := r.Context()
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -300,7 +299,7 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

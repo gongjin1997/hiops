@@ -58,11 +58,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 		},
 		Dispatch: func(ctx context.Context, stepType string, req execution.DispatchRequest) (execution.DispatchResult, error) {
 			if hoststep.Fields(stepType) != nil {
-				envDB, err := s.Envs.Open(ctx, req.EnvID)
-				if err != nil {
-					return execution.DispatchResult{}, hoststep.ErrPlan
-				}
-				return hostaction.Dispatch(ctx, envDB, req.EnvID, stepType, req)
+				return hostaction.Dispatch(ctx, s.DB, stepType, req)
 			}
 			switch stepType {
 			case "sqlTool":
@@ -81,27 +77,19 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 		},
 		Query: func(ctx context.Context, stepType string, req execution.QueryRequest) (execution.QueryResult, error) {
 			if hoststep.Fields(stepType) != nil {
-				envDB, err := s.Envs.Open(ctx, req.EnvID)
-				if err != nil {
-					return execution.QueryResult{}, hoststep.ErrPlan
-				}
-				return hostaction.Query(ctx, envDB, req.EnvID, stepType, req)
+				return hostaction.Query(ctx, s.DB, stepType, req)
 			}
-			if strings.HasPrefix(req.ExternalRef, "basic:") {
-				return s.queryKernelBasicTarget(ctx, req.ExternalRef)
+			if target, ok := strings.CutPrefix(req.ExternalRef, "basic:"+req.EnvID+":"); ok && target != "" {
+				return s.queryKernelBasicTarget(ctx, req.EnvID, target)
 			}
 			return execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "未知外部执行引用: " + req.ExternalRef}, nil
 		},
 		Cancel: func(ctx context.Context, stepType string, req execution.CancelRequest) error {
 			if hoststep.Fields(stepType) != nil {
-				envDB, err := s.Envs.Open(ctx, req.EnvID)
-				if err != nil {
-					return hoststep.ErrPlan
-				}
-				return hostaction.Cancel(ctx, envDB, req.EnvID, req)
+				return hostaction.Cancel(ctx, s.DB, req)
 			}
-			if strings.HasPrefix(req.ExternalRef, "basic:") {
-				return s.cancelKernelBasicTarget(ctx, req.ExternalRef)
+			if target, ok := strings.CutPrefix(req.ExternalRef, "basic:"+req.EnvID+":"); ok && target != "" {
+				return s.cancelKernelBasicTarget(ctx, req.EnvID, target)
 			}
 			return nil
 		},
@@ -146,7 +134,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	}
 	var databaseURL, username, password string
 	if in.Connection.URLParam != "" {
-		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
+		snap, err := workflow.LoadParamSnapshot(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID, in.ParamSnapshotID)
 		if err != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
 		}
@@ -426,7 +414,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	flatParams := map[string]string{}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
 		var serr error
-		flatParams, serr = s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName, "host")
+		flatParams, serr = s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, "host")
 		if serr != nil {
 			return execution.DispatchResult{}, serr
 		}
@@ -453,12 +441,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		}
 	}
 
-	envDB, err := s.Envs.Open(ctx, req.EnvID)
-	if err != nil {
-		return execution.DispatchResult{}, err
-	}
-
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -474,14 +457,14 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
 	if req.StepKey == execution.StepOpsCommand {
-		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, req.EnvID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
 		if lookupErr != nil {
 			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
 		}
 		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
 	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE lower(sha256)=$1 AND script_status='approved'
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
+FROM ops_scripts WHERE environment_id=$1 AND lower(sha256)=$2 AND script_status='approved'
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 		digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
@@ -491,7 +474,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）内容与已登记摘要不一致，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
-	riskRules, err := execpkg.ReadScriptRules(ctx, tx)
+	riskRules, err := execpkg.ReadScriptRules(ctx, tx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, errors.New("核验当前环境脚本风险规则失败，拒绝下发")
 	}
@@ -596,12 +579,12 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 	}
 	var targetID string
 	err = tx.QueryRowContext(ctx, `WITH queued AS (
-INSERT INTO ops_jobs(id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $3='sendfile' THEN $7::bigint END,NULLIF($8,''),
- 'execution-kernel',$9,clock_timestamp()+make_interval(secs=>$10)) RETURNING id
+INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $4='sendfile' THEN $8::bigint END,NULLIF($9,''),
+ 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11)) RETURNING id
 )
-INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT $11,id,$12,$13,$14,$15,'queued' FROM queued RETURNING id`,
+INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
+SELECT $1,$12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`, req.EnvID,
 		store.UID(), job.name, job.kind, req.RunID,
 		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
 		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash).Scan(&targetID)
@@ -631,10 +614,6 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if host == "" || strings.TrimSpace(in.Path) == "" {
 		return execution.DispatchResult{}, errors.New("sendFile 步骤缺少目标主机或目标路径")
 	}
-	envDB, err := s.Envs.Open(ctx, req.EnvID)
-	if err != nil {
-		return execution.DispatchResult{}, err
-	}
 	payload := []byte(in.Content)
 	sum := sha256.Sum256(payload)
 	digest := hex.EncodeToString(sum[:])
@@ -656,7 +635,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	}
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
 
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -711,11 +690,6 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 		return execution.DispatchResult{}, fmt.Errorf("制品 %s 存储文件不可访问: %w", in.ArtifactID, err)
 	}
 
-	envDB, err := s.Envs.Open(ctx, req.EnvID)
-	if err != nil {
-		return execution.DispatchResult{}, err
-	}
-
 	relPath := path.Join(in.Product, in.Version, in.ServiceName, in.Filename)
 	work := agentproto.OperationWork{
 		Timeout: in.Timeout,
@@ -729,7 +703,7 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 	fpSum := sha256.Sum256([]byte("stage-artifact:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.ArtifactID + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])
 
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -780,18 +754,9 @@ func (s *Server) sendKernelStageArtifact(w http.ResponseWriter, r *http.Request,
 	return true
 }
 
-func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (execution.QueryResult, error) {
-	parts := strings.SplitN(extRef, ":", 3)
-	if len(parts) != 3 {
-		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "无效作业引用"}, nil
-	}
-	envID, targetID := parts[1], parts[2]
-	envDB, err := s.Envs.Open(ctx, envID)
-	if err != nil {
-		return execution.QueryResult{}, err
-	}
+func (s *Server) queryKernelBasicTarget(ctx context.Context, envID, targetID string) (execution.QueryResult, error) {
 	var status, receipt string
-	if err := envDB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_job_targets WHERE id=$1`, targetID).Scan(&status, &receipt); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_job_targets WHERE environment_id=$1 AND id=$2`, envID, targetID).Scan(&status, &receipt); err != nil {
 		return execution.QueryResult{}, err
 	}
 	var parsed agentproto.OperationResult
@@ -836,26 +801,13 @@ func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (exe
 	}
 }
 
-func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) error {
-	parts := strings.SplitN(extRef, ":", 3)
-	if len(parts) != 3 {
-		return nil
-	}
-	envDB, err := s.Envs.Open(ctx, parts[1])
-	if err != nil {
-		return err
-	}
-	// Queued targets not yet claimed by Agent can be canceled immediately.
-	res, err := envDB.ExecContext(ctx, `UPDATE ops_job_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		return nil
-	}
-	// Running targets already claimed by Agent receive cancel_requested_at so the Agent's
-	// 5s heartbeat picks up "canceled", kills the process group, and reports the true final receipt (B20).
-	_, err = envDB.ExecContext(ctx, `UPDATE ops_job_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
+func (s *Server) cancelKernelBasicTarget(ctx context.Context, envID, targetID string) error {
+	// 等待中的作业直接取消，运行中的作业由 Agent 心跳接收取消请求并回传最终结果。
+	_, err := s.DB.ExecContext(ctx, `UPDATE ops_job_targets SET
+ status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
+ finished_at=CASE WHEN status='queued' THEN clock_timestamp() ELSE finished_at END,
+ cancel_requested_at=CASE WHEN status='running' THEN coalesce(cancel_requested_at,clock_timestamp()) ELSE cancel_requested_at END
+ WHERE environment_id=$1 AND id=$2 AND status IN ('queued','running')`, envID, targetID)
 	return err
 }
 
@@ -874,18 +826,16 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("serviceCheck 输入解析失败: %w", err)
 	}
-	envID := strings.TrimSpace(in.EnvID)
-	if envID == "" {
-		envID = req.EnvID
+	if req.EnvID == "" || in.EnvID != req.EnvID {
+		return execution.DispatchResult{}, errors.New("服务检查与执行记录的环境不一致")
 	}
-
 	targetKind := "host"
 	if strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer {
 		targetKind = "container"
 	} else if strings.HasPrefix(req.TargetKey, "database:") {
 		targetKind = "database"
 	}
-	params, err := s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
+	params, err := s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -926,7 +876,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if isContainer {
 		switch kind {
 		case "workload":
-			return complete(s.executeContainerWorkloadCheck(ctx, envID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check))
+			return complete(s.executeContainerWorkloadCheck(ctx, req.EnvID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check))
 		case "http", "tcp":
 			return platform(in.Check)
 		default:
@@ -940,9 +890,6 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		case "tcp", "connection":
 			if name := in.Connection.RegisteredName(); name != "" && (kind == "connection" || strings.TrimSpace(target) == "") {
 				target = name
-				if envID != req.EnvID {
-					return failOutcome("数据库连接环境不匹配")
-				}
 				c, err := s.registeredDatabase(ctx, req.EnvID, name)
 				if err != nil || c.Ping(ctx) != nil {
 					return failOutcome("本环境登记的数据库连接检查失败")
@@ -969,7 +916,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		if kind != "http" && kind != "tcp" && kind != "process" && kind != "script" {
 			return failOutcome(fmt.Sprintf("不支持的节点检查种类：%s", in.Check.Kind))
 		}
-		return s.dispatchKernelNodeServiceCheck(ctx, req, envID, in.ServiceName, in.VersionID, in.Version, in.Check, kind, target, params)
+		return s.dispatchKernelNodeServiceCheck(ctx, req, in.ServiceName, in.VersionID, in.Version, in.Check, kind, target, params)
 	}
 
 	// Platform-side http / tcp checks.
@@ -1038,7 +985,7 @@ func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, servi
 func (s *Server) dispatchKernelNodeServiceCheck(
 	ctx context.Context,
 	req execution.DispatchRequest,
-	envID, serviceName, versionID, versionStr string,
+	serviceName, versionID, versionStr string,
 	spec version.CheckSpec,
 	kind, target string,
 	params map[string]string,
@@ -1046,10 +993,6 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 	host := strings.TrimSpace(req.TargetKey)
 	if host == "" {
 		return execution.DispatchResult{}, errors.New("节点侧检查缺少目标主机")
-	}
-	envDB, err := s.Envs.Open(ctx, envID)
-	if err != nil {
-		return execution.DispatchResult{}, err
 	}
 
 	timeoutSec := spec.TimeoutSeconds
@@ -1106,13 +1049,13 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 		var rulesRaw []byte
 		var qerr error
 		if wantDigest != "" {
-			qerr = envDB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$1
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+			qerr = s.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE environment_id=$1 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$2
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID, wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		} else {
-			qerr = envDB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE lower(coalesce(script_status,''))='approved' AND (script_name=$1 OR lower(coalesce(sha256,''))=lower($1))
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+			qerr = s.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE environment_id=$1 AND lower(coalesce(script_status,''))='approved' AND (script_name=$2 OR lower(coalesce(sha256,''))=lower($2))
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID, target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		}
 		if qerr != nil {
 			if errors.Is(qerr, sql.ErrNoRows) {
@@ -1127,6 +1070,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Sc
 		workSpec.ScriptType = scriptType
 		workSpec.ScriptDigest = scriptSHA
 		workSpec.ScriptUser = execUser
+		var err error
 		workSpec.ScriptArgs, err = (scriptEnvironment{
 			action: "check", service: serviceName, version: versionStr, host: host,
 		}).parameters(rulesRaw, params)
@@ -1147,16 +1091,16 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Sc
 		User:         workSpec.ScriptUser,
 		ServiceCheck: workSpec,
 	}
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	defer tx.Rollback()
-	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, envID, host)
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
 	if err != nil {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
-	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
+	targetID, err := ops.QueueNodeCheckTx(ctx, tx, req.EnvID, ops.NodeCheck{
 		Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
 		NodeID: agentTarget.NodeID, HostName: agentTarget.HostName, Address: agentTarget.Address, KeyHash: agentTarget.CredentialHash,
@@ -1171,7 +1115,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Sc
 	return execution.DispatchResult{
 		Done:        false,
 		Status:      execution.StatusRunning,
-		ExternalRef: "basic:" + envID + ":" + targetID,
+		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
 		Message:     fmt.Sprintf("已下发节点服务检查至 %s", host),
 	}, nil
 }
@@ -1278,8 +1222,8 @@ func nonEmptyJSON(s string) string {
 	return s
 }
 
-func (s *Server) snapshotParams(ctx context.Context, snapshot, version, service, kind string) (map[string]string, error) {
-	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, snapshot)
+func (s *Server) snapshotParams(ctx context.Context, envID, snapshot, version, service, kind string) (map[string]string, error) {
+	snap, err := workflow.LoadParamSnapshot(ctx, s.DB, s.options.Delivery.CredentialKey, envID, snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("加载参数快照失败: %w", err)
 	}

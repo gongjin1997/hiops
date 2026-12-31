@@ -103,7 +103,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -409,10 +408,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		agentWG.Wait()
 	})
 
-	mainEnvDB, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mainEnvDB := srv.DB
 
 	// Upload the config file to the software repository, then pick it from the template editor's candidates.
 	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")

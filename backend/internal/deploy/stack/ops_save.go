@@ -26,13 +26,13 @@ const maxOps = 64
 
 // SaveTemplateStackOpsTx checks and replaces the commands and status checks of
 // one template version. Read eligible parameters only after locking the template.
-func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg contract.StackOpsConfig) (contract.StackOpsConfig, error) {
-	if err := contract.LockModelWrites(ctx, tx); err != nil {
+func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, actor string, cfg contract.StackOpsConfig) (contract.StackOpsConfig, error) {
+	if err := contract.LockModelWrites(ctx, tx, env); err != nil {
 		return cfg, err
 	}
 	var raw []byte
 	var revision string
-	if err := tx.QueryRowContext(ctx, "SELECT revision,parameters"+editableTemplateSQL, cfg.TemplateID, cfg.TemplateVersion).Scan(&revision, &raw); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT revision,parameters"+editableTemplateSQL, env, cfg.TemplateID, cfg.TemplateVersion).Scan(&revision, &raw); err != nil {
 		return cfg, err
 	}
 	if strings.TrimSpace(cfg.Revision) == "" {
@@ -42,17 +42,17 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 	if json.Unmarshal(raw, &params) != nil {
 		return cfg, ErrCheckConfig
 	}
-	if err := store.LockScripts(ctx, tx, true); err != nil {
+	if err := store.LockScripts(ctx, tx, env, true); err != nil {
 		return cfg, err
 	}
-	current, err := editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
+	current, err := editableStackOps(ctx, tx, env, cfg.TemplateID, cfg.TemplateVersion, revision)
 	if err != nil {
 		return cfg, err
 	}
 	if current.Revision != cfg.Revision {
 		return cfg, httpx.ReleaseConflict("模板或运维配置已更新，请重新读取后保存")
 	}
-	scripts, err := scriptRegistry(ctx, tx, cfg, false)
+	scripts, err := scriptRegistry(ctx, tx, env, cfg, false)
 	if err != nil {
 		return cfg, err
 	}
@@ -64,8 +64,8 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 	}
 	// 删除和写入分开执行，保证重用原 ID 的行不会和待删除的行争用唯一键。
 	if _, err := tx.ExecContext(ctx, `WITH removed AS (
- DELETE FROM deploy_template_stack_checks WHERE template_id=$1 AND template_version=$2)
- DELETE FROM deploy_template_stack_commands WHERE template_id=$1 AND template_version=$2`, cfg.TemplateID, cfg.TemplateVersion); err != nil {
+ DELETE FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version=$3)
+ DELETE FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version=$3`, env, cfg.TemplateID, cfg.TemplateVersion); err != nil {
 		return cfg, err
 	}
 	if len(cfg.Commands)+len(cfg.StatusChecks) > 0 {
@@ -75,17 +75,17 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 		}
 		if _, err = tx.ExecContext(ctx, `WITH commands AS (
  INSERT INTO deploy_template_stack_commands
- (id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
- SELECT c->>'id',$1,$2,c->>'commandName',c->>'scriptId',c->'paramMappings',(c->>'timeoutSeconds')::int,c->>'execUser',$3,$3
- FROM jsonb_array_elements(nullif($4::jsonb->'commands','null')) c)
+ (environment_id,id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
+ SELECT $1,c->>'id',$2,$3,c->>'commandName',c->>'scriptId',c->'paramMappings',(c->>'timeoutSeconds')::int,c->>'execUser',$4,$4
+ FROM jsonb_array_elements(nullif($5::jsonb->'commands','null')) c)
  INSERT INTO deploy_template_stack_checks
- (id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
- SELECT c->>'id',$1,$2,c->>'name',c->>'checkType',c->'config',(c->>'timeoutSeconds')::int,$3,$3
- FROM jsonb_array_elements(nullif($4::jsonb->'statusChecks','null')) c`, cfg.TemplateID, cfg.TemplateVersion, actor, string(data)); err != nil {
+ (environment_id,id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
+ SELECT $1,c->>'id',$2,$3,c->>'name',c->>'checkType',c->'config',(c->>'timeoutSeconds')::int,$4,$4
+ FROM jsonb_array_elements(nullif($5::jsonb->'statusChecks','null')) c`, env, cfg.TemplateID, cfg.TemplateVersion, actor, string(data)); err != nil {
 			return cfg, err
 		}
 	}
-	return editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
+	return editableStackOps(ctx, tx, env, cfg.TemplateID, cfg.TemplateVersion, revision)
 }
 
 // opsDraft fills in and checks the rows being saved. Every problem is reported
@@ -225,7 +225,7 @@ type registeredScript struct {
 }
 
 // 保存时报告每一处未登记的引用。执行时只取检查脚本，在本次事务内核对正文并锁定登记。
-func scriptRegistry(ctx context.Context, tx *sql.Tx, cfg contract.StackOpsConfig, checking bool) (map[string]registeredScript, error) {
+func scriptRegistry(ctx context.Context, tx *sql.Tx, env string, cfg contract.StackOpsConfig, checking bool) (map[string]registeredScript, error) {
 	var ids []string
 	if !checking && len(cfg.Commands) <= maxOps {
 		for _, c := range cfg.Commands {
@@ -245,13 +245,13 @@ func scriptRegistry(ctx context.Context, tx *sql.Tx, cfg contract.StackOpsConfig
 	query := `SELECT coalesce(jsonb_object_agg(id,to_jsonb(r)-'id'),'{}') FROM (
  SELECT id,script_status AS status,execute_user AS "user",param_rules AS rules,
         script_name AS name,type AS kind,lower(sha256) AS digest,registry_revision AS revision
- FROM ops_scripts WHERE id=ANY($1::text[])`
+ FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2::text[])`
 	if checking {
 		query += ` AND script_status='approved' AND registry_revision>0 AND content ~ '[^[:space:]]'
  AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex') ORDER BY id FOR SHARE`
 	}
 	var data []byte
-	if err := tx.QueryRowContext(ctx, query+") r", pq.Array(ids)).Scan(&data); err != nil {
+	if err := tx.QueryRowContext(ctx, query+") r", env, pq.Array(ids)).Scan(&data); err != nil {
 		return nil, err
 	}
 	var scripts map[string]registeredScript

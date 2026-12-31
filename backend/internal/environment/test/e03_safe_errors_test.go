@@ -271,7 +271,7 @@ func newSyntheticEnvMux(t *testing.T) *http.ServeMux {
 
 	db, err := sql.Open("hiops_synthetic_env_e03", "")
 	if err != nil {
-		t.Fatalf("open synthetic env db: %v", err)
+		t.Fatalf("open synthetic database: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -467,7 +467,7 @@ func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 	assertInternalErrorWithRequestID(t, rec)
 }
 
-func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
+func TestEnvironmentE03SettingsAndCreationSafeErrors(t *testing.T) {
 	mux := newSyntheticEnvMux(t)
 
 	// 1. PUT /system/settings/security: invalid allowlist entries must NOT echo untrusted input or leak raw error.
@@ -509,14 +509,17 @@ func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
 		t.Fatalf("expected max retention hint, got %s", rec.Body.String())
 	}
 
-	// 4. POST /system/environments: a failure while the tables are created returns no detail and logs none.
+	// 4. POST /system/environments: a failure while the environment is created returns no detail and logs none.
 	var logBuf bytes.Buffer
 	origOut := log.Writer()
+	e03EnvDriverGlobal.mu.Lock()
+	e03EnvDriverGlobal.failErr = errors.New(envPrivateFaultMarker)
+	e03EnvDriverGlobal.mu.Unlock()
 	log.SetOutput(&logBuf)
-	rec = doSynthEnvReq(mux, http.MethodPost, "/api/v1/system/environments", `{"name":"挂钩异常环境","class":"staging"}`, true)
+	rec = doSynthEnvReq(mux, http.MethodPost, "/api/v1/system/environments", `{"name":"写入失败环境","class":"staging"}`, true)
 	log.SetOutput(origOut)
-	assertInternalErrorWithRequestID(t, rec, "env_storages", "search_path")
-	assertNoLeak(t, logBuf.String(), "env_storages", "search_path")
+	assertInternalErrorWithRequestID(t, rec, "env_environments", "environment_id")
+	assertNoLeak(t, logBuf.String(), "env_environments", "environment_id")
 
 	// 5. GET /system/integrations/status: DB error returns 500 with requestId and zero SQL leak.
 	e03EnvDriverGlobal.mu.Lock()
@@ -552,7 +555,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		t.Fatalf("app.New: %v", err)
 	}
 	t.Cleanup(func() {
-		srv.Envs.Close()
+
 		software.SetStagingDirectory("")
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)

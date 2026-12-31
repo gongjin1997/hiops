@@ -144,3 +144,16 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, read func(*sql.Tx) error) err
 	defer tx.Rollback()
 	return read(tx)
 }
+
+// Write 在一个事务内完成业务写入，任一步骤返回错误或请求中断都不提交。
+func Write(ctx context.Context, db *sql.DB, change func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

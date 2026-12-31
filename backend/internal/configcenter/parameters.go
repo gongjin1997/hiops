@@ -27,11 +27,15 @@ func Protected(value string) bool {
 // ParameterKey 的空服务名表示环境级参数。
 type ParameterKey struct{ Service, Key string }
 
-// LockParameters 保护最终确认到提交之间的选择。只锁已有行不能阻止新插入的高优先级项。
-func LockParameters(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, "LOCK TABLE config_labels,config_items IN SHARE MODE NOWAIT")
-	var pg *pq.Error
-	if errors.As(err, &pg) && pg.Code == "55P03" {
+// LockChanges 串行化当前环境内的参数、标签和批量写入。
+func LockChanges(ctx context.Context, tx *sql.Tx, env string) error {
+	return store.LockCatalog(ctx, tx, env, "parameters")
+}
+
+// LockParameters 防止提交前插入优先级更高的参数。普通预览无需加锁。
+func LockParameters(ctx context.Context, tx *sql.Tx, env string) error {
+	acquired, err := store.TryReadCatalog(ctx, tx, env, "parameters")
+	if err == nil && !acquired {
 		return ErrParametersBusy
 	}
 	return err
@@ -52,29 +56,29 @@ func scanParameter(row *sql.Rows, v *Parameter) error {
 
 // ChangeTargets 只锁定本批次涉及的配置。按编号更新时无需读取旧值，
 // 登记环境参数时只比较无标签的同名环境项，避免误改同名服务项。
-func ChangeTargets(ctx context.Context, q store.Queryer, ids, keys []string, lock bool) ([]Parameter, error) {
+func ChangeTargets(ctx context.Context, q store.Queryer, env string, ids, keys []string, lock bool) ([]Parameter, error) {
 	query := `SELECT id,key,service_name,coalesce(label_id,''),
- CASE WHEN NOT sensitive AND service_name='' AND label_id IS NULL AND key=ANY($2) THEN value ELSE '' END,
+ CASE WHEN NOT sensitive AND service_name='' AND label_id IS NULL AND key=ANY($3) THEN value ELSE '' END,
  revision,sensitive FROM config_items
- WHERE id=ANY($1) OR (service_name='' AND label_id IS NULL AND key=ANY($2))
+ WHERE environment_id=$1 AND (id=ANY($2) OR (service_name='' AND label_id IS NULL AND key=ANY($3)))
  ORDER BY id`
 	if lock {
 		query += " FOR UPDATE NOWAIT"
 	}
-	return store.Rows(ctx, q, scanParameter, query, pq.Array(ids), pq.Array(keys))
+	return store.Rows(ctx, q, scanParameter, query, env, pq.Array(ids), pq.Array(keys))
 }
 
 // RegisterParameter 只创建普通环境项。并发插入的同名项交给调用方重新核对。
-func RegisterParameter(ctx context.Context, tx *sql.Tx, key, value, actor string) (string, error) {
+func RegisterParameter(ctx context.Context, tx *sql.Tx, env string, key, value, actor string) (string, error) {
 	var id string
-	err := tx.QueryRowContext(ctx, `INSERT INTO config_items(id,key,value,updated_by) VALUES($1,$2,$3,$4)
-  ON CONFLICT ON CONSTRAINT config_items_key DO NOTHING RETURNING id`, store.UID(), key, value, actor).Scan(&id)
+	err := tx.QueryRowContext(ctx, `INSERT INTO config_items(environment_id,id,key,value,updated_by) VALUES($1,$2,$3,$4,$5)
+  ON CONFLICT ON CONSTRAINT config_items_key DO NOTHING RETURNING id`, env, store.UID(), key, value, actor).Scan(&id)
 	return id, err
 }
 
 // ReadParameters 一次读取所需的键。显式标签优先，其次同服务，最后环境。
 // 受保护、空值、格式错误也算命中。保留同级标签供调用方提示冲突。
-func ReadParameters(ctx context.Context, db store.Queryer, requested []ParameterKey, labels []string) (map[ParameterKey][]Parameter, error) {
+func ReadParameters(ctx context.Context, db store.Queryer, env string, requested []ParameterKey, labels []string) (map[ParameterKey][]Parameter, error) {
 	if len(requested) == 0 {
 		return nil, nil
 	}
@@ -83,9 +87,9 @@ func ReadParameters(ctx context.Context, db store.Queryer, requested []Parameter
 		services[i], keys[i] = k.Service, k.Key
 	}
 	rows, err := store.Rows(ctx, db, scanParameter, `SELECT id,key,service_name,coalesce(label_id,''),value,revision,sensitive FROM config_items
- WHERE (label_id IS NULL AND (service_name,key) IN (SELECT * FROM unnest($1::text[],$2::text[])))
- OR (service_name='' AND (label_id IS NULL OR label_id=ANY($3)) AND key=ANY($2))
- ORDER BY id`, pq.Array(services), pq.Array(keys), pq.Array(labels))
+ WHERE environment_id=$1 AND ((label_id IS NULL AND (service_name,key) IN (SELECT * FROM unnest($2::text[],$3::text[])))
+ OR (service_name='' AND (label_id IS NULL OR label_id=ANY($4)) AND key=ANY($3)))
+ ORDER BY id`, env, pq.Array(services), pq.Array(keys), pq.Array(labels))
 	if err != nil {
 		return nil, err
 	}
@@ -118,11 +122,11 @@ func ReadParameters(ctx context.Context, db store.Queryer, requested []Parameter
 // Label 名称与编号同时参与预览，标签删除或改名时须重新确认。
 type Label struct{ ID, Name string }
 
-func ReadLabels(ctx context.Context, tx *sql.Tx, ids []string) ([]Label, error) {
+func ReadLabels(ctx context.Context, tx *sql.Tx, env string, ids []string) ([]Label, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	labels, err := store.Rows(ctx, tx, func(row *sql.Rows, l *Label) error { return row.Scan(&l.ID, &l.Name) }, `SELECT id,name FROM config_labels WHERE id=ANY($1) ORDER BY id`, pq.Array(ids))
+	labels, err := store.Rows(ctx, tx, func(row *sql.Rows, l *Label) error { return row.Scan(&l.ID, &l.Name) }, `SELECT id,name FROM config_labels WHERE environment_id=$1 AND id=ANY($2) ORDER BY id`, env, pq.Array(ids))
 	if err == nil && len(labels) != len(ids) {
 		return nil, sql.ErrNoRows
 	}

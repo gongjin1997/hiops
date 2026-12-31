@@ -63,7 +63,7 @@ func TestOverviewD30SiteTimezoneDefaultAndExplicitOverridePostgres(t *testing.T)
 
 	t.Run("UnconfiguredFallsBackToAsiaShanghaiAndCrossDayMatchesLocalDate", func(t *testing.T) {
 		d30ClearSiteSettings(t, h.DB)
-		envID, _ := u01CreateEnv(t, h, "d30-default-shanghai")
+		envID := u01CreateEnv(t, h, "d30-default-shanghai")
 
 		shToday := u01DBTodayDate(t, h.DB, "Asia/Shanghai")
 		// baseMidnight is (shToday - 1d) 00:00:00 +08:00 == (shToday - 2d) 16:00:00 UTC.
@@ -103,8 +103,8 @@ func TestOverviewD30SiteTimezoneDefaultAndExplicitOverridePostgres(t *testing.T)
 	})
 
 	t.Run("ConfiguredSiteTimezoneAppliesByDefaultAndExplicitOverridesWin", func(t *testing.T) {
-		envID, _ := u01CreateEnv(t, h, "d30-configured-site-tz")
-		otherEnvID, _ := u01CreateEnv(t, h, "d30-configured-other-env")
+		envID := u01CreateEnv(t, h, "d30-configured-site-tz")
+		otherEnvID := u01CreateEnv(t, h, "d30-configured-other-env")
 
 		d30SetSiteSettings(t, h, "北美现场", "America/New_York")
 		defer d30ClearSiteSettings(t, h.DB)
@@ -158,8 +158,8 @@ func TestOverviewD30SiteTimezoneDefaultAndExplicitOverridePostgres(t *testing.T)
 	})
 
 	t.Run("ErrorStatusCorruptDBFallbackAndAuthPreserved", func(t *testing.T) {
-		envID, _ := u01CreateEnv(t, h, "d30-errors-auth")
-		otherEnvID, _ := u01CreateEnv(t, h, "d30-errors-auth-other")
+		envID := u01CreateEnv(t, h, "d30-errors-auth")
+		otherEnvID := u01CreateEnv(t, h, "d30-errors-auth-other")
 		defer d30ClearSiteSettings(t, h.DB)
 
 		// Explicit invalid timezone & days MUST return HTTP 400.
@@ -416,7 +416,6 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 	if err != nil {
 		t.Fatalf("app.New(clock): %v", err)
 	}
-	t.Cleanup(func() { srv.Envs.Close() })
 
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
@@ -489,7 +488,7 @@ func TestOverviewD30CrossDayAndDST23h25hControllableClockPostgres(t *testing.T) 
 
 	t.Run("CrossDayBoundaryThreeTimezonesSameSnapshot", func(t *testing.T) {
 		d30ClearSiteSettings(t, h.DB)
-		envID, _ := u01CreateEnv(t, h, "d30-clock-crossday")
+		envID := u01CreateEnv(t, h, "d30-clock-crossday")
 
 		// Freeze clock at 2026-12-14T16:30:00Z:
 		//   - Asia/Shanghai:    2026-12-15 00:30:00 +08:00 (already Dec 15!)
@@ -566,7 +565,7 @@ func TestOverviewD30CrossDayAndDST23h25hControllableClockPostgres(t *testing.T) 
 			t.Fatalf("expected 335h 14-day spring-forward window, got %v", w7Until.Sub(w14From))
 		}
 
-		envID, _ := u01CreateEnv(t, h, "d30-dst-23h")
+		envID := u01CreateEnv(t, h, "d30-dst-23h")
 		d30SetSiteSettings(t, h, "美东夏令时23h", "America/New_York")
 		setClock(time.Date(2026, 3, 10, 12, 0, 0, 0, nyLoc))
 
@@ -639,7 +638,7 @@ func TestOverviewD30CrossDayAndDST23h25hControllableClockPostgres(t *testing.T) 
 			t.Fatalf("expected 337h 14-day fall-back window, got %v", w7Until.Sub(w14From))
 		}
 
-		envID, _ := u01CreateEnv(t, h, "d30-dst-25h")
+		envID := u01CreateEnv(t, h, "d30-dst-25h")
 		d30SetSiteSettings(t, h, "美东冬令时25h", "America/New_York")
 		setClock(time.Date(2026, 11, 3, 12, 0, 0, 0, nyLoc))
 

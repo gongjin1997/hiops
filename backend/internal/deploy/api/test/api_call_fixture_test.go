@@ -41,9 +41,10 @@ type apiFixture struct {
 func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
 	control := testkit.Platform(t)
-	f := &apiFixture{t: t, db: testkit.AddEnvironment(t, control, apiEnv)}
+	testkit.AddEnvironment(t, control, apiEnv)
+	f := &apiFixture{t: t, db: control}
 	testkit.AddUser(t, control, apiActor, apiEnv, perm.LevelOperate)
-	f.exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type) VALUES($1,'rule',$2,'none')`, apiRule, apiBase)
+	f.exec(`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type) VALUES('lab',$1,'rule',$2,'none')`, apiRule, apiBase)
 	f.platform = &apicall.Platform{DB: control, Key: strings.Repeat("8b", 32),
 		Send: func(*http.Request, time.Duration) (*http.Response, error) {
 			f.sends.Add(1)
@@ -68,8 +69,7 @@ func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 	}
 	control := f.platform.DB
 	engine := execution.NewService(execution.Options{DB: control, Registry: reg, Routes: routes, ProjectAuth: auth})
-	srv := api.NewService(api.Options{DB: control, CredentialKey: f.platform.Key, ExecutionService: engine, ProjectAuth: auth, Routes: routes,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.db, nil }})
+	srv := api.NewService(api.Options{DB: control, CredentialKey: f.platform.Key, ExecutionService: engine, ProjectAuth: auth, Routes: routes})
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
 	engine.RegisterRoutes(mux)

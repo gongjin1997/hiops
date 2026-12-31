@@ -68,11 +68,11 @@ func TestFileStreamFailureRetryAndTamperPostgres(t *testing.T) {
 	}
 	s.failRead.Store(false)
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT t.status='running' AND j.payload IS NULL AND j.digest IS NULL AND t.receipt IS NULL
+	if err := h.DB.QueryRow(`SELECT t.status='running' AND j.payload IS NULL AND j.digest IS NULL AND t.receipt IS NULL
  FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$1`, w.ID).Scan(&ok); err != nil || !ok || !archived(t, h, w.ID) {
 		t.Fatal("failed attempt published partial state")
 	}
-	db := h.EnvDB()
+	db := h.DB
 	if _, err := db.Exec(`CREATE FUNCTION fail_stream_metadata() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'fixture'; END; $$;
  CREATE TRIGGER fail_stream_metadata BEFORE UPDATE OF digest ON ops_jobs
@@ -177,7 +177,7 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 		t.Fatalf("canceled transfer status %d", code)
 	}
 	var clean bool
-	if err = h.EnvDB().QueryRow(`SELECT t.status='canceled' AND j.digest IS NULL AND j.payload IS NULL FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job WHERE t.id=$1`, w.ID).Scan(&clean); err != nil || !clean {
+	if err = h.DB.QueryRow(`SELECT t.status='canceled' AND j.digest IS NULL AND j.payload IS NULL FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job WHERE t.id=$1`, w.ID).Scan(&clean); err != nil || !clean {
 		t.Fatal("canceled receipt exposed")
 	}
 	collectRequest(t, h, "GET", collectURL(h)+"/"+run.ID+"/targets/"+w.ID+"/download", nil, nil, 404, nil)

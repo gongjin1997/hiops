@@ -33,8 +33,7 @@ import (
 // 10. Environment without k8s_cluster cannot deploy even if a stale platform row exists in DB.
 func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres(t *testing.T) {
 	ctx := context.Background()
-	fakeK8s := sampleproduct.NewKubernetes("b24-secret-token")
-	defer fakeK8s.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, "b24-secret-token")
 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -221,8 +220,8 @@ spec:
 		DB:            h.DB,
 		CredentialKey: sampleproduct.CredentialKey,
 		SiteService:   h.Server.Sites,
-		LoadParamSnapshot: func(ctx context.Context, snapshotID, versionID, serviceName string) (map[string]string, error) {
-			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, sampleproduct.CredentialKey, snapshotID)
+		LoadParamSnapshot: func(ctx context.Context, envID, snapshotID, versionID, serviceName string) (map[string]string, error) {
+			snap, err := workflow.LoadParamSnapshot(ctx, h.DB, sampleproduct.CredentialKey, envID, snapshotID)
 			if err != nil {
 				return nil, err
 			}

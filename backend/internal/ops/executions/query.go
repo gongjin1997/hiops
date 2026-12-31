@@ -30,10 +30,11 @@ const jobRows = `SELECT id,'ops_job','','job',` + jobStatus + `,
  started_at,finished_at,name,kind,requester,kind
  FROM `
 
-// 由内核运行和服务检查派发的底层作业不能重复统计或告警。
-func standaloneJobs(prefixArg string) string {
-	return `run_id IS NULL AND NOT starts_with(fingerprint,` + prefixArg + `)`
-}
+// ServiceCheckFingerprintPrefix 标识服务检查派发的底层作业。
+const ServiceCheckFingerprintPrefix = "service-check-v1/"
+
+// StandaloneJobs 是执行记录与告警共用的筛选条件，内核运行和服务检查由各自的上层记录统计。
+const StandaloneJobs = `environment_id=$1 AND run_id IS NULL AND NOT starts_with(fingerprint,'` + ServiceCheckFingerprintPrefix + `')`
 
 const checkRows = `SELECT r.id,'ops_job','service_check','check',
  CASE r.status WHEN 'passed' THEN 'succeeded' WHEN 'timeout' THEN 'failed' ELSE r.status END,
@@ -72,7 +73,7 @@ type recordQuery struct {
 func (q recordQuery) includes(t string) bool { return q.types == nil || slices.Contains(q.types, t) }
 
 // 只有固定的来源和条件片段进入 SQL，所有外部参数交给驱动绑定。
-func (q recordQuery) records(prefix string) (string, []any) {
+func (q recordQuery) records() (string, []any) {
 	args := []any{q.env, q.from, q.until}
 	bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
 	common, runs, jobs := "WITH ", "exec_runs", "ops_jobs"
@@ -87,7 +88,7 @@ func (q recordQuery) records(prefix string) (string, []any) {
 		parts = append(parts, kernelRows+runs+" WHERE exec_runs.environment_id=$1 AND exec_runs.parent_run_id=''")
 	}
 	if q.includes(ExecTypeOpsJob) {
-		parts = append(parts, jobRows+jobs+" WHERE "+standaloneJobs(bind(prefix)))
+		parts = append(parts, jobRows+jobs+" WHERE "+StandaloneJobs)
 	}
 	if q.includes(ExecTypeOpsJob) && q.host == "" {
 		parts = append(parts, checkRows)
@@ -131,24 +132,22 @@ func (q recordQuery) records(prefix string) (string, []any) {
 		strings.Join(parts, "\nUNION ALL\n") + `), matching AS NOT MATERIALIZED (SELECT * FROM sources WHERE ` + where + `) `, args
 }
 
-func (s TrendService) readRecords(ctx context.Context, tx *sql.Tx, q recordQuery, read func(string, []any) error) error {
-	if q.env == "" || s.InEnvironment == nil || s.CheckJobPrefix == "" {
-		return errors.New("执行记录查询未配置或环境为空")
+func readRecords(ctx context.Context, tx *sql.Tx, q recordQuery, read func(string, []any) error) error {
+	if q.env == "" {
+		return errors.New("执行记录的环境为空")
 	}
-	base, args := q.records(s.CheckJobPrefix)
-	if q.host != "" || q.includes(ExecTypeOpsJob) || q.includes(ExecTypeDeployStack) {
-		return s.InEnvironment(ctx, tx, q.env, func() error { return read(base, args) })
-	}
+	base, args := q.records()
+
 	return read(base, args)
 }
 
 // 使用同一可重复读事务，越界页也保留准确的汇总。只将当前页送到服务端。
-func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit, offset int) (ExecutionRecordPage, error) {
+func pageRecords(ctx context.Context, tx *sql.Tx, q recordQuery, limit, offset int) (ExecutionRecordPage, error) {
 	p := ExecutionRecordPage{Items: []ExecutionRecordView{}, Limit: limit, Offset: offset, CountsByType: map[string]int{}}
 	for typ := range validExecutionTypes {
 		p.CountsByType[typ] = 0
 	}
-	err := s.readRecords(ctx, tx, q, func(base string, args []any) error {
+	err := readRecords(ctx, tx, q, func(base string, args []any) error {
 		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按来源关联。
 		stmt := base + `, keys AS (SELECT id,typ,started,source FROM matching), batch AS (
  SELECT id,source FROM keys ORDER BY started DESC,id COLLATE "C" DESC,source COLLATE "C" DESC
@@ -222,20 +221,4 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		return nil
 	})
 	return p, err
-}
-
-// 查询失败时不能把告警当成已恢复。
-func (s TrendService) FailedJobsTx(ctx context.Context, tx *sql.Tx, env string) (ids, names []string, read bool, err error) {
-	if s.InEnvironment == nil || s.CheckJobPrefix == "" {
-		return
-	}
-	err = s.InEnvironment(ctx, tx, env, func() error {
-		return tx.QueryRowContext(ctx, `SELECT array_agg(id ORDER BY id),array_agg(name ORDER BY id)
- FROM ops_jobs WHERE status='fail' AND started_at>=now()-interval '168 hours' AND started_at<now() AND `+
-			standaloneJobs("$1"), s.CheckJobPrefix).Scan(pq.Array(&ids), pq.Array(&names))
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, false, nil
-	}
-	return ids, names, err == nil, err
 }

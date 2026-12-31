@@ -2,7 +2,6 @@ package engineering_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -24,12 +23,12 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			if _, err := db.ExecContext(ctx, `
- INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES('asset','bare','192.0.2.7','active');
+ INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES('env','asset','bare','192.0.2.7','active');
  INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor)
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {
 				t.Fatal(err)
 			}
-			svc := &engineering.Service{OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil }}
+			svc := &engineering.Service{DB: db}
 			def := observe.CheckDefinition{
 				ID: "probe", EnvID: "env", Name: "probe", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorNode,
 				Attempts: 2, IntervalSeconds: 60, TimeoutSeconds: 2,

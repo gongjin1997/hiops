@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/ops"
+	"hiops/internal/ops/executions"
 	"hiops/internal/testkit"
 )
 
@@ -22,11 +23,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
-	env, err := s.Envs.Open(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := s.DB
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,disabled_at,retired_at)
  SELECT 'node-'||i,'main','lab-'||i,'192.0.2.'||i,CASE WHEN i=36 THEN '' ELSE 'test-'||i END,now(),
  CASE WHEN i=33 THEN now() END, CASE WHEN i IN (34,35) THEN now() END FROM generate_series(1,36) i`); err != nil {
@@ -90,7 +87,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  AND j.parameters#>>'{serviceCheck,filePath}'=$2 AND j.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND j.fingerprint LIKE $4 AND j.deadline>j.started_at
  AND n.name=d.node_name AND n.address=d.address AND n.environment_id=$1
- AND d.credential_hash=n.token_hash`, "main", path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
+ AND d.credential_hash=n.token_hash`, "main", path, digest, executions.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
 	if targets != 32 || jobs != 32 || origins != 32 {

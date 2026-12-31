@@ -1,7 +1,4 @@
-// Package schema creates the database structure. The scripts under platform
-// run once per installation; those under environment run once per environment,
-// in a PostgreSQL schema of its own. The scripts are the whole truth: the
-// program creates this structure in an empty database and serves no other.
+// Package schema 在当前 schema 一次性创建平台和各环境共用的表。只接受空库或与建库脚本一致的库。
 package schema
 
 import (
@@ -14,10 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-
-	"github.com/lib/pq"
-
-	"hiops/internal/store"
 )
 
 // Version numbers the structure for release metadata and the version command.
@@ -26,11 +19,8 @@ const Version = 1
 //go:embed platform/*.sql environment/*.sql
 var files embed.FS
 
-var (
-	platform    = read("platform")
-	environment = read("environment")
-	checksum    = digest(platform + environment)
-)
+var ddl = read("platform") + read("environment")
+var checksum = digest(ddl)
 
 func read(dir string) string {
 	entries, err := fs.ReadDir(files, dir)
@@ -76,34 +66,10 @@ func Create(ctx context.Context, tx *sql.Tx) error {
 	case other:
 		return ErrMismatch
 	}
-	if _, err := tx.ExecContext(ctx, platform); err != nil {
-		return fmt.Errorf("建平台表：%w", err)
+	if _, err := tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("初始化数据表：%w", err)
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO schema_version(version,checksum) VALUES($1,$2)", Version, checksum)
-	return err
-}
-
-// CreateEnvironment builds the tables of the environment id, whose row in
-// env_environments was just inserted in tx.
-func CreateEnvironment(ctx context.Context, tx *sql.Tx, id string) error {
-	var base, prior string
-	if err := tx.QueryRowContext(ctx, "SELECT current_schema(),current_setting('search_path')").Scan(&base, &prior); err != nil {
-		return err
-	}
-	namespace := store.EnvironmentNamespace(base, id)
-	if _, err := tx.ExecContext(ctx, "INSERT INTO env_storages(environment_id,namespace) VALUES($1,$2)", id, namespace); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+pq.QuoteIdentifier(namespace)); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+",pg_catalog"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, environment); err != nil {
-		return fmt.Errorf("建环境表：%w", err)
-	}
-	_, err := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
 	return err
 }
 

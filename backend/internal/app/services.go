@@ -25,9 +25,7 @@ import (
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 	"hiops/internal/upgrade"
 	"strings"
 )
@@ -46,7 +44,6 @@ func (s *Server) OpsService() *ops.Service {
 	return &ops.Service{
 		DB:                s.DB,
 		CredentialKey:     s.options.Delivery.CredentialKey,
-		OpenEnvDB:         s.Envs.Open,
 		SendStageArtifact: s.sendKernelStageArtifact,
 	}
 }
@@ -57,18 +54,16 @@ func (s *Server) EnvironmentService() *environment.Service {
 		IAM:           s.IAM,
 		Routes:        s.Routes,
 		CredentialKey: s.options.Delivery.CredentialKey,
-		OpenEnvDB:     s.Envs.Open,
 	}
 }
 
 func (s *Server) EngineeringService() *engineering.Service {
-	return &engineering.Service{OpenEnvDB: s.Envs.Open, ObserveService: s.ObserveService}
+	return &engineering.Service{DB: s.DB, ObserveService: s.ObserveService}
 }
 
 func (s *Server) StackOpsService() *stackops.Service {
 	return &stackops.Service{
 		DB:                     s.DB,
-		OpenEnvDB:              s.Envs.Open,
 		Routes:                 s.Routes,
 		ProjectAuth:            s.IAM.Project,
 		RunNodeServiceCheck:    s.EngineeringService().RunNodeServiceCheck,
@@ -92,7 +87,6 @@ func (s *Server) ReleaseService() *release.Service {
 
 		Routes:              s.Routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
-		OpenEnvDB:           s.Envs.Open,
 		CredentialKey:       s.options.Delivery.CredentialKey,
 		ProjectAuth:         s.IAM.Project,
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
@@ -129,8 +123,8 @@ func (s *Server) newExecutionService() *execution.Service {
 		DB:            s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,
 		SiteService:   s.Sites,
-		LoadParamSnapshot: func(ctx context.Context, snapshot, version, service string) (map[string]string, error) {
-			return s.snapshotParams(ctx, snapshot, version, service, "container")
+		LoadParamSnapshot: func(ctx context.Context, envID, snapshot, version, service string) (map[string]string, error) {
+			return s.snapshotParams(ctx, envID, snapshot, version, service, "container")
 		},
 	})
 	return execution.NewService(execution.Options{
@@ -204,16 +198,7 @@ func (s *Server) newSiteService() *site.Service {
 		PrecheckMaxAge:   s.options.Delivery.PrecheckMaxAge,
 		Routes:           s.Routes,
 		ProjectAuth:      s.IAM.Project,
-		OpenEnvDB:        s.Envs.Open,
-		GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
-			var hosts map[string][]string
-			err := store.InEnvironment(ctx, tx, envID, func() error {
-				var err error
-				hosts, err = definition.GroupHosts(ctx, tx, envID, ids, protect)
-				return err
-			})
-			return hosts, err
-		},
+		GroupHosts:       definition.GroupHosts,
 	})
 }
 
@@ -228,11 +213,7 @@ func (s *Server) newWorkflowService() *workflow.Service {
 		ProjectAuth:      s.IAM.Project,
 		ActorAuth:        s.IAM.Actor,
 		VerifyHosts: func(ctx context.Context, envID string, hosts []string) error {
-			db, err := s.Envs.Open(ctx, envID)
-			if err != nil {
-				return err
-			}
-			return node.RequireHostsInEnvironment(ctx, db, envID, hosts)
+			return node.RequireHostsInEnvironment(ctx, s.DB, envID, hosts)
 		},
 	})
 }
@@ -253,15 +234,10 @@ func (s *Server) NotificationService() *notification.Service {
 func (s *Server) ObserveService() *observe.Service {
 	return &observe.Service{
 		PrecheckMaxAge: s.Sites.EffectivePrecheckMaxAge,
-		Trends: executions.TrendService{
-			InEnvironment:  store.InEnvironment,
-			CheckJobPrefix: ops.ServiceCheckFingerprintPrefix,
-		},
-		DB:          s.DB,
-		OpenEnvDB:   s.Envs.Open,
-		Routes:      s.Routes,
-		ProjectAuth: s.IAM.Project,
-		ActorAuth:   s.IAM.Actor,
+		DB:             s.DB,
+		Routes:         s.Routes,
+		ProjectAuth:    s.IAM.Project,
+		ActorAuth:      s.IAM.Actor,
 		NodeCheckRunner: func(ctx context.Context, env, actor string, def observe.CheckDefinition, hosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
 			return s.EngineeringService().RunNodeServiceCheck(ctx, env, actor, def, hosts, triggerType, triggerRef)
 		},

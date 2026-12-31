@@ -47,10 +47,7 @@ const deploymentFile = "private-fixture"
 
 func seedDeploymentFile(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
 	t.Helper()
-	db, err := h.Server.Envs.Open(t.Context(), env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := h.Server.DB
 	testkit.SeedArtifact(t, db, testkit.Artifact{ID: "file", Env: env, Filename: "fixture.txt", Content: []byte(deploymentFile)})
 }
 
@@ -221,10 +218,7 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
 	}, http.StatusCreated, &other)
 	registerAvailabilityDatabase(t, h, other.ID)
-	db, err := h.Server.Envs.Open(t.Context(), other.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := h.Server.DB
 	seedDeploymentFile(t, h, other.ID)
 	base := "/api/v1/environments/" + other.ID + "/deploy"
 	var tpl deployapi.TemplateRecord
@@ -244,7 +238,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	seedDeploymentFile(t, h, h.EnvID)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
+	db := h.DB
 	registerOnlineNode(t, h)
 	var a, b deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
@@ -286,7 +280,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
-	db := h.EnvDB()
+	db := h.DB
 	var script struct{ ID string }
 	h.API(http.MethodPost, env+"/ops/scripts", map[string]string{
 		"scriptName": "ready", "type": "shell", "content": "echo ready",
@@ -352,7 +346,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedDeploymentFile(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
+	db := h.DB
 	registerOnlineNode(t, h)
 	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
@@ -397,11 +391,7 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
-	env, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := srv.DB
 	handler := srv.Handler(nil)
 	var cookie *http.Cookie
 	request := func(method, path string, body any, want int) []byte {
@@ -471,7 +461,7 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 		{Key: "skipped", Name: "跳过", Type: "containerDeploy", Disable: true},
 		{Key: "unknown", Name: "未知", Type: "unknown", Disable: true},
 	}
-	sampleproduct.SaveTemplate(t, env, deployapi.TemplateRecord{ID: "g02", Name: "条件", Version: "1.0", Steps: steps})
+	sampleproduct.SaveTemplate(t, env, "main", deployapi.TemplateRecord{ID: "g02", Name: "条件", Version: "1.0", Steps: steps})
 	body := map[string]string{"templateId": "g02"}
 	var group deployapi.RunGroupRecord
 	if json.Unmarshal(request("POST", base+"run-groups", map[string]any{"name": "步骤条件", "members": []any{body}}, 201), &group) != nil || group.ID == "" {

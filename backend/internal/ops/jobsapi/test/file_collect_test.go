@@ -192,7 +192,7 @@ func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	req["hosts"] = []string{node.host, "unregistered"}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	var clean bool
-	if h.EnvDB().QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM ops_jobs WHERE kind='pushfile')`).Scan(&clean) != nil || !clean || snapshotOpsDB(t, t.Context(), h.DB) != before {
+	if h.DB.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM ops_jobs WHERE kind='pushfile')`).Scan(&clean) != nil || !clean || snapshotOpsDB(t, t.Context(), h.DB) != before {
 		t.Fatal("node without streaming received a collection request")
 	}
 	t.Log("online node without streaming: 409, zero runs, jobs and success audits")
@@ -202,7 +202,7 @@ func TestOpsCollectAtomicReceiptPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	p := newPeer(t, h, "receipt-node")
-	db := h.EnvDB()
+	db := h.DB
 	body := collectMap{"hosts": []string{p.host}, "path": collectPath}
 	key := map[string]string{httpx.IdempotencyKeyHeader: "collect-receipt"}
 	before := snapshotOpsDB(t, t.Context(), db)
@@ -344,7 +344,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	for _, target := range run.Steps[0].Targets {
 		want := map[string]string{a.host: a.client.Opts.NodeID, b.host: b.client.Opts.NodeID}
 		var node string
-		if err := h.EnvDB().QueryRow(`SELECT node_id FROM ops_job_targets WHERE id=$1`, target.ID).Scan(&node); err != nil || node != want[target.TargetKey] {
+		if err := h.DB.QueryRow(`SELECT node_id FROM ops_job_targets WHERE id=$1`, target.ID).Scan(&node); err != nil || node != want[target.TargetKey] {
 			t.Fatalf("wrong node for %s: %s %v", target.TargetKey, node, err)
 		}
 	}
@@ -371,7 +371,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	if run.Status != execution.StatusSucceeded {
 		t.Fatalf("two verified targets status %s", run.Status)
 	}
-	db := h.EnvDB()
+	db := h.DB
 	var safe bool
 	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`, h.EnvID, run.ID).Scan(&safe); err != nil || !safe {
 		t.Fatal("unexpected acceptance audit count")
@@ -557,7 +557,7 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 		t.Fatalf("revoked run=%s", run.Status)
 	}
 	var clean bool
-	if h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE payload IS NOT NULL)`).Scan(&clean) != nil || !clean {
+	if h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE payload IS NOT NULL)`).Scan(&clean) != nil || !clean {
 		t.Fatal("archive after revocation")
 	}
 	t.Log("after claim read check 200, revocation read check 403, no upload or archive")
@@ -636,7 +636,7 @@ func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 409, nil)
 	var clean bool
-	if err := h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE kind='pushfile') AND NOT EXISTS(SELECT 1 FROM exec_steps WHERE executor_type='opsFileCollect')`).Scan(&clean); err != nil || !clean {
+	if err := h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE kind='pushfile') AND NOT EXISTS(SELECT 1 FROM exec_steps WHERE executor_type='opsFileCollect')`).Scan(&clean); err != nil || !clean {
 		t.Fatal("invalid batch created tasks")
 	}
 	t.Log("foreign node, stale heartbeat and a node without the collection declaration create no work")
@@ -651,7 +651,7 @@ func TestOpsCollectExpiredHandoffPostgres(t *testing.T) {
 	if work == nil {
 		t.Fatal("no work before deadline")
 	}
-	if _, err := h.EnvDB().Exec(`UPDATE ops_jobs SET deadline=clock_timestamp()-interval '1 minute' WHERE starts_with(fingerprint,$1)`, collectionPrefix); err != nil {
+	if _, err := h.DB.Exec(`UPDATE ops_jobs SET deadline=clock_timestamp()-interval '1 minute' WHERE starts_with(fingerprint,$1)`, collectionPrefix); err != nil {
 		t.Fatal(err)
 	}
 	if a.claim(t) != nil {
@@ -764,7 +764,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 			t.Fatal("agent bytes or digest mismatch")
 		}
 		var bound bool
-		if err := h.EnvDB().QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
+		if err := h.DB.QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
   AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
   FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
 			t.Fatal("missing authenticated agent receipt or sealed bytes")

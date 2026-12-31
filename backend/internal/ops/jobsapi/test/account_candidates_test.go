@@ -192,7 +192,6 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
@@ -443,7 +442,6 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", password)
 	viewer := createOpsMember(t, h, admin, "main", "list-reader", "只读成员", "Reader-Test!61", "read")
@@ -587,7 +585,6 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
 

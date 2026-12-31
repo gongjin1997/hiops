@@ -281,7 +281,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	ctx := t.Context()
-	env := h.EnvDB()
+	env := h.DB
 	check, ok := h.Server.Execution.Registry.Get("serviceCheck")
 	if !ok {
 		t.Fatal("no serviceCheck executor")
@@ -297,8 +297,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
  VALUES('checks',$1,'checks','sample',$2,'planned','execute','plan')`, h.EnvID, workflow.ScenarioDialingTest)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
 	const body = "echo ok"
-	planExec(t, env, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,param_rules,script_status) VALUES
- ('health','health','shell',$1,$2,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, body, agentproto.ScriptContentDigest(body))
+	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,param_rules,script_status) VALUES
+ ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, body, agentproto.ScriptContentDigest(body))
 	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1, StepInput: json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"health","kind":"script","execution":"node","target":"${__HIOPS_NAME}"}}`)}
 	result, err := check.Dispatch(ctx, req)
 	if err != nil || result.Done || result.ExternalRef == "" {

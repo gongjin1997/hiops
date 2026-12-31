@@ -25,11 +25,8 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	env, err := s.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	env := s.DB
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)

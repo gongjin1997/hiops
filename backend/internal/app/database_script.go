@@ -30,18 +30,14 @@ func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchR
 	if cfg.SQLFile == "" {
 		return cfg.SQLContent, nil
 	}
-	db, err := s.Envs.Open(ctx, req.EnvID)
-	if err != nil {
-		return "", sqlfiles.ErrUnavailable
-	}
 	// 环境文件只供已经受理的部署步骤使用。
 	var known bool
-	if err := db.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+`
+	if err := s.DB.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+`
  JOIN exec_steps step ON step.run_id=r.id AND step.step_key=$3
  WHERE d.execution_run_id=$1 AND r.environment_id=$2 AND step.executor_type='sqlTool'`, req.RunID, req.EnvID, req.StepKey).Scan(&known); err != nil {
 		return "", errors.New("无法核对数据库脚本的部署记录和步骤")
 	}
-	library := sqlfiles.Source{Env: req.EnvID, DB: db}
+	library := sqlfiles.Source{Env: req.EnvID, DB: s.DB}
 	return library.Load(ctx, cfg.SQLFile)
 }
 

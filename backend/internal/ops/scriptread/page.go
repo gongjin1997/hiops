@@ -107,11 +107,11 @@ func (q scriptQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *s
 			return false
 		}
 	}
-	return scriptScope(w, ctx, tx, q.env)
+	return true
 }
 
 // Register 挂载脚本仓库的三个分页接口。模板引用也可以查询已经停用的登记。
-func Register(reg func(httpx.RouteSpec, http.HandlerFunc), auth httpx.ProjectAuth, open func(context.Context, string) (*sql.DB, error)) {
+func Register(reg func(httpx.RouteSpec, http.HandlerFunc), auth httpx.ProjectAuth, db *sql.DB) {
 	add := func(path, operation, summary string, response any) {
 		spec := httpx.RouteSpec{Method: http.MethodGet, Pattern: path, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: operation, Summary: summary, Response: response}
 		reg(spec, func(w http.ResponseWriter, r *http.Request) {
@@ -121,16 +121,6 @@ func Register(reg func(httpx.RouteSpec, http.HandlerFunc), auth httpx.ProjectAut
 				return
 			}
 			ctx := r.Context()
-			env := r.PathValue("environment")
-			db, err := open(ctx, env)
-			if err != nil {
-				httpx.RespondReleaseError(w, err)
-				return
-			}
-			if db == nil || strings.TrimSpace(env) == "" {
-				httpx.InternalError(w, errors.New("当前环境脚本仓库作用域缺失"))
-				return
-			}
 			q, ok := readQuery(w, r, actor, path)
 			if !ok {
 				return
@@ -168,19 +158,4 @@ func Register(reg func(httpx.RouteSpec, http.HandlerFunc), auth httpx.ProjectAut
 	add(scriptCandidatesPath, "listOpsScriptCandidates", "查询本环境检查脚本候选列表", ScriptCandidateListResponse{})
 	add(nodeStatusPath, "listOpsScriptNodeStatus", "查看脚本在有效节点上的最后登记确认", ScriptNodeStatusPage{})
 	add(referencesPath, "listOpsScriptTemplateReferences", "查询直接引用脚本的普通模板版本", ScriptTemplateReferences{})
-}
-
-// Only read registrations from the environment authorized for this request.
-func scriptScope(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, envID string) bool {
-	var bound bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, envID).Scan(&bound)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !bound {
-		httpx.Fail(w, http.StatusNotFound, "当前环境脚本仓库不可用")
-		return false
-	}
-	return true
 }

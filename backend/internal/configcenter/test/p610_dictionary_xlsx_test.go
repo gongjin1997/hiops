@@ -73,7 +73,6 @@ func TestP610DualSpaceDictionaryXLSXDimensionRedactionAndParentUpdatePostgres(t 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	base := fmt.Sprintf("/api/v1/environments/%s/dictionaries", envID)
-	envDB := h.EnvDB()
 
 	viewer := assettest.Member(t, h, "p610-dict-viewer", "read")
 	operator, operatorID := assettest.Login(t, h, "p610-dict-oper")
@@ -87,20 +86,20 @@ func TestP610DualSpaceDictionaryXLSXDimensionRedactionAndParentUpdatePostgres(t 
 	for _, ns := range []string{"platform", "delivery"} {
 		t.Run(ns, func(t *testing.T) {
 			// Seed 505 rows (>500 page size) including 1 protected row and parent/child entries.
-			if _, err := envDB.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_code,item_type,code,name,value,order_num,description,ext_value1,remark)
-SELECT
-  $1 || '-seed-' || i,
-  $1,
+			if _, err := h.DB.Exec(`INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,item_type,code,name,value,order_num,description,ext_value1,remark)
+SELECT $1,
+  $2 || '-seed-' || i,
+  $2,
  NULL,
   CASE WHEN i = 505 THEN 'pwd' ELSE 'text' END,
-  'p610-1221-' || $1 || '-' || lpad(i::text, 3, '0'),
+  'p610-1221-' || $2 || '-' || lpad(i::text, 3, '0'),
   '字典项-' || i,
-  CASE WHEN i = 505 THEN 'AESGCM:' || $2 ELSE 'val-' || i END,
+  CASE WHEN i = 505 THEN 'AESGCM:' || $3 ELSE 'val-' || i END,
   1000 - i,
-  CASE WHEN i = 505 THEN 'secret-desc-' || $2 ELSE 'desc-' || i END,
-  CASE WHEN i = 505 THEN 'ext-' || $2 ELSE 'val-' || i END,
-  CASE WHEN i = 505 THEN 'remark-' || $2 ELSE 'rmk-' || i END
-FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
+  CASE WHEN i = 505 THEN 'secret-desc-' || $3 ELSE 'desc-' || i END,
+  CASE WHEN i = 505 THEN 'ext-' || $3 ELSE 'val-' || i END,
+  CASE WHEN i = 505 THEN 'remark-' || $3 ELSE 'rmk-' || i END
+FROM generate_series(1, 505) i`, envID, ns, secretMarker); err != nil {
 				t.Fatalf("seed %s rows: %v", ns, err)
 			}
 
@@ -257,7 +256,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 				t.Fatalf("%s bad import missing rows[2].parentCode location", ns)
 			}
 			var leaked int
-			if err := envDB.QueryRow(`SELECT count(*) FROM config_dictionaries WHERE namespace=$1 AND code=$2`, ns, "p610-1221-"+ns+"-never-written").Scan(&leaked); err != nil || leaked != 0 {
+			if err := h.DB.QueryRow(`SELECT count(*) FROM config_dictionaries WHERE environment_id=$1 AND namespace=$2 AND code=$3`, envID, ns, "p610-1221-"+ns+"-never-written").Scan(&leaked); err != nil || leaked != 0 {
 				t.Fatalf("%s failed import mutated db: count=%d err=%v", ns, leaked, err)
 			}
 
@@ -269,7 +268,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 				t.Fatalf("%s protected overwrite status=%d, want 422", ns, resReject.StatusCode)
 			}
 			var kept bool
-			if err := envDB.QueryRow(`SELECT value=$2 AND ext_value1=$3 FROM config_dictionaries WHERE id=$1`, protItem.ID, "AESGCM:"+secretMarker, "ext-"+secretMarker).Scan(&kept); err != nil || !kept {
+			if err := h.DB.QueryRow(`SELECT value=$3 AND ext_value1=$4 FROM config_dictionaries WHERE environment_id=$1 AND id=$2`, envID, protItem.ID, "AESGCM:"+secretMarker, "ext-"+secretMarker).Scan(&kept); err != nil || !kept {
 				t.Fatalf("%s protected values were modified", ns)
 			}
 		})
@@ -352,7 +351,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 		t.Fatalf("revoked import status=%d, want 403/404", revRes.StatusCode)
 	}
 	var revWritten int
-	if err := envDB.QueryRow(`SELECT count(*) FROM config_dictionaries WHERE code='p610-1221-revoked-import'`).Scan(&revWritten); err != nil || revWritten != 0 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM config_dictionaries WHERE environment_id=$1 AND code='p610-1221-revoked-import'`, envID).Scan(&revWritten); err != nil || revWritten != 0 {
 		t.Fatalf("revoked import mutated db: count=%d err=%v", revWritten, err)
 	}
 }

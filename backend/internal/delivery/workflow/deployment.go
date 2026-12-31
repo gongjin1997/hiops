@@ -321,7 +321,7 @@ func (r serviceRollout) compile(group, title, kind string, base []string, input 
 			continue
 		}
 		if terminal {
-			if st.Type != kind || len(graph.Ends()) != 1 {
+			if st.Type != kind || !graph.EndsAt(key) {
 				return nil, planChanged()
 			}
 			final.Name = title + " · " + st.Title()

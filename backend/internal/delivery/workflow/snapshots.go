@@ -58,9 +58,9 @@ func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Proje
 	return plain, nil
 }
 
-// LoadParamSnapshotByID loads and decrypts a delivery parameter snapshot by ID.
+// LoadParamSnapshot loads the frozen parameters of a project in this environment.
 // Used by execution adapters (sqlTool, script) at dispatch time so plaintext secrets never live in exec_steps.input_json.
-func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID string) (ParamSnapshot, error) {
+func LoadParamSnapshot(ctx context.Context, db *sql.DB, credKey, envID, snapshotID string) (ParamSnapshot, error) {
 	snapshotID = strings.TrimSpace(snapshotID)
 	if snapshotID == "" {
 		return ParamSnapshot{}, errors.New("缺少参数快照编号（paramSnapshotId）")
@@ -69,8 +69,9 @@ func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID 
 	var valuesEnc string
 	// Display metadata is only needed for acceptance and preview. Do not
 	// fetch it again for each execution target.
-	err := db.QueryRowContext(ctx, `SELECT id,digest,values_enc
- FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(&snap.ID, &snap.Digest, &valuesEnc)
+	err := db.QueryRowContext(ctx, `SELECT s.id,s.digest,s.values_enc
+ FROM delivery_v2_param_snapshots s JOIN delivery_v2_projects p ON p.id=s.project_id
+ WHERE p.environment_id=$1 AND s.id=$2`, envID, snapshotID).Scan(&snap.ID, &snap.Digest, &valuesEnc)
 	if err != nil {
 		return ParamSnapshot{}, fmt.Errorf("读取参数快照 %s 失败: %w", snapshotID, err)
 	}

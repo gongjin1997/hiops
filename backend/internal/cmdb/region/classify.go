@@ -70,12 +70,12 @@ func Apply(ctx context.Context, tx *sql.Tx, env string, revise bool, hosts ...st
 	if err != nil {
 		return err
 	}
-	return out.apply(ctx, tx, revise)
+	return out.apply(ctx, tx, env, revise)
 }
 
 // classify 只计算并锁住主机，确认预览后才能按同一批结果写入。hosts 为 nil 表示手工重新归类全部主机。
 func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out outcome, err error) {
-	rules, err := Rules(ctx, tx, true)
+	rules, err := Rules(ctx, tx, env, true)
 	if err != nil || hosts != nil && len(rules) == 0 {
 		return out, err
 	}
@@ -93,7 +93,7 @@ func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out 
 	}, `SELECT h.id,h.name,h.address,h.labels,coalesce((SELECT jsonb_path_query_array(p.interfaces,'$[*].addresses[*]')
   FROM node_agents n JOIN node_reports p ON p.node_id=n.id WHERE n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL),'[]'),
  coalesce(h.region_id,''),coalesce(h.zone_id,''),h.location_manual,coalesce(h.topology_node_id,''),h.topology_manual,coalesce(h.rule_id,'')
- FROM cmdb_hosts h WHERE h.lifecycle<>'retired' AND h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.id FOR UPDATE OF h`, env, pq.Array(hosts))
+ FROM cmdb_hosts h WHERE h.environment_id=$1 AND h.lifecycle<>'retired' AND h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.id FOR UPDATE OF h`, env, pq.Array(hosts))
 	if err != nil {
 		return out, err
 	}
@@ -111,12 +111,12 @@ func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out 
 	return out, nil
 }
 
-func (out outcome) apply(ctx context.Context, tx *sql.Tx, revise bool) error {
+func (out outcome) apply(ctx context.Context, tx *sql.Tx, env string, revise bool) error {
 	rows := make([]Assignment, len(out.moved))
 	for i, m := range out.moved {
 		rows[i] = Assignment{ID: m.id, Placement: m.to, RuleID: m.rule.ID}
 	}
-	return WriteAssignments(ctx, tx, rows, revise)
+	return WriteAssignments(ctx, tx, env, rows, revise)
 }
 
 // Assignment 保存一台主机的最终归属及其命中的规则。
@@ -127,7 +127,7 @@ type Assignment struct {
 }
 
 // WriteAssignments 在调用方持有的主机行锁内整批更新。任何主机未写入都不能记录成功。
-func WriteAssignments(ctx context.Context, tx *sql.Tx, rows []Assignment, revise bool) error {
+func WriteAssignments(ctx context.Context, tx *sql.Tx, env string, rows []Assignment, revise bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -138,10 +138,10 @@ func WriteAssignments(ctx context.Context, tx *sql.Tx, rows []Assignment, revise
 	written, err := tx.ExecContext(ctx, `UPDATE cmdb_hosts h SET
  region_id=v."regionId", zone_id=v."securityZoneId", location_manual=v."locationManual",
  topology_node_id=v."topologyNodeId", topology_manual=v."topologyManual",rule_id=coalesce(nullif(v."ruleId",''),h.rule_id),
- revision=h.revision+CASE WHEN $2 THEN 1 ELSE 0 END, updated_at=CASE WHEN $2 THEN now() ELSE h.updated_at END
- FROM jsonb_to_recordset($1) AS v(id text,"regionId" text,"securityZoneId" text,"locationManual" boolean,
+ revision=h.revision+CASE WHEN $3 THEN 1 ELSE 0 END, updated_at=CASE WHEN $3 THEN now() ELSE h.updated_at END
+ FROM jsonb_to_recordset($2) AS v(id text,"regionId" text,"securityZoneId" text,"locationManual" boolean,
  "topologyNodeId" text,"topologyManual" boolean,"ruleId" text)
- WHERE h.id=v.id`, data, revise)
+ WHERE h.environment_id=$1 AND h.id=v.id`, env, data, revise)
 	if err != nil {
 		return err
 	}

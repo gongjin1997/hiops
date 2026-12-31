@@ -31,15 +31,15 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	const match = `($1='' OR strpos(lower(v.name),lower($1))>0 OR strpos(lower(v.version),lower($1))>0)`
-	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE `+match+`)`+currentVersion, page.Query).Scan(&page.TabTotal, &page.Total); err != nil {
+	const match = `($2='' OR strpos(lower(v.name),lower($2))>0 OR strpos(lower(v.version),lower($2))>0)`
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE `+match+`)`+currentVersion, scope.env, page.Query).Scan(&page.TabTotal, &page.Total); err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,v.updated_at,v.updated_by,
  jsonb_array_length(v.steps),jsonb_array_length(v.parameters),
- EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $2 OFFSET $3`,
-		page.Query, page.PageSize, page.Offset())
+ EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $3 OFFSET $4`,
+		scope.env, page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -64,7 +64,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	counts, err := templateusage.StackCounts(ctx, tx, ids)
+	counts, err := templateusage.StackCounts(ctx, tx, scope.env, ids)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -87,10 +87,10 @@ func (s *Service) template(w http.ResponseWriter, r *http.Request) (TemplateReco
 	if !ok {
 		return TemplateRecord{}, false
 	}
-	return requestedTemplate(w, r, scope.db, "")
+	return requestedTemplate(w, r, scope.db, scope.env, "")
 }
 
-func requestedTemplate(w http.ResponseWriter, r *http.Request, db reader, expected string) (TemplateRecord, bool) {
+func requestedTemplate(w http.ResponseWriter, r *http.Request, db reader, env, expected string) (TemplateRecord, bool) {
 	q, ok := versionQuery(w, r, "version", "revision")
 	if !ok {
 		return TemplateRecord{}, false
@@ -103,7 +103,7 @@ func requestedTemplate(w http.ResponseWriter, r *http.Request, db reader, expect
 	if version == "" {
 		version = q.Get("version")
 	}
-	t, err := readTemplate(r.Context(), db, r.PathValue("id"), version, q.Get("revision"))
+	t, err := readTemplate(r.Context(), db, env, r.PathValue("id"), version, q.Get("revision"))
 	if expected != "" && (errors.Is(err, sql.ErrNoRows) || err == nil && t.Revision != expected) {
 		err = errRevision
 	}
@@ -172,7 +172,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	source, ok := requestedTemplate(w, r, scope.db, "")
+	source, ok := requestedTemplate(w, r, scope.db, scope.env, "")
 	if !ok {
 		return
 	}
@@ -213,7 +213,7 @@ func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, scope e
 	var base TemplateRecord
 	if source != nil {
 		var ok bool
-		base, ok = requestedTemplate(w, r, tx, source.Revision)
+		base, ok = requestedTemplate(w, r, tx, scope.env, source.Revision)
 		if !ok {
 			return
 		}
@@ -226,7 +226,7 @@ func (s *Service) saveTemplate(w http.ResponseWriter, r *http.Request, tx *sql.T
 	if !s.checkSQLFiles(w, r, tx, scope, base, req) || !scope.checkRepositoryFiles(w, r, tx, req.Steps) || !s.storeHostPasswords(w, r, tx, scope, base, req) {
 		return
 	}
-	saved, err := SaveTemplate(r.Context(), tx, scope.actor.ID, req)
+	saved, err := SaveTemplate(r.Context(), tx, scope.env, scope.actor.ID, req)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -258,7 +258,7 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	current, err := readTemplate(r.Context(), scope.db, id, "", "")
+	current, err := readTemplate(r.Context(), scope.db, scope.env, id, "", "")
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -286,7 +286,7 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	base := current
 	if in.BaseVersion != "" && in.BaseVersion != current.Version {
-		base, err = readTemplate(r.Context(), scope.db, id, in.BaseVersion, "")
+		base, err = readTemplate(r.Context(), scope.db, scope.env, id, in.BaseVersion, "")
 		if err != nil {
 			writeFailure(w, r, err)
 			return
@@ -324,10 +324,10 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	// Once the model is locked, check both revisions without loading the documents again.
 	var unchanged, used bool
 	err = tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1`+currentVersion+`
- JOIN deploy_template_versions b ON b.template_id=t.id AND b.live AND b.version=$3
- WHERE t.id=$1 AND v.revision=$2 AND b.revision=$4),
- EXISTS(SELECT 1 FROM deploy_template_versions WHERE template_id=$1 AND version=$5 AND live)`,
-		id, current.Revision, base.Version, base.Revision, next.Version).Scan(&unchanged, &used)
+ JOIN deploy_template_versions b ON b.environment_id=t.environment_id AND b.template_id=t.id AND b.live AND b.version=$4
+ WHERE t.id=$2 AND v.revision=$3 AND b.revision=$5),
+ EXISTS(SELECT 1 FROM deploy_template_versions WHERE environment_id=$1 AND template_id=$2 AND version=$6 AND live)`,
+		scope.env, id, current.Revision, base.Version, base.Revision, next.Version).Scan(&unchanged, &used)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -379,19 +379,19 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	counts, err := templateusage.StackCounts(ctx, tx, []string{id})
+	counts, err := templateusage.StackCounts(ctx, tx, scope.env, []string{id})
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	groups, err := groupReferences(ctx, tx, id, "")
+	groups, err := groupReferences(ctx, tx, scope.env, id, "")
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
  v.updated_by,v.updated_at,v.version=t.current_version`+templateSource+`
- WHERE t.id=$1 AND v.live ORDER BY v.created_at,v.seq`, id)
+ WHERE t.id=$2 AND v.live ORDER BY v.created_at,v.seq`, scope.env, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -446,7 +446,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	var name, savedRevision string
 	var current bool
 	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.version=t.current_version`+templateSource+`
- WHERE t.id=$1 AND v.version=$2 AND v.live`, id, version).Scan(&name, &savedRevision, &current)
+ WHERE t.id=$2 AND v.version=$3 AND v.live`, scope.env, id, version).Scan(&name, &savedRevision, &current)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -459,7 +459,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
 		return
 	}
-	groups, err := groupReferences(ctx, tx, id, version)
+	groups, err := groupReferences(ctx, tx, scope.env, id, version)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -472,7 +472,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "该版本被组合模板引用，不能删除："+strings.Join(names, "、"))
 		return
 	}
-	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$3,updated_at=now() WHERE template_id=$1 AND revision=$2`, id, savedRevision, scope.actor.ID); err != nil {
+	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$4,updated_at=now() WHERE environment_id=$1 AND template_id=$2 AND revision=$3`, scope.env, id, savedRevision, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

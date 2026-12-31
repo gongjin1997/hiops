@@ -12,7 +12,7 @@ import (
 
 func TestReleaseReceiptAcrossViewsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "receipt-status")
+	env := u01CreateEnv(t, h, "receipt-status")
 	base := "/api/v1/environments/" + env
 	const id = "release-order"
 	detailURL := base + "/releases/" + id

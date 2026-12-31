@@ -76,8 +76,8 @@ func setup(t *testing.T) *fixture {
     UPDATE env_environments SET name='Main',environment_class='development';
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
         SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
-    INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
-        VALUES ('script-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
+    INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+        VALUES ('main','script-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
     INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
         SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
@@ -87,11 +87,11 @@ func setup(t *testing.T) *fixture {
         SELECT 'target-'||i,'run',CASE WHEN i=3 THEN 'aux' ELSE 'step' END,'host','host-'||i,'succeeded',1,'basic:main:t-'||i FROM generate_series(1,3)i;
     INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
         SELECT 'attempt-'||id,id,step_id,run_id,1,external_ref,status,'attempt-'||id FROM exec_targets;
-INSERT INTO ops_jobs(id,name,run_id,status,kind,requester,deadline,parameters,fingerprint)
-SELECT 'job-'||substr(t.id,8),'bound','run','success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+INSERT INTO ops_jobs(environment_id,id,name,run_id,status,kind,requester,deadline,parameters,fingerprint)
+SELECT 'main', 'job-'||substr(t.id,8),'bound','run','success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
         encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') FROM exec_targets t CROSS JOIN ops_scripts;
-INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
- SELECT 't-'||i,'job-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture','success','{"success":true}' FROM generate_series(1,3)i`)
+INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status,receipt)
+ SELECT 'main', 't-'||i,'job-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture','success','{"success":true}' FROM generate_series(1,3)i`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 		if f.actor == "" {
@@ -100,16 +100,15 @@ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,sta
 		}
 		return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 	}
-	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
-	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
-	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, OpenEnvDB: open,
+	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth}).RegisterRoutes(f.mux)
+	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth,
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
-	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision
+	rev := sampleproduct.SaveTemplate(t, f.db, "main", demoTemplate("v1")).Revision
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
-	seed(t, f.db, `INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,parameters,execution_run_id,created_by,created_at)
-		VALUES('stack-new','Synthetic','tpl-demo','v1',$1,'{"nodes":"host-1,host-2"}','run','operator',now())`, rev)
+	seed(t, f.db, `INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,parameters,execution_run_id,created_by,created_at)
+		VALUES('main','stack-new','Synthetic','tpl-demo','v1',$1,'{"nodes":"host-1,host-2"}','run','operator',now())`, rev)
 	return f
 }
 

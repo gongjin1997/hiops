@@ -38,8 +38,8 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
  SELECT 'r'||n,'lab','template',CASE WHEN n<=5 THEN 'failed' ELSE 'succeeded' END,
  CASE WHEN n=4 THEN 'group' ELSE 'tpl' END,'op',CASE WHEN n=4 THEN `+groupInput+`::jsonb ELSE `+stackInput+`::jsonb END
  FROM generate_series(1,125)n;
- INSERT INTO deploy_stacks(id,name,service_name,execution_run_id,template_id,template_version,template_revision,run_group_id,run_group_version,members,created_by,created_at)
- SELECT 's'||n,'staging-'||n,CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,r.id,
+ INSERT INTO deploy_stacks(environment_id,id,name,service_name,execution_run_id,template_id,template_version,template_revision,run_group_id,run_group_version,members,created_by,created_at)
+ SELECT 'lab', 's'||n,'staging-'||n,CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,r.id,
  coalesce(r.inputs_json->>'templateId',''),coalesce(r.inputs_json->>'templateVersion',''),coalesce(r.inputs_json->>'templateRevision',''),
  coalesce(r.inputs_json->>'runGroupId',''),coalesce(r.inputs_json->>'runGroupVersion',''),coalesce(r.inputs_json->'members','[]'),r.actor,now()
  FROM generate_series(1,125)n JOIN exec_runs r ON r.id='r'||n ORDER BY n;
@@ -109,11 +109,11 @@ func TestStackPageRefillsAfterRejectedRowsPostgres(t *testing.T) {
  SELECT id,env,'template','failed',source,actor,`+stackInput+` FROM (VALUES
  ('good','lab','tpl','op'),('bad','lab','other','op'),('foreign','other','tpl','op'),('wrong-actor','lab','tpl','other')
  ) x(id,env,source,actor);
- INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
- SELECT 'missing'||i,'selected','absent-'||i,'tpl','one','revision','op',now() FROM generate_series(1,205)i;
- INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
- SELECT CASE id WHEN 'good' THEN 'valid' ELSE id END,'selected',id,'tpl','one','revision','op',now() FROM exec_runs ORDER BY exec_runs.id`)
-	if _, err := env.Exec(`INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,created_at) VALUES('duplicate','outside','good','tpl',now())`); err == nil {
+ INSERT INTO deploy_stacks(environment_id,id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
+ SELECT 'lab', 'missing'||i,'selected','absent-'||i,'tpl','one','revision','op',now() FROM generate_series(1,205)i;
+ INSERT INTO deploy_stacks(environment_id,id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
+ SELECT 'lab', CASE id WHEN 'good' THEN 'valid' ELSE id END,'selected',id,'tpl','one','revision','op',now() FROM exec_runs ORDER BY exec_runs.id`)
+	if _, err := env.Exec(`INSERT INTO deploy_stacks(environment_id,id,name,execution_run_id,template_id,created_at) VALUES('lab','duplicate','outside','good','tpl',now())`); err == nil {
 		t.Fatal("accepted duplicate execution")
 	}
 	page := listStackPage(t, mux, "status=failed&q=selected&limit=1", "valid")
@@ -142,8 +142,8 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
  SELECT id,'lab','template',st,'tpl','op',`+stackInput+` FROM (VALUES
  ('failed','failed'),('cancelled','cancelled'),('warning','succeeded_with_warnings'),('manual','manual_intervention'),
  ('unresolved','failed'),('active','running'),('empty','failed'),('done','succeeded')) e(id,st);
- INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,parameters,created_at)
- SELECT id,'stack-'||id,id,'tpl','one','revision','op','{"test":"private-parameter"}',now() FROM exec_runs;
+ INSERT INTO deploy_stacks(environment_id,id,name,execution_run_id,template_id,template_version,template_revision,created_by,parameters,created_at)
+ SELECT 'lab', id,'stack-'||id,id,'tpl','one','revision','op','{"test":"private-parameter"}',now() FROM exec_runs;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
  SELECT id,id,'step','script',CASE WHEN id IN ('active','unresolved') THEN 'failed' ELSE status END,
  jsonb_build_object('script',repeat('unused-input',4000)) FROM exec_runs WHERE id<>'empty';
@@ -210,8 +210,8 @@ func TestDeploymentRecordSourcesAndScopePostgres(t *testing.T) {
 	mux, _ := f.routes()
 	writeFixture(t, f.db, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
  VALUES('run','lab','template','failed','tpl','op',`+stackInput+`::jsonb);
- INSERT INTO deploy_stacks(id,name,service_name,execution_run_id,template_id,template_name,template_version,template_revision,created_by,created_at)
- SELECT 'same','deploy','orders',id,'tpl','orders tpl',inputs_json->>'templateVersion',inputs_json->>'templateRevision','op','2026-01-01' FROM exec_runs WHERE id='run';
+ INSERT INTO deploy_stacks(environment_id,id,name,service_name,execution_run_id,template_id,template_name,template_version,template_revision,created_by,created_at)
+ SELECT 'lab', 'same','deploy','orders',id,'tpl','orders tpl',inputs_json->>'templateVersion',inputs_json->>'templateRevision','op','2026-01-01' FROM exec_runs WHERE id='run';
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,requested_by,created_at)
  SELECT id,env,'release','billing','file','agent archive','v1','agent','sha',1,'rev',repeat('a',64),'failed','op',created FROM (VALUES
  ('same','lab','2026-01-01'::timestamptz),('z','lab','2026-01-01'),('newest','lab','2026-01-02'),('hidden','other','2026-01-03')

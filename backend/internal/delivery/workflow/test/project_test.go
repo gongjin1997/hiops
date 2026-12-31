@@ -795,9 +795,7 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := *h.Server.Workflows
-	siteSvc := *svc.SiteService
-	svc.SiteService = &siteSvc
+	svc := h.Server.Workflows
 	id, _ := readyAcceptance(t, h, "参数只读")
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES ('readiness','sample','1.0.0','fixture'), ('another','other','1.0','fixture')`)
@@ -805,11 +803,6 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
  VALUES ('count','readiness','COUNT','int',true,'2'),('optional','readiness','REGION','string',false,'')`)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='precheck',
  target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
-	opens := 0
-	siteSvc.OpenEnvDB = func(context.Context, string) (*sql.DB, error) {
-		opens++
-		return nil, errors.New("unexpected environment lookup")
-	}
 	h.DB.SetMaxOpenConns(1)
 	check := func(valid bool) {
 		t.Helper()
@@ -833,16 +826,11 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET sensitive=false,value_text='8' WHERE id='invalid'`)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='another' WHERE id=$1`, id)
 	check(false)
-	if opens != 0 {
-		t.Errorf("project gate queried form suggestions %d times", opens)
-	}
 	// The actual planning form still asks for suggestions.
-	if _, err := siteSvc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "sample", VersionID: "readiness"}); err != nil {
+	if _, err := svc.SiteService.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "sample", VersionID: "readiness"}); err != nil {
 		t.Fatal(err)
 	}
-	if opens != 1 {
-		t.Errorf("expected one lookup for the planning form, got %d", opens)
-	}
+
 }
 
 func TestDeliveryScopeResetPostgres(t *testing.T) {
@@ -1198,4 +1186,31 @@ func TestProjectStoredScopePostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_v2_projects SET selected_services=ARRAY['api'],force_reinstall_services=ARRAY['worker'] WHERE id='scope'`); err == nil {
 		t.Fatal("reinstall outside the saved selection accepted")
 	}
+}
+
+// The operator can change parameters after validation but before the project
+// lock is acquired. The new values have not passed either rollback precheck.
+func TestStartRejectsPostGateParameterEditPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	f.plan(t)
+	f.stageAdmission(t)
+	s := f.h.Server.Workflows
+	guard := s.VerifyHosts
+	defer func() { s.VerifyHosts = guard }()
+	s.VerifyHosts = func(ctx context.Context, env string, hosts []string) error {
+		if err := guard(ctx, env, hosts); err != nil {
+			return err
+		}
+		_, err := f.h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values
+ (id,environment_id,product,param_key,value_text) VALUES('edited',$1,$2,'LAB_OPTION','different')`, env, f.project.Product)
+		return err
+	}
+	f.expectRollback(t, "/actions/start", nil, http.StatusUnprocessableEntity)
+	var edited bool
+	if err := f.h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_site_param_values WHERE id='edited')`).Scan(&edited); err != nil || !edited {
+		t.Fatalf("expected a committed parameter edit after both prechecks: %v", err)
+	}
+	s.VerifyHosts = guard
+	// A second start must reject the now-stale results too.
+	f.expectRollback(t, "/actions/start", nil, http.StatusUnprocessableEntity)
 }

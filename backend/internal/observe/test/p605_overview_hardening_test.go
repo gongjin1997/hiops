@@ -242,7 +242,6 @@ func TestP605RetiredNodeExcludedFromOverviewAndIncidentsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)
@@ -345,7 +344,6 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)
@@ -475,7 +473,7 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 
 func TestP605ExecutionsBareDateSiteTimezoneAndDSTPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "p605-tz-exec")
+	env := u01CreateEnv(t, h, "p605-tz-exec")
 
 	// Cross-day boundary runs + DST 23h (2026-03-08) & 25h (2026-11-01) in America/New_York:
 	// - sh-next:    2026-12-18T17:30:00Z -> Asia/Shanghai 2026-12-19 01:30 | UTC/NY 2026-12-18
@@ -562,7 +560,6 @@ func TestP605BusinessMetricsQueueBreakdownTargetParityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)

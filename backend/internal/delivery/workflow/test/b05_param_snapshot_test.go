@@ -3,7 +3,9 @@ package workflow_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -435,12 +437,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
-	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, retried.ParamSnapshotID)
+	refreshed, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, retried.ParamSnapshotID)
 	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core", "host")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}
 
-	frozen, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, oldSnapID)
+	frozen, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, oldSnapID)
 	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc", "host")
 	if err != nil || original["SITE_TITLE"] != "frozen-site-title" || original["PROTECTED_LABEL"] != "frozen-hidden-label" {
 		t.Fatal("retry changed original defaults")
@@ -539,7 +541,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `UPDATE delivery_version_params SET default_value='later' WHERE param_key='TITLE'`)
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='later' WHERE id='common'`)
-	snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, started.ParamSnapshotID)
+	snap, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, started.ParamSnapshotID)
 	if err != nil || snap.Digest == "" || snap.Plain["environment||EXPLICIT"] != "shared" {
 		t.Fatal("later edits changed the shared frozen value")
 	}
@@ -572,12 +574,15 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 		t.Fatalf("initial check: %s %+v", p.Status, p.Summary)
 	}
 	ref := p.ParamSnapshotID
+	if snap, err := workflow.LoadParamSnapshot(t.Context(), h.DB, svc.CredentialKey, "main", ref); !errors.Is(err, sql.ErrNoRows) || snap.Plain != nil {
+		t.Fatal("a snapshot ID from another environment must not resolve")
+	}
 	var sealed, digest string
 	if err := h.DB.QueryRowContext(t.Context(), "SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", ref, id).Scan(&sealed, &digest); err != nil {
 		t.Fatal(err)
 	}
 	load := func() (workflow.ParamSnapshot, error) {
-		return workflow.LoadParamSnapshotByID(t.Context(), h.DB, svc.CredentialKey, ref)
+		return workflow.LoadParamSnapshot(t.Context(), h.DB, svc.CredentialKey, h.EnvID, ref)
 	}
 	checkEmpty := func() {
 		t.Helper()

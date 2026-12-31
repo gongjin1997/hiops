@@ -7,16 +7,15 @@ import (
 	deployapi "hiops/internal/deploy/api"
 )
 
-// SaveTemplate stores a deployment template without the checks of the API, as
-// an import of a product version does.
-func SaveTemplate(t *testing.T, db *sql.DB, tpl deployapi.TemplateRecord) deployapi.TemplateRecord {
+// SaveTemplate creates one test template directly in an environment.
+func SaveTemplate(t *testing.T, db *sql.DB, env string, tpl deployapi.TemplateRecord) deployapi.TemplateRecord {
 	t.Helper()
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	saved, err := deployapi.SaveTemplate(t.Context(), tx, "fixture", tpl)
+	saved, err := deployapi.SaveTemplate(t.Context(), tx, env, "fixture", tpl)
 	if err == nil {
 		err = tx.Commit()
 	}

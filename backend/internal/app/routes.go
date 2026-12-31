@@ -121,7 +121,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.NotificationService().RegisterRoutes(m, s.Routes)
 	s.registerSchedulerRoutes(m)
 	s.UpgradeService().RegisterV1Routes(m, s.Routes)
-	assets := envapi.API{Routes: s.Routes, ProjectAuth: iamSvc.Project, OpenEnvDB: s.Envs.Open, Tag: "cmdb"}
+	assets := envapi.API{Routes: s.Routes, ProjectAuth: iamSvc.Project, DB: s.DB, Tag: "cmdb"}
 	host.API{API: assets}.Register(m)
 	topology.API{API: assets}.Register(m)
 	region.API{API: assets}.Register(m)
@@ -154,18 +154,15 @@ func (s *Server) buildHandler() http.Handler {
 		ExecutionService: execSvc,
 		Routes:           s.Routes,
 		ProjectAuth:      iamSvc.Project,
-		OpenEnvDB:        s.Envs.Open,
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
-		OpenEnvDB:        s.Envs.Open,
-		ControlDB:        s.DB,
+		DB:               s.DB,
 		CredentialKey:    s.options.Delivery.CredentialKey,
 		ExecutionService: execSvc,
 		Routes:           s.Routes,
 		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		Trends:      observeSvc.Trends,
 		DB:          s.DB,
 		Routes:      s.Routes,
 		ProjectAuth: iamSvc.Project,
@@ -174,7 +171,6 @@ func (s *Server) buildHandler() http.Handler {
 		Ops:         s.OpsService(),
 		Routes:      s.Routes,
 		ProjectAuth: iamSvc.Project,
-		OpenEnvDB:   s.Envs.Open,
 	}.RegisterRoutes(m)
 	deploys := assets
 	deploys.Tag = "deploy"

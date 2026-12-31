@@ -78,7 +78,6 @@ func newRefFixture(t *testing.T) *refFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	f := &refFixture{t: t, db: db, h: srv.Handler(nil), flow: srv.FlowService()}
 	r := httptest.NewRequest("POST", "/api/v1/login", bytes.NewBufferString(`{"username":"admin","password":"Isolated-Flow-Test!61"}`))
 	w := httptest.NewRecorder()

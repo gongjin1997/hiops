@@ -76,7 +76,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	l1, l2 := receiptLink(t, h, first), receiptLink(t, h, second)
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM delivery_files)
+	if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM delivery_files)
  FROM ops_jobs WHERE starts_with(fingerprint,$1)`, collectionPrefix).Scan(&ok); err != nil || !ok {
 		t.Fatal("file persisted in SQL")
 	}
@@ -120,7 +120,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	b.Replace(k1, nil)
 	collectRequest(t, h, "DELETE", path, v, nil, 409, nil)
-	if _, err := h.EnvDB().Exec("UPDATE ops_job_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", id); err != nil {
+	if _, err := h.DB.Exec("UPDATE ops_job_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.Exec("UPDATE ops_collection_objects SET expires_at=now()-interval '1 hour' WHERE target_id=$1", id); err != nil {
@@ -161,7 +161,7 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	}
 	s.Fail("")
 	// Fail after the PUT and receipt callback, before metadata publication.
-	db := h.EnvDB()
+	db := h.DB
 	if _, err := db.Exec(`CREATE FUNCTION fail_file_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'simulated receipt rollback'; END; $$;
  CREATE TRIGGER fail_file_receipt BEFORE UPDATE OF digest ON ops_jobs
@@ -211,7 +211,7 @@ func TestFileStorePendingCleanupPostgres(t *testing.T) {
 	// Both the queued and the partially uploaded reservation expire three minutes
 	// after the job deadline. Exercise the actual schedule without changing the rows.
 	var correct bool
-	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(o.expires_at=j.deadline+interval '3 minutes')
+	if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(o.expires_at=j.deadline+interval '3 minutes')
 FROM ops_collection_objects o JOIN ops_jobs j ON j.id=o.job WHERE o.environment_id=$1`, h.EnvID).Scan(&correct); err != nil || !correct {
 		t.Fatal("pending expiry mismatch", err)
 	}

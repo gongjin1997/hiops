@@ -87,7 +87,7 @@ func (scope envScope) recentDeployments(ctx context.Context, tx *sql.Tx) (Recent
 	}
 	page.HasDeployments = len(page.Items) > 0
 	if !page.HasDeployments {
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM deploy_stacks) OR EXISTS(SELECT FROM release_records WHERE environment_id=$1)`, scope.env).Scan(&page.HasDeployments)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM deploy_stacks WHERE environment_id=$1) OR EXISTS(SELECT FROM release_records WHERE environment_id=$1)`, scope.env).Scan(&page.HasDeployments)
 	}
 	return page, err
 }

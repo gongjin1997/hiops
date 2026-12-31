@@ -187,11 +187,10 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "op-1"}, true
 				},
-				OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },
-				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string) (contract.StackOpsConfig, error) {
+				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr
 				},
-				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig) (contract.StackOpsConfig, error) {
+				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, contract.StackOpsConfig) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.saveErr
 				},
 			}
@@ -315,9 +314,9 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 
 	// runStackOpsCommand: DB error inside ops.CheckBasicScriptRules (corrupt config_dictionaries) MUST return 500, NOT leak DB error in 422!
 	// First verify script risk rule rejection returns 422 business error.
-	seed(t, f.db, `INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,order_num)
-VALUES ('risk-root','platform',NULL,'script_risk_patterns','脚本规则','true',1),
-       ('risk','platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$',1)`)
+	seed(t, f.db, `INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,order_num)
+VALUES ('main','risk-root','platform',NULL,'script_risk_patterns','脚本规则','true',1),
+       ('main','risk','platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$',1)`)
 	run := func() string {
 		raw, _ := json.Marshal(map[string]any{"expectedBinding": f.read(t, newURL)["commandBinding"]})
 		return string(raw)

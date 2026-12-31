@@ -29,7 +29,7 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -58,31 +58,22 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	}
 	for _, env := range []string{"main", "other"} {
 		grant(env, perm.LevelRead)
-		data, err := srv.Envs.Open(t.Context(), env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = data.Exec(`INSERT INTO gateway_rules(id,rule_kind,name) VALUES('orders','api','订单'),('empty','api','空记录');
- INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('router','router','路由','https','orders.invalid')`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.ExecEnv(t, srv.DB, env, `INSERT INTO gateway_rules(environment_id,id,rule_kind,name) VALUES($1,'orders','api','订单'),($1,'empty','api','空记录')`,
+			`INSERT INTO gateway_rules(environment_id,id,rule_kind,name,url_type,domain_name) VALUES($1,'router','router','路由','https','orders.invalid')`)
 	}
-	main, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	main := srv.DB
 	// Exercise a month boundary in Shanghai
 	// and a response delivered by the proxy whose HTTP status is still an error.
-	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome,elapsed_ms)
- SELECT 'old-'||i,'orders','2024-12-01 00:00Z','2024-12-01 00:00Z',200,'success',50 FROM generate_series(1,10001)i;
- INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome,elapsed_ms) VALUES
- ('a','orders','2025-01-31 15:59:59.999999Z','2025-01-31 15:59:59.999999Z',200,'success',0),
- ('b','orders','2025-01-31 16:00:00Z','2025-01-31 16:00:00Z',503,'success',20),
- ('c','orders','2025-01-31 16:00:01Z','2025-01-31 16:00:01Z',429,'fail',NULL),
- ('d','orders','2025-01-31 16:00:02Z',NULL,NULL,'',NULL),
- ('e','orders','2025-01-31 16:00:03Z',NULL,NULL,'denied',10),
- ('f','orders','2025-01-31 16:00:03.000001Z','2025-01-31 16:00:03.000001Z',302,'success',200),
- ('other-rule','router','2025-01-31 16:00:02Z','2025-01-31 16:00:02Z',200,'success',1000)`); err != nil {
+	if _, err = main.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,created_at,ended_at,status,outcome,elapsed_ms)
+ SELECT 'main', 'old-'||i,'orders','2024-12-01 00:00Z','2024-12-01 00:00Z',200,'success',50 FROM generate_series(1,10001)i;
+ INSERT INTO gateway_calls(environment_id,id,rule_id,created_at,ended_at,status,outcome,elapsed_ms) VALUES
+ ('main','a','orders','2025-01-31 15:59:59.999999Z','2025-01-31 15:59:59.999999Z',200,'success',0),
+ ('main','b','orders','2025-01-31 16:00:00Z','2025-01-31 16:00:00Z',503,'success',20),
+ ('main','c','orders','2025-01-31 16:00:01Z','2025-01-31 16:00:01Z',429,'fail',NULL),
+ ('main','d','orders','2025-01-31 16:00:02Z',NULL,NULL,'',NULL),
+ ('main','e','orders','2025-01-31 16:00:03Z',NULL,NULL,'denied',10),
+ ('main','f','orders','2025-01-31 16:00:03.000001Z','2025-01-31 16:00:03.000001Z',302,'success',200),
+ ('main','other-rule','router','2025-01-31 16:00:02Z','2025-01-31 16:00:02Z',200,'success',1000)`); err != nil {
 		t.Fatal(err)
 	}
 	zone := func(z string) {
@@ -188,8 +179,8 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if len(first.Items) != 500 || first.Next == "" || first.Total != all.CallCount {
 		t.Fatal("first page differs from statistics")
 	}
-	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome)
- VALUES ('today','orders',now(),now(),200,'success')`); err != nil {
+	if _, err = main.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,created_at,ended_at,status,outcome)
+ VALUES ('main','today','orders',now(),now(),200,'success')`); err != nil {
 		t.Fatal(err)
 	}
 	var seen []string

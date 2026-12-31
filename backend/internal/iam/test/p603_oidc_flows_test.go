@@ -58,7 +58,7 @@ func TestP603OIDCDefaultCallbackReturnToRecoveryAndIsolationPostgres(t *testing.
 		t.Fatalf("stage=app-new failed (type=%T)", err)
 	}
 	t.Cleanup(func() {
-		srv.Envs.Close()
+
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		sso.ResetJWKSCacheForTest()

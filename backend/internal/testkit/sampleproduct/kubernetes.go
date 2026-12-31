@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 )
 
 // Kubernetes 为模板、交付工程和台账提供同一套集群接口。
@@ -22,17 +23,18 @@ type Kubernetes struct {
 	srv          *httptest.Server
 }
 
-func NewKubernetes(token string) *Kubernetes {
+func NewKubernetes(t testing.TB, token string) *Kubernetes {
+	t.Helper()
 	f := &Kubernetes{
 		token:      token,
 		stallNames: map[string]bool{},
 		objects:    map[string]map[string]any{},
 	}
 	f.srv = httptest.NewServer(f)
+	t.Cleanup(f.srv.Close)
 	return f
 }
 
-func (f *Kubernetes) Close()      { f.srv.Close() }
 func (f *Kubernetes) URL() string { return f.srv.URL }
 func (f *Kubernetes) FieldManagers() []string {
 	f.mu.Lock()

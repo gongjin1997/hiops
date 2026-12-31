@@ -17,8 +17,8 @@ import (
 // 归属不匹配时仍保留堆栈，隐藏执行编号、状态和执行相关操作。
 const (
 	stackUnavailable = "unavailable"
-	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + binding.RunJoin + ` AND r.environment_id=$1`
-	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.id=d.run_group_id `
+	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + binding.RunJoin
+	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.environment_id=d.environment_id AND g.id=d.run_group_id `
 	stackColumns     = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
  d.run_group_id,d.run_group_version,COALESCE(g.name,''),d.created_by,d.created_at,coalesce(r.id,''),coalesce(r.status,'unavailable'),r.started_at`
 )
@@ -37,7 +37,7 @@ func (st *StackInfo) scan(row rowScanner, extra ...any) error {
 	return nil
 }
 
-func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord) error {
+func insertStack(ctx context.Context, tx *sql.Tx, env string, st *StackRecord) error {
 	if st.Members == nil {
 		st.Members = []StackMember{}
 	}
@@ -55,9 +55,9 @@ func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord) error {
 	now := time.Now().UTC()
 	st.CreatedAt = wireTime(now)
 	_, err = exactWriter{tx}.ExecContext(ctx, `INSERT INTO deploy_stacks
- (id,name,service_name,template_id,template_version,template_revision,template_name,run_group_id,run_group_version,
+ (environment_id,id,name,service_name,template_id,template_version,template_revision,template_name,run_group_id,run_group_version,
   members,execution_run_id,parameters,created_by,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, env,
 		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.RunGroupID, st.RunGroupVersion,
 		string(members), st.ExecutionRunID, string(params), st.CreatedBy, now)
 	return err
@@ -88,7 +88,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 	}
 	var st StackRecord
 	var members, params []byte
-	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.members,d.parameters`+stackSource+` WHERE d.id=$2`, scope.env, r.PathValue("id")), &members, &params)
+	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.members,d.parameters`+stackSource+` WHERE d.environment_id=$1 AND d.id=$2`, scope.env, r.PathValue("id")), &members, &params)
 	if !stackRunOK(w, r, st.ExecutionRunID, err) {
 		return scope, StackRecord{}, false
 	}
@@ -126,7 +126,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	page := StackLogs{StackID: r.PathValue("id")}
 	ctx := r.Context()
-	err := scope.db.QueryRowContext(ctx, `SELECT coalesce(r.id,'')`+stackRunSource+` WHERE d.id=$2`, scope.env, page.StackID).Scan(&page.ExecutionRunID)
+	err := scope.db.QueryRowContext(ctx, `SELECT coalesce(r.id,'')`+stackRunSource+` WHERE d.environment_id=$1 AND d.id=$2`, scope.env, page.StackID).Scan(&page.ExecutionRunID)
 	if !stackRunOK(w, r, page.ExecutionRunID, err) {
 		return
 	}

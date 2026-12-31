@@ -75,7 +75,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rules, err := Rules(r.Context(), scope.DB, false)
+	rules, err := Rules(r.Context(), scope.DB, scope.Env, false)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -90,20 +90,20 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 		if err := in.check(); err != nil {
 			return err
 		}
-		if err := in.checkTargets(ctx, tx); err != nil {
+		if err := in.checkTargets(ctx, tx, scope.Env); err != nil {
 			return err
 		}
 		labels, err := json.Marshal(in.Labels)
 		if err != nil {
 			return err
 		}
-		statement := `UPDATE cmdb_region_rules SET name=$2,priority=$3,enabled=$4,cidrs=$5,hostname_patterns=$6,labels=$7,
- region_id=nullif($8,''),zone_id=nullif($9,''),topology_node_id=nullif($10,''),description=$11,updated_by=$12,updated_at=now() WHERE id=$1 RETURNING ` + columns
+		statement := `UPDATE cmdb_region_rules SET name=$3,priority=$4,enabled=$5,cidrs=$6,hostname_patterns=$7,labels=$8,
+ region_id=nullif($9,''),zone_id=nullif($10,''),topology_node_id=nullif($11,''),description=$12,updated_by=$13,updated_at=now() WHERE environment_id=$1 AND id=$2 RETURNING ` + columns
 		if scope.Creating {
-			statement = `INSERT INTO cmdb_region_rules(id,name,priority,enabled,cidrs,hostname_patterns,labels,
- region_id,zone_id,topology_node_id,description,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8,''),nullif($9,''),nullif($10,''),$11,$12) RETURNING ` + columns
+			statement = `INSERT INTO cmdb_region_rules(environment_id,id,name,priority,enabled,cidrs,hostname_patterns,labels,
+ region_id,zone_id,topology_node_id,description,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),nullif($11,''),$12,$13) RETURNING ` + columns
 		}
-		if err = rule.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.Name, in.Priority, in.Enabled, pq.Array(in.CIDRs), pq.Array(in.HostnamePatterns),
+		if err = rule.scan(tx.QueryRowContext(ctx, statement, scope.Env, scope.ID, in.Name, in.Priority, in.Enabled, pq.Array(in.CIDRs), pq.Array(in.HostnamePatterns),
 			labels, in.RegionID, in.SecurityZoneID, in.TopologyNodeID, in.Description, scope.Actor.ID)); err != nil {
 			return err
 		}
@@ -112,8 +112,8 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkTargets 检查要归到的地方都存在。只填了安全域时补上它所在的区域。
-func (in *RegionRuleInput) checkTargets(ctx context.Context, tx *sql.Tx) error {
-	master, err := masterdata.Load(ctx, tx)
+func (in *RegionRuleInput) checkTargets(ctx context.Context, tx *sql.Tx, env string) error {
+	master, err := masterdata.Load(ctx, tx, env)
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (in *RegionRuleInput) checkTargets(ctx context.Context, tx *sql.Tx) error {
 	if in.TopologyNodeID == "" {
 		return nil
 	}
-	tree, err := topology.Load(ctx, tx)
+	tree, err := topology.Load(ctx, tx, env)
 	if _, ok := tree[in.TopologyNodeID]; err == nil && !ok {
 		return httpx.OneField("topologyNodeId", "业务节点不存在，请刷新后重新选择")
 	}
@@ -158,7 +158,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 		if err != nil {
 			return err
 		}
-		if report, err = describe(ctx, tx, out); err != nil {
+		if report, err = describe(ctx, tx, scope.Env, out); err != nil {
 			return err
 		}
 		// 除了展示的名称，核对归属和规则编号，不能把同名重建的对象当成原对象。
@@ -178,7 +178,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 		if in.PreviewID != id {
 			return httpx.ReleaseConflict("归类结果已改变，请重新预览")
 		}
-		if err = out.apply(ctx, tx, true); err != nil {
+		if err = out.apply(ctx, tx, scope.Env, true); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, "cmdb.region_rule.reclassify", "", map[string]any{"updated": len(out.moved)})
@@ -187,13 +187,13 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 	}
 }
 
-func describe(ctx context.Context, tx *sql.Tx, out outcome) (ReclassifyReport, error) {
+func describe(ctx context.Context, tx *sql.Tx, env string, out outcome) (ReclassifyReport, error) {
 	report := ReclassifyReport{TotalHosts: out.total, MatchedHosts: out.matched, Items: make([]ReclassifyItem, len(out.moved))}
-	master, err := masterdata.Load(ctx, tx)
+	master, err := masterdata.Load(ctx, tx, env)
 	if err != nil {
 		return report, err
 	}
-	tree, err := topology.Load(ctx, tx)
+	tree, err := topology.Load(ctx, tx, env)
 	for i, m := range out.moved {
 		report.Items[i] = ReclassifyItem{HostID: m.id, HostName: m.subject.name, Address: m.address, RuleName: m.rule.Name, Before: m.at.Names(master, tree), After: m.to.Names(master, tree)}
 	}

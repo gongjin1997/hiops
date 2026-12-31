@@ -11,7 +11,8 @@ import (
 
 func channelFixture(t *testing.T) *sql.Tx {
 	t.Helper()
-	db := testkit.AddEnvironment(t, testkit.Platform(t), "env")
+	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "env")
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -66,10 +67,11 @@ func TestResolveTargetsBatchPostgres(t *testing.T) {
 func TestResolveTargetsReusedNamesPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	if _, err := tx.Exec(`
- INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
- ('h1','alpha','a','retired',now()),('h2','alpha','a','active',NULL),
- ('h3','shared','left','retired',now()),('h4','shared','right','active',NULL),
- ('h5','removed','removed','retired',now())`); err != nil {
+ INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,retired_at) VALUES
+ ('env','h1','alpha','a','retired',now()),('env','h2','alpha','a','active',NULL),
+ ('env','h3','shared','left','retired',now()),('env','h4','shared','right','active',NULL),
+ ('env','h5','removed','removed','retired',now()),
+ ('other','h5','removed','removed','active',NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	input := []exec.Target{{HostName: "alpha"}, {HostName: "shared", Address: "right"}}

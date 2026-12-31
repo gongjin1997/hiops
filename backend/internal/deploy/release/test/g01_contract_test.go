@@ -1,8 +1,6 @@
 package release_test
 
 import (
-	"context"
-	"database/sql"
 	"hiops/internal/configcenter"
 	"hiops/internal/envapi"
 	"hiops/internal/iam/perm"
@@ -166,7 +164,7 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
-	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, nil }}}.Register(mux)
+	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, DB: nil}}.Register(mux)
 
 	cases := []struct {
 		name       string

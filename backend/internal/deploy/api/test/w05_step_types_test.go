@@ -170,14 +170,13 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	execUser := curUser.Username
 
 	const k8sToken = "w05-k8s-bearer-secret-9988"
-	fakeK8s := sampleproduct.NewKubernetes(k8sToken)
-	defer fakeK8s.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, k8sToken)
 
 	// =========================================================================
 	// PART 1: Complete 18-type step library matrix & backend<->frontend contract
 	// =========================================================================
 	h := sampleproduct.NewClusterHarness(t, 2)
-	db := h.EnvDB()
+	db := h.DB
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
@@ -205,7 +204,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
 		"authType": "bearer", "credentials": stepMap{"token": "w05-api-bearer-secret-4455"},
 	}, http.StatusCreated, nil)
-	writeFixture(t, db, `INSERT INTO config_items(id,key,value) VALUES('w05-cfg','w05-cfg','init')`)
+	writeFixture(t, db, `INSERT INTO config_items(environment_id,id,key,value) VALUES($1,'w05-cfg','w05-cfg','init')`, h.EnvID)
 
 	// Query GET /deploy/step-types on fully configured environment.
 	var stepLib struct {
@@ -396,11 +395,11 @@ spec:
 	// PART 3A: an environment without hiops-agent
 	// =========================================================================
 	hBare := sampleproduct.NewClusterHarness(t, 0)
-	bareDB := hBare.EnvDB()
+	bareDB := hBare.DB
 	bareEnvBase := "/api/v1/environments/" + hBare.EnvID
 	bareBase := bareEnvBase + "/deploy"
 
-	testkit.SeedHost(t, bareDB, "bare-node", "192.0.2.51")
+	testkit.SeedHost(t, bareDB, hBare.EnvID, "bare-node", "192.0.2.51")
 	var bareScript ops.ScriptRecord
 	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-bare-env-script",
@@ -457,7 +456,7 @@ spec:
 	// =========================================================================
 	// PART 3B: one host without hiops-agent next to enrolled hosts
 	// =========================================================================
-	testkit.SeedHost(t, db, "bare-mixed", "192.0.2.61")
+	testkit.SeedHost(t, db, h.EnvID, "bare-mixed", "192.0.2.61")
 
 	// Compile & register a copyFile action script and sync to both real agents.
 	copyInput := stepMap{
@@ -529,7 +528,7 @@ spec:
 	//    Use an isolated 0-agent harness with a synthetic online node_agents row (so no real agent races to claim it),
 	//    admit a copyFile stack, rewrite its target with a synthetic success receipt, and verify Query fails it.
 	hTamper := sampleproduct.NewClusterHarness(t, 0)
-	tDB := hTamper.EnvDB()
+	tDB := hTamper.DB
 	tEnvBase := "/api/v1/environments/" + hTamper.EnvID
 	tBase := tEnvBase + "/deploy"
 	writeFixture(t, hTamper.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
@@ -596,8 +595,8 @@ spec:
 	}, http.StatusCreated, &n2CopyTpl)
 
 	// 3C-1. CMDB retired host must block script, sendFile, AND host-action (zero new ops_job_targets).
-	retired := testkit.SeedHost(t, db, node2, h.Agents[1].Address)
-	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id=$1`, retired)
+	retired := testkit.SeedHost(t, db, h.EnvID, node2, h.Agents[1].Address)
+	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE environment_id=$1 AND id=$2`, h.EnvID, retired)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action fails at admission (422).
 	stRetHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
@@ -640,10 +639,10 @@ spec:
 		}},
 	}, http.StatusCreated, &riskyTpl)
 
-	writeFixture(t, db, `INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
-		VALUES('w05-risk-root','platform',NULL,'script_risk_patterns','脚本高危规则','true','true',1),
-		      ('w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
-		      ('w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`)
+	writeFixture(t, db, `INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,ext_value1,order_num)
+		VALUES($1,'w05-risk-root','platform',NULL,'script_risk_patterns','脚本高危规则','true','true',1),
+		      ($1,'w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
+		      ($1,'w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`, h.EnvID)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action matching compiled script content blocked at admission (422).
 	stRiskHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))

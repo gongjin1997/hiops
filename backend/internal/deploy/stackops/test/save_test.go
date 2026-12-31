@@ -15,9 +15,9 @@ import (
 // refuses what could only fail when the command or check runs.
 func TestStackOpsSaveValidationPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
- VALUES ('no-user','no-user','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','','{}',1),
-        ('strict','strict','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','runner','{"port":"[0-9]+","site":"[a-z]+"}',1)`)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+ VALUES ('main','no-user','no-user','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','','{}',1),
+        ('main','strict','strict','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','runner','{"port":"[0-9]+","site":"[a-z]+"}',1)`)
 	fields := func(body string) []string {
 		t.Helper()
 		w := f.send("PUT", cfgURL, body)
@@ -118,7 +118,7 @@ func TestStackOpsTemplateLockPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+	if err = contract.LockModelWrites(t.Context(), tx, "main"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = tx.Exec(`UPDATE deploy_template_versions SET live=false WHERE template_id='tpl-demo' AND version='v1'`); err != nil {

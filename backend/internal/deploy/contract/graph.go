@@ -15,9 +15,10 @@ func NewStepGraph(base []string) *StepGraph {
 
 // Add 返回本步的执行依赖。停用步骤只传递依赖，未指定依赖的步骤等待所有分支。
 func (g *StepGraph) Add(key, runKey string, dependsOn []string, disabled bool) []string {
-	deps := g.Ends()
-	if len(dependsOn) != 0 {
-		deps = nil
+	var deps []string
+	if len(dependsOn) == 0 {
+		deps = slices.Clone(g.ends)
+	} else {
 		seen := map[string]bool{}
 		for _, ref := range dependsOn {
 			for _, k := range g.resolved[ref] {
@@ -38,4 +39,8 @@ func (g *StepGraph) Add(key, runKey string, dependsOn []string, disabled bool) [
 	return deps
 }
 
-func (g *StepGraph) Ends() []string { return slices.Clone(g.ends) }
+// Ends 复制所有分支的末步，交给下一组模板作为依赖。
+func (g *StepGraph) Ends() []string { return append([]string(nil), g.ends...) }
+
+// EndsAt 只有所有启用的分支都汇合到指定部署步骤时才成立。
+func (g *StepGraph) EndsAt(key string) bool { return len(g.ends) == 1 && g.ends[0] == key }

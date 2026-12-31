@@ -58,7 +58,7 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
-	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, nil }}}.Register(mux)
+	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, DB: nil}}.Register(mux)
 
 	cases := []struct {
 		name       string
@@ -207,7 +207,7 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 
 	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {

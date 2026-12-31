@@ -21,7 +21,7 @@ import (
 	"hiops/internal/store"
 )
 
-// envScope is one request on one environment: its database and who is asking.
+// envScope binds request queries to one environment and actor.
 type envScope struct {
 	env   string
 	db    *sql.DB
@@ -45,12 +45,7 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, level perm.Level)
 		return envScope{}, false
 	}
 	env := r.PathValue("environment")
-	db, err := s.OpenEnvDB(r.Context(), env)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return envScope{}, false
-	}
-	return envScope{env: env, db: db, actor: actor}, true
+	return envScope{env: env, db: s.DB, actor: actor}, true
 }
 
 // snapshot opens a read transaction in which every query sees the same data.
@@ -63,7 +58,7 @@ func (s envScope) snapshot(ctx context.Context) (*sql.Tx, error) {
 func (s envScope) begin(w http.ResponseWriter, r *http.Request, permission string, confirm *string) *sql.Tx {
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err == nil {
-		err = contract.LockModelWrites(r.Context(), tx)
+		err = contract.LockModelWrites(r.Context(), tx, s.env)
 	}
 	if err != nil {
 		if tx != nil {
@@ -93,7 +88,7 @@ func (s envScope) authorized(r *http.Request, tx *sql.Tx, permission string, con
 		}
 	}
 	var name, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 FOR SHARE`, s.env).Scan(&name, &class) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, s.env).Scan(&name, &class) != nil {
 		return false
 	}
 	if confirm != nil && httpx.CheckProductionConfirm(class, name, *confirm) != nil {

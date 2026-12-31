@@ -2,8 +2,6 @@ package ops_test
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/iam/perm"
 	"net/http"
@@ -72,10 +70,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op"}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
-			t.Fatal("invalid input opened environment database")
-			return nil, nil
-		},
+		Ops: &ops.Service{},
 	}
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux)

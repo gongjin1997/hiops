@@ -169,14 +169,14 @@ func (s DictionaryAPI) List(w http.ResponseWriter, r *http.Request) {
 		}
 		page = n
 	}
-	const where = ` FROM config_dictionaries WHERE namespace=$1
- AND ($2='' OR ($2='0' AND parent_code IS NULL) OR parent_code=$2)
- AND ($3='' OR code=$3)
- AND ($4='' OR strpos(lower(code),lower($4))>0 OR strpos(lower(name),lower($4))>0 OR (
+	const where = ` FROM config_dictionaries WHERE environment_id=$1 AND namespace=$2
+ AND ($3='' OR ($3='0' AND parent_code IS NULL) OR parent_code=$3)
+ AND ($4='' OR code=$4)
+ AND ($5='' OR strpos(lower(code),lower($5))>0 OR strpos(lower(name),lower($5))>0 OR (
   lower(trim(item_type)) NOT IN ('pwd','password','encrypted','secret')
  AND concat_ws(' ',value,description,ext_value1,ext_value2,ext_value3,ext_value4,remark) !~ '(SM4GCM:|AESGCM:)'
- AND (strpos(lower(coalesce(description,'')),lower($4))>0 OR strpos(lower(coalesce(value,'')),lower($4))>0)))`
-	args := []any{ns, strings.TrimSpace(q.Get("parentCode")), strings.TrimSpace(q.Get("code")), strings.TrimSpace(q.Get("q"))}
+ AND (strpos(lower(coalesce(description,'')),lower($5))>0 OR strpos(lower(coalesce(value,'')),lower($5))>0)))`
+	args := []any{scope.Env, ns, strings.TrimSpace(q.Get("parentCode")), strings.TrimSpace(q.Get("code")), strings.TrimSpace(q.Get("q"))}
 	out := DictionaryPage{EnvironmentID: scope.Env, Namespace: ns, Page: page}
 	ctx := r.Context()
 	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
@@ -188,7 +188,7 @@ func (s DictionaryAPI) List(w http.ResponseWriter, r *http.Request) {
 			item, err := scanUnifiedDictionaryItem(row.Scan)
 			*to = item
 			return err
-		}, "SELECT "+unifiedDictSelectCols+where+dictionaryOrder+" LIMIT $5 OFFSET $6", append(args, limit, int64(page-1)*int64(limit))...)
+		}, "SELECT "+unifiedDictSelectCols+where+dictionaryOrder+" LIMIT $6 OFFSET $7", append(args, limit, int64(page-1)*int64(limit))...)
 		return err
 	})
 	if err != nil {
@@ -239,7 +239,7 @@ func (it UnifiedDictionaryItem) audit(ctx context.Context, tx *sql.Tx, scope env
 	return scope.Audit(ctx, tx, action, it.Namespace+":"+it.Code, map[string]any{"id": it.ID, "namespace": it.Namespace, "code": it.Code})
 }
 
-func validateDictionaryParent(ctx context.Context, tx *sql.Tx, ns, code, parent string) error {
+func validateDictionaryParent(ctx context.Context, tx *sql.Tx, env string, ns, code, parent string) error {
 	if parent == "0" {
 		return nil
 	}
@@ -248,10 +248,10 @@ func validateDictionaryParent(ctx context.Context, tx *sql.Tx, ns, code, parent 
 	}
 	var exists, cycle bool
 	err := tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(code,parent_code) AS (
- SELECT code,parent_code FROM config_dictionaries WHERE namespace=$1 AND code=$2
+ SELECT code,parent_code FROM config_dictionaries WHERE environment_id=$1 AND namespace=$2 AND code=$3
  UNION
- SELECT d.code,d.parent_code FROM config_dictionaries d JOIN ancestors a ON d.code=a.parent_code WHERE d.namespace=$1
- ) SELECT EXISTS(SELECT 1 FROM ancestors), EXISTS(SELECT 1 FROM ancestors WHERE code=$3)`, ns, parent, code).Scan(&exists, &cycle)
+ SELECT d.code,d.parent_code FROM config_dictionaries d JOIN ancestors a ON d.code=a.parent_code WHERE d.environment_id=$1 AND d.namespace=$2
+ ) SELECT EXISTS(SELECT 1 FROM ancestors), EXISTS(SELECT 1 FROM ancestors WHERE code=$4)`, env, ns, parent, code).Scan(&exists, &cycle)
 	if err != nil {
 		return err
 	}
@@ -307,15 +307,15 @@ func (s DictionaryAPI) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var item UnifiedDictionaryItem
 	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
-		if err := validateDictionaryParent(ctx, tx, in.Namespace, in.Code, parent); err != nil {
+		if err := validateDictionaryParent(ctx, tx, scope.Env, in.Namespace, in.Code, parent); err != nil {
 			return err
 		}
 		var err error
 		item, err = scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, `
- INSERT INTO config_dictionaries(id,namespace,parent_code,item_type,code,name,value,order_num,
+ INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,item_type,code,name,value,order_num,
  description,ext_value1,ext_value2,ext_value3,ext_value4,remark,created_by,updated_by)
- VALUES($1,$2,NULLIF($3,'0'),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)
- RETURNING `+unifiedDictSelectCols,
+ VALUES($1,$2,$3,NULLIF($4,'0'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
+ RETURNING `+unifiedDictSelectCols, scope.Env,
 			"dict_"+store.UID(), in.Namespace, parent, dictionaryType(in.Namespace, in.ItemType), in.Code, in.Name,
 			in.Value, in.OrderNum, in.Description, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark, scope.Actor.ID).Scan)
 		var pgErr *pq.Error
@@ -348,7 +348,7 @@ func (s DictionaryAPI) Update(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var item UnifiedDictionaryItem
 	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
-		prior, err := scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE id=$1 FOR UPDATE", r.PathValue("id")).Scan)
+		prior, err := scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE environment_id=$1 AND id=$2 FOR UPDATE", scope.Env, r.PathValue("id")).Scan)
 		if err != nil {
 			return err
 		}
@@ -366,27 +366,27 @@ func (s DictionaryAPI) Update(w http.ResponseWriter, r *http.Request) {
 		if parent == "" {
 			parent = prior.ParentCode
 		} else if parent != prior.ParentCode {
-			if err := validateDictionaryParent(ctx, tx, prior.Namespace, prior.Code, parent); err != nil {
+			if err := validateDictionaryParent(ctx, tx, scope.Env, prior.Namespace, prior.Code, parent); err != nil {
 				return err
 			}
 		}
 		item, err = scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, `
 UPDATE config_dictionaries SET
- name = CASE WHEN $2<>'' THEN $2 ELSE name END,
- value = COALESCE($3, value),
- order_num = COALESCE($4, order_num),
- description = COALESCE($5, description),
- ext_value1 = COALESCE($6, ext_value1),
- ext_value2 = COALESCE($7, ext_value2),
- ext_value3 = COALESCE($8, ext_value3),
- ext_value4 = COALESCE($9, ext_value4),
- remark = COALESCE($10, remark),
- item_type = CASE WHEN $11<>'' THEN $11 ELSE item_type END,
-parent_code=NULLIF($12,'0'),
- updated_by = $13,
+ name = CASE WHEN $3<>'' THEN $3 ELSE name END,
+ value = COALESCE($4, value),
+ order_num = COALESCE($5, order_num),
+ description = COALESCE($6, description),
+ ext_value1 = COALESCE($7, ext_value1),
+ ext_value2 = COALESCE($8, ext_value2),
+ ext_value3 = COALESCE($9, ext_value3),
+ ext_value4 = COALESCE($10, ext_value4),
+ remark = COALESCE($11, remark),
+ item_type = CASE WHEN $12<>'' THEN $12 ELSE item_type END,
+parent_code=NULLIF($13,'0'),
+ updated_by = $14,
  updated_at = now()
-WHERE id=$1
-RETURNING `+unifiedDictSelectCols,
+WHERE environment_id=$1 AND id=$2
+RETURNING `+unifiedDictSelectCols, scope.Env,
 			prior.ID, name, in.Value, in.OrderNum, in.Description,
 			in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark,
 			strings.TrimSpace(in.ItemType), parent, scope.Actor.ID).Scan)
@@ -407,7 +407,7 @@ func (s DictionaryAPI) Delete(w http.ResponseWriter, r *http.Request) {
 	item := UnifiedDictionaryItem{ID: r.PathValue("id")}
 	ctx := r.Context()
 	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, "DELETE FROM config_dictionaries WHERE id=$1 RETURNING namespace,code", item.ID).Scan(&item.Namespace, &item.Code)
+		err := tx.QueryRowContext(ctx, "DELETE FROM config_dictionaries WHERE environment_id=$1 AND id=$2 RETURNING namespace,code", scope.Env, item.ID).Scan(&item.Namespace, &item.Code)
 		var pgErr *pq.Error
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			return envapi.Blocked{Gate: "dictionary", Code: "in_use", Message: "还有下级字典项，请先逐项删除"}
@@ -445,7 +445,7 @@ func (s DictionaryAPI) Export(w http.ResponseWriter, r *http.Request) {
 	}
 	ns := q.Get("namespace")
 	ctx := r.Context()
-	rows, err := scope.DB.QueryContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE namespace=$1"+dictionaryOrder, ns)
+	rows, err := scope.DB.QueryContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE environment_id=$1 AND namespace=$2"+dictionaryOrder, scope.Env, ns)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -493,7 +493,7 @@ func (s DictionaryAPI) Import(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var result DictionaryImportResult
 	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
-		items, err := importDictionaryRows(ctx, tx, scope.Actor.ID, ns, data)
+		items, err := importDictionaryRows(ctx, tx, scope.Env, scope.Actor.ID, ns, data)
 		if err != nil {
 			return err
 		}
@@ -505,7 +505,7 @@ func (s DictionaryAPI) Import(w http.ResponseWriter, r *http.Request) {
 }
 
 // 只查工作簿用到的编码。先检查整棵树，再批量写入，允许子项排在父项前面。
-func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, data []dictionarybook.Row) ([]DictionaryImportItem, error) {
+func importDictionaryRows(ctx context.Context, tx *sql.Tx, env string, actor, ns string, data []dictionarybook.Row) ([]DictionaryImportItem, error) {
 	codes := make([]string, 0, len(data)*2)
 	parents := make(map[string]string, len(data))
 	for _, x := range data {
@@ -513,7 +513,7 @@ func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, dat
 		parents[x.Code] = x.Parent
 	}
 	found, err := store.Rows(ctx, tx, func(row *sql.Rows, code *string) error { return row.Scan(code) },
-		"SELECT code FROM config_dictionaries WHERE namespace=$1 AND code=ANY($2)", ns, pq.Array(codes))
+		"SELECT code FROM config_dictionaries WHERE environment_id=$1 AND namespace=$2 AND code=ANY($3)", env, ns, pq.Array(codes))
 	if err != nil {
 		return nil, err
 	}
@@ -541,14 +541,14 @@ func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, dat
 		}
 	}
 	result := make([]DictionaryImportItem, len(data))
-	err = store.CopyRows(ctx, tx, "config_dictionaries", []string{"id", "namespace", "parent_code", "item_type", "code", "name", "value", "order_num", "description", "ext_value1", "ext_value2", "ext_value3", "ext_value4", "remark", "created_by", "updated_by"}, data, func(i int, x dictionarybook.Row) ([]any, error) {
+	err = store.CopyRows(ctx, tx, "config_dictionaries", []string{"environment_id", "id", "namespace", "parent_code", "item_type", "code", "name", "value", "order_num", "description", "ext_value1", "ext_value2", "ext_value3", "ext_value4", "remark", "created_by", "updated_by"}, data, func(i int, x dictionarybook.Row) ([]any, error) {
 		id := "dict_" + store.UID()
 		var parent any
 		if x.Parent != "0" {
 			parent = x.Parent
 		}
 		result[i] = DictionaryImportItem{Row: x.Number, ID: id, Code: x.Code}
-		return []any{id, ns, parent, dictionaryType(ns, x.Type), x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor, actor}, nil
+		return []any{env, id, ns, parent, dictionaryType(ns, x.Type), x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor, actor}, nil
 	})
 	if err != nil {
 		return nil, err

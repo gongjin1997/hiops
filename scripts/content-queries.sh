@@ -15,41 +15,15 @@ write_content_metadata() {
   FROM delivery_product_versions v
   WHERE v.status='importing'" > "$importing"
   docker exec -i "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d "$database" <<'SQL' > "$release"
-CREATE TEMP TABLE _hiops_rel_art (
-  schema_name text NOT NULL,
-  storage_env_id text NOT NULL,
-  environment_id text NOT NULL,
-  id text NOT NULL,
-  digest text NOT NULL,
-  size_bytes bigint NOT NULL,
-  storage_location text NOT NULL,
-  has_body boolean NOT NULL
-);
-DO $$
-DECLARE
-  rec record;
-BEGIN
-  FOR rec IN SELECT e.environment_id, e.namespace FROM public.env_storages e
-    JOIN pg_namespace n ON n.nspname = e.namespace ORDER BY e.environment_id LOOP
-    EXECUTE format($q$
-      INSERT INTO _hiops_rel_art(schema_name, storage_env_id, environment_id, id, digest, size_bytes, storage_location, has_body)
-      SELECT %L, %L, coalesce(environment_id, ''), id, lower(coalesce(digest, '')),
-             coalesce(size_bytes, -1), coalesce(storage_location, ''), (body IS NOT NULL)
-      FROM %I.software_artifacts
-      WHERE artifact_type = 'release' AND storage_kind = 'local'
-    $q$, rec.namespace, rec.environment_id, rec.namespace);
-  END LOOP;
-END $$;
 SELECT coalesce(json_agg(json_build_object(
-  'schema', schema_name,
-  'storageEnvId', storage_env_id,
   'environmentId', environment_id,
   'id', id,
-  'digest', digest,
+  'digest', lower(digest),
   'sizeBytes', size_bytes,
   'storageLocation', storage_location,
-  'hasBody', has_body
-) ORDER BY storage_env_id, id), '[]'::json)
-FROM _hiops_rel_art;
+  'hasBody', body IS NOT NULL
+) ORDER BY environment_id, id), '[]'::json)
+FROM public.software_artifacts
+WHERE artifact_type = 'release' AND storage_kind = 'local';
 SQL
 }

@@ -30,6 +30,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	}
 	fillStepKeys(steps)
 	c.ctx = r.Context()
+	c.db = s.DB
 	known := map[string]bool{}
 	for _, d := range s.ExecutionService.Registry.List() {
 		known[d.Type] = listedStep(d)
@@ -87,12 +88,6 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		case "script", "sendFile":
 			if st.Disable {
 				continue
-			}
-			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
-				c.db, err = s.OpenEnvDB(c.ctx, env)
-				if err != nil {
-					return nil, err
-				}
 			}
 			_, err = c.hostInput(e)
 			if err != nil {
@@ -378,7 +373,7 @@ func (c stepContext) prepareHost(e stepErrors, tpl TemplateRecord, prefix string
 	if st.passwordRef != "" {
 		digest := stepDigest(*st)
 		p.CredentialOwner = PasswordOwner(c.env, tpl.ID, digest)
-		err := c.db.QueryRowContext(c.ctx, `SELECT sealed FROM deploy_template_passwords WHERE id=$1 AND template_id=$2 AND step_digest=$3`, st.passwordRef, tpl.ID, digest).Scan(&p.Password)
+		err := c.db.QueryRowContext(c.ctx, `SELECT sealed FROM deploy_template_passwords WHERE environment_id=$1 AND id=$2 AND template_id=$3 AND step_digest=$4`, c.env, st.passwordRef, tpl.ID, digest).Scan(&p.Password)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}

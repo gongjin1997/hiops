@@ -24,7 +24,7 @@ func save(t *testing.T, db *sql.DB, key string, body io.Reader, size int64) erro
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = library.Save(t.Context(), tx, "tester", key, body, size); err != nil {
+	if err = library.Save(t.Context(), tx, "main", "tester", key, body, size); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -39,7 +39,7 @@ func put(t *testing.T, db *sql.DB, key string, content []byte) {
 
 func keys(t *testing.T, db *sql.DB, folder string, offset, limit int) (found []string) {
 	t.Helper()
-	entries, err := library.List(t.Context(), db, folder, offset, limit)
+	entries, err := library.List(t.Context(), db, "main", folder, offset, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,22 +90,22 @@ func TestFilesPostgres(t *testing.T) {
 		t.Fatal(got)
 	}
 
-	file, err := library.Find(ctx, db, "packages/版本 %20.tar")
+	file, err := library.Find(ctx, db, "main", "packages/版本 %20.tar")
 	if err != nil || file.Size != int64(len(content)) || len(file.SHA256) != 64 {
 		t.Fatalf("%+v %v", file, err)
 	}
-	if got, err := io.ReadAll(library.Open(ctx, db, file)); err != nil || !bytes.Equal(got, content) {
+	if got, err := io.ReadAll(library.Open(ctx, db, "main", file)); err != nil || !bytes.Equal(got, content) {
 		t.Fatal("streamed bytes differ", err)
 	}
-	empty, err := library.Find(ctx, db, "packages/empty")
+	empty, err := library.Find(ctx, db, "main", "packages/empty")
 	if err != nil || empty.Size != 0 {
 		t.Fatal(empty, err)
 	}
-	if got, err := io.ReadAll(library.Open(ctx, db, empty)); err != nil || len(got) != 0 {
+	if got, err := io.ReadAll(library.Open(ctx, db, "main", empty)); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
 	for _, missing := range []string{"packages", "packages/", "none"} {
-		if _, err := library.Find(ctx, db, missing); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := library.Find(ctx, db, "main", missing); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatal(missing, err)
 		}
 
@@ -115,11 +115,11 @@ func TestFilesPostgres(t *testing.T) {
 func TestReplacedFileIsNeverMixedPostgres(t *testing.T) {
 	db := testkit.Environment(t)
 	put(t, db, "package", bytes.Repeat([]byte{1}, 3*piece))
-	file, err := library.Find(t.Context(), db, "package")
+	file, err := library.Find(t.Context(), db, "main", "package")
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := library.Open(t.Context(), db, file)
+	reader := library.Open(t.Context(), db, "main", file)
 	if _, err := io.ReadFull(reader, make([]byte, piece)); err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +146,11 @@ func TestInterruptedUploadChangesNothingPostgres(t *testing.T) {
 			t.Fatalf("%v, want %v", err, test.want)
 		}
 	}
-	file, err := library.Find(t.Context(), db, "package")
+	file, err := library.Find(t.Context(), db, "main", "package")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := io.ReadAll(library.Open(t.Context(), db, file)); err != nil || string(got) != "first" {
+	if got, err := io.ReadAll(library.Open(t.Context(), db, "main", file)); err != nil || string(got) != "first" {
 		t.Fatal(string(got), err)
 	}
 }
@@ -166,7 +166,7 @@ func TestDeletePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err = library.Delete(ctx, tx, key); err != nil {
+		if err = library.Delete(ctx, tx, "main", key); err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {

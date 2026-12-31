@@ -39,7 +39,7 @@ func queueWork(t *testing.T, tx *sql.Tx) string {
 		t.Fatal(err)
 	}
 	n := targets[0]
-	id, err := ops.QueueNodeCheckTx(t.Context(), tx, ops.NodeCheck{
+	id, err := ops.QueueNodeCheckTx(t.Context(), tx, "main", ops.NodeCheck{
 		Name: "在途检查", Actor: "initial-admin", Origin: "inspect/" + uid(), Deadline: time.Minute,
 		NodeID: n.NodeID, HostName: n.HostName, Address: "192.0.2.63", KeyHash: n.CredentialHash,
 		Work: agentproto.OperationWork{Timeout: 60},
@@ -128,7 +128,7 @@ func TestNodeProvisionConflictingVersionsPostgres(t *testing.T) {
 
 func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 	s, h, admin, asset := nodeWorkFixture(t)
-	env := mainEnvDB(t, s)
+	env := s.DB
 	run := func(query string) {
 		t.Helper()
 		if _, err := s.DB.Exec(query); err != nil {
@@ -189,7 +189,7 @@ func TestNodeWorkConcurrentDispatchPostgres(t *testing.T) {
 	for _, action := range []string{"offline", "retire"} {
 		t.Run(action, func(t *testing.T) {
 			s, h, admin, asset := nodeWorkFixture(t)
-			tx, err := mainEnvDB(t, s).BeginTx(t.Context(), nil)
+			tx, err := s.DB.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

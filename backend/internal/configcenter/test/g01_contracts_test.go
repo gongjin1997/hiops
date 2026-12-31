@@ -2,8 +2,6 @@ package configcenter_test
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/envapi"
 	"hiops/internal/iam/perm"
@@ -51,7 +49,7 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 func TestDictionaryCreateAndImportSemanticsG05Synthetic(t *testing.T) {
 	svc := configcenter.DictionaryAPI{API: envapi.API{
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, nil },
+		DB: nil,
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Name: "合成实施员"}, true
 		},

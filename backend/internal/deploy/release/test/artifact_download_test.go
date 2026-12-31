@@ -52,7 +52,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 	}
 	start := func(id, dir string) agentproto.ReleaseWork {
 		t.Helper()
-		testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: id, Env: h.EnvID, Content: []byte("payload of " + id), Dir: dir})
+		testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Content: []byte("payload of " + id), Dir: dir})
 		h.API("POST", base+"/releases", map[string]any{"name": id, "application": "svc-" + id, "artifactId": id, "configVersionId": cfg.VersionID, "nodeIds": []string{node.ID}}, 201, nil)
 		var claimed agentproto.ClaimReply
 		status, body, _ := agent("POST", "/claim", node.Token, "")
@@ -73,7 +73,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		t.Fatalf("invalid node: HTTP %d %s", status, body)
 	}
 	// A pinned release cannot be changed even when the new bytes fit the old size.
-	if _, err := h.EnvDB().Exec(`UPDATE software_artifacts SET body=convert_to('payload of other','UTF8') WHERE id='small'`); err == nil {
+	if _, err := h.DB.Exec(`UPDATE software_artifacts SET body=convert_to('payload of other','UTF8') WHERE id='small'`); err == nil {
 		t.Fatal("changed pinned artifact")
 	}
 	if status, body, _ := agent("GET", path, node.Token, small.LeaseToken); status != 200 || body != "payload of small" {

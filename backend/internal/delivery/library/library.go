@@ -1,6 +1,5 @@
-// Package library is the built-in file library of an environment. Its files
-// live in the tables of that environment and are addressed as
-// s3://delivery/<key>. Every function needs a connection on those tables.
+// Package library stores files by environment and key. Within an environment,
+// the same file is addressed as s3://delivery/<key>.
 package library
 
 import (
@@ -28,7 +27,7 @@ const (
 	chunkBytes  = 512 << 10
 )
 
-// Queryer is a pool or transaction on the tables of an environment.
+// Queryer is a pool or transaction.
 type Queryer interface {
 	store.Queryer
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
@@ -69,31 +68,32 @@ func ValidFolder(prefix string) bool {
 }
 
 // List returns the direct children of a folder, folders first.
-func List(ctx context.Context, q Queryer, folder string, offset, limit int) ([]Entry, error) {
+func List(ctx context.Context, q Queryer, env, folder string, offset, limit int) ([]Entry, error) {
 	return store.Rows(ctx, q, func(row *sql.Rows, to *Entry) error {
 		return row.Scan(&to.Key, &to.Folder, &to.Modified, &to.Size, &to.SHA256)
-	}, `SELECT $1||child,folder,max(updated_at),
+	}, `SELECT $2||child,folder,max(updated_at),
  coalesce(max(size) FILTER (WHERE NOT folder),0),coalesce(max(digest) FILTER (WHERE NOT folder),'')
  FROM (SELECT updated_at,octet_length(contents) AS size,encode(sha256,'hex') AS digest,position('/' in rest)>0 AS folder,
   CASE WHEN position('/' in rest)>0 THEN split_part(rest,'/',1)||'/' ELSE rest END AS child
-  FROM delivery_files,substr(key,length($1)+1) AS rest WHERE starts_with(key,$1)) children
- GROUP BY child,folder ORDER BY folder DESC,child COLLATE "C" OFFSET $2 LIMIT $3`, folder, offset, limit)
+  FROM delivery_files,substr(key,length($2)+1) AS rest WHERE environment_id=$1 AND starts_with(key,$2)) children
+ GROUP BY child,folder ORDER BY folder DESC,child COLLATE "C" OFFSET $3 LIMIT $4`, env, folder, offset, limit)
 }
 
 // Find returns the entry of one file, or sql.ErrNoRows.
-func Find(ctx context.Context, q Queryer, key string) (Entry, error) {
+func Find(ctx context.Context, q Queryer, env, key string) (Entry, error) {
 	e := Entry{Key: key}
 	return e, q.QueryRowContext(ctx, `SELECT updated_at,octet_length(contents),encode(sha256,'hex')
- FROM delivery_files WHERE key=$1`, key).Scan(&e.Modified, &e.Size, &e.SHA256)
+ FROM delivery_files WHERE environment_id=$1 AND key=$2`, env, key).Scan(&e.Modified, &e.Size, &e.SHA256)
 }
 
 // Open reads the content of a file Find returned, piece by piece. The reader
 // fails when the file is replaced or deleted in the meantime.
-func Open(ctx context.Context, q Queryer, file Entry) io.Reader {
-	return &reader{ctx: ctx, q: q, file: file}
+func Open(ctx context.Context, q Queryer, env string, file Entry) io.Reader {
+	return &reader{ctx: ctx, q: q, env: env, file: file}
 }
 
 type reader struct {
+	env    string
 	ctx    context.Context
 	q      Queryer
 	file   Entry
@@ -113,8 +113,8 @@ func (r *reader) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		err = r.q.QueryRowContext(r.ctx, `SELECT substring(contents FROM $3 FOR $4) FROM delivery_files
- WHERE key=$1 AND sha256=$2`, r.file.Key, digest, r.offset+1, chunkBytes).Scan(&r.chunk)
+		err = r.q.QueryRowContext(r.ctx, `SELECT substring(contents FROM $4 FOR $5) FROM delivery_files
+ WHERE environment_id=$1 AND key=$2 AND sha256=$3`, r.env, r.file.Key, digest, r.offset+1, chunkBytes).Scan(&r.chunk)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && len(r.chunk) == 0 {
 			return 0, io.ErrUnexpectedEOF
 		}
@@ -130,7 +130,7 @@ func (r *reader) Read(p []byte) (int, error) {
 
 // Save creates or replaces a file once all size bytes have arrived. A
 // transaction can save one file.
-func Save(ctx context.Context, tx *sql.Tx, owner, key string, body io.Reader, size int64) error {
+func Save(ctx context.Context, tx *sql.Tx, env, owner, key string, body io.Reader, size int64) error {
 	if size > MaxBytes {
 		return ErrTooLarge
 	}
@@ -148,14 +148,14 @@ func Save(ctx context.Context, tx *sql.Tx, owner, key string, body io.Reader, si
 		}
 		offset += int64(len(part))
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_files(key,contents,sha256,updated_by)
- SELECT $1,contents,sha256(contents),$2 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS contents FROM pg_temp.delivery_file_parts) body
- ON CONFLICT(key) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,updated_by=excluded.updated_by,updated_at=now()`, key, owner)
+	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by)
+ SELECT $1,$2,contents,sha256(contents),$3 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS contents FROM pg_temp.delivery_file_parts) body
+ ON CONFLICT(environment_id,key) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,updated_by=excluded.updated_by,updated_at=now()`, env, key, owner)
 	return err
 }
 
 // Delete removes one file.
-func Delete(ctx context.Context, tx *sql.Tx, key string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM delivery_files WHERE key=$1`, key)
+func Delete(ctx context.Context, tx *sql.Tx, env, key string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM delivery_files WHERE environment_id=$1 AND key=$2`, env, key)
 	return err
 }

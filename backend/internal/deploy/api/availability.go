@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,32 +31,23 @@ func listedStep(d execution.ExecutorDescriptor) bool {
 	return d.Implemented && !d.InternalOnly
 }
 
-func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB) (*stepAvailability, error) {
-	if s.DB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+func (s *Service) loadStepAvailability(ctx context.Context, envID string) (*stepAvailability, error) {
+	if s.DB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
 	var agent, script, synced bool
 	var clusterConfig []byte
 	err := s.DB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
-		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
-	if err != nil {
-		return nil, err
-	}
-	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_status='approved')`).Scan(&script)
-	if err != nil {
-		return nil, err
-	}
-
-	if agent && script {
-		err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts s
- JOIN ops_node_script_sync a ON a.environment_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
+		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled),
+ EXISTS(SELECT 1 FROM ops_scripts WHERE environment_id=$1 AND script_status='approved'),
+ EXISTS(SELECT 1 FROM ops_scripts s
+ JOIN ops_node_script_sync a ON a.environment_id=s.environment_id AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
- WHERE s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&synced)
-		if err != nil {
-			return nil, err
-		}
+ WHERE s.environment_id=$1 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&agent, &clusterConfig, &script, &synced)
+	if err != nil {
+		return nil, err
 	}
 	names, err := databaseNames(ctx, s.DB, envID)
 	if err != nil {

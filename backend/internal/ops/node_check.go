@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
+	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -25,8 +26,8 @@ type NodeCheck struct {
 }
 
 // QueueNodeCheckTx 登记一次节点检查，返回目标编号。节点下次轮询时领取。
-func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, error) {
-	ids, err := queueNodeChecksTx(ctx, tx, []NodeCheck{c})
+func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, env string, c NodeCheck) (string, error) {
+	ids, err := queueNodeChecksTx(ctx, tx, env, []NodeCheck{c})
 	if err != nil {
 		return "", err
 	}
@@ -35,7 +36,7 @@ func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, err
 
 // 批量登记同一轮巡检。每个节点仍有独立的作业、超时与指纹，某个节点失败
 // 不影响其他节点领取。用事先生成的编号关联各表，不依赖 RETURNING 返回顺序。
-func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]string, error) {
+func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, checks []NodeCheck) ([]string, error) {
 	if len(checks) == 0 {
 		return nil, nil
 	}
@@ -63,7 +64,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		}
 		ids[i] = store.UID()
 		rows[i] = row{Job: store.UID(), Target: ids[i], Name: c.Name,
-			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
+			Actor: c.Actor, Parent: c.Parent, Fingerprint: executions.ServiceCheckFingerprintPrefix + c.Origin,
 			Params: params, Seconds: c.Deadline.Seconds(),
 			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
 	}
@@ -72,17 +73,17 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		return nil, err
 	}
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
- SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
+ SELECT * FROM jsonb_to_recordset($2::jsonb) AS c(
    job text,target text,name text,actor text,parent text,fingerprint text,
  params jsonb,seconds double precision,node text,host text,address text,key_hash text)
 ), jobs AS (
- INSERT INTO ops_jobs(id,name,kind,run_id,parameters,requester,fingerprint,deadline)
- SELECT job,name,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
+ INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,requester,fingerprint,deadline)
+ SELECT $1,job,name,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
  FROM checks RETURNING id AS job
 )
-INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT target,job,node,host,address,key_hash,'queued'
-FROM checks JOIN jobs USING(job)`, string(data))
+INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
+SELECT $1,target,job,node,host,address,key_hash,'queued'
+FROM checks JOIN jobs USING(job)`, env, string(data))
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +128,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string,
 		for target := range queued {
 			targets = append(targets, target)
 		}
-		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_job_targets WHERE id=ANY($1) AND status NOT IN ('queued','running')`, pq.Array(targets))
+		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_job_targets WHERE environment_id=$1 AND id=ANY($2) AND status NOT IN ('queued','running')`, env, pq.Array(targets))
 		if err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return answers, nil
@@ -183,7 +184,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string,
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	ids, err := queueNodeChecksTx(ctx, tx, checks)
+	ids, err := queueNodeChecksTx(ctx, tx, env, checks)
 	if err != nil {
 		return nil, err
 	}

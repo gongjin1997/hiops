@@ -20,7 +20,7 @@ import (
 // verification walk the same list, so a place added here gets both.
 type sealedColumn struct {
 	name  string                              // in reports and errors: table.column
-	env   bool                                // one table per environment; otherwise one platform table
+	env   bool                                // report and rotate these rows by environment
 	table string                              // table to read and update
 	id    []string                            // primary key
 	value string                              // the sealed value
@@ -114,7 +114,7 @@ var sealedColumns = []sealedColumn{
 	{
 		name: "config_file_revisions.contents", env: true, table: "config_file_revisions", id: []string{"file_id", "revision"}, value: "contents",
 		where: "content_encoding = 'sealed'",
-		owner: func(_ string, c []string) string { return configcenter.FileSecretOwner(c[0]) },
+		owner: func(env string, c []string) string { return configcenter.FileSecretOwner(env, c[0]) },
 	},
 }
 

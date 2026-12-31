@@ -98,10 +98,10 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
  VALUES('unrelated-agent',$1,'ghost-offline-host','192.0.2.20','test',now())`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
-	db := h.EnvDB()
-	if _, err := db.ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle)
- SELECT CASE WHEN id=$1 THEN 'in-scope' ELSE 'out-of-scope' END,name,address,'maintenance'
- FROM node_agents WHERE id IN ($1,'unrelated-agent')`, target.NodeID); err != nil {
+	db := h.DB
+	if _, err := db.ExecContext(ctx, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle)
+ SELECT $1, CASE WHEN id=$2 THEN 'in-scope' ELSE 'out-of-scope' END,name,address,'maintenance'
+ FROM node_agents WHERE id IN ($2,'unrelated-agent')`, h.EnvID, target.NodeID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE node_agents SET host_asset_id=CASE WHEN id=$1 THEN 'in-scope' ELSE 'out-of-scope' END

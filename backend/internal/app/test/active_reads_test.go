@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"database/sql"
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
@@ -36,11 +35,9 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	(&observe.Service{DB: db, Routes: routes, ProjectAuth: auth,
 		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, perm.LevelRead) },
 	}).RegisterRoutes(mux)
-	open := func(ctx context.Context, _ string) (*sql.DB, error) { return db, ctx.Err() }
-	host.API{API: envapi.API{Routes: routes, ProjectAuth: auth, OpenEnvDB: open}}.Register(mux)
+	host.API{API: envapi.API{Routes: routes, ProjectAuth: auth, DB: db}}.Register(mux)
 	api.NewService(api.Options{
 		DB: db, ExecutionService: kernel, Routes: routes, ProjectAuth: auth,
-		OpenEnvDB: open,
 	}).RegisterRoutes(mux)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -50,7 +47,7 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	for _, path := range []string{
 		env + "overview?days=14", env + "overview/attention", env + "incidents",
 		env + "metrics/business", "system/metrics/business",
-		env + "hosts", env + "hosts/h",
+		env + "hosts", env + "hosts/h", env + "hosts/h/uses", env + "hosts/h/history",
 		env + "executions", env + "executions/r",
 		env + "deploy/records", env + "deploy/stacks/s", env + "deploy/stacks/s/logs",
 		env + "deploy/templates", env + "deploy/templates/t", env + "deploy/templates/t/versions",

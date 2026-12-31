@@ -101,7 +101,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 			if err := e.retireNode(host); err != nil {
 				return false, err
 			}
-			if err := store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET deleted_at=now() WHERE id=$1`, host.ID)); err != nil {
+			if err := store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET deleted_at=now() WHERE environment_id=$1 AND id=$2`, e.scope.Env, host.ID)); err != nil {
 				return false, err
 			}
 			return true, e.audit("cmdb.host.delete", host, map[string]any{"name": host.HostName, "address": host.Address})

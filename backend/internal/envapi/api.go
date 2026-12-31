@@ -1,4 +1,4 @@
-// Package envapi 是环境内业务接口的统一写法：检查权限、打开环境库、在一个事务里写数据和审计、
+// Package envapi 是环境内业务接口的统一写法：检查权限、确定环境、在一个事务里写数据和审计、
 // 出错对应哪个响应、表格导入导出、接口说明。
 package envapi
 
@@ -26,7 +26,7 @@ const MaxBodyBytes = 64 << 10
 type API struct {
 	Routes      *httpx.RouteRegistry
 	ProjectAuth httpx.ProjectAuth
-	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
+	DB          *sql.DB
 	// Tag 是接口文档里的分组，也是审计记录的资源类型。
 	Tag string
 }
@@ -40,17 +40,17 @@ func (a API) Handle(m *http.ServeMux, method, pattern, permission, summary strin
 	}, h)
 }
 
-// Read 检查只读权限并打开环境库。
+// Read 检查只读权限并确定环境。
 func (a API) Read(w http.ResponseWriter, r *http.Request) (Scope, bool) {
 	return a.open(w, r, perm.LevelRead)
 }
 
-// Edit 检查写权限并打开环境库。
+// Edit 检查写权限并确定环境。
 func (a API) Edit(w http.ResponseWriter, r *http.Request) (Scope, bool) {
 	return a.open(w, r, perm.LevelOperate)
 }
 
-// Manage 检查环境管理员权限并打开环境库。
+// Manage 检查环境管理员权限并确定环境。
 func (a API) Manage(w http.ResponseWriter, r *http.Request) (Scope, bool) {
 	return a.open(w, r, perm.LevelManage)
 }
@@ -61,16 +61,10 @@ func (a API) open(w http.ResponseWriter, r *http.Request, minimum perm.Level) (S
 		return Scope{}, false
 	}
 	env := strings.TrimSpace(r.PathValue("environment"))
-	db, err := a.OpenEnvDB(r.Context(), env)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return Scope{}, false
-	}
-	return Scope{Env: env, DB: db, Actor: actor, resource: a.Tag}, true
+	return Scope{Env: env, DB: a.DB, Actor: actor, resource: a.Tag}, true
 }
 
-// Scope 是一次请求的范围：哪个环境、谁在操作。环境库的连接也能看到控制库的表，
-// 所以业务数据和审计写在同一个事务里。
+// Scope 是一次请求的范围：哪个环境、谁在操作。业务数据和审计在同一个事务内提交。
 type Scope struct {
 	Env      string
 	DB       *sql.DB
@@ -142,13 +136,13 @@ type RecordEdit struct {
 }
 
 // 已有目标但没写入，不能当作目标不存在。只有写入未返回记录时才补查。
-func (n NamedResource) writeError(ctx context.Context, tx *sql.Tx, id string, creating bool, err error) error {
+func (n NamedResource) writeError(ctx context.Context, tx *sql.Tx, env, id string, creating bool, err error) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if !creating {
 		var found int
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+pq.QuoteIdentifier(n.Table)+` WHERE id=$1`, id).Scan(&found); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+pq.QuoteIdentifier(n.Table)+` WHERE environment_id=$1 AND id=$2`, env, id).Scan(&found); err != nil {
 			return err
 		}
 	}
@@ -167,7 +161,7 @@ func (a API) SaveNamed(w http.ResponseWriter, r *http.Request, n NamedResource, 
 		e.ID, e.Action, status = store.UID(), n.Action+".create", http.StatusCreated
 	}
 	if scope.Write(w, r, n.Missing, func(tx *sql.Tx) error {
-		return n.writeError(ctx, tx, e.ID, e.Creating, save(ctx, tx, e))
+		return n.writeError(ctx, tx, scope.Env, e.ID, e.Creating, save(ctx, tx, e))
 	}) {
 		httpx.WriteJSON(w, status, out)
 	}
@@ -178,7 +172,7 @@ type DeleteCheck func(ctx context.Context, tx *sql.Tx, env, id string, detail ma
 
 // DeleteNamed 处理按编号删除的环境资源，按实际删除的记录写审计。
 func (a API) DeleteNamed(n NamedResource, check DeleteCheck) http.HandlerFunc {
-	query := `DELETE FROM ` + pq.QuoteIdentifier(n.Table) + ` WHERE id=$1 RETURNING name`
+	query := `DELETE FROM ` + pq.QuoteIdentifier(n.Table) + ` WHERE environment_id=$1 AND id=$2 RETURNING name`
 	return func(w http.ResponseWriter, r *http.Request) {
 		scope, ok := a.Edit(w, r)
 		if !ok {
@@ -193,8 +187,8 @@ func (a API) DeleteNamed(n NamedResource, check DeleteCheck) http.HandlerFunc {
 				}
 			}
 			var name string
-			if err := tx.QueryRowContext(ctx, query, id).Scan(&name); err != nil {
-				return n.writeError(ctx, tx, id, false, err)
+			if err := tx.QueryRowContext(ctx, query, scope.Env, id).Scan(&name); err != nil {
+				return n.writeError(ctx, tx, scope.Env, id, false, err)
 			}
 			detail["name"] = name
 			return scope.Audit(ctx, tx, n.Action+".delete", id, detail)

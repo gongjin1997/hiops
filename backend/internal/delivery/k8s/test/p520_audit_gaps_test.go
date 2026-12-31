@@ -28,8 +28,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	h.AllowLocalOutbound()
 	envID := h.EnvID
 
-	fakeK8s := sampleproduct.NewKubernetes("item4a-token")
-	defer fakeK8s.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, "item4a-token")
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled":     true,
 		"config":      map[string]any{"apiServer": fakeK8s.URL(), "namespace": "ns-4a"},
@@ -144,8 +143,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 // PersistentVolumeClaim, ServiceAccount, HorizontalPodAutoscaler.
 func TestP520Item4bAll12AllowedKindsAndClusterScopedRejectionPostgres(t *testing.T) {
 	ctx := t.Context()
-	fakeK8s := sampleproduct.NewKubernetes("all12-token")
-	defer fakeK8s.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, "all12-token")
 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -430,8 +428,7 @@ spec:
 //   - 4f: Platform restart mid-rollout settles on real K8s failure/timeout with full-service rollback.
 func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("test-only")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "test-only")
 
 	var rejectDeploy atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -548,8 +545,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 //     WITHOUT leaking either expected or tampered secret values into HTTP response or delivery_live_inventory_events.
 func TestP520Item4gSecretDriftRedactedAndBase64LivePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := sampleproduct.NewKubernetes("drift-token")
-	defer fake.Close()
+	fake := sampleproduct.NewKubernetes(t, "drift-token")
 
 	h := newRolloutHarness(t, fake.URL())
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", h.EnvID), map[string]any{

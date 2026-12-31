@@ -95,14 +95,14 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 	var result RuleMonitor
 	if !s.readGateway(w, r, "接口规则不存在", func(tx *sql.Tx) error {
 		var present bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND id=$1)`, id).Scan(&present); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND id=$2)`, r.PathValue("environment"), id).Scan(&present); err != nil {
 			return err
 		}
 		if !present {
 			return sql.ErrNoRows
 		}
 		var queryErr error
-		result, queryErr = loadRuleMonitor(ctx, tx, id, loc.String(), from, to)
+		result, queryErr = loadRuleMonitor(ctx, tx, r.PathValue("environment"), id, loc.String(), from, to)
 		return queryErr
 	}) {
 		return
@@ -114,23 +114,23 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 // Use the same created_at interval and rule as GET /calls. Delivery of a
 // response by the proxy may mark an HTTP error as outcome=success. Grouping
 // sets compute the overall mean directly, without averaging daily means.
-func loadRuleMonitor(ctx context.Context, tx *sql.Tx, id, zone string, from, to *time.Time) (RuleMonitor, error) {
+func loadRuleMonitor(ctx context.Context, tx *sql.Tx, env string, id, zone string, from, to *time.Time) (RuleMonitor, error) {
 	result := RuleMonitor{RuleID: id, Timezone: zone, Trend: []DailyCallMetrics{}}
 	rows, err := tx.QueryContext(ctx, `
  WITH calls AS (
-  SELECT (created_at AT TIME ZONE $2)::date AS day,elapsed_ms,
+  SELECT (created_at AT TIME ZONE $3)::date AS day,elapsed_ms,
     CASE WHEN status>=400 OR outcome IN ('fail','error','denied','rate_limited') THEN 'failed'
          WHEN status BETWEEN 200 AND 399 OR outcome='success' THEN 'succeeded' END AS result
   FROM gateway_calls
-  WHERE rule_id=$1 AND ($3::timestamptz IS NULL OR created_at >= $3)
-                   AND ($4::timestamptz IS NULL OR created_at <= $4)
+  WHERE environment_id=$1 AND rule_id=$2 AND ($4::timestamptz IS NULL OR created_at >= $4)
+                   AND ($5::timestamptz IS NULL OR created_at <= $5)
  )
  SELECT to_char(day,'YYYY-MM-DD'),count(*),
   count(*) FILTER (WHERE result='succeeded'), count(*) FILTER (WHERE result='failed'),
   count(*) FILTER (WHERE elapsed_ms>=0),avg(elapsed_ms) FILTER (WHERE elapsed_ms>=0)
  FROM calls
  GROUP BY GROUPING SETS ((day),())
- ORDER BY day`, id, zone, from, to)
+ ORDER BY day`, env, id, zone, from, to)
 	if err != nil {
 		return result, err
 	}

@@ -17,7 +17,6 @@ import (
 
 // Service lists execution records and serves standalone job receipts.
 type Service struct {
-	Trends TrendService
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
@@ -215,7 +214,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	var page ExecutionRecordPage
 	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
-		page, err = s.Trends.page(ctx, tx, selection, limit, offset)
+		page, err = pageRecords(ctx, tx, selection, limit, offset)
 		return err
 	})
 	if host != "" && errors.Is(err, sql.ErrNoRows) {
@@ -247,7 +246,7 @@ func (s Service) readJobRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	detail := JobRecordDetail{ID: id, EnvID: project, Type: ExecTypeOpsJob}
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		return s.Trends.InEnvironment(ctx, tx, project, func() error { return detail.readJob(ctx, tx) })
+		return detail.readJob(ctx, tx)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "运维作业记录不存在")

@@ -14,7 +14,8 @@ import (
 
 func checkTargetDB(t testing.TB) *sql.DB {
 	t.Helper()
-	db := testkit.AddEnvironment(t, testkit.Platform(t), "env")
+	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "env")
 	if _, err := db.Exec("INSERT INTO env_environments(id,name) VALUES ('other','other')"); err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +44,12 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
  UPDATE node_agents SET host_asset_id='linked' WHERE id='n1';
  INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id)
  VALUES('pinned','env','pinned-agent','192.0.2.17','test-pinned','doc');
- INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
- ('double','third','alt','active',NULL),('asset','bare','h','active',NULL),
- ('linked','alpha','a','active',NULL),('off-key','off','e','active',NULL),
- ('doc','record','i','active',NULL),('retired-doc','old-record','j','retired',now()),
- ('current-doc','old-record','j','active',NULL);
- INSERT INTO cmdb_topology_nodes(id,level,name) VALUES('not-host','business','not-host')`); err != nil {
+ INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,retired_at) VALUES
+ ('env','double','third','alt','active',NULL),('env','asset','bare','h','active',NULL),
+ ('env','linked','alpha','a','active',NULL),('env','off-key','off','e','active',NULL),
+ ('env','doc','record','i','active',NULL),('env','retired-doc','old-record','j','retired',now()),
+ ('env','current-doc','old-record','j','active',NULL);
+ INSERT INTO cmdb_topology_nodes(environment_id,id,level,name) VALUES('env','not-host','business','not-host')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := &engineering.Service{}
@@ -115,8 +116,8 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			for _, query := range []string{
 				`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'n-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
-				`INSERT INTO cmdb_hosts(id,name,address,lifecycle)
- SELECT 'c-'||i,'host-'||i,'addr-'||i,'active'
+				`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle)
+ SELECT 'env', 'c-'||i,'host-'||i,'addr-'||i,'active'
  FROM generate_series(1,$1::int) i WHERE i%2=0`,
 			} {
 				if _, err := tx.ExecContext(ctx, query, size); err != nil {

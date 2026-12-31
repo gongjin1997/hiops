@@ -318,7 +318,7 @@ func writeZipFixture(t *testing.T, zipPath, innerName, body string) {
 func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 2)
-	db := h.EnvDB()
+	db := h.DB
 	appID := h.EnvID
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
@@ -358,7 +358,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	}, http.StatusCreated, nil)
 
 	// 2. Seed two ordinary config items for updateConfig.
-	if _, err := db.Exec(`INSERT INTO config_items(id,key,value) SELECT id,id,'before' FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_items(environment_id,id,key,value) SELECT $1, id,id,'before' FROM unnest(array['w04_k1','w04_k2']) id`, h.EnvID); err != nil {
 		t.Fatalf("seed config_items: %v", err)
 	}
 

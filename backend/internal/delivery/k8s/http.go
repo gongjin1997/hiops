@@ -258,15 +258,15 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, errRevisionChanged):
-			httpx.Fail(w, http.StatusConflict, err.Error())
+			httpx.Fail(w, http.StatusConflict, errRevisionChanged.Error())
 		case errors.Is(err, errRevisionSame):
-			httpx.FailField(w, "content", err.Error())
+			httpx.FailField(w, "content", errRevisionSame.Error())
 		case errors.Is(err, errManifestService):
 			httpx.FailField(w, "service", errManifestService.Error())
 		case errors.Is(err, errManifestContent):
 			httpx.FailField(w, "content", errManifestContent.Error())
 		default:
-			httpx.Fail(w, http.StatusInternalServerError, "保存清单失败，请稍后重试")
+			httpx.InternalError(w, err)
 		}
 		return
 	}

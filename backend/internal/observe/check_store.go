@@ -308,18 +308,14 @@ func (s *Service) checkScriptNames(ctx context.Context, env, actor string, items
 			ids = append(ids, item.Config.ScriptID)
 		}
 	}
-	if len(ids) == 0 || s.OpenEnvDB == nil {
+	if len(ids) == 0 {
 		return nil, nil
 	}
 	access, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsRecordRead})
 	if err != nil || !access.Allowed {
 		return nil, err
 	}
-	db, err := s.OpenEnvDB(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE id=ANY($1)`, pq.Array(ids))
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2)`, env, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}

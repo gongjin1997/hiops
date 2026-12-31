@@ -83,7 +83,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	exists(persisted)
-	testkit.SaveDeliveryFile(t, h.EnvDB(), "d26-sample.sql", "INSERT INTO d26_sample VALUES(101);")
+	testkit.SaveDeliveryFile(t, h.DB, h.EnvID, "d26-sample.sql", "INSERT INTO d26_sample VALUES(101);")
 	tpl.Version = saved.Version
 	tpl.Steps[0].Config = map[string]any{"connectionRef": in.Name, "sqlFile": "s3://delivery/d26-sample.sql", "sqlVersion": "d26-v1"}
 	databaseRequest(t, h, "PUT", base+"/templates/"+saved.ID, tpl, 200, nil)
@@ -154,7 +154,7 @@ func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {
 		bad := deployapi.TemplateRecord{ID: store.UID(), Version: "v1", Name: "未登记连接", Steps: []deployapi.TemplateStep{
 			{Key: "sql", Type: "sqlTool", Config: map[string]any{field: "invalid-target", "sqlContent": "SELECT 1"}},
 		}}
-		sampleproduct.SaveTemplate(t, h.EnvDB(), bad)
+		sampleproduct.SaveTemplate(t, h.DB, h.EnvID, bad)
 		raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": bad.ID}, 422, nil)
 		if bytes.Contains(raw, []byte("invalid-target")) || !bytes.Contains(raw, []byte("steps[0]")) {
 			t.Errorf("invalid %s must be rejected at the template step", field)

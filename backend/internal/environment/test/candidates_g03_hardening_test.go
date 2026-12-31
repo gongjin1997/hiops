@@ -163,7 +163,6 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)

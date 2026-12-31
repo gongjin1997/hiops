@@ -468,9 +468,8 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	}
 
 	// Direct SQL tamper on content without updating sha256 MUST still be caught by DigestMismatch + skipped during signing!
-	envDB := mainEnvDB(t, s)
 	tamperedBody := "#!/bin/sh\necho direct-sql-tamper\n"
-	if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, tamperedBody); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, tamperedBody); err != nil {
 		t.Fatal(err)
 	}
 	var listResp struct {
@@ -498,7 +497,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// Only registered and revoked scripts can be stored, even with a valid digest.
 	for _, status := range []any{nil, "", "draft", "pending_approval", "disabled", " approved ", "APPROVED", "approvedv"} {
-		if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET script_status=$2 WHERE id=$1`, created.ID, status); err == nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET script_status=$2 WHERE id=$1`, created.ID, status); err == nil {
 			t.Fatalf("accepted invalid script state %v", status)
 		}
 	}
@@ -518,7 +517,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var synced bool
-		_ = envDB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, restored.Digest, nodeID).Scan(&synced)
+		_ = s.DB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, restored.Digest, nodeID).Scan(&synced)
 		if synced {
 			break
 		}
@@ -551,10 +550,9 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		scriptBody  = "#!/bin/sh\necho unified-ok\n"
 	)
 
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
+		if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
 			t.Fatalf("SQL failed (%s): %v", q, err)
 		}
 	}
@@ -562,12 +560,12 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	// 1. One host has hiops-agent, the other is only a registered asset.
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$2,$3,$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
-	testkit.SeedHost(t, mainEnvDB(t, s), bareHost, bareIP)
+	testkit.SeedHost(t, s.DB, "main", bareHost, bareIP)
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main',$1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
@@ -578,7 +576,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)
 	}
 	var targets int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets`).Scan(&targets); err != nil || targets != 0 {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets`).Scan(&targets); err != nil || targets != 0 {
 		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
 	}
 }
@@ -628,27 +626,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	tNew := now.Add(-10 * time.Minute)
 
 	// Seed one record in each of the 5 execution tables/domains.
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(q, args...); err != nil {
+		if _, err := s.DB.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
- VALUES('exec-ops-1','巡检脚本作业','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
-	execSQL(`INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
- VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
+	execSQL(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES('main','exec-ops-1','巡检脚本作业','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
+	execSQL(`INSERT INTO ops_job_logs(environment_id,id,job,running_log,created_date,created_by)
+ VALUES('main','exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
  VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,file_name,current_version)
- VALUES('exec-cfg-1','billing.conf',1),
-       ('exec-cfg-prod','billing-prod.conf',1)`)
-	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
-       ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
+	execSQL(`INSERT INTO config_files(environment_id,id,file_name,current_version)
+ VALUES('main','exec-cfg-1','billing.conf',1),
+       ('main','exec-cfg-prod','billing-prod.conf',1)`)
+	execSQL(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES('main','exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
+       ('main','exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
 	execSQL(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by,request_hash,created_at)
  VALUES('exec-rel-1','main','账单灰度发布','billing-svc','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1',encode(sha256('PORT=8080'),'hex'),'queued','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-eng-1','main','delivery_plan','核心交付工程','failed','initial-admin',$1,$1)`, tNew)
@@ -699,9 +696,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
-	host1, host10 := testkit.SeedHost(t, mainEnvDB(t, s), "web-1", "10.9.0.1"), testkit.SeedHost(t, mainEnvDB(t, s), "web-10", "10.9.0.10")
+	host1, host10 := testkit.SeedHost(t, s.DB, "main", "web-1", "10.9.0.1"), testkit.SeedHost(t, s.DB, "main", "web-10", "10.9.0.10")
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-10','main','web-10','10.9.0.10','example-10',$1)`, host10)
-	execSQL(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
+	execSQL(`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status) VALUES('main','exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
@@ -807,10 +804,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main','p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -900,10 +897,9 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(q, args...); err != nil {
+		if _, err := s.DB.Exec(q, args...); err != nil {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
@@ -912,13 +908,13 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
 	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
 	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
-	execSQL(`INSERT INTO config_files(id,file_name,current_version) VALUES
-	  ('p10-cfg-stg','app.env',1),
-	  ('p10-cfg-prod','prod.env',1)`)
-	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
-	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
-	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
+	execSQL(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES
+	  ('main','p10-cfg-stg','app.env',1),
+	  ('main','p10-cfg-prod','prod.env',1)`)
+	execSQL(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES
+	  ('main','p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
+	  ('main','p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
 
 	// Seed a disabled node in main to verify that disabled hosts are refused.
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at) VALUES

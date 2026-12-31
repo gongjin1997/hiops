@@ -198,11 +198,9 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		if run.Owner == nil || run.Owner.Kind != "stack" {
 			return nil
 		}
-		return store.InEnvironment(ctx, tx, project, func() error {
-			ids, err := binding.StackIDs(ctx, tx, project, []string{id})
-			run.Owner.ID = ids[id]
-			return err
-		})
+		ids, err := binding.StackIDs(ctx, tx, project, []string{id})
+		run.Owner.ID = ids[id]
+		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "执行记录不存在", nil)

@@ -162,7 +162,6 @@ func TestEnvironmentApplicationCandidatesG03Postgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
@@ -380,7 +379,7 @@ func TestApplicationRegistrationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
 	const orders = "/api/v1/environments/main/applications/orders"

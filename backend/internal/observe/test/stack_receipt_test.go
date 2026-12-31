@@ -12,8 +12,8 @@ import (
 
 func TestStackReceiptRoutesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, db := u01CreateEnv(t, h, "route")
-	_, other := u01CreateEnv(t, h, "elsewhere")
+	env := u01CreateEnv(t, h, "route")
+	other := u01CreateEnv(t, h, "elsewhere")
 	base := "/api/v1/environments/" + env
 	at := time.Now().UTC()
 	for i, id := range []string{"single", "edited", "renamed", "foreign", "composed"} {
@@ -25,16 +25,16 @@ func TestStackReceiptRoutesPostgres(t *testing.T) {
 		}
 		u01SeedExecRun(t, h.DB, env, id, "template", source, "failed", at.Add(-time.Duration(i)*time.Minute))
 		u01Exec(t, h.DB, `UPDATE exec_runs SET inputs_json=$2 WHERE id=$1`, id, inputs)
-		dest := db
+		dest := env
 		if id == "foreign" {
 			dest = other
 		}
-		u01Exec(t, dest, `INSERT INTO deploy_stacks (id,name,template_id,template_version,template_revision,run_group_id,run_group_version,members,execution_run_id,created_by,created_at)
- SELECT 'stack-'||id,name,coalesce(inputs_json->>'templateId',''),coalesce(inputs_json->>'templateVersion',''),coalesce(inputs_json->>'templateRevision',''),
- coalesce(inputs_json->>'runGroupId',''),coalesce(inputs_json->>'runGroupVersion',''),coalesce(inputs_json->'members','[]'::jsonb),id,actor,created_at FROM exec_runs WHERE id=$1`, id)
+		u01Exec(t, h.DB, `INSERT INTO deploy_stacks (environment_id,id,name,template_id,template_version,template_revision,run_group_id,run_group_version,members,execution_run_id,created_by,created_at)
+ SELECT $1, 'stack-'||id,name,coalesce(inputs_json->>'templateId',''),coalesce(inputs_json->>'templateVersion',''),coalesce(inputs_json->>'templateRevision',''),
+ coalesce(inputs_json->>'runGroupId',''),coalesce(inputs_json->>'runGroupVersion',''),coalesce(inputs_json->'members','[]'::jsonb),id,actor,created_at FROM exec_runs WHERE id=$2`, dest, id)
 	}
-	u01Exec(t, db, `UPDATE deploy_stacks SET template_revision='other' WHERE execution_run_id='edited'`)
-	u01Exec(t, db, `UPDATE deploy_stacks SET created_by='other' WHERE execution_run_id='renamed'`)
+	u01Exec(t, h.DB, `UPDATE deploy_stacks SET template_revision='other' WHERE execution_run_id='edited'`)
+	u01Exec(t, h.DB, `UPDATE deploy_stacks SET created_by='other' WHERE execution_run_id='renamed'`)
 	for _, tc := range []struct {
 		filter string
 		limit  int
@@ -75,7 +75,7 @@ func TestOwnerControlsExecutionPostgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, tc.id, tc.kind, tc.ref, "running", at)
 		if tc.id == "stack-run" {
 			u01Exec(t, h.DB, `UPDATE exec_runs SET inputs_json='{"templateId":"tpl","templateVersion":"1","templateRevision":"rev"}' WHERE id=$1`, tc.id)
-			u01Exec(t, h.EnvDB(), `INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES('stack','部署环境','tpl','1','rev',$1,'initial-admin',now())`, tc.id)
+			u01Exec(t, h.DB, `INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES($1,'stack','部署环境','tpl','1','rev',$2,'initial-admin',now())`, env, tc.id)
 		}
 		uri := base + "/" + tc.id
 		var receipt struct {

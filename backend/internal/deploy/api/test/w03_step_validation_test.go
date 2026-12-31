@@ -172,7 +172,7 @@ func TestEnvironmentTemplateSQLSourcesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	testkit.SaveDeliveryFile(t, h.EnvDB(), "ordinary/ok.sql", "INSERT INTO ordinary_rows(tag) VALUES ('ORDINARY_OK');")
+	testkit.SaveDeliveryFile(t, h.DB, h.EnvID, "ordinary/ok.sql", "INSERT INTO ordinary_rows(tag) VALUES ('ORDINARY_OK');")
 	raw, err := json.Marshal(stepMap{"connectionRef": "target-pg", "sqlFile": "s3://delivery/ordinary/ok.sql", "sqlVersion": "spoof"})
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/sheet"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -65,46 +66,41 @@ func TestProcessSheetPostgres(t *testing.T) {
 func TestProcessSheetReferencesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	path := "/api/v1/environments/" + h.EnvID + "/cmdb/processes/import"
-	db := h.EnvDB()
-	exec := func(query string) {
-		t.Helper()
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES ('a','api','192.0.2.7','active')`)
+	db := h.DB
+	testkit.ExecEnv(t, db, h.EnvID, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES ($1,'a','api','192.0.2.7','active')`)
 	const create = "进程名称,进程名,主机\n网关,nginx,api\n"
 	preview := assettest.Import(t, h, path, create, "", 200)
-	exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id='a';
- INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES('b','api','192.0.2.7','active')`)
+	testkit.ExecEnv(t, db, h.EnvID, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE environment_id=$1 AND id='a'`,
+		`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES($1,'b','api','192.0.2.7','active')`)
 	assettest.Import(t, h, path, create, preview.PreviewID, 409)
-	exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,labels) VALUES('unrelated','other','192.0.2.8','active','{"bad":7}')`)
+	testkit.ExecEnv(t, db, h.EnvID, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,labels) VALUES($1,'unrelated','other','192.0.2.8','active','{"bad":7}')`)
 	preview = assettest.Import(t, h, path, create, "", 200)
 	if preview.Created != 1 {
 		t.Fatalf("stale preview changed process: %+v", preview)
 	}
 	assettest.Import(t, h, path, create, preview.PreviewID, 200)
 	var bound string
-	if err := db.QueryRow(`SELECT host_id FROM cmdb_process_hosts`).Scan(&bound); err != nil || bound != "b" {
+	if err := db.QueryRow(`SELECT host_id FROM cmdb_process_hosts WHERE environment_id=$1`, h.EnvID).Scan(&bound); err != nil || bound != "b" {
 		t.Fatalf("bound host %q, %v", bound, err)
 	}
 	const edit = "进程名称,端口\n网关,8080\n"
 	preview = assettest.Import(t, h, path, edit, "", 200)
-	exec(`DELETE FROM cmdb_processes WHERE name='网关';
- INSERT INTO cmdb_processes(id,name,process_name) VALUES('replacement','网关','nginx');
- INSERT INTO cmdb_process_hosts(process_id,host_id) VALUES('replacement','b')`)
+	testkit.ExecEnv(t, db, h.EnvID, `DELETE FROM cmdb_processes WHERE environment_id=$1 AND name='网关'`,
+		`INSERT INTO cmdb_processes(environment_id,id,name,process_name) VALUES($1,'replacement','网关','nginx')`,
+		`INSERT INTO cmdb_process_hosts(environment_id,process_id,host_id) VALUES($1,'replacement','b')`)
 	assettest.Import(t, h, path, edit, preview.PreviewID, 409)
 }
 
 // 主机顺序变化不算更新。混合导入只写变化行，整表校验失败时不写任何一行。
 func TestProcessSheetBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	path := "/api/v1/environments/" + h.EnvID + "/cmdb/processes/import"
-	if _, err := db.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES('a','web-a','192.0.2.1','active'),('b','web-b','192.0.2.2','maintenance');
- INSERT INTO cmdb_processes(id,name,port) VALUES('p','existing',10),('u','same',20),('d','duplicate',1),('e','duplicate',2);
- INSERT INTO cmdb_process_hosts VALUES('p','b'),('u','b'),('u','a');
- CREATE SEQUENCE sheet_write_count;
+	testkit.ExecEnv(t, db, h.EnvID,
+		`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES($1,'a','web-a','192.0.2.1','active'),($1,'b','web-b','192.0.2.2','maintenance')`,
+		`INSERT INTO cmdb_processes(environment_id,id,name,port) VALUES($1,'p','existing',10),($1,'u','same',20),($1,'d','duplicate',1),($1,'e','duplicate',2)`,
+		`INSERT INTO cmdb_process_hosts(environment_id,process_id,host_id) VALUES($1,'p','b'),($1,'u','b'),($1,'u','a')`)
+	if _, err := db.Exec(` CREATE SEQUENCE sheet_write_count;
  CREATE FUNCTION note_process_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('sheet_write_count');RETURN NULL;END $$;
  CREATE TRIGGER note_process_change AFTER INSERT OR UPDATE OR DELETE ON cmdb_processes FOR EACH STATEMENT EXECUTE FUNCTION note_process_write();
  CREATE TRIGGER note_binding_change AFTER INSERT OR UPDATE OR DELETE ON cmdb_process_hosts FOR EACH STATEMENT EXECUTE FUNCTION note_process_write()`); err != nil {
@@ -142,9 +138,9 @@ func TestProcessSheetBatchPostgres(t *testing.T) {
 		t.Fatalf("batch wrote %d statements or incorrect audit totals", count()-before)
 	}
 	var ok bool
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM cmdb_processes)=84 AND (SELECT count(*) FROM cmdb_process_hosts)=163
- AND EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.id=x.process_id WHERE p.id='p' AND p.name='renamed' AND x.host_id='a')
- AND (SELECT port FROM cmdb_processes WHERE id='e')=3`).Scan(&ok); err != nil || !ok {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM cmdb_processes WHERE environment_id=$1)=84 AND (SELECT count(*) FROM cmdb_process_hosts WHERE environment_id=$1)=163
+ AND EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.environment_id=x.environment_id AND p.id=x.process_id WHERE p.environment_id=$1 AND p.id='p' AND p.name='renamed' AND x.host_id='a')
+ AND (SELECT port FROM cmdb_processes WHERE environment_id=$1 AND id='e')=3`, h.EnvID).Scan(&ok); err != nil || !ok {
 		t.Fatalf("process or host bindings incorrect: %v", err)
 	}
 	// 即使进程行保存成功，少写关联也必须整批撤销。

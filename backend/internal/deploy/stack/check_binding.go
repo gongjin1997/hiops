@@ -26,7 +26,7 @@ var (
 type CheckScope struct {
 	Request                 *http.Request
 	Env, ID, Actor, Confirm string
-	Select                  func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string]string, error)
+	Select                  func(ctx context.Context, tx *sql.Tx, env, template, version, revision string) (string, map[string]string, error)
 }
 
 type CheckMember struct {
@@ -70,7 +70,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 	lock := mode.locks()
 	suffix := ""
 	if lock {
-		if err := contract.LockModelWrites(ctx, tx); err != nil {
+		if err := contract.LockModelWrites(ctx, tx, s.Env); err != nil {
 			return nil, err
 		}
 		suffix = " FOR UPDATE OF d"
@@ -83,8 +83,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 	err := tx.QueryRowContext(ctx, `SELECT d.template_id,d.template_version,d.template_revision,d.execution_run_id,d.service_name,
  r.status IN ('succeeded','succeeded_with_warnings'),CASE WHEN $3 THEN d.ops_check END
  FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+` AND r.environment_id=$2
- WHERE d.id=$1 AND d.template_id<>'' AND EXISTS(
- SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &b.ServiceName, &ready, &state)
+ WHERE d.id=$1 AND d.template_id<>'' `+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &b.ServiceName, &ready, &state)
 	if err != nil {
 		return nil, err
 	}
@@ -103,18 +102,18 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 		b.Members = []CheckMember{}
 	}
 	if lock {
-		if err = store.LockScripts(ctx, tx, true); err != nil {
+		if err = store.LockScripts(ctx, tx, s.Env, true); err != nil {
 			return nil, err
 		}
 	}
-	b.Config, err = readTemplateStackOps(ctx, tx, template, version, mode)
+	b.Config, err = readTemplateStackOps(ctx, tx, s.Env, template, version, mode)
 	if err != nil {
 		return nil, err
 	}
 	if mode == OpsOverview {
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-         SELECT FROM deploy_template_stack_commands WHERE template_id=$1 AND template_version <>$2
-         UNION ALL SELECT FROM deploy_template_stack_checks WHERE template_id=$1 AND template_version <>$2)`, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
+         SELECT FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3
+         UNION ALL SELECT FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3)`, s.Env, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
 			return nil, err
 		}
 	}
@@ -149,16 +148,17 @@ const opsMembersSQL = `WITH selected AS MATERIALIZED (
   WHERE jsonb_typeof(s.input_json->'hosts')='array' AND k.value ~ '^[0-9a-f]{64}$' AND s.input_json->>'scriptDigest'=k.value
 )
 SELECT (array_agg(t.id ORDER BY s.step_key COLLATE "C"))[1],t.target_key,n.id,n.address,count(*),max(s.total)
-FROM selected s JOIN deploy_stacks d ON d.id=$4 AND (NOT d.parameters ? $5 OR
+FROM selected s JOIN deploy_stacks d ON d.environment_id=$1 AND d.id=$4 AND d.execution_run_id=$2
+  AND (NOT d.parameters ? $5 OR
   d.parameters->>$5=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.hosts)),','))
 JOIN exec_targets t ON t.step_id=s.id AND t.run_id=$2 AND t.target_kind='host' AND t.status='succeeded'
   AND t.id<>'' AND s.hosts ? t.target_key
 JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
   AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref AND a.status='succeeded'
-JOIN ops_job_targets b ON starts_with(t.external_ref,'basic:'||$1||':')
+JOIN ops_job_targets b ON b.environment_id=$1 AND starts_with(t.external_ref,'basic:'||$1||':')
   AND b.id=substr(t.external_ref,length('basic:'||$1||':')+1)
   AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
-JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
+JOIN ops_jobs j ON j.environment_id=b.environment_id AND j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
   AND j.parameters->>'scriptDigest'=s.digest AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
   AND j.run_id=$2
@@ -168,7 +168,7 @@ WHERE s.total BETWEEN 1 AND 100 AND s.total=jsonb_array_length(s.hosts)
 GROUP BY t.target_key,n.id,n.address ORDER BY t.target_key COLLATE "C"`
 
 func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
-	hostKey, steps, err := b.Select(ctx, tx, tpl, v, b.Revision)
+	hostKey, steps, err := b.Select(ctx, tx, b.Env, tpl, v, b.Revision)
 	if err != nil || len(steps) == 0 {
 		return nil, err
 	}
@@ -217,11 +217,11 @@ func (b *OpsBinding) commandBinding(ctx context.Context, tx *sql.Tx, members []s
 		query := `SELECT coalesce(jsonb_object_agg(id,registration),'{}') FROM (
   SELECT id,jsonb_build_array(script_status,registry_revision,type,sha256,
     encode(sha256(convert_to(content,'UTF8')),'hex'),execute_user,param_rules) AS registration
-  FROM ops_scripts WHERE id=ANY($1::text[]) ORDER BY id`
+  FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2::text[]) ORDER BY id`
 		if lock {
 			query += " FOR SHARE"
 		}
-		if err := tx.QueryRowContext(ctx, query+") s", pq.Array(scripts)).Scan(&registry); err != nil {
+		if err := tx.QueryRowContext(ctx, query+") s", b.Env, pq.Array(scripts)).Scan(&registry); err != nil {
 			return "", err
 		}
 	}

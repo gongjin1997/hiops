@@ -149,8 +149,7 @@ func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarnes
 }
 
 func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
-	fakeK8s := sampleproduct.NewKubernetes("k8s-super-secret-token-2026")
-	defer fakeK8s.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, "k8s-super-secret-token-2026")
 
 	// Spin up cluster harness with 0 node agents (proving D1: platform calls K8s API directly without any node agent!)
 	h := sampleproduct.NewClusterHarness(t, 0)

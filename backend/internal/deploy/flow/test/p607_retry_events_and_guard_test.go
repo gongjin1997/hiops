@@ -45,7 +45,7 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 
 	payload := []byte("p607-retry-order-payload")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "p607-svc", Version: "1.0.0", Filename: "p607-svc.bin", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "p607-svc", Version: "1.0.0", Filename: "p607-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
@@ -296,21 +296,21 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 
 	payload := []byte("enc-cfg-artifact")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "enc-svc", Version: "1.0.0", Filename: "enc-svc.bin", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "enc-svc", Version: "1.0.0", Filename: "enc-svc.bin", Content: payload})
 
 	const fileID = "enc-flow-cfg"
 	const verID = "enc-flow-cfg-v1"
 	const plainText = "MODE=encrypted-ok\n"
-	sealed, err := keyring.SealCredential(credKey, "config/"+fileID, plainText)
+	sealed, err := keyring.SealCredential(credKey, "config/"+h.EnvID+"/"+fileID, plainText)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,file_name,current_version)
- VALUES($1,'enc.conf',1)`, fileID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO config_files(environment_id,id,file_name,current_version)
+ VALUES($1,$2,'enc.conf',1)`, h.EnvID, fileID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES($1,1,$2,$3,'sealed')`, fileID, verID, sealed); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES($1,$2,1,$3,$4,'sealed')`, h.EnvID, fileID, verID, sealed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -501,7 +501,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 
 	payload := []byte("superseded-guard-payload")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "sup-svc", Version: "1.0.0", Filename: "sup-svc.bin", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "sup-svc", Version: "1.0.0", Filename: "sup-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

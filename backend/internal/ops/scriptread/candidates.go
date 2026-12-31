@@ -81,8 +81,8 @@ candidates AS MATERIALIZED (
 SELECT id,script_name,coalesce(script_desc,'') AS description,
  CASE WHEN script_name <> btrim(script_name, ws.chars) THEN '脚本名称含首尾空白，请前往脚本仓库规范名称后再选'
       ELSE ` + registrationIssue + ` END AS reason
-FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true CROSS JOIN ws
-WHERE btrim(script_name,ws.chars)<>''
+FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.environment_id=s.environment_id CROSS JOIN ws
+WHERE s.environment_id=$7 AND btrim(script_name,ws.chars)<>''
  AND ($1='' OR strpos(lower(script_name),lower($1))>0 OR strpos(lower(script_desc),lower($1))>0)
 )
 SELECT id,script_name,description,reason FROM candidates
@@ -105,6 +105,6 @@ func (q scriptQuery) candidates(ctx context.Context, tx *sql.Tx, actor httpx.Act
 			Kind: scriptCandidateKind, Disabled: last.Disabled, Name: last.Name, ID: last.ID,
 			Scope: scriptCandidateScope(q.env, actor, q.search, last.Disabled, last.Name, last.ID),
 		})
-	}, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
+	}, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1, q.env)
 	return out, err
 }

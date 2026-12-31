@@ -58,8 +58,7 @@ spec:
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}
-	cluster := sampleproduct.NewKubernetes("test-orders")
-	defer cluster.Close()
+	cluster := sampleproduct.NewKubernetes(t, "test-orders")
 	deliver := func(binding site.ServiceBinding, services []string) {
 		t.Helper()
 		var p workflow.Project

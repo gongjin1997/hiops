@@ -34,7 +34,6 @@ type Options struct {
 	Routes           *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
-	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 	// GroupHosts 只展开当前部署规划用到的动态分组。
 	GroupHosts groupResolver
 }
@@ -420,8 +419,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanS
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	// Optional suggestions use the environment pool. Release the control
-	// connection first, including when both pools are the same.
+	// Optional suggestions need no plan locks or additional connection during the transaction.
 	if pv != nil {
 		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
 	}

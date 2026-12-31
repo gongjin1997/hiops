@@ -291,7 +291,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
-	db := h.EnvDB()
+	db := h.DB
 	writeFixture(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
  VALUES('local-d27',$1,'node-1','192.0.2.44',$2,clock_timestamp())`, h.EnvID, store.TokenDigest(store.UID()))
 	var reg struct{ ID, SHA256 string }
@@ -471,7 +471,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 // With a directory the content is stored on disk, as large uploads are.
 func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string, body []byte, dir string) string {
 	t.Helper()
-	return testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body, Dir: dir})
+	return testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body, Dir: dir})
 }
 
 func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) software.SoftwareFileCandidates {
@@ -513,7 +513,7 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	if len(candidatePage(t, h, path).Items) != 0 {
 		t.Fatal("unexpected repository rows")
 	}
-	db, dir := h.EnvDB(), t.TempDir()
+	db, dir := h.DB, t.TempDir()
 	body := []byte("内容\nprivate-marker")
 	sum := seedRepositoryFile(t, h, "repo-1", body, "")
 	seedRepositoryFile(t, h, "repo-2", body, dir)
@@ -525,7 +525,7 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	seedRepositoryFile(t, h, "bad id", body, "")
 	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body,text_mtime_ns)
  SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END,a.text_mtime_ns
- FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline',''),
+ FROM software_artifacts a, (VALUES ('other-env','main',null,null,0,'inline',''),
   ('kitting',null,'kitting',null,0,'inline',''),
   ('bad-name',null,null,'/private-marker/hidden',0,'inline',''),
   ('gone',null,null,null,0,'local',$1||'/gone'),
@@ -632,7 +632,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		unchangedVersions(t, h, before)
 	}
 	var stored bool
-	if err := h.EnvDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_template_versions v WHERE v::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_template_versions v WHERE v::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
 		t.Fatal("unexpected storage data in template", err)
 	}
 }
@@ -728,7 +728,7 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	configHTTP(t, &guest, "GET", path, nil, 401, nil, nil)
-	writeFixture(t, h.EnvDB(), `ALTER TABLE software_artifacts RENAME TO unavailable_repo_fixture`)
+	writeFixture(t, h.DB, `ALTER TABLE software_artifacts RENAME TO unavailable_repo_fixture`)
 	for _, method := range []string{"GET", "POST"} {
 		endpoint, body := path, stepMap(nil)
 		if method == "POST" {
@@ -801,13 +801,13 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 	sum := seedRepositoryFile(t, h, "queued", []byte("original"), dir)
 	id := configSave(t, h, repositoryTemplate(repositoryConfig("queued", sum)))
 	before := versionState(t, h)
-	db := h.EnvDB()
+	db := h.DB
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := contract.LockModelWrites(t.Context(), tx); err != nil {
+	if err := contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)
@@ -850,7 +850,7 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 //   - literal values stay intact.
 func TestScriptParamsDualNodePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	db := h.EnvDB()
+	db := h.DB
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
 

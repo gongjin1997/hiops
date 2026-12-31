@@ -1031,7 +1031,6 @@ func setupLedger(t *testing.T) *ledgerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	f := &ledgerFixture{t: t, s: s, db: db, h: s.Handler(nil)}
 	const api = httpx.APIV1Prefix
 	login := f.request("POST", api+"/login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+
+	"hiops/internal/store"
 )
 
 var (
@@ -51,7 +53,6 @@ func (e ModelError) Error() string { return string(e) }
 
 // LockModelWrites makes changes of templates, run groups, components and
 // stacks in one environment wait for each other.
-func LockModelWrites(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))`)
-	return err
+func LockModelWrites(ctx context.Context, tx *sql.Tx, env string) error {
+	return store.LockCatalog(ctx, tx, env, "deploy")
 }

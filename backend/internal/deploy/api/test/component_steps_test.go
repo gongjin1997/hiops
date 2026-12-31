@@ -72,7 +72,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	for _, q := range []string{"usableOnly=true&usableOnly=false", "q=%ff", "limit=5", "page=1&page=2"} {
 		h.API("GET", base+"?"+q, nil, 400, nil)
 	}
-	db := h.EnvDB()
+	db := h.DB
 	candidate := exampleComponent("  双步  ", "  A_100%  ")
 	key := map[string]string{httpx.IdempotencyKeyHeader: store.UID()}
 	var c, replay deployapi.ComponentRecord
@@ -297,7 +297,7 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 	pass := "Member9!" + store.UID()[:16]
 	member.API("POST", "/api/v1/me/password", map[string]string{"current": person.TemporaryPassword, "new": pass}, 200, nil)
 	login(pass)
-	db := h.EnvDB()
+	db := h.DB
 	before := componentSnapshot(t, db)
 	path := base + "/" + local.ID
 	for _, suffix := range []string{"", "/" + local.ID, "/" + local.ID + "/export"} {
@@ -342,7 +342,7 @@ func TestD26ComponentConcurrentWritesPostgres(t *testing.T) {
 	}
 	x, y := both("POST", base, exampleComponent("one", "concurrent"), exampleComponent("two", "concurrent"))
 	var n int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM deploy_components WHERE code='concurrent'`).Scan(&n); err != nil || n != 1 || min(x, y) != 201 || max(x, y) != 409 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM deploy_components WHERE code='concurrent'`).Scan(&n); err != nil || n != 1 || min(x, y) != 201 || max(x, y) != 409 {
 		t.Fatalf("two creates with one code: HTTP %d and %d, rows=%d err=%v", x, y, n, err)
 	}
 	var latest deployapi.ComponentRecord
@@ -361,7 +361,7 @@ func TestD26ComponentConcurrentWritesPostgres(t *testing.T) {
 
 func TestD26ComponentAuditRollbackAndBindingPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := componentsPath(h.EnvID)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	var comp deployapi.ComponentRecord

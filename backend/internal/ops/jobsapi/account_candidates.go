@@ -68,7 +68,7 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 		return
 	}
 	q, limit := pg.Query, pg.Limit
-	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT DISTINCT ON (username COLLATE "C") username,name,description
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT DISTINCT ON (username COLLATE "C") username,name,description
  FROM ops_execution_accounts WHERE environment_id=$1 AND deleted_at IS NULL
  AND ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0 OR strpos(lower(description),lower($2))>0)
  AND ($3='' OR username COLLATE "C">$3 COLLATE "C")

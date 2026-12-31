@@ -68,7 +68,7 @@ func TestRulesKeepTheirSecretsPostgres(t *testing.T) {
 	s := newRuleSet(t)
 	stored := func(id string) (sealed string) {
 		t.Helper()
-		if err := s.h.EnvDB().QueryRow(`SELECT credentials_encrypted FROM env_api_call_rules WHERE id=$1`, id).Scan(&sealed); err != nil {
+		if err := s.h.DB.QueryRow(`SELECT credentials_encrypted FROM env_api_call_rules WHERE id=$1`, id).Scan(&sealed); err != nil {
 			t.Fatal(err)
 		}
 		return sealed

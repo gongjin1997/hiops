@@ -73,8 +73,8 @@ func TestStackSourcesAccessPostgres(t *testing.T) {
 	call(t, u, "POST", stacks(h), submit(in, userPreview, obj{}), 403, nil, nil)
 	exec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, h.EnvID)
 	call(t, u, "POST", endpoint(h), in, 404, nil, nil)
-	exec(t, h.EnvDB(), `UPDATE config_items SET label_id=NULL`)
-	exec(t, h.EnvDB(), `DELETE FROM config_labels WHERE id='L1'`)
+	exec(t, h.DB, `UPDATE config_items SET label_id=NULL`)
+	exec(t, h.DB, `DELETE FROM config_labels WHERE id='L1'`)
 	call(t, h, "POST", endpoint(h), in, 404, nil, nil)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	t.Log("evidence 401 anonymous, 403 viewer, 404 foreign environment or revoked or deleted label, 409 cross-actor token and source removed")
@@ -153,7 +153,7 @@ func TestStackSourcesChangePostgres(t *testing.T) {
 	item(t, h, "value", "old", "region", "west")
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	p = read(t, h, in)
-	exec(t, h.EnvDB(), `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='value'`)
+	exec(t, h.DB, `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='value'`)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	p = read(t, h, in)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 422, nil, nil)
@@ -164,7 +164,7 @@ func TestStackSourcesChangePostgres(t *testing.T) {
 	expect(t, read(t, h, in), "region", "conflict", "")
 	in.TemplateVersion = "v2"
 	call(t, h, "POST", endpoint(h), in, 409, nil, nil)
-	exec(t, h.EnvDB(), `ALTER TABLE config_items RENAME TO unavailable_items`)
+	exec(t, h.DB, `ALTER TABLE config_items RENAME TO unavailable_items`)
 	in.TemplateVersion = "v1"
 	call(t, h, "POST", endpoint(h), in, 500, nil, nil)
 	t.Log("evidence switch, version, selected label, value, global or protection change invalidates token, pinned history independent, storage failure sanitized")
@@ -182,18 +182,18 @@ func TestStackSourcesWaitPostgres(t *testing.T) {
 		change string
 		status int
 	}{
-		{`INSERT INTO config_items(id,label_id,key,value) VALUES('i','L','region','east')`, 409},
-		{`UPDATE config_items SET value='west' WHERE id='i'`, 409},
-		{`DELETE FROM iam_memberships WHERE user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, 403},
+		{`INSERT INTO config_items(environment_id,id,label_id,key,value) VALUES($1,'i','L','region','east')`, 409},
+		{`UPDATE config_items SET value='west' WHERE environment_id=$1 AND id='i'`, 409},
+		{`DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, 403},
 	} {
 		before := count(t, h)
 		p := read(t, u, in)
-		tx, err := h.EnvDB().BeginTx(t.Context(), nil)
+		tx, err := h.DB.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+		if err = contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan int, 1)
@@ -222,7 +222,7 @@ func TestStackSourcesWaitPostgres(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if _, err = tx.Exec(tc.change); err != nil {
+		if _, err = tx.Exec(tc.change, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {

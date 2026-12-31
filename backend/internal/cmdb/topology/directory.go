@@ -17,9 +17,9 @@ type Node struct{ ID, ParentID, Name string }
 type Directory map[string]Node
 
 // Load 读出一个环境的全部业务节点。
-func Load(ctx context.Context, q store.Queryer) (Directory, error) {
+func Load(ctx context.Context, q store.Queryer, env string) (Directory, error) {
 	nodes, err := store.Rows(ctx, q, func(row *sql.Rows, n *Node) error { return row.Scan(&n.ID, &n.ParentID, &n.Name) },
-		`SELECT id,coalesce(parent_id,''),name FROM cmdb_topology_nodes`)
+		`SELECT id,coalesce(parent_id,''),name FROM cmdb_topology_nodes WHERE environment_id=$1`, env)
 	d := make(Directory, len(nodes))
 	for _, n := range nodes {
 		d[n.ID] = n

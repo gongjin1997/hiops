@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
+	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -124,22 +125,11 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 		return nil, a, denied
 	}
 	ctx := r.Context()
-	e := s.DB.QueryRowContext(ctx, "SELECT environment_id FROM node_agents WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL", id, hash).Scan(&a.project)
-	if errors.Is(e, sql.ErrNoRows) {
-		return nil, a, denied
-	}
+	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, a, e
 	}
-	db, e := s.OpenEnvDB(ctx, a.project)
-	if e != nil {
-		return nil, a, e
-	}
-	tx, e := db.BeginTx(ctx, nil)
-	if e != nil {
-		return nil, a, e
-	}
-	e = tx.QueryRowContext(ctx, `SELECT name,coalesce(address,'') FROM node_agents WHERE id=$1 AND environment_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR SHARE`, id, a.project, hash).Scan(&a.name, &a.address)
+	e = tx.QueryRowContext(ctx, `SELECT environment_id,name,coalesce(address,'') FROM node_agents WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL FOR SHARE`, id, hash).Scan(&a.project, &a.name, &a.address)
 	if e != nil {
 		tx.Rollback()
 		if errors.Is(e, sql.ErrNoRows) {
@@ -165,13 +155,13 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var fingerprint string
 	var deadline time.Time
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
- FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
- WHERE t.node_id=$1 AND t.node_name=$2 AND t.address=$3 AND t.credential_hash=$4 AND t.status='queued' AND j.deadline>clock_timestamp()
- AND (NOT starts_with(j.fingerprint,$5) OR $6)
- AND (NOT starts_with(j.fingerprint,$7) OR ($8::text<>'' AND j.parameters->>'user'=$8
+ FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
+ WHERE t.environment_id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
+ AND (NOT starts_with(j.fingerprint,$6) OR $7)
+ AND (NOT starts_with(j.fingerprint,$8) OR ($9::text<>'' AND j.parameters->>'user'=$9
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
- ORDER BY j.deadline,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.name, a.address, a.hash,
-		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
+ ORDER BY j.deadline,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.project, a.id, a.name, a.address, a.hash,
+		executions.ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
 		Scan(&id, &kind, &job, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -191,7 +181,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind}, out); err != nil || tx.Commit() != nil {
+			if err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, out); err != nil || tx.Commit() != nil {
 				httpx.Fail(w, 503, "主机操作待核对")
 				return
 			}
@@ -202,7 +192,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		options, err := collect.ClaimOptions(r, tx, a.project, id)
 		if err != nil {
-			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
+			err = completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
 				err = tx.Commit()
 			}
@@ -215,7 +205,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 	}
-	serviceCheck := strings.HasPrefix(fingerprint, ServiceCheckFingerprintPrefix)
+	serviceCheck := strings.HasPrefix(fingerprint, executions.ServiceCheckFingerprintPrefix)
 	if serviceCheck {
 		refused := ""
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
@@ -224,7 +214,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			refused = "节点程序版本过旧，升级后才能核对文件"
 		}
 		if refused != "" {
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind},
+			if err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind},
 				agentproto.OperationResult{Message: refused}); err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -250,7 +240,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	res, e := tx.ExecContext(ctx, "UPDATE ops_job_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued'", id, store.TokenDigest(work.Lease))
+	res, e := tx.ExecContext(ctx, "UPDATE ops_job_targets SET status='running',lease_hash=$3 WHERE environment_id=$1 AND id=$2 AND status='queued'", a.project, id, store.TokenDigest(work.Lease))
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -272,15 +262,15 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 type BasicClaim struct {
-	id, job, kind, status, digest string
-	size                          int64
-	receipt                       []byte
-	parameters                    json.RawMessage
-	fingerprint                   string
+	env, id, job, kind, status, digest string
+	size                               int64
+	receipt                            []byte
+	parameters                         json.RawMessage
+	fingerprint                        string
 }
 
 func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClaim, error) {
-	c := BasicClaim{id: r.PathValue("target")}
+	c := BasicClaim{env: a.project, id: r.PathValue("target")}
 	lease := r.Header.Get("X-Lease-Token")
 	if len(lease) != 64 {
 		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
@@ -288,8 +278,8 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 	var hash string
 	var timely bool
 	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
- FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 FOR UPDATE OF j`, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
+ FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
+ WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, a.project, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -331,7 +321,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		for offset := int64(0); offset < c.size; offset += 1 << 20 {
 			var chunk []byte
-			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM ops_jobs WHERE id=$1", c.job, offset+1).Scan(&chunk); e != nil {
+			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $3::integer FOR 1048576) FROM ops_jobs WHERE environment_id=$1 AND id=$2", a.project, c.job, offset+1).Scan(&chunk); e != nil {
 				return
 			}
 			if _, e = w.Write(chunk); e != nil {
@@ -385,7 +375,7 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	var cancelReq sql.NullTime
 	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
  FROM ops_job_targets t
- WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5`,
+ WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`, a.project,
 		targetID, a.id, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "该节点没有此作业")
@@ -432,14 +422,14 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
-	serviceCheck := strings.HasPrefix(c.fingerprint, ServiceCheckFingerprintPrefix)
+	serviceCheck := strings.HasPrefix(c.fingerprint, executions.ServiceCheckFingerprintPrefix)
 	out, valid := report.Result(c.kind == "runscript" && !serviceCheck)
 	if !valid || len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
 		httpx.Fail(w, 422, "回执内容无效")
 		return
 	}
 	if serviceCheck {
-		checkMeta, err := ReadServiceCheckWork(r.Context(), tx, c.job)
+		checkMeta, err := ReadServiceCheckWork(r.Context(), tx, c.env, c.job)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -495,30 +485,30 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agen
 	if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, out.Status(), string(raw)); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_targets SET status=$3,receipt=$4,finished_at=clock_timestamp() WHERE environment_id=$1 AND id=$2", c.env, c.id, out.Status(), string(raw)); e != nil {
 		return e
 	}
-	return finishBasicJob(ctx, tx, c.job)
+	return finishBasicJob(ctx, tx, c.env, c.job)
 }
 
 // The caller holds the job row lock. While any node is still working the job
 // is already running. Only the last completion releases the payload and logs.
-func finishBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
+func finishBasicJob(ctx context.Context, tx *sql.Tx, env, job string) error {
 	_, err := tx.ExecContext(ctx, `WITH updated AS (
  UPDATE ops_jobs SET status=CASE WHEN (
-   SELECT bool_and(status='success') FROM ops_job_targets WHERE job=$1
+   SELECT bool_and(status='success') FROM ops_job_targets WHERE environment_id=$1 AND job=$2
  ) THEN 'success' ELSE 'fail' END,finished_at=clock_timestamp(),payload=NULL
- WHERE id=$1 AND status='running' AND NOT EXISTS (
-   SELECT 1 FROM ops_job_targets WHERE job=$1 AND status IN ('queued','running')
+ WHERE environment_id=$1 AND id=$2 AND status='running' AND NOT EXISTS (
+   SELECT 1 FROM ops_job_targets WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running')
  ) RETURNING id,status
 )
 UPDATE ops_job_logs l SET running_log=(l.running_log::jsonb||jsonb_build_array(jsonb_build_object(
  'taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',u.status)))::text
-FROM updated u WHERE l.job=u.id`, job)
+FROM updated u WHERE l.environment_id=$1 AND l.job=u.id`, env, job)
 	return err
 }
 
-func ExpireBasicJob(ctx context.Context, db *sql.DB) (bool, error) {
+func ExpireBasicJob(ctx context.Context, db *sql.DB, env string) (bool, error) {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return false, e
@@ -526,19 +516,19 @@ func ExpireBasicJob(ctx context.Context, db *sql.DB) (bool, error) {
 	defer tx.Rollback()
 	var job string
 	e = tx.QueryRowContext(ctx, `SELECT id FROM ops_jobs
- WHERE status='running' AND deadline<=statement_timestamp()
- ORDER BY deadline,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&job)
+ WHERE environment_id=$1 AND status='running' AND deadline<=statement_timestamp()
+ ORDER BY deadline,id LIMIT 1 FOR UPDATE SKIP LOCKED`, env).Scan(&job)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
 	if e != nil {
 		return false, e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running')`, job)
+	_, e = tx.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running')`, env, job)
 	if e != nil {
 		return false, e
 	}
-	if e = finishBasicJob(ctx, tx, job); e != nil {
+	if e = finishBasicJob(ctx, tx, env, job); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()

@@ -110,7 +110,6 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 
 	adminCookie, adminCSRF := p611Login(t, h, "admin", adminPass)

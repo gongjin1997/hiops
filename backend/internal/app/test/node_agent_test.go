@@ -56,14 +56,13 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	const secret = "provision-fixture-node-token"
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES('provision-fixture','main','provision-node','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	asset := testkit.SeedHost(t, envDB, "provision-node", "127.0.0.8")
+	asset := testkit.SeedHost(t, s.DB, "main", "provision-node", "127.0.0.8")
 	router := s.Handler(nil)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -312,7 +311,6 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
  ('peer-target','main','target','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -611,7 +609,6 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	delegate := loginProjectionUser(t, h, delegated.Username)
 	foreign := createProjectionEnvironment(t, h, admin, "主机服务隔离环境")
 
-	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.Exec(query, args...); err != nil {
@@ -620,7 +617,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	envExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(query, args...); err != nil {
+		if _, err := s.DB.Exec(query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -631,9 +628,9 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,file_name,current_version) VALUES('svc-config','config',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
+	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','svc-config','config',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES('main','svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
 	for _, artifact := range []struct {
 		ID, Version string
@@ -643,7 +640,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
 		t.Helper()

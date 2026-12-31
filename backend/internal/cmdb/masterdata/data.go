@@ -23,9 +23,9 @@ type Node struct{ ID, ParentID, Level, Name string }
 // Data 是一个环境的全部基础数据。一次读完再查，避免一台主机查一遍库。
 type Data []Node
 
-func Load(ctx context.Context, q store.Queryer) (Data, error) {
+func Load(ctx context.Context, q store.Queryer, env string) (Data, error) {
 	return store.Rows(ctx, q, func(row *sql.Rows, n *Node) error { return row.Scan(&n.ID, &n.ParentID, &n.Level, &n.Name) },
-		`SELECT id,coalesce(parent_id,''),level,name FROM config_master_data ORDER BY name,id`)
+		`SELECT id,coalesce(parent_id,''),level,name FROM config_master_data WHERE environment_id=$1 ORDER BY name,id`, env)
 }
 
 // Find 在一级里按编号找。

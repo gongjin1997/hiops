@@ -197,9 +197,8 @@ func p608PFRegisterSyntheticAgent(t *testing.T, h *sampleproduct.ClusterHarness,
 
 func p608PFAckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host string, keyByte byte, digests []string) {
 	t.Helper()
-	envDB := h.EnvDB()
 	key := bytes.Repeat([]byte{keyByte}, agentproto.ScriptSigningKeyBytes)
-	tx, err := envDB.BeginTx(t.Context(), nil)
+	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +295,6 @@ func p608PFReportAgentResult(t *testing.T, h *sampleproduct.ClusterHarness, host
 func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envBase := "/api/v1/environments/" + h.EnvID + "/deploy"
-	envDB := h.EnvDB()
 
 	p608PFRegisterSyntheticAgent(t, h, "node-a", 1)
 	p608PFRegisterSyntheticAgent(t, h, "node-b", 2)
@@ -365,11 +363,11 @@ func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 
 	assertStack422 := func(label string, body p608PFMap, wantSubstr string) {
 		t.Helper()
-		beforeState := p608PFDeploymentState(t, envDB)
+		beforeState := p608PFDeploymentState(t, h.DB)
 		p608PFAssert422FieldMsg(t, h, http.MethodPost, envBase+"/stacks", body, map[string]string{
 			httpx.IdempotencyKeyHeader: store.UID(),
 		}, "steps[0].config.hosts", wantSubstr)
-		if p608PFDeploymentState(t, envDB) != beforeState {
+		if p608PFDeploymentState(t, h.DB) != beforeState {
 			t.Fatalf("%s rejected stack mutated deployment state", label)
 		}
 	}
@@ -398,13 +396,13 @@ func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 	p608PFAckSignedRegistry(t, h, "node-a", 1, []string{unrelated.Digest, diffRec.Digest, wrongUserRec.Digest})
 	p608PFAckSignedRegistry(t, h, "node-b", 2, []string{unrelated.Digest, diffRec.Digest, wrongUserRec.Digest})
 	assertStack422("wrong-execUser", stackBody("/srv/p608-a"), "唯一签名脚本登记")
-	p608PFExecSQL(t, envDB, `DELETE FROM ops_scripts WHERE id=$1`, wrongUserRec.ID)
+	p608PFExecSQL(t, h.DB, `DELETE FROM ops_scripts WHERE id=$1`, wrongUserRec.ID)
 
 	extraRuleRec := p608PFRegisterScript(t, h, "p608-pf-f2-extra-rules", compiled, "runner", map[string]string{"EXTRA": ".+"}, false)
 	p608PFAckSignedRegistry(t, h, "node-a", 1, []string{unrelated.Digest, diffRec.Digest, extraRuleRec.Digest})
 	p608PFAckSignedRegistry(t, h, "node-b", 2, []string{unrelated.Digest, diffRec.Digest, extraRuleRec.Digest})
 	assertStack422("extra-paramRules", stackBody("/srv/p608-a"), "唯一签名脚本登记")
-	p608PFExecSQL(t, envDB, `DELETE FROM ops_scripts WHERE id=$1`, extraRuleRec.ID)
+	p608PFExecSQL(t, h.DB, `DELETE FROM ops_scripts WHERE id=$1`, extraRuleRec.ID)
 
 	exactRec := p608PFRegisterScript(t, h, "p608-pf-f2-exact-a", compiled, "runner", map[string]string{}, false)
 	if exactRec.Digest != wantDigest {
@@ -418,7 +416,7 @@ func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 	p608PFAckSignedRegistry(t, h, "node-a", 1, []string{unrelated.Digest, diffRec.Digest, exactRec.Digest})
 	p608PFAckSignedRegistry(t, h, "node-b", 2, []string{unrelated.Digest, diffRec.Digest, exactRec.Digest})
 	assertStack422("duplicate-approved-digest", stackBody("/srv/p608-a"), "唯一签名脚本登记")
-	p608PFExecSQL(t, envDB, `DELETE FROM ops_scripts WHERE id=$1`, dupRec.ID)
+	p608PFExecSQL(t, h.DB, `DELETE FROM ops_scripts WHERE id=$1`, dupRec.ID)
 
 	// Exact registration synced on both nodes -> 202 and succeeds; changing ${BASE_DIR} changes digest -> 422.
 	var stackOK deployapi.StackRecord

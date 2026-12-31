@@ -118,7 +118,7 @@ func dispatchHeader(h http.Header, name, value string) error {
 }
 
 // The default router is followed at call time, pinned routers use their ID.
-const routerSelector = "rule_kind='router' AND enabled AND (($1='default' AND is_default) OR ($1<>'default' AND id=$1))"
+const routerSelector = "environment_id=$1 AND rule_kind='router' AND enabled AND (($2='default' AND is_default) OR ($2<>'default' AND id=$2))"
 
 func resolveTargetURL(ctx context.Context, db *sql.Tx, env string, rule UnifiedRuleView, headers http.Header) (*url.URL, time.Duration, error) {
 	for _, token := range rulePathToken.FindAllString(rule.Path, -1) {
@@ -155,7 +155,7 @@ func resolveTargetURL(ctx context.Context, db *sql.Tx, env string, rule UnifiedR
 		return &dest, upstream.Timeout, nil
 	}
 	var scheme, domain string
-	err = db.QueryRowContext(ctx, "SELECT url_type,domain_name FROM gateway_rules WHERE "+routerSelector, rule.RouterID).Scan(&scheme, &domain)
+	err = db.QueryRowContext(ctx, "SELECT url_type,domain_name FROM gateway_rules WHERE "+routerSelector, env, rule.RouterID).Scan(&scheme, &domain)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, dispatchError{400, "找不到路由服务"}
 	}

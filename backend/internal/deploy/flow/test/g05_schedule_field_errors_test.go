@@ -205,7 +205,7 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 
 	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {

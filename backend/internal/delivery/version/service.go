@@ -567,12 +567,7 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 		return nil, err
 	}
 
-	var registered []RegisteredArtifact
-	err = store.InEnvironment(ctx, tx, envID, func() error {
-		var err error
-		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actor.id)
-		return err
-	})
+	registered, err := registerArtifactsTx(ctx, tx, pv, envID, actor.id)
 	if err != nil {
 		return nil, err
 	}
