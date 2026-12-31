@@ -3,42 +3,33 @@ import { useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { hueOf } from '@/lib/kind'
 import { enc } from '@/lib/request/client'
-import { labelOf } from '@/lib/status'
-import {
-  useScenarios,
-  acceptanceReportUrl,
-  type AcceptanceReport,
-  type PlanItem,
-  type StepWaiver,
-} from '../api'
-import { instanceTarget } from '../util'
-import { PlanItemDetails } from './PlanItemDetails'
-import M from './planItemMessages.json'
+import { useScenarios, acceptanceReportUrl, type AcceptanceReport, type StepWaiver } from '../api'
+import { planRows, type PlanRow, acceptanceVersion } from '../util'
+import { Link } from '@/lib/router'
+import { planServices } from '../planLinks'
+import { planItemExpansion } from './PlanItemDetails'
+import { planColumns } from './PlanPreview'
 import {
   ActionMenu,
   Button,
   type Column,
   CopyText,
   DataTable,
+  DescriptionList,
   type DescItem,
-  Hint,
   LOADED,
   Mono,
   NameLink,
   Person,
-  rowExpansion,
   SectionTitle,
-  Status,
-  Tag,
   Time,
   TIME_WIDTH,
 } from '@/kit'
 
 const D = msg.delivery
 
-export function acceptanceSignoffItems(report: AcceptanceReport): DescItem[] {
+function acceptanceSignoffItems(report: AcceptanceReport): DescItem[] {
   const items: DescItem[] = [
     {
       label: D.accept.signedBy,
@@ -56,13 +47,7 @@ export function acceptanceSignoffItems(report: AcceptanceReport): DescItem[] {
   return items
 }
 
-export function AcceptanceReportExportButton({
-  env,
-  projectId,
-}: {
-  env: string
-  projectId: string
-}) {
+function AcceptanceReportExportButton({ env, projectId }: { env: string; projectId: string }) {
   return (
     <ActionMenu
       items={(['pdf', 'xlsx', 'json'] as const).map((format) => ({
@@ -82,130 +67,55 @@ export function AcceptanceReportExportButton({
   )
 }
 
-/** 步骤名称取自交付场景的定义；没有权限读场景时退回步骤标识。 */
-export function StepName({ env, scenario, step }: { env: string; scenario: string; step: string }) {
-  const scenarios = useScenarios(env)
-  const steps = scenarios.data?.find((item) => item.code === scenario)?.steps
-  for (const stage of steps ?? []) {
-    const match = stage.key === step ? stage : stage.children?.find((child) => child.key === step)
-    if (match) return <>{match.label}</>
-  }
-  return <>{step}</>
+function reportDetails(it: PlanRow): DescItem[] {
+  const note = it.lastError?.trim() || it.waiveReason?.trim() || it.reason?.trim()
+  const extra: DescItem[] = [
+    {
+      label: D.accept.executionId,
+      value: it.executionId ? <CopyText value={it.executionId} /> : msg.common.empty,
+    },
+  ]
+  if (note) extra.push({ label: D.run.cols.remark, value: note, span: 'all' })
+  return extra
 }
 
-function itemVersion(it: PlanItem): string {
-  if (it.fromVersion && it.toVersion && it.fromVersion !== it.toVersion) {
-    return D.precheck.versionChange(it.fromVersion, it.toVersion)
-  }
-  return it.toVersion || it.fromVersion || ''
-}
-
-function itemDetail(env: string, it: PlanItem) {
-  const note = it.lastError?.trim() || it.waiveReason?.trim() || it.reason?.trim() || ''
-
-  return (
-    <PlanItemDetails
-      row={it}
-      extra={[
-        {
-          label: D.accept.executionId,
-          value: it.executionId ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <CopyText value={it.executionId} />
-              <NameLink to={envHref(env, `ops/runs/${enc(it.executionId)}`)}>{D.run.log}</NameLink>
-            </div>
-          ) : (
-            msg.common.empty
-          ),
-        },
-        ...(note ? [{ label: D.run.cols.remark, value: note, span: 'all' as const }] : []),
-      ]}
-    />
-  )
-}
-
-export function AcceptanceReportSnapshot({
-  env,
+export function AcceptanceReportView({
   report,
-  showWaivers = true,
+  context,
 }: {
-  env: string
   report: AcceptanceReport
-  showWaivers?: boolean
+  context?: DescItem[]
 }) {
-  const items = report.snapshot?.items ?? []
+  const { envId: env, projectId } = report
+  const items = planRows({ id: projectId, envId: env, planItems: report.snapshot?.items })
   const waivers = report.snapshot?.waivers ?? []
-
-  const expansion = useMemo(
-    () =>
-      rowExpansion<PlanItem>({
-        show: M.show,
-        hide: M.hide,
-        name: (r) => [r.seq, r.serviceName, instanceTarget(r)].filter(Boolean).join(' · '),
-        render: (r) => itemDetail(env, r),
-      }),
-    [env],
+  const links = (
+    <div className="flex flex-wrap items-center gap-3">
+      <Link
+        to={envHref(
+          env,
+          context ? `delivery/projects/${enc(projectId)}/accept` : 'delivery/projects/ledger',
+        )}
+        className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+      >
+        {context ? D.accept.openProject : D.accept.openLedger}
+      </Link>
+      <Link
+        to={planServices(env, 'instances', report.versionId, items)}
+        className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+      >
+        {D.accept.openCatalog}
+      </Link>
+      <AcceptanceReportExportButton env={env} projectId={projectId} />
+    </div>
   )
-
-  // 窄栏（720 抽屉 / 1280 详情右栏）内不产生横向溢出；模板版本、制品摘要与执行编号在展开行中完整回读
-  const itemCols: Column<PlanItem>[] = [
-    {
-      key: 'svc',
-      title: D.run.cols.serviceTarget,
-      render: (_, r) => (
-        <span title={r.targetKey ? `${r.serviceName} ${instanceTarget(r)}` : r.serviceName}>
-          {r.serviceName}
-          {r.targetKey && (
-            <>
-              {' '}
-              <Hint>{instanceTarget(r)}</Hint>
-            </>
-          )}
-        </span>
-      ),
-    },
-    {
-      key: 'act',
-      title: D.run.cols.action,
-      width: 64,
-      render: (_, r) => (
-        <Tag hue={hueOf('action', r.action)}>
-          {labelOf(D.run.action, r.action, 'delivery.action')}
-        </Tag>
-      ),
-    },
-    {
-      key: 'ver',
-      title: D.precheck.planCols.version,
-      width: 112,
-      render: (_, r) => {
-        const ver = itemVersion(r)
-        return ver ? (
-          <span title={ver}>
-            <Mono>{ver}</Mono>
-          </span>
-        ) : (
-          msg.common.empty
-        )
-      },
-    },
-    {
-      key: 'exec',
-      title: D.run.cols.exec,
-      width: 84,
-      render: (_, r) => <Status domain="execution" value={r.executionStatus} />,
-    },
-    {
-      key: 'chk',
-      title: D.run.cols.check,
-      width: 84,
-      render: (_, r) =>
-        r.action === 'skip' || r.action === 'remove' ? (
-          msg.common.empty
-        ) : (
-          <Status domain="check" value={r.checkStatus} />
-        ),
-    },
+  const expansion = useMemo(() => planItemExpansion((row) => reportDetails(row)), [])
+  const itemCols: Column<PlanRow>[] = [
+    planColumns.service,
+    planColumns.action,
+    { ...planColumns.version, width: 112 },
+    { ...planColumns.execution, width: 84 },
+    { ...planColumns.check, width: 84 },
     {
       key: 'log',
       title: D.run.log,
@@ -219,13 +129,77 @@ export function AcceptanceReportSnapshot({
     },
   ]
 
+  return (
+    <div className="flex flex-col gap-4">
+      {context ? links : <SectionTitle extra={links}>{D.accept.report}</SectionTitle>}
+      <DescriptionList
+        columns={context ? 2 : undefined}
+        items={[
+          ...(context ?? []),
+          {
+            label: D.accept.reportVersion,
+            value: <Mono>{acceptanceVersion(report)}</Mono>,
+            span: 'all',
+          },
+          report.manifestDigest
+            ? {
+                label: D.accept.manifestDigest,
+                value: <CopyText value={report.manifestDigest} />,
+              }
+            : false,
+          report.planDigest
+            ? { label: D.accept.planDigest, value: <CopyText value={report.planDigest} /> }
+            : false,
+          { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
+          report.executor
+            ? { label: D.accept.executor, value: <Person name={report.executor} /> }
+            : false,
+          { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
+          { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
+          ...acceptanceSignoffItems(report),
+        ]}
+      />
+      {items.length > 0 && (
+        <>
+          <SectionTitle>{D.accept.snapshotItems}</SectionTitle>
+          <DataTable<PlanRow>
+            variant="inset"
+            expansion={expansion}
+            columns={itemCols}
+            data={items}
+            rowKey={(r) => r.id}
+            query={LOADED}
+            empty={{ title: msg.common.empty }}
+          />
+        </>
+      )}
+      <WaiverTable env={env} scenario={report.scenario} rows={waivers} />
+    </div>
+  )
+}
+
+export function WaiverTable({
+  env,
+  scenario,
+  rows,
+}: {
+  env: string
+  scenario: string
+  rows: StepWaiver[]
+}) {
+  const scenarios = useScenarios(env, rows.length > 0)
+  if (!rows.length) return null
+  const steps = scenarios.data?.find((item) => item.code === scenario)?.steps ?? []
+  const labels = new Map(
+    steps.flatMap((step) => [step, ...(step.children ?? [])]).map((step) => [step.key, step.label]),
+  )
   const waiverCols: Column<StepWaiver>[] = [
     {
       key: 'step',
       title: D.accept.waiverCols.step,
       width: 160,
       ellipsis: true,
-      render: (_, r) => <StepName env={env} scenario={report.scenario} step={r.stepKey} />,
+      render: (_, r) => labels.get(r.stepKey) || r.stepKey,
     },
     {
       key: 'item',
@@ -236,6 +210,12 @@ export function AcceptanceReportSnapshot({
     },
     { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
     {
+      key: 'actor',
+      title: D.accept.waiverCols.actor,
+      width: 96,
+      render: (_, r) => <Person name={r.actorName || r.actorId} />,
+    },
+    {
       key: 'at',
       title: D.accept.waiverCols.at,
       width: TIME_WIDTH,
@@ -243,39 +223,17 @@ export function AcceptanceReportSnapshot({
     },
   ]
 
-  if (!items.length && (!showWaivers || !waivers.length)) {
-    return null
-  }
-
   return (
-    <div className="flex flex-col gap-4">
-      {items.length > 0 && (
-        <>
-          <SectionTitle>{D.accept.snapshotItems}</SectionTitle>
-          <DataTable<PlanItem>
-            variant="inset"
-            expansion={expansion}
-            columns={itemCols}
-            data={items}
-            rowKey={(r) => r.id || `${r.seq}:${r.serviceName}:${r.targetKey}`}
-            query={LOADED}
-            empty={{ title: msg.common.empty }}
-          />
-        </>
-      )}
-      {showWaivers && waivers.length > 0 && (
-        <>
-          <SectionTitle>{D.accept.waivers}</SectionTitle>
-          <DataTable<StepWaiver>
-            variant="inset"
-            columns={waiverCols}
-            data={waivers}
-            rowKey={(r) => r.id}
-            query={LOADED}
-            empty={{ title: msg.common.empty }}
-          />
-        </>
-      )}
-    </div>
+    <>
+      <SectionTitle>{D.accept.waivers}</SectionTitle>
+      <DataTable<StepWaiver>
+        variant="inset"
+        columns={waiverCols}
+        data={rows}
+        rowKey={(r) => r.id}
+        query={LOADED}
+        empty={{ title: msg.common.empty }}
+      />
+    </>
   )
 }

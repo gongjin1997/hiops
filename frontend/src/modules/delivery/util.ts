@@ -116,7 +116,7 @@ export function checkEntries(item?: PlanItem) {
     : []
 }
 
-function inProject(item: PlanItem, project: DeliveryProject) {
+function inProject(item: PlanItem, project: Pick<DeliveryProject, 'id' | 'envId'>) {
   return item.envId === project.envId && item.projectId === project.id
 }
 
@@ -270,7 +270,7 @@ export function instanceTarget({ targetKey, port }: Pick<PlanItem, 'targetKey' |
 }
 
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
-export function planRows(project: DeliveryProject) {
+export function planRows(project: Pick<DeliveryProject, 'id' | 'envId' | 'planItems'>) {
   const items = (project.planItems ?? []).filter((item) => inProject(item, project))
   return items.map((item) => {
     const missingService =

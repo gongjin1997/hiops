@@ -268,6 +268,7 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
           planItemId: 'pi-1',
           reason: '测试端口预占说明',
           actorId: 'admin',
+          actorName: '豁免确认人',
           createdAt: '2026-12-20T06:55:00Z',
         },
       ],
@@ -300,6 +301,7 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
   expect(await screen.findByText('tpl-v2.3')).toBeTruthy()
   expect(screen.getByText('tpl-orders')).toBeTruthy()
   expect(screen.getByText('测试端口预占说明')).toBeTruthy()
+  expect(screen.getByText('豁免确认人')).toBeTruthy()
 
   // 导出报告支持 PDF / Excel / JSON
   fireEvent.click(screen.getByRole('button', { name: /导出报告/ }))

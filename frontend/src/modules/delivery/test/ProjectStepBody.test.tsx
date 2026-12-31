@@ -1550,6 +1550,27 @@ describe('验收步骤报告同版本关联回读', () => {
     expect(screen.queryByRole('button', { name: '验收' })).toBeNull()
   })
 
+  it.each([{ id: 'not-current' }, { planDigest: 'wrong' }])(
+    '工程只展示当前计划的封存报告 %o',
+    async (mismatch) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        Response.json({
+          id: 'rep-1',
+          projectId: 'p1',
+          envId: 'lab',
+          planDigest: 'sample-digest',
+          reportDigest: 'old-report',
+          snapshot: { items: [] },
+          ...mismatch,
+        }),
+      )
+      renderProject(accepted(), 'accept')
+      await screen.findByText(/未能核对这条交付记录的验收报告/)
+      expect(screen.queryByRole('button', { name: /导出报告|记录签收/ })).toBeNull()
+      expect(screen.queryByText('old-report')).toBeNull()
+    },
+  )
+
   function signoffFixture(alreadySigned = false) {
     const data = accepted()
     const report = {
@@ -1656,6 +1677,15 @@ describe('验收步骤报告同版本关联回读', () => {
           signedBy: '客户甲',
           signoffNote: '升级验收通过',
           snapshot: {
+            waivers: [
+              {
+                id: 'sealed',
+                stepKey: 'verify',
+                reason: '封存豁免依据',
+                actorId: 'ops',
+                createdAt: '2026-12-20T06:55:00Z',
+              },
+            ],
             items: [
               item('web', {
                 action: 'upgrade',
@@ -1675,9 +1705,23 @@ describe('验收步骤报告同版本关联回读', () => {
       return Response.json({ items: [] })
     })
 
-    renderProject(accepted(), 'accept')
+    const data = accepted()
+    data.waivers = [
+      {
+        id: 'changed',
+        envId: 'lab',
+        projectId: 'p1',
+        stepKey: 'verify',
+        reason: '工程中的另一条豁免',
+        actorId: 'tester',
+        createdAt: '2026-12-20T06:55:00Z',
+      },
+    ]
+    renderProject(data, 'accept')
 
     expect(await screen.findByText('升级验收通过')).toBeTruthy()
+    expect(screen.getByText('封存豁免依据')).toBeTruthy()
+    expect(screen.queryByText('工程中的另一条豁免')).toBeNull()
     expect(screen.getByRole('link', { name: '查看交付台账' }).getAttribute('href')).toBe(
       '/console/env/lab/delivery/projects/ledger',
     )

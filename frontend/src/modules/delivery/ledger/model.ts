@@ -75,12 +75,15 @@ export function checkedPage(
   return page
 }
 
-export function checkedReport(row: LedgerEntry, report: AcceptanceReport) {
+export type ReportRef = Pick<LedgerEntry, 'envId' | 'projectId'> &
+  Partial<Pick<LedgerEntry, 'id' | 'acceptedAt' | 'planDigest' | 'reportDigest'>>
+export function checkedReport(row: ReportRef, report: AcceptanceReport) {
   if (
-    report?.id !== row.id ||
+    !identifier(report?.id) ||
+    (row.id && report.id !== row.id) ||
     report.envId !== row.envId ||
     report.projectId !== row.projectId ||
-    report.acceptedAt !== row.acceptedAt ||
+    (row.acceptedAt && report.acceptedAt !== row.acceptedAt) ||
     (row.reportDigest && report.reportDigest !== row.reportDigest) ||
     (row.planDigest && report.planDigest !== row.planDigest)
   ) {

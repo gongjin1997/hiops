@@ -53,6 +53,7 @@ import {
   access,
   checkedPage,
   checkedReport,
+  type ReportRef,
   type Access,
   type Filters,
   type NamedEnvironment,
@@ -133,8 +134,9 @@ export const deliveryKeys = {
 
 // ───────────── 场景与交付工程 ─────────────
 
-export const useScenarios = (env: string) =>
+export const useScenarios = (env: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: deliveryKeys.scenarios(env),
     queryFn: ({ signal }) =>
       api.get<{ items: ScenarioDef[] }>(envApi(env, '/delivery/scenarios'), { signal }),
@@ -181,21 +183,34 @@ export const executeProjectAction = (
     { idempotent: true },
   )
 
-async function readReport(env: string, project: string, signal: AbortSignal) {
-  const report = await api.get<AcceptanceReport>(
-    envApi(env, '/delivery/projects/' + enc(project) + '/acceptance-report'),
-    { signal },
+async function readReport(row: ReportRef, signal: AbortSignal) {
+  return checkedReport(
+    row,
+    await api.get<AcceptanceReport>(
+      envApi(row.envId, '/delivery/projects/' + enc(row.projectId) + '/acceptance-report'),
+      { signal },
+    ),
   )
-  if (report.envId !== env || report.projectId !== project)
-    throw new Error(msg.delivery.detail.wrongProject)
-  return report
 }
 
-export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
+export const useAcceptanceReport = (env: string, project: DeliveryProject) =>
   useQuery({
-    queryKey: deliveryKeys.report(env, id ?? ''),
-    queryFn: ({ signal }) => readReport(env, id ?? '', signal),
-    enabled: enabled && !!id,
+    queryKey: [
+      ...deliveryKeys.report(env, project.id),
+      project.acceptanceReportId,
+      project.planDigest,
+    ],
+    queryFn: ({ signal }) =>
+      readReport(
+        {
+          envId: env,
+          projectId: project.id,
+          id: project.acceptanceReportId,
+          planDigest: project.planDigest,
+        },
+        signal,
+      ),
+    enabled: project.status === 'accepted' || !!project.acceptanceReportId,
     retry: false,
   })
 
@@ -258,9 +273,9 @@ export function useLedgerReport(session: Access, all: boolean, row: LedgerEntry)
       if ((!all && envId !== session.env) || !currentLedger(client, session, all))
         throw new Error(M.access)
       // 目标环境的原报告 GET 逐次核 delivery.project:read，不复用来源环境的读权。
-      const report = await readReport(envId, projectId, signal)
+      const report = await readReport(row, signal)
       if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access)
-      return checkedReport(row, report)
+      return report
     },
   })
 }

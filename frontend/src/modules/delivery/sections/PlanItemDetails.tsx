@@ -34,6 +34,12 @@ export function PlanItemDetails({ row, extra = [] }: { row: Snapshot; extra?: De
               </Mono>
             ),
           },
+          row.paramSnapshotId
+            ? {
+                label: msg.delivery.detail.facts.paramSnapshot,
+                value: <CopyText value={row.paramSnapshotId} />,
+              }
+            : false,
           ref ? { label: M.templateRef, value: <Mono>{ref}</Mono> } : false,
           { label: M.template, value: template ? <Mono>{template}</Mono> : missing(!!ref) },
           {

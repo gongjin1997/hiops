@@ -12,9 +12,10 @@ import {
   Notice,
   SectionTitle,
   StatusDot,
+  Status,
   Tag,
 } from '@/kit'
-import { type DeliveryProject } from '../api'
+import { type DeliveryProject, type PlanItem } from '../api'
 import { type PlanRow } from '../util'
 import L from '../planMessages.json'
 import { ServiceManifest } from './ServiceManifest'
@@ -27,26 +28,38 @@ export function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
   return <span title={value}>{mono ? <Mono>{value}</Mono> : value}</span>
 }
 
-export const planColumns: Column<PlanRow>[] = [
-  {
+export function checkResult(item: PlanItem) {
+  if (item.action === 'skip' || item.action === 'remove') return msg.common.empty
+  return <Status domain="check" value={item.checkStatus} />
+}
+
+export const planColumns = {
+  service: {
     key: 'svc',
     title: D.run.cols.serviceTarget,
     label: D.run.cols.serviceTarget,
     render: (_, r) => <ServiceTarget service={r.serviceName} target={r.target} />,
   },
-  {
+  action: {
     key: 'planAction',
     title: D.run.cols.action,
     width: 64,
     render: (_, r) => <Tag hue={hueOf('action', r.action)}>{r.actionLabel}</Tag>,
   },
-  {
+  execution: {
     key: 'ex',
     title: D.run.cols.exec,
     width: 96,
     render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
   },
-]
+  check: { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+  version: {
+    key: 'ver',
+    title: D.precheck.planCols.version,
+    width: 136,
+    render: (_, r) => <OneLine mono value={versionChange(r)} />,
+  },
+} satisfies Record<string, Column<PlanRow>>
 
 /** 版本变化“1.0.0 → 1.1.0”；首次安装只写目标版本。 */
 const versionChange = (r: PlanRow) =>
@@ -144,16 +157,11 @@ export function PlanPreview({
         expansion={expansion}
         columns={[
           // 行按执行顺序排，序号在展开行里。
-          planColumns[0],
-          planColumns[1],
-          {
-            key: 'ver',
-            title: D.precheck.planCols.version,
-            width: 136,
-            render: (_, r) => <OneLine mono value={versionChange(r)} />,
-          },
+          planColumns.service,
+          planColumns.action,
+          planColumns.version,
           // 还没执行时状态都是“未开始”，宽度让给说明
-          ...(rows.some((r) => r.status !== 'pending') ? [planColumns[2]] : []),
+          ...(rows.some((r) => r.status !== 'pending') ? [planColumns.execution] : []),
           // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
           {
             ...planNote,

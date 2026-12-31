@@ -1,4 +1,4 @@
-import { PlanPreview, OneLine, planColumns, planNote, remarkText } from './PlanPreview'
+import { PlanPreview, OneLine, checkResult, planColumns, planNote, remarkText } from './PlanPreview'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染服务范围、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -19,12 +19,7 @@ import { type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
 import { usePlanItemActions } from './PlanItemActions'
 import { useProjectAction } from '../projectActions'
-import {
-  acceptanceSignoffItems,
-  AcceptanceReportExportButton,
-  AcceptanceReportSnapshot,
-  StepName,
-} from './AcceptanceReportSnapshot'
+import { AcceptanceReportView, WaiverTable } from './AcceptanceReportSnapshot'
 import { ProjectPlanning } from './PlanWorkspace'
 import { planItemExpansion } from './PlanItemDetails'
 import { StepActions } from './StepActions'
@@ -42,7 +37,6 @@ import {
 } from '../api'
 import {
   instanceTarget,
-  acceptanceVersion,
   executionPlan,
   projectAllows,
   type projectPrechecks,
@@ -73,7 +67,7 @@ import {
   LOADED,
   Mono,
   Notice,
-  Person,
+  Loading,
   type RowActionDef,
   RowActions,
   SectionTitle,
@@ -274,11 +268,6 @@ function checkFacts(summary: DeliveryProject['summary'], compact = false) {
     skipped > 0 && { label: labels.checksSkipped, value: skipped },
     waived > 0 && { label: labels.checksWaived, value: waived },
   ]
-}
-
-function checkResult(item: PlanItem) {
-  if (item.action === 'skip' || item.action === 'remove') return msg.common.empty
-  return <Status domain="check" value={item.checkStatus} />
 }
 
 // 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
@@ -595,10 +584,10 @@ function DeployRunStep({
           expansion={expansion}
           flexMinWidth={112}
           columns={[
-            planColumns[0],
+            planColumns.service,
             // 右栏窄时动作写在展开行里，宽度留给服务名和失败原因
-            { ...planColumns[1], showFrom: 760 },
-            planColumns[2],
+            { ...planColumns.action, showFrom: 760 },
+            planColumns.execution,
             durationColumn(false, project.status),
             planNote,
             // 没有一行有可做的操作时不留空列
@@ -992,8 +981,8 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
         <DataTable<PlanRow>
           variant="inset"
           columns={[
-            planColumns[0],
-            { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+            planColumns.service,
+            planColumns.check,
             durationColumn(true, project.status),
             checkNote,
             {
@@ -1039,12 +1028,7 @@ function AcceptStep({
 }) {
   const confirm = useConfirm()
   const [signOpen, setSignOpen] = useState(false)
-  const report = useAcceptanceReport(
-    env,
-    project.id,
-    project.status === 'accepted' || !!project.acceptanceReportId,
-  )
-
+  const report = useAcceptanceReport(env, project)
   const accept = useProjectAction(
     env,
     project.id,
@@ -1064,7 +1048,6 @@ function AcceptStep({
     project.status === 'accepted' &&
     !!report.data &&
     !report.error &&
-    (!project.acceptanceReportId || report.data.id === project.acceptanceReportId) &&
     !report.data.signedBy &&
     !report.data.signedAt
 
@@ -1126,106 +1109,14 @@ function AcceptStep({
         </StepActions>
       )}
 
-      {report.error && <ErrorState error={report.error} onRetry={() => void report.refetch()} />}
-      {/* 验收报告是一个分节（标题加描述列表），不另画框；三种导出收进一个下拉 */}
-      {report.data && (
-        <>
-          <SectionTitle
-            extra={
-              <div className="flex flex-wrap items-center gap-3">
-                <Link
-                  to={envHref(env, 'delivery/projects/ledger')}
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                >
-                  {D.accept.openLedger}
-                </Link>
-                <Link
-                  to={planServices(
-                    env,
-                    'instances',
-                    report.data.versionId,
-                    report.data.snapshot?.items,
-                  )}
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                >
-                  {D.accept.openCatalog}
-                </Link>
-                <AcceptanceReportExportButton env={env} projectId={project.id} />
-              </div>
-            }
-          >
-            {D.accept.report}
-          </SectionTitle>
-          <DescriptionList
-            items={[
-              {
-                label: D.accept.reportVersion,
-                value: <Mono>{acceptanceVersion(report.data)}</Mono>,
-                span: 'all',
-              },
-              report.data.manifestDigest
-                ? {
-                    label: D.accept.manifestDigest,
-                    value: <CopyText value={report.data.manifestDigest} />,
-                  }
-                : false,
-              report.data.planDigest
-                ? { label: D.accept.planDigest, value: <CopyText value={report.data.planDigest} /> }
-                : false,
-              {
-                label: D.accept.reportDigest,
-                value: <CopyText value={report.data.reportDigest} />,
-              },
-              { label: D.accept.acceptedBy, value: <Person name={report.data.acceptedBy} /> },
-              { label: D.accept.acceptedAt, value: <Time value={report.data.acceptedAt} /> },
-              ...acceptanceSignoffItems(report.data),
-            ]}
-          />
-          <AcceptanceReportSnapshot env={env} report={report.data} showWaivers={false} />
-        </>
-      )}
-
-      {(project.waivers ?? []).length > 0 && (
-        <>
-          <SectionTitle>{D.accept.waivers}</SectionTitle>
-          <DataTable
-            variant="inset"
-            columns={[
-              {
-                key: 'step',
-                title: D.accept.waiverCols.step,
-                width: 160,
-                ellipsis: true,
-                render: (_, r) => (
-                  <StepName env={env} scenario={project.scenario} step={r.stepKey} />
-                ),
-              },
-              {
-                key: 'item',
-                title: D.accept.waiverCols.item,
-                render: (_, r) => <CopyText value={r.planItemId} head={5} tail={3} />,
-                width: 120,
-              },
-              { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
-              {
-                key: 'actor',
-                title: D.accept.waiverCols.actor,
-                width: 104,
-                render: (_, r) => <Person name={r.actorName || r.actorId} />,
-              },
-              {
-                key: 'at',
-                title: D.accept.waiverCols.at,
-                width: TIME_WIDTH,
-                render: (_, r) => <Time value={r.createdAt} />,
-              },
-            ]}
-            data={project.waivers ?? []}
-            rowKey={(r) => r.id}
-            query={LOADED}
-            empty={{ title: msg.common.empty }}
-          />
-        </>
+      {report.error ? (
+        <ErrorState error={report.error} onRetry={() => void report.refetch()} />
+      ) : report.isLoading ? (
+        <Loading rows={2} />
+      ) : report.data ? (
+        <AcceptanceReportView report={report.data} />
+      ) : (
+        <WaiverTable env={env} scenario={project.scenario} rows={project.waivers ?? []} />
       )}
 
       {signOpen && canSign && (

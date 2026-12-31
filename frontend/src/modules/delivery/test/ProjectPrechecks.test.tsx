@@ -838,6 +838,7 @@ describe('工程命令拒绝与服务端状态', () => {
 describe('已验收回滚和封存报告', () => {
   const report = {
     id: 'report-id',
+    planDigest: 'digest',
     projectId: 'p1',
     envId: 'lab',
     version: '1.0.0',
