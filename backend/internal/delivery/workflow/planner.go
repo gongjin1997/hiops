@@ -291,7 +291,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			item.ArtifactRef, item.ArtifactDigest = firstArtifact(svc), svcDigest
 			if hasLive {
 				item.FromVersion = live.Version
-				if !planned {
+				if planned {
+					item.FromRevision = deploymentRevision(live)
+				} else {
 					item.useRunningSettings(live)
 				}
 			}

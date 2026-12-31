@@ -29,6 +29,80 @@ func staleSource(it PlanItem, reason string) error {
 	return &GateError{Status: http.StatusConflict, Message: fmt.Sprintf("%s [%s] %s，请重新规划", it.ServiceName, it.TargetKey, reason)}
 }
 
+// 只比较交付结果。健康检查和外部变更确认也会写台账，不应让工程失效。
+func deploymentRevision(e site.LiveInventoryEntry) string {
+	data, _ := json.Marshal([]any{e.TargetKind, e.VersionID, e.Version, e.ArtifactDigest, e.ParamSnapshotDigest, e.Port, e.RunningReplicas, e.RunningSpec, e.LastExecutionID})
+	return store.SHA256Hex(data)
+}
+
+// 新增、重装、升级和扩容的判断都依赖当时的台账。按本次目标批量查，空摘要表示实例应当不存在。
+// 预览不加锁。受理时内核已取得执行目标锁，再核对一次以覆盖等待期间完成的其他工程。
+func (p Project) changedSource(ctx context.Context, tx *sql.Tx, items []PlanItem, lock bool) (*PlanItem, error) {
+	if !p.plansTargets() {
+		return nil, nil
+	}
+	var selected []*PlanItem
+	for i := range items {
+		it := &items[i]
+		if it.TargetKind == "external" || it.Action == ActionRemove || it.Waived {
+			continue
+		}
+		if !needsExecution(*it) && !(it.Action == ActionSkip && !it.Warning && !p.PlanFrozen) {
+			continue
+		}
+		selected = append(selected, it)
+	}
+	live, err := p.planSources(ctx, tx, selected, lock)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range selected {
+		var revision string
+		if v := live[instanceKey{it.ServiceName, it.TargetKey}]; v != nil {
+			revision = deploymentRevision(*v)
+		}
+		if revision != it.FromRevision {
+			return it, nil
+		}
+	}
+	return nil, nil
+}
+
+// 安装、升级、扩容和回滚都按实例核对，同一顺序取得行锁。
+func (p Project) planSources(ctx context.Context, tx *sql.Tx, items []*PlanItem, lock bool) (map[instanceKey]*site.LiveInventoryEntry, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	services, targets := make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
+	for i, it := range items {
+		services[i], targets[i] = it.ServiceName, it.TargetKey
+	}
+	query := `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,artifact_digest,param_snapshot_digest,port,running_replicas,running_spec,last_execution_id
+ FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
+ AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[],$4::text[]))
+ ORDER BY service_name,target_key`
+	if lock {
+		query += " FOR SHARE"
+	}
+	live := make(map[instanceKey]*site.LiveInventoryEntry, len(items))
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var e site.LiveInventoryEntry
+		var spec []byte
+		if err := row.Scan(&e.ServiceName, &e.TargetKey, &e.TargetKind, &e.VersionID, &e.Version, &e.PreviousVersionID, &e.PreviousVersion, &e.ArtifactDigest, &e.ParamSnapshotDigest, &e.Port, &e.RunningReplicas, &spec, &e.LastExecutionID); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(spec, &e.RunningSpec); err != nil {
+			return err
+		}
+		live[instanceKey{e.ServiceName, e.TargetKey}] = &e
+		return nil
+	}, query, p.EnvID, p.Product, services, targets)
+	if err != nil {
+		return nil, err
+	}
+	return live, nil
+}
+
 // For removal the item's version denotes the version being uninstalled.
 // The project retains its upgrade target. This also keeps B11 groups, script
 // registration, artifact staging and retries partitioned by live version ID.
@@ -329,54 +403,28 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	if len(items) == 0 {
 		return nil
 	}
-	services, targets := make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
-	for i, it := range items {
-		services[i], targets[i] = it.ServiceName, it.TargetKey
-	}
-	type source struct {
-		kind              string
-		current, previous planVersionRef
-		replicas, port    int
-		spec              map[string]string
-	}
-	locked := make(map[instanceKey]source, len(items))
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var k instanceKey
-		var v source
-		var raw []byte
-		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label, &v.port, &v.replicas, &raw); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &v.spec); err != nil {
-			return err
-		}
-		delete(v.spec, "image")
-		locked[k] = v
-		return nil
-	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,port,running_replicas,running_spec
- FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
- AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
- ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
+	locked, err := p.planSources(ctx, tx, items, true)
 	if err != nil {
 		return planWriteError()
 	}
 	sources := version.Labels{}
 	for _, it := range items {
 		v, ok := locked[instanceKey{it.ServiceName, it.TargetKey}]
-		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
+		if !ok || v.Version != it.FromVersion || v.TargetKind != it.TargetKind {
 			return staleSource(*it, "回滚来源已改变")
 		}
-		if v.port != it.Port || max(1, v.replicas) != it.Replicas || len(v.spec) != len(it.Spec) || !version.ResourceSpecMatches(v.spec, it.Spec) {
+		delete(v.RunningSpec, "image")
+		if v.Port != it.Port || max(1, v.RunningReplicas) != it.Replicas || len(v.RunningSpec) != len(it.Spec) || !version.ResourceSpecMatches(v.RunningSpec, it.Spec) {
 			return staleSource(*it, "回滚前现网副本数或资源规格已变化")
 		}
-		sources.Add(v.current.id, v.current.label)
+		sources.Add(v.VersionID, v.Version)
 		if p.TargetVersionID != "" {
 			if it.ToVersionID != p.TargetVersionID {
 				return planChanged()
 			}
 			continue
 		}
-		if v.previous != (planVersionRef{it.ToVersionID, it.ToVersion}) {
+		if v.PreviousVersionID != it.ToVersionID || v.PreviousVersion != it.ToVersion {
 			return staleSource(*it, "上一版本已改变")
 		}
 	}

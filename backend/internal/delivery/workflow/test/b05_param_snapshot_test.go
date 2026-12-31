@@ -392,6 +392,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 
 	// Model a failed deployment, including the concrete target. A successful
 	// target with a failed plan item is conflicting evidence, not a retry.
+	// A failed target also leaves the preceding successful deployment in inventory.
+	for _, previous := range liveResp.Items {
+		if previous.ServiceName == "cfg-core" && previous.TargetKey == h.Agents[0].Name {
+			h.SeedInventory(t, previous)
+		}
+	}
 	planExec(t, h.DB, `UPDATE exec_targets SET status='failed',external_ref='' WHERE target_key=$2 AND step_id IN
  (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name)
 	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name); err != nil {

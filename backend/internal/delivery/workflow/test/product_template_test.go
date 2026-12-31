@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
@@ -577,16 +579,40 @@ func TestDeliveryHostOwnerPostgres(t *testing.T) {
 	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key=$2`, h.EnvID, host)
 	check(true)
 
+	// 另一个工程已经完成同产品的首次安装。即使预检通过也不能沿用原先的“首次安装”。
+	same := site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: "api", TargetKey: host, VersionID: pv.ID, Version: pv.Version, LastExecutionID: "newer-run"}
+	h.SeedInventory(t, same)
+	check(true)
+	review := func(id string, stale bool) {
+		t.Helper()
+		var p workflow.Project
+		h.API("GET", base+"/delivery/projects/"+id, nil, 200, &p)
+		if p.NeedsReplan != stale {
+			t.Errorf("%s needsReplan=%t, want %t", id, p.NeedsReplan, stale)
+		}
+	}
+	review(plan.ProjectID, true)
+	reinstall := makeRegressionPlan(t, h, pv, "覆盖安装", workflow.ScenarioDeploy)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET last_check_status='passed',last_check_at=now(),updated_at=now() WHERE environment_id=$1 AND product=$2`, h.EnvID, pv.Product)
+	review(reinstall.ProjectID, false)
+	same.LastExecutionID = "another-run"
+	h.SeedInventory(t, same)
+	review(reinstall.ProjectID, true)
+	h.API("POST", url+"start", map[string]any{}, 422, nil)
+	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name='api' AND target_key=$3`, h.EnvID, pv.Product, host)
+	review(reinstall.ProjectID, true)
+	review(plan.ProjectID, false)
+	check(true)
 	// 在内核取得实例锁后制造冲突。事务撤销也必须清除新执行、快照和锁。
-	conflict := func(action string) {
+	conflict := func(action, product string) {
 		t.Helper()
 		planExec(t, h.DB, `CREATE OR REPLACE FUNCTION claim_host_service() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
  INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key)
- VALUES(NEW.environment_id,'another',NEW.service_name,NEW.target_key);
+ VALUES(NEW.environment_id,TG_ARGV[0],NEW.service_name,NEW.target_key);
  RETURN NEW;
  END $$;
- CREATE TRIGGER late_host_owner AFTER INSERT ON exec_target_locks FOR EACH ROW EXECUTE FUNCTION claim_host_service()`)
+ CREATE TRIGGER late_host_owner AFTER INSERT ON exec_target_locks FOR EACH ROW EXECUTE FUNCTION claim_host_service(`+pq.QuoteLiteral(product)+`)`)
 		before := planState(t, h)
 		h.API("POST", url+action, map[string]any{}, 409, nil)
 		if after := planState(t, h); after != before {
@@ -594,7 +620,8 @@ func TestDeliveryHostOwnerPostgres(t *testing.T) {
 		}
 		planExec(t, h.DB, `DROP TRIGGER late_host_owner ON exec_target_locks`)
 	}
-	conflict("start")
+	conflict("start", "another")
+	conflict("start", pv.Product)
 	start := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
 	var valid bool
 	if err := h.DB.QueryRow(`SELECT
@@ -605,7 +632,8 @@ func TestDeliveryHostOwnerPostgres(t *testing.T) {
 	if first := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second); first.Status != workflow.StatusFailed {
 		t.Fatalf("status=%s", first.Status)
 	}
-	conflict("retry")
+	conflict("retry", "another")
+	conflict("retry", pv.Product)
 	runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{})
 	done := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second)
 	if done.Status != workflow.StatusPendingAcceptance || done.ExecutionRunID != start.ExecutionRunID {

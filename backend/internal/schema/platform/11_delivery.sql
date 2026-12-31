@@ -287,6 +287,7 @@ CREATE TABLE delivery_v2_plan_items (
  target_kind text NOT NULL DEFAULT 'host' CHECK (target_kind IN ('host','container','database','external')),
  action text NOT NULL CHECK (action IN ('install','upgrade','skip','scale_out','check','rollback','remove')),
  from_version text NOT NULL DEFAULT '',
+ from_revision text NOT NULL DEFAULT '',
  to_version text NOT NULL DEFAULT '',
  to_version_id text NOT NULL DEFAULT '',
  tier text NOT NULL DEFAULT 'M3',

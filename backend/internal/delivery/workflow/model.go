@@ -189,6 +189,7 @@ type PlanInput struct {
 	Action             string            `json:"action" label:"计划动作"`
 	Reinstall          bool              `json:"reinstall,omitempty" label:"是否重装已有实例"`
 	FromVersion        string            `json:"fromVersion,omitempty" label:"当前版本"`
+	FromRevision       string            `json:"fromRevision,omitempty" label:"规划时的现网实例摘要"`
 	ToVersion          string            `json:"toVersion,omitempty" label:"目标版本"`
 	ToVersionID        string            `json:"toVersionId,omitempty" label:"目标版本编号"`
 	Tier               string            `json:"tier" label:"部署层级"`

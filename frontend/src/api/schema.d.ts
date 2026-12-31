@@ -2815,6 +2815,7 @@ export interface PlanItem {
   executionStatus: string;
   executionStepId?: string;
   finishedAt?: string;
+  fromRevision?: string;
   fromVersion?: string;
   id: string;
   lastError?: string;

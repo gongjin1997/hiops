@@ -270,6 +270,15 @@ func (s *Service) submitDeploymentTx(ctx context.Context, tx *sql.Tx, p Project,
 			return Project{}, err
 		}
 	}
+	scope := d.items
+	if d.command == "retry" {
+		scope = d.work
+	}
+	if it, err := p.changedSource(ctx, tx, scope, true); err != nil {
+		return Project{}, planWriteError()
+	} else if it != nil {
+		return Project{}, staleSource(*it, "现网实例已变化")
+	}
 	writeError := planWriteError()
 	if reuse {
 		writeError = retryUncertain(run.ID)

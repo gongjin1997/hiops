@@ -206,16 +206,31 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			return projectGate{issues: []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}}
 		}
 		check(p.TargetVersionID, p.TargetVersion)
+		// 前面读取参数或预检失败会使当前事务失效，不能用接下来的查询错误覆盖原始原因。
+		readFailure := func() projectGate {
+			if len(result.issues) == 0 {
+				result.issues = precheckReadError()
+			}
+			return result
+		}
+		reviewPlan := !p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped
+		if !lock && reviewPlan {
+			if it, err := p.changedSource(ctx, tx, items, false); err != nil {
+				return readFailure()
+			} else if it != nil {
+				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Target: it.ServiceName, Message: fmt.Sprintf("%s [%s] 的现网实例已变化，请重新生成计划", it.ServiceName, it.TargetKey)})
+			}
+		}
 		if p.Scenario == ScenarioUpgrade && !p.PlanFrozen {
 			if changed, err := s.changedSkippedContainers(ctx, tx, p, items, lock); err != nil {
-				result.issues = append(result.issues, precheckReadError()...)
+				return readFailure()
 			} else if changed {
 				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Message: "原计划跳过的容器清单或参数已变化，请重新生成计划"})
 			}
 		}
-		if reviewParams && (!p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped) {
+		if reviewParams && reviewPlan {
 			if changed, err := changedManifest(ctx, tx, p); err != nil {
-				result.issues = append(result.issues, precheckReadError()...)
+				return readFailure()
 			} else if changed {
 				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Message: "生效容器清单已变化，请重新生成计划"})
 			}

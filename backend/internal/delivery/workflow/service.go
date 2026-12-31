@@ -1260,7 +1260,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
 		var specRaw, checks []byte
 		if err := rows.Scan(
 			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, pq.Array(&it.DiffCategories),
-			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.TemplateRef, &it.TemplateDigest, &it.TemplateVersion, &it.ScriptName,
+			&it.FromVersion, &it.FromRevision, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.TemplateRef, &it.TemplateDigest, &it.TemplateVersion, &it.ScriptName,
 			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Port, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&checks, &it.ExecutionID, &it.ExecutionStepID, &it.ParamSnapshotID, &it.AttemptCount,
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &it.WaivedAt, &it.LastError, &it.DurationMS, &it.Reason, &it.ManualRollback, &it.Warning, &it.StartedAt, &it.FinishedAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
@@ -1277,7 +1277,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
 		}
 		return json.Unmarshal(specRaw, &it.Spec)
 	}, `SELECT id, project_id, environment_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
- from_version, to_version, to_version_id, tier, depends_on, template_ref,template_digest, template_version, script_name,
+ from_version, from_revision, to_version, to_version_id, tier, depends_on, template_ref,template_digest, template_version, script_name,
  manifest_revision_id, render_digest, artifact_ref, artifact_digest,
  port, replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, coalesce(param_snapshot_id,''), attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, manual_rollback, plan_warning, started_at, finished_at, plan_issue, rollback_timeout_seconds
