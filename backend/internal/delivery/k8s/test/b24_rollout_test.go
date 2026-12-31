@@ -83,8 +83,8 @@ func bindRollout(t *testing.T, h *sampleproduct.ClusterHarness, run, step string
 	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,param_snapshot_id)
  VALUES($1,$2,'rollout','rollout','deploy','running',$3,$1)`, project, h.EnvID, run)
 	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES($1,$1,$2,$3)`, project, digest, enc)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,to_version_id,to_version,manifest_revision_id,replicas,spec)
- VALUES($1,$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,$5,$6,$7,$8,$9)`, project, h.EnvID, run, step, in.VersionID, in.Version, in.ManifestRevisionID, max(in.Replicas, 1), in.Spec)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,to_version_id,to_version,manifest_revision_id,replicas,spec,param_snapshot_id)
+ VALUES($1,$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,$5,$6,$7,$8,$9,$1)`, project, h.EnvID, run, step, in.VersionID, in.Version, in.ManifestRevisionID, max(in.Replicas, 1), in.Spec)
 }
 
 type observedRollout struct {

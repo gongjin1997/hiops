@@ -1547,7 +1547,7 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 	for _, phase := range []string{"failed", "running"} {
 		t.Run(phase, func(t *testing.T) {
 			run, err := svc.CreateRun(ctx, execution.CreateRunRequest{
-				EnvID: "main", Kind: execution.KindDeliveryPlan, SourceRef: phase, Name: "依赖校验", Actor: "admin",
+				EnvID: "main", Kind: execution.KindDeliveryPlan, SourceRef: phase, ServiceName: "app", Name: "依赖校验", Actor: "admin",
 				Steps: []execution.StepSpec{
 					{Key: "boot", Name: "启动缓存", ExecutorType: "startStep"},
 					{Key: "serve", Name: "启动应用", ExecutorType: "startStep", DependsOn: []string{"boot"}},
@@ -1558,7 +1558,10 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 			}
 			f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES ($1,'main',$1,'example','deploy','running',$2)`, phase, run.ID)
-			// startStep expands to an external control target, never a host.
+			targets := run.Steps[1].Targets
+			if len(targets) != 1 || targets[0].TargetKind != execution.TargetExternal || targets[0].TargetKey != "control:serve" || targets[0].ServiceName != "app" {
+				t.Fatal("下游执行目标与计划实例不一致")
+			}
 			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_kind,target_key,action,execution_id,execution_step_id)
  VALUES($1,$1,'main','app','external','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
 			f.sql(`UPDATE exec_steps SET status=$2 WHERE id=$1`, run.Steps[0].ID, phase)
