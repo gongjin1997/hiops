@@ -248,20 +248,6 @@ it('未核实修订时只能以已存参数另存，另存错误保留字段路�
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 
-it('导入文件的内容不对时，写出服务端指出的字段', async () => {
-  mount('templates', (path) =>
-    path.endsWith('/import') ? failure('parameters[0].defaultValue') : undefined,
-  )
-  const data = {
-    formatVersion: 1,
-    template: { name: '模板', version: '1', parameters: [params[0]], steps: [{ key: 'a' }] },
-  }
-  const file = { text: async () => JSON.stringify(data) }
-  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [file] } })
-  await screen.findByText(/parameters\[0\].defaultValue/)
-  expect(sent[0].body).toEqual(data)
-})
-
 it('必填布尔不静默填否，显式 false 满足必填并覆盖 true', async () => {
   mount(stack, (path) =>
     path === detail

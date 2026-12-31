@@ -241,3 +241,13 @@ it('导入后步骤被拒绝，改正并再次确认版本时保留新的说明'
   expect(writes()[1].path).toBe('/deploy/templates/t/versions')
   expect(at()).toBe('apps/templates/t/edit')
 })
+
+it('预览返回文件错误时列明字段且不加载错误草稿', async () => {
+  const { answer, writes } = mount({ fresh: true })
+  const problem = 'parameters[0].defaultValue'
+  answer('POST ' + preview, refuse(422, '校验未通过', { [problem]: '布尔值填写有误' }))
+  await upload()
+  await screen.findByText(/parameters\[0\].defaultValue.*布尔值填写有误/)
+  expect(writes().map((call) => call.path)).toEqual([preview])
+  expect(screen.queryByDisplayValue(source.template.name)).toBeNull()
+})
