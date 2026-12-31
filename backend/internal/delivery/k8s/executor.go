@@ -265,14 +265,12 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 
 	// Truly asynchronous return: persist rollout receipt so Query polls readiness across
 	// parallel M3 services and platform restarts!
-	rolloutTimeout := time.Duration(in.RolloutTimeoutSeconds) * time.Second
-	if rolloutTimeout <= 0 {
-		rolloutTimeout = time.Duration(cluster.RolloutTimeoutSeconds) * time.Second
+	// 服务或模板可以缩短等待时间，不能延长集群上限。派发后轮询使用同一截止时间。
+	seconds := cluster.RolloutTimeoutSeconds
+	if in.RolloutTimeoutSeconds > 0 {
+		seconds = min(seconds, in.RolloutTimeoutSeconds)
 	}
-	if rolloutTimeout <= 0 {
-		rolloutTimeout = 180 * time.Second
-	}
-	receipt.DeadlineUnixMilli = time.Now().Add(rolloutTimeout).UnixMilli()
+	receipt.DeadlineUnixMilli = time.Now().Add(time.Duration(seconds) * time.Second).UnixMilli()
 	rawReceipt, _ := json.Marshal(receipt)
 	return execution.DispatchResult{
 		Done:        false,

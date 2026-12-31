@@ -277,6 +277,7 @@ export const admin = {
       imageRegistryHost: '镜像仓库改写主机',
       imageRegistryHostPlaceholder: '如 registry.internal.example.com',
       rolloutTimeout: '滚动发布等待上限（秒）',
+      rolloutTimeoutHint: '从提交清单后开始计时。服务或模板步骤的等待时间更短时，以较短的为准。',
       bearerToken: 'Bearer 令牌（只写不读）',
       caCert: '集群 CA 证书（PEM）',
       allowInsecure: '跳过 TLS 证书校验（仅内网测试）',

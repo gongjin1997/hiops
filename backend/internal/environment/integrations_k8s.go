@@ -32,6 +32,21 @@ type K8sClusterConfig struct {
 	AllowInsecureTLS      bool   `json:"allowInsecureTls,omitempty"`
 }
 
+// 保存和读取使用相同的命名空间与滚动等待上限。
+func (cfg *K8sClusterConfig) normalizeRollout() error {
+	cfg.Namespace = strings.TrimSpace(cfg.Namespace)
+	if cfg.Namespace == "" {
+		cfg.Namespace = "default"
+	}
+	if cfg.RolloutTimeoutSeconds < 0 || cfg.RolloutTimeoutSeconds > 86400 {
+		return newEnvValidationError("config.rolloutTimeoutSeconds", "滚动发布等待上限须为 1 至 86400 秒")
+	}
+	if cfg.RolloutTimeoutSeconds == 0 {
+		cfg.RolloutTimeoutSeconds = 600
+	}
+	return nil
+}
+
 // K8sClusterSecret stores encrypted Kubernetes cluster credentials in env_integrations.secret_enc (writeOnly).
 type K8sClusterSecret struct {
 	BearerToken   string `json:"bearerToken,omitempty"`
@@ -182,11 +197,8 @@ func validateK8sClusterIntegration(
 		}
 	}
 
-	if cfg.Namespace == "" {
-		cfg.Namespace = "default"
-	}
-	if cfg.RolloutTimeoutSeconds <= 0 {
-		cfg.RolloutTimeoutSeconds = 180
+	if err := cfg.normalizeRollout(); err != nil {
+		return nil, nil, err
 	}
 	if cfg.CACertPEM != "" {
 		pool := x509.NewCertPool()
@@ -244,22 +256,16 @@ func validateK8sClusterIntegration(
 
 func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, error) {
 	var cfg K8sClusterConfig
-	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
+	if err := json.Unmarshal(row.configRaw, &cfg); err != nil || cfg.normalizeRollout() != nil {
 		return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群配置损坏")
 	}
 	res := ResolvedK8sCluster{
 		APIServer:             strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/"),
-		Namespace:             strings.TrimSpace(cfg.Namespace),
+		Namespace:             cfg.Namespace,
 		CACertPEM:             cfg.CACertPEM,
 		ImageRegistryHost:     strings.TrimSpace(cfg.ImageRegistryHost),
 		RolloutTimeoutSeconds: cfg.RolloutTimeoutSeconds,
 		AllowInsecureTLS:      cfg.AllowInsecureTLS,
-	}
-	if res.Namespace == "" {
-		res.Namespace = "default"
-	}
-	if res.RolloutTimeoutSeconds <= 0 {
-		res.RolloutTimeoutSeconds = 180
 	}
 	if len(row.secretEnc) > 0 {
 		plain, err := keyring.OpenCredential(credKey, IntegrationSecretOwner(row.scope, row.kind), row.secretEnc)

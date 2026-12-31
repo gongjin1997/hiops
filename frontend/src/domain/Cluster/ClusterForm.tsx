@@ -23,6 +23,7 @@ import KC from './messages.json'
 import s from './cluster.module.css'
 
 const K = msg.admin.env.k8s
+const defaultRolloutSeconds = 600
 const C = msg.admin.common
 
 interface K8sFormVals {
@@ -60,7 +61,7 @@ export function ClusterForm({
     apiServer: '',
     namespace: String(cfg.namespace ?? 'default'),
     imageRegistryHost: String(cfg.imageRegistryHost ?? ''),
-    rolloutTimeoutSeconds: Number(cfg.rolloutTimeoutSeconds ?? 600) || 600,
+    rolloutTimeoutSeconds: Number(cfg.rolloutTimeoutSeconds) || defaultRolloutSeconds,
     allowInsecureTls: Boolean(cfg.allowInsecureTls),
     caCertPem: '',
     bearerToken: '',
@@ -82,7 +83,7 @@ export function ClusterForm({
         apiServer: kubeconfig ? '' : vals.apiServer?.trim() || cfg.apiServer || '',
         namespace: vals.namespace.trim(),
         imageRegistryHost: vals.imageRegistryHost.trim(),
-        rolloutTimeoutSeconds: vals.rolloutTimeoutSeconds || 600,
+        rolloutTimeoutSeconds: vals.rolloutTimeoutSeconds ?? defaultRolloutSeconds,
         allowInsecureTls: vals.allowInsecureTls ?? initial.allowInsecureTls,
         caCertPem: kubeconfig ? '' : vals.caCertPem?.trim() || cfg.caCertPem || '',
       },
@@ -221,8 +222,8 @@ export function ClusterForm({
       <Form.Item name="imageRegistryHost" label={K.imageRegistryHost}>
         <Input placeholder={K.imageRegistryHostPlaceholder} />
       </Form.Item>
-      <Form.Item name="rolloutTimeoutSeconds" label={K.rolloutTimeout}>
-        <NumberInput min={30} max={7200} />
+      <Form.Item name="rolloutTimeoutSeconds" label={K.rolloutTimeout} extra={K.rolloutTimeoutHint}>
+        <NumberInput min={1} max={86400} precision={0} />
       </Form.Item>
       {!!error && <Notice type="error">{KC.operationFailed}</Notice>}
       {!error && !dirty && test && test.testedAt === data.lastTestedAt && (

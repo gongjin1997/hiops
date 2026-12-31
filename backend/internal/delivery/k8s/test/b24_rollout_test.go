@@ -11,6 +11,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -112,6 +113,58 @@ func newRolloutHarness(t *testing.T, serverURL string) *sampleproduct.ClusterHar
 		"credentials": map[string]any{"bearerToken": "test-only"},
 	}, http.StatusOK, nil)
 	return h
+}
+
+func TestContainerRolloutLimitPostgres(t *testing.T) {
+	cluster := sampleproduct.NewKubernetes(t, "test-only")
+	h := newRolloutHarness(t, cluster.URL())
+	executor, ok := h.Server.Execution.Registry.Get("containerDeploy")
+	if !ok {
+		t.Fatal("missing containerDeploy")
+	}
+	var input step.ContainerDeploy
+	if err := json.Unmarshal(rolloutInput(t, h, manifestV1), &input); err != nil {
+		t.Fatal(err)
+	}
+	check := func(run string, service, want int) {
+		t.Helper()
+		input.RolloutTimeoutSeconds = service
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now().UnixMilli()
+		result, q, err := dispatchRollout(t, executor, h.EnvID, run, raw)
+		if err != nil || result.Done {
+			t.Fatalf("%s: dispatch done=%v err=%v", run, result.Done, err)
+		}
+		var receipt struct {
+			Deadline int64 `json:"deadlineUnixMilli"`
+		}
+		if err := json.Unmarshal(q.Receipt, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		issued := receipt.Deadline - int64(want)*1000
+		if issued < start || issued > time.Now().UnixMilli() {
+			t.Errorf("%s: want %d seconds from dispatch, got %d ms from start", run, want, receipt.Deadline-start)
+		}
+	}
+	check("omitted", 0, 600)
+	set := func(limit, status int) {
+		t.Helper()
+		h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster", map[string]any{
+			"enabled": true, "config": map[string]any{"apiServer": cluster.URL(), "namespace": "b24-ns", "rolloutTimeoutSeconds": limit},
+		}, status, nil)
+	}
+	set(30, http.StatusOK)
+	check("cluster", 0, 30)
+	check("short-step", 3, 3)
+	check("product-default", 600, 30)
+	set(15, http.StatusOK)
+	check("redispatch", 600, 15)
+	set(-1, http.StatusUnprocessableEntity)
+	set(86401, http.StatusUnprocessableEntity)
+	check("unchanged", 0, 15)
 }
 
 // The kernel starts its timer before Dispatch. Kubernetes starts its rollout
