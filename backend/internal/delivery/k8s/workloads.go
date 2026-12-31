@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"hiops/internal/deploy/step"
@@ -31,8 +30,7 @@ func ownerOf(doc map[string]any) resourceOwner {
 }
 
 type workloadReader struct {
-	client   *http.Client
-	cluster  environment.ResolvedK8sCluster
+	client   resourceClient
 	owner    resourceOwner
 	revision string
 }
@@ -54,8 +52,8 @@ const changedWorkload = httpx.Rejection("集群对象归属或修订已变化，
 
 func (r workloadReader) read(ctx context.Context, w TrackedWorkload) (WorkloadStatus, error) {
 	var state WorkloadStatus
-	doc, ok, err := getResource(ctx, r.client, r.cluster, w.Kind, w.Namespace, w.Name)
-	if err != nil || !ok {
+	doc, err := r.client.get(ctx, w.Kind, w.Namespace, w.Name)
+	if err != nil || doc == nil {
 		return state, err
 	}
 	meta, _ := doc["metadata"].(map[string]any)
@@ -99,11 +97,11 @@ func (r workloadReader) read(ctx context.Context, w TrackedWorkload) (WorkloadSt
 
 // 集群读取失败时保留轮询，直至恢复或达到工程设置的超时。多对象服务优先用可扩容的工作负载登记台账。
 func (r *k8sRolloutReceipt) readiness(ctx context.Context, cluster environment.ResolvedK8sCluster) (bool, error, *LiveWorkloadSpec) {
-	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
+	client, err := newResourceClient(cluster, 15*time.Second)
 	if err != nil {
 		return false, nil, nil
 	}
-	reader := workloadReader{client, cluster, resourceOwner{r.EnvID, r.Product, r.ServiceName}, r.RevisionID}
+	reader := workloadReader{client, resourceOwner{r.EnvID, r.Product, r.ServiceName}, r.RevisionID}
 	var primary *LiveWorkloadSpec
 	ready := len(r.Workloads) > 0
 	for _, w := range r.Workloads {
@@ -189,11 +187,11 @@ func (s WorkloadSource) Read(ctx context.Context, db *sql.DB, credentialKey, tar
 	if !ok {
 		return out, httpx.Rejection("当前环境尚未配置已启用的 Kubernetes 集群集成")
 	}
-	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
+	client, err := newResourceClient(cluster, 15*time.Second)
 	if err != nil {
 		return out, err
 	}
-	reader := workloadReader{client, cluster, resourceOwner{s.EnvID, s.Product, s.Service}, snap.RevisionID}
+	reader := workloadReader{client, resourceOwner{s.EnvID, s.Product, s.Service}, snap.RevisionID}
 	for i, item := range out.Items {
 		a := item.Applied
 		state, err := reader.read(ctx, TrackedWorkload{Kind: a.Kind, Namespace: a.Namespace, Name: a.Name, DesiredReplicas: a.DesiredReplicas})

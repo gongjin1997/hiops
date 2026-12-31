@@ -298,7 +298,7 @@ func (r *k8sRolloutReceipt) output(live *LiveWorkloadSpec) json.RawMessage {
 func readRollout(req execution.QueryRequest) (k8sRolloutReceipt, containerDeployStepInput, bool) {
 	var r k8sRolloutReceipt
 	in, err := parseContainerStep(req.StepInput)
-	if err != nil || json.Unmarshal(req.Receipt, &r) != nil ||
+	if err != nil || decodeObjects(req.Receipt, &r) != nil ||
 		r.EnvID == "" || r.EnvID != req.EnvID || r.RunID == "" || r.RunID != req.RunID ||
 		r.TargetID == "" || r.TargetID != req.TargetID || r.AttemptNo <= 0 || r.AttemptNo != req.AttemptNo ||
 		req.TargetKind != execution.TargetContainer || req.TargetKey != step.ContainerTargetKey(r.Product, r.ServiceName) ||

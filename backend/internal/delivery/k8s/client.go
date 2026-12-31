@@ -111,21 +111,21 @@ func ApplyRenderedObjects(
 	prevDocs []map[string]any,
 	defaultNS string,
 ) (submitted []SubmittedObject, workloads []TrackedWorkload, rolledBack bool, applyErr error) {
-	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	c, err := newResourceClient(cluster, 20*time.Second)
 	if err != nil {
 		return nil, nil, false, err
 	}
 	versions := make([]*objectVersion, len(docs))
 	for i, doc := range docs {
 		kind, ns, name := docIdentity(doc, defaultNS)
-		versions[i], err = readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
+		versions[i], err = c.readOwnedVersion(ctx, kind, ns, name, doc)
 		if err != nil {
 			return nil, nil, false, err
 		}
 	}
 	for i, doc := range docs {
 		kind, ns, name := docIdentity(doc, defaultNS)
-		applied, err := writeResource(ctx, client, cluster, kind, ns, name, doc, versions[i])
+		applied, err := c.writeResource(ctx, kind, ns, name, doc, versions[i])
 		var confirmed *objectVersion
 		if err == nil {
 			confirmed, err = inspectVersion(applied, doc, kind, ns, name)
@@ -178,7 +178,7 @@ func RollbackServiceObjects(
 	if len(submitted) != len(currentDocs) {
 		return false, errors.New("集群写入回执不完整，已保留现场")
 	}
-	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	c, err := newResourceClient(cluster, 20*time.Second)
 	if err != nil {
 		return false, err
 	}
@@ -192,7 +192,7 @@ func RollbackServiceObjects(
 		key := docKey(kind, ns, name)
 		old := previous[key]
 		written := submitted[i]
-		version, err := readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
+		version, err := c.readOwnedVersion(ctx, kind, ns, name, doc)
 		if err == nil {
 			switch {
 			case written.Key != key || written.Definition == "":
@@ -202,9 +202,9 @@ func RollbackServiceObjects(
 			case version == nil || version.definition != written.Definition:
 				err = fmt.Errorf("资源 %s 在下发后已变化，请核对现场", key)
 			case old != nil && ownerOf(old) == ownerOf(doc):
-				_, err = writeResource(ctx, client, cluster, kind, ns, name, old, version)
+				_, err = c.writeResource(ctx, kind, ns, name, old, version)
 			case old == nil && written.Created:
-				err = deleteOwnedResource(ctx, client, cluster, kind, ns, name, version)
+				err = c.deleteOwnedResource(ctx, kind, ns, name, version)
 			default:
 				err = fmt.Errorf("资源 %s 无匹配的上次成功快照，已保留", key)
 			}
@@ -216,55 +216,102 @@ func RollbackServiceObjects(
 	return len(failures) == 0, errors.Join(failures...)
 }
 
-func getResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) (map[string]any, bool, error) {
+// resourceClient 供交付、回滚、就绪检查和漂移检查共用，所有请求使用相同的集群连接。
+type resourceClient struct {
+	http          *http.Client
+	server, token string
+}
+
+func newResourceClient(cluster environment.ResolvedK8sCluster, timeout time.Duration) (resourceClient, error) {
+	client, err := environment.BuildK8sHTTPClient(cluster, timeout)
+	return resourceClient{client, cluster.APIServer, cluster.BearerToken}, err
+}
+
+func (c resourceClient) get(ctx context.Context, kind, ns, name string) (map[string]any, error) {
+	return c.request(ctx, http.MethodGet, kind, ns, name, nil)
+}
+
+// GET 和 DELETE 遇到不存在的对象返回 nil。其他写入必须收到目标对象作为确认。
+func (c resourceClient) request(ctx context.Context, method, kind, ns, name string, doc map[string]any) (map[string]any, error) {
 	if !kubeyaml.ValidNamespace(ns) || !kubeyaml.ValidObjectName(name) {
-		return nil, false, errors.New("容器资源的名称或命名空间无效")
+		return nil, errors.New("容器资源的名称或命名空间无效")
 	}
 	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
-		return nil, false, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cluster.APIServer+coll+"/"+name, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	if cluster.BearerToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, false, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, false, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("K8s GET %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
-	}
-	out, err := decodeResource(raw, kind, ns, name)
-	return out, err == nil, err
-}
-
-// 保留原始数值。两个相邻的大整数转成 float64 后可能相等，不能据此判断规格未变。
-func decodeResource(raw []byte, kind, ns, name string) (map[string]any, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var doc map[string]any
-	if err := decoder.Decode(&doc); err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
-		return nil, errors.New("集群返回了多余的对象内容")
+	path, contentType := coll+"/"+name, "application/json"
+	switch method {
+	case http.MethodPost:
+		path = coll + "?fieldManager=hiops"
+	case http.MethodPatch:
+		path += "?fieldManager=hiops&force=true"
+		contentType = "application/apply-patch+yaml"
 	}
-	if k, n, id := docIdentity(doc, ns); k != kind || n != ns || id != name {
+	var body io.Reader
+	if doc != nil {
+		data, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.server+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if doc != nil {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && (method == http.MethodGet || method == http.MethodDelete) {
+		return nil, nil
+	}
+	const limit = 4 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit {
+		return nil, fmt.Errorf("集群返回的 %s/%s 超过 4 MiB", kind, name)
+	}
+	if resp.StatusCode == http.StatusConflict && method == http.MethodPatch && isRolloutTrackedKind(kind) {
+		return nil, fmt.Errorf("%s: %w", docKey(kind, ns, name), errWorkloadConflict)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
+	}
+	if method == http.MethodDelete {
+		return nil, nil
+	}
+	var out map[string]any
+	if err := decodeObjects(raw, &out); err != nil {
+		return nil, err
+	}
+	if k, n, id := docIdentity(out, ns); k != kind || n != ns || id != name {
 		return nil, errors.New("集群返回的对象与指定资源不一致")
 	}
-	return doc, nil
+	return out, nil
+}
+
+// 快照、回执和现场都保留原始数值。两个相邻的大整数转成 float64 后可能相等。
+func decodeObjects(raw []byte, dst any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
+		return errors.New("发现多余的对象内容")
+	}
+	return nil
 }
 
 type objectVersion struct {
@@ -275,9 +322,9 @@ type objectVersion struct {
 }
 
 // 无对象时只能创建。已有对象需同时属于当前环境、产品和服务，更新或删除均携带前置条件。
-func readOwnedVersion(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (*objectVersion, error) {
-	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-	if err != nil || !exists {
+func (c resourceClient) readOwnedVersion(ctx context.Context, kind, ns, name string, doc map[string]any) (*objectVersion, error) {
+	live, err := c.get(ctx, kind, ns, name)
+	if err != nil || live == nil {
 		return nil, err
 	}
 	return inspectVersion(live, doc, kind, ns, name)
@@ -321,12 +368,12 @@ func inspectVersion(live, doc map[string]any, kind, ns, name string) (*objectVer
 
 var errWorkloadConflict = errors.New("工作负载已变更（HTTP 409），请核对集群对象后重试")
 
-func writeResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
-	applied, err := sendResource(ctx, client, cluster, kind, ns, name, doc, version)
+func (c resourceClient) writeResource(ctx context.Context, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
+	applied, err := c.sendResource(ctx, kind, ns, name, doc, version)
 	if !errors.Is(err, errWorkloadConflict) {
 		return applied, err
 	}
-	next, readErr := readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
+	next, readErr := c.readOwnedVersion(ctx, kind, ns, name, doc)
 	if readErr != nil {
 		return nil, fmt.Errorf("%w，重新读取失败：%w", err, readErr)
 	}
@@ -334,84 +381,28 @@ func writeResource(ctx context.Context, client *http.Client, cluster environment
 		version.definition != next.definition || version.status == next.status {
 		return nil, err
 	}
-	return sendResource(ctx, client, cluster, kind, ns, name, doc, next)
+	return c.sendResource(ctx, kind, ns, name, doc, next)
 }
 
-func sendResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
-	coll, err := kubeyaml.CollectionPath(kind, ns)
-	if err != nil {
-		return nil, err
+func (c resourceClient) sendResource(ctx context.Context, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
+	if version == nil {
+		return c.request(ctx, http.MethodPost, kind, ns, name, doc)
 	}
-	method, contentType := http.MethodPost, "application/json"
-	targetURL := cluster.APIServer + coll + "?fieldManager=hiops"
-	if version != nil {
-		method, contentType = http.MethodPatch, "application/apply-patch+yaml"
-		targetURL = cluster.APIServer + coll + "/" + name + "?fieldManager=hiops&force=true"
-		// 不要将一次写入的元数据放进渲染快照。
-		meta := maps.Clone(doc["metadata"].(map[string]any))
-		meta["uid"], meta["resourceVersion"] = version.UID, version.Revision
-		doc = maps.Clone(doc)
-		doc["metadata"] = meta
-	}
-	body, err := json.Marshal(doc)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", contentType)
-	if cluster.BearerToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode == http.StatusConflict && version != nil && isRolloutTrackedKind(kind) {
-		return nil, fmt.Errorf("%s: %w", docKey(kind, ns, name), errWorkloadConflict)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
-	}
-	return decodeResource(raw, kind, ns, name)
+	// 不要将一次写入的元数据放进渲染快照。
+	meta := maps.Clone(doc["metadata"].(map[string]any))
+	meta["uid"], meta["resourceVersion"] = version.UID, version.Revision
+	doc = maps.Clone(doc)
+	doc["metadata"] = meta
+	return c.request(ctx, http.MethodPatch, kind, ns, name, doc)
 }
 
-func deleteOwnedResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, preconditions *objectVersion) error {
-	body, err := json.Marshal(map[string]any{"preconditions": preconditions})
-	if err != nil {
+func (c resourceClient) deleteOwnedResource(ctx context.Context, kind, ns, name string, preconditions *objectVersion) error {
+	if _, err := c.request(ctx, http.MethodDelete, kind, ns, name, map[string]any{"preconditions": preconditions}); err != nil {
 		return err
 	}
-	coll, err := kubeyaml.CollectionPath(kind, ns)
-	if err != nil {
+	if live, err := c.get(ctx, kind, ns, name); err != nil {
 		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, cluster.APIServer+coll+"/"+name, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cluster.BearerToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("K8s DELETE %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
-	}
-	if _, exists, err := getResource(ctx, client, cluster, kind, ns, name); err != nil {
-		return err
-	} else if exists {
+	} else if live != nil {
 		return fmt.Errorf("资源 %s/%s 删除未完成", kind, name)
 	}
 	return nil

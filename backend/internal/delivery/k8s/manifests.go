@@ -581,7 +581,7 @@ func appliedSnapshots(ctx context.Context, db *sql.DB, envID, product, service s
 		if err := rows.Scan(&snap.EnvID, &snap.Product, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &raw, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(raw, &snap.RenderedDocs); err != nil {
+		if err := decodeObjects(raw, &snap.RenderedDocs); err != nil {
 			return fmt.Errorf("解析容器应用快照失败: %w", err)
 		}
 		snap.UpdatedAt = snap.UpdatedAt.UTC()

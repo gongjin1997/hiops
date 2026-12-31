@@ -121,4 +121,17 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 		t.Errorf("expected two missing objects, got %+v", report)
 	}
 	counts(2, 1)
+
+	// 快照和现场都应保留整数以及 int-or-string 字段的类型。
+	manifest := func(number string) string {
+		return `{"kind":"Deployment","metadata":{"name":"app"},"spec":{"activeDeadlineSeconds":` + number + `}}`
+	}
+	const value = "9007199254740993"
+	exec(`UPDATE delivery_k8s_applied_snapshots SET rendered_docs=$1::jsonb WHERE service_name='app'`, "["+manifest(value)+"]")
+	for _, actual := range []string{value, "9007199254740992", `"9007199254740993"`} {
+		payload.Store(manifest(actual))
+		if got := call("app", 200); got.Drifted != (actual != value) {
+			t.Errorf("actual=%s, drift=%v", actual, got.Drifted)
+		}
+	}
 }

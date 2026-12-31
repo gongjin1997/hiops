@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -54,7 +53,7 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, product, ser
 	if !ok {
 		return K8sDriftReport{}, httpx.Rejection("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
-	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	client, err := newResourceClient(cluster, 20*time.Second)
 	if err != nil {
 		return K8sDriftReport{}, err
 	}
@@ -72,13 +71,13 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, product, ser
 		var messages []string
 		for _, expected := range snap.RenderedDocs {
 			kind, ns, name := docIdentity(expected, snap.Namespace)
-			live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
+			live, err := client.get(ctx, kind, ns, name)
 			if err != nil {
 				return K8sDriftReport{}, httpx.Rejection("读取集群对象失败，漂移检查未完成，请检查集群连接和读取权限")
 			}
 			report.CheckedObjects++
 			f := K8sDriftFinding{Product: snap.Product, ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name}
-			if !exists {
+			if live == nil {
 				f.DriftType = "object_missing"
 				f.Message = fmt.Sprintf("集群中缺少受管对象 %s/%s/%s", kind, ns, name)
 			} else if path, diff := diffManagedObject(expected, live); path != "" {
@@ -264,7 +263,7 @@ func subsetDiff(path string, expected, actual any) (string, string) {
 		}
 		return "", ""
 	default:
-		if fmt.Sprint(ev) == fmt.Sprint(actual) || reflect.DeepEqual(ev, actual) {
+		if ev == actual {
 			return "", ""
 		}
 		return path, fmt.Sprintf("期望 %v，实际 %v", ev, actual)

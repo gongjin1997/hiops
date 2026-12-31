@@ -212,3 +212,38 @@ func TestPartialApplyPreservesConcurrentEdit(t *testing.T) {
 		})
 	}
 }
+
+func TestClusterWriteRequiresMatchingReply(t *testing.T) {
+	reply := ownedWorkload("orders")
+	meta := reply["metadata"].(map[string]any)
+	meta["uid"], meta["resourceVersion"] = "uid-a", "v1"
+	data, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, body, detail string }{
+		{"wrongObject", strings.Replace(string(data), `"name":"orders"`, `"name":"different"`, 1), "不一致"},
+		{"extraObject", string(data) + "{}", "多余"},
+		{"overLimit", string(data) + strings.Repeat(" ", 4<<20), "4 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var creates atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.WriteHeader(404)
+					return
+				}
+				if r.Method != http.MethodPost || r.URL.Query().Get("fieldManager") != "hiops" {
+					t.Error("unexpected request", r.Method)
+				}
+				creates.Add(1)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer s.Close()
+			sent, tracked, rolledBack, err := k8s.ApplyRenderedObjects(t.Context(), environment.ResolvedK8sCluster{APIServer: s.URL}, []map[string]any{ownedWorkload("orders")}, nil, "lab")
+			if creates.Load() != 1 || len(sent) != 0 || len(tracked) != 0 || rolledBack || err == nil || !strings.Contains(err.Error(), tc.detail) {
+				t.Fatalf("creates=%d submitted=%d tracked=%d rollback=%v err=%v", creates.Load(), len(sent), len(tracked), rolledBack, err)
+			}
+		})
+	}
+}
