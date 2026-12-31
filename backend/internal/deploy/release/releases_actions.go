@@ -75,10 +75,10 @@ WITH pending AS (
     SELECT id FROM release_tasks WHERE release_id=$1 AND status='queued' AND NOT result_uncertain
 ), changed AS (
     UPDATE release_tasks t SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
-    FROM pending p WHERE t.id=p.id RETURNING t.id,t.node_id,t.progress,t.message
+    FROM pending p WHERE t.id=p.id RETURNING t.node_id,t.progress,t.message
 ), events AS (
-    INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-    SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed RETURNING 1
+    INSERT INTO release_events(release_id,node_id,kind,status,progress,message)
+    SELECT $1,node_id,'task.cancelled','cancelled',progress,message FROM changed RETURNING 1
 )
 SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&complete); err != nil {
 		return err
@@ -86,7 +86,7 @@ SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&
 	if !complete {
 		return store.ErrWriteCount
 	}
-	if err := addReleaseEvent(ctx, tx, id, "", "", "release.cancel_requested", status, 0, "已登记取消，正在确认在途节点"); err != nil {
+	if err := addReleaseEvent(ctx, tx, id, "", "release.cancel_requested", status, 0, "已登记取消，正在确认在途节点"); err != nil {
 		return err
 	}
 	if err := refreshRelease(ctx, tx, id); err != nil {
@@ -267,7 +267,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		return "", false, err
 	}
 	if len(skipped) > 0 {
-		if err := addReleaseEvent(ctx, tx, id, "", "", "release.targets_skipped", "queued", 0, "已跳过 "+strconv.Itoa(len(skipped))+" 个节点："+describeSkippedTargets(skipped)); err != nil {
+		if err := addReleaseEvent(ctx, tx, id, "", "release.targets_skipped", "queued", 0, "已跳过 "+strconv.Itoa(len(skipped))+" 个节点："+describeSkippedTargets(skipped)); err != nil {
 			return "", false, err
 		}
 	}
@@ -386,7 +386,7 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 		return err
 	}
 	if next != current {
-		return addReleaseEvent(ctx, tx, id, "", "", "release.status", next, 0, "发布状态已更新")
+		return addReleaseEvent(ctx, tx, id, "", "release.status", next, 0, "发布状态已更新")
 	}
 	return nil
 }

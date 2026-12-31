@@ -166,6 +166,8 @@ func TestReleaseEnvironmentLinksPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, q := range map[string]string{
+		"event": `INSERT INTO release_events(release_id,node_id,kind,status,message)
+          VALUES('main','west','task.succeeded','succeeded','done')`,
 		"source":       "UPDATE release_records SET source_release_id='west' WHERE id='main'",
 		"node":         "UPDATE release_tasks SET node_id='west' WHERE id='main'",
 		"release":      "UPDATE release_tasks SET release_id='west' WHERE id='main'",

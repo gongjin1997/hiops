@@ -193,7 +193,7 @@ func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (Re
 			return err
 		}
 		r.Events, err = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+`
- FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, r.ID)
+ FROM (SELECT * FROM release_event_log WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, r.ID)
 		return err
 	})
 	return r, err
@@ -463,7 +463,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,NULLIF($16
 	if err := store.RequireRows(result, err, len(targets)); err != nil {
 		return "", err
 	}
-	if err := addReleaseEvent(ctx, tx, id, "", "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
+	if err := addReleaseEvent(ctx, tx, id, "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
 		return "", err
 	}
 	if len(maintenance) > 0 {
@@ -471,7 +471,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,NULLIF($16
 		if len(maintenance) > 10 {
 			names += "等 " + strconv.Itoa(len(maintenance)) + " 个节点"
 		}
-		if err := addReleaseEvent(ctx, tx, id, "", "", "release.maintenance", "queued", 0, "以下节点的主机处于维护中，已按选择加入发布："+names); err != nil {
+		if err := addReleaseEvent(ctx, tx, id, "", "release.maintenance", "queued", 0, "以下节点的主机处于维护中，已按选择加入发布："+names); err != nil {
 			return "", err
 		}
 	}
@@ -556,9 +556,9 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	return id, true, nil
 }
 
-func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind, status string, progress int, message string) error {
-	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message))
+func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, node, kind, status string, progress int, message string) error {
+	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_events(release_id,node_id,kind,status,progress,message)
+VALUES ($1,NULLIF($2,''),$3,$4,$5,$6)`, release, node, kind, status, progress, message))
 }
 
 // bindApplication ensures an application slug exists under project p and is not archived.

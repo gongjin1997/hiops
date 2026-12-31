@@ -158,8 +158,8 @@ func TestReleaseCancelAtomicPostgres(t *testing.T) {
 	var ok bool
 	err := batch.db.QueryRowContext(t.Context(), `SELECT cancel_requested AND status='cancelled'
     AND (SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='cancelled')=2
-    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='task.cancelled')=2
-    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='release.cancel_requested')=1
+    AND (SELECT count(*) FROM release_event_log WHERE release_id=$1 AND kind='task.cancelled' AND task_id IS NOT NULL)=2
+    AND (SELECT count(*) FROM release_event_log WHERE release_id=$1 AND kind='release.cancel_requested' AND task_id IS NULL)=1
     FROM release_records WHERE id=$1`, id).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("cancel or duplicate changed history: %v", err)
@@ -295,7 +295,7 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 	err = b.db.QueryRowContext(ctx, `SELECT status='succeeded' AND attempt=1
       AND (SELECT count(*) FROM release_installations WHERE task_id=$1)=1
       AND (SELECT count(*) FROM release_receipts WHERE task_id=$1)=1
-      AND (SELECT count(*) FROM release_events WHERE task_id=$1 AND kind='task.succeeded')=1
+      AND (SELECT count(*) FROM release_event_log WHERE task_id=$1 AND kind='task.succeeded')=1
       FROM release_tasks WHERE id=$1`, work.TaskID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("receipt history after retry: %v", err)

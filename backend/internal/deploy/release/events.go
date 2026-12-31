@@ -207,7 +207,7 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 	}
 	out := []ReleaseEvent{}
 	if after < latest {
-		out, e = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+` FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100`, release, after)
+		out, e = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+` FROM release_event_log WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100`, release, after)
 	}
 	if e == nil {
 		e = tx.Commit()

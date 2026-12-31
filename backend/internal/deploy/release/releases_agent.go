@@ -233,7 +233,7 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, soft
 		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,updated_at=clock_timestamp() WHERE id=$1`, work.TaskID, status, message)); err != nil {
 			return nil, err
 		}
-		if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task."+status, status, 0, message); err != nil {
+		if err := addReleaseEvent(ctx, tx, work.ReleaseID, agent.ID, "task."+status, status, 0, message); err != nil {
 			return nil, err
 		}
 		return nil, refreshRelease(ctx, tx, work.ReleaseID)
@@ -274,7 +274,7 @@ WHERE id=$1`, work.TaskID, work.Attempt, store.TokenDigest(lease), previous, wor
 	if err != nil {
 		return nil, err
 	}
-	if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
+	if err := addReleaseEvent(ctx, tx, work.ReleaseID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
 		return nil, err
 	}
 	if err := refreshRelease(ctx, tx, work.ReleaseID); err != nil {
@@ -516,7 +516,7 @@ SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations
 		}
 	}
 	if next != "running" || report.Progress > progress || report.Message != currentMessage && progress == 0 {
-		if err := addReleaseEvent(ctx, tx, release, task, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {
+		if err := addReleaseEvent(ctx, tx, release, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {
 			return result, err
 		}
 	}
@@ -583,7 +583,7 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message)); err != nil {
 			return err
 		}
-		if err := addReleaseEvent(ctx, tx, t.release, t.id, t.node, "task."+state, state, t.progress, message); err != nil {
+		if err := addReleaseEvent(ctx, tx, t.release, t.node, "task."+state, state, t.progress, message); err != nil {
 			return err
 		}
 		affected[t.release] = true

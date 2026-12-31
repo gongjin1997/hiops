@@ -96,8 +96,8 @@ CREATE TABLE release_receipts (
 CREATE TABLE release_events (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  release_id text NOT NULL REFERENCES release_records,
- task_id text REFERENCES release_tasks,
  node_id text,
+ FOREIGN KEY (release_id, node_id) REFERENCES release_tasks (release_id, node_id),
  kind text NOT NULL,
  status text NOT NULL,
  progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
@@ -105,6 +105,11 @@ CREATE TABLE release_events (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX ON release_events (release_id, seq DESC);
+
+-- 一个发布在一个节点只有一个任务。发布级事件没有节点，保留空任务编号。
+CREATE VIEW release_event_log AS
+ SELECT e.seq,e.release_id,t.id AS task_id,e.node_id,e.kind,e.status,e.progress,e.message,e.created_at
+ FROM release_events e LEFT JOIN release_tasks t USING (release_id,node_id);
 
 -- 每台节点上现在装的是哪次发布。
 CREATE TABLE release_installations (
