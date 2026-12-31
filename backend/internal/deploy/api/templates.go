@@ -122,7 +122,9 @@ func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
 	if t, ok := s.template(w, r); ok {
-		httpx.WriteJSON(w, 200, map[string]any{"formatVersion": exportFormat, "template": t})
+		httpx.WriteJSON(w, 200, TemplateArchive{FormatVersion: exportFormat, Template: DeployTemplateCreateRequest{
+			Name: t.Name, Version: t.Version, Description: t.Description, Parameters: t.Parameters, Steps: t.Steps,
+		}})
 	}
 }
 
@@ -144,12 +146,12 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	}, "deploy.template.create", nil)
 }
 
-func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePreviewTemplate(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
-	var in DeployTemplateImportRequest
+	var in TemplateArchive
 	if !readBody(w, r, &in, false) {
 		return
 	}
@@ -162,9 +164,56 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "template.name", "导入文件里没有模板名称")
 		return
 	}
-	s.createTemplate(w, r, scope, TemplateRecord{
-		Name: t.Name, Version: t.Version, Description: t.Description, Parameters: t.Parameters, Steps: t.Steps,
-	}, "deploy.template.import", nil)
+	if t.Steps == nil {
+		httpx.FailField(w, "template.steps", "导入文件里没有步骤列表")
+		return
+	}
+	// Wire errors would be lost if re-encoded. Refuse malformed definitions
+	// but keep the draft editable when references differ across environments.
+	params, fields := contract.ValidateAndNormalizeTemplateParams(t.Parameters)
+	if len(fields) > 0 {
+		httpx.FailFields(w, fields)
+		return
+	}
+	var bad httpx.FieldErrors
+	for i := range t.Steps {
+		st := &t.Steps[i]
+		e := atStep(&bad, st, 0, i)
+		e.common()
+		if st.Type == "script" && !st.Disable {
+			contract.CheckScriptParams(st.Config, e.config)
+			if id, _ := st.Config["scriptId"].(string); id != "" {
+				if digest, _ := st.Config["scriptDigest"].(string); !validDigest(digest) {
+					e.config("scriptDigest", "导出的脚本步骤必须包含原登记摘要")
+				}
+			}
+		}
+		if _, set := st.Config["password"]; set {
+			e.config("password", "模板文件不能携带口令")
+		}
+	}
+	if bad.Any() {
+		httpx.FailFields(w, bad.List())
+		return
+	}
+	t.Parameters = params
+	issues, err := s.stepWriteFields(r, t.Steps, stepContext{definitions: indexParams(params, nil), actor: scope.actor.ID})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	tx, err := scope.snapshot(r.Context())
+	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	var files httpx.FieldErrors
+	if !scope.checkSQLFiles(w, r, tx, TemplateRecord{}, TemplateRecord{Steps: t.Steps}, &files) ||
+		!scope.checkRepositoryFiles(w, r, tx, t.Steps, &files) {
+		return
+	}
+	httpx.WriteJSON(w, 200, TemplatePreview{Template: t, Issues: append(issues, files.List()...)})
 }
 
 func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +272,7 @@ func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, scope e
 
 // saveTemplate stores checked content and answers with what was saved.
 func (s *Service) saveTemplate(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord, action string, status int) {
-	if !s.checkSQLFiles(w, r, tx, scope, base, req) || !scope.checkRepositoryFiles(w, r, tx, req.Steps) || !s.storeHostPasswords(w, r, tx, scope, base, req) {
+	if !scope.checkSQLFiles(w, r, tx, base, req, nil) || !scope.checkRepositoryFiles(w, r, tx, req.Steps, nil) || !s.storeHostPasswords(w, r, tx, scope, base, req) {
 		return
 	}
 	saved, err := SaveTemplate(r.Context(), tx, scope.env, scope.actor.ID, req)

@@ -30,9 +30,9 @@ import { ParameterFields } from '../sections/ParameterFields'
 import { parameterError } from '../parameters'
 import P from '../parameterMessages.json'
 import { createVersion, deleteVersion, versionHref } from '../versions/requests'
-import { downloadTemplate } from '../exportFile'
+import { downloadTemplate, previewTemplate } from '../exportFile'
 import { useTemplate } from '../versions/editor'
-import { ImportVersion } from '../versions/importVersion/ImportVersion'
+import I from '../exportFileMessages.json'
 import {
   VersionDialog,
   VersionSelect,
@@ -48,6 +48,8 @@ import {
   DescriptionList,
   ErrorState,
   Field,
+  FileButton,
+  Hint,
   FormColumns,
   Input,
   Notice,
@@ -104,7 +106,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const [branchOpen, setBranchOpen] = useState(false)
   const intent = useIntent()
   const [branchError, setBranchError] = useState<unknown>()
-  const [previousBranch, setPreviousBranch] = useState<VersionFields>()
+  const [previousBranch, setPreviousBranch] = useState<string>()
   const [basicDirty, setBasicDirty] = useState(false)
   const [basicError, setBasicError] = useState('')
   const [basicFocusTick, setBasicFocusTick] = useState(0)
@@ -133,8 +135,34 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const registry = stepTypes.isError || stepTypes.isFetching ? undefined : stepTypes.data
   const unmet = registry ? steps.filter((st) => stepBlocked(st, registry)) : []
 
+  const preview = useAction((file: File) => previewTemplate(env, file), {
+    errorToast: false,
+    onSuccess: ({ template, issues = [] }) => {
+      if (isNew) {
+        setName(template.name)
+        setVersion(template.version || '1.0.0')
+      }
+      setDescription(template.description ?? '')
+      setSteps(
+        template.steps.map((step) => ({ ...step, key: step.key ?? '', name: step.name ?? '' })),
+      )
+      setParams(template.parameters ?? [])
+      setStepErrors(issues)
+      setInserted(true)
+      setBasicError('')
+      setBranchError(undefined)
+      setPreviousBranch(undefined)
+      setTab(issues.length ? 'steps' : 'basic')
+    },
+  })
+  const versionFile = !isNew && preview.isSuccess
   const issues = () =>
-    hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, query.data?.steps)
+    hostIssues(
+      steps,
+      params,
+      stepTypes.isError ? undefined : stepTypes.data,
+      versionFile ? [] : query.data?.steps,
+    )
   const save = useAction(
     () =>
       saveTemplate({
@@ -209,8 +237,9 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     onSuccess: (created) => navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`)),
   })
 
-  const opsLocked = readOnly || query.stale
-  const busy = save.isPending || saveAs.isPending || branch.isPending || ops.pending
+  const opsLocked = readOnly || query.stale || preview.isPending
+  const busy =
+    preview.isPending || save.isPending || saveAs.isPending || branch.isPending || ops.pending
   const reject = (err: unknown) => {
     apiState.rejected(err)
     if (!isApiError(err)) return
@@ -272,7 +301,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     return false
   }
   const handleSave = () => {
-    if (readOnly || busy || !validateDraft()) return
+    if (readOnly || versionFile || busy || !validateDraft()) return
     if (!id) {
       save.mutate(undefined, { onError: reject })
       return
@@ -324,6 +353,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       }))
     )
       return
+    preview.reset()
     setInitialized(false)
     ops.discard()
     setInserted(false)
@@ -350,7 +380,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       tabs={{
         active: tab,
         onChange: setTab,
-        extra: id && (
+        extra: id && !versionFile && (
           <>
             {readOnly && canWrite && (
               <Button loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
@@ -379,8 +409,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           { key: 'basic', label: E.tabs.basic },
           { key: 'steps', label: E.tabs.steps, count: steps.length },
           { key: 'params', label: E.tabs.params, count: params.length },
-          { key: 'ops', label: E.tabs.ops, count: ops.count },
-          ...(id
+          ...(!versionFile ? [{ key: 'ops', label: E.tabs.ops, count: ops.count }] : []),
+          ...(id && !versionFile
             ? [{ key: 'versions', label: L.title, count: query.list.data?.items.length }]
             : []),
         ],
@@ -422,8 +452,16 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                 </>
               )
             : !readOnly && (
-                <Button disabled={!!apiState.warning} loading={save.isPending} onClick={handleSave}>
-                  {E.save}
+                <Button
+                  disabled={
+                    !!apiState.warning ||
+                    preview.isPending ||
+                    (versionFile && (query.stale || !query.canBranch))
+                  }
+                  loading={save.isPending || branch.isPending}
+                  onClick={versionFile ? openBranch : handleSave}
+                >
+                  {versionFile ? L.branch : E.save}
                 </Button>
               )}
         </>
@@ -470,15 +508,43 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         )}
         {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-        {tab === 'versions' && query.data && query.canBranch && !readOnly && (
-          <ImportVersion
-            env={env}
-            record={query.data}
-            list={query.list}
-            dirty={dirty}
-            disabled={busy || query.stale}
-            reload={() => void reload()}
-          />
+        {!readOnly &&
+          !preview.isSuccess &&
+          ((isNew && tab === 'basic' && !dirty) ||
+            (id && tab === 'versions' && query.canBranch)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <FileButton
+                inputLabel={I.file}
+                accept=".json,application/json"
+                disabled={
+                  dirty ||
+                  busy ||
+                  query.stale ||
+                  (!isNew && (!!query.list.error || query.list.isFetching))
+                }
+                loading={preview.isPending}
+                onPick={(file) => {
+                  if (!busy && !dirty) preview.mutate(file)
+                }}
+              >
+                {isNew ? T.import : I.version}
+              </FileButton>
+              {dirty && <Hint>{I.dirty}</Hint>}
+              {!!preview.error && <Notice type="error">{parameterError(preview.error)}</Notice>}
+            </div>
+          )}
+        {preview.isSuccess && (
+          <Notice
+            action={
+              versionFile && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void reload()}>
+                  {I.discard}
+                </Button>
+              )
+            }
+          >
+            {versionFile ? I.target.replace('{name}', name) : I.review}
+          </Notice>
         )}
         {id && tab === 'versions' && (
           <VersionTable
@@ -508,7 +574,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <VersionDialog
             list={query.list}
             description={description}
-            previous={previousBranch}
+            previous={
+              previousBranch
+                ? { version: previousBranch, description }
+                : versionFile
+                  ? { version: preview.data.template.version ?? '', description }
+                  : undefined
+            }
             onEdit={() => {
               if (branch.isError) branch.reset()
             }}
@@ -528,7 +600,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                       isApiError(err) &&
                       err.fieldErrors.some((f) => /^(steps|parameters)/.test(f.field))
                     ) {
-                      setPreviousBranch(fields)
+                      setDescription(fields.description)
+                      setPreviousBranch(fields.version)
                       save.reset()
                       setStepErrors(err.fieldErrors)
                       setBranchOpen(false)
@@ -695,7 +768,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                   >
                     <Input
                       aria-label={E.name}
-                      disabled={readOnly || busy}
+                      disabled={readOnly || busy || versionFile}
                       value={name}
                       aria-invalid={!!(basicError || fieldError('name'))}
                       onChange={(e) => {
@@ -706,9 +779,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                   </Field>
                 </div>
                 <div className="col-span-12 min-w-0 lg:col-span-6">
-                  <Field data-field="version" label={E.version} error={fieldError('version')}>
+                  <Field
+                    data-field="version"
+                    label={versionFile ? I.base : E.version}
+                    error={fieldError('version')}
+                  >
                     <Input
-                      aria-label={E.version}
+                      aria-label={versionFile ? I.base : E.version}
                       disabled={!isNew || readOnly || busy}
                       value={version}
                       aria-invalid={!!fieldError('version')}
@@ -771,7 +848,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <ParameterFields
             env={env}
             params={params}
-            readOnly={readOnly || save.isPending}
+            readOnly={readOnly || busy}
             error={save.error ?? branchError}
             onChange={changeParameters}
           />

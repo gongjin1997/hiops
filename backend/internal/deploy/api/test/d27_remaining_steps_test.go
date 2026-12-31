@@ -309,7 +309,6 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	}{
 		{http.MethodPost, "/templates", broken},
 		{http.MethodPut, "/templates/" + saved.ID, broken},
-		{http.MethodPost, "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
 		{http.MethodPost, "/components", compBroken},
 	} {
 		badStep(t, h, tc.method, base+tc.url, tc.body, wantFields...)
@@ -383,7 +382,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		{stepMap{"type": "sleepStep", "name": "flat", "seconds": 5}, "seconds"},
 		{stepMap{"stepType": "sleepStep", "name": "old name"}, "stepType"},
 	} {
-		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "invalid", "steps": []stepMap{tc.row}}}, "steps[0]."+tc.field)
+		badStep(t, h, http.MethodPost, base+"/templates", stepMap{"name": "invalid", "steps": []stepMap{tc.row}}, "steps[0]."+tc.field)
 	}
 
 	unchangedVersions(t, h, before)
@@ -412,7 +411,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/templates/"+tpl.ID+"/save-as", stepMap{"name": "copy"}, http.StatusCreated, &copied)
 	var file json.RawMessage
 	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &file)
-	h.API(http.MethodPost, base+"/templates/import", file, http.StatusCreated, &imported)
+	h.API(http.MethodPost, base+"/templates", previewTemplate(t, h, file), http.StatusCreated, &imported)
 	if want, _ := json.Marshal(tpl.Steps); !jsonEqual(t, want, imported.Steps) {
 		t.Fatalf("steps changed on the way: %+v", imported.Steps)
 	}

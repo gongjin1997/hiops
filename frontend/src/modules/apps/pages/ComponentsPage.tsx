@@ -4,14 +4,14 @@ import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
-import type { ComponentArchive, ComponentRecord } from '@/api/schema'
+import type { ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
+import { enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { useLocation, useNavigate } from '@/lib/router'
 import { readArchive } from '../exportFile'
@@ -196,12 +196,15 @@ function Components({ env }: { env: string }) {
 }
 
 function ImportDialog({ env, close }: { env: string; close: () => void }) {
-  const [file, setFile] = useState<File>()
+  const [file, setFile] = useState<{ value: File; key: string }>()
   const upload = useAction(
     async () => {
       if (!file) throw new Error(C.invalidFile)
-      const { component } = await readArchive<ComponentArchive>(file, 'component', C.invalidFile)
-      return importComponent(env, { formatVersion: 1, component })
+      return importComponent(
+        env,
+        await readArchive(file.value, 'component', C.invalidFile),
+        file.key,
+      )
     },
     {
       errorToast: false,
@@ -232,10 +235,10 @@ function ImportDialog({ env, close }: { env: string; close: () => void }) {
           aria-label={C.importTitle}
           disabled={upload.isPending}
           accept=".json,application/json"
-          value={file}
+          value={file?.value}
           onChange={(f) => {
             upload.reset()
-            setFile(f)
+            setFile(f && { value: f, key: newIdempotencyKey() })
           }}
         />
         <Hint>{C.importHint}</Hint>

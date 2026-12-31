@@ -147,7 +147,7 @@ func TestTemplateParamsPostgres(t *testing.T) {
 	h.API("POST", path+"/save-as", stepMap{"name": "copy"}, 201, &copied)
 	var file json.RawMessage
 	h.API("GET", path+"/export", nil, 200, &file)
-	h.API("POST", templates+"/import", file, 201, &imported)
+	h.API("POST", templates, previewTemplate(t, h, file), 201, &imported)
 	for _, tpl := range []deployapi.TemplateRecord{fetched, copied, imported} {
 		if len(tpl.Parameters) != 6 || !reflect.DeepEqual(tpl.Parameters, created.Parameters) {
 			t.Fatalf("parameters changed: %+v, want %+v", tpl.Parameters, created.Parameters)
@@ -158,7 +158,7 @@ func TestTemplateParamsPostgres(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{"POST", templates, bad}, {"PUT", path, bad}, {"POST", templates + "/import", stepMap{"formatVersion": 1, "template": bad}},
+		{"POST", templates, bad}, {"PUT", path, bad}, {"POST", templates + "/preview", stepMap{"formatVersion": 1, "template": bad}},
 	} {
 		status, issues := readFieldErrors(t, h.DoRaw(tc.method, tc.path, tc.body, nil))
 		if status != 422 || issues.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(issues.Error.Details.Fields, "parameters[0].type") || !hasFieldError(issues.Error.Details.Fields, "parameters[1].defaultValue") {

@@ -92,40 +92,28 @@ func (s Source) Load(ctx context.Context, ref string) (string, error) {
 	return string(data), nil
 }
 
-// CheckWrites is called inside the existing template transaction, after the
-// model lock. A missing object, wrong environment and stale metadata are indistinguishable.
-func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int, error) {
-	if len(keys) == 0 {
-		return 0, nil
+// Available checks a batch in its environment. Preview only reads. Saving
+// locks the grant and the selected files through the template write.
+func (s Source) Available(ctx context.Context, tx *sql.Tx, keys []string, lock bool) (map[string]bool, error) {
+	if err := s.checkMember(ctx, tx, lock); err != nil {
+		return nil, err
 	}
-	if err := s.checkMember(ctx, tx, true); err != nil {
-		return 0, err
+	query := `SELECT key FROM delivery_files WHERE environment_id=$3 AND key=ANY($2::text[]) AND ` + eligible + ` ORDER BY key`
+	if lock {
+		query += " FOR SHARE"
 	}
-	for i, key := range keys {
-		if !validKey(key) {
-			return i, ErrUnavailable
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT key FROM delivery_files WHERE environment_id=$3 AND key=ANY($2::text[]) AND `+eligible+` ORDER BY key FOR SHARE`, maxBytes, pq.Array(keys), s.Env)
+	rows, err := tx.QueryContext(ctx, query, maxBytes, pq.Array(keys), s.Env)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rows.Close()
 	found := make(map[string]bool, len(keys))
 	for rows.Next() {
 		var path string
 		if err = rows.Scan(&path); err != nil {
-			return 0, err
+			return nil, err
 		}
 		found[path] = true
 	}
-	if err = rows.Err(); err != nil {
-		return 0, err
-	}
-	for i, path := range keys {
-		if !found[path] {
-			return i, ErrUnavailable
-		}
-	}
-	return 0, nil
+	return found, rows.Err()
 }

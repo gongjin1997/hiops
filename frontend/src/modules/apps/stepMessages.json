@@ -45,6 +45,7 @@
   "configRow": "配置行",
   "configValue": "新值",
   "configRef": "引用参数",
+  "invalidRows": "文件中的配置行格式有误，请移除这一步后重新添加。",
   "configHint": "每批一起提交。更新已有配置会保存新值，请勿填写敏感内容。",
   "registerParameter": "登记环境参数",
   "registerHint": "只补充同名的普通环境参数。已有同值时跳过，不同值时停止整批写入。",

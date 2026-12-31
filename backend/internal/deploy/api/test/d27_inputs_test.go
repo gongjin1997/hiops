@@ -158,7 +158,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		method, url string
 		body        any
 	}{
-		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
+		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken},
 		{"POST", "/components", stepMap{"name": "bad", "code": "bad", "steps": broken["steps"]}},
 	} {
 		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.scriptContent", "steps[0].config.scriptId", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].config.configs")
@@ -447,6 +447,42 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 	badStep(t, h, "POST", base+"/templates", stepMap{"name": comp["name"], "steps": comp["steps"]}, "steps[1].config.hosts")
 }
 
+func TestTemplatePreviewCrossEnvironmentPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	source := "/api/v1/environments/" + h.EnvID
+	target := "/api/v1/environments/main"
+	register := func(env, user string) string {
+		t.Helper()
+		var reg struct{ ID string }
+		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "setup-db", "type": "shell", "content": "echo setup", "executeUser": user}, 201, &reg)
+		return reg.ID
+	}
+	original, local := register(source, "installer"), register(target, "other")
+	cfg := stepMap{"scriptId": original, "execUser": "installer", "hosts": []string{"db-1"}}
+	var tpl deployapi.TemplateRecord
+	h.API("POST", source+"/deploy/templates", stepMap{"name": "database", "steps": []stepMap{{"type": "script", "name": "setup", "config": cfg}}}, 201, &tpl)
+	var file json.RawMessage
+	h.API("GET", source+"/deploy/templates/"+tpl.ID+"/export", nil, 200, &file)
+	var draft deployapi.TemplatePreview
+	before := versionState(t, h)
+	dest := target + "/deploy/templates"
+	h.API("POST", dest+"/preview", file, 200, &draft)
+	if len(draft.Issues) != 1 || draft.Issues[0].Field != "steps[0].config.scriptId" || len(draft.Template.Steps) != 1 || draft.Template.Steps[0].Config["scriptId"] != original {
+		t.Fatalf("expected unresolved source script, got %+v", draft)
+	}
+	badStep(t, h, "POST", dest, draft.Template, "steps[0].config.scriptId")
+	c := draft.Template.Steps[0].Config
+	c["scriptId"] = local
+	badStep(t, h, "POST", dest, draft.Template, "steps[0].config.execUser")
+	unchangedVersions(t, h, before)
+	c["execUser"] = "other"
+	var saved deployapi.TemplateRecord
+	h.API("POST", dest, draft.Template, 201, &saved)
+	if saved.ID == tpl.ID || saved.Steps[0].Config["scriptId"] != local || saved.Steps[0].Config["scriptDigest"] != tpl.Steps[0].Config["scriptDigest"] {
+		t.Fatal("explicit target selection lost")
+	}
+}
+
 // The graph, stack and every group member use the keys that saving filled in.
 func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -456,7 +492,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	last := stepMap{"type": "startStep", "name": "next", "key": "s1", "dependsOn": []string{"step-2"}}
 	doc := stepMap{"name": "default keys", "steps": []stepMap{first, skip, last}}
 	var saved deployapi.TemplateRecord
-	h.API("POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": doc}, 201, &saved)
+	h.API("POST", base+"/templates", previewTemplate(t, h, stepMap{"formatVersion": 1, "template": doc}), 201, &saved)
 	var reopened deployapi.TemplateRecord
 	h.API("GET", base+"/templates/"+saved.ID, nil, 200, &reopened)
 	want := []string{"step-1", "step-2", "s1"}
@@ -500,7 +536,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	// A user key equal to a generated key is a duplicate.
 	last["key"] = "step-1"
 	last["dependsOn"] = []string{"missing"}
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": doc}, "steps[2].key", "steps[2].dependsOn[0]")
+	badStep(t, h, "POST", base+"/templates", doc, "steps[2].key", "steps[2].dependsOn[0]")
 }
 
 // With a directory the content is stored on disk, as large uploads are.
@@ -637,11 +673,11 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 			t.Fatal("wrong reopened version")
 		}
 	}
-	for _, endpoint := range []string{path + "/save-as", base + "/import"} {
+	for _, endpoint := range []string{path + "/save-as", base} {
 		var copy deployapi.TemplateRecord
-		in := stepMap{"name": "copy"}
-		if endpoint == base+"/import" {
-			in = stepMap{"formatVersion": 1, "template": tpl}
+		var in any = stepMap{"name": "copy"}
+		if endpoint == base {
+			in = previewTemplate(t, h, stepMap{"formatVersion": 1, "template": tpl})
 		}
 		data = configHTTP(t, h, "POST", endpoint, in, 201, &copy, nil)
 		check(copy, data)
@@ -660,7 +696,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		method, url string
 		body        any
 	}{
-		{"POST", base, tpl}, {"PUT", path, stepMap{"description": "no"}}, {"POST", base + "/import", stepMap{"formatVersion": 1, "template": tpl}},
+		{"POST", base, tpl}, {"PUT", path, stepMap{"description": "no"}},
 		{"POST", path + "/save-as", stepMap{"name": "no"}}, {"POST", path + "/versions", stepMap{"version": "three"}},
 	} {
 		badStep(t, h, tc.method, tc.url, tc.body, "steps[0].config.repositoryFileId")
@@ -710,7 +746,7 @@ func TestRepositorySourceFieldsPostgres(t *testing.T) {
 		{"type": "sqlTool", "name": "wrong", "disable": true, "config": good},
 		{"type": "sendFile", "name": "wrong", "config": repositoryConfig("saved", strings.Repeat("0", 64))},
 	} {
-		badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "invalid", "steps": []stepMap{step}}}, field)
+		badStep(t, h, "POST", base+"/templates", stepMap{"name": "invalid", "steps": []stepMap{step}}, field)
 	}
 	unchangedVersions(t, h, before)
 
@@ -742,7 +778,12 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	configHTTP(t, member, "GET", otherPath, nil, 404, nil, nil)
 	otherBefore := versionState(t, &other)
 	configHTTP(t, member, "POST", configURL(&other)+"/templates", tpl, 404, nil, nil)
-	badStep(t, &other, "POST", configURL(&other)+"/templates/import", stepMap{"formatVersion": 1, "template": tpl}, "steps[0].config.repositoryFileId")
+	var preview deployapi.TemplatePreview
+	other.API("POST", configURL(&other)+"/templates/preview", stepMap{"formatVersion": 1, "template": tpl}, 200, &preview)
+	if len(preview.Issues) != 1 || preview.Issues[0].Field != "steps[0].config.repositoryFileId" {
+		t.Fatal("expected missing repository file", preview.Issues)
+	}
+	badStep(t, &other, "POST", configURL(&other)+"/templates", preview.Template, "steps[0].config.repositoryFileId")
 	unchangedVersions(t, &other, otherBefore)
 	id := configSave(t, member, tpl)
 	saved := base + "/templates/" + id
@@ -753,7 +794,7 @@ func TestRepositoryScopePostgres(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{"POST", base + "/templates", tpl}, {"PUT", saved, tpl}, {"POST", base + "/templates/import", stepMap{"formatVersion": 1, "template": tpl}},
+		{"POST", base + "/templates", tpl}, {"PUT", saved, tpl},
 		{"POST", saved + "/save-as", stepMap{"name": "no"}}, {"POST", saved + "/versions", stepMap{"version": "next"}},
 	} {
 		configHTTP(t, member, tc.method, tc.path, tc.body, 403, nil, nil)

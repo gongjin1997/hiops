@@ -1,3 +1,5 @@
+import type { FieldError } from '@/api/schema'
+
 // 平台错误只读取 ErrorEnvelope.error（DESIGN.md「数据层」）。
 export type ErrorKind =
   | 'unauthenticated'
@@ -9,10 +11,7 @@ export type ErrorKind =
   | 'server'
   | 'network'
 
-export interface FieldError {
-  field: string
-  message: string
-}
+export type { FieldError } from '@/api/schema'
 
 export class ApiError extends Error {
   readonly status: number

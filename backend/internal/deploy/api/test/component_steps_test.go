@@ -226,7 +226,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	var archive json.RawMessage
 	componentReply(t, h, "GET", templates+"/"+tpl.ID+"/export", nil, 200, &archive)
 	var imported deployapi.TemplateRecord
-	componentReply(t, h, "POST", templates+"/import", archive, 201, &imported)
+	componentReply(t, h, "POST", templates, previewTemplate(t, h, archive), 201, &imported)
 	var got deployapi.TemplateRecord
 	componentReply(t, h, "GET", templates+"/"+imported.ID, nil, 200, &got)
 	if len(got.Steps) != 8 || got.Steps[2].Name != "edit copy" || got.Steps[5].Name != "first" {

@@ -101,7 +101,12 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
 	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
 	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
-	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 1, "template": tpl}, ref)
+	var preview deployapi.TemplatePreview
+	databaseRequest(t, h, "POST", base+"/templates/preview", deployapi.TemplateArchive{FormatVersion: 1, Template: tpl}, 200, &preview)
+	if len(preview.Issues) != 1 || preview.Issues[0].Field != ref {
+		t.Fatalf("missing connection not identified in preview: %+v", preview.Issues)
+	}
+	expectField("POST", base+"/templates", preview.Template, ref)
 	expectField("POST", base+"/components", map[string]any{"name": tpl.Name, "code": "database", "steps": tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/stacks", map[string]any{"templateKind": "group", "templateId": g.ID}, "members[0]."+ref)

@@ -347,7 +347,7 @@ const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重�
 
 // checkRepositoryFiles reads every chosen file again before a template or a
 // component is saved. Only the identifier and the pinned digest are stored.
-func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, steps []TemplateStep) bool {
+func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, steps []TemplateStep, preview *httpx.FieldErrors) bool {
 	ctx := r.Context()
 	checked := false
 	for i, st := range steps {
@@ -365,7 +365,12 @@ func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, t
 		digest, _ := st.Config["repositoryFileSha256"].(string)
 		_, err := software.ResolveDistributionText(ctx, tx, s.env, id, digest, contract.MaxArchive)
 		if errors.Is(err, sql.ErrNoRows) {
-			httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), invalidRepositoryFile)
+			field := fmt.Sprintf("steps[%d].config.repositoryFileId", i)
+			if preview != nil {
+				preview.Add(field, invalidRepositoryFile)
+				continue
+			}
+			httpx.FailField(w, field, invalidRepositoryFile)
 			return false
 		}
 		if err != nil {

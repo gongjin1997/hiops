@@ -31,6 +31,17 @@ export function ConfigUpdateFields({
   update: (config: Config) => void
 }) {
   const rows = (config.configs ?? []) as Row[]
+  if (
+    !Array.isArray(rows) ||
+    rows.some(
+      (row) =>
+        !row ||
+        typeof row !== 'object' ||
+        Array.isArray(row) ||
+        Object.values(row).some((value) => typeof value !== 'string'),
+    )
+  )
+    return <Notice type="error">{M.invalidRows}</Notice>
   const change = (configs: Row[]) => update({ configs })
   const refs = scalarParams(params).map((p) => ({ value: p.key, label: p.label || p.key }))
   const error = fieldError(issues, 'configs')

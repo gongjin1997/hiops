@@ -1256,11 +1256,6 @@ export interface DeployTemplateCreateRequest {
   version?: string;
 }
 
-export interface DeployTemplateImportRequest {
-  formatVersion: number;
-  template: DeployTemplateCreateRequest;
-}
-
 export interface DeployTemplateList {
   items: DeployTemplateListItem[];
   page: number;
@@ -1628,6 +1623,11 @@ export interface Field {
   required: boolean;
   type: string;
   unavailableReason?: string;
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
 }
 
 export interface FileCollectRequest {
@@ -4329,6 +4329,11 @@ export interface TelemetryRoute {
   serverErrors: number;
 }
 
+export interface TemplateArchive {
+  formatVersion: number;
+  template: DeployTemplateCreateRequest;
+}
+
 export interface TemplateParam {
   defaultValue?: string;
   description?: string;
@@ -4337,6 +4342,11 @@ export interface TemplateParam {
   required?: boolean;
   sensitive?: boolean;
   type: "string" | "host" | "bool";
+}
+
+export interface TemplatePreview {
+  issues?: FieldError[];
+  template: DeployTemplateCreateRequest;
 }
 
 export interface TemplateRecord {
@@ -5096,8 +5106,8 @@ export interface APIPaths {
     get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/deploy/templates/import": {
-    post: { operationId: "importDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/templates/preview": {
+    post: { operationId: "previewDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/templates/{id}": {
     get: { operationId: "getDeployTemplate"; scope: "environment"; error: ErrorEnvelope };

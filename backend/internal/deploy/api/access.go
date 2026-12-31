@@ -199,12 +199,7 @@ func readBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bo
 		httpx.FailField(w, field, "字段重复或版本、修订格式无效")
 		return false
 	}
-	// 导出文件还含有修订和产品来源，导入时只取可编辑字段。
-	if _, importing := dst.(*DeployTemplateImportRequest); importing {
-		err = json.Unmarshal(raw, dst)
-	} else {
-		err = httpx.StrictJSON(bytes.NewReader(raw), dst)
-	}
+	err = httpx.StrictJSON(bytes.NewReader(raw), dst)
 	if err != nil {
 		httpx.Fail(w, 400, "请求体字段格式无效")
 		return false

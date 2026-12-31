@@ -108,7 +108,11 @@ func TestD27ValidationPostgres(t *testing.T) {
 		}
 		f.api("", "PUT", path, doc{"steps": []any{st}, "baseVersion": "v1", "expectedRevision": saved["revision"]}, 422)
 	}
-	f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": saved}, 422)
+	preview := f.api("", "POST", "templates/preview", f.api("", "GET", path+"/export", nil, 200), 200)
+	if preview["issues"] == nil {
+		t.Fatal("must re-enter account password")
+	}
+	f.api("", "POST", "templates", preview["template"], 422)
 	f.api("", "PUT", path, doc{"steps": saved["steps"], "baseVersion": "v1", "expectedRevision": "stale"}, 409)
 	if f.api("", "GET", path, nil, 200)["revision"] != saved["revision"] {
 		t.Fatal("failed edit changed original")
@@ -126,11 +130,12 @@ func TestD27ParametersPostgres(t *testing.T) {
 	}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
 	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": copyStep("${dir}/a", "${dir}/b")}, 422)
-	item := f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 201)
+	preview := f.api("", "POST", "templates/preview", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 200)
+	item := f.api("", "POST", "templates", preview["template"], 201)
 	for _, p := range []string{"/srv/../demo", "relative", "${dir}", "/bad\npath"} {
 		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": p}}, 422)
 	}
-	raw, _ := json.Marshal(f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}}, 422))
+	raw, _ := json.Marshal(f.api("", "POST", "templates", doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}, 422))
 	if !strings.Contains(string(raw), "steps[0].config.fileParams[0].destPath") {
 		t.Fatalf("wrong field: %s", raw)
 	}

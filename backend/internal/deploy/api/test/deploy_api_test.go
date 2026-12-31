@@ -68,7 +68,12 @@ func TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres(t *testing.T) {
 	// Export + Import + Components
 	var exported map[string]any
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID+"/export", nil, http.StatusOK, &exported)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/import", exported, http.StatusCreated, nil)
+	templateBase := configURL(h) + "/templates"
+	draft := previewTemplate(t, h, exported)
+	if draft.Name != localCopy.Name || len(draft.Steps) != 2 || draft.Version != localCopy.Version {
+		t.Fatal("definition changed")
+	}
+	h.API(http.MethodPost, templateBase, draft, http.StatusCreated, nil)
 	var comp deployapi.ComponentRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/components", map[string]any{
 		"name":     "通用预热组件",
@@ -185,7 +190,7 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		"PUT /environments/{environment}/deploy/templates/{id}":                {schema: "DeployTemplateUpdateRequest", required: true},
 		"POST /environments/{environment}/deploy/templates/{id}/versions":      {schema: "DeployTemplateVersionCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
-		"POST /environments/{environment}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
+		"POST /environments/{environment}/deploy/templates/preview":            {schema: "TemplateArchive", required: true},
 		"POST /environments/{environment}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "ResolutionInput", required: false},
@@ -247,12 +252,18 @@ func TestDeployBodyErrorsPostgres(t *testing.T) {
 		{"ambiguous policy", "templates", `{"name":"policy","steps":[{"type":"startStep","policy":{"retryCount":1,"retryCount":2,"TimeoutSeconds":1,"other":true}}]}`, 422, []string{"steps[0].policy.retryCount", "steps[0].policy.TimeoutSeconds", "steps[0].policy.other"}},
 		{"repeated step field", "templates", `{"name":"repeat","steps":[{"type":"startStep","name":"first","name":"second"}]}`, 422, []string{"steps[0].name"}},
 		{"repeated config entry", "templates", `{"name":"ambiguous","steps":[{"type":"sleepStep","config":{"seconds":5,"seconds":6}}]}`, 422, []string{"steps[0].config.seconds"}},
-		{"repeated version in import", "templates/import", `{"formatVersion":2,"formatVersion":1,"template":{"name":"file","steps":[{"type":"startStep"}]}}`, 422, []string{"formatVersion"}},
-		{"repeated template steps in import", "templates/import", `{"formatVersion":1,"template":{"name":"file","steps":[],"steps":[{"type":"startStep"}]}}`, 422, []string{"template.steps"}},
+		{"repeated version in import", "templates/preview", `{"formatVersion":2,"formatVersion":1,"template":{"name":"file","steps":[{"type":"startStep"}]}}`, 422, []string{"formatVersion"}},
+		{"repeated template steps in import", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[],"steps":[{"type":"startStep"}]}}`, 422, []string{"template.steps"}},
 		{"template without a name", "templates", `{"name":"  ","steps":[]}`, 422, []string{"name"}},
 		{"template not JSON", "templates", "{", 400, nil},
-		{"import without a template", "templates/import", `{"formatVersion":1}`, 422, []string{"template.name"}},
-		{"import with a wrong default", "templates/import", `{"formatVersion":1,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`, 422, []string{"parameters[0].defaultValue"}},
+		{"preview refuses template identity", "templates/preview", `{"formatVersion":1,"template":{"name":"file","id":"original","steps":[]}}`, 400, nil},
+		{"preview rejects ambiguous step", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"script","config":{"scriptId":"a","scriptId":"b"}}]}}`, 422, []string{"steps[0].config.scriptId"}},
+		{"preview requires pinned scripts", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"script","name":"run","config":{"scriptId":"original"}}]}}`, 422, []string{"steps[0].config.scriptDigest"}},
+		{"preview rejects passwords", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"addUser","config":{"password":"sample"}}]}}`, 422, []string{"steps[0].config.password"}},
+		{"preview requires steps", "templates/preview", `{"formatVersion":1,"template":{"name":"file"}}`, 422, []string{"template.steps"}},
+		{"wrong file format", "templates/preview", `{"formatVersion":9,"template":{"name":"file","steps":[]}}`, 422, []string{"formatVersion"}},
+		{"import without a template", "templates/preview", `{"formatVersion":1}`, 422, []string{"template.name"}},
+		{"import with a wrong default", "templates/preview", `{"formatVersion":1,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`, 422, []string{"parameters[0].defaultValue"}},
 		{"empty run group", "run-groups", `{"name":"","members":[]}`, 422, []string{"name", "members"}},
 		{"run group not JSON", "run-groups", "{", 400, nil},
 	} {
@@ -385,4 +396,16 @@ func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
 			t.Fatalf("%s on a finished stack: got %d %s", action, resp.StatusCode, string(body))
 		}
 	}
+}
+
+func previewTemplate(t *testing.T, h *sampleproduct.ClusterHarness, archive any) deployapi.DeployTemplateCreateRequest {
+	t.Helper()
+	before := versionState(t, h)
+	var draft deployapi.TemplatePreview
+	h.API("POST", configURL(h)+"/templates/preview", archive, http.StatusOK, &draft)
+	if len(draft.Issues) > 0 {
+		t.Fatalf("unexpected issues %+v", draft.Issues)
+	}
+	unchangedVersions(t, h, before)
+	return draft.Template
 }

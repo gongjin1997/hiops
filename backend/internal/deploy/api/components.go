@@ -341,7 +341,7 @@ func (s *Service) saveComponent(op string) http.HandlerFunc {
 			httpx.FailFields(w, issues)
 			return
 		}
-		if !scope.checkRepositoryFiles(w, r, tx, in.Steps) || !componentUnique(w, r, tx, scope.env, id, in.ComponentInput) {
+		if !scope.checkRepositoryFiles(w, r, tx, in.Steps, nil) || !componentUnique(w, r, tx, scope.env, id, in.ComponentInput) {
 			return
 		}
 		steps, err := encodeSteps(in.Steps)

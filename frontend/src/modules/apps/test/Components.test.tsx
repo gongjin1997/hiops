@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
+import { blobBytes } from '@/testing/download'
 import { mountEnv, refuse, type Call } from '@/testing/env'
 import L from '../versions/messages.json'
 import { Component } from '../routes'
@@ -190,10 +191,14 @@ it('导入：不是组件文件时说明原因；服务端指出的字段写出�
   await dialog.findByText(C.invalidFile)
   expect(writes()).toEqual([])
   const component = { code: 'pair', name: '两步组件', steps: item.steps }
-  upload(JSON.stringify({ formatVersion: 1, component }))
+  const raw = JSON.stringify({ formatVersion: 1, component }).replace(
+    '"pair"',
+    '"pair","revision":9007199254740993',
+  )
+  upload(raw)
   submit()
   await dialog.findByText(/steps\[0\]\.name · 请填写/)
-  expect(writes()[0].body).toEqual({ formatVersion: 1, component })
+  expect(new TextDecoder().decode(await blobBytes(writes()[0].body as Blob))).toBe(raw)
 })
 
 it('能维护组件的人没有模板写权限时，模板里不能插入', async () => {

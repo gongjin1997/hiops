@@ -117,7 +117,7 @@ func TestSQLObjectAuthorizationPostgres(t *testing.T) {
 		t.Helper()
 		request(t, who, "GET", base(h)+candidates, nil, 403, nil, nil)
 		request(t, who, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 403, nil, nil)
-		request(t, who, "POST", base(h)+"/templates/import", document{"formatVersion": 1, "template": template(sourcePrefix + sampleKey)}, 403, nil, nil)
+		request(t, who, "POST", base(h)+"/templates/preview", document{"formatVersion": 1, "template": template(sourcePrefix + sampleKey)}, 403, nil, nil)
 	}
 	deny(f.admin)
 	request(t, f.admin, "PUT", f.role, document{"level": "read"}, 200, nil, nil)
@@ -132,7 +132,7 @@ func TestSQLObjectAuthorizationPostgres(t *testing.T) {
 	delete(cfg, "sqlFile")
 	cfg["sqlContent"] = "-- inline"
 	request(t, f.admin, "POST", base(h)+"/templates", tpl, 201, nil, nil)
-	t.Log("evidence unauthenticated 401, non-member platform administrator and read member denied candidates create import 403, old directory read and inline template preserved")
+	t.Log("evidence unauthenticated 401, non-member platform administrator and read member denied candidates create preview 403, old directory read and inline template preserved")
 }
 
 func TestSQLObjectEnvironmentPostgres(t *testing.T) {

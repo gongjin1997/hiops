@@ -1,11 +1,11 @@
-// 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、复制与部署。
+// 部署模板（页面设计「部署模板」，列表模式）：模板导出、复制与部署。
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useIntent } from '../intent'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
-import { Plus, Upload } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName, formatNumber } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
@@ -13,23 +13,20 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { appsKeys, importTemplate, saveAsTemplate, usePagedTemplates } from '../api'
+import { appsKeys, saveAsTemplate, usePagedTemplates } from '../api'
 import { parameterError } from '../parameters'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
-import { parseTemplateFile } from '../exportFile'
 import { deployHref, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
   Button,
   type Column,
-  FileButton,
   Form,
   FormModal,
   Input,
   Mono,
   NameLink,
-  Notice,
   Person,
   RowActions,
   Textarea,
@@ -84,11 +81,6 @@ function Templates({ env }: { env: string }) {
         navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`))
       },
     },
-  )
-
-  const doImport = useAction(
-    async (file: File) => importTemplate(env, await parseTemplateFile(file)),
-    { invalidate: [appsKeys.templates(env)], success: T.imported, errorToast: false },
   )
 
   const openSaveAs = (row: DeployTemplateListItem) => {
@@ -190,38 +182,12 @@ function Templates({ env }: { env: string }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite && (
-            <div className="flex flex-wrap items-center gap-2">
-              <FileButton
-                icon={<Upload />}
-                loading={doImport.isPending}
-                accept=".json,application/json"
-                onPick={(file) => {
-                  if (file && !doImport.isPending) doImport.mutate(file)
-                }}
-              >
-                {T.import}
-              </FileButton>
-              <Button onClick={() => navigate(envHref(env, 'apps/templates/new'))}>
-                <Plus />
-                {T.add}
-              </Button>
-            </div>
+            <Button onClick={() => navigate(envHref(env, 'apps/templates/new'))}>
+              <Plus />
+              {T.add}
+            </Button>
           ),
         }}
-        notice={
-          !!doImport.error && (
-            <Notice
-              type="error"
-              action={
-                <Button variant="outline" size="sm" onClick={() => doImport.reset()}>
-                  {msg.common.close}
-                </Button>
-              }
-            >
-              {parameterError(doImport.error)}
-            </Notice>
-          )
-        }
         columns={columns}
         data={query.data?.items}
         rowKey={(r) => r.id}

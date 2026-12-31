@@ -178,14 +178,14 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- replaced\n")
 	request(t, h, "POST", path+"/save-as", document{"name": "copy"}, 201, nil, nil)
-	request(t, h, "POST", url+"/import", document{"formatVersion": 1, "template": tpl}, 201, nil, nil)
+	request(t, h, "POST", url, tpl, 201, nil, nil)
 	file(t, h, sampleKey, "")
 	before = state(t, h)
 	for _, test := range []struct {
 		path string
 		body any
 	}{
-		{url, tpl}, {url + "/import", document{"formatVersion": 1, "template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
+		{url, tpl}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
 	} {
 		raw := request(t, h, "POST", test.path, test.body, 409, nil, nil)
 		if !bytes.Contains(raw, []byte("steps[0].config.sqlFile")) {
@@ -205,7 +205,7 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	file(t, h, "other.sql", sampleBody)
 	request(t, h, "PUT", path, template(sourcePrefix+"other.sql"), 200, nil, nil)
 	request(t, h, "POST", path+"/versions", document{"version": "two"}, 201, nil, nil)
-	t.Log("evidence create replay reopen edit import save-as branch, logical replacement accepted, unusable or missing references rejected, old unchanged value and revision guard preserved")
+	t.Log("evidence create replay reopen edit save-as branch, logical replacement accepted, unusable or missing references rejected, old unchanged value and revision guard preserved")
 }
 
 func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
@@ -307,13 +307,14 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	if !bytes.Contains(request(t, h, "POST", path, pair, 409, nil, nil), []byte("steps[1].config.sqlFile")) {
 		t.Fatal("mixed batch source")
 	}
-	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 1, "template": template(sourcePrefix + "missing.sql")}, 409, nil, nil), []byte("steps[0].config.sqlFile")) {
-		t.Fatal("imported source")
+	preview := document{"formatVersion": 1, "template": template(sourcePrefix + "missing.sql")}
+	if !bytes.Contains(request(t, h, "POST", path+"/preview", preview, 200, nil, nil), []byte("steps[0].config.sqlFile")) {
+		t.Fatal("missing source")
 	}
 	if before != state(t, h) {
 		t.Fatal("field validation wrote data")
 	}
-	t.Log("evidence original version and source validation, credential and alias rejection, import and disabled step rechecked")
+	t.Log("evidence original version and source validation, credential and alias rejection, missing file flagged during preview and disabled step rechecked")
 }
 
 func TestSQLDispatchSourcePostgres(t *testing.T) {

@@ -51,7 +51,6 @@ export const apps = {
     saveAsVersion: '版本号',
     saveAsDesc: '说明',
     savedAs: '已另存为环境本地模板',
-    imported: '模板已导入',
     empty: '还没有部署模板',
     emptyDesc: '新建模板时，可从安装脚本和就绪检查生成步骤，也可以导入已有模板。',
     groupEmpty: '还没有组合模板',

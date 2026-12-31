@@ -39,10 +39,15 @@ type DeployTemplateSaveAsRequest struct {
 	Description string `json:"description,omitempty" label:"模板描述" desc:"留空时沿用原模板描述"`
 }
 
-// DeployTemplateImportRequest is the request payload for POST /environments/{environment}/deploy/templates/import (G01).
-type DeployTemplateImportRequest struct {
+// TemplateArchive carries only the editable definition, never its local identity.
+type TemplateArchive struct {
 	FormatVersion int                         `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
 	Template      DeployTemplateCreateRequest `json:"template" label:"部署模板内容" required:"true"`
+}
+
+type TemplatePreview struct {
+	Template DeployTemplateCreateRequest `json:"template" label:"可编辑的模板草稿" required:"true"`
+	Issues   []httpx.FieldError          `json:"issues,omitempty" label:"在目标环境需重新核对的字段"`
 }
 
 // DeployRunGroupCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups (G01).

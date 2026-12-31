@@ -167,7 +167,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 	}
 	var exported struct{ Template versionView }
 	configHTTP(t, h, "GET", path+"/export?version=one", nil, 200, &exported, nil)
-	if exported.Template.Revision != a.Revision {
+	if exported.Template.Revision != "" || exported.Template.ID != "" || exported.Template.CreatedBy != "" || exported.Template.Version != "one" || len(exported.Template.Steps) != 1 || exported.Template.Steps[0].Key != "first" {
 		t.Fatal("wrong export")
 	}
 	var next versionView
@@ -635,7 +635,8 @@ func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
 	}
 	file := versionInput("from-file")
 	file["updatedBy"], file["lastUpdateBy"], file["updatedByName"] = "untrusted", "untrusted", "input-marker"
-	configHTTP(t, operator, "POST", base+"/import", stepMap{"formatVersion": 1, "template": file}, 201, &imported, nil)
+	configHTTP(t, operator, "POST", base+"/preview", stepMap{"formatVersion": 1, "template": file}, 400, nil, nil)
+	configHTTP(t, operator, "POST", base, previewTemplate(t, operator, stepMap{"formatVersion": 1, "template": versionInput("from-file")}), 201, &imported, nil)
 	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
 	before := versionState(t, h)
 	verify := func(reader *sampleproduct.ClusterHarness, visible bool) {

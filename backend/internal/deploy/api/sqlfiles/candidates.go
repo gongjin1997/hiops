@@ -116,12 +116,14 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
 	return page, nil
 }
 
+const Unavailable = "本环境原生交付库或 SQL 文件不可用，请核对来源后重新选择"
+
 func Fail(w http.ResponseWriter, err error, field string) {
 	switch {
 	case errors.Is(err, ErrDenied):
 		httpx.Fail(w, 403, "需要本环境成员身份、模板维护和交付文件读取权限")
 	case errors.Is(err, ErrUnavailable):
-		msg := "本环境原生交付库或 SQL 文件不可用，请核对来源后重新选择"
+		msg := Unavailable
 		var details map[string]any
 		if field != "" {
 			details = map[string]any{"fields": []httpx.FieldError{{Field: field, Message: msg}}}

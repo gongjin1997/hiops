@@ -1,6 +1,5 @@
 // 应用部署分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/deploy/*）。
 import type {
-  ComponentArchive,
   ComponentInput,
   ComponentList,
   ComponentRecord,
@@ -9,7 +8,6 @@ import type {
   DeployRunGroupList,
   DeployStackCreateRequest,
   DeployStepTypeList,
-  DeployTemplateImportRequest,
   DeployTemplateList,
   DeployTemplateSaveAsRequest,
   ResolutionInput,
@@ -109,9 +107,6 @@ export const saveAsTemplate = (
     query,
   })
 
-export const importTemplate = (env: string, file: DeployTemplateImportRequest) =>
-  api.post<DeployTemplate>(envApi(env, '/deploy/templates/import'), file, { idempotent: true })
-
 // ───────────── 组件与组合模板 ─────────────
 
 type ComponentQuery = { q: string; page: number; pageSize: number; usableOnly?: boolean }
@@ -143,8 +138,8 @@ export function saveComponent(env: string, body: ComponentInput, original?: Comp
   return api.put<ComponentRecord>(componentPath(env, original.id), update)
 }
 
-export const importComponent = (env: string, archive: ComponentArchive) =>
-  api.post<ComponentRecord>(envApi(env, '/deploy/components/import'), archive, { idempotent: true })
+export const importComponent = (env: string, archive: Blob, idempotencyKey: string) =>
+  api.post<ComponentRecord>(envApi(env, '/deploy/components/import'), archive, { idempotencyKey })
 
 export const exportComponent = (env: string, id: string) =>
   api.get<Blob>(componentPath(env, id) + '/export', { responseType: 'blob' })

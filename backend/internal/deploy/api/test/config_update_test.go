@@ -184,7 +184,7 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 	}
 	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", "0"), configRow("missing", "false")), "steps[0].config.configs[1].itemId")
 	badStep(t, h, "POST", base+"/templates", configTemplate(0, configRow("first", "0"), configRow("first", "1")), "steps[0].config.configs[1].itemId")
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "bad", "steps": []stepMap{{"type": "updateConfig", "config": stepMap{"configs": []stepMap{configRow("missing", "private-fixture")}}}}}}, "steps[0].config.configs[0].itemId")
+	badStep(t, h, "POST", base+"/templates", stepMap{"name": "bad", "steps": []stepMap{{"type": "updateConfig", "config": stepMap{"configs": []stepMap{configRow("missing", "private-fixture")}}}}}, "steps[0].config.configs[0].itemId")
 	policyBody := configTemplate(0, configRow("first", "false"))
 	policyBody["steps"].([]stepMap)[0]["policy"] = stepMap{"onFailure": "continue", "retryCount": 1, "failureTolerancePercent": 100}
 	badStep(t, h, "POST", base+"/templates", policyBody, "steps[0].policy.onFailure", "steps[0].policy.retryCount", "steps[0].policy.failureTolerancePercent")
@@ -573,7 +573,7 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "parameters": stepMap{"optional": "   "}}, "steps[0].config.configs[0].value")
 	body = configTemplate(0, configRow("first", "0"), configRow("second", "other"))
 	configHTTP(t, h, "PUT", base+"/templates/"+id, body, 200, nil, nil)
-	var export struct{ Template api.TemplateRecord }
+	var export api.TemplateArchive
 	configHTTP(t, h, "GET", base+"/templates/"+id+"/export", nil, 200, &export, nil)
 	if len(export.Template.Steps) != 1 {
 		t.Fatal("missing step")
@@ -583,7 +583,7 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 		t.Fatal("export lost rows")
 	}
 	var copy api.TemplateRecord
-	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": export.Template}, 201, &copy, nil)
+	configHTTP(t, h, "POST", base+"/templates", previewTemplate(t, h, export), 201, &copy, nil)
 	st := configStack(t, h, copy.ID)
 	if st.Status != execution.StatusSucceeded {
 		t.Fatal("imported template failed")

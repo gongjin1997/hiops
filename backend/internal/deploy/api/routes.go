@@ -28,7 +28,6 @@ func init() {
 				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
 			}},
 			"POST /environments/{environment}/deploy/templates/{id}/save-as": {SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/templates/import":       {SuccessStatus: "201"},
 			"POST /environments/{environment}/deploy/run-groups":             {SuccessStatus: "201"},
 			"POST /environments/{environment}/deploy/stacks":                 {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 
@@ -108,11 +107,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
 	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境部署模板", Request: DeployTemplateUpdateRequest{}}, s.handleUpdateTemplate)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", RequestOptional: true, Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "复制指定修订为独立的部署模板", Request: DeployTemplateSaveAsRequest{}}, s.handleSaveAsTemplate)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Response: struct {
-		FormatVersion int            `json:"formatVersion"`
-		Template      TemplateRecord `json:"template"`
-	}{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON", Request: DeployTemplateImportRequest{}}, s.handleImportTemplate)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Response: TemplateArchive{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/preview", Response: TemplatePreview{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "previewDeployTemplate", Summary: "在目标环境核对模板文件", Request: TemplateArchive{}}, s.handlePreviewTemplate)
 
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Response: TemplateVersionList{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及组合模板引用"}, s.handleTemplateVersions)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)

@@ -32,7 +32,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 
 // The locked version lets unchanged, valid references survive an unrelated
 // edit even if the selected file has been removed in the meantime.
-func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord) bool {
+func (scope envScope) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base, req TemplateRecord, preview *httpx.FieldErrors) bool {
 	old := map[string]string{}
 	if base.ID == req.ID && base.Version == req.Version {
 		for _, st := range base.Steps {
@@ -53,7 +53,12 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
 		key, ok := sqlfiles.Key(ref)
 		if !ok {
-			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")
+			const reason = "请选择本环境交付库中可用的 SQL 文件"
+			if preview != nil {
+				preview.Add(field, reason)
+				continue
+			}
+			httpx.FailField(w, field, reason)
 			return false
 		}
 		if ref == old[st.Key] {
@@ -66,10 +71,19 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		return true
 	}
 	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
-	index, err := source.CheckWrites(r.Context(), tx, keys)
+	available, err := source.Available(r.Context(), tx, keys, preview == nil)
 	if err != nil {
-		sqlfiles.Fail(w, err, fields[index])
+		sqlfiles.Fail(w, err, "")
 		return false
+	}
+	for i, key := range keys {
+		if !available[key] {
+			if preview == nil {
+				sqlfiles.Fail(w, sqlfiles.ErrUnavailable, fields[i])
+				return false
+			}
+			preview.Add(fields[i], sqlfiles.Unavailable)
+		}
 	}
 	return true
 }
