@@ -2,6 +2,7 @@ package version
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -9,7 +10,7 @@ import (
 // 主机按文件名接收内容。产品库中的上层目录和包的版本标签不会发到节点。
 // 镜像还会按服务、名称和版本参与目标地址重写。
 func (a ArtifactEntry) definition() string {
-	fields := []string{a.filename(), strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
+	fields := []string{path.Base(a.Path), strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
 	if a.Type == "image" {
 		fields = append(fields, a.ServiceName, a.Name, a.Version)
 	}
@@ -20,7 +21,7 @@ func (a ArtifactEntry) detail() string {
 	if a.Type == "image" {
 		return strings.TrimSpace(a.Name + " " + a.Version)
 	}
-	return a.filename()
+	return path.Base(a.Path)
 }
 
 // 执行方式与参数声明也是脚本的一部分。参数按集合传给节点，顺序和重复项不影响执行。
