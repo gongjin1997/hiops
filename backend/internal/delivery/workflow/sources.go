@@ -134,7 +134,7 @@ func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id
 func lockPlanSourcesTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, chains map[string][]SQLRollbackStep) error {
 	for _, it := range items {
 		switch {
-		case it.Action == ActionRemove:
+		case it.Action == ActionRemove && !it.manualRemoval():
 			if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
 				return err
 			}

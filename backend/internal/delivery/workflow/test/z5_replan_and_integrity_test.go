@@ -857,15 +857,11 @@ func (f planRegistryFixture) injectSecond(t *testing.T) {
  CREATE TRIGGER reject_second BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_second_plan_version()`)
 }
 
-func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
+func (f planRegistryFixture) rejected(t *testing.T, action string, body map[string]any, status int) {
 	t.Helper()
 	before := planState(t, f.h)
 	var old, current workflow.DeliveryPlan
 	f.h.API("GET", f.path+"/plan", nil, 200, &old)
-	body := map[string]any{}
-	if action == "/plan" {
-		body = reviewedPlan(t, f.h, f.project.ID)
-	}
 	res := f.h.DoRaw("POST", f.path+action, body, nil)
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)
@@ -971,7 +967,7 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 				}
 			}
 			f.injectSecond(t)
-			f.rejected(t, "/plan", 500)
+			f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 500)
 			planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 			f.plan(t)
 			if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
@@ -1130,7 +1126,7 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	f.injectSecond(t)
-	f.rejected(t, "/actions/start", 500)
+	f.rejected(t, "/actions/start", map[string]any{}, 500)
 	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.started"}, {"audit_env_events", "delivery.project.start"}} {
 		t.Run(tc.action, func(t *testing.T) {
@@ -1188,9 +1184,11 @@ func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 	planExec(t, f.h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_frozen=true WHERE id=$1`, f.project.ID)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 	f.injectSecond(t)
-	f.rejected(t, "/actions/retry", 500)
-	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
+	// 缺少原快照时先拒绝派发，不应进入第二个版本的登记。换用最新参数后再验证登记失败的原子性。
+	f.expectRollback(t, "/actions/retry", nil, http.StatusUnprocessableEntity)
 	req := map[string]any{"useLatestParams": true}
+	f.rejected(t, "/actions/retry", req, 500)
+	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			restore := f.failWrites(t, tc.table, tc.action)
@@ -1337,7 +1335,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		f.failedRun(t)
 		f.clearFixtureRegistrations(t)
-		f.rejected(t, "/actions/retry", 409)
+		f.rejected(t, "/actions/retry", map[string]any{}, 409)
 		f.assertAccounts(t, nil)
 	})
 	for _, tc := range []struct{ name, trigger string }{
@@ -1553,7 +1551,7 @@ func TestPlanRegistrationFinalIdentityPostgres(t *testing.T) {
 	planExec(t, f.h.DB, `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN UPDATE ops_scripts SET execute_user='different' WHERE environment_id=NEW.environment_id AND id<>NEW.id; RETURN NEW; END $$;
  CREATE TRIGGER drift AFTER INSERT ON ops_scripts FOR EACH ROW EXECUTE FUNCTION inject_account_drift()`)
-	f.rejected(t, "/plan", 409)
+	f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 409)
 	f.assertAccounts(t, nil)
 }
 
@@ -1585,7 +1583,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
 	planExec(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND sha256=$2`, h.EnvID, f.versions[0].Scripts[0].SHA256)
-	f.rejected(t, "/plan", 409)
+	f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 409)
 }
 
 // Wait for a real PG lock waiter; timing alone must never decide the race.

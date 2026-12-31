@@ -180,11 +180,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return execution.Run{}, 0, err
 	}
 
-	if err := proj.checkHostOwnersTx(ctx, tx, run.ID); err != nil {
-		return execution.Run{}, 0, err
-	}
-
-	// Bind execution run & step IDs onto project and ALL plan items in each merged group inside the SAME tx (B06 / B11).
 	stepIDByKey := make(map[string]string, len(run.Steps))
 	for _, st := range run.Steps {
 		stepIDByKey[st.StepKey] = st.ID
@@ -197,14 +192,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		for _, item := range group.Items {
 			item.ExecutionStepID = stepID
 		}
-	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
- WHERE environment_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, proj.ParamSnapshotID); err != nil {
-		return execution.Run{}, 0, err
-	}
-	if err := bindAttemptTx(ctx, tx, proj, run.ID, execItems, false); err != nil {
-		return execution.Run{}, 0, err
 	}
 	return run, overallTimeout, nil
 }

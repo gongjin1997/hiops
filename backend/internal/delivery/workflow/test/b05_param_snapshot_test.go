@@ -456,6 +456,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core", "host")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}
+	if params := site.ParamsForService(refreshed.Plain, v100.ID, "auth-svc", "host"); params["PROTECTED_LABEL"] != "" || params["LEGACY_LABEL"] == "retained-label" {
+		t.Fatal("retry captured service values for an already successful instance")
+	}
 
 	frozen, err := readStoredSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, oldSnapID)
 	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc", "host")
