@@ -21,10 +21,10 @@ const bound = {
   versionId: 'r1',
   content: 'a: 1\n',
 }
-const settings = {
-  applications: [
-    { slug: 'orders', name: '订单' },
-    { slug: 'legacy', name: '旧应用', archived: true },
+const candidates = {
+  items: [
+    { id: 'orders', name: '订单' },
+    { id: 'legacy', name: '旧应用', disabled: true, disabledReason: '已归档' },
   ],
 }
 
@@ -46,7 +46,7 @@ function mount(
   client.setQueryData(envKeys.list, [{ id: 'main' }])
   client.setQueryData(authKeys.navigation('main'), {
     environmentId: 'main',
-    permissions: ['config.file:read', 'config.file:write'],
+    permissions: ['config.file:read', 'config.file:write', 'env.settings:read'],
   })
   const posts: Record<string, unknown>[] = []
   const reads: string[] = []
@@ -59,9 +59,20 @@ function mount(
         const found = target ? versions.find((v) => v.versionId === target) : versions[0]
         if (!found) return Response.json({ items: [] })
         const { id, name, application, version, versionId } = found
-        return Response.json({ items: [{ id, name, application, version, versionId }] })
+        return Response.json({
+          items: [
+            {
+              id,
+              name,
+              application,
+              applicationName: application ? '订单' : undefined,
+              version,
+              versionId,
+            },
+          ],
+        })
       }
-      if (path === root + '/settings') return Response.json(settings)
+      if (path === root + '/applications') return Response.json(candidates)
       if (path.startsWith(root + '/config-center/files/')) {
         const rev = new URL(url, 'http://fixture.invalid').searchParams.get('rev')
         return Response.json({
@@ -106,9 +117,9 @@ async function fillCreate(application?: string) {
   fireEvent.change(box.getByLabelText(F.name), { target: { value: 'billing.yaml' } })
   const app = box.getByLabelText(F.application)
   fireEvent.mouseDown(app)
-  // 已归档的应用后端不接受，不放进候选。
-  await waitFor(() => expect(screen.queryByTitle(F.appOption('旧应用', 'legacy'))).toBeNull())
-  if (application) fireEvent.click(await screen.findByTitle(application))
+  const archived = await screen.findByText(F.appOption('旧应用', 'legacy'))
+  expect(archived.closest('[role="option"]')?.getAttribute('aria-disabled')).toBe('true')
+  if (application) fireEvent.click(await screen.findByText(application))
   else fireEvent.keyDown(app, { key: 'Escape' })
   fireEvent.change(box.getByLabelText(F.content), { target: { value: 'b: 2\n' } })
   fireEvent.click(box.getByRole('button', { name: msg.config.create }))
@@ -128,13 +139,15 @@ it('空仓库只留一个新建入口，带文件编号的地址仍提示对象�
 })
 
 it('新建配置文件时可以绑定本环境未归档的应用', async () => {
-  const { posts } = mount((body) =>
+  const { posts, reads } = mount((body) =>
     Response.json({ ...bound, ...body, id: 'f2', versionId: 'r2' }, { status: 201 }),
   )
   await fillCreate(F.appOption('订单', 'orders'))
   await waitFor(() =>
     expect(posts).toEqual([{ name: 'billing.yaml', application: 'orders', content: 'b: 2\n' }]),
   )
+  expect(reads.some((path) => path.includes('/settings'))).toBe(false)
+  expect(reads.filter((path) => path.includes('/applications'))).toHaveLength(2)
 })
 
 it('不绑定时请求里不带应用', async () => {
@@ -163,9 +176,13 @@ it('后端拒绝应用时错误标在绑定应用下面', async () => {
   expect(await within(field as HTMLElement).findByText('应用已归档')).toBeTruthy()
 })
 
-it('详情标题写出绑定的应用', async () => {
-  mount(() => Response.json({}, { status: 400 }), '/console/env/main/config/files/f1')
+it('详情标题直接显示文件绑定应用的名称，不请求应用目录', async () => {
+  const { reads } = mount(
+    () => Response.json({}, { status: 400 }),
+    '/console/env/main/config/files/f1',
+  )
   expect((await screen.findByTitle(F.application)).textContent).toBe('订单')
+  expect(reads.filter((path) => /\/(applications|settings)/.test(path))).toEqual([])
 })
 
 it('没选文件时打开左栏第一个文件，内容直接铺满右栏，不套第二层卡片', async () => {

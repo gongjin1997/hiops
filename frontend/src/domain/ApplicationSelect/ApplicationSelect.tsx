@@ -3,18 +3,32 @@ import { usePermissions } from '@/lib/auth'
 import { Form, RemoteSelect } from '@/kit'
 import { accessError, readApplications, type Selection } from './api'
 
+type Binding = {
+  label: string
+  hint: string
+  placeholder: string
+  option: (name: string, slug: string) => string
+}
+
 /** 表单里的应用下拉：从环境的应用清单里搜索选择。 */
-export function ApplicationSelect({ env }: { env: string }) {
+export function ApplicationSelect({ env, binding }: { env: string; binding?: Binding }) {
   const perms = usePermissions(env)
   const forbidden = !perms.loading && !perms.has('env.settings:read')
   return (
     <Form.Item
       name="application"
-      label={T.application}
-      extra={forbidden ? T.forbidden : undefined}
-      rules={[{ required: true, message: forbidden ? T.forbidden : T.choose }]}
+      label={binding?.label ?? T.application}
+      extra={forbidden ? T.forbidden : binding?.hint}
+      rules={
+        binding ? undefined : [{ required: true, message: forbidden ? T.forbidden : T.choose }]
+      }
     >
-      <Field key={env} env={env} disabled={perms.loading || forbidden || undefined} />
+      <Field
+        key={env}
+        env={env}
+        binding={binding}
+        disabled={perms.loading || forbidden || undefined}
+      />
     </Form.Item>
   )
 }
@@ -23,12 +37,14 @@ export function ApplicationSelect({ env }: { env: string }) {
 // id 由 Form.Item 传入，标签靠它关联到输入框。
 function Field({
   env,
+  binding,
   id,
   value,
   onChange,
   disabled,
 }: {
   env: string
+  binding?: Binding
   id?: string
   value?: Selection
   onChange?: (next?: Selection) => void
@@ -42,7 +58,13 @@ function Field({
       fetchPage={(q, cursor, signal) => readApplications(env, q, cursor, signal)}
       deniedText={accessError}
       disabled={disabled}
-      placeholder={T.placeholder}
+      placeholder={binding?.placeholder ?? T.placeholder}
+      itemLabel={
+        binding
+          ? (item) =>
+              item.name && item.name !== item.id ? binding.option(item.name, item.id) : item.id
+          : undefined
+      }
       value={current?.id}
       labels={current ? { [current.id]: current.name } : undefined}
       onChange={(id, item) =>

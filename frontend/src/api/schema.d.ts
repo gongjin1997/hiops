@@ -801,6 +801,7 @@ export interface ConfigDictionaryUpdateRequest {
 
 export interface ConfigFile {
   application?: string;
+  applicationName?: string;
   content: string;
   id: string;
   name: string;
@@ -816,6 +817,7 @@ export interface ConfigFileCreateRequest {
 
 export interface ConfigFileEntry {
   application?: string;
+  applicationName?: string;
   content?: string;
   id: string;
   name: string;
@@ -833,6 +835,7 @@ export interface ConfigFileList {
 
 export interface ConfigFileRevision {
   application?: string;
+  applicationName?: string;
   id: string;
   name: string;
   version: number;

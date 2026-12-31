@@ -20,7 +20,6 @@ import type {
   ConfigItemUpdateRequest,
   ConfigLabel,
   ConfigLabelInput,
-  EnvironmentSettings,
   MasterDataCreateRequest,
   MasterDataInput,
   MasterDataItem,
@@ -33,7 +32,6 @@ import { configCenterKey } from '@/lib/query/config'
 export const configKeys = {
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
-  settings: (env: string) => [env, 'config', 'settings'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
 }
 
@@ -134,16 +132,6 @@ export function useConfigFileVersions(
         rev && rev !== current.version ? items.find((v) => v.version === rev) : undefined
       return { items, current, rev, viewing: older && withContent(older) }
     },
-  })
-}
-
-/** 本环境的应用清单。 */
-export function useApplications(env: string) {
-  return useQuery({
-    queryKey: configKeys.settings(env),
-    queryFn: () => api.get<EnvironmentSettings>(envApi(env, '/settings')),
-    select: (d) => d.applications ?? [],
-    staleTime: 60_000,
   })
 }
 

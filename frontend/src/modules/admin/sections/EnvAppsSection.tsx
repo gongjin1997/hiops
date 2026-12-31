@@ -27,10 +27,10 @@ import {
 const AP = msg.admin.env.apps
 const C = msg.admin.common
 
-// 配置文件和应用选择器各自缓存了当前环境的应用。
+// 应用名和归档状态变更后，刷新配置文件分组及发布候选。
 const settingsKeys = (env: string) => [
   adminKeys.envSettings(env),
-  [env, 'config', 'settings'],
+  [env, 'config', 'files'],
   [env, 'candidates', 'application'],
 ]
 

@@ -49,11 +49,12 @@ func init() {
 }
 
 type ConfigFileRevision struct {
-	Application string `json:"application,omitempty"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     int    `json:"version"`
-	VersionID   string `json:"versionId"`
+	ApplicationName string `json:"applicationName,omitempty" label:"文件目录中的应用名称"`
+	Application     string `json:"application,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Version         int    `json:"version"`
+	VersionID       string `json:"versionId"`
 }
 
 type ConfigFile struct {
@@ -154,8 +155,9 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 			where, arg = `r.version_id=$3`, versionID
 		}
 		items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileRevision) error {
-			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
-		}, fields+configRevisions+`WHERE f.environment_id=$1 AND ($2='' OR f.application=$2) AND `+where, env, app, arg)
+			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID, &v.ApplicationName)
+		}, fields+`,COALESCE(a.name,'')`+configRevisions+`LEFT JOIN env_apps a ON a.environment_id=f.environment_id AND a.slug=f.application
+ WHERE f.environment_id=$1 AND ($2='' OR f.application=$2) AND `+where, env, app, arg)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

@@ -376,7 +376,7 @@ it('重开应用抽屉清除上次失败提示，保存只刷新本环境的候�
     'apps',
   )
   const keys = (id: string) => [
-    [id, 'config', 'settings'],
+    [id, 'config', 'files'],
     [id, 'candidates', 'application', ''],
   ]
   for (const key of [...keys('a'), ...keys('b')]) client.setQueryData(key, [])

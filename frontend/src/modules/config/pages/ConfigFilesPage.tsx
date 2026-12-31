@@ -1,3 +1,5 @@
+import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
+import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
 import { validSegment } from '@/lib/request/identifiers'
 // 配置文件按应用分组，修订对比、保存和恢复共用一个编辑区。
 import { useMemo, useState } from 'react'
@@ -13,7 +15,6 @@ import { useAction, errorText } from '@/lib/query/action'
 import {
   configKeys,
   fileApi,
-  useApplications,
   useConfigFiles,
   useConfigFileVersions,
   type ConfigFile,
@@ -87,7 +88,6 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const navigate = useNavigate()
   const location = useLocation()
   const files = useConfigFiles(env)
-  const apps = useApplications(env)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const all = useMemo(() => files.data?.items ?? [], [files.data])
@@ -97,8 +97,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const versions = useConfigFileVersions(env, selected, search.get('rev'))
   usePageCrumbs([selected && { label: selected.name }])
 
-  const appName = (slug?: string) =>
-    slug ? apps.data?.find((a) => a.slug === slug)?.name || slug : F.shared
+  const appName = (file: ConfigSummary) => file.applicationName || file.application || F.shared
   const groups = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const m = new Map<string, ConfigSummary[]>()
@@ -162,7 +161,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
           env={env}
           file={versions.data.current}
           versions={versions}
-          appName={appName(selected.application)}
+          appName={appName(selected)}
           canWrite={canWrite}
         />
       </ConfirmProvider>
@@ -176,8 +175,8 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
           <SideList
             label={F.listLabel}
             search={{ value: q, onChange: setQ, placeholder: F.search }}
-            groups={groups.map(([app, list]) => ({
-              label: appName(app),
+            groups={groups.map(([, list]) => ({
+              label: appName(list[0]),
               items: list.map((f) => ({
                 key: f.id,
                 label: f.name,
@@ -203,7 +202,6 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
         <CreateFileDrawer
           env={env}
           open={creating}
-          applications={(apps.data ?? []).filter((a) => !a.archived)}
           onClose={() => setCreating(false)}
           onCreated={(f) => {
             setCreating(false)
@@ -379,35 +377,34 @@ function FileDetail({
 
 interface NewFile {
   name: string
-  application?: string
+  application?: Selection
   content: string
 }
-
-type Choice = { slug: string; name: string }
 
 function CreateFileDrawer({
   env,
   open,
-  applications,
   onClose,
   onCreated,
 }: {
   env: string
   open: boolean
-  applications: Choice[]
   onClose: () => void
   onCreated: (f: ConfigFile) => void
 }) {
   const [form] = Form.useForm<NewFile>()
   const [dirty, setDirty] = useState(false)
   const name = (Form.useWatch('name', form) as string | undefined) ?? ''
+  const check = useApplicationCheck(env, open)
   const create = useAction(
-    (v: NewFile) =>
-      fileApi.create(env, {
+    async (v: NewFile) => {
+      if (v.application) await check(v.application)
+      return fileApi.create(env, {
         name: v.name.trim(),
-        ...(v.application ? { application: v.application } : {}),
+        application: v.application?.id,
         content: v.content,
-      }),
+      })
+    },
     {
       form,
       success: F.created,
@@ -453,17 +450,15 @@ function CreateFileDrawer({
         >
           <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />
         </Form.Item>
-        <Form.Item name="application" label={F.application} extra={F.applicationHint}>
-          <Select
-            clearable
-            searchable
-            placeholder={F.applicationAny}
-            options={applications.map((a) => ({
-              value: a.slug,
-              label: a.name ? F.appOption(a.name, a.slug) : a.slug,
-            }))}
-          />
-        </Form.Item>
+        <ApplicationSelect
+          env={env}
+          binding={{
+            label: F.application,
+            placeholder: F.applicationAny,
+            hint: F.applicationHint,
+            option: F.appOption,
+          }}
+        />
         <Form.Item
           name="content"
           label={F.content}

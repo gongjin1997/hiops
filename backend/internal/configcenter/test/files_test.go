@@ -64,7 +64,8 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		return out
 	}
 
-	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','p610-1221-app','P610 App')`); err != nil {
+	testkit.AddEnvironment(t, db, "east")
+	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('east','p610-1221-app','Other'),('main','p610-1221-app','P610 App')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,6 +153,9 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	}
 
 	t.Run("catalogMetadata", func(t *testing.T) {
+		if _, err := db.Exec(`UPDATE env_apps SET archived=true WHERE environment_id='main' AND slug='p610-1221-app'`); err != nil {
+			t.Fatal(err)
+		}
 		index := func(query string, ids ...string) {
 			t.Helper()
 			rows := callAs(adminSession, http.MethodGet, "config-center/files"+query, nil, http.StatusOK)["items"].([]any)
@@ -160,6 +164,9 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 			}
 			for i, raw := range rows {
 				item := raw.(obj)
+				if item["applicationName"] != "P610 App" {
+					t.Fatalf("lost archived application name: %v", item["applicationName"])
+				}
 				if _, ok := item["content"]; ok {
 					t.Fatal("configuration list included file contents")
 				}
