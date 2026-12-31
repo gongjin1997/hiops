@@ -217,7 +217,11 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 	base := env + "/deploy"
 	const source = "echo sample"
 	const contents = "local fixture only"
-	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, nil)
+	var selected struct{ ID string }
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &selected)
+	for i, user := range []string{"other", ""} {
+		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": fmt.Sprintf("alternative-%d", i), "type": "shell", "content": source, "executeUser": user}, 201, nil)
+	}
 	digest := seedRepositoryFile(t, h, "settings", []byte(contents), "")
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "inputs", "version": "3", "parameters": []stepMap{
@@ -267,12 +271,12 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 			t.Fatal("file adapter input or host order changed")
 		}
 		var script struct {
-			Hosts                                 []string
-			ScriptType, ScriptDigest, ExecuteUser string
-			Timeout                               int
-			Params                                map[string]string
+			Hosts                                           []string
+			ScriptID, ScriptType, ScriptDigest, ExecuteUser string
+			Timeout                                         int
+			Params                                          map[string]string
 		}
-		if json.Unmarshal(run.Steps[2].Input, &script) != nil || !slices.Equal(script.Hosts, []string{"one", "two"}) || script.ScriptType != "shell" || script.ScriptDigest != agentproto.ScriptContentDigest(source) || script.Params["FLAVOR"] != "blue" || script.ExecuteUser != "service" || script.Timeout != 60 {
+		if json.Unmarshal(run.Steps[2].Input, &script) != nil || !slices.Equal(script.Hosts, []string{"one", "two"}) || selected.ID == "" || script.ScriptID != selected.ID || script.ScriptType != "shell" || script.ScriptDigest != agentproto.ScriptContentDigest(source) || script.Params["FLAVOR"] != "blue" || script.ExecuteUser != "service" || script.Timeout != 60 {
 			t.Fatal("script adapter input changed")
 		}
 		var sql struct {
@@ -304,6 +308,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	if reg.ID == "" || reg.SHA256 == "" {
 		t.Fatal("missing script registration")
 	}
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "other-account", "type": "shell", "content": "echo sample", "executeUser": "another"}, 201, nil)
 	var foreign struct{ ID string }
 	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-foreign", "type": "shell", "content": "echo other"}, 201, &foreign)
 	build := func(typ string, cfg stepMap) stepMap {

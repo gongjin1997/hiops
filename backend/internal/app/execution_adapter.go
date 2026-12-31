@@ -202,56 +202,45 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, err
 	}
 
-	var execUser, scriptType, scriptContent string
-	var rawParamRules []byte
-	if req.StepKey == execution.StepOpsCommand {
-		script, lookupErr := scriptread.ResolveCommand(ctx, tx, req.EnvID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
-		if lookupErr != nil {
-			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
-		}
-		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
-	} else if in.VersionID != "" {
+	var script scriptread.Registration
+	if in.VersionID != "" {
 		service := version.ServiceKey{VersionID: in.VersionID, Name: in.ServiceName}
-		script, err := service.ResolveScript(ctx, tx, req.EnvID, in.Product, in.ScriptName, false)
+		script, err = service.ResolveScript(ctx, tx, req.EnvID, in.Product, in.ScriptName, false)
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
 		if script.Digest != digest {
 			return execution.DispatchResult{}, errors.New("部署脚本与计划的摘要不一致，请重新核对")
 		}
-		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
-	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE environment_id=$1 AND lower(sha256)=$2 AND script_status='approved'
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
-		digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
-	}
-	if in.ExpectedUser != "" && in.ExpectedUser != execUser {
-		return execution.DispatchResult{}, errors.New("模板执行账号和当前脚本登记不一致，请核对")
-	}
-	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
-		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）内容与已登记摘要不一致，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+		if in.ExpectedUser != "" && in.ExpectedUser != script.User {
+			return execution.DispatchResult{}, errors.New("模板执行账号和当前脚本登记不一致，请核对")
+		}
+	} else {
+		script, err = scriptread.ResolveCommand(ctx, tx, req.EnvID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		if errors.Is(err, sql.ErrNoRows) {
+			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
+		}
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
 	}
 	riskRules, err := execpkg.ReadScriptRules(ctx, tx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, errors.New("核验当前环境脚本风险规则失败，拒绝下发")
 	}
-	if _, err := riskRules.Check(&scriptContent); err != nil {
+	if _, err := riskRules.Check(&script.Content); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if strings.TrimSpace(execUser) == "" {
-		execUser = strings.TrimSpace(in.ExecuteUser)
-	}
-	scriptType = agentproto.CanonicalScriptType(scriptType)
-	if scriptType == "" {
-		scriptType = "shell"
+	execUser := script.User
+	if execUser == "" {
+		execUser = in.ExecuteUser
 	}
 	timeout := in.Timeout
 	if timeout <= 0 {
 		timeout = 300
 	}
 
-	workParams, err := scriptParameters(rawParamRules, flatParams)
+	workParams, err := scriptParameters(script.Rules, flatParams)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -259,7 +248,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	work := agentproto.OperationWork{
 		User:         execUser,
 		Timeout:      timeout,
-		ScriptType:   scriptType,
+		ScriptType:   script.Kind,
 		ScriptDigest: digest,
 		Parameters:   workParams,
 	}

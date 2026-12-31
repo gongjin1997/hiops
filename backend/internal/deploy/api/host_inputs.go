@@ -22,6 +22,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/software"
 )
 
@@ -168,48 +169,38 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		in.Params[k], concrete[k] = val, known
 	}
-	// A selector pins the registered digest. Re-read at admission, without
-	// exposing script source in a lookup response or trusting a client digest.
+	// 保存所选脚本的摘要。执行计划还固定登记编号，派发时只核对原登记。
 	if in.ID != "" || (c.run && digest != "") {
-		var id, name, kind, user, registered string
-		var rules []byte
-		err := c.db.QueryRowContext(c.ctx, `SELECT id,script_name,coalesce(type,'shell'),coalesce(execute_user,''),lower(sha256),coalesce(param_rules,'{}'::jsonb)
- FROM ops_scripts WHERE environment_id=$1 AND script_status='approved' AND lower(sha256)=
- CASE WHEN $2='' THEN $3 ELSE (SELECT lower(sha256) FROM ops_scripts WHERE environment_id=$1 AND id=$2 AND script_status='approved') END
- ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1`, c.env, in.ID, digest).Scan(&id, &name, &kind, &user, &registered, &rules)
-		if errors.Is(err, sql.ErrNoRows) {
-			key := "scriptId"
-			if in.ID == "" {
-				key = "scriptContent"
-				if in.Content == "" {
-					key = "scriptDigest"
-				}
-			}
-			e.config(key, "该脚本未在当前环境登记或已失效，请重新选择")
-			return nil, nil
-		}
+		row, err := scriptread.ForTemplate(c.ctx, c.db, c.env, in.ID, digest, typ, in.User)
 		if err != nil {
-			return nil, err
-		}
-		// The adapter looks up the latest row for a digest. Reject an ambiguous
-		// selection rather than silently using another registration's account.
-		if in.ID != "" && in.ID != id {
-			e.config("scriptId", "该摘要对应的当前登记已变化，请重新选择脚本")
+			key := "scriptId"
+			if errors.Is(err, scriptread.ErrContentChanged) || in.ID == "" && in.Content == "" {
+				key = "scriptDigest"
+			} else if in.ID == "" {
+				key = "scriptContent"
+			}
+			if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
+				e.config(key, rejection.Error())
+			} else if errors.Is(err, sql.ErrNoRows) {
+				e.config(key, "该脚本未在当前环境登记或已失效，请重新选择")
+			} else {
+				return nil, err
+			}
 			return nil, nil
 		}
+		registered := row.Digest
 		if !validDigest(registered) || (digest != "" && registered != digest) {
 			e.config("scriptDigest", "登记版本已变化，请重新选择脚本")
 			return nil, nil
 		}
-		kind = agentproto.CanonicalScriptType(kind)
-		if (kind != "shell" && kind != "python") || (typ != "" && typ != kind) {
+		if typ != "" && typ != row.Kind {
 			e.config("scriptType", "脚本语言须与已登记脚本一致")
 		}
-		if strings.TrimSpace(user) != "" && user != in.User {
+		if row.User != "" && row.User != in.User {
 			e.config("execUser", "执行账号与脚本登记不一致")
 		}
 		var allowed map[string]string
-		if json.Unmarshal(rules, &allowed) != nil {
+		if json.Unmarshal(row.Rules, &allowed) != nil || allowed == nil {
 			e.config("params", "登记的参数规则无效")
 			return nil, nil
 		}
@@ -239,12 +230,12 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 				}
 			}
 		}
-		digest, typ, in.Name = registered, kind, name
+		digest, typ, in.ID, in.Name = registered, row.Kind, row.ID, row.Name
 		if !c.run && in.ID != "" {
 			e.st.Config["scriptDigest"] = registered
 		}
 	}
-	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
+	return map[string]any{"hosts": hosts, "scriptId": in.ID, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
 func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {

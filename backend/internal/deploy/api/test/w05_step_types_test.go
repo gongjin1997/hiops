@@ -664,17 +664,21 @@ spec:
 	}
 	writeFixture(t, db, `DELETE FROM config_dictionaries WHERE id IN ('w05-risk-root','w05-risk-rule-1','w05-risk-rule-2')`)
 
-	// 3C-4. Tampered ops_scripts content/sha256 mismatch fails closed in dispatchKernelHostScript with zero ops_job_targets.
-	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1`, baseScript.ID)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
-	var tamperScriptStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, http.StatusAccepted, &tamperScriptStack)
-	tamperScriptFinal := w05WaitStack(t, h, base, tamperScriptStack.ID, 10*time.Second)
-	if tamperScriptFinal.Status != execution.StatusFailed {
-		t.Fatalf("tampered ops_scripts digest expected failed, got %s", tamperScriptFinal.Status)
+	// 脚本内容与登记摘要不符时，创建堆栈和派发已生成的计划都须拒绝。
+	frozen, err := json.Marshal(stepMap{"scriptId": baseScript.ID, "scriptName": baseScript.Name, "scriptType": baseScript.Type,
+		"scriptDigest": baseScript.Digest, "executeUser": execUser, "hosts": []string{node2}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if raw, _ := json.Marshal(tamperScriptFinal); !strings.Contains(string(raw), "摘要不一致") {
-		t.Fatalf("tampered ops_scripts expected digest mismatch error, got %s", raw)
+	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1 AND environment_id=$2`, baseScript.ID, h.EnvID)
+	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
+	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, "steps[0].config.scriptDigest")
+	executor, ok := h.Server.Execution.Registry.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	if _, err := executor.Dispatch(t.Context(), execution.DispatchRequest{EnvID: h.EnvID, TargetKey: node2, StepInput: frozen}); err == nil || !strings.Contains(err.Error(), "摘要已变化") {
+		t.Fatal("stale execution did not recheck the registered content", err)
 	}
 	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
 		t.Fatal("tampered ops_scripts dispatched ops_job_targets")
