@@ -12,7 +12,7 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/library"
+	"hiops/internal/environment/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 )

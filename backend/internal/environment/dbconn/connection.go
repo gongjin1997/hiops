@@ -18,7 +18,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
@@ -270,7 +269,7 @@ func (c Connection) Open(ctx context.Context) (*sql.DB, error) {
 	for _, opt := range c.Config.Settings {
 		q.Set(opt.Key, opt.Value)
 	}
-	raw, err := sqlstep.TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password)
+	raw, err := TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/delivery/kubeyaml"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/environment"
 )
 

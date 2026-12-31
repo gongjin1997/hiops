@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/kubeyaml"
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )

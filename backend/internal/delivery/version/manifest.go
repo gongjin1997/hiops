@@ -17,8 +17,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/kubeyaml"
-	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/scriptread"
@@ -106,7 +105,7 @@ func (p ParamDefinition) ValueIssue(value string) string {
 			return rule.hint
 		}
 	case "jdbc":
-		if _, err := sqlstep.TargetDSN(value, "", ""); err != nil {
+		if _, err := dbconn.TargetDSN(value, "", ""); err != nil {
 			return rule.hint
 		}
 	}

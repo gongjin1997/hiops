@@ -16,7 +16,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/library"
+	"hiops/internal/environment/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/schema"

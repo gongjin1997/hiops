@@ -3,7 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"hiops/internal/delivery/kubeyaml"
+	"hiops/internal/deploy/kubeyaml"
 	"reflect"
 	"regexp"
 	"slices"

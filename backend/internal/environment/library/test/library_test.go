@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery/library"
+	"hiops/internal/environment/library"
 	"hiops/internal/testkit"
 )
 

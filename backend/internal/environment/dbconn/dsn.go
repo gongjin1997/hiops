@@ -1,4 +1,4 @@
-package sqlstep
+package dbconn
 
 import (
 	"errors"
@@ -71,18 +71,4 @@ func TargetDSN(raw, username, password string) (string, error) {
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
-}
-
-// HasParentPathSegment reports whether any slash-delimited path segment equals "..".
-func HasParentPathSegment(p string) bool {
-	if strings.ContainsRune(p, '\x00') {
-		return true
-	}
-	norm := strings.ReplaceAll(p, "\\", "/")
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
 }

@@ -8,8 +8,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"hiops/internal/delivery/kubeyaml"
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/httpx"
 )
 

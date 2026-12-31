@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/library"
 	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/environment/library"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/store"

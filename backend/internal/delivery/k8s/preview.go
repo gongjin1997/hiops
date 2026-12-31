@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/delivery/kubeyaml"
+	"hiops/internal/deploy/kubeyaml"
 	"net/http"
 	"strings"
 	"unicode/utf8"

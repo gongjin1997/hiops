@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/library"
 	"hiops/internal/envapi"
+	"hiops/internal/environment/library"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
