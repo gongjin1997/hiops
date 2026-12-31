@@ -866,7 +866,7 @@ func checkRollbackState(t *testing.T, h *sampleproduct.ClusterHarness, schema st
 		t.Errorf("SQL versions %s, want %s", markerNames, wantMarkers)
 	}
 	for svc, i := range map[string]int{"db-ok": idx, "db-middle": 2, "db-current": 2, "db-stay": 0} {
-		checkRemovalState(t, h, svc, "database:"+svc, pv[i].ID, 0)
+		checkRemovalState(t, h, svc, "database:b12-chain/test", pv[i].ID, 0)
 	}
 }
 
@@ -946,15 +946,15 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 		t.Errorf("unexpected rollback summary: skipped %v warnings %v executable %d", plan.SkippedRollbackDatabases, plan.Warnings, plan.ExecutableCount)
 	}
 	for _, svc := range []string{"db-current", "db-middle"} {
-		it := findPlanItem(t, plan.Items, svc, "database:"+svc)
-		if !it.ManualRollback || !findPlanItem(t, view.PlanItems, svc, "database:"+svc).ManualRollback || it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
+		it := findPlanItem(t, plan.Items, svc, "database:b12-chain/test")
+		if !it.ManualRollback || !findPlanItem(t, view.PlanItems, svc, "database:b12-chain/test").ManualRollback || it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
 			t.Errorf("%s should skip entire rollback, got action=%s script=%q reason=%s", svc, it.Action, it.ScriptName, it.Reason)
 		}
 	}
-	if it := findPlanItem(t, plan.Items, "db-stay", "database:db-stay"); it.Action != workflow.ActionSkip || !strings.Contains(it.Reason, "当前已是目标版本") {
+	if it := findPlanItem(t, plan.Items, "db-stay", "database:b12-chain/test"); it.Action != workflow.ActionSkip || !strings.Contains(it.Reason, "当前已是目标版本") {
 		t.Errorf("ordinary skip: %s", it.Reason)
 	}
-	if it := findPlanItem(t, plan.Items, "db-ok", "database:db-ok"); it.ToVersionID != pv[0].ID || !strings.Contains(it.Reason, "1.1.0") || it.ArtifactRef != "art-db-ok-1.2.0" {
+	if it := findPlanItem(t, plan.Items, "db-ok", "database:b12-chain/test"); it.ToVersionID != pv[0].ID || !strings.Contains(it.Reason, "1.1.0") || it.ArtifactRef != "art-db-ok-1.2.0" {
 		t.Errorf("incomplete rollback preview %s, artifact=%s", it.Reason, it.ArtifactRef)
 	}
 	dup := append(slices.Clone(plan.Items), plan.Items...)
@@ -1000,11 +1000,11 @@ func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 	if p.Status != workflow.StatusFailed || p.PlanItems[0].ExecutionStatus != execution.StatusFailed {
 		t.Fatalf("second script failure should stop rollback, got %s", p.Status)
 	}
-	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+	setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[3])
 	for _, latest := range []bool{false, true} {
 		rejectStaleAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": latest})
 	}
-	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+	setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[2])
 	// Neither an ordinary retry nor a retry with a fresh snapshot may lose earlier hops.
 	reused := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{})
 	if reused.ExecutionRunID != first.ExecutionRunID {
@@ -1037,9 +1037,9 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 		t.Fatalf("expected valid original chain, got %v", plan.Items)
 	}
 	t.Run("live_version", func(t *testing.T) {
-		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+		setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[3])
 		rejectStaleAction(t, h, plan.ProjectID, "start", map[string]any{})
-		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+		setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[2])
 	})
 	t.Run("previous_version_drift", func(t *testing.T) {
 		stale := makeRegressionPlan(t, h, pv[0], "changed-previous", workflow.ScenarioRollback, "db-ok")
@@ -1081,7 +1081,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,environment_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
- VALUES ('extra','ambiguous',$1,'db-ok','database:db-ok','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
+ VALUES ('extra','ambiguous',$1,'db-ok','database:b12-chain/test','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
 		checkSkip(t, "ambiguous-history")

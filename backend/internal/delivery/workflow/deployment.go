@@ -255,6 +255,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"timeoutSeconds":  timeoutSec,
 			"paramSnapshotId": paramSnapshotID,
 			"connection":      conn,
+			"targetKey":       it.TargetKey,
 		}, nil
 	}
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).

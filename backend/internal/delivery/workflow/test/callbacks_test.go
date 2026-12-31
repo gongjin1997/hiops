@@ -104,15 +104,14 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 	}
 }
 
-// Host and container receipts are never interchangeable. SQL bindings are
-// special: the executor names the step while the plan names the database.
+// Match a single concrete target and the exact SQL service, even on a shared database.
 func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
-	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "SQL plan key", "matching SQL"} {
+	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "wrong SQL target", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -147,16 +146,16 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			case "other artifact host":
 				st.StepKey, st.ExecutorType = "artsvc:svc:svc:install:two:bundle", "sendArtifact"
 				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
-			case "wrong SQL service", "SQL plan key", "matching SQL":
-				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc',action='check' WHERE id='i'"
+			case "wrong SQL service", "wrong SQL target", "matching SQL":
+				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test',action='check' WHERE id='i'"
 				st.StepKey, st.ExecutorType = "database", "sqlTool"
-				st.Input = []byte(`{"serviceName":"svc"}`)
+				st.Input = []byte(`{"serviceName":"svc","targetKey":"database:sample/test"}`)
 				if test == "wrong SQL service" {
-					st.Input = []byte(`{"serviceName":"other"}`)
+					st.Input = []byte(`{"serviceName":"other","targetKey":"database:sample/test"}`)
 				}
-				target.TargetKind, target.TargetKey = "external", "sqlTool:database"
-				if test == "SQL plan key" {
-					target.TargetKey = "database:svc"
+				target.TargetKind, target.TargetKey = "database", "database:sample/test"
+				if test == "wrong SQL target" {
+					target.TargetKey = "database:sample/other"
 				}
 				target.Output = []byte(`{"summary":"applied","durationMs":33}`)
 			}
@@ -232,11 +231,11 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	// A poll that beats the callback must retain the SQL summary and
 	// executor duration as well as the final status.
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending',execution_step_id='sql',
-     action='check',target_kind='database',target_key='database:svc' WHERE id='i';
+     action='check',target_kind='database',target_key='database:sample/test' WHERE id='i';
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,input_json,status)
- VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc"}','succeeded');
- INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,output_json)
- VALUES ('db','r','sql','external','sqlTool:setup','succeeded','{"summary":" applied ","durationMs":33}')`)
+ VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc","targetKey":"database:sample/test"}','succeeded');
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,output_json)
+ VALUES ('db','r','sql','database','database:sample/test','svc','succeeded','{"summary":" applied ","durationMs":33}')`)
 	check("succeeded", 1)
 	var reason string
 	var duration int
@@ -285,16 +284,16 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	planExec(t, h.DB, "UPDATE exec_runs SET source_ref=' p '")
 	reject()
 	planExec(t, h.DB, `UPDATE exec_runs SET source_ref='p';
-    UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other"}';
-    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc';
-    UPDATE exec_targets SET target_kind='external',target_key='sqlTool:install'`)
+    UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other","targetKey":"database:sample/test"}';
+    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test';
+    UPDATE exec_targets SET target_kind='database',target_key='database:sample/test',service_name='svc'`)
 	reject()
-	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}';
- UPDATE exec_targets SET target_key='database:svc'`)
+	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc","targetKey":"database:sample/test"}';
+ UPDATE exec_targets SET target_key='database:sample/other'`)
 	reject()
-	planExec(t, h.DB, `UPDATE exec_targets SET target_key='sqlTool:install'`)
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='database:sample/test'`)
 	read(1)
-	// A second, even unattempted, target makes the SQL alias ambiguous.
+	// A second, even unattempted, target makes the database step ambiguous.
 	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('extra','r','s','external','sqlTool:another')`)
 	reject()
 	planExec(t, h.DB, `DELETE FROM exec_targets WHERE id='extra'`)

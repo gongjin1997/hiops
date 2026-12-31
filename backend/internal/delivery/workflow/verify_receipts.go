@@ -221,9 +221,6 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		if !v.details.prepare() {
 			return nil
 		}
-		if v.kind == "database" {
-			v.kind = execution.TargetExternal
-		}
 		*plans[v.instanceKey] = v
 		return nil
 	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details

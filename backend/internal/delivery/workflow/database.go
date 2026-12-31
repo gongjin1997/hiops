@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 )
@@ -12,6 +13,8 @@ import (
 // DatabaseStep holds the frozen references in a product SQL execution.
 // Product and SQL text come from the admitted project and version store.
 type DatabaseStep struct {
+	TargetKey           string                 `json:"targetKey"`
+	RegisteredName      string                 `json:"-"`
 	Product             string                 `json:"-"`
 	EnvID               string                 `json:"envId"`
 	VersionID           string                 `json:"versionId"`
@@ -43,8 +46,12 @@ func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRe
  WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.target_kind='database'
  AND i.service_name=$4 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
 		req.EnvID, req.RunID, req.StepID, in.ServiceName, in.ParamSnapshotID).Scan(&in.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest, &it.Action, &file, &sqlVersion, &connection)
-	if err != nil || in.IsRollback != (it.Action == ActionRollback) {
+	if err != nil || req.TargetKind != execution.TargetDatabase || it.TargetKey != req.TargetKey || it.TargetKey != in.TargetKey || in.IsRollback != (it.Action == ActionRollback) {
 		return errors.New("找不到已绑定的数据库计划项")
+	}
+	in.RegisteredName, err = site.DatabaseName(in.Product, it.TargetKey)
+	if err != nil {
+		return err
 	}
 	if !in.IsRollback {
 		if in.VersionID != it.ToVersionID || file != in.SQLFile || connection != in.Connection.Name || sqlVersion != in.SQLVersion {

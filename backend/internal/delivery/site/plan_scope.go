@@ -74,6 +74,7 @@ func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, targets map[stri
 }
 
 func (p PlanSelection) checkWrite(req SavePlanRequest, pv *version.SitePlanVersion, fe *httpx.FieldErrors) {
+	p.checkDatabases(pv, req.Databases, fe)
 	if p.ProjectID == "" {
 		return
 	}

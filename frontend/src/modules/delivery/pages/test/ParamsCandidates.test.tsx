@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { findOption } from '@/testing/select'
 import { fieldEl } from '@/testing/field'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
@@ -84,6 +85,14 @@ function mount(
       const path = url.pathname + url.search
       if (method === 'GET') {
         reads.push(path)
+        if (url.pathname.endsWith('/database-connections/candidates')) {
+          return Response.json({
+            items: [
+              { id: 'one', name: '现场甲' },
+              { id: 'two', name: '现场乙' },
+            ],
+          })
+        }
         if (url.pathname.endsWith('/plan/history')) {
           const older = url.searchParams.has('before')
           const paramKey = older ? 'OLDER_KEY' : 'LATEST_KEY'
@@ -554,6 +563,84 @@ describe('工程参数的部署规划与服务候选', () => {
     await waitFor(() => expect(reads.some((s) => s.includes('versionId=saved-1'))).toBe(true))
     expect(writes.map((w) => w.path)).toEqual(['/api/v1/system/product-versions/import'])
     expect(await screen.findByText(msg.delivery.sitePlan.unavailable)).toBeTruthy()
+  })
+
+  const databasePlan = {
+    services: ['orders', 'stock'].map((name) => ({
+      name,
+      tier: 'M1',
+      targetKind: 'database',
+      connection: '业务库',
+      sqlFile: name + '.sql',
+    })),
+    databases: [
+      { name: '业务库', connection: '业务库', registered: false, revision: 0 },
+      { name: '批量', connection: '现场乙', registered: true, revision: 4 },
+    ],
+  }
+  async function openDatabase(readOnly = false) {
+    const ctx = mount({ tab: 'plan', grants: readOnly ? ['delivery.param:read'] : undefined })
+    const key = deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
+    await act(async () => {
+      ctx.qc.setQueryData(key, databasePlan)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: P.databasePlan(1) }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(R.databaseAll)).toBeTruthy()
+    expect(dialog.getByText(['orders', 'stock'].join(msg.common.listSep))).toBeTruthy()
+    return { ...ctx, dialog, key }
+  }
+  it('两个服务共用一个连接，产品共用的连接也可以在同一次保存中修改', async () => {
+    const { dialog, writes, reads } = await openDatabase()
+    const save = dialog.getByRole('button', { name: msg.common.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(dialog.getAllByRole('combobox')).toHaveLength(2)
+    expect(dialog.getByText('现场乙')).toBeTruthy()
+    for (const label of ['业务库', '批量']) {
+      fireEvent.mouseDown(dialog.getByRole('combobox', { name: label }))
+      fireEvent.click(await findOption('现场甲'))
+    }
+    expect(reads.some((p) => p.includes('/environments/lab/database-connections/candidates'))).toBe(
+      true,
+    )
+    fireEvent.click(save)
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({
+      method: 'PUT',
+      path: '/api/v1/environments/lab/site/plan',
+      body: {
+        product: 'erp',
+        versionId: 'pv-1',
+        databases: [
+          { name: '业务库', connection: '现场甲', revision: 0 },
+          { name: '批量', connection: '现场甲', revision: 4 },
+        ],
+      },
+    })
+  })
+  it('登记变更后保留已选连接并阻止覆盖新规划', async () => {
+    const { dialog, qc, key, writes } = await openDatabase()
+    fireEvent.mouseDown(dialog.getByRole('combobox', { name: '业务库' }))
+    fireEvent.click(await findOption('现场甲'))
+    const save = dialog.getByRole('button', { name: msg.common.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    await act(async () => {
+      qc.setQueryData(key, {
+        ...databasePlan,
+        databases: databasePlan.databases.map((d) => ({ ...d, revision: d.revision + 1 })),
+      })
+    })
+    expect(await dialog.findByText(R.stale)).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    expect(writes).toHaveLength(0)
+  })
+  it('只读用户可以核对用途和连接但不会请求候选', async () => {
+    const { dialog, reads } = await openDatabase(true)
+    expect(dialog.getByText(R.databaseMissing)).toBeTruthy()
+    expect(dialog.getByText('现场乙')).toBeTruthy()
+    expect(dialog.queryByRole('button', { name: msg.common.save })).toBeNull()
+    expect(dialog.queryByRole('combobox')).toBeNull()
+    expect(reads.some((p) => p.includes('database-connections'))).toBe(false)
   })
 
   it('主机和端口留在部署规划，服务参数只显示版本声明的字段', async () => {

@@ -18,8 +18,7 @@ func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.Product
 			addItem("connectivity_db", "", svc.Name, "数据库连接声明检查", PrecheckFailed, "请在交付清单中指定服务使用的数据库连接", nil)
 		}
 	}
-	for _, conn := range in.plan.connections {
-		name := conn.Name
+	for _, name := range in.plan.connections {
 		label := fmt.Sprintf("数据库连接检查（%s）", name)
 		details := map[string]any{"connection": name}
 		c, found := in.plan.databases[name]

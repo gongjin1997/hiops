@@ -42,7 +42,8 @@ CREATE TABLE env_database_connections (
  revision bigint NOT NULL CHECK (revision > 0),
  last_test jsonb,
  updated_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL
+ updated_by text NOT NULL,
+ UNIQUE (environment_id,id)
 );
 CREATE UNIQUE INDEX env_database_connections_name_idx ON env_database_connections (environment_id, lower(name));
 

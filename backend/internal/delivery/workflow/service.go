@@ -131,7 +131,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		if err != nil {
 			return Project{}, planWriteError()
 		}
-		targetVerID, err = scaleOutVersion(live, bindings, normSel)
+		targetVerID, err = scaleOutVersion(live, bindings.Services, normSel)
 		if err != nil {
 			return Project{}, err
 		}
@@ -1178,16 +1178,17 @@ func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, project
 	}
 	return store.EachRow(ctx, q, func(row *sql.Rows) error {
 		var key planBinding
+		var svc string
 		var att PlanItemAttempt
-		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &svc, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
 			return err
 		}
-		if it := targets[key]; it != nil {
+		if it := targets[key]; it != nil && (it.TargetKind != execution.TargetDatabase || it.ServiceName == svc) {
 			it.Attempts = append(it.Attempts, att)
 		}
 		return nil
 	}, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
- SELECT t.run_id,t.step_id,t.target_kind,t.target_key,
+ SELECT t.run_id,t.step_id,t.target_kind,t.target_key,t.service_name,
         a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at
  FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
  ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID)

@@ -631,6 +631,8 @@ export const delivery = {
     port: '端口',
     targetKind: '部署方式',
     containerTarget: '环境容器清单',
+    databasePlan: (n: number) => (n ? `数据库连接（待选择 ${n}）` : '数据库连接'),
+    databasePending: (names: string[]) => `请为${names.join('、')}选择本环境的数据库连接`,
     databaseTarget: (name: string, file: string) => [name, file].filter(Boolean).join(' · '),
     portHint: '用于检查同一主机上各服务的端口冲突，留空表示不预留。',
     spec: '规格',

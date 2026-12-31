@@ -309,6 +309,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			continue
 		}
 		targets, err := exec.ExpandTargets(ctx, ExpandRequest{
+			RunKind:     req.Kind,
 			EnvID:       req.EnvID,
 			StepKey:     st.Key,
 			ServiceName: req.ServiceName,

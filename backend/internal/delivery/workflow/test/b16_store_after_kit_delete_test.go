@@ -253,7 +253,7 @@ spec:
 	for _, row := range []struct {
 		svc, key, kind string
 	}{
-		{"db-svc", "database:db-svc", "database"},
+		{"db-svc", "database:b14-prod/test", "database"},
 		{"svc-stay", nodeName, "host"},
 		{"web-k8s", "container:b14-prod/web-k8s", "container"},
 	} {

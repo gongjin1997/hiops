@@ -14,13 +14,14 @@ import (
 
 // TargetSpec describes a single target produced by StepExecutor.ExpandTargets.
 type TargetSpec struct {
-	Kind        string // TargetHost, TargetContainer, TargetExternal
+	Kind        string // TargetHost, TargetContainer, TargetDatabase, TargetExternal
 	Key         string // Hostname / workload key / external object key
 	ServiceName string // Service name used for exec_target_locks
 }
 
 // ExpandRequest supplies run/step context when expanding a step into concrete targets.
 type ExpandRequest struct {
+	RunKind     string
 	EnvID       string
 	StepKey     string
 	ServiceName string

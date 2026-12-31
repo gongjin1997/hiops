@@ -19,7 +19,7 @@ type planWrite struct {
 }
 
 func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID string, req SavePlanRequest, pv *version.SitePlanVersion, actorID, actorName string) error {
-	if len(req.Bindings) == 0 && len(req.Parameters) == 0 {
+	if len(req.Bindings) == 0 && len(req.Parameters) == 0 && len(req.Databases) == 0 {
 		return nil
 	}
 	// Existing rows and first inserts of this product share one lock. Read
@@ -28,6 +28,11 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 		return err
 	}
 	w := planWrite{envID: envID, product: req.Product, actorID: actorID, history: make([]ParamHistoryItem, 0, len(req.Bindings)+len(req.Parameters))}
+	if len(req.Databases) != 0 {
+		if err := w.writeDatabases(ctx, tx, req.Databases); err != nil {
+			return err
+		}
+	}
 	if len(req.Bindings) > 0 {
 		if err := w.writeBindingsTx(ctx, tx, req.VersionID, req.Bindings); err != nil {
 			return err

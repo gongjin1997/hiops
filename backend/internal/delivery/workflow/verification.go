@@ -221,6 +221,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 			inputObj := map[string]any{
 				"envId":            envID,
 				"projectId":        projectID,
+				"product":          proj.Product,
 				"serviceName":      g.ServiceName,
 				"versionId":        g.VersionID,
 				"version":          g.Version,

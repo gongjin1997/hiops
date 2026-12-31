@@ -294,7 +294,7 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 			case "database", "container", "external":
 				r.Target.TargetKind = execution.TargetExternal
 				if name == "database" {
-					r.Target.TargetKey = "database:svc"
+					r.Target.TargetKey, r.Target.TargetKind = "database:sample/test", execution.TargetDatabase
 				} else if name == "container" {
 					r.Target.TargetKey = "container:svc"
 					r.Target.TargetKind = execution.TargetContainer

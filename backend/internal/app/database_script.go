@@ -84,7 +84,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if err := s.Workflows.LoadDatabaseStep(ctx, req, &in); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	c, err := s.registeredDatabase(ctx, req.EnvID, in.Connection.Name)
+	c, err := s.registeredDatabase(ctx, req.EnvID, in.RegisteredName)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}

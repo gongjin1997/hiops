@@ -48,8 +48,8 @@ type precheckPlan struct {
 	version      *version.SitePlanVersion
 	serviceNames []string
 	sourceDigest string
-	connections  []version.ConnectionSpec
-	bindings     []ServiceBinding
+	connections  []string
+	bindings     PlanBindings
 	params       map[string]string
 	certificates []configcenter.Certificate
 	pins         map[string]string
@@ -76,15 +76,14 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 	for _, target := range p.targets {
 		slices.Sort(target.Hosts)
 	}
-	p.conflicts = portConflicts(p.targets, p.bindings)
-	required := make(map[string]bool)
+	p.conflicts = portConflicts(p.targets, p.bindings.Services)
+	selectedDB := make(map[string][]string)
 	for _, svc := range v.Services {
-		selected := names.includes(svc.Name)
-		if svc.Connection != "" {
-			required[svc.Connection] = required[svc.Connection] || selected
-		}
-		if !selected {
+		if !names.includes(svc.Name) {
 			continue
+		}
+		if targets := p.targets[svc.Name].Databases; len(targets) > 0 {
+			selectedDB[svc.Connection] = append(selectedDB[svc.Connection], targets...)
 		}
 		p.services = append(p.services, svc)
 		if k := p.targets[svc.Name].Kind; k == "container" || k == "dual" {
@@ -92,11 +91,15 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 		}
 	}
 	slices.Sort(p.containers)
-	for _, conn := range v.Connections {
-		if use, bound := required[conn.Name]; !bound || use {
-			p.connections = append(p.connections, conn)
+	for _, name := range databaseNames(v, names) {
+		targets := selectedDB[name]
+		if len(targets) == 0 {
+			targets = []string{p.bindings.database(name).Connection}
 		}
+		p.connections = append(p.connections, targets...)
 	}
+	slices.Sort(p.connections)
+	p.connections = slices.Compact(p.connections)
 	selected := selectParameters(v.Parameters, p.targets, names)
 	p.definitions = selected.definitions
 	p.params = selected.resolve(p.params)
@@ -133,7 +136,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if len(in.plan.containers) > 0 {
 		in.cluster, in.configured, in.clusterErr = environment.ResolveK8sCluster(ctx, tx, s.CredentialKey, envID)
 	}
-	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, registeredNames(in.plan.connections))
+	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, in.plan.connections)
 	if err != nil {
 		return precheckInputs{}, dbconn.ErrUnavailable
 	}
@@ -173,7 +176,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 	}
 	plan.targets = resolvedTargets(v.Services, plan.bindings, servicesIn(scope))
 	if sel.RollbackProject != "" {
-		if err := plan.applyRollbackTargets(ctx, tx, envID, sel.RollbackProject, versionID); err != nil {
+		if err := plan.applyRollbackTargets(ctx, tx, envID, sel.RollbackProject, versionID, product); err != nil {
 			return precheckPlan{}, err
 		}
 	}
@@ -183,7 +186,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 
 // 回滚按目标版本检查计划里的实例。现场可能已为下一次部署改选其他方式。
 // 双模式服务的旧主机和容器可以同时在用，必须同时检查两种方式和各自的参数。
-func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env, project, versionID string) error {
+func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env, project, versionID, product string) error {
 	p.pins = map[string]string{}
 	actual := map[string]DeploymentTarget{}
 	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
@@ -204,13 +207,19 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 		}
 		if kind == "host" {
 			t.Hosts = append(t.Hosts, key)
+		} else if kind == "database" {
+			conn, err := DatabaseName(product, key)
+			if err != nil {
+				return err
+			}
+			t.Databases = append(t.Databases, conn)
 		} else if revision != "" {
 			p.pins[name] = revision
 		}
 		actual[name] = t
 		return nil
 	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id FROM delivery_v2_plan_items
- WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container')
+ WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container','database')
  ORDER BY seq`, env, project, versionID)
 	if err != nil {
 		return err
@@ -244,7 +253,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(plan.connections), false)
+	plan.databases, err = databaseRevisions(ctx, tx, envID, plan.connections, false)
 	if err != nil {
 		return "", "", err
 	}
@@ -287,9 +296,9 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 
 	// Only referenced registrations affect a gate. Tests update last_test
 	// without changing the revision or invalidating an otherwise fresh check.
-	for _, conn := range plan.connections {
-		c := plan.databases[conn.Name]
-		_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", conn.Name, c.ID, c.Revision)
+	for _, name := range plan.connections {
+		c := plan.databases[name]
+		_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, c.ID, c.Revision)
 	}
 	// 主机和数据库任务不连接集群，也不依赖其他服务的容器清单。
 	if len(plan.containers) == 0 {
@@ -323,14 +332,6 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 	return hex.EncodeToString(h.Sum(nil)), manifests, nil
 }
 
-func registeredNames(connections []version.ConnectionSpec) []string {
-	names := make([]string, len(connections))
-	for i, conn := range connections {
-		names[i] = conn.Name
-	}
-	return names
-}
-
 // Gate reads need only identities and revisions. On report persistence,
 // recheck and lock the referenced registrations in a deterministic order.
 func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []string, lock bool) (map[string]dbconn.Connection, error) {
@@ -353,8 +354,8 @@ func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []st
 	return refs, err
 }
 
-func lockPrecheckConnections(ctx context.Context, tx *sql.Tx, envID string, connections []version.ConnectionSpec, checked map[string]dbconn.Connection) error {
-	current, err := databaseRevisions(ctx, tx, envID, registeredNames(connections), true)
+func lockPrecheckConnections(ctx context.Context, tx *sql.Tx, envID string, connections []string, checked map[string]dbconn.Connection) error {
+	current, err := databaseRevisions(ctx, tx, envID, connections, true)
 	if err != nil {
 		return err
 	}

@@ -1013,6 +1013,12 @@ export interface DailyCallMetrics {
   successCount: number;
 }
 
+export interface DatabaseChoice {
+  connection: string;
+  name: string;
+  revision: number;
+}
+
 export interface DatabaseConnectionDetail {
   dbname: string;
   hasPassword: boolean;
@@ -1061,6 +1067,13 @@ export interface DatabaseConnectionTest {
 }
 
 export interface DatabaseConnectionTestInput {
+  revision: number;
+}
+
+export interface DatabasePlan {
+  connection: string;
+  name: string;
+  registered: boolean;
   revision: number;
 }
 
@@ -3537,6 +3550,7 @@ export interface SaveManifestRevisionRequest {
 
 export interface SavePlanRequest {
   bindings?: ServiceBinding[];
+  databases?: DatabaseChoice[];
   parameters?: ParamValueInput[];
   product?: string;
   projectId?: string;
@@ -3896,6 +3910,7 @@ export interface SignoffRequest {
 
 export interface SitePlanView {
   bindings?: ServiceBinding[];
+  databases?: DatabasePlan[];
   definitions?: ParamDefinition[];
   envId: string;
   parameters?: ParamValueView[];

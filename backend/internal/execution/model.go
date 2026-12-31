@@ -35,6 +35,7 @@ const (
 const (
 	TargetHost      = "host"
 	TargetContainer = "container"
+	TargetDatabase  = "database"
 	TargetExternal  = "external"
 )
 
@@ -250,7 +251,7 @@ type Step struct {
 	Targets      []Target        `json:"targets,omitempty"`
 }
 
-// Target represents one concrete target object (host, container workload, or external object) in exec_targets.
+// Target represents one concrete target object (host, container workload, database or external object) in exec_targets.
 type Target struct {
 	ID           string          `json:"id"`
 	RunID        string          `json:"runId"`

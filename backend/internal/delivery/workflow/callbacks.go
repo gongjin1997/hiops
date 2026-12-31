@@ -128,6 +128,9 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 	if err != nil {
 		return err
 	}
+	if !r.matchesService(&it) {
+		return nil
+	}
 	if matches != 1 {
 		return planWriteError()
 	}
@@ -227,7 +230,7 @@ func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) (
 		}
 		k := receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}
 		r, ok := b.byKey[k]
-		if !ok {
+		if !ok || !r.matchesService(&it) {
 			return planWriteError()
 		}
 		delete(b.byKey, k)

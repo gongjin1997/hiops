@@ -20,6 +20,7 @@ import {
 } from '../api'
 import { parameterInput, parameterRows, type ParameterRow } from '../parameterDisplay'
 import { labelOf } from '@/lib/status'
+import { DatabaseEditor, type DatabaseDraft } from './DatabaseEditor'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
 import { projectAllows, planRows } from '../util'
@@ -57,6 +58,7 @@ import {
 const P = msg.delivery.params
 const V = msg.delivery.versions
 type PlanEdit =
+  | (DatabaseDraft & { tab: 'plan' })
   | (SpecDraft & { tab: 'plan' })
   | (Pick<SpecDraft, 'product' | 'versionId'> & { tab: ParameterRow['scope']; row: ParameterRow })
 
@@ -212,8 +214,9 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
 
   const target = { env, product, versionId: activeVersionId, projectId }
   const [editor, setEditor] = useState<PlanEdit | null>(null)
-  const draft = canWrite && editor?.tab === tab ? editor : null
-  const editBinding = draft?.tab === 'plan' ? draft : null
+  const draft = editor?.tab === tab && (canWrite || 'databases' in editor) ? editor : null
+  const editBinding = draft && 'serviceName' in draft ? draft : null
+  const editDatabase = draft && 'databases' in draft ? draft : null
   const editParam = draft && 'row' in draft ? draft.row : null
   const closeEditor = () => setEditor(null)
   const [paramForm] = Form.useForm<{ value: string }>()
@@ -248,6 +251,9 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   )
 
   const services = useMemo(() => plan.data?.services ?? [], [plan.data])
+  const databases = plan.data?.databases ?? []
+  const databaseByName = new Map(databases.map((d) => [d.name, d]))
+  const missing = databases.filter((d) => !d.registered).map((d) => d.name)
   const serviceOptions = services.map(({ name }) => ({ value: name, label: name }))
   const planned = useMemo(
     () => (isParam && plan.data ? parameterRows(tab, plan.data) : undefined),
@@ -270,8 +276,12 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       draft.versionId !== activeVersionId ||
       ('row' in draft
         ? !planned?.some((r) => r.id === draft.row.id && r.updatedAt === draft.row.updatedAt)
-        : !services.some((s) => s.name === draft.serviceName) ||
-          draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
+        : 'databases' in draft
+          ? draft.env !== env ||
+            draft.projectId !== projectId ||
+            JSON.stringify(databases) !== JSON.stringify(draft.databases)
+          : !services.some((s) => s.name === draft.serviceName) ||
+            draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
 
   const paramCols: Column<ParameterRow>[] = [
     {
@@ -334,6 +344,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   ]
 
   const issues = [
+    ...(missing.length ? [P.databasePending(missing)] : []),
     ...(plan.data?.validationErrors ?? []),
     ...services.map((s) => s.targetIssue).filter(Boolean),
   ]
@@ -389,7 +400,11 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   }
   const sharedToolbar: ToolbarProps = {
     actions:
-      canWrite && planReady && suggested?.length ? (
+      tab === 'plan' && planReady && databases.length ? (
+        <Button onClick={() => setEditor({ ...target, tab: 'plan', databases })}>
+          {P.databasePlan(missing.length)}
+        </Button>
+      ) : canWrite && planReady && suggested?.length ? (
         <Button disabled={saveParam.isPending} onClick={adopt}>
           {P.adoptCount(suggested.length)}
         </Button>
@@ -454,8 +469,19 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
               render: (_, r) => {
                 const binding = bindingBySvc.get(r.name)
                 switch (r.targetKind) {
-                  case 'database':
-                    return <Mono>{P.databaseTarget(r.connection ?? '', r.sqlFile ?? '')}</Mono>
+                  case 'database': {
+                    const d = databaseByName.get(r.connection ?? '')
+                    return (
+                      <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        <Mono>
+                          {P.databaseTarget(d?.connection ?? r.connection ?? '', r.sqlFile ?? '')}
+                        </Mono>
+                        {d && !d.registered && (
+                          <StatusDot tone="warning">{R.databaseMissing}</StatusDot>
+                        )}
+                      </div>
+                    )
+                  }
                   case 'container':
                     return (
                       <div className="flex min-w-0 items-center gap-2">
@@ -619,6 +645,15 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           </Form.Item>
         </Form>
       </FormDrawer>
+      {editDatabase && (
+        <DatabaseEditor
+          draft={editDatabase}
+          services={services}
+          close={closeEditor}
+          readOnly={!canWrite}
+          stale={stale}
+        />
+      )}
       {editBinding && (
         <ServicePlanEditor
           draft={editBinding}

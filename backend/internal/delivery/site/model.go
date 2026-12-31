@@ -88,6 +88,7 @@ type ParameterSnapshotView struct {
 
 // SitePlanView 返回可编辑的现场规划，或只读的工程参数快照。
 type SitePlanView struct {
+	Databases        []DatabasePlan            `json:"databases,omitempty" label:"本次需要的数据库连接"`
 	Snapshot         *ParameterSnapshotView    `json:"snapshot,omitempty" label:"已冻结的工程参数"`
 	ProjectID        string                    `json:"projectId,omitempty" label:"限定服务范围的工程"`
 	Services         []version.PlanningService `json:"services,omitempty" label:"部署规划服务"`
@@ -113,6 +114,7 @@ type ParamSuggestion struct {
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
 type SavePlanRequest struct {
+	Databases  []DatabaseChoice  `json:"databases,omitempty" label:"为产品选择现场数据库"`
 	ProjectID  string            `json:"projectId,omitempty" label:"限定服务范围的工程" maxLength:"128"`
 	Product    string            `json:"product" label:"产品名称" maxLength:"128"`
 	VersionID  string            `json:"versionId,omitempty" label:"产品版本编号"`

@@ -26,9 +26,5 @@
   "active": "当前",
   "superseded": "历史",
   "preview": "预览渲染",
-  "previewNotice": "预览不含步骤里填的副本数、资源限制和镜像仓库。",
-  "connection": "搜索本环境登记的连接",
-  "noConnection": "本环境还没有登记数据库连接。",
-  "register": "去登记",
-  "newTab": "在新标签页打开本环境的数据库连接登记页"
+  "previewNotice": "预览不含步骤里填的副本数、资源限制和镜像仓库。"
 }

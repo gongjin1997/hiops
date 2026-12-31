@@ -60,7 +60,7 @@ func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
 			continue
 		}
 		seen[target.Key] = true
-		if target.Kind != TargetHost && target.Kind != TargetContainer {
+		if target.Kind != TargetHost && target.Kind != TargetContainer && target.Kind != TargetDatabase {
 			target.Kind = TargetExternal
 		}
 		target.ServiceName = strings.TrimSpace(target.ServiceName)

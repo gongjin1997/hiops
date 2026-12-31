@@ -220,8 +220,8 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
 		"product":   req.Product,
 		"versionId": req.VersionID,
-		"bindings":  len(req.Bindings),
-		"params":    len(req.Parameters),
+		"bindings":  len(req.Bindings), "databases": len(req.Databases),
+		"params": len(req.Parameters),
 	}); err != nil {
 		return SitePlanView{}, err
 	}
@@ -345,12 +345,12 @@ type siteQueryer interface {
 // LoadPlanningTargets reads inventory and expanded service bindings at one
 // point in time. Host planning needs neither the editor's suggestions nor
 // its certificates or plaintext parameter values.
-func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, []ServiceBinding, error) {
+func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, PlanBindings, error) {
 	if strings.TrimSpace(product) == "" {
-		return nil, nil, errPlanScope
+		return nil, PlanBindings{}, errPlanScope
 	}
 	var live []LiveInventoryEntry
-	var bindings []ServiceBinding
+	var bindings PlanBindings
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
 		live, err = listInventoryInstances(ctx, tx, envID, product, "")
@@ -363,7 +363,7 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 	return live, bindings, err
 }
 
-func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) ([]ServiceBinding, error) {
+func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) (PlanBindings, error) {
 	bindings, err := store.Rows(ctx, tx, func(row *sql.Rows, b *ServiceBinding) error {
 		var spec []byte
 		if err := row.Scan(&b.ID, &b.ServiceName, pq.Array(&b.Hosts), &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.TargetKind, &b.UpdatedBy, &b.UpdatedAt); err != nil {
@@ -376,7 +376,11 @@ func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if err == nil {
 		err = s.expandGroups(ctx, tx, envID, bindings, submitted)
 	}
-	return bindings, err
+	all := PlanBindings{Services: bindings}
+	if err == nil {
+		err = all.loadDatabases(ctx, tx, envID, product)
+	}
+	return all, err
 }
 
 // 产品和版本必须指向同一份现场规划，避免混用其他产品的同名服务及参数。
@@ -432,8 +436,8 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	bindings = slices.DeleteFunc(bindings, func(b ServiceBinding) bool { return !selection.names.includes(b.ServiceName) })
-	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, ProjectID: selection.ProjectID, Bindings: bindings}
+	bindings.Services = slices.DeleteFunc(bindings.Services, func(b ServiceBinding) bool { return !selection.names.includes(b.ServiceName) })
+	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, ProjectID: selection.ProjectID, Bindings: bindings.Services}
 
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
@@ -441,6 +445,10 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	if pv != nil {
 		targets := resolvedTargets(pv.Services, bindings, selection.names)
 		view.Services = selection.servicesFor(pv, targets)
+		view.Databases, err = bindings.databasePlan(ctx, tx, envID, databaseNames(pv, selection.names))
+		if err != nil {
+			return SitePlanView{}, err
+		}
 		active = selectParameters(pv.Parameters, targets, selection.names)
 		view.Definitions = version.PublicParameters(active.definitions)
 		for key, idx := range submitted.parameters {

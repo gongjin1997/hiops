@@ -58,7 +58,7 @@ CREATE TABLE exec_targets (
  id text PRIMARY KEY,
  run_id text NOT NULL REFERENCES exec_runs ON DELETE CASCADE,
  step_id text NOT NULL REFERENCES exec_steps ON DELETE CASCADE,
- target_kind text NOT NULL DEFAULT 'external' CHECK (target_kind IN ('host','container','external')),
+ target_kind text NOT NULL DEFAULT 'external' CHECK (target_kind IN ('host','container','database','external')),
  target_key text NOT NULL,
  service_name text NOT NULL DEFAULT '',
  batch_index integer NOT NULL DEFAULT 0,

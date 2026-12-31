@@ -22,22 +22,24 @@ func ownsTarget(run *execution.Run, st *execution.Step, target *execution.Target
 		target.RunID == run.ID && target.StepID == st.ID && target.TargetKey != ""
 }
 
-// Only SQL uses an executor-specific target name. Resolve the service from
-// the frozen input instead of inferring a match from the number of targets.
+// A product database step has exactly one target. Different services may
+// share that target, so check the service on the frozen step as well.
 func planTarget(st *execution.Step, target *execution.Target) (kind, key string) {
-	if st.ExecutorType != "sqlTool" {
-		return target.TargetKind, target.TargetKey
+	if st.ExecutorType == "sqlTool" || target.TargetKind == execution.TargetDatabase {
+		var input struct {
+			ServiceName string `json:"serviceName"`
+			TargetKey   string `json:"targetKey"`
+		}
+		if st.ExecutorType != "sqlTool" || target.TargetKind != execution.TargetDatabase || len(st.Targets) != 1 ||
+			json.Unmarshal(st.Input, &input) != nil || input.ServiceName == "" || target.ServiceName != input.ServiceName || target.TargetKey != input.TargetKey {
+			return "", ""
+		}
 	}
-	if target.TargetKind != execution.TargetExternal || len(st.Targets) != 1 || st.StepKey == "" || target.TargetKey != "sqlTool:"+st.StepKey {
-		return "", ""
-	}
-	var input struct {
-		ServiceName string `json:"serviceName"`
-	}
-	if json.Unmarshal(st.Input, &input) != nil || input.ServiceName == "" {
-		return "", ""
-	}
-	return "database", "database:" + input.ServiceName
+	return target.TargetKind, target.TargetKey
+}
+
+func (r planReceipt) matchesService(it *PlanItem) bool {
+	return it.TargetKind != execution.TargetDatabase || it.ServiceName == r.target.ServiceName
 }
 
 type receiptKey struct{ owner, kind, key string }
@@ -83,8 +85,8 @@ func indexPlanReceipts(run *execution.Run) planReceipts {
 
 func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 	r := x.steps[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}]
-	if r.target == nil {
-		return r, "", ""
+	if r.target == nil || !r.matchesService(it) {
+		return planReceipt{}, "", ""
 	}
 	status, msg := r.target.Status, r.target.ErrorMessage
 	if r.step.ExecutorType == "script" && len(x.prerequisites) > 0 {
@@ -138,19 +140,15 @@ func (r planReceipt) failureMessage() string {
 // History and operator commands must select the same target as planTarget.
 // A one-target step alone is never proof of ownership. Retained successful
 // items can display an earlier run but commands also check the active run.
-// Expand each execution step once. Joining items to every target before
-// resolving the SQL alias can produce a quadratic join on rolling steps.
 const planReceiptTargets = `
- SELECT t.id,t.run_id,t.step_id,t.attempt_count,
-    CASE WHEN s.executor_type='sqlTool' THEN 'database' ELSE t.target_kind END AS target_kind,
-    CASE WHEN s.executor_type='sqlTool' THEN 'database:'||(s.input_json->>'serviceName') ELSE t.target_key END AS target_key
+ SELECT t.id,t.run_id,t.step_id,t.attempt_count,t.target_kind,t.target_key,t.service_name
  FROM exec_targets t
  JOIN exec_steps s ON s.id=t.step_id AND s.run_id=t.run_id
  JOIN exec_runs r ON r.id=t.run_id
  WHERE t.step_id=ANY($1::text[]) AND r.environment_id=$2 AND r.source_ref=$3 AND r.kind='delivery_plan'
-   AND (s.executor_type<>'sqlTool' OR
-     (t.target_kind='external' AND s.step_key<>'' AND t.target_key='sqlTool:'||s.step_key
-      AND jsonb_typeof(s.input_json->'serviceName')='string' AND s.input_json->>'serviceName'<>''
+   AND ((s.executor_type<>'sqlTool' AND t.target_kind<>'database') OR
+     (s.executor_type='sqlTool' AND t.target_kind='database' AND t.service_name<>''
+      AND s.input_json->'serviceName'=to_jsonb(t.service_name) AND s.input_json->'targetKey'=to_jsonb(t.target_key)
       AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
 
 // Apply callbacks and background reconciliation to the same locked plan rows.

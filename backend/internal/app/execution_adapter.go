@@ -551,6 +551,7 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, envID, targetID st
 
 func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
+		Product          string                 `json:"product"`
 		EnvID            string                 `json:"envId"`
 		ServiceName      string                 `json:"serviceName"`
 		VersionID        string                 `json:"versionId"`
@@ -567,11 +568,9 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if req.EnvID == "" || in.EnvID != req.EnvID {
 		return execution.DispatchResult{}, errors.New("服务检查与执行记录的环境不一致")
 	}
-	targetKind := "host"
-	if strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer {
-		targetKind = "container"
-	} else if strings.HasPrefix(req.TargetKey, "database:") {
-		targetKind = "database"
+	targetKind := req.TargetKind
+	if targetKind == execution.TargetExternal {
+		targetKind = execution.TargetHost
 	}
 	params, err := s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
 	if err != nil {
@@ -628,7 +627,10 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		case "tcp":
 			return platform(in.Check)
 		case "connection":
-			target = in.Connection.Name
+			target, err = site.DatabaseName(in.Product, req.TargetKey)
+			if err != nil || in.Connection.Name == "" {
+				return failOutcome("数据库目标与工程声明不符")
+			}
 			c, err := s.registeredDatabase(ctx, req.EnvID, target)
 			if err != nil || c.Ping(ctx) != nil {
 				return failOutcome("本环境登记的数据库连接检查失败")

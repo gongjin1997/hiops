@@ -147,6 +147,19 @@ CREATE TABLE delivery_site_service_bindings (
 );
 CREATE INDEX ON delivery_site_service_bindings (environment_id, product);
 
+-- 同一产品、同一用途只选一次数据库，未指定时按本环境同名连接解析。
+CREATE TABLE delivery_site_databases (
+ environment_id text,
+ product text,
+ name text,
+ connection_id text NOT NULL,
+ revision bigint NOT NULL DEFAULT 1,
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (environment_id,product,name),
+ FOREIGN KEY (environment_id,connection_id) REFERENCES env_database_connections(environment_id,id) ON DELETE CASCADE
+);
+
 -- 现场填的参数值，敏感值加密。
 CREATE TABLE delivery_site_param_values (
  id text PRIMARY KEY,

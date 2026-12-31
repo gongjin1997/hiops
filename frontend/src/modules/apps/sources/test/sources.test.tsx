@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 
 import type { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
+import DB from '@/domain/DatabaseSelect/messages.json'
 import type { StepInputField, TemplateParam } from '@/api/schema'
 import { mountEnv, refuse } from '@/testing/env'
 import { findOption, queryOption } from '@/testing/select'
@@ -297,7 +298,7 @@ it('数据库连接存名称；一个都没登记时给有权限的人登记入�
   expect(config()).toEqual({ connectionRef: 'order-db' })
   answer('/database-connections/candidates', { items: [] })
   await open(msg.apps.components.connection)
-  const link = await screen.findByRole('link', { name: L.register })
+  const link = await screen.findByRole('link', { name: DB.register })
   expect(link.getAttribute('href')).toBe('/console/admin/environments/lab/database-connections')
 })
 it('SQL 可先引用唯一的普通文本参数，切回固定值只选已登记的连接', async () => {
@@ -330,7 +331,7 @@ it('SQL 可先引用唯一的普通文本参数，切回固定值只选已登记
 it('没有设置权限的人看不到登记入口', async () => {
   mount('sqlTool', connection, {}, { perms: ['deploy.template:read'] })
   await open(msg.apps.components.connection)
-  await screen.findByText(new RegExp(L.noConnection))
+  await screen.findByText(new RegExp(DB.noConnection))
   expect(screen.queryByRole('link')).toBeNull()
 })
 

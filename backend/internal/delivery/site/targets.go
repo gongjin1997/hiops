@@ -16,6 +16,7 @@ type DeploymentTarget struct {
 	Kind           string
 	Problem        string `json:"problem,omitempty"`
 	Hosts          []string
+	Databases      []string `json:"databases,omitempty"`
 	Port, Replicas int
 	Spec           map[string]string `json:"spec,omitempty"`
 }
@@ -42,26 +43,34 @@ func (b ServiceBinding) Resolve(svc version.ServiceSpec) DeploymentTarget {
 	return t
 }
 
-// BindingsByService 把现场和版本按服务名关联，未规划时使用空绑定与版本默认值。
-func BindingsByService(bindings []ServiceBinding) map[string]ServiceBinding {
-	out := make(map[string]ServiceBinding, len(bindings))
-	for _, b := range bindings {
-		out[b.ServiceName] = b
+// Resolver 只为当前产品建一次索引。数据库选择按用途复用，其他部署按服务选择。
+func (b PlanBindings) Resolver() func(version.ServiceSpec) DeploymentTarget {
+	byName := make(map[string]ServiceBinding, len(b.Services))
+	for _, s := range b.Services {
+		byName[s.ServiceName] = s
 	}
-	return out
+	return func(svc version.ServiceSpec) DeploymentTarget {
+		t := byName[svc.Name].Resolve(svc)
+		if t.Kind == "database" {
+			t = DeploymentTarget{Kind: "database", Replicas: 1, Databases: []string{b.database(svc.Connection).Connection}}
+			if svc.Connection == "" {
+				t.Problem = "请在交付清单中声明数据库连接"
+			}
+		}
+		return t
+	}
 }
 
-// 只有主机和容器使用现场的目标规划。整版也只看这个版本里的服务。
-func resolvedTargets(services []version.ServiceSpec, bindings []ServiceBinding, scope serviceScope) map[string]DeploymentTarget {
-	byName := BindingsByService(bindings)
+func resolvedTargets(services []version.ServiceSpec, bindings PlanBindings, scope serviceScope) map[string]DeploymentTarget {
+	resolve := bindings.Resolver()
 	targets := map[string]DeploymentTarget{}
 	for i := range services {
 		svc := &services[i]
 		if !scope.includes(svc.Name) {
 			continue
 		}
-		target := byName[svc.Name].Resolve(*svc)
-		if target.Kind == "host" || target.Kind == "container" {
+		target := resolve(*svc)
+		if target.Kind == "host" || target.Kind == "container" || target.Kind == "database" {
 			targets[svc.Name] = target
 		}
 	}
@@ -69,7 +78,7 @@ func resolvedTargets(services []version.ServiceSpec, bindings []ServiceBinding, 
 }
 
 // PlanningRevision 只比较会影响本次部署的内容。主机顺序决定滚动发布的批次。
-func PlanningRevision(services []version.ServiceSpec, bindings []ServiceBinding, selected []string) string {
+func PlanningRevision(services []version.ServiceSpec, bindings PlanBindings, selected []string) string {
 	data, _ := json.Marshal(resolvedTargets(services, bindings, servicesIn(selected)))
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

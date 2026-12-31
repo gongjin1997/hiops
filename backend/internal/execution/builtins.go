@@ -308,6 +308,16 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return out, nil
 	}
+	if e.desc.Type == "sqlTool" && req.RunKind == KindDeliveryPlan {
+		var in struct {
+			ServiceName string `json:"serviceName"`
+			TargetKey   string `json:"targetKey"`
+		}
+		if json.Unmarshal(req.StepInput, &in) != nil || in.ServiceName == "" || !strings.HasPrefix(in.TargetKey, "database:") {
+			return nil, errors.New("产品 SQL 缺少服务或数据库目标")
+		}
+		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: in.ServiceName}}, nil
+	}
 	if e.desc.Type == "serviceCheck" {
 		targets := extractHostsFromInput(req.StepInput)
 		svcName := req.ServiceName
@@ -328,7 +338,9 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 				kind := TargetHost
 				if strings.HasPrefix(t, "container:") {
 					kind = TargetContainer
-				} else if strings.HasPrefix(t, "database:") || strings.HasPrefix(t, "none:") {
+				} else if strings.HasPrefix(t, "database:") {
+					kind = TargetDatabase
+				} else if strings.HasPrefix(t, "none:") {
 					kind = TargetExternal
 				}
 				out = append(out, TargetSpec{Kind: kind, Key: t, ServiceName: svcName})

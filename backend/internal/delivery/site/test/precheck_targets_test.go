@@ -160,7 +160,7 @@ func TestEffectivePlanningRevision(t *testing.T) {
 	services := []version.ServiceSpec{{Name: "api", DeployMode: "dual", DefaultReplicas: 2, DefaultSpec: map[string]string{"memory": "1Gi"}}, {Name: "worker", DeployMode: "host"}}
 	ref := func(b site.ServiceBinding) string {
 		b.ServiceName = "api"
-		return site.PlanningRevision(services, []site.ServiceBinding{b}, []string{"api"})
+		return site.PlanningRevision(services, site.PlanBindings{Services: []site.ServiceBinding{b}}, []string{"api"})
 	}
 	original := ref(site.ServiceBinding{Hosts: []string{"a"}, GroupHosts: []string{"a", "b"}})
 	equivalent := site.ServiceBinding{TargetKind: "host", Hosts: []string{"a", "b"}, Replicas: 2, Spec: map[string]string{"memory": "1Gi"}}

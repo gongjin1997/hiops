@@ -106,7 +106,7 @@ func (p Project) plansTargets() bool {
 	return p.Scenario == ScenarioDeploy || p.Scenario == ScenarioUpgrade || p.Scenario == ScenarioScaleOut
 }
 
-func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings []site.ServiceBinding) ([]PlanItem, map[string]version.ProductVersion, error) {
+func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings site.PlanBindings) ([]PlanItem, map[string]version.ProductVersion, error) {
 	hasExplicitSelection := len(proj.SelectedServices) > 0
 	selectedSet := toStringSet(proj.SelectedServices)
 	if hasExplicitSelection && len(selectedSet) == 0 {
@@ -166,7 +166,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		return specs[version.ServiceKey{VersionID: id, Name: name}]
 	}
 
-	bindingBySvc := site.BindingsByService(bindings)
+	resolve := bindings.Resolver()
 
 	var deployed map[instanceKey]bool
 	if explicitTarget && proj.Scenario == ScenarioRollback {
@@ -267,7 +267,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		if hasExplicitSelection {
 			matchedSelectedServices++
 		}
-		deployment := bindingBySvc[svc.Name].Resolve(svc)
+		deployment := resolve(svc)
 		if planned && deployment.Problem != "" {
 			missingTargets = append(missingTargets, httpx.GateViolation{Gate: "plan", Code: "target_missing", Target: svc.Name, Message: deployment.Problem})
 			continue
@@ -430,7 +430,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		// 切换部署方式不会迁移或撤销原实例。保留提示与实际下线动作要明确区分。
 		kind := deployment.Kind
 		for _, le := range liveInstances {
-			if le.TargetKind == kind || le.TargetKey == "" {
+			databaseMoved := kind == "database" && le.TargetKind == kind && len(targets) == 1 && targets[0].key != le.TargetKey
+			if le.TargetKind == kind && !databaseMoved || le.TargetKey == "" {
 				continue
 			}
 			item := nextItem(base)
@@ -438,7 +439,11 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			item.FromVersion, item.ToVersion, item.ToVersionID = le.Version, le.Version, le.VersionID
 			item.useRunningCapacity(le)
 			item.Warning = true
-			item.skip("部署方式已变更，本次保留该现网实例。如需下线，请单独处理")
+			if databaseMoved {
+				item.skip("数据库连接已变更，本次保留原库，不会迁移或删除原库数据")
+			} else {
+				item.skip("部署方式已变更，本次保留该现网实例。如需下线，请单独处理")
+			}
 			items = append(items, item)
 		}
 		if kind == "host" {
@@ -633,7 +638,7 @@ func resolvePlannedTargets(product string, svc version.ServiceSpec, deployment s
 	case "container":
 		return []plannedTarget{{kind: "container", key: step.ContainerTargetKey(product, svc.Name)}}
 	case "database":
-		return []plannedTarget{{kind: "database", key: "database:" + svc.Name}}
+		return []plannedTarget{{kind: "database", key: site.DatabaseTargetKey(product, deployment.Databases[0])}}
 	}
 	var out []plannedTarget
 	for _, host := range deployment.Hosts {
@@ -760,14 +765,23 @@ func EffectiveBatchSize(scenario string, instanceCount, manifestBatchSize, overr
 
 type serviceAction struct {
 	version.ServiceKey
-	action string
+	action   string
+	database string
 }
 
 func (it *PlanItem) groupKey() serviceAction {
-	return serviceAction{version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, it.Action}
+	key := serviceAction{ServiceKey: version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, action: it.Action}
+	// SQL 回退链属于单个现网连接，每个数据库单独执行事务。
+	if it.TargetKind == "database" {
+		key.database = it.TargetKey
+	}
+	return key
 }
 
 func (it *PlanItem) executionStepKey() string {
+	if it.TargetKind == "database" {
+		return "db:" + it.ID
+	}
 	return "svc:" + it.ServiceName + ":" + it.Action + ":" + it.ToVersionID
 }
 
