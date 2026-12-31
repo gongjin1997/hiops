@@ -420,7 +420,8 @@ export const delivery = {
     viewChecks: '查看检查项',
   },
   verify: {
-    intro: '按产品版本执行 HTTP、TCP、进程或脚本检查。未配置检查的服务不计入通过率。',
+    intro: '按产品版本和部署方式调测。未配置检查的实例不计入通过率。',
+    markHint: '勾选只用于在表格与蜂窝间定位实例，不改变调测范围。',
     passRate: '通过率',
     failedCheck: (name: string, reason?: string) =>
       reason ? `${name}：${reason}` : `没有通过：${name}`,

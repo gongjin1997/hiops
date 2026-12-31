@@ -100,8 +100,10 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
   )
 }
 
-it('19 项保持表格，跨环境和跨工程不展示', () => {
-  mount(19)
+it.each(['verify', 'execute'])('%s 不足 20 项仅显示结果，排除跨环境和跨工程目标', (step) => {
+  mount(19, step)
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByText(/勾选只用于/)).toBeNull()
   expect(screen.queryByRole('radio', { name: '蜂窝视图' })).toBeNull()
   expect(screen.getByText('node-18')).toBeTruthy()
   expect(screen.queryByText('node-9002')).toBeNull()
@@ -166,6 +168,7 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
   const first = screen.getByRole('gridcell', { name: /^svc-0、不通过、共 251 条/ })
   expect(first.getAttribute('aria-label')).toContain('不通过 1 条')
   expect(screen.getAllByRole('gridcell')).toHaveLength(20)
+  expect(screen.getByText(/勾选只用于.*不改变调测范围/)).toBeTruthy()
   fireEvent.click(first)
   const grid = screen.getByRole('grid')
   fireEvent.keyDown(grid, { key: 'ArrowRight' })
@@ -189,6 +192,7 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
 
 it('未配置检查可回看实际状态，只有检查结果可计为通过', async () => {
   mount(20, 'verify', [{ checkStatus: 'unconfigured', toVersionId: 'v-1' }])
+  expect(screen.getByText(/勾选只用于/)).toBeTruthy()
   fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未配置检查/ }))
   const drawer = within(await screen.findByRole('dialog'))
   expect(drawer.getByText('未配置检查')).toBeTruthy()

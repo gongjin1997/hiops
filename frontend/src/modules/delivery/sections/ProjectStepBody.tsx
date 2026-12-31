@@ -827,7 +827,8 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
     [items, marked],
   )
   const current = all.find((it) => it.id === detail)
-  const hex = items.length >= 20 && params.get('view') === 'hex'
+  const canSwitch = items.length >= 20
+  const hex = canSwitch && params.get('view') === 'hex'
   const hidden = (params.get('hide') ?? '').split(',').filter(Boolean)
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
@@ -837,16 +838,18 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
     setParams(next, { replace: true })
   }
 
-  const switcher = items.length >= 20 && (
+  const switcher = canSwitch && (
     <ViewSwitch hex={hex} onChange={(on) => change('view', on ? 'hex' : '')} />
   )
   const table = {
     ...useResultPage(ordered, tier, focused),
-    selection: {
-      selected: [...selected],
-      actions: [],
-      onChange: (keys: React.Key[]) => setMarked(new Set(keys.map(String))),
-    },
+    selection: canSwitch
+      ? {
+          selected: [...selected],
+          actions: [],
+          onChange: (keys: React.Key[]) => setMarked(new Set(keys.map(String))),
+        }
+      : undefined,
   }
   const grid = hex && (
     <CheckGrid
@@ -910,7 +913,10 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
       >
         {D.verify.details}
       </SectionTitle>
-      <Hint>{D.verify.intro}</Hint>
+      <Hint>
+        {D.verify.intro}
+        {checks.switcher && D.verify.markHint}
+      </Hint>
       {dialing && <div>{tierControl}</div>}
       <CheckDetail
         env={env}
