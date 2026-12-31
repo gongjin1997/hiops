@@ -30,6 +30,7 @@ type ScriptRecord struct {
 	Grade          string            `json:"grade"`
 	ParamRules     map[string]string `json:"paramRules"`
 	PlatformParams []string          `json:"platformParams,omitempty" label:"执行时由平台填写的参数"`
+	OptionalParams []string          `json:"optionalParams,omitempty" label:"允许留空的用户参数"`
 	Status         string            `json:"status"`
 	StatusLabel    string            `json:"statusLabel"`
 	ApprovedDigest string            `json:"approvedSha256,omitempty"`
@@ -169,12 +170,15 @@ func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord,
 	if len(rawRules) > 0 {
 		_ = json.Unmarshal(rawRules, &rec.ParamRules)
 	}
-	for name := range rec.ParamRules {
+	for name, expression := range rec.ParamRules {
 		if scriptread.IsPlatformParam(name) {
 			rec.PlatformParams = append(rec.PlatformParams, name)
+		} else if rule, err := agentproto.CompileScriptParamRule(name, expression); err == nil && rule.MatchString("") {
+			rec.OptionalParams = append(rec.OptionalParams, name)
 		}
 	}
 	slices.Sort(rec.PlatformParams)
+	slices.Sort(rec.OptionalParams)
 	if approvedAt.Valid {
 		rec.ApprovedAt = approvedAt.Time.UTC().Format(time.RFC3339)
 	}

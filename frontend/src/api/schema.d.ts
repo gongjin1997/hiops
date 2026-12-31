@@ -3721,6 +3721,7 @@ export interface ScriptRecord {
   executeUser?: string;
   grade: string;
   id: string;
+  optionalParams?: string[];
   paramRules?: Record<string, string>;
   platformParams?: string[];
   revision: number;

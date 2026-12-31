@@ -893,7 +893,7 @@ func TestScriptParamsDualNodePostgres(t *testing.T) {
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
 
 	scriptBody := fmt.Sprintf(`set -eu
-printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP608_MARKER" "$TAG" "$ENABLED" "$LITERAL" "$TARGET_LIST" "$HIOPS_HOST" > %q/"$HIOPS_HOST".out
+printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\nOPTION=%%s\n' "$SP608_MARKER" "$TAG" "$ENABLED" "$LITERAL" "$TARGET_LIST" "$HIOPS_HOST" "$OPTION" > %q/"$HIOPS_HOST".out
 `, outDir)
 	paramRules := map[string]string{
 		"SP608_MARKER": "^[A-Za-z0-9_-]+$",
@@ -902,6 +902,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 		"LITERAL":      "^[A-Za-z0-9_$-]+$",
 		"TARGET_LIST":  "^[A-Za-z0-9._,-]+$",
 		"HIOPS_HOST":   "^[A-Za-z0-9._-]+$",
+		"OPTION":       ".*",
 	}
 	var reg struct {
 		ID     string `json:"id"`
@@ -942,7 +943,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 	}
 
 	params := func(marker, literal string) map[string]string {
-		return map[string]string{"SP608_MARKER": marker, "TAG": "env-${ENV_TAG}", "ENABLED": "${FLAG}", "LITERAL": literal, "TARGET_LIST": "${TARGET_HOSTS}"}
+		return map[string]string{"SP608_MARKER": marker, "TAG": "env-${ENV_TAG}", "ENABLED": "${FLAG}", "LITERAL": literal, "TARGET_LIST": "${TARGET_HOSTS}", "OPTION": "${OPT_TEXT}"}
 	}
 	template := func(name string, values map[string]string) stepMap {
 		return stepMap{"name": name, "parameters": declaredParams, "steps": []stepMap{{
@@ -1038,15 +1039,22 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 		t.Fatalf("rejected stack creations created runs: before=%d after=%d", runsBefore, runsAfterRejects)
 	}
 
+	partial := params("${SP608_MARKER}", "keep-literal")
+	partial["OPTION"] = "path-${OPT_TEXT}"
+	var partialTpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", template("partial-optional", partial), 201, &partialTpl)
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": partialTpl.ID, "parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "ok"}}, "steps[0].config.params.OPTION")
+
 	// 4) Both nodes run the script with the values.
 	for _, tc := range []struct {
 		name   string
 		marker string
 		tag    string
 		flag   bool
+		option string
 	}{
-		{"first", "SP608_A1_DUAL_OK", "stage1", true},
-		{"second", "SP608_B2_DUAL_OK", "stage2", false},
+		{"first", "SP608_A1_DUAL_OK", "stage1", true, ""},
+		{"second", "SP608_B2_DUAL_OK", "stage2", false, "custom"},
 	} {
 		t.Run("dual-node-exec/"+tc.name, func(t *testing.T) {
 			for _, n := range []string{node1, node2} {
@@ -1060,6 +1068,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 					"SP608_MARKER": tc.marker,
 					"ENV_TAG":      tc.tag,
 					"FLAG":         tc.flag,
+					"OPT_TEXT":     tc.option,
 				},
 			}, 202, &stack)
 			if stack.ExecutionRunID == "" {
@@ -1081,6 +1090,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 			if !slices.Equal(stepIn.Hosts, []string{node1, node2}) ||
 				stepIn.Params["SP608_MARKER"] != tc.marker ||
 				stepIn.Params["TAG"] != "env-"+tc.tag ||
+				stepIn.Params["OPTION"] != tc.option ||
 				stepIn.Params["ENABLED"] != fmt.Sprintf("%t", tc.flag) ||
 				stepIn.Params["LITERAL"] != "keep-$PLAIN" ||
 				stepIn.Params["TARGET_LIST"] != node1+","+node2 {
@@ -1111,8 +1121,8 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 				if err != nil {
 					t.Fatalf("node %s output missing: %v", host, err)
 				}
-				want := fmt.Sprintf("MARKER=%s\nTAG=env-%s\nENABLED=%t\nLIT=keep-$PLAIN\nHOSTS=%s,%s\nHOST=%s\n",
-					tc.marker, tc.tag, tc.flag, node1, node2, host)
+				want := fmt.Sprintf("MARKER=%s\nTAG=env-%s\nENABLED=%t\nLIT=keep-$PLAIN\nHOSTS=%s,%s\nHOST=%s\nOPTION=%s\n",
+					tc.marker, tc.tag, tc.flag, node1, node2, host, tc.option)
 				if string(raw) != want {
 					t.Fatalf("node %s received wrong params:\ngot:\n%s\nwant:\n%s", host, string(raw), want)
 				}

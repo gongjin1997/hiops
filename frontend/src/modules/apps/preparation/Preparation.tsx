@@ -79,7 +79,10 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
       />
     </Field>
   )
-  const keys = install && check && !setup.error && !checkError ? inputs(install, check) : []
+  const keys =
+    install && check && !setup.error && !checkError
+      ? inputs(install, check, canPublish ? published : [])
+      : []
   return (
     <FormModal
       open
@@ -124,7 +127,11 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
           )}
           {keys.length > 0 && (
             <Field label={L.params}>
-              <div className="[overflow-wrap:anywhere]">{keys.join('、')}</div>
+              <div className="[overflow-wrap:anywhere]">
+                {keys
+                  .map(({ key, required }) => (required ? key : L.optional.replace('{name}', key)))
+                  .join('、')}
+              </div>
             </Field>
           )}
           {keys.length > 0 &&

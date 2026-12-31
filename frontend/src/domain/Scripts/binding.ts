@@ -64,6 +64,7 @@ export function identity(s?: ScriptRecord) {
       s.executeUser,
       s.paramRules,
       s.platformParams,
+      s.optionalParams,
       s.grade,
     ])
   )

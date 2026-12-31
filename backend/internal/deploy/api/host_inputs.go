@@ -114,6 +114,16 @@ func validDigest(s string) bool {
 // Resolve declared, non-sensitive template references once. Plain literals stay
 // unchanged; sensitive or nested refs are rejected.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
+	// Only an entire optional reference can pass an empty value. The receiving
+	// script's rule below must allow it, just as for an empty literal.
+	if c.run && !c.component {
+		if ref := contract.ParamReference.FindStringSubmatch(raw); ref != nil {
+			key := ref[1]
+			if def, ok := c.definitions[key]; ok && !def.Sensitive && !def.Required && def.Type == contract.ParamTypeString && c.values[key] == "" {
+				return "", true, ""
+			}
+		}
+	}
 	return contract.ResolveScriptValue(raw, c.run, func(key string) (string, string) {
 		if c.component {
 			return "", ""

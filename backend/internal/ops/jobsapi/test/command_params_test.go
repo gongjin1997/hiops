@@ -114,10 +114,12 @@ func TestScriptPlatformParamsPostgres(t *testing.T) {
 	rules := scriptread.PlatformRules()
 	rules["PORT"] = "[0-9]+"
 	rules["HIOPS_REGION"] = ".+"
+	rules["ZONE"] = "west|east|"
+	rules["DIR"] = ".*"
 	var rec ops.ScriptRecord
 	h.API("POST", path, map[string]any{"scriptName": "platform-params", "type": "shell", "content": "echo ready", "paramRules": rules}, 201, &rec)
 	want := []string{"HIOPS_ACTION", "HIOPS_ARTIFACT_DIR", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_PORT", "HIOPS_PRODUCT", "HIOPS_SERVICE", "HIOPS_VERSION"}
-	if !slices.Equal(rec.PlatformParams, want) || !maps.Equal(rec.ParamRules, rules) {
+	if !slices.Equal(rec.PlatformParams, want) || !slices.Equal(rec.OptionalParams, []string{"DIR", "ZONE"}) || !maps.Equal(rec.ParamRules, rules) {
 		t.Errorf("parameter declaration lost its sources: %v", rec.PlatformParams)
 	}
 }

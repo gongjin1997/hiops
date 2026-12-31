@@ -194,3 +194,30 @@ it.each(targets)('%s 主机分开选择，不覆盖脚本登记的账号，不�
   expect(output.steps.map((step) => step.config?.execUser)).toEqual(['local', 'service', undefined])
   expect(output.steps[2].config).toEqual({ configs: [{ parameter: 'DB_PORT' }] })
 })
+
+it('按两个脚本的声明和所选环境输出合并必填项', async () => {
+  const setup = {
+    ...install,
+    optionalParams: ['DB_PORT', 'INSTALL_ROOT'],
+    paramRules: { DB_PORT: '[0-9]*', INSTALL_ROOT: '.*' },
+  }
+  const ready = {
+    ...check,
+    optionalParams: ['DB_JDBC_URL'],
+    paramRules: { DB_PORT: '[0-9]+', DB_JDBC_URL: '.*' },
+  }
+  const view = page([setup, ready])
+  await pick()
+  await screen.findByText(/DB_JDBC_URL（可选）/)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'DB_JDBC_URL' }))
+  expect(screen.queryByText(/DB_JDBC_URL（可选）/)).toBeNull()
+  expect(screen.getByText(/INSTALL_ROOT（可选）/)).toBeDefined()
+  expect(screen.queryByText(/DB_PORT（可选）/)).toBeNull()
+  expect(prepare('db', setup, ready, '', ['DB_JDBC_URL']).parameters).toMatchObject([
+    { key: 'db.hosts', required: true },
+    { key: 'DB_PORT', required: true },
+    { key: 'INSTALL_ROOT', required: false },
+    { key: 'DB_JDBC_URL', required: true },
+  ])
+  expect(view.writes()).toEqual([])
+})

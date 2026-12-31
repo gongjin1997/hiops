@@ -8,8 +8,17 @@ export const targets = ['db', 'mq', 'java', 'k8s', 'other'] as const
 export type Target = (typeof targets)[number]
 const names = (script: ScriptRecord) => Object.keys(scriptRules(script)).sort()
 
-export function inputs(install: ScriptRecord, check: ScriptRecord) {
-  return Array.from(new Set([...names(install), ...names(check)]))
+export function inputs(install: ScriptRecord, check: ScriptRecord, publish: string[]) {
+  const required = new Map<string, boolean>()
+  for (const script of [install, check]) {
+    for (const key of names(script)) {
+      required.set(
+        key,
+        required.get(key) || !script.optionalParams?.includes(key) || publish.includes(key),
+      )
+    }
+  }
+  return Array.from(required, ([key, required]) => ({ key, type: 'string' as const, required }))
 }
 
 /** 生成可继续编排的普通步骤，仅引用脚本编号和摘要。每个脚本只接收自己声明的参数。 */
@@ -62,7 +71,7 @@ export function prepare(
     description: steps.map((step) => step.name).join(' → '),
     parameters: [
       { key: hostKey, label: L.hosts.replace('{kind}', L[target]), type: 'host', required: true },
-      ...inputs(install, check).map((key) => ({ key, type: 'string' as const, required: true })),
+      ...inputs(install, check, outputs),
     ],
     steps,
   }
