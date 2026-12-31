@@ -54,7 +54,7 @@ VALUES('main','job','check','runscript','{}','initial-admin','fp',now()+interval
 	if !strings.Contains(refused, "app-01（已退役）") {
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
-	script := ops.ScriptRecord{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}
+	script := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}}
 	exec1(`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ('main',$1,$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
 	run, why := runRegisteredScript(t, s, h, admin, script, "app-01", nil)
 	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(why, "退役") {

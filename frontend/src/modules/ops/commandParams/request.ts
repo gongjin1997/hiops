@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { currentScript, type ScriptScope } from '../scriptParams/registry'
+import { currentScript, type ScriptScope } from '@/domain/Scripts/registry'
 import { isApiError } from '@/lib/request/errors'
 import type { OpsScript } from '../api'
 import { identity } from '@/domain/Scripts/binding'

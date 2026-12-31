@@ -1,3 +1,4 @@
+import D from '@/domain/Scripts/messages.json'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@/lib/router'
@@ -6,13 +7,13 @@ import { msg } from '@/i18n'
 import { CodeEditor } from '@/domain/Code/Code'
 import { authKeys, loginUrl, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
-import { opsKeys, type OpsScript } from '../api'
+import { opsKeys, submitScript, type OpsScript } from '../api'
 import type { Choice } from '@/domain/AccountSelect/candidates'
 import { JobAccountField } from '../JobAccount'
-import { scriptCodeLanguage } from '../util'
+import { scriptCodeLanguage } from '@/domain/Scripts/ScriptContent'
+import { useScriptContent } from '@/domain/Scripts/registry'
 import { readRows, rulesForSave, type Row } from '@/domain/Scripts/declarations'
 import { Rules } from './Rules'
-import { submitScript } from './registry'
 import L from './messages.json'
 import { Button, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
 
@@ -26,11 +27,57 @@ type Props = {
   close: () => void
 }
 
-export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
+export function ScriptEditor(props: Props) {
+  const { initial, env, close } = props
+  const initialRows = initial ? readRows(initial, env) : []
+  const query = useScriptContent(env, initialRows ? initial : undefined)
+  if (initial && (!initialRows || !query.data))
+    return (
+      <FormDrawer
+        open
+        title={S.editTitle(initial.scriptName)}
+        readOnly
+        onClose={close}
+        onSubmit={close}
+      >
+        {!initialRows || query.isError ? (
+          <Notice
+            type="warning"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  props.refresh()
+                  close()
+                }}
+              >
+                {msg.common.refresh}
+              </Button>
+            }
+          >
+            {initialRows ? D.loadError : D.missing}
+          </Notice>
+        ) : (
+          msg.common.loading
+        )}
+      </FormDrawer>
+    )
+  return <Editor {...props} initialContent={query.data} initialRows={initialRows ?? []} />
+}
+
+function Editor({
+  env,
+  initial,
+  initialContent,
+  latest,
+  close,
+  initialRows,
+}: Props & { initialContent?: string; initialRows: Row[] }) {
   const client = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
-  const [rows, setRows] = useState<Row[] | undefined>(() => (initial ? readRows(initial, env) : []))
+  const [rows, setRows] = useState(initialRows)
   const [name, setName] = useState(initial?.scriptName ?? '')
   const [desc, setDesc] = useState(initial?.scriptDesc ?? '')
   const [type, setType] = useState(initial?.type ?? 'shell')
@@ -39,7 +86,7 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
   )
   const [accountInvalid, setAccountInvalid] = useState<string>()
   const [content, setContent] = useState(
-    initial?.content ?? '#!/usr/bin/env bash\nset -euo pipefail\n',
+    initialContent ?? '#!/usr/bin/env bash\nset -euo pipefail\n',
   )
   const [original] = useState({ rows, name, desc, type, user: account?.id, content })
   const dirty =
@@ -59,29 +106,6 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
   const changed =
     !!initial &&
     JSON.stringify(latest?.find((s) => s.id === initial.id)) !== JSON.stringify(initial)
-  if (!rows || changed)
-    return (
-      <FormDrawer open title={title} readOnly onClose={close} onSubmit={close}>
-        <Notice
-          type="warning"
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                refresh()
-                close()
-              }}
-            >
-              {msg.common.refresh}
-            </Button>
-          }
-        >
-          {changed ? L.changed : L.missing}
-        </Notice>
-      </FormDrawer>
-    )
-
   const allowed = () => {
     const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
     return (
@@ -91,7 +115,7 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
     )
   }
   const save = async () => {
-    if (pending.current || !allowed() || accountInvalid) return
+    if (changed || pending.current || !allowed() || accountInvalid) return
     setTried(true)
     setError('')
     const paramRules = rulesForSave(rows)
@@ -116,7 +140,12 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
         signal,
       )
       if (signal.aborted || !allowed()) return
-      if (!result || (initial && result.id !== initial.id) || !readRows(result, env)) {
+      if (
+        !result ||
+        result.content !== content ||
+        (initial && result.id !== initial.id) ||
+        !readRows(result, env)
+      ) {
         setError(L.response)
         return
       }
@@ -153,7 +182,8 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
       dirty={dirty}
       size={720}
       submitting={busy}
-      error={error}
+      submitDisabled={changed}
+      error={changed ? L.changed : error}
       onClose={close}
       onSubmit={() => void save()}
     >

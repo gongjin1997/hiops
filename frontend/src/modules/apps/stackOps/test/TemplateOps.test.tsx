@@ -24,6 +24,7 @@ const template = {
 }
 const script = (id: string, paramRules: Record<string, string> = {}, more: object = {}) => ({
   id,
+  envId: 'lab',
   scriptName: id,
   type: 'shell',
   status: 'approved',

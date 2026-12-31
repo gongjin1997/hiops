@@ -1,14 +1,17 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { envApi, envKeys, type Environment } from '@/lib/env'
-import { opsKeys, type OpsScript, type OpsScriptInput } from '../api'
+import type { ScriptList, ScriptRecord, ScriptSummary } from '@/api/schema'
+import { identity } from './binding'
 import L from './messages.json'
+
+export const scriptsKey = (env: string) => [env, 'ops', 'scripts'] as const
 
 export type ScriptScope = { env: string; actor: string; subject?: string }
 
 function registryKey({ env, actor, subject }: ScriptScope) {
-  return [...opsKeys.scripts(env), 'registry', actor, subject] as const
+  return [...scriptsKey(env), 'registry', actor, subject] as const
 }
 
 // 操作前重新读取当前权限和登记内容，避免使用切换环境或撤权前的选择。
@@ -22,7 +25,7 @@ export function currentScript(
   const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
   const me = client.getQueryState<Me>(authKeys.me)
   const envs = client.getQueryState<Environment[]>(envKeys.list)
-  const scripts = client.getQueryState<OpsScript[]>(registryKey(scope))
+  const scripts = client.getQueryState<ScriptSummary[]>(registryKey(scope))
   if (
     nav?.error ||
     nav?.data?.environmentId !== env ||
@@ -39,16 +42,17 @@ export function currentScript(
   return scripts?.data?.find((row) => row.envId === env && row.id === id)
 }
 
-export function useRegistry(scope: ScriptScope) {
+export function useRegistry(scope: ScriptScope, enabled = true) {
   const { env } = scope
   return useQuery({
     queryKey: registryKey(scope),
+    enabled,
     // 逐键合并嵌套对象会丢掉合法参数名 __proto__。直接使用本次回读。
     structuralSharing: false,
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const data = await api.get<{ items: OpsScript[] }>(envApi(env, '/ops/scripts'), {
+      const data = await api.get<ScriptList>(envApi(env, '/ops/scripts'), {
         signal,
         expectedStatus: 200,
         get skipAuthRedirect() {
@@ -74,18 +78,57 @@ export function useRegistry(scope: ScriptScope) {
   })
 }
 
-export function submitScript(
-  env: string,
-  id: string | undefined,
-  input: OpsScriptInput,
-  signal: AbortSignal,
-) {
-  const path = envApi(env, '/ops/scripts')
-  return id
-    ? api.put<OpsScript>(path + '/' + enc(id), input, {
+function useScope(env: string) {
+  const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
+  return { env, actor: me.data?.user?.id ?? '', subject: me.data?.user?.subjectType }
+}
+
+export function useRegisteredScripts(env: string, enabled = true) {
+  return useRegistry(useScope(env), enabled)
+}
+
+export function useScriptContent(env: string, script?: ScriptSummary) {
+  const scope = useScope(env)
+  return useQuery({
+    queryKey: [
+      ...scriptsKey(env),
+      'content',
+      scope.actor,
+      scope.subject,
+      script?.id,
+      script?.revision,
+      script?.sha256,
+    ],
+    enabled: !!script,
+    retry: false,
+    gcTime: 0,
+    structuralSharing: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (
+        !script ||
+        script.envId !== env ||
+        !script.id ||
+        script.id === '.' ||
+        script.id === '..' ||
+        /[\\/]/.test(script.id)
+      )
+        throw new Error(L.invalid)
+      const detail = await api.get<ScriptRecord>(envApi(env, '/ops/scripts/' + enc(script.id)), {
         signal,
         expectedStatus: 200,
-        skipAuthRedirect: true,
+        get skipAuthRedirect() {
+          return signal.aborted
+        },
       })
-    : api.post<OpsScript>(path, input, { signal, expectedStatus: 201, skipAuthRedirect: true })
+      if (
+        !detail ||
+        identity(detail) !== identity(script) ||
+        typeof detail.content !== 'string' ||
+        !detail.content.trim()
+      )
+        throw new Error(L.invalid)
+      return detail.content
+    },
+  })
 }

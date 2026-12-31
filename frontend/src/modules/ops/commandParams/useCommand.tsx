@@ -12,7 +12,7 @@ import { submitJob, type JobIntent, type OpsScript } from '../api'
 import type { Declaration } from '@/domain/Scripts/binding'
 import { parameters, type Problem } from './model'
 import { authorized, failure } from './request'
-import type { ScriptScope } from '../scriptParams/registry'
+import type { ScriptScope } from '@/domain/Scripts/registry'
 import { Hint, Input, toast, useConfirm, useUnsavedGuard } from '@/kit'
 
 const M = msg.ops.commands

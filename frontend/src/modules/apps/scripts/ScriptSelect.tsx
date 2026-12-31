@@ -1,15 +1,14 @@
 // 选一个脚本仓库里的已登记脚本，并能查看正文。部署步骤、堆栈命令和状态检查共用。
-import type { ScriptRecord } from '@/api/schema'
-import { useState } from 'react'
+import type { ScriptSummary } from '@/api/schema'
 
-import { CodeViewer } from '@/domain/Code/Code'
+import { ScriptPreview } from '@/domain/Scripts/ScriptContent'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
-import { useRegisteredScripts } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
 import L from './messages.json'
-import { Button, Drawer, Hint, Notice, Select } from '@/kit'
+import { Button, Notice, Select } from '@/kit'
 
-const usable = (script: ScriptRecord) => script.status === 'approved' && !script.digestMismatch
+const usable = (script: ScriptSummary) => script.status === 'approved' && !script.digestMismatch
 
 export function ScriptSelect({
   env,
@@ -24,10 +23,9 @@ export function ScriptSelect({
   value?: string
   disabled?: boolean
   invalid?: boolean
-  onSelect: (script: ScriptRecord) => void
+  onSelect: (script: ScriptSummary) => void
 }) {
   const scripts = useRegisteredScripts(env)
-  const [open, setOpen] = useState(false)
   const current = scripts.data?.find((script) => script.id === value)
   const choices = (scripts.data ?? []).filter((script) => usable(script) || script === current)
   return (
@@ -52,11 +50,7 @@ export function ScriptSelect({
             }))}
           />
         </div>
-        {current && (
-          <Button variant="outline" onClick={() => setOpen(true)}>
-            {msg.common.view}
-          </Button>
-        )}
+        {current && <ScriptPreview key={current.id} env={env} script={current} title={L.title} />}
       </div>
       {scripts.isError && (
         <Notice
@@ -69,23 +63,6 @@ export function ScriptSelect({
         >
           {errorText(scripts.error)}
         </Notice>
-      )}
-      {current && open && (
-        <Drawer open title={L.title} size={720} onClose={() => setOpen(false)}>
-          <div className="flex h-full flex-col gap-3 [overflow-wrap:anywhere]">
-            <strong>{current.scriptName}</strong>
-            <Hint>
-              {L.digest} · {current.sha256}
-            </Hint>
-            <CodeViewer
-              ariaLabel={L.title}
-              language={current.type.startsWith('python') ? 'python' : 'shell'}
-              value={current.content}
-              minHeight={240}
-              fill
-            />
-          </div>
-        </Drawer>
       )}
     </div>
   )

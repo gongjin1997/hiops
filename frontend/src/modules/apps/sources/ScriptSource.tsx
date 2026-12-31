@@ -1,10 +1,10 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import { useState } from 'react'
 
 import { scriptRules } from '@/domain/Scripts/binding'
 import { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
-import { useRegisteredScripts } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
 import { ScriptParams } from '../scripts/ScriptParams'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import { Pairs } from '../sections/Pairs'
@@ -51,7 +51,7 @@ export function ScriptSource({
     setKind(next)
     update(scriptConfig(config, next === 'inline'))
   }
-  const select = (next: ScriptRecord) => update(scriptConfig(config, false, next))
+  const select = (next: ScriptSummary) => update(scriptConfig(config, false, next))
   return (
     <div className="flex flex-col gap-3" data-field="script-source">
       <RadioGroup

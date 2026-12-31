@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { msg } from '@/i18n'
 import type { OpsScript } from '../api'
-import { currentScript, type ScriptScope, type useRegistry } from '../scriptParams/registry'
+import { currentScript, type ScriptScope, type useRegistry } from '@/domain/Scripts/registry'
 import { Button, type Column, DataTable, FormDrawer, Hint, Input, LOADED, Notice } from '@/kit'
 
 import { readPage, type DetailLabels, type DetailPage } from './page'

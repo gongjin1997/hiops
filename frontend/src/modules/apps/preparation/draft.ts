@@ -1,4 +1,4 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import { scriptRules } from '@/domain/Scripts/binding'
 import { scriptConfig, UPDATE } from '../stepInputs'
 import type { Draft } from '../versions/requests'
@@ -6,9 +6,9 @@ import L from './messages.json'
 
 export const targets = ['db', 'mq', 'java', 'k8s', 'other'] as const
 export type Target = (typeof targets)[number]
-const names = (script: ScriptRecord) => Object.keys(scriptRules(script)).sort()
+const names = (script: ScriptSummary) => Object.keys(scriptRules(script)).sort()
 
-export function inputs(install: ScriptRecord, check: ScriptRecord, publish: string[]) {
+export function inputs(install: ScriptSummary, check: ScriptSummary, publish: string[]) {
   const required = new Map<string, boolean>()
   for (const script of [install, check]) {
     for (const key of names(script)) {
@@ -24,13 +24,13 @@ export function inputs(install: ScriptRecord, check: ScriptRecord, publish: stri
 /** 生成可继续编排的普通步骤，仅引用脚本编号和摘要。每个脚本只接收自己声明的参数。 */
 export function prepare(
   target: Target,
-  install: ScriptRecord,
-  check: ScriptRecord,
+  install: ScriptSummary,
+  check: ScriptSummary,
   account: string,
   publish: string[],
 ): Omit<Draft, 'version'> {
   const hostKey = target + '.hosts'
-  const config = (script: ScriptRecord) =>
+  const config = (script: ScriptSummary) =>
     scriptConfig(
       {
         hosts: '${' + hostKey + '}',

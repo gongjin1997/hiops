@@ -1,4 +1,4 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import { readRows, type Row } from './declarations'
 import L from './messages.json'
 
@@ -20,12 +20,12 @@ const reserved = new Set([
 ])
 const sensitive =
   /password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$/i
-export function scriptRules({ paramRules = {}, platformParams }: ScriptRecord) {
+export function scriptRules({ paramRules = {}, platformParams }: ScriptSummary) {
   const builtins = new Set(platformParams)
   return Object.fromEntries(Object.entries(paramRules).filter(([name]) => !builtins.has(name)))
 }
 
-export function declaration(script: ScriptRecord, env: string): Declaration {
+export function declaration(script: ScriptSummary, env: string): Declaration {
   const rows = readRows(script, env)
   const invalid = { fields: [], error: L.invalid }
   if (
@@ -47,7 +47,7 @@ export function declaration(script: ScriptRecord, env: string): Declaration {
   return { fields }
 }
 
-export function identity(s?: ScriptRecord) {
+export function identity(s?: ScriptSummary) {
   return (
     s &&
     JSON.stringify([
@@ -60,6 +60,7 @@ export function identity(s?: ScriptRecord) {
       s.status,
       s.digestMismatch,
       s.scriptName,
+      s.scriptDesc,
       s.type,
       s.executeUser,
       s.paramRules,

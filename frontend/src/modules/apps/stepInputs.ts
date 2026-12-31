@@ -1,4 +1,4 @@
-import type { ScriptRecord, StepInputField, TemplateParam } from '@/api/schema'
+import type { ScriptSummary, StepInputField, TemplateParam } from '@/api/schema'
 import { scriptRules } from '@/domain/Scripts/binding'
 import type { TemplateStep } from './api'
 import type { FieldError } from '@/lib/request/errors'
@@ -81,7 +81,7 @@ export function changed(config: Config, key: string, value: unknown) {
 }
 
 /** 换脚本来源：清掉另一种来源的内容。换成已登记脚本时，登记里还有的参数沿用原值。 */
-export function scriptConfig(config: Config, inline: boolean, script?: ScriptRecord) {
+export function scriptConfig(config: Config, inline: boolean, script?: ScriptSummary) {
   const next = { ...config }
   for (const k of scriptSource) delete next[k]
   if (inline) return { ...next, scriptType: 'shell', scriptContent: '' }

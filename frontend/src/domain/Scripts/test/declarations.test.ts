@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { ScriptRecord as OpsScript } from '@/api/schema'
+import type { ScriptSummary as OpsScript } from '@/api/schema'
 import { issues, readRows, rulesForSave, size } from '../declarations'
 import L from '../messages.json'
 
@@ -10,7 +10,6 @@ const record: OpsScript = {
   scriptName: 'sample',
   scriptDesc: '',
   type: 'shell',
-  content: '# fixture',
   grade: 'ordinary',
   paramRules: {},
   sha256: 'a'.repeat(64),
@@ -66,7 +65,6 @@ it.each([
   { paramRules: { p: 'a'.repeat(257) } },
   { envId: 'b' },
   { type: 'other' },
-  { content: '' },
 ])('保护不完整或错属旧稿 %#', (patch) => {
   expect(readRows({ ...record, ...patch } as OpsScript, 'a')).toBeUndefined()
 })

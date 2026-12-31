@@ -14,10 +14,12 @@ import type {
   OpsScriptPrecheckRequest,
   Run as KernelRun,
   ScriptPrecheckResult,
-  ScriptRecord as OpsScript,
+  ScriptRecord,
+  ScriptSummary as OpsScript,
   Step as KernelRunStep,
   Target as KernelRunTarget,
 } from '@/api/schema'
+import { scriptsKey } from '@/domain/Scripts/registry'
 import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
 import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
@@ -29,7 +31,7 @@ import { detailInterval, listInterval } from '@/lib/executions/state'
 export const opsKeys = {
   executions: (env: string) => [env, 'ops', 'executions'] as const,
   execution: (env: string, id: string) => [env, 'ops', 'execution', id] as const,
-  scripts: (env: string) => [env, 'ops', 'scripts'] as const,
+  scripts: scriptsKey,
   accounts: (env: string) => [env, 'ops', 'accounts'] as const,
 }
 
@@ -175,8 +177,24 @@ export interface OpsScriptInput {
   paramRules: Record<string, string>
 }
 
+export function submitScript(
+  env: string,
+  id: string | undefined,
+  input: OpsScriptInput,
+  signal: AbortSignal,
+) {
+  const path = envApi(env, '/ops/scripts')
+  return id
+    ? api.put<ScriptRecord>(path + '/' + enc(id), input, {
+        signal,
+        expectedStatus: 200,
+        skipAuthRedirect: true,
+      })
+    : api.post<ScriptRecord>(path, input, { signal, expectedStatus: 201, skipAuthRedirect: true })
+}
+
 export const revokeOpsScript = (env: string, id: string, comment = '') =>
-  api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment })
+  api.post<ScriptRecord>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment })
 
 export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =>
   api.post<ScriptPrecheckResult>(envApi(env, '/ops/scripts/precheck'), body)

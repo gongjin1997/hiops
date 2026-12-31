@@ -15,7 +15,6 @@ import type {
   ResolutionInput,
   RunGroupMember as WireMember,
   RunGroupRecord,
-  ScriptList,
   StackLogs,
   StackRecord,
   TemplateRecord,
@@ -36,7 +35,6 @@ export const appsKeys = {
   records: (env: string) => [env, 'apps', 'records'] as const,
   stack: (env: string, id: string) => [env, 'apps', 'stack', id] as const,
   stackLogs: (env: string, id: string) => [env, 'apps', 'stack-logs', id] as const,
-  scripts: (env: string) => [env, 'ops', 'scripts'] as const,
 }
 
 // ───────────── 步骤类型与模板 ─────────────
@@ -113,16 +111,6 @@ export const saveAsTemplate = (
 
 export const importTemplate = (env: string, file: DeployTemplateImportRequest) =>
   api.post<DeployTemplate>(envApi(env, '/deploy/templates/import'), file, { idempotent: true })
-
-/** 脚本仓库里的全部脚本，含正文。没有运维记录读取权限时读不到。 */
-export const useRegisteredScripts = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: appsKeys.scripts(env),
-    queryFn: () => api.get<ScriptList>(envApi(env, '/ops/scripts')),
-    select: (d) => d.items,
-    enabled,
-    retry: false,
-  })
 
 // ───────────── 组件与组合模板 ─────────────
 

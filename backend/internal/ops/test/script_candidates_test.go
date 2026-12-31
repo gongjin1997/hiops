@@ -390,7 +390,8 @@ VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		t.Fatalf("GET /ops/scripts/sc-01 broken: HTTP %d %s", detailRec.Code, detailRec.Body.String())
 	}
 	listRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts", nil, []*http.Cookie{userASess}, nil)
-	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), `"content"`) {
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), `"content"`) ||
+		strings.Contains(listRec.Body.String(), "SECRET_BODY_MARKER_9911") || !strings.Contains(listRec.Body.String(), `"paramRules"`) || !strings.Contains(listRec.Body.String(), `"sc-01"`) {
 		t.Fatalf("GET /ops/scripts broken: HTTP %d", listRec.Code)
 	}
 

@@ -4,8 +4,15 @@ import { msg } from '@/i18n'
 import { parsePage } from '../references'
 import L from '../messages.json'
 
-import registryMessages from '../../scriptParams/messages.json'
-import { click, cursor, script, row, testScriptDetails, fail } from '../../scriptDetails/testing/panel'
+import registryMessages from '@/domain/Scripts/messages.json'
+import {
+  click,
+  cursor,
+  script,
+  row,
+  testScriptDetails,
+  fail,
+} from '../../scriptDetails/testing/panel'
 const hit = { templateId: 't1', templateName: '同名模板', templateVersion: 'v1', kinds: ['step'] }
 const response = { scriptId: script.id, items: [hit] }
 const { mount, rights, firstPage, search, searchAfterPause, pages } = testScriptDetails({

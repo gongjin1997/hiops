@@ -19,12 +19,17 @@ import (
 const MaxScriptBytes = 64 << 10
 
 type ScriptRecord struct {
+	ScriptSummary
+	Content string `json:"content"`
+}
+
+// ScriptSummary is sufficient for selection and parameter mapping.
+type ScriptSummary struct {
 	ID             string            `json:"id"`
 	EnvID          string            `json:"envId"`
 	Name           string            `json:"scriptName"`
 	Description    string            `json:"scriptDesc"`
 	Type           string            `json:"type"`
-	Content        string            `json:"content"`
 	Digest         string            `json:"sha256"`
 	ExecuteUser    string            `json:"executeUser,omitempty"`
 	Grade          string            `json:"grade"`
@@ -142,26 +147,28 @@ func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	return &fe
 }
 
-func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord, error) {
-	rec := ScriptRecord{EnvID: envID}
+func (rec *ScriptSummary) scan(envID string, scan func(dest ...any) error, content *string) error {
+	rec.EnvID = envID
 	var rawRules []byte
 	var storedDigest string
 	var approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
-	if err := scan(
-		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
+	dest := []any{
+		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Digest, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rec.Status,
 		&rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.RevokeComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
-	); err != nil {
-		return rec, err
+	}
+	if content != nil {
+		dest = append(dest, content)
+	}
+	if err := scan(dest...); err != nil {
+		return err
 	}
 	rec.StatusLabel = scriptread.StatusLabel(rec.Status)
-	actualDigest := agentproto.ScriptContentDigest(rec.Content)
 	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
-	rec.Digest = actualDigest
 	if rec.Status == scriptread.Approved {
 		rec.ApprovedDigest = storedDigest
-		if storedDigest == "" || storedDigest != actualDigest {
+		if storedDigest == "" || storedDigest != rec.Digest {
 			rec.DigestMismatch = true
 			rec.Warning = "内容与登记时不一致"
 		}
@@ -191,22 +198,24 @@ func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord,
 	if updatedAt.Valid {
 		rec.UpdatedAt = updatedAt.Time.UTC().Format(time.RFC3339)
 	}
-	return rec, nil
+	return nil
 }
 
-const scriptSelectColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
- coalesce(type,'shell'), coalesce(content,''), coalesce(sha256,''), coalesce(execute_user,''),
+// Compute the actual digest in PostgreSQL, including for revoked scripts,
+// without transferring every script body to the server for the directory.
+const scriptSummaryColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
+ coalesce(type,'shell'), encode(sha256(convert_to(coalesce(content,''),'UTF8')),'hex'), coalesce(sha256,''), coalesce(execute_user,''),
  coalesce(grade,'ordinary'), coalesce(param_rules,'{}'::jsonb),
  script_status, approved_by, approved_at,
  revoked_by, revoked_at, revoke_comment, registry_revision,
  coalesce(created_by,''), created_date, coalesce(last_updated_by,''), last_updated_date`
 
-func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptRecord, error) {
-	return store.Rows(ctx, tx, func(rows *sql.Rows, rec *ScriptRecord) error {
-		var err error
-		*rec, err = scanScriptRecord(envID, rows.Scan)
-		return err
-	}, `SELECT `+scriptSelectColumns+` FROM ops_scripts
+const scriptSelectColumns = scriptSummaryColumns + `,coalesce(content,'')`
+
+func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptSummary, error) {
+	return store.Rows(ctx, tx, func(rows *sql.Rows, rec *ScriptSummary) error {
+		return rec.scan(envID, rows.Scan, nil)
+	}, `SELECT `+scriptSummaryColumns+` FROM ops_scripts
  WHERE environment_id=$1 AND ($2='' OR strpos(lower(script_name),lower($2))>0 OR strpos(lower(script_desc),lower($2))>0)
  AND ($3='' OR script_status=$3)
  ORDER BY created_date DESC NULLS LAST, id`, envID, strings.TrimSpace(q), strings.ToLower(strings.TrimSpace(status)))
@@ -218,7 +227,8 @@ func GetScriptTx(ctx context.Context, tx *sql.Tx, envID, id string) (ScriptRecor
 }
 
 func scriptRow(envID string, row *sql.Row) (ScriptRecord, error) {
-	rec, err := scanScriptRecord(envID, row.Scan)
+	var rec ScriptRecord
+	err := rec.scan(envID, row.Scan, &rec.Content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScriptRecord{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
 	}

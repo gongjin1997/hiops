@@ -4,7 +4,8 @@ import { useState, type ComponentType } from 'react'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
-import { useRegisteredScripts, type TemplateStep } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
+import type { TemplateStep } from '../api'
 import {
   changed,
   fieldError,

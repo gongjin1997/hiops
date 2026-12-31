@@ -41,7 +41,7 @@ type ScriptRegistryAPI struct {
 }
 
 type ScriptList struct {
-	Items []ScriptRecord `json:"items" label:"脚本" required:"true"`
+	Items []ScriptSummary `json:"items" label:"脚本登记和参数声明" required:"true"`
 }
 
 func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {

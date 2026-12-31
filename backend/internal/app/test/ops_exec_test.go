@@ -479,6 +479,9 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	var flagged bool
 	for _, item := range listResp.Items {
 		if item.ID == created.ID {
+			if item.Content != "" || item.Digest != agentproto.ScriptContentDigest(tamperedBody) {
+				t.Fatal("registry list returned a script body or reported the wrong digest")
+			}
 			if !item.DigestMismatch {
 				t.Fatalf("expected tampered script flagged with DigestMismatch=true, got %+v", item)
 			}
@@ -570,7 +573,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
 	// 2. The target without hiops-agent ends as failed and says why; nothing is queued for it.
-	record := ops.ScriptRecord{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}
+	record := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}}
 	done, refused := runRegisteredScript(t, s, h, admin, record, bareHost, nil)
 	if !strings.Contains(refused, "没有接入 hiops-agent") {
 		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)

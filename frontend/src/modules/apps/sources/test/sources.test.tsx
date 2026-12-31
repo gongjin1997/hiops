@@ -42,6 +42,7 @@ const field = (key: string, type = 'string', more: Partial<StepInputField> = {})
 })
 const script = {
   id: 's1',
+  envId: 'lab',
   scriptName: '清理日志',
   type: 'shell',
   status: 'approved',
@@ -95,7 +96,11 @@ function mount(
     page: Editor,
     at: 'apps/x',
     perms: o.perms ?? readAll,
-    routes: { '/ops/scripts': { items: [script, bound] }, ...o.routes },
+    routes: {
+      '/ops/scripts': { items: [script, bound].map((s) => ({ ...s, content: undefined })) },
+      '/ops/scripts/s1': script,
+      ...o.routes,
+    },
   })
   return { ...page, config: () => current }
 }
@@ -220,9 +225,12 @@ it('直接编写：先确认才清掉正文，切语言不动正文', async () =
 })
 
 it('可以查看已选脚本的正文', async () => {
-  mount('script', scriptFields, { scriptId: 's1' })
+  const { reads } = mount('script', scriptFields, { scriptId: 's1' })
+  await screen.findByRole('button', { name: msg.common.view })
+  expect(reads('/ops/scripts/s1')).toBe(0)
   await click(msg.common.view)
   expect((await screen.findByText(script.content)).tagName).toBe('PRE')
+  expect(reads('/ops/scripts/s1')).toBe(1)
 })
 it('脚本读取失败时说明原因，可以重试', async () => {
   const { answer } = mount(
@@ -512,3 +520,18 @@ it('普通脚本只提示用户能选的参数，平台内置值无须填写，�
   type('PORT', '8080')
   expect(config().params).toEqual({ PORT: '8080' })
 })
+
+it.each([{ envId: 'other' }, { id: 's2' }, { revision: 99 }, { sha256: 'b'.repeat(64) }])(
+  '正文必须与所选登记一致 %#',
+  async (change) => {
+    mount(
+      'script',
+      scriptFields,
+      { scriptId: 's1' },
+      { routes: { '/ops/scripts/s1': { ...script, ...change } } },
+    )
+    await click(msg.common.view)
+    await screen.findByText(/无法核对脚本正文/)
+    expect(screen.queryByText(script.content)).toBeNull()
+  },
+)

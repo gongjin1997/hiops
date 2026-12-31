@@ -1,8 +1,8 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import { useState } from 'react'
 import { declaration, identity } from '@/domain/Scripts/binding'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
-import { useRegisteredScripts } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { Button, CheckboxGroup, Field, FormModal, Hint, Notice, Select } from '@/kit'
@@ -31,14 +31,14 @@ export function Preparation(props: Props) {
 function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: () => void }) {
   const scripts = useRegisteredScripts(env)
   const [target, setTarget] = useState<Target>('db')
-  const [install, setInstall] = useState<ScriptRecord>()
-  const [check, setCheck] = useState<ScriptRecord>()
+  const [install, setInstall] = useState<ScriptSummary>()
+  const [check, setCheck] = useState<ScriptSummary>()
   const [account, setAccount] = useState('')
   const [published, setPublished] = useState<string[]>([])
   const empty =
     scripts.isSuccess && !scripts.data.some((s) => s.status === 'approved' && !s.digestMismatch)
   const needsAccount = (install && !install.executeUser) || (check && !check.executeUser)
-  const read = (s?: ScriptRecord) => {
+  const read = (s?: ScriptSummary) => {
     if (!s) return { fields: [], error: undefined }
     if (identity(scripts.data?.find((item) => item.id === s.id)) !== identity(s))
       return { fields: [], error: L.changed }
@@ -57,8 +57,8 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
     (!needsAccount || account)
   const field = (
     label: string,
-    selected: ScriptRecord | undefined,
-    choose: (v: ScriptRecord) => void,
+    selected: ScriptSummary | undefined,
+    choose: (v: ScriptSummary) => void,
     error?: string,
   ) => (
     <Field

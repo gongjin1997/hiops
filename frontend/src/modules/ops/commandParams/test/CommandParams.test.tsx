@@ -25,7 +25,6 @@ const original: OpsScript = {
   scriptDesc: '',
   type: 'shell',
   grade: 'ordinary',
-  content: '# fixture',
   status: 'approved',
   statusLabel: '',
   executeUser: 'runner',

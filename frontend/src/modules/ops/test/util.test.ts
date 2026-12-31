@@ -1,7 +1,8 @@
 // 运维作业纯辅助函数单元测试。
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
-import { isValidAbsolutePath, parseOctalMode, scriptCodeLanguage } from '../util'
+import { isValidAbsolutePath, parseOctalMode } from '../util'
+import { scriptCodeLanguage } from '@/domain/Scripts/ScriptContent'
 
 describe('ops/util', () => {
   it('validates absolute paths and rejects traversal', () => {

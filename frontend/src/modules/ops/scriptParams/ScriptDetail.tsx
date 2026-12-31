@@ -1,10 +1,10 @@
+import D from '@/domain/Scripts/messages.json'
 // 脚本详情抽屉（页面设计「脚本仓库」）：只读，点脚本名称打开。没有编辑权限的成员也能在这里核对脚本内容和参数。
 import { msg } from '@/i18n'
-import { CodeViewer } from '@/domain/Code/Code'
+import { ScriptContent } from '@/domain/Scripts/ScriptContent'
 import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import type { OpsScript } from '../api'
-import { scriptCodeLanguage } from '../util'
 import { readRows, type Row } from '@/domain/Scripts/declarations'
 import L from './messages.json'
 import {
@@ -78,15 +78,10 @@ export function ScriptDetail({
             ]}
           />
         ) : (
-          <Notice type="warning">{L.missing}</Notice>
+          <Notice type="warning">{D.missing}</Notice>
         )}
         <FormSection topic="script">{S.content}</FormSection>
-        <CodeViewer
-          value={script.content.replace(/\r\n?/g, '\n')}
-          language={scriptCodeLanguage(script.type)}
-          ariaLabel={S.content}
-          minHeight={320}
-        />
+        <ScriptContent env={env} script={script} title={S.content} />
       </div>
     </FormDrawer>
   )

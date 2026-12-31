@@ -1,4 +1,4 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import L from './messages.json'
 
 export type Row = { id: number; name: string; expression: string }
@@ -31,8 +31,8 @@ export function rulesForSave(rows: Row[]) {
   return Object.fromEntries(rows.map((row) => [row.name.trim(), row.expression]))
 }
 
-export function readRows(script: ScriptRecord, env: string): Row[] | undefined {
-  const { id, envId, scriptName, scriptDesc, executeUser, content, grade, paramRules } = script
+export function readRows(script: ScriptSummary, env: string): Row[] | undefined {
+  const { id, envId, scriptName, scriptDesc, executeUser, grade, paramRules } = script
   if (
     !env ||
     envId !== env ||
@@ -44,8 +44,6 @@ export function readRows(script: ScriptRecord, env: string): Row[] | undefined {
     typeof scriptName !== 'string' ||
     !scriptName.trim() ||
     typeof scriptDesc !== 'string' ||
-    typeof content !== 'string' ||
-    !content.trim() ||
     (executeUser !== undefined && typeof executeUser !== 'string') ||
     !['shell', 'python', 'sh', 'python3'].includes(script.type) ||
     !['ordinary', 'danger', 'update'].includes(grade) ||

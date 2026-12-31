@@ -173,14 +173,18 @@ it('空环境明确指向脚本仓库，不虚构安装步骤', async () => {
   expect(view.writes()).toEqual([])
 })
 
-it('敏感声明和跨环境登记不能生成模板', async () => {
-  page([
-    { ...install, paramRules: { DB_PASSWORD: '.+' } },
-    { ...check, envId: 'other' },
-  ])
+it('敏感声明不能生成模板', async () => {
+  page([{ ...install, paramRules: { DB_PASSWORD: '.+' } }, check])
   await pick()
   await screen.findByText(/声明了敏感参数/)
-  await screen.findByText(/无法核实该脚本的登记/)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+})
+
+it('脚本目录不能混入其他环境的登记', async () => {
+  page([install, { ...check, envId: 'other' }])
+  await click(L.start)
+  await screen.findAllByText(/无法完整读取/)
+  expect(screen.queryByText('验证数据库 (shell)')).toBeNull()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
 })
 

@@ -60,9 +60,11 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
     calls.push(p)
     if (init.method === 'GET') {
       if (p.endsWith('/accounts')) return Response.json({ items: [] })
-      if (p === path) return Response.json({ items: [current] })
-      if (p === '/api/v1/environments/lab/ops/scripts')
-        return Response.json({ items: [{ ...row, envId: 'lab', scriptName: 'lab' }] })
+      const lab = path.replace('/main/', '/lab/')
+      const entry = p.startsWith(lab) ? { ...row, envId: 'lab', scriptName: 'lab' } : current
+      if (p === path || p === lab)
+        return Response.json({ items: [{ ...entry, content: undefined }] })
+      if (p === (p.startsWith(lab) ? lab : path) + '/id%20%2B%201') return Response.json(entry)
     }
     if (
       (init.method === 'POST' && p === path) ||
@@ -87,7 +89,18 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
       </QueryClientProvider>
     </TestShell>,
   )
-  return { writes, calls, nav, router }
+  return {
+    writes,
+    calls,
+    nav,
+    router,
+    refresh: async () => {
+      current = { ...current, scriptDesc: 'changed elsewhere' }
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ['main', 'ops', 'scripts', 'registry'] })
+      })
+    },
+  }
 }
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window)
@@ -207,7 +220,7 @@ it.each([{ grade: 'normal' }, { paramRules: null }])(
   async (patch) => {
     const { writes } = mount(patch)
     await click(S.edit)
-    await screen.findByText(L.missing)
+    await screen.findByText(D.missing)
     expect(screen.queryByRole('button', { name: msg.common.save })).toBeNull()
     expect(writes).toHaveLength(0)
   },
@@ -266,7 +279,7 @@ it('换环境后旧成功不关闭新编辑区', async () => {
 
 it('返回其他环境的脚本时显示读取失败，不能打开编辑', async () => {
   const { writes } = mount({ envId: 'other' })
-  await screen.findByText(L.missing)
+  await screen.findByText(D.missing)
   expect(screen.queryByText(S.edit)).toBeNull()
   expect(screen.queryByText(draft.scriptName)).toBeNull()
   expect(writes).toHaveLength(0)
@@ -284,4 +297,36 @@ it('脚本正文改变后继续编辑，原始换行与回填的账号不单独�
   await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
   expect(field(S.content).value).toBe('# unsaved')
   expect(writes).toHaveLength(0)
+})
+
+it('脚本列表不下载正文，编辑只请求选中的登记', async () => {
+  const { calls } = mount()
+  await screen.findByText(row.scriptName)
+  const detail = path + '/id%20%2B%201'
+  expect(calls).not.toContain(detail)
+  await edit()
+  expect(calls.filter((c) => c === detail)).toHaveLength(1)
+  expect(field(S.content).value).toContain('# fixture')
+})
+
+it('编辑时正文为空不能覆盖登记', async () => {
+  const { writes } = mount({ content: '' })
+  await click(S.edit)
+  await screen.findByText(D.loadError)
+  expect(screen.queryByRole('button', { name: msg.common.save })).toBeNull()
+  expect(writes).toEqual([])
+})
+
+it('登记刷新时保留草稿但禁止覆盖其他人的修改', async () => {
+  const { refresh, writes } = mount()
+  await edit()
+  fill(S.content, '# unsaved')
+  await refresh()
+  await screen.findByText(L.changed)
+  expect(field(S.content).value).toBe('# unsaved')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: msg.common.save }).disabled).toBe(
+    true,
+  )
+  save()
+  expect(writes).toEqual([])
 })

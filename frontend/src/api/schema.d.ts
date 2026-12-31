@@ -3671,7 +3671,7 @@ export interface ScriptEntry {
 }
 
 export interface ScriptList {
-  items: ScriptRecord[];
+  items: ScriptSummary[];
 }
 
 export interface ScriptNodeConfirmation {
@@ -3714,6 +3714,35 @@ export interface ScriptRecord {
   approvedBy?: string;
   approvedSha256?: string;
   content: string;
+  createdAt?: string;
+  createdBy?: string;
+  digestMismatch?: boolean;
+  envId: string;
+  executeUser?: string;
+  grade: string;
+  id: string;
+  optionalParams?: string[];
+  paramRules?: Record<string, string>;
+  platformParams?: string[];
+  revision: number;
+  revokeComment?: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  scriptDesc: string;
+  scriptName: string;
+  sha256: string;
+  status: string;
+  statusLabel: string;
+  type: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  warning?: string;
+}
+
+export interface ScriptSummary {
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedSha256?: string;
   createdAt?: string;
   createdBy?: string;
   digestMismatch?: boolean;
