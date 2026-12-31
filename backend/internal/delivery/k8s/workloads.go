@@ -159,7 +159,7 @@ func (s WorkloadSource) Read(ctx context.Context, db *sql.DB, credentialKey, tar
 	if !found {
 		return out, httpx.Rejection("该服务没有已下发的容器清单")
 	}
-	digest, err := renderedDigest(snap.RenderedDocs)
+	digest, err := digestJSON(snap.RenderedDocs)
 	if err != nil || snap.AppliedRunID == "" || digest != snap.RenderDigest ||
 		s.RenderDigest != "" && s.RenderDigest != digest || s.ExecutionID != "" && s.ExecutionID != snap.AppliedRunID {
 		return out, httpx.Rejection("工作负载清单与本次部署结果不一致，请核对部署记录")

@@ -145,7 +145,7 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		}
 	}
 
-	renderDigest, err := renderedDigest(docs)
+	renderDigest, err := digestJSON(docs)
 	if err != nil {
 		return RenderedBundle{}, err
 	}
@@ -158,8 +158,8 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 	}, nil
 }
 
-func renderedDigest(docs []map[string]any) (string, error) {
-	canonical, err := json.Marshal(docs)
+func digestJSON(value any) (string, error) {
+	canonical, err := json.Marshal(value)
 	if err != nil {
 		return "", err
 	}

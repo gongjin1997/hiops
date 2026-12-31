@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func ApplyRenderedObjects(
 	if err != nil {
 		return nil, nil, false, err
 	}
-	versions := make([]map[string]string, len(docs))
+	versions := make([]*objectVersion, len(docs))
 	for i, doc := range docs {
 		kind, ns, name := docIdentity(doc, defaultNS)
 		versions[i], err = readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
@@ -226,8 +227,8 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, false, fmt.Errorf("K8s GET %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
+	out, err := decodeResource(raw)
+	if err != nil {
 		return nil, false, err
 	}
 	if k, n, id := docIdentity(out, ns); k != kind || n != ns || id != name {
@@ -236,8 +237,29 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	return out, true, nil
 }
 
+// 保留原始数值。两个相邻的大整数转成 float64 后可能相等，不能据此判断规格未变。
+func decodeResource(raw []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var doc map[string]any
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
+		return nil, errors.New("集群返回了多余的对象内容")
+	}
+	return doc, nil
+}
+
+type objectVersion struct {
+	UID      string `json:"uid"`
+	Revision string `json:"resourceVersion"`
+	// 下面两项只在进程内比较，不放入删除请求的 preconditions。
+	definition, status string
+}
+
 // 无对象时只能创建。已有对象需同时属于当前环境、产品和服务，更新或删除均携带前置条件。
-func readOwnedVersion(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]string, error) {
+func readOwnedVersion(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (*objectVersion, error) {
 	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
 	if err != nil || !exists {
 		return nil, err
@@ -247,18 +269,56 @@ func readOwnedVersion(ctx context.Context, client *http.Client, cluster environm
 	if !owner.valid() || ownerOf(live) != owner {
 		return nil, fmt.Errorf("资源 %s 归属不符，已保留。请核对命名空间和对象名称", docKey(kind, ns, name))
 	}
-	version := make(map[string]string, 2)
-	for _, key := range []string{"uid", "resourceVersion"} {
-		value, _ := meta[key].(string)
-		if value == "" {
-			return nil, fmt.Errorf("无法确认资源 %s 的标识和版本", docKey(kind, ns, name))
-		}
-		version[key] = value
+	v := &objectVersion{}
+	v.UID, _ = meta["uid"].(string)
+	v.Revision, _ = meta["resourceVersion"].(string)
+	if v.UID == "" || v.Revision == "" {
+		return nil, fmt.Errorf("无法确认资源 %s 的标识和版本", docKey(kind, ns, name))
 	}
-	return version, nil
+	if !isRolloutTrackedKind(kind) {
+		return v, nil
+	}
+	// live 是本次 GET 的独立副本。控制器写 status 时还会更新对应的字段管理记录。
+	v.status, err = digestJSON(live["status"])
+	if err != nil {
+		return nil, err
+	}
+	delete(live, "status")
+	delete(meta, "resourceVersion")
+	if fields, ok := meta["managedFields"].([]any); ok {
+		kept := slices.DeleteFunc(fields, func(item any) bool {
+			field, _ := item.(map[string]any)
+			return field["subresource"] == "status"
+		})
+		if len(kept) == 0 {
+			delete(meta, "managedFields")
+		} else {
+			meta["managedFields"] = kept
+		}
+	}
+	v.definition, err = digestJSON(live)
+	return v, err
 }
 
-func writeResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version map[string]string) (map[string]any, error) {
+var errWorkloadConflict = errors.New("工作负载已变更（HTTP 409），请核对集群对象后重试")
+
+func writeResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
+	applied, err := sendResource(ctx, client, cluster, kind, ns, name, doc, version)
+	if !errors.Is(err, errWorkloadConflict) {
+		return applied, err
+	}
+	next, readErr := readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
+	if readErr != nil {
+		return nil, fmt.Errorf("%w，重新读取失败：%w", err, readErr)
+	}
+	if next == nil || version.UID != next.UID || version.Revision == next.Revision ||
+		version.definition != next.definition || version.status == next.status {
+		return nil, err
+	}
+	return sendResource(ctx, client, cluster, kind, ns, name, doc, next)
+}
+
+func sendResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version *objectVersion) (map[string]any, error) {
 	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return nil, err
@@ -270,9 +330,7 @@ func writeResource(ctx context.Context, client *http.Client, cluster environment
 		targetURL = cluster.APIServer + coll + "/" + name + "?fieldManager=hiops&force=true"
 		// 不要将一次写入的元数据放进渲染快照。
 		meta := maps.Clone(doc["metadata"].(map[string]any))
-		for key, value := range version {
-			meta[key] = value
-		}
+		meta["uid"], meta["resourceVersion"] = version.UID, version.Revision
 		doc = maps.Clone(doc)
 		doc["metadata"] = meta
 	}
@@ -294,11 +352,14 @@ func writeResource(ctx context.Context, client *http.Client, cluster environment
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode == http.StatusConflict && version != nil && isRolloutTrackedKind(kind) {
+		return nil, fmt.Errorf("%s: %w", docKey(kind, ns, name), errWorkloadConflict)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
+	out, err := decodeResource(raw)
+	if err != nil {
 		return doc, nil
 	}
 	return out, nil
@@ -418,18 +479,7 @@ func extractLiveWorkloadSpec(kind, ns, name string, doc map[string]any) LiveWork
 	}
 }
 
-func asInt(v any) int {
-	switch t := v.(type) {
-	case int:
-		return t
-	case int64:
-		return int(t)
-	case float64:
-		return int(t)
-	default:
-		return 0
-	}
-}
+func asInt(v any) int { return int(asInt64(v)) }
 
 func asInt64(v any) int64 {
 	switch t := v.(type) {
@@ -439,6 +489,12 @@ func asInt64(v any) int64 {
 		return t
 	case float64:
 		return int64(t)
+	case json.Number:
+		n, err := t.Int64()
+		if err != nil {
+			return 0
+		}
+		return n
 	default:
 		return 0
 	}
