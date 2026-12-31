@@ -848,6 +848,44 @@ describe('工程参数的部署规划与服务候选', () => {
     ])
   })
 
+  it('部署目标页合并当前范围建议，保留数据库入口，排除密文、已保存值和非当前方式的参数', async () => {
+    const { qc, writes } = mount({ tab: 'plan' })
+    const site = { key: 'SITE_NAME', scope: 'environment' }
+    const api = { service: 'api', scope: 'service' }
+    const profile = { ...api, key: 'JAVA_PROFILE' }
+    const saved = { ...api, key: 'PORT' }
+    const secret = { ...api, key: 'PASSWORD' }
+    const tag = { ...api, key: 'IMAGE_TAG' }
+    const suggestions = [site, profile, saved, secret, tag].map((d, i) => ({
+      ...d,
+      value: ['east', 'onsite', '9080', 'do-not-show', 'ignore-image'][i],
+      configSource: { id: d.key, revision: i + 1 },
+    }))
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        ...databasePlan,
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        definitions: [site, profile, saved, { ...secret, sensitive: true }],
+        parameters: [{ ...saved, value: '8080' }],
+        suggestions,
+      })
+    })
+    expect(await screen.findByRole('button', { name: P.databasePlan(1) })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: P.adoptCount(2) }))
+    const confirm = within(await screen.findByRole('dialog'))
+    for (const expected of ['east', 'onsite']) expect(confirm.getByText(expected)).toBeTruthy()
+    expect(confirm.queryByText(/do-not-show|ignore-image|9080/)).toBeNull()
+    expect(writes).toHaveLength(0)
+    fireEvent.click(confirm.getByRole('button', { name: P.adopt }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body.parameters).toEqual([
+      { ...site, service: '', configSource: suggestions[0]!.configSource },
+      { ...profile, configSource: suggestions[1]!.configSource },
+    ])
+  })
+
   it('按筛选批量确认，提交来源修订，保留手填和未选项', async () => {
     const { qc, writes } = mount({ tab: 'service' })
     const order = { service: 'order-api', scope: 'service' }

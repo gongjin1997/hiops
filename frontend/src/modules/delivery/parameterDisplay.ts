@@ -51,17 +51,17 @@ export interface ParameterRow {
 const identity = (p: { scope: string; service?: string; key: string }) =>
   `${p.scope}:${p.service ?? ''}:${p.key}`
 
-export function parameterRows(scope: ParameterRow['scope'], plan: SitePlanView): ParameterRow[] {
+export function parameterRows(plan: SitePlanView, scope?: ParameterRow['scope']): ParameterRow[] {
   const saved = new Map(plan.parameters?.map((p) => [identity(p), p]))
   const suggested = new Map(plan.suggestions?.map((p) => [identity(p), p]))
   const rows: ParameterRow[] = []
   for (const d of plan.definitions ?? []) {
-    if (d.scope !== scope) continue
+    if (scope && d.scope !== scope) continue
     const id = identity(d)
     const val = saved.get(id)
     rows.push({
       id,
-      scope,
+      scope: d.scope,
       service: d.service ?? '',
       key: d.key,
       updatedAt: val?.updatedAt,

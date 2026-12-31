@@ -303,17 +303,18 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   const missing = databases.filter((d) => !d.registered).map((d) => d.name)
   const serviceOptions = services.map(({ name }) => ({ value: name, label: name }))
   const planned = useMemo(
-    () => (isParam && plan.data ? parameterRows(tab, plan.data) : undefined),
+    () => (plan.data ? parameterRows(plan.data, isParam ? tab : undefined) : undefined),
     [isParam, tab, plan.data],
   )
   const mergedParams = useMemo(() => {
+    if (!isParam) return planned
     const kw = search.trim().toLowerCase()
     return planned?.filter(
       (r) =>
         (tab !== 'service' || !svcFilter || r.service === svcFilter) &&
         (!kw || r.key.toLowerCase().includes(kw) || r.service.toLowerCase().includes(kw)),
     )
-  }, [planned, tab, search, svcFilter])
+  }, [isParam, planned, tab, search, svcFilter])
 
   // 列表自动刷新时可能切到另一产品。保留已填内容，禁止把草稿提交到新规划。
   const stale =
@@ -440,7 +441,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             columns={1}
             items={suggested.map((r) => ({
               key: r.id,
-              label: [r.service, r.key].filter(Boolean).join(msg.common.titleSep),
+              label: [r.service || P.tabs.environment, r.key].join(msg.common.titleSep),
               value: <Mono>{r.value}</Mono>,
               hint: r.configSource && P.fromConfig(r.configSource.revision, r.configSource.service),
             }))}
@@ -456,26 +457,32 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
         }),
     })
   }
+  const showDatabases = tab === 'plan' && databases.length > 0
+  const showSuggestions = canWrite && !!suggested?.length
   const sharedToolbar: ToolbarProps = {
     actions:
-      tab === 'plan' && planReady && databases.length ? (
+      planReady && (showDatabases || showSuggestions) ? (
         <>
-          <Button
-            variant="outline"
-            onClick={() => setEditor({ ...target, tab: 'plan', databases })}
-          >
-            {P.databasePlan(missing.length)}
-          </Button>
-          {canWrite &&
+          {showDatabases && (
+            <Button
+              variant="outline"
+              onClick={() => setEditor({ ...target, tab: 'plan', databases })}
+            >
+              {P.databasePlan(missing.length)}
+            </Button>
+          )}
+          {showDatabases &&
+            canWrite &&
             missing.length > 0 &&
             perms.all('env.settings:read', 'env.settings:write') && (
               <RegisterConnection key={JSON.stringify(target)} env={env} names={missing} />
             )}
+          {showSuggestions && (
+            <Button variant="outline" disabled={saveParam.isPending} onClick={adopt}>
+              {P.adoptCount(suggested.length)}
+            </Button>
+          )}
         </>
-      ) : canWrite && planReady && suggested?.length ? (
-        <Button variant="outline" disabled={saveParam.isPending} onClick={adopt}>
-          {P.adoptCount(suggested.length)}
-        </Button>
       ) : undefined,
     search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [

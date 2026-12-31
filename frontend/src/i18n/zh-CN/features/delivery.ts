@@ -641,7 +641,7 @@ export const delivery = {
     },
     versionDefault: '版本默认',
     suggested: '建议值，未保存',
-    adoptCount: (count: number) => `采用建议（${count}）`,
+    adoptCount: (count: number) => `采用配置建议（${count}）`,
     adoptTitle: '确认采用配置建议',
     adopt: '确认采用',
     adoptHint: (product: string) =>
