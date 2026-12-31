@@ -38,7 +38,10 @@ export function Notice({ type = 'info', title, children, action }: NoticeProps) 
         look[type].box,
       )}
     >
-      <div className="flex min-w-0 flex-1 basis-40 items-start gap-2.5">
+      {/* 右边有按钮时，只有一行的文字和按钮上下对齐 */}
+      <div
+        className={cn('flex min-w-0 flex-1 basis-40 items-start gap-2.5', action && 'py-[5.5px]')}
+      >
         <span className="mt-[3px] shrink-0 [&_svg]:size-4">{look[type].icon}</span>
         <div className="min-w-0 flex-1 break-words">
           {title && <span className="font-medium">{title}</span>}

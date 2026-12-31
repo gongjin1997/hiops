@@ -176,3 +176,32 @@ it('怎么让都放不下时，“查询”“重置”只留图标，名称和�
   fireEvent.click(button(msg.common.reset))
   expect(calls.q).toHaveBeenCalledWith('')
 })
+
+it('选中的值比没选时长，筛选框跟着放宽，不把选了什么截掉；太长的到 240 为止', () => {
+  const filter = (value?: string) => ({
+    key: 'status',
+    label: '状态',
+    width: 112,
+    value,
+    onChange: vi.fn(),
+    options: [
+      { value: 'failed', label: '失败' },
+      { value: 'manual', label: '需人工处理' },
+      { value: 'long', label: '一二三四五六七八九十一二三四五六七八九十' },
+    ],
+  })
+  const width = () =>
+    screen.getByRole('combobox', { name: '状态' }).closest<HTMLElement>('[style*="width"]')!.style
+      .width
+  Object.assign(size, { bar: 0, right: 0, calls: 0 })
+  const view = render(<Toolbar filters={[filter()]} />)
+  expect(width()).toBe('112px')
+  for (const [value, want] of [
+    ['failed', '130px'],
+    ['manual', '172px'],
+    ['long', '240px'],
+  ]) {
+    view.rerender(<Toolbar filters={[filter(value)]} />)
+    expect(width()).toBe(want)
+  }
+})

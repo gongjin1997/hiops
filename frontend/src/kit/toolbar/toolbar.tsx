@@ -70,16 +70,15 @@ export interface CreateAction {
   disabled?: boolean
 }
 
-/** 新建按钮：工具栏里是主按钮，空状态里是次按钮（一屏只有一个主按钮）。 */
+/** 新建按钮。一屏只有一个：有内容时在工具栏里，一条都没有时在空状态里。 */
 export function CreateButton({
   label,
   onClick,
   icon = <Plus aria-hidden />,
   disabled,
-  variant,
-}: CreateAction & { variant?: 'outline' }) {
+}: CreateAction) {
   return (
-    <Button variant={variant} disabled={disabled} onClick={onClick}>
+    <Button disabled={disabled} onClick={onClick}>
       {icon}
       {label}
     </Button>
@@ -126,6 +125,25 @@ export interface ToolbarProps {
 
 const SEARCH_WIDTH = 240
 const FILTER_WIDTH = 140
+const FILTER_MAX = 240
+/** 左右留白、清除和箭头 */
+const FILTER_CHROME = 60
+
+/** 选中以后写“状态：需人工处理”，比没选时长，按字数放宽，免得选了什么看不全。 */
+function filterWidth({
+  label,
+  options,
+  value,
+  width = FILTER_WIDTH,
+}: Pick<FilterDef, 'label' | 'options' | 'value' | 'width'>) {
+  const picked = value ? options.find((o) => o.value === value) : undefined
+  if (!picked) return width
+  const text =
+    label + msg.common.colon + (typeof picked.label === 'string' ? picked.label : picked.value)
+  // 汉字和全角标点占一个字宽，其他按一半多一点算
+  const units = Array.from(text).reduce((sum, c) => sum + (c > '\u2e80' ? 14 : 8), 0)
+  return Math.max(width, Math.min(units + FILTER_CHROME, FILTER_MAX))
+}
 const MORE_WIDTH = 124
 const GAP = 8
 /** “更新于 14:32:08”加上它右边的间距 */
@@ -246,7 +264,7 @@ export function FilterSelect({
   options,
   value,
   onChange,
-  width = FILTER_WIDTH,
+  width,
   loading,
   searchable,
   required,
@@ -262,7 +280,7 @@ export function FilterSelect({
   return (
     <Select
       size={size}
-      style={{ width: block ? '100%' : width }}
+      style={{ width: block ? '100%' : filterWidth({ label, options, value, width }) }}
       placeholder={named ? msg.common.anyValue : label}
       aria-label={label}
       clearable={!required}
@@ -519,7 +537,7 @@ function useFixedWidth(ref: React.RefObject<HTMLElement | null>) {
   return fixed
 }
 
-const filterWidths = (filters: FilterDef[]) => filters.map((f) => (f.width ?? FILTER_WIDTH) + GAP)
+const filterWidths = (filters: FilterDef[]) => filters.map((f) => filterWidth(f) + GAP)
 const total = (widths: number[]) => widths.reduce((a, b) => a + b, 0)
 
 /** 剩下的宽度放得下几个下拉筛选；放不下的连同“更多筛选”按钮一起算。 */
