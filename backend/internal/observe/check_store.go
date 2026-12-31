@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -146,9 +147,9 @@ func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefiniti
 // 手动和周期检查使用选定的同一份定义，避免执行前重新读取到另一种执行器。
 func (s *Service) platformRun(ctx context.Context, def CheckDefinition, actor, trigger, ref string) CheckRun {
 	runner := s.runner()
-	started := runner.now()
+	started := time.Now()
 	eval, results := runner.Execute(ctx, def)
-	finished := runner.now()
+	finished := time.Now()
 	return CheckRun{
 		EnvID: def.EnvID, CheckID: def.ID, TriggerType: trigger, TriggerRef: ref,
 		Status: eval.Verdict, TotalItems: eval.TotalItems, PassedItems: eval.PassedItems, PassRate: eval.PassRate,

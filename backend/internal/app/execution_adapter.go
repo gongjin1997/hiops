@@ -31,9 +31,9 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
+	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
-	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -601,9 +601,6 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		}
 		return execution.DispatchResult{Done: true, Status: status, Output: raw, Message: out.Message}, nil
 	}
-	platform := func(spec version.CheckSpec) (execution.DispatchResult, error) {
-		return complete(s.executePlatformHTTPOrTCPCheck(ctx, spec, target))
-	}
 	failOutcome := func(msg string) (execution.DispatchResult, error) {
 		out := workflow.CheckOutcome{
 			Name:      in.Check.Name,
@@ -626,6 +623,16 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	}
 	if len(missing) > 0 {
 		return failOutcome("检查目标引用了未定义或为空的参数：" + strings.Join(missing, "、"))
+	}
+
+	platform := func() (execution.DispatchResult, error) {
+		def, err := networkCheck(in.Check, target)
+		if err != nil {
+			return failOutcome(err.Error())
+		}
+		res := observe.DefaultPlatformRunner().ExecuteAttempt(ctx, def, req.AttemptNo)
+		return complete(workflow.CheckOutcome{Name: def.Name, Kind: kind, Execution: def.Executor, Target: target,
+			Passed: res.Verdict == observe.VerdictPassed, LatencyMS: res.DurationMS, Message: res.Message})
 	}
 
 	// B17 #4: Container targets support ONLY workload, http, tcp; reject all others!
@@ -666,7 +673,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 			return complete(workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true,
 				Message: fmt.Sprintf("已核对本次部署的 %d 个工作负载，全部就绪", len(result.Items)), LatencyMS: time.Since(start).Milliseconds()})
 		case "http", "tcp":
-			return platform(in.Check)
+			return platform()
 		default:
 			return failOutcome(fmt.Sprintf("容器服务不支持该检查种类：%s", in.Check.Kind))
 		}
@@ -676,7 +683,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if isDatabase {
 		switch kind {
 		case "tcp":
-			return platform(in.Check)
+			return platform()
 		case "connection":
 			target, err = site.DatabaseName(in.Product, req.TargetKey)
 			if err != nil || in.Connection.Name == "" {
@@ -702,7 +709,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 
 	// Platform-side http / tcp checks.
 	if kind == "http" || kind == "tcp" {
-		return platform(in.Check)
+		return platform()
 	}
 
 	// B17 #6: Any unrecognized check kind fails closed (never defaults to pass!).
@@ -736,29 +743,16 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 		TimeoutSeconds: timeoutSec,
 	}
 	switch kind {
-	case "http":
-		workSpec.URL = target
-		workSpec.Method = http.MethodGet
-		if spec.ExpectedCode > 0 {
-			workSpec.ExpectStatusMin = spec.ExpectedCode
-			workSpec.ExpectStatusMax = spec.ExpectedCode
+	case "http", "tcp":
+		def, err := networkCheck(spec, target)
+		if err != nil {
+			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 		}
-		workSpec.ExpectBodyContains = spec.ExpectedContent
-	case "tcp":
-		h, pStr, splitErr := net.SplitHostPort(strings.TrimSpace(target))
-		if splitErr != nil {
-			h = "127.0.0.1"
-			pStr = strings.TrimPrefix(strings.TrimSpace(target), ":")
-		}
-		if h == "" {
-			h = "127.0.0.1"
-		}
-		port, pErr := strconv.Atoi(pStr)
-		if pErr != nil || port < 1 || port > 65535 {
-			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点 TCP 检查端口无效：%s", target)}, nil
-		}
-		workSpec.Host = h
-		workSpec.Port = port
+		cfg := def.Config
+		workSpec.URL, workSpec.Method = cfg.URL, cfg.Method
+		workSpec.ExpectStatusMin, workSpec.ExpectStatusMax = cfg.ExpectStatusMin, cfg.ExpectStatusMax
+		workSpec.ExpectBodyContains = cfg.ExpectBodyContains
+		workSpec.Host, workSpec.Port = cfg.Host, cfg.Port
 	case "process":
 		if strings.HasPrefix(target, "regex:") {
 			workSpec.ProcessPattern = strings.TrimSpace(strings.TrimPrefix(target, "regex:"))
@@ -835,74 +829,31 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	}, nil
 }
 
-// executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP service check.
-func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string) workflow.CheckOutcome {
-	start := time.Now()
-	out := workflow.CheckOutcome{
-		Name:      spec.Name,
-		Kind:      spec.Kind,
-		Execution: "platform",
-		Target:    target,
+// 交付只决定目标和期望值。平台交给监控的单次检查，节点交给 Agent。
+func networkCheck(spec version.CheckSpec, target string) (observe.CheckDefinition, error) {
+	def := observe.CheckDefinition{Name: spec.Name, CheckType: spec.Kind, Executor: spec.Execution, TimeoutSeconds: spec.TimeoutSeconds}
+	if spec.Kind == observe.CheckTypeHTTP {
+		code := spec.ExpectedCode
+		if code == 0 {
+			code = http.StatusOK
+		}
+		def.Config = observe.CheckConfig{URL: target, Method: http.MethodGet, ExpectStatusMin: code, ExpectStatusMax: code, ExpectBodyContains: spec.ExpectedContent}
+		return def, nil
 	}
-	timeout := time.Duration(spec.TimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 10 * time.Second
+	host, rawPort, err := net.SplitHostPort(strings.TrimSpace(target))
+	if err != nil || host == "" {
+		if spec.Execution != observe.ExecutorNode {
+			return def, errors.New("TCP 检查需要主机和端口")
+		}
+		host = "127.0.0.1"
+		rawPort = strings.TrimPrefix(strings.TrimSpace(target), ":")
 	}
-
-	switch strings.ToLower(strings.TrimSpace(spec.Kind)) {
-	case "tcp":
-		if _, _, err := net.SplitHostPort(target); err != nil {
-			out.Target = ""
-			out.Message = "TCP 检查需要主机和端口"
-			return out
-		}
-		conn, err := outbound.DialContext(nil, outbound.Purpose{Name: "service-check-tcp"}, timeout)(ctx, "tcp", target)
-		if err != nil {
-			out.Message = "TCP 探活失败: " + err.Error()
-		} else {
-			_ = conn.Close()
-			out.Passed = true
-			out.Message = "TCP 端口探活通过"
-		}
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
-
-	case "http":
-		client := outbound.NewClient(nil, outbound.Purpose{Name: "service-check-http"}, timeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-		if err != nil {
-			out.Message = "构造 HTTP 检查请求失败: " + err.Error()
-			out.LatencyMS = time.Since(start).Milliseconds()
-			return out
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			out.Message = "HTTP 检查请求失败: " + err.Error()
-			out.LatencyMS = time.Since(start).Milliseconds()
-			return out
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		wantCode := spec.ExpectedCode
-		if wantCode <= 0 {
-			wantCode = http.StatusOK
-		}
-		if resp.StatusCode != wantCode {
-			out.Message = fmt.Sprintf("HTTP 状态码 %d 不等于预期 %d", resp.StatusCode, wantCode)
-		} else if spec.ExpectedContent != "" && !strings.Contains(string(body), spec.ExpectedContent) {
-			out.Message = "HTTP 响应体未包含预期内容"
-		} else {
-			out.Passed = true
-			out.Message = fmt.Sprintf("HTTP %d 校验通过", resp.StatusCode)
-		}
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
-
-	default:
-		out.Message = fmt.Sprintf("不支持的检查种类：%s", spec.Kind)
-		out.LatencyMS = time.Since(start).Milliseconds()
-		return out
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		return def, errors.New("TCP 检查端口无效")
 	}
+	def.Config = observe.CheckConfig{Host: host, Port: port}
+	return def, nil
 }
 
 func nonEmptyJSON(s string) string {

@@ -361,14 +361,22 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 func TestDualServiceVerificationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
+	var interrupted atomic.Bool
+	interrupted.Store(true)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ready"))
+		if r.URL.Path == "/container" && interrupted.Load() {
+			w.Header().Set("Content-Length", "1024")
+			_, _ = w.Write([]byte("ready"))
+			return
+		}
+		_, _ = io.WriteString(w, strings.Repeat(" ", 8192)+"ready")
 	}))
 	defer probe.Close()
 	checks, err := json.Marshal([]version.CheckSpec{
 		{Name: "节点", Kind: "tcp", Execution: "node", Target: probe.Listener.Addr().String()},
 		{Name: "集群", Kind: "http", TargetKind: "container", Target: probe.URL + "/container", ExpectedContent: "ready"},
 		{Name: "共用", Kind: "http", Target: probe.URL + "/shared", ExpectedContent: "ready"},
+		{Name: "平台端口", Kind: "tcp", Target: probe.Listener.Addr().String()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -387,6 +395,19 @@ func TestDualServiceVerificationPostgres(t *testing.T) {
 	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	h.API("POST", path, map[string]any{"name": "订单调测", "product": v.Product, "scenario": workflow.ScenarioDialingTest}, 201, &p)
 	h.API("POST", path+"/"+p.ID+"/plan", map[string]any{}, 200, nil)
+	first := verifyAndWaitSettled(t, h, p.ID, 30*time.Second)
+	if first.Status != workflow.StatusVerifyFailed || first.Summary == nil || first.Summary.ChecksFailed != 1 || first.Summary.ChecksPassed != 1 {
+		t.Fatalf("short response containing expected text was not rejected: %+v", first.Summary)
+	}
+	for _, it := range first.PlanItems {
+		if it.TargetKind == "container" {
+			d := it.CheckDetails
+			if d == nil || len(d.Checks) != 3 || d.Checks[0].Passed || !strings.Contains(d.Checks[0].Message, "读取 HTTP 响应失败") {
+				t.Fatalf("incomplete response: %+v", d)
+			}
+		}
+	}
+	interrupted.Store(false)
 	p = verifyAndWaitSettled(t, h, p.ID, 30*time.Second)
 	if p.Status != workflow.StatusPendingAcceptance || p.Summary == nil || p.Summary.ChecksPassed != 2 || len(p.PlanItems) != 2 {
 		t.Fatalf("status=%s summary=%+v items=%+v", p.Status, p.Summary, p.PlanItems)
@@ -394,7 +415,7 @@ func TestDualServiceVerificationPostgres(t *testing.T) {
 	for _, it := range p.PlanItems {
 		want := map[string]string{"host": "节点", "container": "集群"}[it.TargetKind]
 		d := it.CheckDetails
-		if d == nil || d.TotalChecks != 2 || len(d.Checks) != 2 || d.Checks[0].Name != want || d.Checks[1].Name != "共用" {
+		if d == nil || d.TotalChecks != 3 || len(d.Checks) != 3 || d.Checks[2].Name != "平台端口" || d.Checks[0].Name != want || d.Checks[1].Name != "共用" {
 			t.Fatalf("target=%s checks=%+v", it.TargetKey, d)
 		}
 	}

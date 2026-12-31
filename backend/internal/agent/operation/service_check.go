@@ -21,10 +21,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-const (
-	maxNodeHTTPCheckBodyBytes = 256 << 10
-	maxNodeHTTPCheckRedirects = 3
-)
+const maxNodeHTTPCheckRedirects = 3
 
 func (a *Runner) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	spec := w.ServiceCheck
@@ -161,7 +158,7 @@ func runNodeHTTPCheck(ctx context.Context, spec *agentproto.ServiceCheckWork, re
 		return
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxNodeHTTPCheckBodyBytes))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, agentproto.MaxHTTPCheckBodyBytes))
 	if readErr != nil {
 		if isTimeoutError(ctx, readErr) {
 			res.Verdict = agentproto.CheckVerdictTimeout

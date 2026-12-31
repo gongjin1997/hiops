@@ -30,6 +30,9 @@ const (
 	FileStateMissing  = "missing"
 )
 
+// MaxHTTPCheckBodyBytes 是平台和节点检查共用的响应读取上限。
+const MaxHTTPCheckBodyBytes = 256 << 10
+
 type ServiceCheckWork struct {
 	CheckID            string            `json:"checkId,omitempty"`
 	CheckName          string            `json:"checkName,omitempty"`
