@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { normalizeEnvClass } from '@/lib/env'
 import { isApiError, errorRequestId } from '@/lib/request/errors'
@@ -12,9 +13,9 @@ import {
   writeInput,
   type Detail,
   type Fields,
-} from '../databaseConnections'
-import D from '../databaseMessages.json'
-import type { DatabaseEnvironment } from './EnvDatabaseSection'
+} from './databaseConnections'
+import D from './databaseMessages.json'
+import type { DatabaseEnvironment } from './access'
 import {
   Button,
   CopyText,
@@ -33,6 +34,7 @@ import {
 interface Props {
   env: DatabaseEnvironment
   original?: Detail
+  declaredName?: string
   onClose: () => void
   onSaved: (item: Detail) => void
   onDenied: () => void
@@ -48,7 +50,8 @@ const integer = (value: number, max: number) =>
   Number.isInteger(value) && value >= 1 && value <= max
 const advanced = ['sslmode', 'connect_timeout', 'currentSchema']
 
-export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Props) {
+export function DatabaseEditor({ env, original, declaredName, onClose, onSaved, onDenied }: Props) {
+  const client = useQueryClient()
   const [form] = Form.useForm<Fields>()
   const confirm = useConfirm()
   const [base, setBase] = useState(original)
@@ -98,7 +101,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
     const controller = request.current
     if (inFlight.current || busy || conflict || !controller) return
     inFlight.current = true
-    const input = writeInput(fields, base)
+    const input = writeInput(declaredName ? { ...fields, name: declaredName } : fields, base)
     try {
       if (base) {
         const renamed = base.name !== input.name
@@ -136,6 +139,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
       if (controller.signal.aborted) return
       if (
         !item.id ||
+        item.name !== input.name ||
         (base && item.id !== base.id) ||
         item.revision !== (base?.revision ?? 0) + 1
       ) {
@@ -145,6 +149,14 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
       form.resetFields()
       setDirty(false)
       onSaved(item)
+      // 同名连接可被多个产品和部署模板直接引用，列表、选择器和规划一起重读。
+      for (const queryKey of [
+        [env.id, 'database-connections'],
+        [env.id, 'delivery', 'site-plan'],
+        [env.id, 'delivery', 'project'],
+        [env.id, 'delivery', 'precheck'],
+      ])
+        void client.invalidateQueries({ queryKey })
     } catch (e) {
       if (controller.signal.aborted) return
       if (isApiError(e)) {
@@ -257,7 +269,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
               if (!busy && !conflict) form.submit()
             }
           }}
-          initialValues={initialFields(original)}
+          initialValues={{ name: declaredName, ...initialFields(original) }}
           autoComplete="off"
           disabled={busy}
           onValuesChange={() => {
@@ -287,7 +299,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
               },
             ]}
           >
-            <Input autoFocus />
+            <Input readOnly={!!declaredName} autoFocus={!declaredName} />
           </Form.Item>
           <div className="grid grid-cols-12 gap-x-6">
             <div className="col-span-12 min-w-0 lg:col-span-6">
@@ -308,7 +320,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
                   },
                 ]}
               >
-                <Input placeholder={D.hostHint} spellCheck={false} />
+                <Input autoFocus={!!declaredName} placeholder={D.hostHint} spellCheck={false} />
               </Form.Item>
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">

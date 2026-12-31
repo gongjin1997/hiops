@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'
-import { useMe, useNavigation, usePermissions } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from '@/lib/env'
 import { labelOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -18,8 +18,9 @@ import { useFilesAccess, type FilesAccess } from '../deliveryFiles/access'
 import Files from '../deliveryFiles/messages.json'
 import { useClusterAccess, useClusterQuery, type ClusterAccess } from '../cluster/access'
 import { cluster as KC } from '../integrationMessages.json'
-import { EnvDatabaseSection, type DatabaseAccess } from '../sections/EnvDatabaseSection'
-import D from '../databaseMessages.json'
+import { useDatabaseAccess, type DatabaseAccess } from '@/domain/DatabaseSelect/access'
+import { EnvDatabaseSection } from '../sections/EnvDatabaseSection'
+import D from '@/domain/DatabaseSelect/databaseMessages.json'
 import { CollectionDirectories } from '../fileStores/CollectionDirectories'
 import { CollectionStorage } from '../fileStores/CollectionStorage'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
@@ -144,19 +145,13 @@ function MemberCluster({ access, query }: ClusterProps) {
 // 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
 export function EnvironmentDatabasePage() {
   const { id = '' } = useParams()
-  const nav = useNavigation(id)
-  const me = useMe()
-  const envs = useEnvironments()
-  const perms = nav.data?.permissions ?? []
-  const actor = me.data?.user.id
-  const env = envs.data?.find((item) => item.id === id)
-  if (nav.isLoading || me.isLoading || envs.isLoading)
+  const { loading, failure, access, platform, env } = useDatabaseAccess(id)
+  if (loading)
     return (
       <Panel padding="none">
         <Loading />
       </Panel>
     )
-  const failure = [nav, me, envs].find((q) => q.error)
   if (failure)
     return (
       <Panel padding="none">
@@ -167,17 +162,15 @@ export function EnvironmentDatabasePage() {
         />
       </Panel>
     )
-  if (!actor || !id || nav.data?.environmentId !== id || !perms.includes('env.settings:read')) {
+  if (!access) {
     return (
       <Panel padding="none">
         <ForbiddenState description={D.noPermission} />
       </Panel>
     )
   }
-  const access = { actor, write: perms.includes('env.settings:write') }
-  const key = JSON.stringify([actor, id, access.write])
-  if (perms.includes('system.environment:read'))
-    return <EnvironmentDetailPage key={key} database={access} />
+  const key = JSON.stringify([access.actor, id, access.write])
+  if (platform) return <EnvironmentDetailPage key={key} database={access} />
   if (!env)
     return (
       <Panel padding="none">

@@ -20,7 +20,7 @@ import {
 } from '../api'
 import { parameterInput, parameterRows, type ParameterRow } from '../parameterDisplay'
 import { labelOf } from '@/lib/status'
-import { DatabaseEditor, type DatabaseDraft } from './DatabaseEditor'
+import { DatabaseBindings, RegisterDeclaredDatabase, type DatabaseDraft } from './DatabaseBindings'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
 import { projectAllows, planRows, type PlanRow } from '../util'
@@ -441,9 +441,16 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   const sharedToolbar: ToolbarProps = {
     actions:
       tab === 'plan' && planReady && databases.length ? (
-        <Button onClick={() => setEditor({ ...target, tab: 'plan', databases })}>
-          {P.databasePlan(missing.length)}
-        </Button>
+        <>
+          <Button onClick={() => setEditor({ ...target, tab: 'plan', databases })}>
+            {P.databasePlan(missing.length)}
+          </Button>
+          {canWrite &&
+            missing.length > 0 &&
+            perms.all('env.settings:read', 'env.settings:write') && (
+              <RegisterDeclaredDatabase key={JSON.stringify(target)} env={env} names={missing} />
+            )}
+        </>
       ) : canWrite && planReady && suggested?.length ? (
         <Button disabled={saveParam.isPending} onClick={adopt}>
           {P.adoptCount(suggested.length)}
@@ -686,7 +693,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
         </Form>
       </FormDrawer>
       {editDatabase && (
-        <DatabaseEditor
+        <DatabaseBindings
           draft={editDatabase}
           services={services}
           close={closeEditor}

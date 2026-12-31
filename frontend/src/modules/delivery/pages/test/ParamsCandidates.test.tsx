@@ -26,6 +26,7 @@ function mount(
     validationErrors?: string[]
     withVersion?: boolean
     multiple?: boolean
+    registeredPlan?: object
   } = {},
 ) {
   const qc = new QueryClient({
@@ -85,6 +86,8 @@ function mount(
       const path = url.pathname + url.search
       if (method === 'GET') {
         reads.push(path)
+        if (options.registeredPlan && url.pathname.endsWith('/site/plan'))
+          return Response.json(options.registeredPlan)
         if (url.pathname.endsWith('/database-connections/candidates')) {
           return Response.json({
             items: [
@@ -116,6 +119,11 @@ function mount(
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
       writes.push({ method, path, body })
+      if (path.endsWith('/database-connections'))
+        return Response.json(
+          { id: 'db1', name: body.name, revision: 1, hasPassword: true },
+          { status: 201 },
+        )
       return Response.json({ id: 'saved-1', ...body }, { status: method === 'POST' ? 201 : 200 })
     }),
   )
@@ -578,6 +586,79 @@ describe('工程参数的部署规划与服务候选', () => {
       { name: '批量', connection: '现场乙', registered: true, revision: 4 },
     ],
   }
+  const canRegister = [
+    'delivery.param:read',
+    'delivery.param:write',
+    'env.settings:read',
+    'env.settings:write',
+  ]
+  it('直接登记声明的连接，同名服务由重读后的规划匹配，密码不进入工程缓存和参数保存请求', async () => {
+    const registeredPlan = {
+      ...databasePlan,
+      databases: databasePlan.databases.map((d) => ({ ...d, registered: true })),
+    }
+    const { qc, writes, reads } = mount({ grants: canRegister, registeredPlan })
+    const key = deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
+    const other = deliveryKeys.sitePlan('prod', 'erp', 'pv-1')
+    await act(async () => {
+      qc.setQueryData(key, databasePlan)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: R.databaseRegister }))
+    const editor = await screen.findByRole('dialog')
+    expect(fieldEl('name', editor)?.value).toBe('业务库')
+    expect(fieldEl('name', editor)?.readOnly).toBe(true)
+    const values = {
+      host: 'postgres.example.test',
+      dbname: 'orders',
+      username: 'app',
+      password: 'synthetic-db-value',
+    }
+    for (const [key, value] of Object.entries(values))
+      fireEvent.change(fieldEl(key, editor)!, { target: { value } })
+    fireEvent.click(within(editor).getByRole('button', { name: msg.common.register }))
+    await waitFor(() => expect(qc.getQueryData(key)).toEqual(registeredPlan))
+    expect(qc.getQueryState(other)?.isInvalidated).toBe(false)
+    expect(writes).toEqual([
+      {
+        method: 'POST',
+        path: '/api/v1/environments/lab/database-connections',
+        body: expect.objectContaining({ ...values, name: '业务库' }),
+      },
+    ])
+    expect(reads.filter((p) => p.includes('/site/plan'))).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
+    expect(screen.getByRole('button', { name: P.databasePlan(0) })).toBeTruthy()
+    expect(screen.queryByText(R.databaseMissing)).toBeNull()
+    expect(JSON.stringify(qc.getQueriesData({}))).not.toContain(values.password)
+    expect(qc.getMutationCache().getAll()).toHaveLength(0)
+  })
+  it('多连接只列缺失项，环境权限撤回时关闭登记且不下发', async () => {
+    const { qc, writes } = mount({ grants: canRegister })
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        ...databasePlan,
+        databases: [
+          ...databasePlan.databases,
+          { name: '报表', connection: '报表', registered: false, revision: 0 },
+        ],
+      })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: R.databaseRegister }))
+    const menu = within(await screen.findByRole('menu'))
+    expect(menu.queryByText('批量')).toBeNull()
+    fireEvent.click(menu.getByText('报表'))
+    const dialog = await screen.findByRole('dialog')
+    expect(fieldEl('name', dialog)?.value).toBe('报表')
+    await act(async () => {
+      qc.setQueryData(authKeys.navigation('lab'), {
+        environmentId: 'lab',
+        permissions: canRegister.slice(0, -1),
+      })
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
+    expect(writes).toEqual([])
+  })
   async function openDatabase(readOnly = false) {
     const ctx = mount({ tab: 'plan', grants: readOnly ? ['delivery.param:read'] : undefined })
     const key = deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
@@ -586,6 +667,7 @@ describe('工程参数的部署规划与服务候选', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: P.databasePlan(1) }))
     const dialog = within(await screen.findByRole('dialog'))
+    expect(screen.queryByRole('button', { name: R.databaseRegister })).toBeNull()
     expect(dialog.getByText(R.databaseAll)).toBeTruthy()
     expect(dialog.getByText(['orders', 'stock'].join(msg.common.listSep))).toBeTruthy()
     return { ...ctx, dialog, key }

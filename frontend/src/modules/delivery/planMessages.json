@@ -5,6 +5,7 @@
   "noLive": "当前产品还没有现网服务",
   "databaseShared": "同一用途只需选择一次。保存后，本环境中该产品的所有相关服务都会使用所选连接。已执行的工程保留原目标。",
   "databaseAll": "整个产品共用",
+  "databaseRegister": "登记同名连接",
   "databaseMissing": "未登记",
   "reviewManifest": "核对清单",
   "afterAdopt": "采用后请重新生成计划并执行检查。",

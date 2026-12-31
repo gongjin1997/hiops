@@ -81,6 +81,7 @@ func TestSiteDatabasePlanPostgres(t *testing.T) {
 	batch(site.DatabaseChoice{Name: name, Connection: second}, 409)
 	batch(site.DatabaseChoice{Name: name, Connection: first, Revision: 1}, 200)
 	other := build("other", "1.0.0")
+	h.RegisterProductConnection("main", name) // 另一个环境的同名登记不能补齐本环境。
 	view = site.SitePlanView{}
 	h.API("GET", base+"/site/plan?versionId="+other.ID, nil, 200, &view)
 	if len(view.Databases) != 2 || view.Databases[0].Revision != 0 || view.Databases[0].Registered {
@@ -149,6 +150,15 @@ func TestSiteDatabasePlanPostgres(t *testing.T) {
 			t.Fatalf("rows=%d expected=%d: %v", n, want, err)
 		}
 	}
+	// 从规划登记一次即可执行两个服务。无需另存映射，原产品的显式选择仍然优先。
+	_, _, shared := h.RegisterProductConnection(h.EnvID, name)
+	view = site.SitePlanView{}
+	h.API("GET", base+"/site/plan?versionId="+other.ID, nil, 200, &view)
+	if len(view.Databases) != 2 || view.Databases[0].Name != name || view.Databases[0].Connection != name || view.Databases[0].Revision != 0 || !view.Databases[0].Registered || view.Databases[1].Registered {
+		t.Fatalf("unexpected connection choices after registration: %+v", view.Databases)
+	}
+	execute(other, "同名部署", workflow.ScenarioDeploy, name)
+	count(shared, 2)
 	execute(v1, "甲部署", workflow.ScenarioDeploy, first)
 	execute(v2, "甲升级", workflow.ScenarioUpgrade, first)
 	count(a, 4)
@@ -159,4 +169,5 @@ func TestSiteDatabasePlanPostgres(t *testing.T) {
 	execute(v1, "两库回退", workflow.ScenarioRollback, first, second)
 	count(a, 2)
 	count(b, 2)
+	count(shared, 2)
 }

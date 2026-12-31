@@ -1,8 +1,13 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { authKeys } from '@/lib/auth'
+import { DatabaseEditor } from '@/domain/DatabaseSelect/DatabaseEditor'
+import { useDatabaseAccess } from '@/domain/DatabaseSelect/access'
+import DB from '@/domain/DatabaseSelect/databaseMessages.json'
 import type { DatabasePlan, DatabaseChoice, PlanningService } from '@/api/schema'
 import { DatabaseSelect } from '@/domain/DatabaseSelect/DatabaseSelect'
 import { msg } from '@/i18n'
-import { Form, FormDrawer, Hint, Notice } from '@/kit'
+import { ActionMenu, Button, Form, FormDrawer, Hint, Notice, toast } from '@/kit'
 import { errorText, useAction } from '@/lib/query/action'
 import { planInvalidations, saveSitePlan } from '../api'
 import R from '../planMessages.json'
@@ -15,7 +20,7 @@ export type DatabaseDraft = {
   databases: DatabasePlan[]
 }
 const P = msg.delivery.params
-export function DatabaseEditor({
+export function DatabaseBindings({
   draft,
   readOnly,
   services,
@@ -102,5 +107,47 @@ export function DatabaseEditor({
         })}
       </Form>
     </FormDrawer>
+  )
+}
+
+// 新建同名连接即可让所有引用它的服务生效。选择已有连接仍由上面的绑定表单完成。
+export function RegisterDeclaredDatabase({ env, names }: { env: string; names: string[] }) {
+  const client = useQueryClient()
+  const { access, env: current } = useDatabaseAccess(env)
+  const [selection, select] = useState<{ actor: string; name: string }>()
+  if (!access?.write || !current || !names.length) return null
+  const open = (name: string) => select({ name, actor: access.actor })
+  const close = () => select(undefined)
+  return (
+    <>
+      {names.length === 1 ? (
+        <Button variant="outline" onClick={() => open(names[0]!)}>
+          {R.databaseRegister}
+        </Button>
+      ) : (
+        <ActionMenu
+          items={names.map((name) => ({ key: name, label: name, onClick: () => open(name) }))}
+        >
+          <Button variant="outline">{R.databaseRegister}</Button>
+        </ActionMenu>
+      )}
+      {selection?.actor === access.actor && names.includes(selection.name) && (
+        <DatabaseEditor
+          key={selection.name}
+          env={current}
+          declaredName={selection.name}
+          onClose={close}
+          onSaved={() => {
+            close()
+            void toast.success(DB.saved)
+          }}
+          onDenied={() => {
+            close()
+            void client.invalidateQueries({ queryKey: authKeys.navigation(env) })
+            void toast.error(DB.denied)
+          }}
+        />
+      )}
+    </>
   )
 }
