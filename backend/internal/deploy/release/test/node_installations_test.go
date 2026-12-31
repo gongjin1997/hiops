@@ -3,7 +3,6 @@ package release_test
 import (
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,8 +12,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
-
-	"github.com/lib/pq"
 )
 
 func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
@@ -178,17 +175,6 @@ func TestReleaseEnvironmentLinksPostgres(t *testing.T) {
           target_name,target_address,target_token_hash,actor,action,status)
           VALUES('op','main','west','orders','orders','192.0.2.1','test','admin','status','queued')`,
 	} {
-		t.Run(name, func(t *testing.T) {
-			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback()
-			_, err = tx.ExecContext(t.Context(), q)
-			var pg *pq.Error
-			if !errors.As(err, &pg) || pg.Code != "23503" {
-				t.Fatalf("expected same-environment reference constraint, got %v", err)
-			}
-		})
+		t.Run(name, func(t *testing.T) { testkit.RequireForeignKeyViolation(t, db, q) })
 	}
 }

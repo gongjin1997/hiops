@@ -7,13 +7,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 
 	"hiops/internal/audit"
 	"hiops/internal/environment/library"
@@ -107,6 +108,21 @@ func AddEnvironment(t testing.TB, db *sql.DB, id string) {
 	t.Helper()
 	if _, err := db.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// RequireForeignKeyViolation 尝试写入不匹配的引用并回滚，避免一次意外成功改变下一条用例的数据。
+func RequireForeignKeyViolation(t testing.TB, db *sql.DB, query string) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(t.Context(), query)
+	var pg *pq.Error
+	if !errors.As(err, &pg) || pg.Code != "23503" {
+		t.Fatalf("expected foreign key violation for %s, got %v", query, err)
 	}
 }
 

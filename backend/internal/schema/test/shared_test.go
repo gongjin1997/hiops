@@ -64,3 +64,39 @@ func TestSharedEnvironmentRowsPostgres(t *testing.T) {
 		t.Fatalf("surviving value %q in %q: %v", value, env, err)
 	}
 }
+
+func TestNodeEnvironmentLinksPostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	testkit.AddEnvironment(t, db, "west")
+	_, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('u','user','user','x');
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('a','main','app','192.0.2.1','a'),('b','main','db','192.0.2.2','b'),('c','west','db','192.0.2.2','c');
+ INSERT INTO node_enrollments(id,environment_id,node_id,actor,actor_version,membership_version,project_revision,
+ node_version,node_name,node_address,token_hash,agent_sha256)
+ VALUES('ticket','main','a','u','1','1',1,'1','app','192.0.2.1',repeat('1',64),repeat('2',64));
+ INSERT INTO node_agent_candidates(node_id,environment_id,token_hash,version,digest)
+ VALUES('a','main','a','1',repeat('1',64));
+ INSERT INTO node_agent_boot_observations(node_id,environment_id,token_hash,nonce_hash,digest)
+ VALUES('a','main','a',repeat('1',64),repeat('2',64));
+ INSERT INTO node_agent_installs(id,node_id,environment_id,actor,node_name,node_address,node_token_hash,action,status)
+ VALUES('job','a','main','u','app','192.0.2.1','a','uninstall','queued');
+ INSERT INTO node_peer_permits(environment_id,source_node,target_node,target_port,target_address,created_by)
+ VALUES('main','a','b',5432,'192.0.2.2','u');
+ INSERT INTO node_peer_probes(id,environment_id,actor,source_node,source_token_hash,source_address,target_node,target_address,target_port,status)
+ VALUES('probe','main','u','a','a','192.0.2.1','b','192.0.2.2',5432,'queued')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"UPDATE node_enrollments SET node_id='c'",
+		"UPDATE node_agent_candidates SET node_id='c'",
+		"UPDATE node_agent_boot_observations SET node_id='c'",
+		"UPDATE node_agent_installs SET node_id='c'",
+		"UPDATE node_peer_permits SET source_node='c'",
+		"UPDATE node_peer_permits SET target_node='c'",
+		"UPDATE node_peer_probes SET source_node='c'",
+		"UPDATE node_peer_probes SET target_node='c'",
+	} {
+		t.Run(q, func(t *testing.T) { testkit.RequireForeignKeyViolation(t, db, q) })
+	}
+}
