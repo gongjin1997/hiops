@@ -154,12 +154,8 @@ func (w *planWrite) writeDatabases(ctx context.Context, tx *sql.Tx, choices []Da
 	return nil
 }
 
-// Product codes cannot contain a slash. Connection names may contain one.
-func DatabaseTargetKey(product, connection string) string {
-	return "database:" + product + "/" + connection
-}
 func DatabaseName(product, key string) (string, error) {
-	name, ok := strings.CutPrefix(key, DatabaseTargetKey(product, ""))
+	name, ok := strings.CutPrefix(key, dbconn.TargetKey(product, ""))
 	if !ok || product == "" || !dbconn.ValidName(name) {
 		return "", errors.New("数据库目标与工程产品不符")
 	}

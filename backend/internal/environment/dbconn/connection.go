@@ -65,6 +65,11 @@ func ValidName(name string) bool {
 		!strings.Contains(name, "${") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
+// TargetKey 的产品段在模板中留空，首个斜杠后是包含任意斜杠的完整连接名。
+func TargetKey(product, connection string) string {
+	return "database:" + product + "/" + connection
+}
+
 func validHost(host string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.Zone() == ""

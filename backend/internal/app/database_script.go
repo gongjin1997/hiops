@@ -49,6 +49,9 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if f.Any() {
 		return execution.DispatchResult{}, f.Err()
 	}
+	if req.TargetKey != dbconn.TargetKey("", cfg.ConnectionRef) {
+		return execution.DispatchResult{}, errors.New("数据库目标与模板选择的连接不符")
+	}
 	c, err := s.registeredDatabase(ctx, req, cfg.ConnectionRef)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -71,12 +74,19 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 }
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	if req.TargetKind != execution.TargetDatabase {
+		return execution.DispatchResult{}, errors.New("数据库脚本缺少数据库目标")
+	}
+	switch req.RunKind {
+	case execution.KindTemplate:
+		return s.dispatchDatabaseScript(ctx, req)
+	case execution.KindDeliveryPlan:
+	default:
+		return execution.DispatchResult{}, errors.New("数据库脚本请从部署模板或交付工程提交")
+	}
 	var in workflow.DatabaseStep
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, errors.New("数据库脚本输入解析失败")
-	}
-	if req.TargetKind != execution.TargetDatabase {
-		return s.dispatchDatabaseScript(ctx, req)
 	}
 	if err := s.Workflows.LoadDatabaseStep(ctx, req, &in); err != nil {
 		return execution.DispatchResult{}, err

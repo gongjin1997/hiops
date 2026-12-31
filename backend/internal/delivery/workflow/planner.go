@@ -19,6 +19,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/step"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -652,7 +653,7 @@ func resolvePlannedTargets(product string, svc version.ServiceSpec, deployment s
 	case "container":
 		return []plannedTarget{{kind: "container", key: step.ContainerTargetKey(product, svc.Name)}}
 	case "database":
-		return []plannedTarget{{kind: "database", key: site.DatabaseTargetKey(product, deployment.Databases[0])}}
+		return []plannedTarget{{kind: "database", key: dbconn.TargetKey(product, deployment.Databases[0])}}
 	}
 	var out []plannedTarget
 	for _, host := range deployment.Hosts {

@@ -32,6 +32,7 @@ type ExpandRequest struct {
 // Step executors MUST NOT acquire database/advisory locks directly (lock order is owned
 // exclusively by the kernel in lockorder.go).
 type DispatchRequest struct {
+	RunKind        string
 	EnvID          string
 	RunID          string
 	StepID         string

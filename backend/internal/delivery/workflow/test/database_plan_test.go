@@ -9,6 +9,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -134,7 +135,7 @@ func TestSiteDatabasePlanPostgres(t *testing.T) {
 		seen := map[string]bool{}
 		for _, target := range targets {
 			for _, svc := range selected {
-				it := findPlanItem(t, p.PlanItems, svc, site.DatabaseTargetKey(pv.Product, target))
+				it := findPlanItem(t, p.PlanItems, svc, dbconn.TargetKey(pv.Product, target))
 				if it.ExecutionStatus != "succeeded" || it.CheckStatus != "passed" || len(it.Attempts) != 1 || it.ExecutionStepID == "" || seen[it.ExecutionStepID] {
 					t.Fatalf("%s/%s/%s: %s %s attempts=%d", title, svc, target, it.ExecutionStatus, it.CheckStatus, len(it.Attempts))
 				}

@@ -14,9 +14,9 @@ export function formatTarget({
   port?: number
 }) {
   if (targetKind === 'container' || targetKind === 'database') {
-    const match = /^(container|database):[^/]+\/(.+)$/.exec(targetKey)
-    if (match && match[1] === targetKind)
-      return msg.common.targetKinds[targetKind] + msg.common.titleSep + match[2]
+    const slash = targetKey.indexOf('/')
+    if (targetKey.startsWith(targetKind + ':') && slash >= 0 && slash < targetKey.length - 1)
+      return msg.common.targetKinds[targetKind] + msg.common.titleSep + targetKey.slice(slash + 1)
   }
   if (!port || targetKind !== 'host') return targetKey
   const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey

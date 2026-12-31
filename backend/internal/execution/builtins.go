@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution/hoststep"
 )
 
@@ -266,17 +267,18 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 	}
 	kind := e.desc.Type
 	check := kind == "serviceCheck"
-	database := kind == "sqlTool" && req.RunKind == KindDeliveryPlan
+	database := kind == "sqlTool"
 	if !e.desc.TargetsHosts && !check && !database {
 		return []TargetSpec{{Kind: TargetExternal, Key: kind + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
 	}
 	// 只接受上游编译后的具体主机。分发、安装和检查共用同一个实例标识。
 	var in struct {
-		ServiceName string   `json:"serviceName"`
-		TargetKey   string   `json:"targetKey"`
-		Hosts       []string `json:"hosts"`
-		Targets     []string `json:"targets"`
-		TargetKind  string   `json:"targetKind"`
+		ServiceName   string   `json:"serviceName"`
+		TargetKey     string   `json:"targetKey"`
+		ConnectionRef string   `json:"connectionRef"`
+		Hosts         []string `json:"hosts"`
+		Targets       []string `json:"targets"`
+		TargetKind    string   `json:"targetKind"`
 	}
 	if json.Unmarshal(req.StepInput, &in) != nil {
 		return nil, errors.New("步骤目标格式无效")
@@ -289,8 +291,18 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		service = in.ServiceName
 	}
 	if database {
-		if !strings.HasPrefix(in.TargetKey, "database:") {
-			return nil, errors.New("产品 SQL 缺少数据库目标")
+		switch req.RunKind {
+		case KindTemplate:
+			if !dbconn.ValidName(in.ConnectionRef) {
+				return nil, errors.New("模板 SQL 缺少数据库连接")
+			}
+			in.TargetKey = dbconn.TargetKey("", in.ConnectionRef)
+		case KindDeliveryPlan:
+			if !strings.HasPrefix(in.TargetKey, "database:") {
+				return nil, errors.New("产品 SQL 缺少数据库目标")
+			}
+		default:
+			return nil, errors.New("数据库脚本请从部署模板或交付工程提交")
 		}
 		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
 	}

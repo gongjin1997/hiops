@@ -309,7 +309,7 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
           targets: [
             {
               id: 't-db',
-              targetKey: 'database:orders/postgres',
+              targetKey: 'database:/现场/postgres',
               targetKind: 'database',
               status: 'succeeded',
               attemptCount: 1,
@@ -375,7 +375,7 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
   expect(screen.queryByText('sendAPI')).toBeNull()
   expect(screen.queryByText('external')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /初始化数据库/ }))
-  expect(await screen.findByText('数据库 · postgres')).toBeTruthy()
+  expect(await screen.findByText('数据库 · 现场/postgres')).toBeTruthy()
   expect(screen.getByText('数据库')).toBeTruthy()
 
   cleanup()

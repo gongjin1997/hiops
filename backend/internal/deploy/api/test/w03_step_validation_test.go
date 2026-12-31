@@ -235,6 +235,10 @@ func TestEnvironmentTemplateSQLSourcesPostgres(t *testing.T) {
 		if stack.Status != execution.StatusSucceeded || stack.Run == nil || len(stack.Run.Steps) != 1 || !strings.Contains(string(stack.Run.Steps[0].Input), `"target-pg"`) {
 			t.Fatalf("connection not resolved for %s: %s", request["templateId"], stack.Status)
 		}
+		targets := stack.Run.Steps[0].Targets
+		if len(targets) != 1 || targets[0].TargetKind != execution.TargetDatabase || targets[0].TargetKey != "database:/target-pg" {
+			t.Fatalf("SQL targets for %s: %+v", request["templateId"], targets)
+		}
 	}
 	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".ordinary_rows WHERE tag='dynamic'`, targetSchema)).Scan(&ordCount); err != nil || ordCount != 2 {
 		t.Fatalf("resolved SQL count=%d err=%v", ordCount, err)
