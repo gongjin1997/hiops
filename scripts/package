@@ -20,6 +20,11 @@ fi
 part='(0|[1-9][0-9]{0,2})'
 [[ "$version" =~ ^$part(\.$part){2,3}$ && "$version" != 0.0.0 && "$version" != 0.0.0.0 ]] ||
   { echo '请指定发行版本，须为非零三段或四段数字，每段 0 至 999，不含前导零' >&2; exit 2; }
+# 归档和程序保留发行版本，release.json 固定用四段号。
+candidate=$version
+[[ "$candidate" == *.*.*.* ]] || candidate+=.0
+readonly candidate
+printf '发行版本 %s，清单版本 %s\n' "$version" "$candidate"
 dir=$(dirname "$target")
 archive=$(basename "$target")
 [[ "$archive" =~ ^[[:alnum:]_.-]+\.tar\.gz$ ]] || { echo '归档文件名无效' >&2; exit 2; }

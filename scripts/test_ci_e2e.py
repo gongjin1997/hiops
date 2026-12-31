@@ -49,10 +49,12 @@ class CiE2EScriptTest(unittest.TestCase):
             self.assertEqual(subprocess.run([package, str(target), "99.0.1"], capture_output=True, timeout=5).returncode, 2)
             manifest = out / "release.json"
             manifest.write_text("existing")
-            for version in ("99.0.1", "99.0.1.0", "999.999.999.999"):
-                proc = subprocess.run([package, d, version], capture_output=True, text=True, timeout=5)
+            env["candidate"] = "9.9.9.9"
+            for version, release in (("99.0.1", "99.0.1.0"), ("0.1.2.3", "0.1.2.3"), ("999.999.999.999", "999.999.999.999")):
+                proc = subprocess.run([package, d, version], env=env, capture_output=True, text=True, timeout=5)
                 self.assertEqual(proc.returncode, 1)
                 self.assertIn("拒绝覆盖", proc.stderr)
+                self.assertIn(f"清单版本 {release}", proc.stdout)
             self.assertEqual(manifest.read_text(), "existing")
             self.assertEqual(list(out.iterdir()), [manifest])
 
