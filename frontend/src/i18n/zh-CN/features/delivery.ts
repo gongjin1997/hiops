@@ -615,6 +615,15 @@ export const delivery = {
     workPath: '工作目录',
     editSpecTitle: (service: string) => `编辑规格“${service}”`,
     saved: '已保存',
+    outdated: (keys: string, services: string) =>
+      `改过的 ${keys} 还没部署到 ${services}，现网用的仍是旧值。`,
+    andMore: (names: string[], unit: string) =>
+      names.length > 3
+        ? `${names.slice(0, 3).join('、')} 等 ${names.length} 个${unit}`
+        : names.join('、'),
+    paramUnit: '参数',
+    serviceUnit: '服务',
+    redeploy: '重新部署',
     validation: (problems: string) => `${problems}。部署前要补齐，可以分几次保存。`,
     paramCols: {
       key: '参数',

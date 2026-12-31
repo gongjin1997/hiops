@@ -23,6 +23,7 @@ function mount(
     tab?: 'plan' | 'environment' | 'service' | 'spec' | 'history'
     grants?: string[]
     validationErrors?: string[]
+    outdated?: { service: string; versionId?: string; changed: string[] }[]
     withVersion?: boolean
   } = {},
 ) {
@@ -53,6 +54,7 @@ function mount(
       bindings: [],
       parameters: [],
       validationErrors: options.validationErrors,
+      outdated: options.outdated,
     })
     qc.setQueryData(groupListKey(e), [])
   }
@@ -161,6 +163,34 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(active(groupListKey('lab'))).toBe(tab === 'plan')
     },
   )
+
+  it('部署后又改过参数时写明现网哪些服务还在用旧值，能只重新部署这几个；别的版本的不算', async () => {
+    const outdated = [
+      { service: 'auth-svc', versionId: 'pv-1', changed: ['DB_HOST'] },
+      { service: 'order-api', versionId: 'pv-1', changed: ['DB_HOST', 'JVM_OPTS'] },
+      { service: 'legacy', versionId: 'pv-0', changed: ['OLD_KEY'] },
+    ]
+    const text = P.outdated('DB_HOST、JVM_OPTS', 'auth-svc、order-api')
+    mount({ tab: 'environment', outdated })
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: P.redeploy })).toBeNull()
+    cleanup()
+    const { router } = mount({
+      tab: 'service',
+      outdated,
+      grants: ['delivery.param:read', 'delivery.project:read', 'delivery.project:write'],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: P.redeploy }))
+    await waitFor(() =>
+      expect(router.state.location.search).toBe(
+        '?versionId=pv-1&service=auth-svc&service=order-api',
+      ),
+    )
+    cleanup()
+    mount({ tab: 'environment', outdated: outdated.slice(2) })
+    await screen.findByText(P.empty)
+    expect(screen.queryByText(/OLD_KEY/)).toBeNull()
+  })
 
   it.each(['version', 'plan'])(
     '规划依赖读取失败时隐藏修改入口，重试成功后恢复 %s',

@@ -79,6 +79,8 @@ type SitePlanView struct {
 	ValidationErrors []string         `json:"validationErrors,omitempty"`
 	// 配置中心只为未绑定的参数提供预填建议。
 	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
+	// 参数或规格改过、还没重新部署的服务，只有查询时返回。
+	Outdated []OutdatedService `json:"outdated,omitempty"`
 }
 
 // ParamSuggestion is a prefill value for an unsaved, non-sensitive parameter.

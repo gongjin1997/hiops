@@ -364,6 +364,9 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		}
 		var err error
 		view, err = s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
+		if err == nil {
+			view.Outdated, err = outdatedServicesTx(ctx, tx, envID, product)
+		}
 		return err
 	})
 	if err != nil {

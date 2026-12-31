@@ -2633,6 +2633,12 @@ export interface OpsScriptRevokeRequest {
   comment?: string;
 }
 
+export interface OutdatedService {
+  changed: string[];
+  service: string;
+  versionId?: string;
+}
+
 export interface OverviewAttention {
   countsByType: AttentionCounts;
   envId: string;
@@ -3891,6 +3897,7 @@ export interface SignoffRequest {
 export interface SitePlanView {
   bindings?: ServiceBinding[];
   envId: string;
+  outdated?: OutdatedService[];
   parameters?: ParamValueView[];
   product: string;
   suggestions?: ParamSuggestion[];

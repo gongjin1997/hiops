@@ -22,6 +22,7 @@ import {
   type ServiceBinding,
 } from '../api'
 import { parameterRows, type ParameterRow } from '../parameterDisplay'
+import { newProjectHref } from '../util'
 import { labelOf } from '@/lib/status'
 import { BindingHosts, groupHint } from '../sections/BindingHosts'
 import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
@@ -436,9 +437,36 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
   ]
 
   const validationErrors = plan.data?.validationErrors ?? []
-  const validationNotice = validationErrors.length ? (
-    <Notice type="warning">{P.validation(validationErrors.join(msg.common.listSep))}</Notice>
-  ) : undefined
+  // 参数保存后不会自己生效。只看正在用这个版本的服务：别的版本要先升级，不在这里重装
+  const outdated = (plan.data?.outdated ?? []).filter((s) => s.versionId === activeVersionId)
+  const outdatedServices = outdated.map((s) => s.service)
+  const notices = (validationErrors.length > 0 || outdated.length > 0) && (
+    <div className="flex flex-col gap-2">
+      {validationErrors.length > 0 && (
+        <Notice type="warning">{P.validation(validationErrors.join(msg.common.listSep))}</Notice>
+      )}
+      {outdated.length > 0 && (
+        <Notice
+          action={
+            !perms.error &&
+            perms.has('delivery.project:write') && (
+              <Button
+                variant="outline"
+                onClick={() => navigate(newProjectHref(env, activeVersionId, outdatedServices))}
+              >
+                {P.redeploy}
+              </Button>
+            )
+          }
+        >
+          {P.outdated(
+            P.andMore([...new Set(outdated.flatMap((s) => s.changed))], P.paramUnit),
+            P.andMore(outdatedServices, P.serviceUnit),
+          )}
+        </Notice>
+      )}
+    </div>
+  )
   const sharedToolbar: ToolbarProps = {
     search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [
@@ -504,7 +532,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
         <DataTable
           variant="bare"
           toolbar={sharedToolbar}
-          notice={validationNotice}
+          notice={notices}
           columns={[
             { key: 'svc', title: P.planCols.service, dataIndex: 'name' },
             {
@@ -576,7 +604,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
         <DataTable
           variant="bare"
           toolbar={sharedToolbar}
-          notice={validationNotice}
+          notice={notices}
           columns={[
             { key: 'svc', title: P.specCols.service, dataIndex: 'name', ellipsis: true },
             {
@@ -666,7 +694,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
         <DataTable<ParameterRow>
           variant="bare"
           toolbar={sharedToolbar}
-          notice={validationNotice}
+          notice={notices}
           columns={paramCols}
           data={planReady ? mergedParams : undefined}
           rowKey={(r) => r.id}
