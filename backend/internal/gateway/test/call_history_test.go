@@ -109,13 +109,14 @@ func TestCallHistoryPostgres(t *testing.T) {
 			t.Fatalf("status %s: %+v", group, search)
 		}
 	}
-	// 还没结束的没有耗时，两个方向都排在最后。
-	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,status,elapsed_ms,ended_at,created_at) VALUES
- ('slow','timing',200,900,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),('quick','timing',200,5,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
- ('same','timing',500,900,'2026-12-01T09:00:00Z','2026-12-01T09:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at) VALUES ('open','timing','2026-12-01T11:00:00Z')`); err != nil {
+	// 同名接口在别的环境也有同号记录。未结束的调用没有耗时，两个方向都排在最后。
+	testkit.AddEnvironment(t, db, "other")
+	if _, err = env.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,status,elapsed_ms,ended_at,created_at) VALUES
+ ('main','slow','timing',200,900,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
+ ('main','quick','timing',200,5,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
+ ('main','same','timing',500,900,'2026-12-01T09:00:00Z','2026-12-01T09:00:00Z'),
+ ('main','open','timing',NULL,NULL,NULL,'2026-12-01T11:00:00Z'),
+ ('other','quick','timing',200,20,'2026-12-01T10:30:00Z','2026-12-01T10:30:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	for order, want := range map[string]string{"-duration": "slow same quick open", "duration": "quick same slow open", "createdAt": "same quick slow open", "-createdAt": "open slow quick same"} {
