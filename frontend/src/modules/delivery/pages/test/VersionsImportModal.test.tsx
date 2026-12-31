@@ -90,6 +90,18 @@ it('打开时读取建议，选中目录不自动提交，重开刷新', async (
   expect(read).toHaveBeenCalledTimes(2)
 })
 
+it('交付源未配置时直接说明原因，不显示目录为空或引入校验失败', async () => {
+  const message = '平台尚未配置交付源目录（delivery.kit_root）'
+  const { posts } = mount(undefined, () =>
+    Response.json({ error: { code: 'VALIDATION_FAILED', message } }, { status: 422 }),
+  )
+  const { dialog } = await openImportDialog()
+  const panel = within(dialog)
+  await panel.findByText(message)
+  expect(panel.queryByText(V.sourceEmpty)).toBeNull()
+  expect(posts).toHaveLength(0)
+})
+
 it('读取建议失败仍可粘贴清单并提交', async () => {
   const { posts } = mount(undefined, () => new Response('', { status: 503 }))
   const { dialog } = await openImportDialog()

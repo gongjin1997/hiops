@@ -17,14 +17,14 @@ type VersionSources struct {
 // 只建议名称规范的两级目录。限制每层和整次扫描的工作量，避免打开引入窗口就遍历交付库。
 func (s *Service) versionSources(ctx context.Context) (VersionSources, error) {
 	out := VersionSources{Items: []string{}}
-	root, err := os.OpenRoot(s.KitRoot)
+	root, err := s.openKitRoot()
 	if err != nil {
 		return out, err
 	}
 	defer root.Close()
 	products, err := sourceEntries(root, ".", 128)
 	if err != nil {
-		return out, err
+		return out, errOpenKitRoot
 	}
 	var standard pq.StringArray
 	remaining := 1024

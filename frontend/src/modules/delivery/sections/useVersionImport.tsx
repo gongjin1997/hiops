@@ -74,6 +74,10 @@ function ImportDialog({
   const [dirty, setDirty] = useState(false)
   const [form] = Form.useForm<ImportRequest>()
   const sources = useVersionSources(open)
+  const sourceError =
+    isApiError(sources.error) && sources.error.status === 422
+      ? errorText(sources.error)
+      : V.sourceUnavailable
   const options = (sources.data?.items ?? []).map((value) => ({ label: value, value }))
 
   const doImport = useAction(
@@ -135,7 +139,7 @@ function ImportDialog({
               label={V.sourcePath}
               extra={
                 sources.isError
-                  ? V.sourceUnavailable
+                  ? sourceError
                   : sources.isSuccess && !options.length
                     ? V.sourceEmpty
                     : V.sourcePathHelp

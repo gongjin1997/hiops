@@ -56,6 +56,33 @@ func TestVersionSourceSuggestionsPostgres(t *testing.T) {
 	}
 }
 
+func TestVersionSourceUnavailablePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const route = n06System + "/sources"
+	var result version.VersionSources
+	h.API(http.MethodGet, route, nil, http.StatusOK, &result)
+	if result.Items == nil || len(result.Items) > 0 {
+		t.Fatalf("empty directory: %v", result)
+	}
+	if err := os.Remove(h.KitRoot); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, route, nil},
+		{http.MethodPost, n06System + "/import", version.ImportRequest{SourcePath: directoryPath}},
+	} {
+		resp := h.DoRaw(tc.method, tc.path, tc.body, nil)
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "无法打开交付源目录") || strings.Contains(string(raw), h.KitRoot) {
+			t.Errorf("%s status %d: %s, err=%v", tc.path, resp.StatusCode, raw, err)
+		}
+	}
+}
+
 func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	const jar = "order-jar-content"

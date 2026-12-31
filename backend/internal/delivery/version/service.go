@@ -79,6 +79,22 @@ func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey
 
 const errVersionExists = httpx.Rejection("产品版本已存在（版本不可变，禁止覆盖）")
 
+const (
+	errNoKitRoot   = httpx.Rejection("平台尚未配置交付源目录（delivery.kit_root）")
+	errOpenKitRoot = httpx.Rejection("无法打开交付源目录，请检查目录是否存在及读取权限")
+)
+
+func (s *Service) openKitRoot() (*os.Root, error) {
+	if strings.TrimSpace(s.KitRoot) == "" {
+		return nil, errNoKitRoot
+	}
+	root, err := os.OpenRoot(s.KitRoot)
+	if err != nil {
+		return nil, errOpenKitRoot
+	}
+	return root, nil
+}
+
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
 //  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
 //  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
@@ -89,19 +105,15 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if fe.Any() {
 		return ProductVersion{}, fe.Err()
 	}
-	if strings.TrimSpace(s.KitRoot) == "" {
-		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
+	kitRoot, err := s.openKitRoot()
+	if err != nil {
+		return ProductVersion{}, err
 	}
+	defer kitRoot.Close()
 	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
 	if storeBase == "" {
 		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
 	}
-
-	kitRoot, err := os.OpenRoot(s.KitRoot)
-	if err != nil {
-		return ProductVersion{}, fmt.Errorf("无法打开交付源目录: %w", err)
-	}
-	defer kitRoot.Close()
 
 	dir, file, err := kitSource(kitRoot, source)
 	if err != nil {
