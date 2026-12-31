@@ -236,7 +236,7 @@ export function InventoryDrawer({
       open
       readOnly
       size={960}
-      title={C.instanceTitle(entry.serviceName, formatTarget(entry))}
+      title={C.instanceTitle(entry.serviceName, formatTarget(entry, entry.serviceName))}
       onClose={close}
       onSubmit={close}
     >

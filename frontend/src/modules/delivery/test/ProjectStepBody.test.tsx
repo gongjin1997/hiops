@@ -938,13 +938,21 @@ describe('交付工程计划项', () => {
         item('api', { targetKind: 'container', targetKey: 'container:orders/api' }),
         item('host', { targetKind: 'host', targetKey: '::1', port: 8011 }),
         item('raw', { targetKind: 'external', targetKey: 'container:orders/api' }),
+        item('other', { targetKind: 'container', targetKey: 'container:orders/api' }),
+        item('db', { targetKind: 'database', targetKey: 'database:orders/db' }),
+        item('db', { targetKind: 'database', targetKey: 'database:orders/area/db' }),
+        item('db', { targetKind: 'host', targetKey: 'db' }),
       ]),
     )
     expect(rows.map((r) => r.target)).toEqual([
       '数据库 · main-db',
-      '容器 · api',
+      '容器',
       '[::1]:8011',
       'container:orders/api',
+      '容器 · api',
+      '数据库',
+      '数据库 · area/db',
+      'db',
     ])
     expect(rows[0].targetKey).toBe('database:orders/main-db')
     expect(rows[1].targetKey).toBe('container:orders/api')

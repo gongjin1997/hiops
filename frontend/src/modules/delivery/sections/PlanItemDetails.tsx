@@ -13,7 +13,9 @@ const missing = (applicable = true) => (
 )
 type Snapshot = PlanItem & { target?: string }
 const identity = (row: Snapshot) =>
-  [row.seq, row.serviceName, row.target ?? formatTarget(row)].filter(Boolean).join(' · ')
+  [row.seq, row.serviceName, row.target ?? formatTarget(row, row.serviceName)]
+    .filter(Boolean)
+    .join(' · ')
 
 // 只取当前计划行的快照。历史计划不能用当前模板、产品版本或总计划摘要补值。
 export function PlanItemDetails({ row, extra = [] }: { row: Snapshot; extra?: DescItem[] }) {

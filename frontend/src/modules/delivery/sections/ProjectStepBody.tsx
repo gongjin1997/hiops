@@ -209,7 +209,7 @@ function RollbackScope({ env, project }: Pick<StepBodyProps, 'env' | 'project'>)
           {
             key: 'tgt',
             title: D.run.cols.target,
-            render: (_, r) => <OneLine mono value={formatTarget(r)} />,
+            render: (_, r) => <OneLine mono value={formatTarget(r, r.serviceName)} />,
           },
           {
             key: 'cur',
@@ -495,7 +495,7 @@ function DeployRunStep({
           {!canExec
             ? D.run.itemDenied
             : selected
-              ? D.run.located(selected.serviceName, formatTarget(selected))
+              ? D.run.located(selected.serviceName, formatTarget(selected, selected.serviceName))
               : D.run.itemGone}
           <Button
             variant="link"
@@ -642,7 +642,10 @@ function DeployRunStep({
         open={attemptsItem !== null}
         title={
           attemptsItem
-            ? D.detail.attemptsTitle(attemptsItem.serviceName, formatTarget(attemptsItem))
+            ? D.detail.attemptsTitle(
+                attemptsItem.serviceName,
+                formatTarget(attemptsItem, attemptsItem.serviceName),
+              )
             : ''
         }
         onClose={() => setAttemptsItem(null)}

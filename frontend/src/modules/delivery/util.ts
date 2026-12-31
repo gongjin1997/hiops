@@ -294,7 +294,7 @@ export function planRows(project: Pick<DeliveryProject, 'id' | 'envId' | 'planIt
             status === 'pending' || status === 'pending_manual_confirm',
           )
         : ''
-    const target = missingService ? undefined : formatTarget(item)
+    const target = missingService ? undefined : formatTarget(item, item.serviceName)
     const targetVersion = item.action === 'remove' || missingService ? undefined : item.toVersion
     const hexState = executionHexStates.get(status) ?? status
     return {

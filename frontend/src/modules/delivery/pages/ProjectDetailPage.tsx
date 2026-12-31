@@ -438,7 +438,9 @@ function ProjectWorkspace({
             {!readOnly && missing.length > 0 && (
               <Notice type="error">
                 {D.precheck.missingVersion(
-                  missing.map((it) => msg.common.withNote(it.serviceName, formatTarget(it))),
+                  missing.map((it) =>
+                    msg.common.withNote(it.serviceName, formatTarget(it, it.serviceName)),
+                  ),
                 )}
               </Notice>
             )}

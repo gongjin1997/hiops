@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
-import { formatTarget, formatTime } from '@/lib/format'
+import { formatTarget, formatTime, namedTarget } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
@@ -352,7 +352,7 @@ function Instances({
           <NameLink pressed={selected === r} onClick={() => setDetail(r)}>
             <Mono>{formatTarget(r)}</Mono>
           </NameLink>
-          {!filter.value && (
+          {!filter.value && namedTarget(r)?.name !== r.serviceName && (
             <div className="truncate text-13 text-muted-foreground" title={r.serviceName}>
               {r.serviceName}
             </div>

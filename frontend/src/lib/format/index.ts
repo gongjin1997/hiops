@@ -3,21 +3,28 @@ import { msg } from '@/i18n'
 import { calendarDay, dateLabel, wallTime, zoneId } from './calendar'
 import { currentSiteTimezone } from './site'
 
-/** 执行目标使用稳定标识定位。这里只格式化给人看的名称，避免把主机名中的标点当作目标类型。 */
-export function formatTarget({
-  targetKind,
-  targetKey,
-  port,
-}: {
+type DisplayTarget = {
   targetKind: string
   targetKey: string
   port?: number
-}) {
-  if (targetKind === 'container' || targetKind === 'database') {
-    const slash = targetKey.indexOf('/')
-    if (targetKey.startsWith(targetKind + ':') && slash >= 0 && slash < targetKey.length - 1)
-      return msg.common.targetKinds[targetKind] + msg.common.titleSep + targetKey.slice(slash + 1)
-  }
+}
+
+/** 首个斜杠后是完整名称。主机名里的标点和外部标识没有这种含义。 */
+export function namedTarget({ targetKind, targetKey }: DisplayTarget) {
+  if (targetKind !== 'container' && targetKind !== 'database') return
+  const slash = targetKey.indexOf('/')
+  if (targetKey.startsWith(targetKind + ':') && slash >= 0 && slash < targetKey.length - 1)
+    return { kind: msg.common.targetKinds[targetKind], name: targetKey.slice(slash + 1) }
+}
+
+/** 服务名已在旁边时，同名目标只补充类别。定位始终使用原标识。 */
+export function formatTarget(target: DisplayTarget, shownService?: string) {
+  const resource = namedTarget(target)
+  if (resource)
+    return resource.name === shownService
+      ? resource.kind
+      : resource.kind + msg.common.titleSep + resource.name
+  const { targetKind, targetKey, port } = target
   if (!port || targetKind !== 'host') return targetKey
   const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey
   return `${host}:${port}`

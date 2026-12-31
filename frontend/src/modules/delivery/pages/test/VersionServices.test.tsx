@@ -315,8 +315,8 @@ it('点一次读取本服务的所有工作负载，各自和下发规格对比'
   }
   expect(verdict('副本')).toBe('differs')
   expect(verdict('镜像')).toBe('same')
-  expect(verdict('CPU 请求 / 上限')).toBe('same')
-  expect(verdict('内存请求 / 上限')).toBe('differs')
+  expect(verdict('CPU 请求/上限')).toBe('same')
+  expect(verdict('内存请求/上限')).toBe('differs')
   expect(dialog.getByText('已下发 512Mi / 1Gi')).toBeTruthy()
 })
 
@@ -350,8 +350,10 @@ it('刷新失败时清空旧结果，重试只读原产品和服务', async () =
 
 it('主机实例和没有登记集群的环境都没有这个操作', async () => {
   mount()
-  await screen.findByText('容器 · gateway')
+  const target = (await screen.findByText('容器 · gateway')).closest('tr')!
+  expect(within(target).queryByText('gateway')).toBeNull()
   const hostCell = (await screen.findByText('host-1')).closest('tr')!
+  expect(within(hostCell).getByText('order')).toBeTruthy()
   expect(within(hostCell).queryByRole('button', { name: '读集群规格' })).toBeNull()
   // 主机现网实例展示模板版本、最近执行记录链接和最近检查结果，且不凭空伪造未提供字段
   expect(within(hostCell).getByText('tpl-v2.3')).toBeTruthy()

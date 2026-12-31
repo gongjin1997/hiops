@@ -22,7 +22,7 @@ interface Selection {
 
 function title({ action, item }: Selection) {
   const name = item.serviceName
-  const target = formatTarget(item)
+  const target = formatTarget(item, item.serviceName)
   if (item.pendingPrerequisite) return D.prerequisiteTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':
