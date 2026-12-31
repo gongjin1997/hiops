@@ -12,6 +12,7 @@ import type {
   DeliveryPlan,
   DeliveryLedgerPage,
   ImportRequest,
+  VersionSources,
   AcknowledgeExternalEventsRequest,
   InventoryEventPage,
   K8sDriftReport,
@@ -360,6 +361,20 @@ export const useProductVersion = (id: string | undefined) =>
 
 export const setVersionDisabled = (id: string, disabled: boolean) =>
   api.put<ProductVersionListItem>(`/system/product-versions/${enc(id)}/disabled`, { disabled })
+
+export function useVersionSources(open: boolean) {
+  const actor = useQueryClient().getQueryData<Me>(authKeys.me)?.user.id
+  return useQuery({
+    queryKey: ['platform', 'delivery', 'version-sources', actor],
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) =>
+      api.get<VersionSources>('/system/product-versions/sources', { signal }),
+  })
+}
 
 export const importPlatformVersion = (body: ImportRequest) =>
   api.post<ProductVersion>('/system/product-versions/import', body, { idempotent: true })

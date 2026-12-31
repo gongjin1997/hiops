@@ -73,6 +73,15 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleListPlatformVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/system/product-versions/sources",
+		Permission: perm.PermSystemIntegrationWrite,
+		Scope:      httpx.ScopePlatform,
+		Summary:    "列出交付源中可选的版本目录",
+		Response:   VersionSources{},
+	}, s.handleVersionSources)
+
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/system/product-versions/import",
 		Permission: perm.PermSystemIntegrationWrite,
@@ -189,6 +198,17 @@ func PublicParameters(parameters []ParamDefinition) []ParamDefinition {
 		}
 	}
 	return out
+}
+
+func (s *Service) handleVersionSources(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := s.AccountAdmin(w, r); !ok {
+		return
+	}
+	sources, err := s.versionSources(r.Context())
+	if !versionFailure(w, err) {
+		httpx.WriteJSON(w, http.StatusOK, sources)
+	}
 }
 
 func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {

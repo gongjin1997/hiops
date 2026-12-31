@@ -87,6 +87,7 @@ function mount(
       const path = url.pathname + url.search
       if (method === 'GET') {
         reads.push(path)
+        if (url.pathname.endsWith('/product-versions/sources')) return Response.json({ items: [] })
         if (options.registeredPlan && url.pathname.endsWith('/site/plan'))
           return Response.json(options.registeredPlan)
         if (url.pathname.endsWith('/database-connections/candidates')) {

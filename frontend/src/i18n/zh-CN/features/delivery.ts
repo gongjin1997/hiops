@@ -576,8 +576,9 @@ export const delivery = {
     diffHint: '选择另一个版本，按服务、制品、模板、脚本、参数定义列出新增、删除和变化。',
     importTitle: '引入产品版本',
     sourcePath: '交付目录或清单',
-    sourcePathHelp:
-      '填写相对交付源目录的路径，例如 orders/1.0.0 或 orders/1.0.0/manifest-v2.json。',
+    sourcePathHelp: '选择目录，或填写相对交付源目录的路径，例如 orders/1.0.0/manifest-v2.json。',
+    sourceEmpty: '暂无建议目录。可填写目录或清单的相对路径，例如 orders/1.0.0/manifest-v2.json。',
+    sourceUnavailable: '未能读取建议目录。可直接填写相对路径，或检查交付源目录设置。',
     sourceRequired: '请输入交付目录或清单的相对路径',
     sourceLayout: '如何整理交付目录',
     sourceExamples: [

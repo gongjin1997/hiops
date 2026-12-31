@@ -18,7 +18,10 @@ const C = msg.common
 const root = '/console/env/a/delivery/versions'
 const permissions = ['ops.record:read', 'ops.script:write', 'system.integration:write']
 
-function mount(write?: (body: Record<string, unknown>) => Response | Promise<Response>) {
+function mount(
+  write?: (body: Record<string, unknown>) => Response | Promise<Response>,
+  read = () => Response.json({ items: [] }),
+) {
   const posts: Record<string, unknown>[] = []
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -28,6 +31,7 @@ function mount(write?: (body: Record<string, unknown>) => Response | Promise<Res
   client.setQueryData(deliveryKeys.versionPage('a'), { items: [], total: 0 })
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const u = new URL(path, 'http://localhost')
+    if (u.pathname === '/api/v1/system/product-versions/sources') return read()
     if (init?.method === 'POST' && u.pathname === '/api/v1/system/product-versions/import') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       posts.push(body)
@@ -64,6 +68,38 @@ async function openImportDialog() {
   )
   return { trigger, dialog }
 }
+
+it('打开时读取建议，选中目录不自动提交，重开刷新', async () => {
+  const read = vi.fn(() => Response.json({ items: ['erp/3.0', 'orders/1.0.0'] }))
+  const { posts } = mount(undefined, read)
+  expect(read).not.toHaveBeenCalled()
+  const { dialog } = await openImportDialog()
+  const field = within(dialog).getByLabelText(V.sourcePath) as HTMLInputElement
+  fireEvent.mouseDown(field)
+  await screen.findByRole('option', { name: 'erp/3.0' })
+  expect(field.value).toBe('')
+  fireEvent.change(field, { target: { value: 'ord' } })
+  expect(screen.queryByRole('option', { name: 'erp/3.0' })).toBeNull()
+  fireEvent.click(screen.getByRole('option', { name: 'orders/1.0.0' }))
+  expect(field.value).toBe('orders/1.0.0')
+  expect(posts).toHaveLength(0)
+  fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(posts).toEqual([{ sourcePath: 'orders/1.0.0', requireSignature: false }])
+  await openImportDialog()
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('读取建议失败仍可粘贴清单并提交', async () => {
+  const { posts } = mount(undefined, () => new Response('', { status: 503 }))
+  const { dialog } = await openImportDialog()
+  const panel = within(dialog)
+  await panel.findByText(V.sourceUnavailable)
+  const sourcePath = 'offline/bundle/main.json'
+  fireEvent.change(panel.getByLabelText(V.sourcePath), { target: { value: sourcePath } })
+  fireEvent.click(panel.getByRole('button', { name: V.startImport }))
+  await waitFor(() => expect(posts).toEqual([{ sourcePath, requireSignature: false }]))
+})
 
 it('只填到版本目录即可引入，展开示例不改写草稿', async () => {
   const { posts } = mount()

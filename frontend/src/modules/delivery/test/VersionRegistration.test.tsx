@@ -90,6 +90,7 @@ function mount(
       posts.push({ path, body: JSON.parse(String(init.body)) })
       return options.write?.() ?? Response.json({ id: 'v' })
     }
+    if (u.pathname.endsWith('/product-versions/sources')) return Response.json({ items: [] })
     if (u.pathname.endsWith('/ops/accounts/candidates'))
       return options.read?.(u, init.signal!) ?? list([account])
     if (u.pathname.endsWith('/scripts')) return options.scripts?.() ?? Response.json(pending)
@@ -338,7 +339,8 @@ it('切环境中断已开始的选项复核，旧表单消失', async () => {
   finish(list([account]))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   open()
-  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: R.account })).toBeNull()
+  expect(screen.getByRole('combobox', { name: '交付目录或清单' })).toBeTruthy()
   expect(posts).toHaveLength(0)
 })
 

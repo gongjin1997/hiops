@@ -4676,6 +4676,10 @@ export interface VersionScriptsView {
   versionId: string;
 }
 
+export interface VersionSources {
+  items?: string[];
+}
+
 export interface WaivePrecheckRequest {
   reason?: string;
 }
@@ -5737,6 +5741,9 @@ export interface APIPaths {
   };
   "/system/product-versions/import": {
     post: { operationId: "postSystemProductVersionsImport"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/sources": {
+    get: { operationId: "getSystemProductVersionsSources"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/product-versions/{id}": {
     get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };

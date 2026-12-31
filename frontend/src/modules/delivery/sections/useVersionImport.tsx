@@ -8,6 +8,7 @@ import { errorText, useAction } from '@/lib/query/action'
 import {
   Button,
   Checkbox,
+  ComboInput,
   ConfirmProvider,
   Disclosure,
   Form,
@@ -16,7 +17,7 @@ import {
   Notice,
   toast,
 } from '@/kit'
-import { deliveryKeys, importPlatformVersion } from '../api'
+import { deliveryKeys, importPlatformVersion, useVersionSources } from '../api'
 import R from '../registrationMessages.json'
 
 const V = msg.delivery.versions
@@ -72,6 +73,8 @@ function ImportDialog({
 }) {
   const [dirty, setDirty] = useState(false)
   const [form] = Form.useForm<ImportRequest>()
+  const sources = useVersionSources(open)
+  const options = (sources.data?.items ?? []).map((value) => ({ label: value, value }))
 
   const doImport = useAction(
     (v: ImportRequest) =>
@@ -130,10 +133,16 @@ function ImportDialog({
             <Form.Item
               name="sourcePath"
               label={V.sourcePath}
-              extra={V.sourcePathHelp}
+              extra={
+                sources.isError
+                  ? V.sourceUnavailable
+                  : sources.isSuccess && !options.length
+                    ? V.sourceEmpty
+                    : V.sourcePathHelp
+              }
               rules={[{ required: true, whitespace: true, message: V.sourceRequired }]}
             >
-              <Input />
+              <ComboInput options={options} clearable placeholder="orders/1.0.0" />
             </Form.Item>
           </div>
           <div className="col-span-12 min-w-0 lg:col-span-6">

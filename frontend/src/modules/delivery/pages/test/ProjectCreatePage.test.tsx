@@ -47,6 +47,7 @@ function mount(
   const writes: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = new URL(url, location.origin).pathname
+    if (path.endsWith('/product-versions/sources')) return Response.json({ items: [] })
     if (path.endsWith('/product-versions/import')) {
       imports.push(JSON.parse(String(init?.body)))
       return Response.json(imported, { status: 201 })

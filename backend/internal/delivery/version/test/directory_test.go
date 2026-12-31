@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,40 @@ import (
 const directoryPath = "orders/1.0.0"
 const directoryYAML = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n"
 const directoryScript = "#!/bin/sh\nset -eu\ntest -s \"$HIOPS_ARTIFACT_DIR/order.jar\"\n"
+
+func TestVersionSourceSuggestionsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const route = n06System + "/sources"
+	seedVisibleVersions(t, h)
+	for _, d := range []string{"sample/v1", "sample/v10", "sample/v11", "ignored/.hidden", ".staging/x", "other/bad name"} {
+		sampleproduct.WriteKitFiles(t, h.KitRoot, d, map[string]string{"api/api.jar": "test"})
+	}
+	// 已有 sample/v2。若有清单，目录名不一定等于清单中的产品和版本，引入前不能排除。
+	sampleproduct.WriteKitFiles(t, h.KitRoot, "sample/v2", map[string]string{"manifest-v2.json": "not read"})
+	sampleproduct.WriteKitFiles(t, h.KitRoot, "notes/x", map[string]string{"notes.md": "x"})
+	if err := os.Symlink(filepath.Join(h.KitRoot, "sample"), filepath.Join(h.KitRoot, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h.KitRoot, "sample", "v10"), filepath.Join(h.KitRoot, "sample", "alias")); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Items []string `json:"items"`
+	}
+	h.API(http.MethodGet, route, nil, http.StatusOK, &result)
+	if !slices.Equal(result.Items, []string{"sample/v10", "sample/v11", "sample/v2"}) {
+		t.Fatalf("suggested %q", result.Items)
+	}
+	reader, _ := n06Account(t, h, "source-viewer", h.EnvID, "read")
+	reader.get(t, route, http.StatusForbidden, nil)
+	for i := range 55 {
+		sampleproduct.WriteKitFiles(t, h.KitRoot, fmt.Sprintf("app/r%02d", i), map[string]string{"api/install.sh": directoryScript})
+	}
+	h.API(http.MethodGet, route, nil, http.StatusOK, &result)
+	if len(result.Items) != 50 || !slices.IsSorted(result.Items) {
+		t.Fatalf("expected a bounded sorted result: %d", len(result.Items))
+	}
+}
 
 func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
