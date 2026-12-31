@@ -231,19 +231,20 @@ if browser==1:
  partial.write_bytes(b"transient version staging fixture")
  partial.chmod(0o600)
 PY
-# Snapshot queued and already-claimed service operations on distinct fixture nodes.
+# Restore must settle the two synthetic service actions without dispatching either.
+# Release fixtures transfer plain files, so use a fixed service format for the actions.
 docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL'
 WITH targets AS (
- SELECT DISTINCT ON (n.id) n.*,i.release_id,i.task_id,i.application,r.config_sha256,r.artifact_sha256
- FROM release_installations i JOIN node_agents n ON n.id=i.node_id JOIN release_records r ON r.id=i.release_id
+ SELECT DISTINCT ON (n.id) n.*,i.task_id,i.application,i.config_sha256,i.artifact_sha256
+ FROM release_current_installations i JOIN node_agents n ON n.id=i.node_id AND n.environment_id=i.environment_id
  ORDER BY n.id,i.queue_seq DESC LIMIT 2
 ), fixture AS (
  SELECT *,CASE row_number() OVER (ORDER BY id) WHEN 1 THEN 'queued' ELSE 'leased' END AS phase FROM targets
 )
 INSERT INTO node_service_operations(id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status,
- installed_task_id,installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,lease_hash,lease_until)
+ installed_task_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,lease_hash,lease_until)
  SELECT 'restore-service-'||phase,environment_id,id,application,name,address,token_hash,'restore-test','restart',phase,
- task_id,release_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
+ task_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
  CASE WHEN phase='leased' THEN repeat('0',64) END,CASE WHEN phase='leased' THEN clock_timestamp()+interval '1 hour' END FROM fixture;
 SQL
 "$root/scripts/backup" "$verify_dir/backup"
@@ -335,6 +336,9 @@ print("PASS restored installed service actions cannot run again and preserve unk
 assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
 # 数量之外再比内容。验收脚本依次留下 2+1+6+3 次有回执的成功发布，和两次走完的编排。
 history_queries = {
+ 'installed operations': (2, """SELECT d.id,d.environment_id,d.node_id,d.application,t.id,t.release_id,d.installed_artifact_sha256,d.installed_config_sha256
+   FROM node_service_operations d JOIN release_tasks t ON t.id=d.installed_task_id AND t.node_id=d.node_id AND t.environment_id=d.environment_id
+   WHERE d.id LIKE 'restore-service-%' ORDER BY d.id"""),
  'releases': (12, """SELECT r.id,r.environment_id,r.requested_by,r.artifact_id,r.config_version_id,t.id,t.node_id
    FROM release_records r JOIN release_tasks t ON t.release_id=r.id
    WHERE r.status='succeeded' AND t.status='succeeded' AND NOT t.result_uncertain

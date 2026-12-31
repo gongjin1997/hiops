@@ -198,9 +198,7 @@ CREATE TABLE node_service_operations (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  finished_at timestamptz,
  installed_task_id text,
- installed_release_id text,
  FOREIGN KEY (node_id, installed_task_id) REFERENCES release_tasks (node_id, id),
- FOREIGN KEY (installed_release_id, node_id) REFERENCES release_tasks (release_id, node_id),
  installed_artifact_sha256 text CHECK (installed_artifact_sha256 ~ '^[0-9a-f]{64}$'),
  installed_config_sha256 text CHECK (installed_config_sha256 ~ '^[0-9a-f]{64}$'),
  installed_package_format text CHECK (installed_package_format IN ('executable','elasticsearch-tar')),
@@ -209,7 +207,7 @@ CREATE TABLE node_service_operations (
  observed_health text CHECK (observed_health IN ('healthy','unhealthy','not-running','unknown')),
  result_reason text CHECK (result_reason IN ('installation-changed','policy-unavailable','service-unavailable','health-check-failed','action-unconfirmed')),
  receipt_hash text,
- CHECK ((installed_task_id IS NULL AND action IN ('start','stop','reload','status') AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,observed_health,result_reason,receipt_hash) = 0) OR (installed_task_id IS NOT NULL AND action IN ('start','stop','restart','status') AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key) = 6))
+ CHECK ((installed_task_id IS NULL AND action IN ('start','stop','reload','status') AND num_nonnulls(installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,observed_health,result_reason,receipt_hash) = 0) OR (installed_task_id IS NOT NULL AND action IN ('start','stop','restart','status') AND num_nonnulls(installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key) = 5))
 );
 CREATE INDEX ON node_service_operations (environment_id, node_id, application, created_at DESC, id DESC) WHERE installed_task_id IS NOT NULL;
 CREATE UNIQUE INDEX ON node_service_operations (environment_id, actor, request_key) WHERE installed_task_id IS NOT NULL;

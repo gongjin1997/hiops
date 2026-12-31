@@ -942,7 +942,16 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 200)
 	assertLatest(last, "succeeded", "inactive", "not-running", "")
 	items := history()
-	if len(items) != 8 || items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID || items[7].ID != id {
+	if len(items) != 8 || items[7].ID != id {
+		t.Fatalf("unexpected operation history: %+v", items)
+	}
+	byTask := map[string]string{v1.Nodes[0].ID: v1.ID, v2.Nodes[0].ID: v2.ID, v3.Nodes[0].ID: v3.ID}
+	for _, op := range items {
+		if op.ReleaseID == "" || op.ReleaseID != byTask[op.TaskID] {
+			t.Fatalf("history lost original release for task %q: %+v", op.TaskID, op)
+		}
+	}
+	if items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID {
 		t.Fatalf("history lost an operation or its installation version: %+v", items)
 	}
 	// 旧安装不确定时可以明确发起新安装，但不能把会话开始前的旧记录留作自动回滚目标。

@@ -79,7 +79,12 @@ const installedServiceSources = `
    AND i.package_format IN ('executable','elasticsearch-tar')
 `
 
-const serviceOperationFields = `d.id,d.node_id AS "nodeId",d.application,d.installed_release_id AS "releaseId",d.installed_task_id AS "taskId",d.action,
+// Operation history uses the original task even after a later installation.
+const installedOperationSource = `
+ FROM node_service_operations d
+ JOIN release_tasks rt ON rt.id=d.installed_task_id AND rt.node_id=d.node_id AND rt.environment_id=d.environment_id`
+
+const serviceOperationFields = `d.id,d.node_id AS "nodeId",d.application,rt.release_id AS "releaseId",d.installed_task_id AS "taskId",d.action,
  ` + operationStatus + ` AS status,coalesce(d.observed_state,'') AS state,
  CASE WHEN ` + leaseOver + ` THEN 'unknown' ELSE coalesce(d.observed_health,'') END AS health,
  CASE WHEN ` + leaseOver + ` THEN 'action-unconfirmed' ELSE coalesce(d.result_reason,'') END AS reason,
@@ -104,9 +109,9 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 		}
 		return nil
 	}, `SELECT n.id,n.name,i.application,i.release_id,i.task_id,i.package_format,i.artifact_version,
- (SELECT row_to_json(op) FROM (SELECT `+serviceOperationFields+`
- FROM node_service_operations d WHERE d.environment_id=$1 AND d.node_id=n.id AND d.application=i.application
- AND d.installed_task_id IS NOT NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1) op)`+
+ (SELECT row_to_json(op) FROM (SELECT `+serviceOperationFields+installedOperationSource+`
+ WHERE d.environment_id=$1 AND d.node_id=n.id AND d.application=i.application
+ ORDER BY d.created_at DESC,d.id DESC LIMIT 1) op)`+
 		installedServiceSources+` AND n.environment_id=$1 AND ($2='' OR n.id=$2) ORDER BY n.name,n.id,i.application`, r.PathValue("environment"), q.Get("nodeId"))
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -131,10 +136,9 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 	}
 	items, ok := nodeHistory(s, w, r, func(row *sql.Rows, o *InstalledServiceOperation) error {
 		return row.Scan(&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt)
-	}, `SELECT `+serviceOperationFields+`
- FROM node_service_operations d
- WHERE environment_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
- ORDER BY created_at DESC,id DESC`, app)
+	}, `SELECT `+serviceOperationFields+installedOperationSource+`
+ WHERE d.environment_id=$1 AND d.node_id=$2 AND d.application=$3
+ ORDER BY d.created_at DESC,d.id DESC`, app)
 	if ok {
 		httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledServiceOperation]{Items: items})
 	}
@@ -200,8 +204,8 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	}
 	var id, savedNode string
 	var saved NodeInstalledServiceOperationRequest
-	err = tx.QueryRowContext(ctx, `SELECT id,node_id,application,installed_release_id,installed_task_id,action
- FROM node_service_operations WHERE environment_id=$1 AND actor=$2 AND request_key=$3 AND installed_task_id IS NOT NULL`, project, actor, key).
+	err = tx.QueryRowContext(ctx, `SELECT d.id,d.node_id,d.application,rt.release_id,d.installed_task_id,d.action`+installedOperationSource+`
+ WHERE d.environment_id=$1 AND d.actor=$2 AND d.request_key=$3`, project, actor, key).
 		Scan(&id, &savedNode, &saved.Application, &saved.ReleaseID, &saved.TaskID, &saved.Action)
 	if err == nil {
 		if saved != input || savedNode != node {
@@ -243,9 +247,9 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	_, err = tx.ExecContext(ctx, `
  INSERT INTO node_service_operations
  (id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status,
-  installed_task_id,installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11,$12,$13,$14,$15,$16)`, id, project, node, input.Application, name, address, tokenHash, actor, input.Action,
-		input.TaskID, input.ReleaseID, artifact, config, format, authority, key)
+  installed_task_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11,$12,$13,$14,$15)`, id, project, node, input.Application, name, address, tokenHash, actor, input.Action,
+		input.TaskID, artifact, config, format, authority, key)
 	if err != nil {
 		return "", err
 	}
@@ -258,7 +262,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 const currentInstalledServiceBinding = installedServiceSources + `
  AND n.id=d.node_id AND n.environment_id=d.environment_id AND n.name=d.target_name
  AND coalesce(n.address,'')=d.target_address AND n.token_hash=d.target_token_hash
- AND i.application=d.application AND i.release_id=d.installed_release_id AND i.task_id=d.installed_task_id
+ AND i.application=d.application AND i.task_id=d.installed_task_id
  AND i.artifact_sha256=d.installed_artifact_sha256 AND i.config_sha256=d.installed_config_sha256 AND i.package_format=d.installed_package_format
 `
 
@@ -291,10 +295,9 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 	var current bool
 	item.Installed = &agentproto.LifecycleInstallation{}
 	err := tx.QueryRowContext(ctx, `SELECT d.id,d.action,d.application,d.actor,d.installed_authority,
- d.installed_task_id,d.installed_release_id,d.installed_artifact_sha256,d.installed_config_sha256,d.installed_package_format,
- EXISTS(SELECT 1`+currentInstalledServiceBinding+`)
- FROM node_service_operations d
- WHERE d.node_id=$1 AND d.environment_id=$2 AND d.status='queued' AND d.installed_task_id IS NOT NULL`, agent.ID, agent.Project).
+ d.installed_task_id,rt.release_id,d.installed_artifact_sha256,d.installed_config_sha256,d.installed_package_format,
+ EXISTS(SELECT 1`+currentInstalledServiceBinding+`)`+installedOperationSource+`
+ WHERE d.node_id=$1 AND d.environment_id=$2 AND d.status='queued'`, agent.ID, agent.Project).
 		Scan(&item.ID, &item.Action, &item.Application, &actor, &authority,
 			&item.Installed.TaskID, &item.Installed.ReleaseID, &item.Installed.ArtifactSHA256, &item.Installed.ConfigSHA256,
 			&item.Installed.PackageFormat, &current)
