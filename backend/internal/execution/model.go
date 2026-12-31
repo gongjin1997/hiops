@@ -210,6 +210,8 @@ type Run struct {
 	SourceRef      string          `json:"sourceRef,omitempty"`
 	ParentRunID    string          `json:"parentRunId,omitempty"`
 	Actor          string          `json:"actor"`
+	ActorName      string          `json:"actorName,omitempty" label:"执行人姓名"`
+	StackID        string          `json:"stackId,omitempty" label:"发起这次执行的部署编号"`
 	ActorType      string          `json:"actorType"`
 	Status         string          `json:"status"`
 	Policy         RunPolicy       `json:"policy"`

@@ -15,6 +15,8 @@ export interface HomeExecution {
   name: string
   object: string
   status: string
+  /** 没有成功的一句原因 */
+  reason?: string
   startedAt: string
 }
 

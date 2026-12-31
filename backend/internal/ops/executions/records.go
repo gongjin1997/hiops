@@ -73,6 +73,7 @@ type ExecutionRecordView struct {
 	Status     string     `json:"status"`
 	Actor      string     `json:"actor"`
 	Summary    string     `json:"summary,omitempty"`
+	Reason     string     `json:"reason,omitempty" label:"失败原因" desc:"没有成功时，第一个出错目标的一句原因"`
 	DetailPath string     `json:"detailPath"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`

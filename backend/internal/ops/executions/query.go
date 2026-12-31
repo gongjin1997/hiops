@@ -13,14 +13,20 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/execution"
 	"hiops/internal/store"
 )
+
+const kernelRoute = "/executions/"
+
+// 没有成功、要写出原因的状态
+var unsuccessful = []string{"failed", "unconfirmed", "manual_intervention", "succeeded_with_warnings"}
 
 // 各来源只提供本环境的独立记录。总览、总数和翻页共用同一投影。
 const kernelRows = `SELECT id,
  CASE WHEN kind='template' THEN 'deploy_stack'
       WHEN kind IN ('delivery_plan','delivery_verify') THEN 'delivery_plan' ELSE 'ops_job' END,
- kind,'/executions/', status, COALESCE(started_at,created_at), finished_at, name,
+ kind,'` + kernelRoute + `', status, COALESCE(started_at,created_at), finished_at, name,
  COALESCE(NULLIF(service_name,''),name), actor,
  COALESCE(NULLIF(manual_reason,''),NULLIF(error_message,''),NULLIF(summary_json::text,'{}'),'')
  FROM `
@@ -189,6 +195,7 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 			return err
 		}
 		prefix := "/api/v1/environments/" + url.PathEscape(q.env)
+		kernel := map[string]int{}
 		p.Items = make([]ExecutionRecordView, 0, n)
 		for _, item := range rows {
 			row := item.ExecutionRecordView
@@ -205,11 +212,41 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 			case "delivery_verify":
 				row.TypeLabel = "交付调测"
 			}
+			if item.Kind == "service_check" && row.Status == "failed" {
+				row.Reason = row.Summary
+			}
 			p.Items = append(p.Items, row)
+			if item.Route == kernelRoute {
+				kernel[row.ID] = len(p.Items) - 1
+			}
 		}
-		return nil
+		return failureReasons(ctx, tx, p.Items, kernel)
 	})
 	return p, err
+}
+
+// 列表里就写出为什么失败，不用一条条点进去看。只读本页没有成功的执行，规则和执行详情一样。
+func failureReasons(ctx context.Context, tx *sql.Tx, items []ExecutionRecordView, kernel map[string]int) error {
+	var ids []string
+	for id, i := range kernel {
+		if slices.Contains(unsuccessful, items[i].Status) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	type failure struct{ id, message string }
+	failures, err := store.Rows(ctx, tx, func(rows *sql.Rows, f *failure) error {
+		return rows.Scan(&f.id, &f.message)
+	}, `SELECT r.id,coalesce((SELECT t.error_message FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
+  WHERE t.run_id=r.id AND t.status=ANY($2::text[]) AND t.error_message<>''
+  ORDER BY s.position,t.batch_index,t.ordinal LIMIT 1),r.error_message)
+ FROM exec_runs r WHERE r.id=ANY($1::text[])`, pq.Array(ids), pq.Array(unsuccessful))
+	for _, f := range failures {
+		items[kernel[f.id]].Reason = execution.FailureReason(f.message)
+	}
+	return err
 }
 
 // 查询失败时不能把告警当成已恢复。

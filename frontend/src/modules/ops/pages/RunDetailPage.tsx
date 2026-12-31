@@ -7,7 +7,8 @@ import { useLocation, useParams, useSearchParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { usePermissions } from '@/lib/auth'
-import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { enc } from '@/lib/request/client'
 import { formatActorName } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import {
@@ -174,6 +175,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
+  const origin = originOf(env, run, perms.has)
   const { active, unresolved, parts, failures } = targetProgress(collecting ? [] : steps, picked)
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
@@ -283,7 +285,18 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                   label: D.facts.kind,
                   value: <Tag hue={hueOf('execution', run.kind)}>{kindOf(run)}</Tag>,
                 },
-                { label: D.facts.actor, value: <Person name={formatActorName(run.actor)} /> },
+                ...(origin
+                  ? [
+                      {
+                        label: D.facts.origin,
+                        value: <NameLink to={origin.to}>{origin.label}</NameLink>,
+                      },
+                    ]
+                  : []),
+                {
+                  label: D.facts.actor,
+                  value: <Person name={formatActorName(run.actorName || run.actor)} />,
+                },
                 { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
                 { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
                 { label: D.facts.runId, value: <CopyText value={run.id} /> },
@@ -440,6 +453,24 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */
+/** 这次执行是哪次部署、哪个工程发起的：改参数、换版本、重新部署都要回到那里做。 */
+function originOf(env: string, run: KernelRun, has: (permission: string) => boolean) {
+  if (run.stackId && has('deploy.record:read'))
+    return {
+      label: D.originStack,
+      to: envHref(env, `apps/records/stacks/${enc(run.stackId)}`),
+    }
+  if (
+    ['delivery_plan', 'delivery_verify'].includes(run.kind) &&
+    run.sourceRef &&
+    has('delivery.project:read')
+  )
+    return {
+      label: D.originProject,
+      to: envHref(env, `delivery/projects/${enc(run.sourceRef)}`),
+    }
+}
+
 function kindOf(run: KernelRun) {
   const job = run.kind === 'ops_job' ? run.steps?.[0]?.executorType : undefined
   if (job && Object.hasOwn(D.jobKinds, job)) return D.jobKinds[job]!
@@ -451,7 +482,7 @@ function outputOf(target: KernelRunTarget | undefined) {
   if (!out || typeof out !== 'object') return { text: '', exitCode: undefined }
   const { message, exitCode } = out as { message?: unknown; exitCode?: unknown }
   return {
-    text: typeof message === 'string' ? message : '',
+    text: typeof message === 'string' ? message.trimEnd() : '',
     exitCode: typeof exitCode === 'number' ? exitCode : undefined,
   }
 }

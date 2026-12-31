@@ -179,6 +179,9 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("environment")
 	id := r.PathValue("id")
 	run, err := s.GetRun(r.Context(), project, id)
+	if err == nil {
+		err = s.readOrigin(r.Context(), &run)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "执行记录不存在", nil)
 		return
@@ -188,6 +191,23 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+// readOrigin 补上执行人的姓名和发起它的部署。交付工程的编号就是 sourceRef，部署的要到环境里查。
+func (s *Service) readOrigin(ctx context.Context, run *Run) error {
+	return store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT `+store.PersonName("$1::text"), run.Actor).Scan(&run.ActorName)
+		if err != nil || run.Kind != KindTemplate {
+			return err
+		}
+		return store.InEnvironment(ctx, tx, run.EnvID, func() error {
+			err := tx.QueryRowContext(ctx, `SELECT id FROM deploy_stacks WHERE execution_run_id=$1`, run.ID).Scan(&run.StackID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		})
+	})
 }
 
 // ReadActionInput 为执行和堆栈读取同一份命令。只有省略选择条件才表示全部。

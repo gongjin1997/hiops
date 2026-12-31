@@ -269,7 +269,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 </span>
                 {/* 一条一行：左边是什么事，右边是哪一类、什么时候；手机上右边的换到第二行 */}
                 <div
-                  title={row.title}
+                  title={[row.title, row.source].filter(Boolean).join(msg.common.titleSep)}
                   className="flex min-w-0 flex-1 items-baseline gap-x-4 text-sm max-sm:flex-col max-sm:items-start"
                 >
                   <span className="flex min-w-0 max-w-full flex-1 items-baseline gap-2">

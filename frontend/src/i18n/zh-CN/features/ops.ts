@@ -114,6 +114,8 @@ export const ops = {
       actor: '执行人',
       startedAt: '开始时间',
       finishedAt: '结束时间',
+      reason: '失败原因',
+      duration: '耗时',
       actions: '操作',
     },
     empty: '还没有执行记录',

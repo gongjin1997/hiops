@@ -433,3 +433,14 @@ it('完整时刻按同一现场时间展示，结束时刻为空仍显示空值'
   await screen.findByText('2024-12-31 16:00:02')
   expect(screen.queryByText('2025-01-01 00:00:02')).toBeNull()
 })
+
+it('筛出失败的执行时，每一行直接写出原因；不筛时停在状态上看', async () => {
+  const failed = { ...flow, reason: 'Error: port 8080 already in use' }
+  mount('?status=failed', [failed, check])
+  expect(await screen.findByRole('columnheader', { name: '失败原因' })).toBeTruthy()
+  expect(await screen.findByText(failed.reason)).toBeTruthy()
+  cleanup()
+  mount('', [failed])
+  expect(await screen.findByTitle(failed.reason)).toBeTruthy()
+  expect(screen.queryByRole('columnheader', { name: '失败原因' })).toBeNull()
+})

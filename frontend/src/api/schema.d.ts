@@ -1598,6 +1598,7 @@ export interface ExecutionRecordView {
   id: string;
   name: string;
   object: string;
+  reason?: string;
   startedAt: string;
   status: string;
   summary?: string;
@@ -3416,6 +3417,7 @@ export interface Run {
   policy: RunPolicy;
   serviceName?: string;
   sourceRef?: string;
+  stackId?: string;
   startedAt?: string;
   status: string;
   steps?: Step[];

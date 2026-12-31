@@ -379,3 +379,19 @@ it('刷新遇到权限错误后不再用旧状态轮询或保留执行按钮', a
   await act(() => vi.advanceTimersByTimeAsync(15_000))
   expect(refresh).toHaveBeenCalledTimes(1)
 })
+
+it('部署和交付工程发起的执行能回到原处，没有权限时不给入口', async () => {
+  mount({ ...run('failed'), kind: 'template', stackId: 'st' }, 'deploy.record:read')
+  expect((await screen.findByRole('link', { name: '部署记录' })).getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/stacks/st',
+  )
+  cleanup()
+  mount({ ...run('failed'), kind: 'delivery_plan', sourceRef: 'p' }, 'delivery.project:read')
+  expect((await screen.findByRole('link', { name: '交付工程' })).getAttribute('href')).toBe(
+    '/console/env/lab/delivery/projects/p',
+  )
+  cleanup()
+  mount({ ...run('failed'), kind: 'delivery_plan', sourceRef: 'p' })
+  await screen.findByRole('button', { name: '重试失败项' })
+  expect(screen.queryByRole('link', { name: '交付工程' })).toBeNull()
+})
