@@ -43,6 +43,7 @@ import {
   RowActions,
   SectionNav,
   SideList,
+  SplitPanel,
   Segmented,
   Select,
   StatusDot,
@@ -276,28 +277,39 @@ function NavigationSample() {
             groups={[{ items: items.slice(0, 3) }, { items: items.slice(3) }]}
           />
         </div>
-        <div className="flex w-full min-w-0 flex-col md:h-44 md:max-w-72">
-          <SideList
-            label={T.hostList}
-            search={{
-              value: hostSearch,
-              onChange: setHostSearch,
-              placeholder: T.hostSearch,
-              filter: (item) => item.key.toLowerCase().includes(hostSearch.trim().toLowerCase()),
-            }}
-            groups={[
-              {
-                label: T.hostList,
-                items: HOSTS,
-              },
-            ]}
-            selected={picked}
-            onSelect={(key) => {
-              setPicked(key)
-              setHostSearch('')
-            }}
-          />
-        </div>
+        <SplitPanel
+          variant="plain"
+          height="auto"
+          className="w-full min-w-0 md:h-44 md:grow md:basis-96"
+          side={
+            <SideList
+              label={T.hostList}
+              search={{
+                value: hostSearch,
+                onChange: setHostSearch,
+                placeholder: T.hostSearch,
+                filter: (item) => item.key.toLowerCase().includes(hostSearch.trim().toLowerCase()),
+              }}
+              groups={[
+                {
+                  label: T.hostList,
+                  items: HOSTS,
+                },
+              ]}
+              selected={picked}
+              onSelect={(key) => {
+                setPicked(key)
+                setHostSearch('')
+              }}
+            />
+          }
+        >
+          <div className="p-4">
+            <Field label={T.fields.remark} help={T.splitHelp}>
+              <Input key={picked} aria-label={T.hostNote} placeholder={picked} />
+            </Field>
+          </div>
+        </SplitPanel>
       </div>
     </>
   )

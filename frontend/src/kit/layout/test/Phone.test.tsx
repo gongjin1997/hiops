@@ -1,7 +1,7 @@
 // 手机布局（DESIGN.md「窄屏与手机」）：底座按视口宽度改排，业务页面不用各自判断。
-import { cleanup, fireEvent, render as mount, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as mount, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Button } from '@/kit'
+import { Button, Input } from '@/kit'
 import { msg } from '@/i18n'
 import { MemoryRouter } from '@/lib/router'
 import {
@@ -75,7 +75,7 @@ it('视口档位挂到 <html> 上供业务样式用：手机两个标记都有�
   expect(root.hasAttribute('data-hi-phone')).toBe(false)
 })
 
-it('分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；侧栏在右时排到后面', () => {
+it('分栏卡片在手机上按侧栏、主栏的顺序上下排，不显示拖动线', () => {
   const view = render(
     <SplitPanel side={<div>侧栏</div>}>
       <div>主栏</div>
@@ -86,6 +86,30 @@ it('分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；�
   )
   expect(panes).toEqual(['side', 'main'])
   expect(screen.queryByRole('separator')).toBeNull()
+})
+
+it.each([undefined, '工程步骤'])('跨过手机断点保留分栏中的编辑内容，折叠标题为 %s', (label) => {
+  const media = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', () => media)
+  render(
+    <SplitPanel side={<Input aria-label="过滤" />} phoneSideLabel={label}>
+      <Input aria-label="端口" />
+    </SplitPanel>,
+  )
+  const port = screen.getByLabelText('端口')
+  fireEvent.change(port, { target: { value: '8081' } })
+  fireEvent.change(screen.getByLabelText('过滤'), { target: { value: 'api' } })
+  for (const matches of [true, false]) {
+    act(() => {
+      media.matches = matches
+      media.dispatchEvent(new Event('change'))
+    })
+    expect(!!screen.queryByRole('separator')).toBe(!matches)
+    if (label && matches) fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(screen.getByLabelText('端口')).toBe(port)
+    expect((port as HTMLInputElement).value).toBe('8081')
+    expect((screen.getByLabelText('过滤') as HTMLInputElement).value).toBe('api')
+  }
 })
 
 it('工具栏在手机上：一行搜索框和“筛选”，筛选条件都在从底部升起的面板里，页面级操作放到底部操作栏', async () => {

@@ -56,6 +56,9 @@ describe('组件总览', () => {
     expect(rows).toHaveLength(24)
     expect(rows.at(-1)?.textContent).toContain('web-24')
     expect(rows.at(-1)?.getAttribute('aria-current')).toBe('true')
+    const note = screen.getByRole('textbox', { name: T.hostNote })
+    expect(note.getAttribute('placeholder')).toBe('web-24')
+    fireEvent.change(note, { target: { value: 'one' } })
     const search = screen.getByPlaceholderText(T.hostSearch)
     fireEvent.change(search, { target: { value: 'WEB-01' } })
     await waitFor(() => expect(list.getAllByRole('button')).toHaveLength(1))
@@ -64,6 +67,7 @@ describe('组件总览', () => {
     const all = list.getAllByRole('button')
     expect(all).toHaveLength(rows.length)
     expect(all[0].getAttribute('aria-current')).toBe('true')
+    expect((screen.getByPlaceholderText('web-01') as HTMLInputElement).value).toBe('')
     expect(all.at(-1)?.hasAttribute('aria-current')).toBe(false)
   })
 
