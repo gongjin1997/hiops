@@ -3,9 +3,11 @@ package version
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -97,17 +99,37 @@ func (s *ServiceSpec) deploymentTemplate() (bundledTemplate, error) {
 }
 
 // 引入时定下步骤、参数、安装动作与脚本登记的唯一对应关系。工程按绑定传入已确认的现场值。
-func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage, error) {
+func prepareBundle(ctx context.Context, raw []byte, m *ManifestV2, services []*ServiceSpec) error {
 	var tpl bundledTemplate
 	if httpx.StrictJSON(bytes.NewReader(raw), &tpl) != nil || len(tpl.Steps) == 0 {
-		return nil, errors.New("请提供模板对象和非空 steps，步骤使用 type 与 config")
+		return errors.New("请提供模板对象和非空 steps，步骤使用 type 与 config")
 	}
 	tpl.Name = strings.TrimSpace(tpl.Name)
+	if tpl.Version != "" && !contract.ValidVersion(tpl.Version) {
+		return errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
+	}
+	keys := slices.Collect(parameterKeys(raw))
+	for _, svc := range services {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		doc, err := tpl.forService(m, svc, keys)
+		if err != nil {
+			return fmt.Errorf("服务 %s，%w", svc.Name, err)
+		}
+		svc.TemplateDoc = doc
+	}
+	return nil
+}
+
+// 文件只解析一次。每个服务改写自己的脚本名、参数映射与安装动作。
+func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []string) (json.RawMessage, error) {
 	if tpl.Name == "" {
 		tpl.Name = m.Product + "-" + svc.Name
 	}
-	if tpl.Version != "" && !contract.ValidVersion(tpl.Version) {
-		return nil, errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
+	tpl.Steps = slices.Clone(tpl.Steps)
+	for i := range tpl.Steps {
+		tpl.Steps[i].Config = maps.Clone(tpl.Steps[i].Config)
 	}
 	visible := serviceParameters(m.Parameters, svc.Name, "host")
 	if err := tpl.parameters(m, svc, visible); err != nil {
@@ -181,7 +203,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 	if !graph.EndsAt(tpl.Steps[last].Key) {
 		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
-	for key := range parameterKeys(raw) {
+	for _, key := range keys {
 		if !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}

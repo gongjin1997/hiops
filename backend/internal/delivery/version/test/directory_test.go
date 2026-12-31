@@ -102,6 +102,8 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 		{"init.sql 缺失", map[string]string{"db/rollback.sql": "SELECT 1;"}},
 		{"无法识别", map[string]string{"api/deployment.yaml": directoryYAML, "api/other": "x"}},
 		{"install.sh", map[string]string{"api/app.jar": "x"}},
+		{"没有对应", map[string]string{"template.json": "{}", "api/deployment.yaml": directoryYAML}},
+		{"模板制品", map[string]string{"template.json": "{}", "api/app.jar": "x"}},
 		{"普通文件", map[string]string{"api/nested/install.sh": directoryScript}},
 		{"", map[string]string{"manifest-v2.json": "{", "api/deployment.yaml": directoryYAML}},
 		{"空文件", map[string]string{"api/app.jar": "", "api/install.sh": directoryScript}},
@@ -144,5 +146,41 @@ func TestDirectoryDetectsChangedArtifactPostgres(t *testing.T) {
 	var count int
 	if err := h.DB.QueryRow("SELECT count(*) FROM delivery_product_versions").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("versions=%d err=%v", count, err)
+	}
+}
+
+func TestDirectoryTemplateSelectionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const shared = `{"name":"通用安装","steps":[{"type":"script","config":{"scriptContent":"echo shared"}}]}`
+	const local = `{"name":"单独安装","steps":[{"type":"script","config":{"scriptContent":"echo local"}}]}`
+	sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{
+		"template.json": shared,
+		"api/app.jar":   "api", "api/deployment.yaml": directoryYAML,
+		"agent/app.jar": "agent", "agent/template.json": local,
+		"web/order.jar": "web", "web/install.sh": directoryScript,
+		"db/init.sql":            "SELECT 1;",
+		"worker/deployment.yaml": strings.Replace(directoryYAML, "api}", "worker}", 1),
+	})
+	var pv version.ProductVersion
+	h.API("POST", n06System+"/import", version.ImportRequest{SourcePath: directoryPath}, 201, &pv)
+	if len(pv.Templates) != 2 || pv.Templates["api"].Name != "通用安装" || pv.Templates["agent"].Name != "单独安装" || len(pv.Scripts) != 3 {
+		t.Fatalf("template selection: %v, scripts=%d", pv.Templates, len(pv.Scripts))
+	}
+	for _, s := range pv.Services {
+		want := map[string]string{"api": "template.json", "agent": "agent"}[s.Name]
+		if s.TemplateRef != want || s.Name == "api" && s.DeployMode != "dual" {
+			t.Fatalf("service %s: %q %s", s.Name, s.TemplateRef, s.DeployMode)
+		}
+	}
+	// An explicit manifest has the same service isolation but controls its references.
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "explicit", map[string]any{
+		"formatVersion": 2, "product": "orders", "name": "订单", "version": "2.0.0",
+		"services":    []map[string]any{{"name": "api", "app": "orders", "templateRef": "java"}, {"name": "worker", "app": "orders", "templateRef": "java"}},
+		"artifactory": []map[string]any{{"id": "art-java", "name": "common.json", "type": "template", "path": "common.json", "size": len(shared), "checksum_sha256": sampleproduct.Checksum(shared)}},
+	}, map[string]string{"common.json": shared})
+	var v version.ProductVersion
+	h.API("POST", n06System+"/import", version.ImportRequest{SourcePath: rel}, 201, &v)
+	if len(v.Artifacts) != 1 || len(v.Scripts) != 2 || v.Templates["api"].Name != "通用安装" || v.Templates["worker"].Name != "通用安装" || v.Scripts[0].Name == v.Scripts[1].Name {
+		t.Fatalf("shared template: %v, scripts=%d", v.Templates, len(v.Scripts))
 	}
 }

@@ -465,3 +465,68 @@ func TestProjectPlanningRevisionPostgres(t *testing.T) {
 	save(0, 1, 0, "outside")
 	review(true)
 }
+
+// Same template, file name and host. Only the script registration is shared.
+func TestProductTemplateSharedJarPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	marker := t.TempDir()
+	base := "/api/v1/environments/" + h.EnvID
+	const source = "portal/1.0.0"
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+cd "$HIOPS_ARTIFACT_DIR"
+test "$(cat app.jar)" = "$HIOPS_SERVICE"
+printf '%%s' "$PROFILE" >%q/"$HIOPS_SERVICE"
+`, marker)
+	template, err := json.Marshal(map[string]any{
+		"name": "Java 服务", "version": "1.0",
+		"parameters": []map[string]any{{"key": "PROFILE", "type": "string", "required": true}},
+		"steps":      []map[string]any{{"key": "launch", "type": "script", "name": "启动服务", "config": map[string]any{"scriptContent": script}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
+		"template.json": string(template), "gateway/app.jar": "gateway", "iam/app.jar": "iam",
+	})
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &pv)
+	if len(pv.Artifacts) != 3 || len(pv.Scripts) != 2 || len(pv.Parameters) != 2 || len(pv.Templates) != 2 {
+		t.Fatalf("files=%d scripts=%d parameters=%d templates=%d", len(pv.Artifacts), len(pv.Scripts), len(pv.Parameters), len(pv.Templates))
+	}
+	if err = os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	req := site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID}
+	names := []string{"gateway", "iam"}
+	for _, name := range names {
+		if pv.Templates[name].Name != "Java 服务" {
+			t.Fatalf("missing %s template", name)
+		}
+		req.Bindings = append(req.Bindings, site.ServiceBinding{ServiceName: name, Hosts: h.AgentNames(), TargetKind: "host", Replicas: 1})
+		req.Parameters = append(req.Parameters, site.ParamValueInput{Scope: "service", Service: name, Key: "PROFILE", Value: "config-" + name})
+	}
+	h.API("PUT", base+"/site/plan", req, 200, nil)
+	plan := makeRegressionPlan(t, h, pv, "shared", workflow.ScenarioDeploy)
+	h.API("POST", base+"/site/prechecks", site.RunPrecheckRequest{ProjectID: plan.ProjectID, VersionID: pv.ID}, 201, nil)
+	runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	result := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second)
+	if result.Status != workflow.StatusPendingAcceptance || len(result.PlanItems) != 2 {
+		t.Fatalf("project=%s items=%+v", result.Status, result.PlanItems)
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(marker, name))
+		if err != nil || string(data) != "config-"+name {
+			t.Errorf("wrong parameters for %s: %s %v", name, data, err)
+		}
+		it := findPlanItem(t, result.PlanItems, name, h.AgentNames()[0])
+		if it.ExecutionStatus != "succeeded" || it.TemplateRef != "template.json" || it.TemplateVersion != "1.0" {
+			t.Errorf("%s: %s %s %s", name, it.ExecutionStatus, it.TemplateRef, it.TemplateVersion)
+		}
+	}
+	var links, distinct int
+	if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT ops_script_id) FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID).Scan(&links, &distinct); err != nil || links != 2 || distinct != 1 {
+		t.Fatalf("registrations=%d links=%d: %v", distinct, links, err)
+	}
+	h.API("POST", base+"/delivery/projects/"+plan.ProjectID+"/actions/accept", map[string]any{}, 200, nil)
+}

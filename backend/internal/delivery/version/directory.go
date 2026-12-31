@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -18,6 +19,7 @@ import (
 )
 
 const defaultManifest = "manifest-v2.json"
+const directoryTemplate = "template.json"
 
 // 文件始终按清单解析。目录内已有清单时，读不到、内容有误或签名失效都不再猜测。
 func kitSource(root *os.Root, key string) (dir, file string, err error) {
@@ -48,18 +50,29 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 		return nil, httpx.Rejection("版本目录为空或不可读，请按服务创建子目录")
 	}
 	m := ManifestV2{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
+	shared := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == directoryTemplate && e.Type().IsRegular() })
 	for _, entry := range entries {
 		name := entry.Name()
+		if name == directoryTemplate && shared {
+			continue
+		}
 		if !entry.IsDir() || !versionStrPattern.MatchString(name) {
-			return nil, httpx.Rejection("版本目录只放服务子目录，服务名使用字母、数字、点、短横线和下划线。其他布局请提供 manifest-v2.json")
+			return nil, httpx.Rejection("版本目录只放服务子目录和可选的 template.json，服务名使用字母、数字、点、短横线和下划线。其他布局请提供 manifest-v2.json")
 		}
 		items, err := fs.ReadDir(root.FS(), name)
 		if err != nil {
 			return nil, httpx.Rejection(fmt.Sprintf("无法读取服务目录 %s", name))
 		}
-		if err = m.addServiceFiles(root, name, items); err != nil {
+		if err = m.addServiceFiles(root, name, items, shared); err != nil {
 			return nil, err
 		}
+	}
+	if shared {
+		if !slices.ContainsFunc(m.Services, func(s ServiceSpec) bool { return s.TemplateRef == directoryTemplate }) {
+			return nil, httpx.Rejection("版本目录里的 template.json 没有对应的 JAR 服务，请移除未使用的模板")
+		}
+		// 根目录的模板文件和同名服务目录不可能同时存在。
+		m.Artifactory = append(m.Artifactory, ArtifactEntry{ID: "art-" + directoryTemplate, Type: "template", Name: directoryTemplate, Path: directoryTemplate, Version: m.Version})
 	}
 	// 所有目录都确定后再读取大文件，核对阶段与实际搬运均使用固定大小的缓冲。
 	buf := make([]byte, artifactBufferSize)
@@ -76,7 +89,7 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 	return json.Marshal(m)
 }
 
-func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirEntry) error {
+func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirEntry, shared bool) error {
 	service := ServiceSpec{Name: name, App: m.Product}
 	reject := func(reason string) error {
 		return httpx.Rejection(fmt.Sprintf("服务 %s，%s。可整理目录或改用 manifest-v2.json", name, reason))
@@ -109,7 +122,7 @@ func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirE
 		default:
 			a := ArtifactEntry{Name: file, Path: key, ServiceName: name, Version: m.Version}
 			switch {
-			case file == "template.json":
+			case file == directoryTemplate:
 				service.TemplateRef = name
 				a.Type, a.ID = "template", "art-"+name
 			case strings.HasSuffix(file, ".jar") && len(file) > len(".jar"):
@@ -136,8 +149,11 @@ func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirE
 	case service.SQLRollbackFile != "":
 		return reject("rollback.sql 对应的 init.sql 缺失")
 	case host:
+		if jar && !install && service.TemplateRef == "" && shared {
+			service.TemplateRef = directoryTemplate
+		}
 		if !jar || (!install && service.TemplateRef == "") {
-			return reject("主机服务需一个 JAR，并提供 install.sh 或 template.json")
+			return reject("主机服务需一个 JAR，并提供 install.sh、本地或版本共用的 template.json")
 		}
 	case service.ContainerManifest == "":
 		return reject("缺少主机安装文件、deployment.yaml 或 init.sql")

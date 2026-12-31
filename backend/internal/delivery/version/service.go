@@ -325,7 +325,14 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 	if len(manifest.Artifactory) > 0 {
 		buf = make([]byte, artifactBufferSize)
 	}
-	artByID := make(map[string]int, len(manifest.Artifactory))
+	templates := make(map[string][]*ServiceSpec)
+	for i := range manifest.Services {
+		svc := &manifest.Services[i]
+		if svc.TemplateRef != "" {
+			ref := "art-" + svc.TemplateRef
+			templates[ref] = append(templates[ref], svc)
+		}
+	}
 	for i := range manifest.Artifactory {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -339,31 +346,21 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		if err := a.copyVerified(src, stage, artifactFile(i), buf); err != nil {
 			return err
 		}
-		artByID[a.ID] = i
-	}
-	// Template expansion can add inline scripts and parameter declarations.
-	for i := range manifest.Services {
-		svc := &manifest.Services[i]
-		if svc.TemplateRef == "" {
+		consumers := templates[a.ID]
+		if len(consumers) == 0 {
 			continue
 		}
-		idx, ok := artByID["art-"+svc.TemplateRef]
-		if !ok {
-			return httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
+		if a.Size > maxVersionFileBytes {
+			return httpx.Rejection(fmt.Sprintf("模板制品 %s 超过 8 MiB", a.ID))
 		}
-		if manifest.Artifactory[idx].Size > maxVersionFileBytes {
-			return httpx.Rejection(fmt.Sprintf("服务 %s 的模板超过 8 MiB", svc.Name))
-		}
-		raw, err := stage.ReadFile(artifactFile(idx))
+		raw, err := stage.ReadFile(artifactFile(i))
 		if err != nil {
-			return fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, err)
+			return fmt.Errorf("读取模板制品 %s 失败: %w", a.ID, err)
 		}
-		svc.TemplateDoc, err = prepareBundle(raw, manifest, svc)
-		if err != nil {
-			return httpx.Rejection(fmt.Sprintf("服务 %s 的模板 %s 无效，%s", svc.Name, svc.TemplateRef, err))
+		if err = prepareBundle(ctx, raw, manifest, consumers); err != nil {
+			return httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
 		}
 	}
-
 	return manifest.validateScriptRules()
 }
 

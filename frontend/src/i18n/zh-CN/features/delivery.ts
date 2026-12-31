@@ -588,8 +588,9 @@ export const delivery = {
     sourceLayout: '如何整理交付目录',
     sourceExamples: [
       '按产品编码、版本号、服务名逐层建目录，如 orders/1.0.0/api。上方填写到版本号即可。',
-      '主机部署放一个 JAR 和 install.sh 或 template.json。容器部署放 deployment.yaml。放在同一服务目录时，可在工程里选用主机或容器。',
-      '数据库单独建目录，如 orders/1.0.0/orders-db。放入 init.sql 和可选的 rollback.sql，使用同名的 PostgreSQL 连接。',
+      '主机部署每个服务放一个 JAR。多个服务可以共用版本目录里的 template.json。服务目录有 install.sh 或 template.json 时，优先用自己的。',
+      '容器部署放 deployment.yaml。同一服务也提供主机安装文件时，可在工程里选择部署方式。',
+      '数据库单独建目录，如 orders/1.0.0/orders-db。放入 init.sql 和可选的 rollback.sql，默认使用同名 PostgreSQL 连接，也可以在部署规划里选择。',
       '需要声明依赖、容器参数、升级来源或签名时，请在版本目录提供 manifest-v2.json。目录中有清单时只按清单引入。',
     ],
     publicKey: '签名公钥',

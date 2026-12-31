@@ -72,6 +72,7 @@ it('只填到版本目录即可引入，展开示例不改写草稿', async () =
   fireEvent.change(panel.getByLabelText(V.sourcePath), { target: { value: ' orders/1.0.0 ' } })
   fireEvent.click(panel.getByText(V.sourceLayout))
   expect(await panel.findByText(/deployment.yaml/)).toBeTruthy()
+  expect(panel.getByText(/共用版本目录里的 template\.json/)).toBeTruthy()
   expect(panel.getByText(/orders-db/)).toBeTruthy()
   expect(posts).toHaveLength(0)
   fireEvent.click(panel.getByRole('button', { name: V.startImport }))

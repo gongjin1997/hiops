@@ -302,7 +302,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Validate services and DAG dependencies (Decision D4).
-	templateRefs := make(map[string]bool)
 	installs := map[string]bool{}
 	for _, sc := range m.Scripts {
 		if manifestScriptAction(sc.Action) == "install" {
@@ -351,14 +350,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 				s.DeployMode = "host"
 			}
 		}
-		if s.TemplateRef != "" {
-			if !s.Supports("host") && !s.Supports("database") {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
-			}
-			if templateRefs[s.TemplateRef] {
-				return ManifestV2{}, "", false, httpx.Rejection("不同服务的模板参数作用域独立，请为各服务指定不同的 templateRef")
-			}
-			templateRefs[s.TemplateRef] = true
+		if s.TemplateRef != "" && !s.Supports("host") && !s.Supports("database") {
+			return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
 		}
 		for _, ref := range s.files() {
 			if ref.path != "" && !kitPath(ref.path) {
@@ -517,6 +510,11 @@ func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (Deploym
 	for i := range services {
 		svc := &services[i]
 		byService[svc.Name] = svc
+		if svc.TemplateRef != "" {
+			if _, ok := files["art-"+svc.TemplateRef]; !ok {
+				return DeploymentIndex{}, httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
+			}
+		}
 		stages := svc.Supports("host")
 		seen := make(map[string]bool, len(svc.ArtifactRefs))
 		for _, ref := range svc.ArtifactRefs {
