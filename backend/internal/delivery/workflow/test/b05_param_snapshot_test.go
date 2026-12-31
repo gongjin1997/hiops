@@ -543,6 +543,11 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		if it.Action == workflow.ActionSkip {
 			continue
 		}
+		var logID string
+		err := h.DB.QueryRowContext(ctx, `SELECT id FROM exec_targets WHERE run_id=$1 AND step_id=$2 AND target_key=$3 AND service_name=$4`, it.ExecutionID, it.ExecutionStepID, it.TargetKey, it.ServiceName).Scan(&logID)
+		if err != nil || it.LogTargetID != logID || len(it.Attempts) != 0 {
+			t.Errorf("report target for %s/%s = %q want %q, attempts=%d err=%v", it.ServiceName, it.TargetKey, it.LogTargetID, logID, len(it.Attempts), err)
+		}
 		want := oldSnapID
 		if it.ServiceName == "cfg-core" && it.TargetKey == h.Agents[0].Name {
 			want = retried.ParamSnapshotID

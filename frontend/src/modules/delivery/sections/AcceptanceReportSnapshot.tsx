@@ -7,7 +7,7 @@ import { enc } from '@/lib/request/client'
 import { useScenarios, acceptanceReportUrl, type AcceptanceReport, type StepWaiver } from '../api'
 import { planRows, type PlanRow, acceptanceVersion } from '../util'
 import { Link } from '@/lib/router'
-import { planServices } from '../planLinks'
+import { planServices, usePlanLog } from '../planLinks'
 import { planItemExpansion } from './PlanItemDetails'
 import { planColumns } from './PlanPreview'
 import {
@@ -87,6 +87,7 @@ export function AcceptanceReportView({
   context?: DescItem[]
 }) {
   const { envId: env, projectId } = report
+  const logFor = usePlanLog(env)
   const items = planRows({ id: projectId, envId: env, planItems: report.snapshot?.items })
   const waivers = report.snapshot?.waivers ?? []
   const links = (
@@ -120,12 +121,10 @@ export function AcceptanceReportView({
       key: 'log',
       title: D.run.log,
       width: 64,
-      render: (_, r) =>
-        r.executionId ? (
-          <NameLink to={envHref(env, `ops/runs/${enc(r.executionId)}`)}>{D.run.log}</NameLink>
-        ) : (
-          msg.common.empty
-        ),
+      render: (_, r) => {
+        const to = logFor(r)
+        return to ? <NameLink to={to}>{D.run.log}</NameLink> : msg.common.empty
+      },
     },
   ]
 

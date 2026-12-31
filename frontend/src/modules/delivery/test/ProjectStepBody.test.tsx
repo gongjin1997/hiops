@@ -115,7 +115,7 @@ function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = tru
   )
   client.setQueryData(authKeys.navigation('lab'), {
     permissions: canExec
-      ? ['delivery.project:execute', 'delivery.param:read']
+      ? ['delivery.project:execute', 'delivery.param:read', 'ops.record:read']
       : ['delivery.project:read', 'delivery.param:read'],
   })
   client.setQueryData(deliveryKeys.project('lab', 'p1'), data)
@@ -433,6 +433,34 @@ describe('交付工程现场规划', () => {
 })
 
 describe('交付工程计划项', () => {
+  it.each([true, false])('按实例定位原执行的日志，读取权限为 %s', (allowed) => {
+    renderProject(
+      project([
+        item('api', {
+          executionStatus: 'succeeded',
+          executionId: 'first-run',
+          logTargetId: 'target:1',
+        }),
+        item('retry', {
+          executionStatus: 'failed',
+          executionId: 'second-run',
+          logTargetId: 'prepare',
+        }),
+        item('unknown', { executionStatus: 'succeeded', executionId: 'first-run' }),
+      ]),
+      'deploy_run',
+      allowed,
+    )
+    const href = (name: RegExp) =>
+      within(row(name)).queryByRole('link', { name: '日志' })?.getAttribute('href')
+    expect(href(/node-api/)).toBe(
+      allowed ? '/console/env/lab/ops/runs/first-run?target=target%3A1' : undefined,
+    )
+    expect(href(/node-retry/)).toBe(
+      allowed ? '/console/env/lab/ops/runs/second-run?target=prepare' : undefined,
+    )
+    expect(href(/node-unknown/)).toBeUndefined()
+  })
   it('手机先展示当前步骤与各行耗时，展开后可以选择其他步骤', () => {
     stubPhone()
     renderProject(
@@ -1697,6 +1725,7 @@ describe('验收步骤报告同版本关联回读', () => {
                 executionStatus: 'succeeded',
                 checkStatus: 'passed',
                 executionId: 'exec-run-9',
+                logTargetId: 'exec-target-9',
               }),
             ],
           },
@@ -1729,7 +1758,7 @@ describe('验收步骤报告同版本关联回读', () => {
       '/console/env/lab/delivery/versions/target/instances?service=web',
     )
     expect(screen.getByRole('link', { name: '日志' }).getAttribute('href')).toBe(
-      '/console/env/lab/ops/runs/exec-run-9',
+      '/console/env/lab/ops/runs/exec-run-9?target=exec-target-9',
     )
     fireEvent.click(screen.getByRole('button', { name: /展开计划明细/ }))
     expect(await screen.findByText('tpl-v9')).toBeTruthy()

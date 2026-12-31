@@ -225,6 +225,7 @@ type PlanItem struct {
 	ExecutionID            string               `json:"executionId,omitempty" label:"内核执行编号"`
 	ParamSnapshotID        string               `json:"paramSnapshotId,omitempty" label:"本实例实际下发的参数快照编号"`
 	ExecutionStepID        string               `json:"executionStepId,omitempty" label:"内核步骤编号"`
+	LogTargetID            string               `json:"logTargetId,omitempty" label:"实例日志的执行目标编号"`
 	AttemptCount           int                  `json:"attemptCount" label:"尝试次数"`
 	PendingPrerequisite    *PendingPrerequisite `json:"pendingPrerequisite,omitempty" label:"当前待核对的前置步骤"`
 	Waived                 bool                 `json:"waived" label:"是否豁免"`

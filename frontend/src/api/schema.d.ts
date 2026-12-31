@@ -2818,6 +2818,7 @@ export interface PlanItem {
   fromVersion?: string;
   id: string;
   lastError?: string;
+  logTargetId?: string;
   manifestRevisionId?: string;
   manualRollback?: boolean;
   paramSnapshotId?: string;

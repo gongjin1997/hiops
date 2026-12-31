@@ -263,6 +263,9 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 			t.Fatalf("project: items=%d err=%v", len(p.PlanItems), err)
 		}
 		attempts := p.PlanItems[0].Attempts
+		if got := p.PlanItems[0].LogTargetID; want == 0 && got != "" || want > 0 && got != "t" {
+			t.Errorf("linked log to %q for %d matching attempts", got, want)
+		}
 		if len(attempts) != want || (want == 1 && attempts[0].Message != "test-attempt") {
 			t.Errorf("attempts=%d want %d", len(attempts), want)
 		}
@@ -280,6 +283,10 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	}
 	reject()
 	planExec(t, h.DB, "UPDATE exec_targets SET target_key='host:h'")
+	reject()
+	planExec(t, h.DB, "UPDATE exec_targets SET service_name='other'")
+	reject()
+	planExec(t, h.DB, "UPDATE exec_targets SET service_name='svc'")
 	read(1)
 	planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other'")
 	reject()
@@ -558,10 +565,10 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 		}
 		for _, it := range p.PlanItems {
 			if it.ID == "stage-1" {
-				if it.PendingPrerequisite == nil || it.PendingPrerequisite.Count != 2 || it.PendingPrerequisite.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
+				if it.LogTargetID != "stage-1" || it.PendingPrerequisite == nil || it.PendingPrerequisite.Count != 2 || it.PendingPrerequisite.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
 					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingPrerequisite, len(it.Attempts))
 				}
-			} else if it.PendingPrerequisite != nil || len(it.Attempts) != 0 {
+			} else if it.LogTargetID != "" || it.PendingPrerequisite != nil || len(it.Attempts) != 0 {
 				t.Fatal("stale run inherited a receipt")
 			}
 		}
@@ -622,6 +629,30 @@ func TestDeliveryPreparationResolutionPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryTransferLogTargetPostgres(t *testing.T) {
+	h := seedPendingPrerequisites(t)
+	check := func(want string) {
+		t.Helper()
+		p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
+		if err != nil || len(p.PlanItems) != 1 || p.PlanItems[0].LogTargetID != want || len(p.PlanItems[0].Attempts) != 0 {
+			t.Fatalf("expected log for %s without a script attempt, items=%+v err=%v", want, p.PlanItems, err)
+		}
+	}
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed';
+        UPDATE exec_targets SET status='failed' WHERE id='stage-1'`)
+	check("target-2") // 另一份文件尚待核对。
+	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='target-2'`)
+	check("stage-1")
+	planExec(t, h.DB, `UPDATE exec_targets SET status='running' WHERE id='stage-1';
+        UPDATE delivery_v2_plan_items SET execution_status='running'`)
+	check("stage-1")
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='other' WHERE id='stage-1'`)
+	check("script")
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='svc' WHERE id='stage-1';
+        UPDATE exec_steps SET depends_on='[]' WHERE id='deploy'`)
+	check("script")
+}
+
 func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 	h := seedPendingPrerequisites(t)
 	const id = "stage-1"
@@ -634,6 +665,9 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 			t.Fatal("plan item missing")
 		}
 		got := detail.PlanItems[0].PendingPrerequisite
+		if wantID != "" && detail.PlanItems[0].LogTargetID != wantID {
+			t.Fatalf("linked wrong prerequisite log, expected %s", wantID)
+		}
 		if wantID == "" && got == nil {
 			return
 		}

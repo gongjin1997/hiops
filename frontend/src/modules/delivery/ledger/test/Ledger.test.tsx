@@ -31,7 +31,7 @@ const page = (name: string, env?: string, nextCursor?: string) =>
   Response.json({ items: [row(name, env)], nextCursor })
 const navigation = (environmentId: string, admin = true) => ({
   environmentId,
-  permissions: [read, platform],
+  permissions: [read, platform, 'ops.record:read'],
   platformPermissions: admin ? [platform] : [],
 })
 const actor = (id: string, admin = true) => ({
@@ -256,6 +256,7 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
           executionStatus: 'succeeded',
           checkStatus: 'passed',
           executionId: 'run-exec-1',
+          logTargetId: 'ledger-target',
           attemptCount: 1,
           waived: false,
           durationMs: 1200,
@@ -296,7 +297,9 @@ it('台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
   expect(screen.getByText('orders-api')).toBeTruthy()
   expect(screen.getByText('host-01')).toBeTruthy()
   const logLink = screen.getByRole('link', { name: '日志' })
-  expect(logLink.getAttribute('href')).toBe('/console/env/main/ops/runs/run-exec-1')
+  expect(logLink.getAttribute('href')).toBe(
+    '/console/env/main/ops/runs/run-exec-1?target=ledger-target',
+  )
   fireEvent.click(screen.getByRole('button', { name: /展开计划明细/ }))
   expect(await screen.findByText('tpl-v2.3')).toBeTruthy()
   expect(screen.getByText('tpl-orders')).toBeTruthy()

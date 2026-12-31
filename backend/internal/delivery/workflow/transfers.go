@@ -36,6 +36,15 @@ type PendingPrerequisite struct {
 	Count        int    `json:"count" label:"待核对步骤数"`
 }
 
+const prerequisiteTargetsFrom = `
+ FROM exec_steps s
+ JOIN exec_runs r ON r.id=s.run_id
+ JOIN exec_steps stage ON stage.run_id=s.run_id AND ` + hostPrerequisiteSQL + `
+   AND s.depends_on ? stage.step_key
+ JOIN exec_targets t ON t.step_id=stage.id AND t.run_id=stage.run_id
+ WHERE s.id=ANY($1::text[]) AND s.executor_type='script' AND r.environment_id=$2
+   AND r.kind='delivery_plan' AND r.source_ref=$3 AND t.target_kind='host'`
+
 // The plan item stays bound to its script throughout staging. A transfer
 // decision targets one direct prerequisite, never that unsent script. Use
 // the same order for the detail, the preflight and the locked command.
@@ -46,13 +55,7 @@ const pendingPrerequisiteTargets = `
    coalesce(stage.input_json->>'filename','') AS filename,t.status,
    coalesce(nullif(t.error_message,''),stage.error_message,'') AS message,
    count(*) OVER (PARTITION BY s.id,t.target_kind,t.target_key,t.service_name) AS total
- FROM exec_steps s
- JOIN exec_runs r ON r.id=s.run_id
- JOIN exec_steps stage ON stage.run_id=s.run_id AND ` + hostPrerequisiteSQL + `
-   AND s.depends_on ? stage.step_key
- JOIN exec_targets t ON t.step_id=stage.id AND t.run_id=stage.run_id
- WHERE s.id=ANY($1::text[]) AND s.executor_type='script' AND r.environment_id=$2
-   AND r.kind='delivery_plan' AND r.source_ref=$3 AND t.target_kind='host'
+` + prerequisiteTargetsFrom + `
    AND t.status IN ('unconfirmed','manual_intervention')
  ORDER BY s.id,t.target_kind,t.target_key,t.service_name,stage.position,stage.id,t.id`
 

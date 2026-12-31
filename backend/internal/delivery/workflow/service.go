@@ -460,7 +460,7 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	if err != nil {
 		return err
 	}
-	if err := populatePlanItemAttempts(ctx, q, proj.EnvID, proj.ID, items); err != nil {
+	if err := populatePlanExecution(ctx, q, proj.EnvID, proj.ID, items, true); err != nil {
 		return err
 	}
 	waivers, err := loadWaiversWith(ctx, q, proj.EnvID, proj.ID)
@@ -784,26 +784,51 @@ func indexPlanItems(items []PlanItem, include func(*PlanItem) bool) (pq.StringAr
 	return slices.Collect(maps.Keys(steps)), targets
 }
 
-func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
+// 详情和验收都指向实例自身的执行。下发或准备受阻时日志定位到前置目标，
+// 尝试记录和人工操作仍绑定原部署步骤。验收只封存目标编号，不复制执行输出。
+func populatePlanExecution(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem, attempts bool) error {
 	steps, targets := indexPlanItems(items, nil)
 	if len(steps) == 0 {
 		return nil
 	}
+	var staging pq.StringArray
+	for _, it := range items {
+		if it.TargetKind == execution.TargetHost && it.ExecutionStepID != "" &&
+			(it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusCancelled || it.ExecutionStatus == execution.StatusRunning) {
+			staging = append(staging, it.ExecutionStepID)
+		}
+	}
 	return store.EachRow(ctx, q, func(row *sql.Rows) error {
 		var key planBinding
+		var target string
+		var started *time.Time
 		var att PlanItemAttempt
-		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &key.service, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &key.service, &target, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &started, &att.FinishedAt); err != nil {
 			return err
 		}
 		if it := targets[key]; it != nil {
-			it.Attempts = append(it.Attempts, att)
+			it.LogTargetID = target
+			if p := it.PendingPrerequisite; p != nil {
+				it.LogTargetID = p.TargetID
+			}
+			if started != nil {
+				att.StartedAt = *started
+				it.Attempts = append(it.Attempts, att)
+			}
 		}
 		return nil
-	}, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
- SELECT t.run_id,t.step_id,t.target_kind,t.target_key,t.service_name,
-        a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at
- FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
- ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID)
+	}, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`), active AS (
+ SELECT DISTINCT ON (s.id,t.target_key,t.service_name) s.id AS script,t.target_key,t.service_name,t.id
+ `+prerequisiteTargetsFrom+`
+   AND s.id=ANY($5::text[]) AND t.status IN ('failed','running')
+ ORDER BY s.id,t.target_key,t.service_name,t.status='failed' DESC,stage.position,stage.id,t.id
+ )
+ SELECT t.run_id,t.step_id,t.target_kind,t.target_key,t.service_name,coalesce(x.id,t.id),
+        coalesce(a.attempt_no,0),coalesce(a.status,''),coalesce(a.external_ref,''),coalesce(a.message,''),a.started_at,a.finished_at
+ FROM targets t LEFT JOIN active x ON t.attempt_count=0 AND t.target_kind='host' AND x.script=t.step_id
+   AND x.target_key=t.target_key AND x.service_name=t.service_name
+ LEFT JOIN exec_attempts a ON $4 AND a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
+ ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID, attempts, staging)
 }
 
 // ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
@@ -1016,6 +1041,9 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
+	if err := populatePlanExecution(ctx, tx, envID, projectID, items, false); err != nil {
+		return AcceptanceReport{}, err
+	}
 	redactedParams, err := snapshotParamsTx(ctx, tx, proj, items, true)
 	if err != nil {
 		return AcceptanceReport{}, err

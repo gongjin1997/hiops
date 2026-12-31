@@ -9,7 +9,7 @@ import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { serviceHref } from '@/lib/env/product'
-import { planServices } from '../planLinks'
+import { planServices, usePlanLog } from '../planLinks'
 import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
@@ -24,7 +24,6 @@ import { ProjectPlanning } from './PlanWorkspace'
 import { planItemExpansion } from './PlanItemDetails'
 import { StepActions } from './StepActions'
 import { VersionPrecheck } from './VersionPrecheck'
-import { enc } from '@/lib/request/client'
 import {
   deliveryKeys,
   executeProjectAction,
@@ -385,6 +384,7 @@ function DeployRunStep({
 }: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem'>) {
   const [, setParams] = useSearchParams()
   const marker = useId()
+  const logFor = usePlanLog(env)
   const navigate = useNavigate()
   const [view, setView] = useState<'table' | 'hex'>('table')
   const [hidden, setHidden] = useState<string[]>([])
@@ -448,28 +448,25 @@ function DeployRunStep({
     [],
   )
   // 等人核对的那几步排在日志前面，不收进“更多”
-  const rowActions = (r: PlanRow): (RowActionDef | false | undefined)[] => [
-    actionFor(r, 'reconcile'),
-    actionFor(r, 'confirm-succeeded'),
-    actionFor(r, 'confirm-removed'),
-    r.executionId
-      ? {
-          key: 'log',
-          label: D.run.log,
-          onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? '')}`)),
-        }
-      : false,
-    (r.attempts?.length ?? 0) > 0
-      ? {
-          key: 'attempts',
-          label: D.detail.attemptsAction,
-          onClick: () => setAttemptsItem(r),
-        }
-      : false,
-    actionFor(r, 'abandon-item'),
-    actionFor(r, 'skip'),
-    actionFor(r, 'waive'),
-  ]
+  const rowActions = (r: PlanRow): (RowActionDef | false | undefined)[] => {
+    const to = logFor(r)
+    return [
+      actionFor(r, 'reconcile'),
+      actionFor(r, 'confirm-succeeded'),
+      actionFor(r, 'confirm-removed'),
+      to ? { key: 'log', label: D.run.log, to } : false,
+      (r.attempts?.length ?? 0) > 0
+        ? {
+            key: 'attempts',
+            label: D.detail.attemptsAction,
+            onClick: () => setAttemptsItem(r),
+          }
+        : false,
+      actionFor(r, 'abandon-item'),
+      actionFor(r, 'skip'),
+      actionFor(r, 'waive'),
+    ]
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -507,7 +504,8 @@ function DeployRunStep({
         }))}
         onSelect={(id) => {
           const item = failures.find((r) => r.id === id)
-          if (item?.executionId) navigate(envHref(env, `ops/runs/${enc(item.executionId)}`))
+          const to = item && logFor(item)
+          if (to) navigate(to)
           else if (item?.attempts?.length) setAttemptsItem(item)
           else setState('err')
         }}

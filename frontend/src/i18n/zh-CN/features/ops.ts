@@ -121,6 +121,8 @@ export const ops = {
     noMatch: '未找到匹配的执行记录',
     detailPage: {
       progressTitle: '执行进度',
+      targetMissing: '这次执行中找不到指定的目标，无法显示它的日志。',
+      showRun: '查看整次执行',
       phoneTargets: '执行信息与目标',
       targetsTitle: '目标',
       facts: {

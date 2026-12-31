@@ -68,6 +68,7 @@ function mount(
   control = 'deploy.stack:execute',
   envClass = 'staging',
   access: string[] = [],
+  search = '',
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -93,7 +94,7 @@ function mount(
     throw new Error(input)
   })
   const router = createMemoryRouter([{ path: '/console/env/:env/ops/*', element: <Component /> }], {
-    initialEntries: ['/console/env/lab/ops/runs/r'],
+    initialEntries: ['/console/env/lab/ops/runs/r' + search],
   })
   const view = render(
     <TestShell>
@@ -104,7 +105,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { ...view, reads, posts, bodies, client }
+  return { ...view, reads, posts, bodies, client, router }
 }
 
 afterEach(() => {
@@ -296,6 +297,64 @@ it('待核对时每三秒刷新，迟到回执撤下人工操作和已开的确�
   expect(reads).toHaveLength(2)
   expect(reads.every((r) => r.signal)).toBe(true)
   expect(posts).toEqual([])
+})
+
+it('同一主机两个步骤的日志按链接定位，切换目标保留其余查询条件', async () => {
+  const detail = run('failed')
+  const step = detail.steps![0]!
+  const first = step.targets![0]!
+  first.output = { message: '下发日志' }
+  detail.steps!.push({
+    ...step,
+    id: 's2',
+    position: 1,
+    name: '安装',
+    stepKey: 'install',
+    status: 'succeeded',
+    targets: [
+      {
+        ...first,
+        id: 't:2',
+        stepId: 's2',
+        status: 'succeeded',
+        errorMessage: undefined,
+        output: { message: '安装日志' },
+      },
+    ],
+  })
+  const { router, posts } = mount(detail, undefined, undefined, [], '?trace=1&target=t%3A2')
+  expect(await screen.findByText('安装日志')).toBeTruthy()
+  expect(screen.queryByText('下发日志')).toBeNull()
+  const buttons = screen.getAllByRole('button', { name: 'node-1' })
+  expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(buttons[0]!)
+  expect(await screen.findByText('下发日志')).toBeTruthy()
+  expect(router.state.location.search).toBe('?trace=1&target=t')
+  expect(router.state.historyAction).toBe('REPLACE')
+  expect(posts).toEqual([])
+})
+
+it('目标失效时不展示另一条回执，明确选择整次执行才恢复默认目标', async () => {
+  const detail = run('succeeded')
+  detail.steps![0]!.targets![0]!.output = { message: '默认目标日志' }
+  const { router } = mount(detail, undefined, undefined, [], '?target=missing')
+  const action = await screen.findByRole('button', { name: '查看整次执行' })
+  expect(screen.queryByText('默认目标日志')).toBeNull()
+  fireEvent.click(action)
+  expect(await screen.findByText('默认目标日志')).toBeTruthy()
+  expect(router.state.location.search).toBe('')
+})
+
+it.each([
+  '?target=',
+  '?target=t&target=t',
+  '?target=t&source=ops_job',
+  '?target=..',
+  '?target=a%2Fb',
+])('不读取含糊的执行地址 %s', async (search) => {
+  const { reads } = mount(run('failed'), undefined, undefined, [], search)
+  await act(async () => {})
+  expect(reads).toEqual([])
 })
 
 it('点左栏的目标，右栏换成它的事实和输出；输出按终端颜色显示', async () => {

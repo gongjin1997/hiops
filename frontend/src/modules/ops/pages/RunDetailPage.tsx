@@ -1,6 +1,6 @@
 // 执行记录详情（页面设计「执行记录」，执行详情模式）：左栏对象摘要和目标列表，右栏执行进度、所选目标的信息和输出；
 // 支持终止、重试，以及待核对目标的重新核对、人工确认成功和放弃。文件收集的右栏是逐机回执和下载。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useLocation, useParams, useSearchParams } from '@/lib/router'
 
@@ -71,7 +71,14 @@ export function RunDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [params] = useSearchParams()
   const sources = params.getAll('source')
-  if (!id || !validRunId(id) || sources.length > 1) return <NotFound />
+  const targets = params.getAll('target')
+  if (
+    !id ||
+    !validRunId(id) ||
+    sources.length + targets.length > 1 ||
+    (targets.length && !validRunId(targets[0]!))
+  )
+    return <NotFound />
   if (!sources.length) return <KernelDetail key={JSON.stringify([env, id])} env={env} id={id} />
   const source = sources[0]
   if (source === 'check') {
@@ -101,7 +108,14 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     stepId?: string
     attempt?: number
   } | null>(null)
-  const [picked, setPicked] = useState<string>()
+  const [params, setParams] = useSearchParams()
+  const picked = params.get('target') ?? undefined
+  const setPicked = (target?: string) => {
+    const next = new URLSearchParams(params)
+    if (target) next.set('target', target)
+    else next.delete('target')
+    setParams(next, { replace: true, state: location.state })
+  }
 
   const act = useAction(
     ({
@@ -146,6 +160,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     (modal.action === 'cancel'
       ? running
       : canResolve &&
+        (!picked || picked === modal.targetId) &&
         steps.some(
           (st) =>
             st.id === modal.stepId &&
@@ -190,6 +205,20 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting ? [] : steps,
     picked,
   )
+  if (picked && active?.target.id !== picked) {
+    return (
+      <Notice
+        type="warning"
+        action={
+          <Button size="sm" variant="outline" onClick={() => setPicked()}>
+            {D.showRun}
+          </Button>
+        }
+      >
+        {D.targetMissing}
+      </Notice>
+    )
+  }
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
     if (!canControl || !needsResolution(r.status)) return options
@@ -493,6 +522,10 @@ function TargetList({
   active?: string
   choose: (id: string) => void
 }) {
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [active])
   const cols: Column<KernelRunTarget>[] = [
     {
       key: 'name',
@@ -515,7 +548,7 @@ function TargetList({
   const total = steps.reduce((n, st) => n + (st.targets?.length ?? 0), 0)
   if (!total) return <span className="text-muted-foreground">{D.noTargets}</span>
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={list} className="flex flex-col gap-4">
       {steps
         .filter((st) => st.targets?.length)
         .map((st) => (
