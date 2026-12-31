@@ -1,7 +1,7 @@
 import { candidates as T } from '@/i18n/zh-CN/features/candidates'
 import { usePermissions } from '@/lib/auth'
 import { Form, RemoteSelect } from '@/kit'
-import { accessError, readApplications, type Selection } from './api'
+import { accessError, applicationKey, readApplications, type Selection } from './api'
 
 type Binding = {
   label: string
@@ -54,7 +54,7 @@ function Field({
   return (
     <RemoteSelect
       id={id}
-      queryKey={[env, 'candidates', 'application']}
+      queryKey={applicationKey(env)}
       fetchPage={(q, cursor, signal) => readApplications(env, q, cursor, signal)}
       deniedText={accessError}
       disabled={disabled}

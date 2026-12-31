@@ -37,7 +37,13 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 const M = msg.admin.env.members
 const C = msg.admin.common
 const fail = (status: number) => Response.json({ error: { message: 'private-error' } }, { status })
-type Read = { path: string; method: string; signal?: AbortSignal | null; body?: BodyInit | null }
+type Read = {
+  path: string
+  cursor: string | null
+  method: string
+  signal?: AbortSignal | null
+  body?: BodyInit | null
+}
 const calls: Read[] = []
 
 function mount(
@@ -56,8 +62,15 @@ function mount(
   client.setQueryData(authKeys.navigation('a'), nav)
   client.setQueryData(authKeys.navigation('b'), grant('b'))
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
-    const path = new URL(input, 'http://localhost').pathname
-    const call = { path, method: init.method!, signal: init.signal, body: init.body }
+    const url = new URL(input, 'http://localhost')
+    const path = url.pathname
+    const call = {
+      path,
+      cursor: url.searchParams.get('cursor'),
+      method: init.method!,
+      signal: init.signal,
+      body: init.body,
+    }
     calls.push(call)
     const custom = reply?.(call)
     if (custom) return custom
@@ -260,22 +273,54 @@ it('错属的查找结果不能转为可保存账号', async () => {
   expect(calls.every((c) => c.method === 'GET')).toBe(true)
 })
 
-const settings = (id: string) => `/api/v1/environments/${id}/settings`
+const applications = (id: string) => `/api/v1/environments/${id}/applications`
 const releaseGrant = (id: string) => ({
   ...grant(id),
   permissions: ['env.settings:write'],
   envPermissions: ['env.settings:write'],
 })
 const data = (env: string) => ({
-  applications: [
-    { slug: 'same', name: env + '应用', description: '', revision: 1, archived: false },
-  ],
+  items: [{ id: 'same', name: env + '应用', description: '', revision: 1, disabled: false }],
 })
 const E = msg.admin.env
 
-it('管理级直达应用分区，只请求本环境设置', async () => {
+it('翻页后编辑归档的应用，只提交第二页记录的标识、状态和修订号', async () => {
+  const second = { id: 'second', name: '乙应用', description: '', disabled: true, revision: 7 }
+  const path = applications('a')
   mount(
-    (c) => (c.path === settings('a') ? Response.json(data('甲')) : undefined),
+    (c) => {
+      if (c.path === path)
+        return Response.json(
+          c.cursor === 'next' ? { items: [second] } : { ...data('甲'), nextCursor: 'next' },
+        )
+      if (c.path === path + '/second' && c.method === 'PUT')
+        return Response.json({ slug: 'second', name: '新名称', archived: true, revision: 8 })
+    },
+    releaseGrant('a'),
+    'apps',
+  )
+  await screen.findByText('甲应用')
+  await click('下一页')
+  await screen.findByText(second.name)
+  expect(screen.queryByText('甲应用')).toBeNull()
+  await click(C.edit)
+  const box = within(await screen.findByRole('dialog'))
+  fireEvent.change(box.getByLabelText(E.apps.nameLabel), { target: { value: '新名称' } })
+  await click(C.save)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const writes = calls.filter((c) => c.method === 'PUT')
+  expect(writes.map((c) => c.path)).toEqual([path + '/second'])
+  expect(JSON.parse(String(writes[0].body))).toEqual({
+    name: '新名称',
+    description: '',
+    archived: true,
+    revision: 7,
+  })
+})
+
+it('管理级直达应用分区，只请求本环境应用', async () => {
+  mount(
+    (c) => (c.path === applications('a') ? Response.json(data('甲')) : undefined),
     releaseGrant('a'),
     'apps',
   )
@@ -284,7 +329,7 @@ it('管理级直达应用分区，只请求本环境设置', async () => {
   expect(screen.queryByText(E.sections.members)).toBeNull()
   await click(E.apps.add)
   await screen.findByRole('dialog')
-  expect(calls.every((c) => c.path === settings('a') && c.method === 'GET')).toBe(true)
+  expect(calls.every((c) => c.path === applications('a') && c.method === 'GET')).toBe(true)
 })
 
 it.each([
@@ -313,33 +358,33 @@ it('同标识跨环境切换只显示新环境，旧环境迟回不得覆盖', a
   })
   const { client, router } = mount(
     (c) =>
-      c.path === settings('a')
+      c.path === applications('a')
         ? slow
-        : c.path === settings('b')
+        : c.path === applications('b')
           ? Response.json(data('乙'))
           : undefined,
     releaseGrant('a'),
     'apps',
   )
-  await waitFor(() => expect(calls.some((c) => c.path === settings('a'))).toBe(true))
+  await waitFor(() => expect(calls.some((c) => c.path === applications('a'))).toBe(true))
   act(() => {
     client.setQueryData(authKeys.navigation('b'), releaseGrant('b'))
   })
   await act(() => router.navigate('/console/admin/environments/b/apps'))
   await screen.findByText('乙应用')
-  expect(calls.find((c) => c.path === settings('a'))?.signal?.aborted).toBe(true)
+  expect(calls.find((c) => c.path === applications('a'))?.signal?.aborted).toBe(true)
   await act(async () => {
     finish(Response.json(data('甲')))
     await slow
   })
   expect(screen.queryByText('甲应用')).toBeNull()
   expect(screen.getByText('乙应用')).toBeTruthy()
-  expect(calls.map((c) => c.path)).toEqual([settings('a'), settings('b')])
+  expect(calls.map((c) => c.path)).toEqual([applications('a'), applications('b')])
 })
 
 it.each(['降级', '移出环境', '换到无权环境'])('%s 时卸载原应用列表和归档确认', async (change) => {
   const { client, router } = mount(
-    (c) => (c.path === settings('a') ? Response.json(data('甲')) : undefined),
+    (c) => (c.path === applications('a') ? Response.json(data('甲')) : undefined),
     releaseGrant('a'),
     'apps',
   )
@@ -359,14 +404,14 @@ it.each(['降级', '移出环境', '换到无权环境'])('%s 时卸载原应用
   await screen.findByText(msg.shell.states.forbiddenBlockTitle)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('甲应用')).toBeNull()
-  expect(calls.map((c) => c.path)).toEqual([settings('a')])
+  expect(calls.map((c) => c.path)).toEqual([applications('a')])
 })
 
 it('重开应用抽屉清除上次失败提示，保存只刷新本环境的候选', async () => {
   let failed = true
   const { client } = mount(
     (c) => {
-      if (c.path === settings('a')) return Response.json(data('甲'))
+      if (c.path === applications('a')) return Response.json(data('甲'))
       if (c.path === '/api/v1/environments/a/applications/another')
         return failed
           ? Response.json({ error: { message: '标识已存在' } }, { status: 409 })
@@ -409,7 +454,7 @@ it('平台读权限沿用原详情和分区，读取权限不产生编辑入口'
   act(() => {
     client.setQueryData(adminKeys.env('a'), { id: 'a', name: '甲区', class: 'staging' })
     client.setQueryData(clusterKey('a'), { enabled: false })
-    client.setQueryData(adminKeys.envSettings('a'), data('甲'))
+    client.setQueryData(adminKeys.applications('a'), data('甲'))
     client.setQueryData(authKeys.me, { user: { ...me.user, isAdmin: true } })
     client.setQueryData(authKeys.navigation('a'), {
       environmentId: 'a',

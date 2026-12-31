@@ -15,6 +15,8 @@ export function accessError(error: unknown) {
   if (error.status === 404) return msg.shell.states.envGoneTitle
 }
 
+export const applicationKey = (env: string) => [env, 'candidates', 'application'] as const
+
 export function readApplications(env: string, q: string, cursor: string, signal: AbortSignal) {
   return api.get<CandidateListResponse>(envApi(env, '/applications'), {
     query: { q, limit: 20, cursor },

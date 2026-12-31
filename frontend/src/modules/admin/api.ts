@@ -1,4 +1,5 @@
 // 系统管理分组的接口（/api/v1）。
+import { applicationKey, readApplications } from '@/domain/ApplicationSelect/api'
 import type {
   EnvironmentMember,
   EnvMemberSetRequest,
@@ -14,7 +15,6 @@ import type {
   AuthSettings,
   BusinessMetricsReport,
   DeliveryFilePage,
-  EnvironmentSettings,
   EnvQueueBreakdown,
   EnvRegistrySettingsRequest,
   IntegrationStates,
@@ -163,7 +163,8 @@ export const adminKeys = {
   permissionCatalog: ['platform', 'permissions'] as const,
   env: (id: string) => ['platform', 'environments', id] as const,
   envMembers: (id: string) => ['platform', 'environments', id, 'members'] as const,
-  envSettings: (id: string) => ['platform', 'environments', id, 'settings'] as const,
+  applications: (env: string, q = '', cursor = '', scope = '') =>
+    [...applicationKey(env), 'manage', scope, q, cursor] as const,
   envRegistry: (id: string) => ['platform', 'environments', id, 'registry'] as const,
   envApiCallRules: (id: string) => ['platform', 'environments', id, 'api-call-rules'] as const,
   envFiles: (id: string, prefix: string, page: number) =>
@@ -288,14 +289,20 @@ export function useEnvMembers(id: string, owner: string, allowed: () => boolean)
   })
 }
 
-export function useEnvSettings(id: string, scope?: string) {
-  const key = adminKeys.envSettings(id)
+export function useApplicationsPage(id: string, q: string, cursor: string, scope?: string) {
   return useQuery({
-    queryKey: scope ? [...key, scope] : key,
-    queryFn: ({ signal }) =>
-      api.get<EnvironmentSettings>(`/environments/${enc(id)}/settings`, { signal }),
+    queryKey: adminKeys.applications(id, q, cursor, scope),
+    queryFn: ({ signal }) => readApplications(id, q, cursor, signal),
     enabled: !!id,
     ...(scope && { staleTime: 0, gcTime: 0, retry: false, refetchOnMount: 'always' as const }),
+    select: (page) => ({
+      nextCursor: page.nextCursor,
+      items: page.items.map(({ id, name, description, disabled, revision }): Application => {
+        // 缺失修订号时不能把编辑误当作新建。
+        if (!revision || !Number.isSafeInteger(revision) || revision < 1) throw new Error()
+        return { slug: id, name, description, archived: disabled, revision }
+      }),
+    }),
   })
 }
 

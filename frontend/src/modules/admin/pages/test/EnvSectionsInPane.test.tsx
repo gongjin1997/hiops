@@ -53,8 +53,8 @@ describe('环境详情页的表格分区在分栏里用 bare', () => {
       platformPermissions: [],
       envPermissions: perms,
     })
-    client.setQueryData(adminKeys.envSettings('a'), {
-      applications: [{ slug: 'order', name: '订单中心', revision: 1 }],
+    client.setQueryData(adminKeys.applications('a'), {
+      items: [{ id: 'order', name: '订单中心', revision: 1 }],
     })
     mount(client, '/console/admin/environments/:id/apps', <EnvAppsSection envId="a" />)
     expect(await screen.findByText('订单中心')).toBeTruthy()

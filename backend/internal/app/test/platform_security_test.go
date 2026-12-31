@@ -336,7 +336,7 @@ func TestCanonicalRoutePrefixesAndAgentEndpoints(t *testing.T) {
 		"/api/v1/environments/main/config-center/files",
 		"/api/v1/environments/main/artifacts",
 		"/api/v1/environments/main/deploy/records",
-		"/api/v1/environments/main/settings",
+		"/api/v1/environments/main/applications",
 		"/api/v1/environments/main/workflows",
 		"/api/v1/environments/main/schedules",
 		"/api/v1/environments/main/telemetry",

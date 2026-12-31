@@ -66,7 +66,9 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       absoluteTimeoutHours: 24,
     })
 
-    const savePolicy = vi.spyOn(adminApi, 'saveAuthPolicy').mockImplementation(async (values) => values)
+    const savePolicy = vi
+      .spyOn(adminApi, 'saveAuthPolicy')
+      .mockImplementation(async (values) => values)
     const saveSec = vi.spyOn(adminApi, 'saveSecuritySettings').mockRejectedValue(
       new ApiError(422, '校验失败', 'VALIDATION_FAILED', {
         fields: [{ field: 'outboundAllowlist', message: '白名单条目包含非法主机' }],
@@ -111,7 +113,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       platformPermissions: [],
       envPermissions: perms,
     })
-    qc.setQueryData(adminKeys.envSettings('main'), { applications: [] })
+    qc.setQueryData(adminKeys.applications('main'), { items: [] })
 
     const cmd = vi.spyOn(adminApi, 'saveApplication').mockRejectedValue(
       new ApiError(422, '字段错误', 'VALIDATION_FAILED', {

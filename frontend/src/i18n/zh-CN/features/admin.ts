@@ -177,6 +177,7 @@ export const admin = {
       ended: '维护已结束',
     },
     apps: {
+      search: '搜索应用标识、名称或说明',
       add: '新建应用',
       editTitle: (name: string) => `编辑应用 · ${name}`,
       cols: {

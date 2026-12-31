@@ -403,6 +403,7 @@ export interface CandidateItem {
   disabledReason: string;
   id: string;
   name: string;
+  revision?: number;
 }
 
 export interface CandidateListResponse {
@@ -1490,10 +1491,6 @@ export interface EnvironmentOverview {
   online: number;
   timezone: string;
   total: number;
-}
-
-export interface EnvironmentSettings {
-  applications?: Application[];
 }
 
 export interface EnvironmentView {
@@ -5524,9 +5521,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/schedules/{schedule}/runs/{occurrence}/replay": {
     post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleRunsOccurrenceReplay"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/settings": {
-    get: { operationId: "getEnvironmentsEnvironmentSettings"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/site/inventory": {
     get: { operationId: "getEnvironmentsEnvironmentSiteInventory"; scope: "environment"; error: ErrorEnvelope };

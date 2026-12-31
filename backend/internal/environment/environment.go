@@ -25,6 +25,7 @@ const (
 
 // CandidateItem represents one selectable option in unified G03 dropdown candidate lists.
 type CandidateItem struct {
+	Revision       int    `json:"revision,omitempty" label:"应用当前修订号"`
 	ID             string `json:"id" label:"候选标识" required:"true"`
 	Name           string `json:"name" label:"展示名称" required:"true"`
 	Description    string `json:"description" label:"说明"`
@@ -67,7 +68,7 @@ func init() {
 				ErrorStatuses:   map[string]string{"412": "本环境已登记该连接，请重新读取。"},
 			},
 			"GET /environments/{environment}/applications": {
-				Summary:         "查询本环境应用候选列表",
+				Summary:         "查询本环境的应用目录",
 				QueryParameters: openapi.CandidateParameters("按标识、名称或说明关键字筛选（不区分大小写）", httpx.DefaultPageSize),
 			},
 		},
@@ -76,7 +77,6 @@ func init() {
 
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/settings", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境登记的应用", Response: EnvironmentSettings{}}, s.settingsRead)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/applications/{slug}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "新增或修改当前环境的应用", Request: ApplicationSaveRequest{}, Response: Application{}}, s.saveApplicationHTTP)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
@@ -84,7 +84,7 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 		Permission: perm.PermEnvSettingsRead,
 		Scope:      httpx.ScopeEnvironment,
 		Tag:        "environment",
-		Summary:    "查询本环境应用候选列表",
+		Summary:    "查询本环境的应用目录",
 		Response:   CandidateListResponse{},
 	}, s.listApplicationCandidates)
 }
@@ -119,7 +119,7 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT slug,name,description,archived FROM env_apps
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT slug,name,description,archived,revision FROM env_apps
  WHERE environment_id=$1 AND ($2='' OR strpos(lower(slug),lower($2))>0 OR strpos(lower(name),lower($2))>0 OR strpos(lower(description),lower($2))>0)
  AND ($3='' OR (archived,slug COLLATE "C")>($4,$3 COLLATE "C"))
  ORDER BY archived,slug COLLATE "C" LIMIT $5`, env, pg.Query, cur.Slug, cur.Archived, pg.Limit+1)
@@ -139,7 +139,7 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		var item CandidateItem
-		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.Disabled); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.Disabled, &item.Revision); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -157,32 +157,6 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
-		return
-	}
-	rows, err := s.DB.QueryContext(r.Context(), "SELECT slug,name,description,archived,revision FROM env_apps WHERE environment_id=$1 ORDER BY slug", r.PathValue("environment"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := EnvironmentSettings{Applications: []Application{}}
-	for rows.Next() {
-		var app Application
-		if err = rows.Scan(&app.Slug, &app.Name, &app.Description, &app.Archived, &app.Revision); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		out.Applications = append(out.Applications, app)
-	}
-	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
-}
-
 // Application 是环境里登记的一个应用。
 type Application struct {
 	Slug        string `json:"slug" label:"应用标识"`
@@ -190,11 +164,6 @@ type Application struct {
 	Description string `json:"description" label:"说明"`
 	Archived    bool   `json:"archived" label:"是否归档"`
 	Revision    int    `json:"revision" label:"当前修订号"`
-}
-
-// EnvironmentSettings 是环境设置页要的全部应用，含已归档的。
-type EnvironmentSettings struct {
-	Applications []Application `json:"applications"`
 }
 
 // ApplicationSaveRequest 保存一个应用；revision 为 0 表示新增。
