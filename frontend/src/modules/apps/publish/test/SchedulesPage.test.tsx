@@ -1086,7 +1086,8 @@ it('选择修订时只取所选版本，先选的详情迟到也不能覆盖新�
   await select(dialog, '编排模板', '节点检查 · 修订 6')
   await dialog.findByText('正在读取所选修订…')
   expect((dialog.getByRole('button', { name: '创建' }) as HTMLButtonElement).disabled).toBe(true)
-  expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6])
+  // 读取提示可先于查询发出。确认第一次请求确实在途，才切换修订。
+  await waitFor(() => expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6]))
   await select(dialog, '编排模板', '节点检查 · 修订 5')
   await dialog.findByText('共 1 步（人工确认）')
   await act(async () => late.resolve(Response.json(newer)))
