@@ -272,6 +272,14 @@ func TestExpandParams(t *testing.T) {
 	}
 }
 
+func modeManifest(svc version.ServiceSpec) version.ManifestV2 {
+	m := version.ManifestV2{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
+	if svc.TemplateRef != "" {
+		m.Artifactory = []version.ArtifactEntry{{ID: "art-" + svc.TemplateRef, Type: "template", Path: "template.json", ChecksumSHA256: strings.Repeat("a", 64)}}
+	}
+	return m
+}
+
 func TestDeploymentModesFollowVersionInputs(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, file, sql, ref, want string
@@ -289,7 +297,7 @@ func TestDeploymentModesFollowVersionInputs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := version.ServiceSpec{Name: "api", DeployMode: tc.mode, SQLFile: tc.sql, ContainerManifest: tc.file, TemplateRef: tc.ref}
-			m := version.ManifestV2{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
+			m := modeManifest(svc)
 			if tc.sql != "" {
 				m.Services[0].Connection = "db"
 				m.Connections = []version.ConnectionSpec{{Name: "db", Type: "postgres"}}
@@ -332,7 +340,8 @@ func TestDeploymentModesParameterScope(t *testing.T) {
 		if tc.dual {
 			svc.ContainerManifest = "api.yaml"
 		}
-		m := version.ManifestV2{FormatVersion: 2, Product: "erp", Version: "1", Services: []version.ServiceSpec{svc}, Parameters: []version.ParamDefinition{p}}
+		m := modeManifest(svc)
+		m.Parameters = []version.ParamDefinition{p}
 		raw, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
