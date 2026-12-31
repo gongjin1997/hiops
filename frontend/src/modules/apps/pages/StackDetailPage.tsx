@@ -1,7 +1,6 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import type { Target } from '@/api/schema'
 import { useMemo, useState } from 'react'
-import { hueOf } from '@/lib/kind'
 import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -27,6 +26,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   EmptyState,
   ErrorState,
   FailureNotice,
@@ -34,9 +34,9 @@ import {
   LOADED,
   Loading,
   LongValue,
-  PageLoading,
   Mono,
   ObjectSummary,
+  PageLoading,
   Panel,
   PathText,
   Person,
@@ -47,7 +47,6 @@ import {
   SplitPanel,
   Status,
   StatusBadge,
-  Tag,
   Time,
   toldFailures,
 } from '@/kit'
@@ -180,10 +179,15 @@ export function StackDetailPage() {
                 ]
               : []),
             ...(rb.httpStatus !== undefined
-              ? [{ label: D.targetReadback.httpStatusLabel, value: <Mono>{rb.httpStatus}</Mono> }]
+              ? [
+                  {
+                    label: D.targetReadback.httpStatusLabel,
+                    value: <Digits>{rb.httpStatus}</Digits>,
+                  },
+                ]
               : []),
             ...(rb.exitCode !== undefined
-              ? [{ label: D.targetReadback.exitCodeLabel, value: <Mono>{rb.exitCode}</Mono> }]
+              ? [{ label: D.targetReadback.exitCodeLabel, value: <Digits>{rb.exitCode}</Digits> }]
               : []),
             ...(r.errorMessage
               ? [
@@ -210,21 +214,13 @@ export function StackDetailPage() {
       title: D.targetCols.target,
       width: 148,
       ellipsis: true,
-      render: (_, r) => (
-        <span title={r.targetKey}>
-          <Mono>{r.targetKey}</Mono>
-        </span>
-      ),
+      render: (_, r) => <span title={r.targetKey}>{r.targetKey}</span>,
     },
     {
       key: 'kind',
       title: D.targetCols.kind,
       width: 84,
-      render: (_, r) => (
-        <Tag hue={hueOf('target', r.targetKind)}>
-          {labelOf(D.targetKinds, r.targetKind, 'apps.targetKind')}
-        </Tag>
-      ),
+      render: (_, r) => labelOf(D.targetKinds, r.targetKind, 'apps.targetKind'),
     },
     {
       key: 'st',

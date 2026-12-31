@@ -302,7 +302,7 @@ function Children({
 }
 
 function NodeHosts({ state }: { state: TreeState }) {
-  const { env, hosts, topology, filtered } = state
+  const { env, hosts, filtered } = state
   const list = useListState()
   const [selected, setSelected] = useState<Key[]>([])
   const terms = splitHostList(list.q)
@@ -323,7 +323,7 @@ function NodeHosts({ state }: { state: TreeState }) {
           refreshing: hosts.isFetching,
         }}
         rowKey={(r) => r.id}
-        columns={hostColumns({ env, topology: topology.data })}
+        columns={hostColumns({ env })}
         selection={
           actions.canWrite
             ? {

@@ -31,6 +31,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   Duration,
   EmptyState,
   ErrorState,
@@ -146,7 +147,7 @@ export function ServiceCatalogPage() {
       width: 72,
       render: (_, r) =>
         r.expectedCode ? (
-          <Mono>{String(r.expectedCode)}</Mono>
+          <Digits>{String(r.expectedCode)}</Digits>
         ) : (
           r.expectedContent || msg.common.empty
         ),
@@ -168,7 +169,7 @@ export function ServiceCatalogPage() {
       ellipsis: true,
       render: (_, r) => (
         <NameLink pressed={selected === r} onClick={() => setDetail(r)}>
-          <Mono>{r.targetKey}</Mono>
+          {r.targetKey}
         </NameLink>
       ),
     },
@@ -177,11 +178,7 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.kind,
       width: 72,
       defaultHidden: true,
-      render: (_, r) => (
-        <Tag hue={hueOf('target', r.targetKind)}>
-          {labelOf(C.kind, r.targetKind, 'delivery.targetKind')}
-        </Tag>
-      ),
+      render: (_, r) => labelOf(C.kind, r.targetKind, 'delivery.targetKind'),
     },
     {
       key: 'ver',
@@ -198,7 +195,7 @@ export function ServiceCatalogPage() {
               : r.version
           }
         >
-          <Mono>{r.version}</Mono>
+          <Digits>{r.version}</Digits>
         </span>
       ),
     },
@@ -207,7 +204,8 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.previousVersion,
       width: 96,
       defaultHidden: true,
-      render: (_, r) => (r.previousVersion ? <Mono>{r.previousVersion}</Mono> : msg.common.empty),
+      render: (_, r) =>
+        r.previousVersion ? <Digits>{r.previousVersion}</Digits> : msg.common.empty,
     },
     {
       key: 'installed',
@@ -218,7 +216,7 @@ export function ServiceCatalogPage() {
       render: (_, r) =>
         r.installation ? (
           <NameLink onClick={() => setDetail(r)}>
-            <Mono>{r.installation.artifactVersion}</Mono>
+            <Digits>{r.installation.artifactVersion}</Digits>
           </NameLink>
         ) : (
           msg.common.empty
@@ -245,7 +243,7 @@ export function ServiceCatalogPage() {
         const tip = ver && ref && ver !== ref ? msg.common.withNote(ver, ref) : shown
         return (
           <span title={tip}>
-            <Mono>{shown}</Mono>
+            <Digits>{shown}</Digits>
           </span>
         )
       },
@@ -411,7 +409,7 @@ export function ServiceCatalogPage() {
             <div className="flex flex-col gap-4">
               <DescriptionList
                 items={[
-                  { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
+                  { label: C.facts.app, value: activeSpec.app },
                   {
                     label: C.facts.tier,
                     value: <Tag hue={hueOf('tier', activeSpec.tier)}>{activeSpec.tier}</Tag>,

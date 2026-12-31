@@ -14,9 +14,9 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   Drawer,
   Hint,
-  KindIcon,
   Mono,
   NameLink,
   Status,
@@ -75,18 +75,14 @@ function Processes(scope: DefinitionScope) {
       sort: 'name',
       title: P.cols.name,
       ellipsis: true,
-      render: (_, r) => (
-        <NameLink icon={<KindIcon kind="process" />} onClick={() => setViewing(r.id)}>
-          {r.name}
-        </NameLink>
-      ),
+      render: (_, r) => <NameLink onClick={() => setViewing(r.id)}>{r.name}</NameLink>,
     },
     {
       key: 'process',
       title: P.cols.process,
       width: 160,
       ellipsis: true,
-      render: (_, r) => (r.processName ? <Mono>{r.processName}</Mono> : msg.common.empty),
+      render: (_, r) => r.processName || msg.common.empty,
     },
     {
       key: 'port',
@@ -220,7 +216,7 @@ function ProcessHosts({
                 </NameLink>
               ),
             },
-            { key: 'ip', title: C.ip, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
+            { key: 'ip', title: C.ip, width: 140, render: (_, r) => <Digits>{r.address}</Digits> },
             {
               key: 'state',
               title: C.state,

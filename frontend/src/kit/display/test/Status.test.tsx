@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { StatusDot, StatusTag } from '@/kit'
+import { Status, StatusDot, StatusTag, Tag } from '@/kit'
 
 afterEach(cleanup)
 
@@ -67,6 +67,29 @@ describe('StatusDot 与 StatusTag', () => {
     const tag = (text: string) => screen.getByText(text).closest('[data-tone]')!
     expect(tag('成功').querySelector('svg')).not.toBeNull()
     expect(tag('自定义').querySelector('svg')).toBeNull()
+  })
+
+  it('标题旁的状态不铺底，分类标签才铺底，两种放在一起不会认错', () => {
+    render(
+      <>
+        <StatusTag tone="error">失败</StatusTag>
+        <Tag hue="violet">补丁升级</Tag>
+      </>,
+    )
+    expect(screen.getByText('失败').closest('[data-tone]')!.className).not.toMatch(/\bbg-/)
+    expect(screen.getByText('补丁升级').closest('[data-tag]')!.className).toMatch(/\bbg-/)
+  })
+
+  it('次要的状态列写 quiet：正常的只有文字，不正常的才有圆点', () => {
+    const { container } = render(
+      <>
+        <Status quiet domain="hostLifecycle" value="active" />
+        <Status quiet domain="hostLifecycle" value="maintenance" />
+      </>,
+    )
+    expect(container.textContent).toBe('使用中维护中')
+    const dots = [...container.querySelectorAll('[data-tone]')]
+    expect(dots.map((d) => d.getAttribute('data-tone'))).toEqual(['warning'])
   })
 
   it.each(['浅色', '深色'] as const)('%s主题里各状态的文字和浅底对比度都 ≥ 4.5:1', (mode) => {

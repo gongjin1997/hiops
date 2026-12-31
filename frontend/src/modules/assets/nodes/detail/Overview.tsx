@@ -4,11 +4,11 @@ import {
   Bytes,
   CopyText,
   DescriptionList,
+  Digits,
   ErrorState,
   Hint,
   KindName,
   Loading,
-  Mono,
   Notice,
   PaneSection,
   SectionTitle,
@@ -57,7 +57,7 @@ export function Overview({ env, node }: { env: string; node: AgentNode }) {
           },
           {
             label: A.cols.version,
-            value: version ? <Mono>{version}</Mono> : <Hint>{D.noVersion}</Hint>,
+            value: version ? <Digits>{version}</Digits> : <Hint>{D.noVersion}</Hint>,
           },
           {
             label: D.revision,

@@ -5,10 +5,10 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   ErrorState,
   LOADED,
   Loading,
-  Hint,
   Mono,
   Notice,
   PaneSection,
@@ -19,6 +19,7 @@ import {
   Time,
   TIME_WIDTH,
   useConfirm,
+  Hint,
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
@@ -92,7 +93,7 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
       ellipsis: true,
       render: (_, r) => (
         <span className="inline-flex items-center gap-2 align-middle">
-          <Mono>{r.version}</Mono>
+          <Digits>{r.version}</Digits>
           {r.version === node.agentVersion && <Tag>{M.current}</Tag>}
         </span>
       ),
@@ -142,7 +143,7 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
       key: 'version',
       title: M.cols.version,
       ellipsis: true,
-      render: (_, r) => (r.version ? <Mono>{r.version}</Mono> : msg.common.empty),
+      render: (_, r) => (r.version ? <Digits>{r.version}</Digits> : msg.common.empty),
     },
     {
       key: 'status',

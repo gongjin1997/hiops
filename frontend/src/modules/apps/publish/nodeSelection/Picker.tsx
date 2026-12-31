@@ -15,11 +15,11 @@ import {
   type Column,
   CopyText,
   DataTable,
+  Digits,
   FilterSelect,
   FormDrawer,
   Hint,
   LOADED,
-  Mono,
   SearchInput,
 } from '@/kit'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
@@ -121,7 +121,7 @@ export function NodePicker({ rows, artifact, application, initial, cancel, confi
       title: T.address,
       width: 116,
       ellipsis: true,
-      render: (_, n) => <Mono>{n.address}</Mono>,
+      render: (_, n) => <Digits>{n.address}</Digits>,
     },
     {
       key: 'state',
@@ -137,7 +137,7 @@ export function NodePicker({ rows, artifact, application, initial, cancel, confi
       render: (_, n) =>
         n.installation?.state === 'known' ? (
           <span title={`${n.installation.artifactName} · ${n.installation.artifactVersion}`}>
-            <Mono>{n.installation.artifactVersion}</Mono> · {n.installation.artifactName}
+            <Digits>{n.installation.artifactVersion}</Digits> · {n.installation.artifactName}
           </span>
         ) : (
           msg.common.empty
@@ -149,7 +149,7 @@ export function NodePicker({ rows, artifact, application, initial, cancel, confi
       title: T.previous,
       width: 88,
       ellipsis: true,
-      render: (_, n) => (previousOf(n) ? <Mono>{previousOf(n)}</Mono> : msg.common.empty),
+      render: (_, n) => (previousOf(n) ? <Digits>{previousOf(n)}</Digits> : msg.common.empty),
     },
   ]
   return (

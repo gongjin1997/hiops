@@ -49,6 +49,7 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   Drawer,
   Field,
   FormDrawer,
@@ -56,7 +57,6 @@ import {
   Hint,
   IconButton,
   Input,
-  Mono,
   NameLink,
   Notice,
   PaneSection,
@@ -172,7 +172,7 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
       key: 'rev',
       title: W.runCols.revision,
       width: 64,
-      render: (_, r) => <Mono>v{r.revision}</Mono>,
+      render: (_, r) => <Digits>v{r.revision}</Digits>,
     },
     {
       key: 'st',
@@ -624,7 +624,7 @@ function Workspace({ session }: { session: Session }) {
       key: 'rev',
       title: W.tplCols.revision,
       width: 80,
-      render: (_, r) => <Mono>v{r.revision}</Mono>,
+      render: (_, r) => <Digits>v{r.revision}</Digits>,
     },
     {
       key: 'cnt',

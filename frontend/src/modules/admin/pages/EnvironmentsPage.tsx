@@ -1,7 +1,6 @@
 // 环境管理列表（页面设计「环境管理」，列表模式）：环境名称、类型、我的角色、参数来源、运行情况（P6-15）、说明、操作（编辑、成员、详情，更多：设为默认环境、删除）。
 // 删除（P6-15）要输入环境名称确认；后端只标记删除，安装时创建的环境不能删，还有执行没结束时返回 409，错误留在确认框里。
 import { useEffect, useMemo, useState } from 'react'
-import { hueOf } from '@/lib/kind'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -164,12 +163,7 @@ export function EnvironmentsPage() {
       key: 'role',
       title: E.cols.myRole,
       width: 108,
-      render: (_, r) =>
-        r.level ? (
-          <Tag hue={hueOf('level', r.level)}>{msg.common.envLevels[r.level]}</Tag>
-        ) : (
-          msg.common.empty
-        ),
+      render: (_, r) => (r.level ? msg.common.envLevels[r.level] : msg.common.empty),
     },
     ...(canReadLoad
       ? [

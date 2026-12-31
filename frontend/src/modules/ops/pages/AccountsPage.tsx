@@ -17,7 +17,6 @@ import {
   type ExecutionAccount,
 } from '../api'
 import {
-  Loading,
   type Column,
   CopyText,
   DataTable,
@@ -26,7 +25,7 @@ import {
   Form,
   FormDrawer,
   Input,
-  Mono,
+  Loading,
   NameLink,
   Notice,
   PageLoading,
@@ -251,7 +250,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       sort: 'username',
       title: A.cols.username,
       width: 136,
-      render: (_, r) => <Mono>{r.username}</Mono>,
+      render: (_, r) => r.username,
     },
     {
       key: 'desc',
@@ -446,7 +445,7 @@ function AccountDetail({
           items={[
             { label: A.id, value: <CopyText value={account.id} /> },
             { label: A.name, value: account.name },
-            { label: A.username, value: <Mono>{account.username}</Mono> },
+            { label: A.username, value: account.username },
             { label: A.description, value: account.description || msg.common.empty },
             { label: A.cols.updatedAt, value: <Time value={account.updatedAt} /> },
           ]}

@@ -3,7 +3,15 @@ import type { PlanRow } from '../util'
 import M from './planItemMessages.json'
 import L from '../planMessages.json'
 import { resourceSummary } from '../specFields'
-import { CopyText, type Expansion, type DescItem, DescriptionList, Mono, rowExpansion } from '@/kit'
+import {
+  CopyText,
+  type DescItem,
+  DescriptionList,
+  Digits,
+  type Expansion,
+  Mono,
+  rowExpansion,
+} from '@/kit'
 
 const valueOf = (v?: string) => (typeof v === 'string' ? v.trim() : '')
 const missing = (applicable = true) => (
@@ -29,9 +37,9 @@ function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[]
           {
             label: M.sequence,
             value: (
-              <Mono>
+              <Digits>
                 {row.seq} · {row.tier}
-              </Mono>
+              </Digits>
             ),
           },
           { label: M.template, value: template ? <Mono>{template}</Mono> : missing(usesTemplate) },

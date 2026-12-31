@@ -854,7 +854,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
               <div className="flex items-center gap-2 font-semibold">
                 {it.name}
                 {it.ip && (
-                  <span className="ml-auto font-mono text-13 font-normal text-muted-foreground">
+                  <span className="ml-auto text-13 font-normal tabular-nums text-muted-foreground">
                     {it.ip}
                   </span>
                 )}

@@ -23,6 +23,7 @@ import {
   type Column,
   ConfirmProvider,
   DataTable,
+  Digits,
   Form,
   FormSection,
   Input,
@@ -208,7 +209,7 @@ function EnvironmentChecks({
       key: 'status',
       title: C.form.status,
       width: 96,
-      render: (_, r) => <Status domain="switch" value={r.status} />,
+      render: (_, r) => <Status quiet domain="switch" value={r.status} />,
     },
     {
       key: 'verdict',
@@ -222,7 +223,9 @@ function EnvironmentChecks({
       title: C.cols.failures,
       width: 128,
       showFrom: 1120,
-      render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono>,
+      render: (_, r) => (
+        <Digits>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Digits>
+      ),
     },
     {
       key: 'lastRun',

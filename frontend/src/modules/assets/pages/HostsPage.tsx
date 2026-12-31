@@ -105,7 +105,6 @@ function EnvironmentHosts({ env }: { env: string }) {
 
   const columns = hostColumns({
     env,
-    topology: topology.data,
     actions: actions.canAct ? actions.of : undefined,
   })
 

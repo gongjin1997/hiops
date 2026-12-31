@@ -31,14 +31,15 @@ import {
   type Column,
   CopyText,
   DataTable,
+  Digits,
   EmptyState,
   ErrorState,
   ForbiddenState,
   Loading,
-  PageLoading,
   Mono,
   Notice,
   ObjectSummary,
+  PageLoading,
   Panel,
   Person,
   SectionTitle,
@@ -127,17 +128,15 @@ export function VersionDetailPage() {
       title: V.paramCols.scope,
       width: 104,
       render: (_, r) =>
-        r.scope === 'service' && r.service ? (
-          <Mono>{r.service}</Mono>
-        ) : (
-          labelOf(V.paramScope, r.scope, 'delivery.paramScope')
-        ),
+        r.scope === 'service' && r.service
+          ? r.service
+          : labelOf(V.paramScope, r.scope, 'delivery.paramScope'),
     },
     {
       key: 'type',
       title: V.paramCols.type,
       width: 112,
-      render: (_, r) => <Tag>{labelOf(V.paramType, r.type, 'delivery.paramType')}</Tag>,
+      render: (_, r) => labelOf(V.paramType, r.type, 'delivery.paramType'),
     },
     {
       key: 'req',
@@ -181,7 +180,7 @@ export function VersionDetailPage() {
       key: 'ver',
       title: V.artifactCols.version,
       width: 88,
-      render: (_, r) => <Mono>{r.version}</Mono>,
+      render: (_, r) => <Digits>{r.version}</Digits>,
     },
     {
       key: 'sha',
@@ -239,7 +238,7 @@ export function VersionDetailPage() {
       side={
         <>
           <ObjectSummary
-            name={<Mono>{pv.version}</Mono>}
+            name={<Digits>{pv.version}</Digits>}
             meta={
               <div className="flex flex-wrap items-center gap-2">
                 <Tag>{pv.product}</Tag>

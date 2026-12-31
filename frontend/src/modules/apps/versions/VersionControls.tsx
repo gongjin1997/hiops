@@ -12,10 +12,10 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   Form,
   FormModal,
   Input,
-  Mono,
   Notice,
   Person,
   RowActions,
@@ -116,7 +116,7 @@ export function VersionTable({
       render: (_, r) => (
         <div className="flex items-center gap-2">
           <span className="min-w-0 truncate" title={r.version}>
-            <Mono>{r.version}</Mono>
+            <Digits>{r.version}</Digits>
           </span>
           {r.current && <Tag>{L.current}</Tag>}
         </div>

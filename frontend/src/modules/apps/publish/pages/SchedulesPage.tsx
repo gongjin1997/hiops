@@ -291,7 +291,7 @@ function EnvironmentSchedules({
       key: 'st',
       title: S.cols.state,
       width: 104,
-      render: (_, r) => <Status domain="schedule" value={r.state} />,
+      render: (_, r) => <Status quiet domain="schedule" value={r.state} />,
     },
     {
       key: 'tpl',

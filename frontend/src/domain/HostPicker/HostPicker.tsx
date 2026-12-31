@@ -2,7 +2,7 @@
 // 数据来自本环境的主机资产，和资产管理的主机列表共用一份缓存。
 import { useMemo, useState } from 'react'
 import { msg } from '@/i18n'
-import { Button, Mono, Tag } from '@/kit'
+import { Button, Digits, Tag } from '@/kit'
 import { useHosts } from '@/lib/query/hosts'
 import { AgentState } from './AgentState'
 import { PickerDrawer } from './PickerDrawer'
@@ -54,7 +54,7 @@ export function TargetHostList({
       {rows.slice(0, SHOWN).map(({ key, host }) => (
         <div key={key} className="flex min-w-0 items-center gap-2 text-13">
           <span className="min-w-0 truncate font-semibold">{host?.hostName ?? key}</span>
-          {host?.address && <Mono>{host.address}</Mono>}
+          {host?.address && <Digits>{host.address}</Digits>}
           <span className="ml-auto flex-none">
             {host ? (
               <AgentState host={host} />

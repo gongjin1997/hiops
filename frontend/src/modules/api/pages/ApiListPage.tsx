@@ -33,6 +33,7 @@ import {
 import {
   Button,
   type Column,
+  Digits,
   ForbiddenState,
   Form,
   FormDrawer,
@@ -172,7 +173,7 @@ function Rules({ access }: { access: Session }) {
       title: R.form.app,
       width: 116,
       showFrom: 1160,
-      render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono>,
+      render: (_, r) => r.appId || msg.common.empty,
     },
     {
       key: 'tags',
@@ -193,7 +194,7 @@ function Rules({ access }: { access: Session }) {
       width: 80,
       render: (_, r) => (
         <Tag hue={hueOf('method', r.method)}>
-          <Mono>{r.method}</Mono>
+          <Digits>{r.method}</Digits>
         </Tag>
       ),
     },

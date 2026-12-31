@@ -1,7 +1,6 @@
 // 运行指标（页面设计「运行指标」，总览模式）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
 import { lazy, Suspense, useMemo, useState } from 'react'
 
-import { hueOf } from '@/lib/kind'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import T from '../incidentMessages.json'
 import { msg } from '@/i18n'
@@ -21,11 +20,11 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   EmptyState,
   ErrorState,
   ForbiddenState,
   Loading,
-  Mono,
   PageLoading,
   Panel,
   PanelColumn,
@@ -35,7 +34,6 @@ import {
   Select,
   StatRow,
   StatTile,
-  Tag,
   Trend,
 } from '@/kit'
 
@@ -180,17 +178,13 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       key: 'version',
       title: K.versionCols.version,
       width: 112,
-      render: (_, r) => (r.version ? <Mono>{r.version}</Mono> : msg.common.empty),
+      render: (_, r) => (r.version ? <Digits>{r.version}</Digits> : msg.common.empty),
     },
     {
       key: 'kind',
       title: K.versionCols.kind,
       width: 80,
-      render: (_, r) => (
-        <Tag hue={hueOf('target', r.targetKind)}>
-          {labelOf(K.targetKinds, r.targetKind, 'monitor.targetKind')}
-        </Tag>
-      ),
+      render: (_, r) => labelOf(K.targetKinds, r.targetKind, 'monitor.targetKind'),
     },
     {
       key: 'instances',

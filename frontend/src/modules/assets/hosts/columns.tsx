@@ -1,12 +1,11 @@
 // 主机列表的列。窄屏只留名称、IP、生命周期、接入状态和操作；宽屏自动多出业务节点、系统、配置和使用人。
 import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
-import { type Column, KindName, Mono, NameLink, type RowActionDef, RowActions, Status } from '@/kit'
+import { type Column, Digits, NameLink, type RowActionDef, RowActions, Status } from '@/kit'
 import { envHref } from '@/lib/env'
 import type { SortFields } from '@/lib/list'
 import { enc } from '@/lib/request/client'
-import type { Host, TopologyNode } from '../api'
-import { nodeKinds } from '../places'
+import type { Host } from '../api'
 import { formatMemoryBytes } from '../util'
 
 const H = msg.assets.hosts
@@ -21,15 +20,12 @@ export const HOST_SORT: SortFields<Host> = {
 
 export function hostColumns({
   env,
-  topology = [],
   actions,
 }: {
   env: string
-  topology?: TopologyNode[]
   /** 不传时没有操作列 */
   actions?: (host: Host) => RowActionDef[]
 }): Column<Host>[] {
-  const kinds = new Map(topology.map((n) => [n.id, nodeKinds[n.level]]))
   const columns: Column<Host>[] = [
     {
       key: 'name',
@@ -44,7 +40,7 @@ export function hostColumns({
       sort: 'address',
       title: C.ip,
       width: 132,
-      render: (_, r) => <Mono>{r.address}</Mono>,
+      render: (_, r) => <Digits>{r.address}</Digits>,
     },
     {
       key: 'node',
@@ -52,12 +48,7 @@ export function hostColumns({
       width: 148,
       maxWidth: 280,
       showFrom: 860,
-      render: (_, r) =>
-        r.topologyNodeId ? (
-          <KindName kind={kinds.get(r.topologyNodeId) ?? 'module'}>{r.topologyNodeName}</KindName>
-        ) : (
-          msg.common.empty
-        ),
+      render: (_, r) => or(r.topologyNodeName),
     },
     {
       key: 'region',
@@ -99,7 +90,7 @@ export function hostColumns({
       key: 'lc',
       title: C.lifecycle,
       width: 92,
-      render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
+      render: (_, r) => <Status quiet domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
     {
       key: 'access',

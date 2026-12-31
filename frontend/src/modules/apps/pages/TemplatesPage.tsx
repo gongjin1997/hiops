@@ -23,11 +23,11 @@ import V from '../versions/messages.json'
 import {
   Button,
   type Column,
+  Digits,
   FileButton,
   Form,
   FormModal,
   Input,
-  Mono,
   NameLink,
   Notice,
   Person,
@@ -121,17 +121,14 @@ function Templates({ env }: { env: string }) {
       key: 'ver',
       title: V.current + T.cols.version,
       width: 80,
-      render: (_, r) => <Mono>{r.version}</Mono>,
+      render: (_, r) => <Digits>{r.version}</Digits>,
     },
     {
       key: 'src',
       title: T.cols.source,
       width: 112,
-      render: (_, r) => (
-        <Tag hue={hueOf('source', product(r) ? 'version' : 'local')}>
-          {product(r) ? T.sourceVersion : T.sourceLocal}
-        </Tag>
-      ),
+      render: (_, r) =>
+        product(r) ? <Tag hue={hueOf('source', 'version')}>{T.sourceVersion}</Tag> : T.sourceLocal,
     },
     {
       key: 'steps',

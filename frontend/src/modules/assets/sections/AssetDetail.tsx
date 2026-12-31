@@ -4,21 +4,21 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import {
-  PageLoading,
+  type ActionDef,
   Button,
   CopyText,
+  Digits,
   ErrorState,
-  Mono,
   Notice,
   ObjectGone,
   ObjectSummary,
+  PageLoading,
   Panel,
   RowActions,
   SectionNav,
   SplitPanel,
   Status,
   Time,
-  type ActionDef,
 } from '@/kit'
 import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -60,7 +60,7 @@ function facts(asset: Asset) {
       { label: N.agents.cols.status, value: <Status domain="agent" value={agentStatus(node)} /> },
       {
         label: N.agents.cols.version,
-        value: node.agentVersion ? <Mono>{node.agentVersion}</Mono> : N.detail.noVersion,
+        value: node.agentVersion ? <Digits>{node.agentVersion}</Digits> : N.detail.noVersion,
       },
       { label: N.agents.cols.seen, value: <Time value={node.lastSeen} relative /> },
     ]
@@ -96,7 +96,7 @@ export function AssetDetail<K extends string>(props: Props<K>) {
           <ObjectSummary
             kind={kind}
             name={name}
-            meta={item.address && <CopyText value={item.address} />}
+            meta={item.address && <CopyText plain value={item.address} />}
             facts={facts(props)}
             actions={actions?.length ? <RowActions max={2} actions={actions} /> : undefined}
           />

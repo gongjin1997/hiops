@@ -13,6 +13,7 @@ import {
   type Column,
   CopyText,
   DescriptionList,
+  Digits,
   FormDrawer,
   Hint,
   Mono,
@@ -103,7 +104,7 @@ export const auditColumns = (
     title: T.cols.source,
     width: 136,
     defaultHidden: true,
-    render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono>,
+    render: (_, r) => <Digits>{r.sourceIp || msg.common.empty}</Digits>,
   },
 ]
 
@@ -177,7 +178,7 @@ export function AuditDrawer({
                     msg.common.empty
                   ),
               },
-              { label: T.cols.source, value: <Mono>{open.sourceIp}</Mono> },
+              { label: T.cols.source, value: <Digits>{open.sourceIp}</Digits> },
               { label: T.recordId, value: <CopyText value={String(open.id)} /> },
               {
                 label: T.requestId,

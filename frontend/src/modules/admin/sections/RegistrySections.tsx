@@ -19,7 +19,6 @@ import {
   Form,
   FormActions,
   type FormInstance,
-  Hint,
   Input,
   Loading,
   Notice,
@@ -31,6 +30,7 @@ import {
   Switch,
   Tag,
   Textarea,
+  Hint,
 } from '@/kit'
 
 const I = msg.admin.integrations.registry

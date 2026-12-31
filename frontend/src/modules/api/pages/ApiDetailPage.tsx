@@ -36,12 +36,12 @@ import { labelOf } from '@/lib/status'
 import { useGatewaySave } from '../useGatewaySave'
 import s from '../api.module.css'
 import {
-  PageLoading,
   Button,
   type Column,
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   ErrorState,
   ForbiddenState,
   Form,
@@ -54,6 +54,7 @@ import {
   Notice,
   ObjectGone,
   ObjectSummary,
+  PageLoading,
   PageState,
   Panel,
   PaneSection,
@@ -140,7 +141,7 @@ function RuleDetail({
           meta={
             <div className="flex flex-wrap items-center gap-2">
               <Tag hue={hueOf('method', rule.method)}>
-                <Mono>{rule.method}</Mono>
+                <Digits>{rule.method}</Digits>
               </Tag>
               <Status domain="switch" value={rule.enabled ? 'active' : 'disabled'} />
             </div>
@@ -252,7 +253,7 @@ function OverviewTab({
         <DescriptionList
           columns={2}
           items={[
-            { label: A.rules.form.app, value: <Mono>{rule.appId || msg.common.empty}</Mono> },
+            { label: A.rules.form.app, value: rule.appId || msg.common.empty },
             {
               label: T.tags,
               value: rule.tags?.length ? (
@@ -381,8 +382,8 @@ function AuthTab({
         <DescriptionList
           columns={2}
           items={[
-            { label: M.caller, value: <Mono>{caller}</Mono> },
-            { label: A.rules.form.app, value: <Mono>{rule.appId || msg.common.empty}</Mono> },
+            { label: M.caller, value: caller },
+            { label: A.rules.form.app, value: rule.appId || msg.common.empty },
           ]}
         />
       )}
@@ -692,7 +693,7 @@ function TestTab({
           {caller && (
             <>
               {M.callerAs}
-              <Mono>{caller}</Mono>
+              {caller}
             </>
           )}
         </Hint>
@@ -781,7 +782,7 @@ function TestTab({
           <DescriptionList
             columns={3}
             items={[
-              { label: D.test.status, value: <Mono>{result.status}</Mono> },
+              { label: D.test.status, value: <Digits>{result.status}</Digits> },
               { label: D.test.elapsed, value: formatMs(result.elapsed) },
               {
                 label: D.test.callId,

@@ -81,7 +81,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
       title: RT.upstreams.cols.alias,
       width: 128,
       maxWidth: 200,
-      render: (_, r) => <Mono>{r.alias}</Mono>,
+      render: (_, r) => r.alias,
     },
     {
       key: 'baseUrl',

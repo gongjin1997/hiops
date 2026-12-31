@@ -40,8 +40,8 @@ import s from '../delivery.module.css'
 import {
   Button,
   ConfirmProvider,
+  Digits,
   ErrorState,
-  Mono,
   Notice,
   ObjectSummary,
   PageLoading,
@@ -323,7 +323,7 @@ function ProjectWorkspace({
                 {
                   label: DT.facts.version,
                   value: project.targetVersion ? (
-                    <Mono>{project.targetVersion}</Mono>
+                    <Digits>{project.targetVersion}</Digits>
                   ) : (
                     msg.common.empty
                   ),

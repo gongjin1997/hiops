@@ -17,9 +17,9 @@ import {
   CopyText,
   DataTable,
   type DataTableProps,
+  Digits,
   LOADED,
   Modal,
-  Mono,
   Notice,
   StatusDot,
 } from '@/kit'
@@ -181,7 +181,7 @@ function BatchDialog({
                 title: V.title,
                 width: 120,
                 ellipsis: false,
-                render: (_, row) => <Mono>{row.version}</Mono>,
+                render: (_, row) => <Digits>{row.version}</Digits>,
               },
               {
                 key: 'revision',

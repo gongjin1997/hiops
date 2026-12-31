@@ -22,6 +22,7 @@ import {
   Checkbox,
   ConfirmProvider,
   DescriptionList,
+  Digits,
   Field,
   FileButton,
   FormPage,
@@ -188,7 +189,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                   value: path.trim() ? <Mono>{path.trim()}</Mono> : D.asideNoPath,
                   span: 'all',
                 },
-                { label: D.mode, value: <Mono>{mode}</Mono> },
+                { label: D.mode, value: <Digits>{mode}</Digits> },
                 { label: D.owner, value: job.username || D.defaultAccount },
                 { label: D.group, value: group.trim() || D.defaultGroup },
                 ...(file && !hidden

@@ -28,11 +28,10 @@ import {
   type Column,
   ConfirmProvider,
   DataTable,
+  Digits,
   Form,
   FormDrawer,
-  useDraftChanges,
   Input,
-  Mono,
   Notice,
   OneTimeSecret,
   RowActions,
@@ -44,6 +43,7 @@ import {
   TIME_WIDTH,
   toast,
   useConfirm,
+  useDraftChanges,
 } from '@/kit'
 
 const E = msg.assets.enroll
@@ -217,7 +217,12 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       title: E.cols.host,
       render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
-    { key: 'addr', title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
+    {
+      key: 'addr',
+      title: E.cols.address,
+      width: 140,
+      render: (_, r) => <Digits>{r.address}</Digits>,
+    },
     {
       key: 'status',
       title: E.cols.status,

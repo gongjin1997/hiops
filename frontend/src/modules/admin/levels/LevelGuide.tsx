@@ -23,9 +23,11 @@ const cols: Column<PermissionCatalogItem>[] = [
     key: 'level',
     title: L.cols.level,
     width: 112,
-    render: (_, p) => (
-      <Tag hue={hueOf('level', p.level)}>{labelOf(L.levels, p.level, 'admin.permissionLevel')}</Tag>
-    ),
+    render: (_, p) => {
+      const hue = hueOf('level', p.level)
+      const label = labelOf(L.levels, p.level, 'admin.permissionLevel')
+      return hue ? <Tag hue={hue}>{label}</Tag> : label
+    },
   },
   {
     key: 'code',

@@ -19,15 +19,15 @@ import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDispla
 import M from './messages.json'
 import s from '../delivery.module.css'
 import {
-  ErrorState,
   Button,
   type Column,
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
+  ErrorState,
   FormDrawer,
   Loading,
-  Mono,
   NameLink,
   Notice,
   PageLoading,
@@ -166,7 +166,7 @@ function LedgerTable({ session }: { session: Access }) {
       key: 'ver',
       title: G.cols.version,
       width: all ? 80 : 112,
-      render: (_, r) => <Mono>{r.version}</Mono>,
+      render: (_, r) => <Digits>{r.version}</Digits>,
     },
     {
       key: 'sc',
@@ -402,7 +402,7 @@ function LedgerReport({
               },
               {
                 label: D.accept.reportVersion,
-                value: <Mono>{acceptanceVersion(report)}</Mono>,
+                value: <Digits>{acceptanceVersion(report)}</Digits>,
                 span: 'all',
               },
               report.manifestDigest

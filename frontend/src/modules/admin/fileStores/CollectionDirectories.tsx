@@ -12,12 +12,12 @@ import {
   DataTable,
   Form,
   FormEditor,
-  Hint,
   Input,
   Mono,
   RowActions,
   SectionTitle,
   useConfirm,
+  Hint,
 } from '@/kit'
 
 export function CollectionDirectories({ env }: { env: string }) {

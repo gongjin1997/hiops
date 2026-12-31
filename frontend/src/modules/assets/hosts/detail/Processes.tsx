@@ -40,7 +40,7 @@ export function Processes({ env, host }: { env: string; host: Host }) {
       title: P.cols.process,
       width: 148,
       ellipsis: true,
-      render: (_, r) => <Mono>{r.processName || msg.common.empty}</Mono>,
+      render: (_, r) => r.processName || msg.common.empty,
     },
     {
       key: 'port',

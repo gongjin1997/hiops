@@ -13,10 +13,10 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   ErrorState,
   FormSection,
   Loading,
-  Mono,
   Notice,
   Person,
   Tag,
@@ -38,7 +38,7 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
       width: 112,
       render: (_, r) => (
         <div className="flex items-center gap-2">
-          <Mono>{r.version}</Mono>
+          <Digits>{r.version}</Digits>
           {r.current && <Tag>{V.current}</Tag>}
         </div>
       ),

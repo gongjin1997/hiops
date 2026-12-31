@@ -11,8 +11,8 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   FormDrawer,
-  Mono,
   NameLink,
   Person,
   SectionTitle,
@@ -70,10 +70,10 @@ function Evidence({
             label: C.projectState,
             value: project ? <Status domain="project" value={project.status} /> : blank,
           },
-          { label: C.instanceCols.version, value: <Mono>{entry.version || blank}</Mono> },
+          { label: C.instanceCols.version, value: <Digits>{entry.version || blank}</Digits> },
           {
             label: C.instanceCols.template,
-            value: <Mono>{entry.templateVersion || entry.templateRef || blank}</Mono>,
+            value: <Digits>{entry.templateVersion || entry.templateRef || blank}</Digits>,
           },
           { label: C.acceptedAt, value: <Time value={project?.acceptedAt} /> },
           { label: C.signedAt, value: <Time value={project?.signedAt} /> },
@@ -99,7 +99,7 @@ function Evidence({
             <DescriptionList
               columns={2}
               items={[
-                { label: C.application, value: <Mono>{i.application}</Mono> },
+                { label: C.application, value: i.application },
                 {
                   label: C.package,
                   value: canDeploy ? (
@@ -107,9 +107,9 @@ function Evidence({
                       {i.artifactName} {i.artifactVersion}
                     </NameLink>
                   ) : (
-                    <Mono>
+                    <Digits>
                       {i.artifactName} {i.artifactVersion}
-                    </Mono>
+                    </Digits>
                   ),
                 },
                 { label: C.installationTime, value: <Time value={i.installedAt} /> },

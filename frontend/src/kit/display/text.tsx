@@ -105,7 +105,15 @@ export function PathText({ value }: { value: string | null | undefined }) {
   )
 }
 
-/** 等宽文字：地址、路径、命令。 */
+/**
+ * 版本、IP、端口、状态码这些由数字和点组成的短值：正文的字体，数字等宽，成列时对得齐。
+ * 等宽字体（Mono）只留给要照抄的东西：路径、命令、配置的键和值、编号、摘要。
+ */
+export function Digits({ children }: { children: React.ReactNode }) {
+  return <span className="tabular-nums">{children ?? EMPTY}</span>
+}
+
+/** 等宽文字：要照抄的东西，路径、命令、配置的键和值。 */
 export function Mono({ children, secondary }: { children: React.ReactNode; secondary?: boolean }) {
   return <span className={cn(mono, secondary && 'text-muted-foreground')}>{children ?? EMPTY}</span>
 }
@@ -154,18 +162,29 @@ export function CopyText({
   head = 8,
   tail = 4,
   display,
+  plain,
 }: {
   value: string | null | undefined
   head?: number
   tail?: number
   display?: React.ReactNode
+  /** IP 这类用正文的字体，数字等宽 */
+  plain?: boolean
 }) {
   if (!value) return <span>{EMPTY}</span>
   const shown = display ?? middleEllipsis(value, head, tail)
   // 已经截短的不再折行
   const cut = value !== shown
   const text = (
-    <span className={cn('min-w-0', cut ? 'whitespace-nowrap' : 'break-words', mono)}>{shown}</span>
+    <span
+      className={cn(
+        'min-w-0',
+        cut ? 'whitespace-nowrap' : 'break-words',
+        plain ? 'tabular-nums' : mono,
+      )}
+    >
+      {shown}
+    </span>
   )
   return (
     <span className="inline-flex max-w-full items-center gap-0.5 align-middle">

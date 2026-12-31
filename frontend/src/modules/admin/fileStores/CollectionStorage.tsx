@@ -11,12 +11,12 @@ import {
   ErrorState,
   Form,
   FormActions,
-  Hint,
   Loading,
   Notice,
   SectionTitle,
   Select,
   useConfirm,
+  Hint,
 } from '@/kit'
 
 export function CollectionStorage({ env, write }: { env: string; write: boolean }) {

@@ -21,7 +21,6 @@ import {
   FormActions,
   FormDrawer,
   useDraftChanges,
-  Hint,
   Input,
   Mono,
   Notice,
@@ -35,6 +34,7 @@ import {
   Switch,
   Textarea,
   useConfirm,
+  Hint,
 } from '@/kit'
 
 const I = msg.admin.integrations
@@ -79,7 +79,7 @@ export function IntegrationsUpstreamsSection() {
       key: 'alias',
       title: I.upstreams.cols.alias,
       width: 148,
-      render: (_, r) => <Mono>{r.alias}</Mono>,
+      render: (_, r) => r.alias,
     },
     {
       key: 'name',

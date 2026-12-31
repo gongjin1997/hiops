@@ -5,8 +5,8 @@ import { msg } from '@/i18n'
 import {
   Button,
   DescriptionList,
+  Digits,
   Modal,
-  Mono,
   NameLink,
   OneTimeSecret,
   SectionTitle,
@@ -79,7 +79,7 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
             ),
           },
           { label: P.seen, value: node?.lastSeen && <Time value={node.lastSeen} /> },
-          { label: P.version, value: node?.agentVersion && <Mono>{node.agentVersion}</Mono> },
+          { label: P.version, value: node?.agentVersion && <Digits>{node.agentVersion}</Digits> },
         ]}
       />
       <Modal

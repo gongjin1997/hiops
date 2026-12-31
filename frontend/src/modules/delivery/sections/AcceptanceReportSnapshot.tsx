@@ -3,7 +3,6 @@ import { useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { hueOf } from '@/lib/kind'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import {
@@ -13,6 +12,7 @@ import {
   type PlanItem,
   type StepWaiver,
 } from '../api'
+import { PlanAction } from './ServiceTarget'
 import M from './planItemMessages.json'
 import {
   ActionMenu,
@@ -22,6 +22,7 @@ import {
   DataTable,
   type DescItem,
   DescriptionList,
+  Digits,
   Hint,
   LOADED,
   Mono,
@@ -30,7 +31,6 @@ import {
   rowExpansion,
   SectionTitle,
   Status,
-  Tag,
   Time,
   TIME_WIDTH,
 } from '@/kit'
@@ -150,6 +150,7 @@ function itemDetail(env: string, it: PlanItem) {
   )
 }
 
+/** 验收过的列报告里固化的明细；还没验收时传工程现在的计划项，先看清楚要验收的是什么。 */
 export function AcceptanceReportSnapshot({
   env,
   report,
@@ -195,9 +196,9 @@ export function AcceptanceReportSnapshot({
       title: D.run.cols.action,
       width: 64,
       render: (_, r) => (
-        <Tag hue={hueOf('action', r.action)}>
+        <PlanAction action={r.action}>
           {labelOf(D.run.action, r.action, 'delivery.action')}
-        </Tag>
+        </PlanAction>
       ),
     },
     {
@@ -208,7 +209,7 @@ export function AcceptanceReportSnapshot({
         const ver = itemVersion(r)
         return ver ? (
           <span title={ver}>
-            <Mono>{ver}</Mono>
+            <Digits>{ver}</Digits>
           </span>
         ) : (
           msg.common.empty

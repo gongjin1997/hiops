@@ -25,7 +25,7 @@ import {
   type Column,
   CopyText,
   DataTable,
-  TIME_WIDTH,
+  Digits,
   EmptyState,
   ErrorState,
   ForbiddenState,
@@ -44,6 +44,7 @@ import {
   StatusBadge,
   Tag,
   Time,
+  TIME_WIDTH,
   Tooltip,
   useConfirm,
 } from '@/kit'
@@ -188,7 +189,7 @@ function RunDetail({ access }: { access: RunAccess }) {
             meta={<StatusBadge domain="workflowRun" value={run.state} />}
             facts={[
               { label: W.runCols.id, value: <CopyText value={run.id} /> },
-              { label: D.facts.revision, value: <Mono>v{run.revision}</Mono> },
+              { label: D.facts.revision, value: <Digits>v{run.revision}</Digits> },
               { label: D.facts.owner, value: <Person name={formatActorName(run.owner)} /> },
               { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
               {

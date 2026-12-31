@@ -25,7 +25,6 @@ import {
   FormModal,
   Hint,
   LOADED,
-  Mono,
   Notice,
   StatusDot,
   Tag,
@@ -117,7 +116,7 @@ function identity(row?: VersionScriptStatus) {
   if (row.executeUserSource === 'registered' && row.executeUser) {
     return (
       <span title={`${row.executeUser} ${R.registered}`}>
-        <Mono>{row.executeUser}</Mono> <Hint>{R.registered}</Hint>
+        {row.executeUser} <Hint>{R.registered}</Hint>
       </span>
     )
   }

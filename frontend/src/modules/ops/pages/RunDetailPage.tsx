@@ -35,14 +35,15 @@ import {
   DataTable,
   DescriptionList,
   ErrorState,
+  type FailureItem,
+  FailureNotice,
   LOADED,
-  PageLoading,
   LogPane,
-  Mono,
   NameLink,
   NotFound,
   Notice,
   ObjectSummary,
+  PageLoading,
   Panel,
   PaneSection,
   Person,
@@ -51,8 +52,6 @@ import {
   RowActions,
   SectionTitle,
   SegmentBar,
-  FailureNotice,
-  type FailureItem,
   type SegmentPart,
   SplitPanel,
   Status,
@@ -505,7 +504,7 @@ function TargetList({
       ellipsis: true,
       render: (_, r) => (
         <NameLink pressed={active === r.id} onClick={() => choose(r.id)}>
-          <Mono>{r.targetKey}</Mono>
+          {r.targetKey}
         </NameLink>
       ),
     },
@@ -612,7 +611,7 @@ function TargetOutput({ runId, target }: { runId: string; target?: KernelRunTarg
       title={
         <div className="flex items-center gap-2">
           <span className="font-medium">{D.outputTitle}</span>
-          {target && <Mono>{target.targetKey}</Mono>}
+          {target && target.targetKey}
         </div>
       }
     />

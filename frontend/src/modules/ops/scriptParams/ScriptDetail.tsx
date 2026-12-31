@@ -52,7 +52,7 @@ export function ScriptDetail({
             { label: S.cols.status, value: <Status domain="script" value={script.status} /> },
             {
               label: S.execUser,
-              value: script.executeUser ? <Mono>{script.executeUser}</Mono> : undefined,
+              value: script.executeUser || undefined,
             },
             { label: S.cols.updatedAt, value: <Time value={script.updatedAt} /> },
             { label: S.description, value: script.scriptDesc, span: 'all' },

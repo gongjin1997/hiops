@@ -1,6 +1,6 @@
 // 部署规划里一个服务装到哪些主机：直接选的主机，加上动态分组现在命中的主机。
 import { msg } from '@/i18n'
-import { Hint, KindTag, Mono, StatusTag } from '@/kit'
+import { Hint, KindTag, StatusTag } from '@/kit'
 import type { ServiceBinding } from '../api'
 
 const H = msg.delivery.sitePlan.bindingHosts
@@ -26,7 +26,7 @@ export function BindingHosts({
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal py-1">
       {hosts.length > 0 && (
         <span className="min-w-0 truncate" title={hosts.join(msg.common.listSep)}>
-          <Mono>{names(hosts)}</Mono>
+          {names(hosts)}
         </span>
       )}
       {group &&

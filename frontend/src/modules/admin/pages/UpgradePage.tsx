@@ -24,6 +24,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   FormDrawer,
   Hint,
   Loading,
@@ -246,9 +247,9 @@ function readError(error: unknown) {
   return L.read
 }
 
-/** 版本、编号用等宽字体；“未记录”是文字，用正文字体。 */
+/** 版本的数字等宽；“未记录”是文字，照常写。 */
 function Code({ value }: { value: string }) {
-  return value === L.unknown ? value : <Mono>{value}</Mono>
+  return value === L.unknown ? value : <Digits>{value}</Digits>
 }
 
 function Build({ value }: { value?: string }) {
@@ -531,10 +532,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         <div className="flex items-center gap-1">
           {validId(row.id) ? (
             <NameLink onClick={() => setDetailId(row.id)}>
-              <Mono>{recordVersion(row).version}</Mono>
+              <Digits>{recordVersion(row).version}</Digits>
             </NameLink>
           ) : (
-            <Mono>{recordVersion(row).version}</Mono>
+            <Digits>{recordVersion(row).version}</Digits>
           )}
           <Hint>
             {eventLabel(row)}
@@ -651,7 +652,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                 span: 2,
                 value: reviewCandidate.version ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Mono>{reviewCandidate.version}</Mono>
+                    <Digits>{reviewCandidate.version}</Digits>
                     {reviewCandidate.reason && (
                       <span className="text-13 text-muted-foreground">
                         {reviewCandidate.reason}
@@ -814,7 +815,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Tag>{eventLabel(review.row)}</Tag>
-              <Mono>{recordVersion(review.row).version}</Mono>
+              <Digits>{recordVersion(review.row).version}</Digits>
               <Mono>{review.row.id}</Mono>
             </div>
             {failure || detail.error ? (

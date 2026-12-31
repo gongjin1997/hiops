@@ -20,15 +20,15 @@ import { eventsFor, nodeName, taskProgress } from '../nodeSelection/tasks'
 import {
   Button,
   ConfirmProvider,
+  Digits,
   ErrorState,
   FailureNotice,
   ForbiddenState,
   Hint,
-  PageLoading,
   LogPane,
-  Mono,
   Notice,
   ObjectSummary,
+  PageLoading,
   Panel,
   PaneSection,
   SegmentBar,
@@ -154,10 +154,10 @@ function Detail({ access, id }: { access: Access; id: string }) {
             name={rel.name}
             meta={<StatusBadge domain="release" value={rel.status} />}
             facts={[
-              { label: D.facts.app, value: <Mono>{rel.application}</Mono> },
+              { label: D.facts.app, value: rel.application },
               {
                 label: D.facts.artifact,
-                value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono>,
+                value: <Digits>{`${rel.artifactName}@${rel.artifactVersion}`}</Digits>,
               },
               {
                 label: L.configId,

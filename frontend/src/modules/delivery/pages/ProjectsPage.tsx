@@ -21,7 +21,7 @@ import { projectAllows } from '../util'
 import {
   type Column,
   DataTable,
-  Mono,
+  Digits,
   NameLink,
   Panel,
   Person,
@@ -125,7 +125,7 @@ export function ProjectsPage() {
       key: 'ver',
       title: L.cols.version,
       width: 112,
-      render: (_, r) => (r.targetVersion ? <Mono>{r.targetVersion}</Mono> : msg.common.empty),
+      render: (_, r) => (r.targetVersion ? <Digits>{r.targetVersion}</Digits> : msg.common.empty),
     },
     {
       key: 'stage',

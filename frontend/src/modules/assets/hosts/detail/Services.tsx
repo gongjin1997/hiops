@@ -3,14 +3,13 @@ import { msg } from '@/i18n'
 import {
   type Column,
   DataTable,
+  Digits,
   ForbiddenState,
   Hint,
   KindIcon,
-  Mono,
-  RowActions,
   type RowActionDef,
+  RowActions,
   Status,
-  Tag,
   useConfirm,
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
@@ -71,7 +70,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
           <KindIcon kind="service" />
           <span className="truncate font-medium">{r.application}</span>
           <Hint>
-            <Mono>{r.version}</Mono>
+            <Digits>{r.version}</Digits>
           </Hint>
         </span>
       ),
@@ -81,7 +80,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
       title: SV.cols.format,
       width: 148,
       showFrom: 860,
-      render: (_, r) => <Tag>{r.packageFormat}</Tag>,
+      render: (_, r) => r.packageFormat,
     },
     {
       key: 'last',

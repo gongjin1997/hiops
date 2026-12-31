@@ -28,14 +28,14 @@ import { BindingHosts, groupHint } from '../sections/BindingHosts'
 import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
 import {
   Button,
-  errorContent,
   type Column,
   DataTable,
+  Digits,
   EmptyState,
+  errorContent,
   type FilterDef,
   Form,
   FormDrawer,
-  useDraftChanges,
   Input,
   Mono,
   Notice,
@@ -49,6 +49,7 @@ import {
   Time,
   TIME_WIDTH,
   type ToolbarProps,
+  useDraftChanges,
 } from '@/kit'
 
 const P = msg.delivery.params
@@ -124,11 +125,7 @@ function ParamHistory({ env }: { env: string }) {
       phone: 'corner',
       title: P.historyCols.action,
       width: 72,
-      render: (_, r) => (
-        <Tag hue={hueOf('change', r.action)}>
-          {labelOf(P.historyAction, r.action, 'delivery.paramAction')}
-        </Tag>
-      ),
+      render: (_, r) => labelOf(P.historyAction, r.action, 'delivery.paramAction'),
     },
     {
       key: 'old',
@@ -405,7 +402,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
       optional: true,
       title: P.paramCols.source,
       width: 132,
-      render: (_, r) => (r.source ? <Tag>{r.source}</Tag> : msg.common.empty),
+      render: (_, r) => r.source || msg.common.empty,
     },
     {
       key: 'upd',
@@ -573,7 +570,7 @@ function ParamsWorkspace({ env, tab }: { env: string; tab: string }) {
               align: 'right',
               render: (_, r) => {
                 const pt = bindingBySvc.get(r.name)?.port
-                return pt ? <Mono>{String(pt)}</Mono> : msg.common.empty
+                return pt ? <Digits>{String(pt)}</Digits> : msg.common.empty
               },
             },
             {

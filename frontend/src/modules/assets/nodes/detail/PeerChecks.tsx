@@ -8,9 +8,9 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   Form,
   FormEditor,
-  Mono,
   Notice,
   NumberInput,
   PaneSection,
@@ -142,9 +142,9 @@ export function PeerChecks({
       render: (_, r) => (
         <span title={`${r.targetName || r.targetNode} ${r.targetAddress}:${r.port}`}>
           <span className="font-medium">{r.targetName || r.targetNode}</span>{' '}
-          <Mono>
+          <Digits>
             {r.targetAddress}:{r.port}
-          </Mono>
+          </Digits>
         </span>
       ),
     },

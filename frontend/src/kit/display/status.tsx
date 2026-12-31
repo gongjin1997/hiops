@@ -7,7 +7,7 @@ import { hueSoft } from './hue'
 
 /*
  * 状态怎么显示。颜色和文字都来自状态字典（lib/status），页面不写颜色；文字一律要有，不只靠颜色区分。
- * 表格和列表用圆点，对象标题旁和确认框用标签。
+ * 三种标记各有各的样子，不会认错：状态是圆点或图标加文字，没有底色；分类是浅底的小标签；对象是图标加名称。
  */
 
 const dot: Record<Tone, string> = {
@@ -86,15 +86,30 @@ export function StatusDot({
 export function Status({
   domain,
   value,
+  quiet,
 }: {
   domain: StatusDomain
   value: string | null | undefined
+  /** 一行里已经有一列状态时，另一列正常的只写文字，不正常的才有圆点 */
+  quiet?: boolean
 }) {
   const st = statusOf(domain, value)
+  if (quiet && st.tone === 'success') return <span>{st.label}</span>
   return <StatusDot tone={st.tone}>{st.label}</StatusDot>
 }
 
-/** 状态标签：对象标题旁、确认框、摘要栏。 */
+const ink: Record<Tone, string> = {
+  neutral: 'text-muted-foreground',
+  success: 'text-success',
+  warning: 'text-warning',
+  error: 'text-destructive',
+  processing: 'text-info',
+}
+
+/**
+ * 标题旁的状态：图标加文字，和表格里的圆点是同一套说法，不铺底，免得和旁边的分类标签混在一起。
+ * icon={false} 是有轻重之分的分类（环境级别、导入动作），画成浅底的小标签。
+ */
 export function StatusTag({
   tone,
   children,
@@ -108,8 +123,10 @@ export function StatusTag({
     <span
       data-tone={tone}
       className={cn(
-        'inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium [&_svg]:size-3.5 [&_svg]:shrink-0',
-        soft[tone],
+        'inline-flex max-w-full items-center whitespace-nowrap font-medium',
+        withIcon
+          ? ['h-[22px] gap-1.5 text-13 [&_svg]:size-4 [&_svg]:shrink-0', ink[tone]]
+          : ['h-[22px] rounded px-1.5 text-xs', soft[tone]],
       )}
     >
       {withIcon && icon[tone]}

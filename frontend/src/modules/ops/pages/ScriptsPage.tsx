@@ -23,7 +23,6 @@ import {
   type Column,
   CopyText,
   DataTable,
-  Mono,
   NameLink,
   Notice,
   RowActions,
@@ -133,7 +132,7 @@ function Registry({
       title: S.cols.execUser,
       width: 120,
       showFrom: 1160,
-      render: (_, r) => (r.executeUser ? <Mono>{r.executeUser}</Mono> : msg.common.empty),
+      render: (_, r) => r.executeUser || msg.common.empty,
     },
     {
       key: 'st',

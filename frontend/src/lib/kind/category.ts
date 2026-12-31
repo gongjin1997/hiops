@@ -3,7 +3,7 @@ import type { Hue } from './index'
 /**
  * 分类标签的颜色。一组取值里每个值固定一种颜色，在哪一页都一样；没写进来的取值是灰的。
  * 颜色帮人在一列里认出同类，不表示好坏，所以“删除”“回滚”也不用红。
- * 一张列表最多两列带颜色，其余的列用灰标签或文字（DESIGN.md「分类色」）。
+ * 一张列表只给一列上色，其余的列写文字；整列几乎都一样的也写文字，只标出不一样的（DESIGN.md「分类色」）。
  */
 const categories = {
   /** 对目标做什么：交付场景、计划里的动作、发布操作 */
@@ -24,7 +24,7 @@ const categories = {
     ops_job: 'teal',
     deploy_stack: 'violet',
     template: 'violet',
-    release: 'plum',
+    release: 'slate',
     delivery_plan: 'blue',
     delivery_verify: 'olive',
     workflow_run: 'ochre',
@@ -33,14 +33,12 @@ const categories = {
   alert: {
     node: 'blue',
     job: 'teal',
-    release: 'plum',
+    release: 'slate',
     workflow: 'ochre',
     service_check: 'moss',
-    api: 'slate',
+    api: 'plum',
     uncertain: 'violet',
   },
-  /** 部署到什么上 */
-  target: { host: 'blue', container: 'teal', k8s: 'teal', database: 'plum', external: 'slate' },
   /** 怎么检查服务 */
   probe: { http: 'blue', tcp: 'teal', process: 'olive', script: 'violet', workload: 'plum' },
   script: { shell: 'moss', python: 'blue' },
@@ -57,8 +55,6 @@ const categories = {
     template: 'violet',
     archive: 'slate',
   },
-  /** 记录里的改动 */
-  change: { create: 'moss', import: 'violet', update: 'blue', delete: 'ochre' },
   /** 改的是哪一类参数 */
   param: { global: 'teal', service: 'ochre', spec: 'plum', site_plan: 'blue' },
   /** 服务的层级：M1 先装，M3 最后 */
@@ -67,19 +63,17 @@ const categories = {
   auth: { required: 'teal', open: 'ochre' },
   /** 通知发到哪里 */
   channel: { webhook: 'slate', wecom: 'teal', dingtalk: 'blue', feishu: 'violet', smtp: 'ochre' },
-  /** 模板从哪里来；自己建的是灰的 */
+  /** 模板从哪里来；自己建的只写文字 */
   source: { version: 'ochre' },
-  /** 账号从哪里来；本地账号是灰的 */
-  account: { sso: 'violet' },
-  /** 菜单给环境用还是给平台用 */
-  scope: { platform: 'violet', environment: 'blue' },
-  /** 权限级别；只读是灰的 */
+  /** 菜单给环境用还是给平台用；环境内的只写文字 */
+  scope: { platform: 'violet' },
+  /** 权限级别；只读的只写文字 */
   level: { platform: 'violet', manage: 'violet', operate: 'blue' },
   trigger: { scheduled: 'violet' },
   /** 接口的请求方法 */
   method: { GET: 'blue', POST: 'teal', PUT: 'olive', PATCH: 'moss', DELETE: 'ochre' },
   /** 编排里的一步是什么 */
-  flowStep: { deploy: 'plum', delivery_plan: 'blue', checkpoint: 'ochre' },
+  flowStep: { deploy: 'slate', delivery_plan: 'blue', checkpoint: 'ochre' },
 } satisfies Record<string, Record<string, Hue>>
 
 export type Category = keyof typeof categories

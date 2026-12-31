@@ -25,10 +25,8 @@ import {
   DataTable,
   Form,
   FormDrawer,
-  useDraftChanges,
   Input,
   Modal,
-  Mono,
   NameLink,
   Notice,
   OneTimeSecret,
@@ -36,6 +34,7 @@ import {
   Switch,
   Tag,
   useConfirm,
+  useDraftChanges,
 } from '@/kit'
 
 const U = msg.admin.users
@@ -120,7 +119,7 @@ export function UsersPage() {
       sort: 'username',
       title: U.cols.username,
       width: 168,
-      render: (_, r) => <Mono>{r.username}</Mono>,
+      render: (_, r) => r.username,
     },
     {
       key: 'status',
@@ -132,11 +131,7 @@ export function UsersPage() {
       key: 'source',
       title: U.cols.source,
       width: 108,
-      render: (_, r) => (
-        <Tag hue={hueOf('account', r.credentialType)}>
-          {labelOf(U.sources, r.credentialType, 'admin.userSource')}
-        </Tag>
-      ),
+      render: (_, r) => labelOf(U.sources, r.credentialType, 'admin.userSource'),
     },
     {
       key: 'isAdmin',

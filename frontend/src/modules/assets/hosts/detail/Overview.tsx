@@ -2,9 +2,9 @@
 import { msg } from '@/i18n'
 import {
   DescriptionList,
+  Digits,
   Hint,
   KindName,
-  Mono,
   Notice,
   PaneSection,
   SectionTitle,
@@ -151,7 +151,7 @@ export function Overview({
               value: i.addresses?.length ? (
                 <span className="flex flex-col">
                   {i.addresses.map((a) => (
-                    <Mono key={a}>{a}</Mono>
+                    <Digits key={a}>{a}</Digits>
                   ))}
                 </span>
               ) : (

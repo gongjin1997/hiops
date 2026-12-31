@@ -22,16 +22,17 @@ import { AccountStatus } from '../sections/AccountStatus'
 import { accountDisplayStatus, computeTokenHealth } from '../util'
 import s from '../admin.module.css'
 import {
-  PageLoading,
   Button,
   type Column,
   DataTable,
   DescriptionList,
+  Digits,
   ErrorState,
   Hint,
   Mono,
   NotFound,
   ObjectSummary,
+  PageLoading,
   Panel,
   RowActions,
   SectionNav,
@@ -79,7 +80,7 @@ export function UserDetailPage() {
         <>
           <ObjectSummary
             name={user.name}
-            meta={<Mono>{user.username}</Mono>}
+            meta={user.username}
             facts={[
               { label: U.cols.status, value: <AccountStatus account={user} /> },
               { label: U.roleFilter, value: user.isAdmin ? U.platformAdmin : U.member },
@@ -229,7 +230,7 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
       key: 'ip',
       title: U.sessionCols.ip,
       width: 148,
-      render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono>,
+      render: (_, r) => <Digits>{r.ipAddress || msg.common.empty}</Digits>,
     },
     {
       key: 'created',

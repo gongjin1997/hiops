@@ -49,7 +49,6 @@ import {
   FormDrawer,
   useDraftChanges,
   FormModal,
-  Hint,
   Input,
   Loading,
   Mono,
@@ -65,12 +64,12 @@ import {
   SettingsForm,
   StatusDot,
   Switch,
-  Tag,
   Textarea,
   Time,
   TIME_WIDTH,
   useConfirm,
   useUnsavedGuard,
+  Hint,
 } from '@/kit'
 
 const A = msg.admin.env.apicall
@@ -104,7 +103,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
       key: 'auth',
       title: A.cols.auth,
       width: 148,
-      render: (_, r) => <Tag>{labelOf(A.authTypes, r.authType, 'admin.authType')}</Tag>,
+      render: (_, r) => labelOf(A.authTypes, r.authType, 'admin.authType'),
     },
     {
       key: 'creds',

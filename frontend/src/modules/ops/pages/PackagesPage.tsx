@@ -18,6 +18,7 @@ import {
   type Column,
   CopyText,
   DataTable,
+  Digits,
   Mono,
   Notice,
   Person,
@@ -83,7 +84,12 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
       showFrom: 1160,
       render: (_, r) => (r.fromVersion ? P.delivery : P.manual),
     },
-    { key: 'ver', title: P.cols.version, width: 100, render: (_, r) => <Mono>{r.version}</Mono> },
+    {
+      key: 'ver',
+      title: P.cols.version,
+      width: 100,
+      render: (_, r) => <Digits>{r.version}</Digits>,
+    },
     { key: 'file', title: P.cols.filename, render: (_, r) => <Mono>{r.filename}</Mono> },
     {
       key: 'sha',

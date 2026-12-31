@@ -14,7 +14,6 @@ import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments, type Environment } 
 import { useAction, errorText } from '@/lib/query/action'
 import { broadcastAuthzSync, resetLastPermVersion } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import { deviceName } from '@/lib/format/device'
 import {
@@ -34,6 +33,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   Form,
   FormActions,
   FormModal,
@@ -55,7 +55,6 @@ import {
   Status,
   StatusDot,
   StatusTag,
-  Tag,
   Time,
   TIME_WIDTH,
   toast,
@@ -84,7 +83,7 @@ export function AccountPage() {
         <>
           <ObjectSummary
             name={user?.name ?? msg.common.empty}
-            meta={<Mono>{user?.username}</Mono>}
+            meta={user?.username}
             facts={[{ label: T.platformRole, value: user?.isAdmin ? T.platformAdmin : T.member }]}
           />
           <SectionNav
@@ -134,11 +133,7 @@ function Profile() {
       key: 'level',
       title: T.envLevel,
       width: 160,
-      render: (_, e) => (
-        <Tag hue={hueOf('level', e.level)}>
-          {labelOf(msg.common.envLevels, e.level, 'common.envLevels')}
-        </Tag>
-      ),
+      render: (_, e) => labelOf(msg.common.envLevels, e.level, 'common.envLevels'),
     },
   ]
   return (
@@ -220,7 +215,6 @@ function PasswordBlock({ username }: { username: string }) {
       <SectionTitle id="pw-title" topic="auth">
         {T.password}
       </SectionTitle>
-      <p className="text-muted-foreground">{T.passwordDesc}</p>
       {error && <Notice type="error">{error}</Notice>}
       <Form form={form} requiredMark={false} onFinish={submit}>
         {/* eslint-disable-next-line hiops/no-raw-control -- 给密码管理器识别账号的隐藏字段，不可见也不可聚焦 */}
@@ -357,7 +351,6 @@ function MfaBlock() {
       >
         {T.mfa}
       </SectionTitle>
-      <p className="text-muted-foreground">{T.mfaDesc}</p>
       {content}
       {setupOpen && (
         <MfaSetupModal
@@ -624,7 +617,7 @@ function Sessions() {
       key: 'ip',
       title: T.cols.ip,
       width: 132,
-      render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono>,
+      render: (_, r) => <Digits>{r.ipAddress || msg.common.empty}</Digits>,
     },
     {
       key: 'createdAt',

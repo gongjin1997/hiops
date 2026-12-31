@@ -9,8 +9,8 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   Modal,
-  Mono,
   RefreshButton,
   SearchInput,
   Time,
@@ -47,7 +47,12 @@ export function TemplatePicker({
       ellipsis: true,
       render: (_, t) => <span title={t.name}>{t.name}</span>,
     },
-    { key: 'version', title: M.current, width: 128, render: (_, t) => <Mono>{t.version}</Mono> },
+    {
+      key: 'version',
+      title: M.current,
+      width: 128,
+      render: (_, t) => <Digits>{t.version}</Digits>,
+    },
     {
       key: 'steps',
       title: T.cols.steps,

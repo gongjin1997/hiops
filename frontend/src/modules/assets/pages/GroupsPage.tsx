@@ -13,10 +13,9 @@ import { msg } from '@/i18n'
 import {
   type Column,
   DataTable,
+  Digits,
   Drawer,
-  KindIcon,
   KindTag,
-  Mono,
   NameLink,
   Status,
   Tag,
@@ -67,11 +66,7 @@ function Groups(scope: DefinitionScope) {
       title: G.cols.name,
       width: 200,
       ellipsis: true,
-      render: (_, r) => (
-        <NameLink icon={<KindIcon kind="group" />} onClick={() => setViewing(r)}>
-          {r.name}
-        </NameLink>
-      ),
+      render: (_, r) => <NameLink onClick={() => setViewing(r)}>{r.name}</NameLink>,
     },
     {
       key: 'conditions',
@@ -176,12 +171,12 @@ function MatchedHosts({
               <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>
             ),
           },
-          { key: 'ip', title: C.ip, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
+          { key: 'ip', title: C.ip, width: 140, render: (_, r) => <Digits>{r.address}</Digits> },
           {
             key: 'lifecycle',
             title: C.lifecycle,
             width: 104,
-            render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
+            render: (_, r) => <Status quiet domain="hostLifecycle" value={r.lifecycleStatus} />,
           },
           {
             key: 'access',

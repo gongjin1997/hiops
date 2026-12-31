@@ -66,6 +66,7 @@ export {
   ActorTime,
   Bytes,
   CopyText,
+  Digits,
   Duration,
   Hint,
   Mono,

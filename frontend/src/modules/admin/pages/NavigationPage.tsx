@@ -130,9 +130,11 @@ export function NavigationPage() {
       key: 'scope',
       title: N.cols.scope,
       width: 108,
-      render: (_, r) => (
-        <Tag hue={hueOf('scope', r.scope)}>{labelOf(N.scopes, r.scope, 'admin.navScope')}</Tag>
-      ),
+      render: (_, r) => {
+        const label = labelOf(N.scopes, r.scope, 'admin.navScope')
+        // 绝大多数是环境内的，只标出平台用的
+        return r.scope === 'platform' ? <Tag hue={hueOf('scope', r.scope)}>{label}</Tag> : label
+      },
     },
     { key: 'path', title: N.cols.path, render: (_, r) => <Mono>{r.path}</Mono> },
     {

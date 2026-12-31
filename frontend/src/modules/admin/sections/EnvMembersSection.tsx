@@ -169,7 +169,11 @@ function Members({ access }: { access: MemberAccess }) {
       key: 'level',
       title: M.cols.level,
       width: 120,
-      render: (_, r) => <Tag hue={hueOf('level', r.level)}>{msg.common.envLevels[r.level]}</Tag>,
+      render: (_, r) => {
+        const hue = hueOf('level', r.level)
+        const label = msg.common.envLevels[r.level]
+        return hue ? <Tag hue={hue}>{label}</Tag> : label
+      },
     },
     {
       key: 'status',

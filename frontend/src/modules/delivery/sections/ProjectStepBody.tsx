@@ -3,7 +3,6 @@ import { projectReadOnly } from '@/lib/overview/projectStage'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
-import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
 import { isApiError } from '@/lib/request/errors'
@@ -30,7 +29,7 @@ import {
 import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
-import { ServiceTarget } from './ServiceTarget'
+import { PlanAction, ServiceTarget } from './ServiceTarget'
 import { StepActions } from './StepActions'
 import { VersionPrecheck } from './VersionPrecheck'
 import { enc } from '@/lib/request/client'
@@ -68,6 +67,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   Duration,
   EmptyState,
   errorContent,
@@ -81,7 +81,6 @@ import {
   Hint,
   Input,
   LOADED,
-  Mono,
   Notice,
   Person,
   type RowActionDef,
@@ -93,12 +92,11 @@ import {
   Select,
   Status,
   StatusDot,
-  Tag,
   Textarea,
   TextLink,
   Time,
-  toldFailures,
   TIME_WIDTH,
+  toldFailures,
   useConfirm,
 } from '@/kit'
 
@@ -251,13 +249,13 @@ function SceneConfirmStep({
             key: 'cur',
             title: D.precheck.planCols.from,
             width: 104,
-            render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono>,
+            render: (_, r) => <Digits>{r.fromVersion || msg.common.empty}</Digits>,
           },
           {
             key: 'to',
             title: D.scene.rollbackCols.target,
             width: 104,
-            render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono>,
+            render: (_, r) => <Digits>{r.targetVersion || msg.common.empty}</Digits>,
           },
           planNote,
         ]}
@@ -297,19 +295,19 @@ function SceneConfirmStep({
             {
               key: 'tgt',
               title: D.run.cols.target,
-              render: (_, r) => <OneLine mono value={r.targetKey} />,
+              render: (_, r) => <OneLine value={r.targetKey} />,
             },
             {
               key: 'cur',
               title: D.scene.rollbackCols.current,
               width: 104,
-              render: (_, r) => <Mono>{r.version}</Mono>,
+              render: (_, r) => <Digits>{r.version}</Digits>,
             },
             {
               key: 'to',
               title: D.scene.rollbackCols.target,
               width: 104,
-              render: (_, r) => <Mono>{r.rollbackTo}</Mono>,
+              render: (_, r) => <Digits>{r.rollbackTo}</Digits>,
             },
           ]}
           data={rows}
@@ -578,7 +576,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
             title: D.sitePlan.cols.port,
             width: 96,
             align: 'right',
-            render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty),
+            render: (_, r) => (r.port ? <Digits>{String(r.port)}</Digits> : msg.common.empty),
           },
         ]}
         data={bindings}
@@ -634,9 +632,13 @@ function checkResult(item: PlanItem) {
 }
 
 /** 单元格单行（DESIGN.md「表格」）：放不下省略，悬停看全文。 */
-function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
+function OneLine({ value }: { value?: string }) {
   if (!value) return <>{msg.common.empty}</>
-  return <span title={value}>{mono ? <Mono>{value}</Mono> : value}</span>
+  return (
+    <span title={value}>
+      <Digits>{value}</Digits>
+    </span>
+  )
 }
 
 // 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
@@ -655,7 +657,7 @@ const targetColumn: Column<PlanRow> = {
   key: 'tgt',
   title: D.run.cols.target,
   width: 136,
-  render: (_, r) => <OneLine mono value={r.target} />,
+  render: (_, r) => <OneLine value={r.target} />,
 }
 
 const planColumns: Column<PlanRow>[] = [
@@ -669,7 +671,7 @@ const planColumns: Column<PlanRow>[] = [
     key: 'planAction',
     title: D.run.cols.action,
     width: 64,
-    render: (_, r) => <Tag hue={hueOf('action', r.action)}>{r.actionLabel}</Tag>,
+    render: (_, r) => <PlanAction action={r.action}>{r.actionLabel}</PlanAction>,
   },
   {
     key: 'ex',
@@ -762,7 +764,7 @@ function PrecheckStep({
           },
           {
             label: D.precheck.planCols.script,
-            value: row.scriptName ? <Mono>{row.scriptName}</Mono> : msg.common.empty,
+            value: row.scriptName || msg.common.empty,
           },
           ...(policy ? [{ label: D.precheck.rollout, value: policy }] : []),
         ]
@@ -836,7 +838,7 @@ function PrecheckStep({
             key: 'ver',
             title: D.precheck.planCols.version,
             width: 136,
-            render: (_, r) => <OneLine mono value={versionChange(r)} />,
+            render: (_, r) => <OneLine value={versionChange(r)} />,
           },
           // 还没执行时状态都是“未开始”，宽度让给说明
           ...(rows.some((r) => r.status !== 'pending') ? [planColumns[2]] : []),
@@ -1325,7 +1327,7 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
             columns={1}
             items={[
               { label: D.run.cols.service, value: item.serviceName },
-              { label: D.run.cols.target, value: <Mono>{item.target}</Mono> },
+              { label: D.run.cols.target, value: item.target },
               { label: D.run.cols.check, value: checkResult(item) },
               { label: D.run.cols.remark, value: checkRemark(item) || msg.common.empty },
             ]}
@@ -1541,6 +1543,18 @@ function VerifyStep({
           },
         ]}
       />
+      {dialing && (
+        <DescriptionList
+          layout="inline"
+          items={[
+            { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
+            {
+              label: D.run.facts.attempts,
+              value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
+            },
+          ]}
+        />
+      )}
 
       {dialing && <PlanWarnings project={project} />}
       <SectionTitle
@@ -1650,7 +1664,7 @@ function AcceptStep({
         <Notice type="warning">{D.accept.blocker(sum.acceptBlocker)}</Notice>
       )}
 
-      {/* 汇总数和其他步骤一样用描述列表，不画成一排小框（D39） */}
+      {/* 汇总数直接排在卡片上，不画成一排小框（D39） */}
       {sum && (
         <DescriptionList
           layout="inline"
@@ -1722,8 +1736,7 @@ function AcceptStep({
             items={[
               {
                 label: D.accept.reportVersion,
-                value: <Mono>{acceptanceVersion(report.data)}</Mono>,
-                span: 'all',
+                value: <Digits>{acceptanceVersion(report.data)}</Digits>,
               },
               report.data.manifestDigest
                 ? {

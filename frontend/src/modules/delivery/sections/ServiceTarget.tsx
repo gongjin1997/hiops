@@ -18,3 +18,8 @@ export function ServiceTarget({ service, target }: { service?: string; target?: 
     </span>
   )
 }
+
+/** 对这个服务做什么。旁边已经有带颜色的状态列，动作只写文字，不变的退成灰字 */
+export function PlanAction({ action, children }: { action?: string; children: React.ReactNode }) {
+  return <span className={cn(action === 'skip' && 'text-muted-foreground')}>{children}</span>
+}

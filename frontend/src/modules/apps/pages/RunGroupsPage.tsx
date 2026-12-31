@@ -16,10 +16,10 @@ import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
   type Column,
   DataTable,
-  FormDrawer,
+  Digits,
   ErrorState,
+  FormDrawer,
   Loading,
-  Mono,
   NameLink,
   RowActions,
   Time,
@@ -73,7 +73,7 @@ function RunGroups({ env }: { env: string }) {
       key: 'ver',
       title: T.groupCols.version,
       width: 96,
-      render: (_, r) => <Mono>{r.version}</Mono>,
+      render: (_, r) => <Digits>{r.version}</Digits>,
     },
     {
       key: 'cnt',

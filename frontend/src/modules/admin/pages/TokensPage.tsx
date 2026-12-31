@@ -12,6 +12,7 @@ import { computeTokenHealth } from '../util'
 import {
   type Column,
   DataTable,
+  Digits,
   Hint,
   Mono,
   RowActions,
@@ -129,7 +130,7 @@ export function TokensPage() {
       title: TK.cols.lastIp,
       width: 140,
       showFrom: 1100,
-      render: (_, r) => (r.lastUsedIp ? <Mono>{r.lastUsedIp}</Mono> : msg.common.empty),
+      render: (_, r) => (r.lastUsedIp ? <Digits>{r.lastUsedIp}</Digits> : msg.common.empty),
     },
     {
       key: 'status',

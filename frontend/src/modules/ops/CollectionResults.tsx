@@ -20,7 +20,6 @@ import {
   DataTable,
   internalError,
   LOADED,
-  Mono,
   Notice,
   SectionTitle,
   Status,
@@ -118,11 +117,7 @@ export function CollectionResults({
     {
       key: 'host',
       title: msg.ops.runs.detailPage.targetCols.target,
-      render: (_, { target }) => (
-        <span title={target.targetKey}>
-          <Mono>{target.targetKey}</Mono>
-        </span>
-      ),
+      render: (_, { target }) => <span title={target.targetKey}>{target.targetKey}</span>,
     },
     {
       key: 'status',

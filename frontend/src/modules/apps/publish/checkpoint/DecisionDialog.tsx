@@ -5,7 +5,7 @@ import { msg } from '@/i18n'
 import type { FlowRunDetail } from '../api'
 import { currentChoice, reasonError, type Choice } from './rules'
 import L from './messages.json'
-import { CopyText, Field, FormModal, Hint, Mono, Textarea } from '@/kit'
+import { CopyText, Digits, Field, FormModal, Hint, Mono, Textarea } from '@/kit'
 
 type Props = {
   data: FlowRunDetail
@@ -42,7 +42,7 @@ export function DecisionDialog({ data, choice, busy, refreshing, error, onClose,
         <div className="flex flex-wrap items-center gap-2">
           <Hint>{L.run}</Hint>
           <strong>{data.run.spec.name}</strong>
-          <Mono>v{data.run.revision}</Mono>
+          <Digits>v{data.run.revision}</Digits>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Hint>{msg.release.workflows.runCols.id}</Hint>

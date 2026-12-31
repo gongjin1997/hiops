@@ -6,8 +6,8 @@ import {
   Button,
   type Column,
   DataTable,
+  Digits,
   EmptyState,
-  Mono,
   NameLink,
   Panel,
   RowActions,
@@ -72,7 +72,7 @@ function NodeList({ env }: { env: string }) {
       sort: 'address',
       title: A.cols.address,
       width: 136,
-      render: (_, r) => <Mono>{r.address}</Mono>,
+      render: (_, r) => <Digits>{r.address}</Digits>,
     },
     {
       key: 'st',
@@ -86,7 +86,7 @@ function NodeList({ env }: { env: string }) {
       width: 112,
       showFrom: 980,
       ellipsis: true,
-      render: (_, r) => (r.agentVersion ? <Mono>{r.agentVersion}</Mono> : msg.common.empty),
+      render: (_, r) => (r.agentVersion ? <Digits>{r.agentVersion}</Digits> : msg.common.empty),
     },
     {
       key: 'seen',

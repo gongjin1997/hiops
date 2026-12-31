@@ -31,6 +31,7 @@ import {
   type Column,
   ConfirmProvider,
   DataTable,
+  Digits,
   Form,
   FormModal,
   Hint,
@@ -112,7 +113,7 @@ function VersionList({
       render: (_, r) => (
         <span title={r.name ? `${r.version} ${r.name}` : r.version}>
           <NameLink to={envHref(env, `delivery/versions/${enc(r.id)}`)}>
-            <Mono>{r.version}</Mono>
+            <Digits>{r.version}</Digits>
           </NameLink>
           {r.name && (
             <>
@@ -134,11 +135,9 @@ function VersionList({
       key: 'sig',
       title: V.cols.signature,
       width: 96,
-      render: (_, r) => (
-        <StatusDot tone={r.signedVerified ? 'success' : 'neutral'}>
-          {r.signedVerified ? V.signed : V.unsigned}
-        </StatusDot>
-      ),
+      // 旁边的部署情况才是这一行的状态：签过名的只写文字
+      render: (_, r) =>
+        r.signedVerified ? V.signed : <StatusDot tone="neutral">{V.unsigned}</StatusDot>,
     },
     {
       key: 'svc',

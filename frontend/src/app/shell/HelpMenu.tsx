@@ -108,7 +108,7 @@ function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
         items={[
           {
             label: msg.shell.about.version,
-            value: <span className="font-mono text-code">{orEmpty(boot.data?.version)}</span>,
+            value: orEmpty(boot.data?.version),
           },
           { label: msg.shell.about.buildTime, value: <Time value={boot.data?.buildTime} /> },
         ]}

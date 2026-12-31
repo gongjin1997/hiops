@@ -14,12 +14,12 @@ import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from '../api'
 import {
-  PageLoading,
   Button,
   type Column,
   CopyText,
   DataTable,
   DescriptionList,
+  Digits,
   EmptyState,
   ErrorState,
   ForbiddenState,
@@ -28,6 +28,7 @@ import {
   Mono,
   NameLink,
   Notice,
+  PageLoading,
   Status,
   Tag,
   Time,
@@ -153,7 +154,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
     {
       key: 'caller',
       title: C.cols.caller,
-      render: (_, r) => <Mono>{r.appId || r.callerId || msg.common.empty}</Mono>,
+      render: (_, r) => r.appId || r.callerId || msg.common.empty,
     },
     {
       key: 'method',
@@ -161,7 +162,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       width: 88,
       render: (_, r) => (
         <Tag hue={hueOf('method', r.method)}>
-          <Mono>{r.method}</Mono>
+          <Digits>{r.method}</Digits>
         </Tag>
       ),
     },
@@ -169,7 +170,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       key: 'status',
       title: C.cols.status,
       width: 96,
-      render: (_, r) => (r.status !== undefined ? <Mono>{r.status}</Mono> : msg.common.empty),
+      render: (_, r) => (r.status !== undefined ? <Digits>{r.status}</Digits> : msg.common.empty),
     },
     {
       key: 'elapsed',
@@ -312,13 +313,13 @@ function CallDetail({ env, id }: { env: string; id: string }) {
         { label: C.cols.elapsed, value: formatMs(call.elapsedMs) },
         {
           label: C.cols.status,
-          value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty,
+          value: call.status !== undefined ? <Digits>{call.status}</Digits> : msg.common.empty,
         },
         {
           label: C.upstreamStatus,
           value:
             call.upstreamStatus !== undefined ? (
-              <Mono>{call.upstreamStatus}</Mono>
+              <Digits>{call.upstreamStatus}</Digits>
             ) : (
               msg.common.empty
             ),
@@ -328,12 +329,12 @@ function CallDetail({ env, id }: { env: string; id: string }) {
           value: call.name || call.ruleId || msg.common.empty,
         },
         { label: C.cols.time, value: <Time value={call.createdAt} /> },
-        { label: C.cols.method, value: <Mono>{call.method}</Mono> },
+        { label: C.cols.method, value: <Digits>{call.method}</Digits> },
         { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
         { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, 'api.callerType') },
         {
           label: C.cols.caller,
-          value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono>,
+          value: call.appId || call.callerId || msg.common.empty,
         },
         { label: C.callId, value: <CopyText value={call.id} /> },
         call.callerId &&
