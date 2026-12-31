@@ -550,6 +550,32 @@ func TestVersionComponentIdentity(t *testing.T) {
 	}
 }
 
+func TestVersionComponentTargetChecks(t *testing.T) {
+	digest := func(mode string, checks ...version.CheckSpec) version.ServiceComponentDigests {
+		pv := version.ProductVersion{Services: []version.ServiceSpec{{Name: "api", DeployMode: mode, Checks: checks}}}
+		return version.ComputeServiceComponentDigests(pv)["api"]
+	}
+	host := version.CheckSpec{Kind: "process", Name: "进程"}
+	before := digest("host", host)
+	host.TargetKind = "host"
+	container := version.CheckSpec{Kind: "workload", Name: "应用", TargetKind: "container"}
+	dual := digest("dual", host, container)
+	if len(dual.UpgradeChanges(before, "host")) != 0 || len(dual.ChangesFrom(before)) == 0 {
+		t.Error("adding container support changed host delivery or hid the product diff")
+	}
+	host.Name = "进程检查"
+	changed := digest("dual", host, container)
+	if list := changed.UpgradeChanges(dual, "host"); len(list) != 1 || list[0].Category != "检查项" || len(changed.UpgradeChanges(dual, "container")) != 0 {
+		t.Error("a host check should affect only host delivery")
+	}
+	both := digest("dual", host, container, version.CheckSpec{Kind: "http", Name: "健康检查"})
+	for _, target := range []string{"host", "container"} {
+		if len(both.UpgradeChanges(changed, target)) != 1 {
+			t.Errorf("%s did not include a common check", target)
+		}
+	}
+}
+
 func TestVersionFileDeclarationsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	run := func(q string, args ...any) { t.Helper(); execVersionFixture(t, h.DB, q, args...) }

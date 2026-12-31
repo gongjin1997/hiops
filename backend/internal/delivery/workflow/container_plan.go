@@ -129,6 +129,14 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 		}
 		it.RenderDigest = bundle.RenderDigest
 		it.ArtifactDigest = bundle.RenderDigest
+		if it.priorRenderDigest != "" {
+			if it.priorRenderDigest == it.RenderDigest {
+				it.skip("当前部署方式使用的内容和容器渲染结果均无变化，跳过升级")
+			} else {
+				it.DiffCategories = []string{"容器渲染结果"}
+				it.Reason = "即将下发的容器清单与现网不同，按当前修订和现场参数升级"
+			}
+		}
 	}
 	return c, nil
 }

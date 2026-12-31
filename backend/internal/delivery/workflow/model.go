@@ -220,6 +220,7 @@ type PlanItem struct {
 	Warning         bool     `json:"warning,omitempty" label:"计划项有警告"`
 	// The rollback chain digest already covers all hop timeouts.
 	rollbackTimeoutSeconds int
+	priorRenderDigest      string               // 仅规划时用来与本次渲染结果比较
 	PlanIssue              string               `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
 	CheckDetails           *VerificationDetails `json:"checkDetails,omitempty" label:"检查明细"`
 	ExecutionID            string               `json:"executionId,omitempty" label:"内核执行编号"`

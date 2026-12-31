@@ -217,26 +217,27 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 	}
 	digests := versionDigests{}
 	target := digests.of(targetPV)
-	// 只计算会影响升级的服务差异，所有实例和来源版本复用目标摘要。
-	changes := map[string]map[string][]string{}
-	if proj.Scenario == ScenarioUpgrade && targetPV.ID != "" {
-		for id, pv := range versions {
-			if id == targetPV.ID || pv.Product != proj.Product {
-				continue
-			}
-			source := digests.of(pv)
-			cats := map[string][]string{}
-			for name, next := range target {
-				if prev, ok := source[name]; ok {
-					for _, field := range next.ChangesFrom(prev) {
-						cats[name] = append(cats[name], field.Category)
-					}
-				} else {
-					cats[name] = []string{"新增服务"}
-				}
-			}
-			changes[id] = cats
+	// 仅比较现网命中的版本、服务与实际交付方式。同一服务的多台主机复用一次比较。
+	changes := map[version.ServiceKey][]string{}
+	upgradeChanges := func(id, name, kind string) ([]string, bool) {
+		source, ok := versions[id]
+		if !ok || id == targetPV.ID || source.Product != proj.Product {
+			return nil, false
 		}
+		key := version.ServiceKey{VersionID: id, Name: name}
+		if cats, ok := changes[key]; ok {
+			return cats, true
+		}
+		var cats []string
+		if prev, ok := digests.of(source)[name]; ok {
+			for _, field := range target[name].UpgradeChanges(prev, kind) {
+				cats = append(cats, field.Category)
+			}
+		} else {
+			cats = []string{"新增服务"}
+		}
+		changes[key] = cats
+		return cats, true
 	}
 
 	isDatabaseSvc := func(svc version.ServiceSpec, kind string, curVerID, tgtVerID string) bool {
@@ -315,8 +316,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					item.Reason = "全量部署安装服务实例"
 				}
 			case ScenarioUpgrade:
-				byService, known := changes[live.VersionID]
-				cats := byService[svc.Name]
+				cats, known := upgradeChanges(live.VersionID, svc.Name, tgt.kind)
 				switch {
 				case !hasLive:
 					item.Action, item.Reason = ActionInstall, "现网台账中尚无该实例，按新增安装"
@@ -324,8 +324,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					item.Action, item.Reinstall, item.Reason = ActionUpgrade, true, "已勾选强制重装"
 				case tgt.kind == "host" && live.Port != item.Port:
 					item.Action, item.Reason = ActionUpgrade, "主机服务端口变更，按新端口重新部署"
+				case tgt.kind == "container" && (live.VersionID == targetPV.ID || known && len(cats) == 0):
+					// 台账记的是渲染结果，不能与产品包摘要比较。绑定当前修订后再决定是否需要实际下发。
+					item.Action = ActionUpgrade
+					item.priorRenderDigest = live.ArtifactDigest
+					item.Reason = "按当前采用的容器清单和现场参数核对渲染结果"
 				case known && len(cats) == 0, live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
-					item.skip("版本制品、脚本、SQL 及清单内容均无变化，跳过升级")
+					item.skip("当前部署方式使用的内容无变化，跳过升级")
 				case len(cats) > 0:
 					item.Action = ActionUpgrade
 					item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（差异：%s）", live.Version, targetPV.Version, strings.Join(cats, "、"))

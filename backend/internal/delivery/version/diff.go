@@ -13,6 +13,27 @@ func scriptDefinition(sc ScriptEntry) string {
 	return strings.Join([]string{sc.Name, manifestScriptAction(sc.Action), scriptKind(sc.Type), strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
 }
 
+// 同一份双模式产品交付时只用其中一种方式。镜像、参数与实际规格由渲染后的清单核对。
+func (d ServiceComponentDigests) forTarget(kind string) ServiceComponentDigests {
+	if d.DeployMode == "dual" {
+		switch kind {
+		case "host":
+			d.DeployMode, d.ChecksDigest, d.ContainerManifestDigest = kind, d.hostChecks, ""
+		case "container":
+			d.DeployMode, d.ChecksDigest = kind, d.containerChecks
+		}
+	}
+	if d.DeployMode == "container" {
+		d.ArtifactsDigest, d.ScriptsDigest, d.TemplateDigest = "", "", ""
+	}
+	return d
+}
+
+// UpgradeChanges 用本次选定的交付方式解释版本差异。
+func (to ServiceComponentDigests) UpgradeChanges(old ServiceComponentDigests, kind string) []ServiceFieldDiff {
+	return to.forTarget(kind).ChangesFrom(old.forTarget(kind))
+}
+
 // ChangesFrom 是版本对比和升级规划共用的服务变更规则。只在对比页补充文件名等说明。
 func (to ServiceComponentDigests) ChangesFrom(old ServiceComponentDigests) []ServiceFieldDiff {
 	var changes []ServiceFieldDiff

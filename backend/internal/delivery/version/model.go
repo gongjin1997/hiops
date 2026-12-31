@@ -297,17 +297,18 @@ type ServiceFieldDiff struct {
 
 // ServiceComponentDigests holds per-component SHA-256 digests of one service within a product version (B14).
 type ServiceComponentDigests struct {
-	DeployMode              string
-	TemplateDigest          string
-	SQLVersion              string
-	SQLDigest               string
-	SQLRollbackDigest       string
-	ContainerManifestDigest string
-	ArtifactsDigest         string
-	ScriptsDigest           string
-	ChecksDigest            string
-	DefaultSpecDigest       string
-	Combined                string
+	DeployMode                  string
+	TemplateDigest              string
+	SQLVersion                  string
+	SQLDigest                   string
+	SQLRollbackDigest           string
+	ContainerManifestDigest     string
+	ArtifactsDigest             string
+	ScriptsDigest               string
+	ChecksDigest                string
+	DefaultSpecDigest           string
+	Combined                    string
+	hostChecks, containerChecks string
 }
 
 // ServiceDiffItem describes how one service differs between two versions.

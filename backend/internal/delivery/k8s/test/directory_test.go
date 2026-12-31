@@ -169,3 +169,108 @@ spec:
 		}
 	}
 }
+
+// 同一个版本里的两个双模式服务，分别用主机和容器。只改另一边的文件、检查项不能导致重发。
+func TestUpgradeByDeploymentTargetPostgres(t *testing.T) {
+	type obj = map[string]any
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	env := "/api/v1/environments/" + h.EnvID
+	cluster := sampleproduct.NewKubernetes(t, "test-orders")
+	h.API("PUT", env+"/integrations/k8s_cluster", obj{"enabled": true, "config": obj{"apiServer": cluster.URL(), "namespace": "orders"}, "credentials": obj{"bearerToken": "test-orders"}}, 200, nil)
+	const manifest = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: %s
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      containers:
+      - name: api
+        image: example.org/orders/api:%s
+`
+	install := "#!/bin/sh\nexit 0\n"
+	load := func(release, apiJar string) version.ProductVersion {
+		source := "orders/" + release
+		sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
+			"parameters.json": `[{"key":"IMAGE_TAG","scope":"service","service":"web","targetKind":"container","type":"string","required":true}]`,
+			"api/api.jar":     apiJar, "api/install.sh": install,
+			"api/deployment.yaml": fmt.Sprintf(manifest, "api", release),
+			"api/checks.json":     fmt.Sprintf(`[{"name":"检查 %s","kind":"workload"}]`, release),
+			"web/web.jar":         release, "web/install.sh": install + "# " + release,
+			"web/deployment.yaml": fmt.Sprintf(manifest, "web", "${IMAGE_TAG}"),
+			"web/checks.json":     fmt.Sprintf(`[{"name":"检查 %s","kind":"tcp","targetKind":"host","target":"localhost:8080"}]`, release),
+		})
+		var v version.ProductVersion
+		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &v)
+		return v
+	}
+	v1, v2, v3 := load("1.0", "jar-1"), load("1.1", "jar-1"), load("1.2", "jar-2")
+	bind := func(v version.ProductVersion, replicas int, tag string) {
+		h.API("PUT", env+"/site/plan", site.SavePlanRequest{Product: v.Product, VersionID: v.ID,
+			Bindings:   []site.ServiceBinding{{ServiceName: "api", TargetKind: "host", Hosts: h.AgentNames(), Replicas: 1}, {ServiceName: "web", TargetKind: "container", Replicas: replicas}},
+			Parameters: []site.ParamValueInput{{Scope: "service", Service: "web", Key: "IMAGE_TAG", Value: tag}},
+		}, 200, nil)
+	}
+	seq := 0
+	plan := func(v version.ProductVersion, force ...string) map[string]workflow.PlanItem {
+		t.Helper()
+		var p workflow.Project
+		seq++
+		h.API("POST", env+"/delivery/projects", obj{"name": fmt.Sprintf("升级 %s-%d", v.Version, seq), "product": v.Product, "scenario": workflow.ScenarioUpgrade, "targetVersionId": v.ID, "forceReinstallServices": append([]string{}, force...)}, 201, &p)
+		var result workflow.DeliveryPlan
+		h.API("POST", env+"/delivery/projects/"+p.ID+"/plan", obj{}, 200, &result)
+		out := map[string]workflow.PlanItem{}
+		for _, it := range result.Items {
+			if it.PlanIssue != "" {
+				t.Fatal(it.PlanIssue)
+			}
+			out[it.ServiceName] = it
+		}
+		if len(out) != 2 {
+			t.Fatal(len(out))
+		}
+		return out
+	}
+	bind(v1, 1, "first")
+	adoptLatestPendingManifest(t, h, h.EnvID, v1.Product, "web")
+	start := plan(v1)
+	for _, it := range start {
+		if it.Action != workflow.ActionInstall || it.ArtifactDigest == "" {
+			t.Fatalf("%s: %s %s", it.ServiceName, it.Action, it.Reason)
+		}
+		h.SeedInventory(t, site.LiveInventoryEntry{EnvID: h.EnvID, Product: v1.Product, ServiceName: it.ServiceName, TargetKey: it.TargetKey, TargetKind: it.TargetKind, VersionID: v1.ID, Version: v1.Version, ArtifactDigest: it.ArtifactDigest, RunningReplicas: 1})
+	}
+	for _, v := range []version.ProductVersion{v1, v2} {
+		for _, it := range plan(v) {
+			if it.Action != workflow.ActionSkip || len(it.DiffCategories) > 0 {
+				t.Errorf("%s/%s unchanged: %s %s", v.Version, it.ServiceName, it.Action, it.Reason)
+			}
+		}
+	}
+	for _, it := range plan(v2, "api", "web") {
+		if it.Action != workflow.ActionUpgrade || !it.Reinstall {
+			t.Errorf("%s not forced: %s", it.ServiceName, it.Action)
+		}
+	}
+	for _, r := range []struct {
+		count int
+		tag   string
+	}{{2, "first"}, {1, "next"}} {
+		bind(v3, r.count, r.tag)
+		changed := plan(v3)
+		if it := changed["api"]; it.Action != workflow.ActionUpgrade || !slices.Equal(it.DiffCategories, []string{"制品"}) {
+			t.Errorf("API upgrade: %s %s", it.Action, it.Reason)
+		}
+		if it := changed["web"]; it.Action != workflow.ActionUpgrade || it.RenderDigest == start["web"].RenderDigest || !slices.Equal(it.DiffCategories, []string{"容器渲染结果"}) {
+			t.Errorf("web upgrade: %s %s", it.Action, it.Reason)
+		}
+	}
+}

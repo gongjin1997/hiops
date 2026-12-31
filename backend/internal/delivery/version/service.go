@@ -541,6 +541,22 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 		}
 		if len(sv.Checks) > 0 {
 			d.ChecksDigest = digest(sv.Checks)
+			if sv.DeployMode == "dual" {
+				targetChecks := func(kind string) string {
+					var checks []CheckSpec
+					for _, c := range sv.Checks {
+						if c.AppliesTo(kind) {
+							c.TargetKind = ""
+							checks = append(checks, c)
+						}
+					}
+					if len(checks) == 0 {
+						return ""
+					}
+					return digest(checks)
+				}
+				d.hostChecks, d.containerChecks = targetChecks("host"), targetChecks("container")
+			}
 		}
 		if len(sv.DefaultSpec) > 0 {
 			d.DefaultSpecDigest = digest(sv.DefaultSpec)
