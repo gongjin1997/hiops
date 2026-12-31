@@ -1,1 +1,0 @@
-import{j as e,L as r}from"./react-43073e49.js";import{V as i}from"./index-23e5a15f.js";function u({className:o,...n}){return e.jsx(r,{...n,className:i("rounded-sm underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",o)})}export{u as T};

@@ -1,4 +1,4 @@
-// 搜索面板（DESIGN.md「外壳」「导航」）：按名称和别名（含重构前的菜单名）匹配页面；空输入显示最近访问和常用页面。
+// 搜索面板（DESIGN.md「外壳」「导航」）：按名称和业务关键词匹配页面；空输入显示最近访问和常用页面。
 import {
   Fragment,
   useEffect,
@@ -14,19 +14,12 @@ import { CornerDownLeft, History, Search } from 'lucide-react'
 import { msg } from '@/i18n'
 import { readPref, writePref } from '@/lib/prefs'
 import { envHref } from '@/lib/env'
-import { findNav, navHref, shortcuts, type NavGroup, type NavLeaf } from '../nav'
+import { compactKeyword, findNav, navHref, shortcuts, type NavPage } from '../nav'
 import { Modal, Time } from '@/kit'
 import { Kbd } from '@/components/ui/misc'
 import { cn } from '@/lib/utils'
 
 const T = msg.shell.searchPanel
-
-export interface SearchablePage {
-  group: NavGroup
-  item: NavLeaf | null
-  label: string
-  aliases: string[]
-}
 
 export interface RecentVisit {
   path: string
@@ -63,7 +56,7 @@ export function recordVisit(v: Omit<RecentVisit, 'at'>): void {
 export function recentPages(
   owner: string,
   env: string | undefined,
-  pages: SearchablePage[],
+  pages: NavPage[],
   permissions: ReadonlySet<string> = new Set(),
 ) {
   return historyFor(owner, env ?? '')
@@ -126,7 +119,7 @@ export function SearchPalette({
   owner: string
   open: boolean
   onClose: () => void
-  pages: SearchablePage[]
+  pages: NavPage[]
   env: string | undefined
 }) {
   const [q, setQ] = useState('')
@@ -145,12 +138,12 @@ export function SearchPalette({
   const sections = useMemo(() => {
     const kw = q.trim()
     const out: { title: string; rows: Row[] }[] = []
-    const pageRow = (p: SearchablePage): Row => {
+    const pageRow = (p: NavPage): Row => {
       const Icon = p.group.icon
       return {
-        key: `page:${p.item?.key ?? p.group.key}`,
+        key: `page:${p.key}`,
         to: navHref(p.group, p.item, env),
-        label: highlight(p.item ? p.label : p.group.label, kw),
+        label: highlight(p.label, kw),
         sub: p.item ? p.group.label : undefined,
         icon: <Icon aria-hidden />,
       }
@@ -207,28 +200,23 @@ export function SearchPalette({
       })
       return out
     }
-    // 名称越像越靠前：名称全同、开头相同、含有；再是整组的页面；旧名字匹配的在最后
+    // 名称越像越靠前：名称全同、开头相同、含有；再是整组的页面；关键词匹配的在最后
     const lower = kw.toLowerCase()
+    const keyword = compactKeyword(kw)
     const hits: { rank: number; row: Row }[] = []
     for (const { row, label } of actions) {
       if (label.includes(lower))
         hits.push({ rank: label === lower ? 0 : label.startsWith(lower) ? 1 : 2, row })
     }
     for (const p of pages) {
-      const name = (p.item ? p.label : p.group.label).toLowerCase()
+      const name = p.label.toLowerCase()
       if (name.includes(lower))
         hits.push({ rank: name === lower ? 0 : name.startsWith(lower) ? 1 : 2, row: pageRow(p) })
       else if (p.group.label.toLowerCase().includes(lower)) hits.push({ rank: 3, row: pageRow(p) })
       else {
-        const alias = p.aliases.find((a) => a.toLowerCase().includes(lower))
-        if (alias) {
-          const old = `${p.group.label} › ${alias}`
-          const sub = (
-            <>
-              {T.oldName('')}
-              {highlight(old, kw)}
-            </>
-          )
+        const word = p.keywords.find((k) => compactKeyword(k).includes(keyword))
+        if (word) {
+          const sub = highlight(p.item ? `${p.group.label} › ${word}` : word, word)
           hits.push({ rank: 4, row: { ...pageRow(p), sub } })
         }
       }
@@ -359,7 +347,7 @@ export function SearchPalette({
         <span>{T.hintSelect}</span>
         <span>{T.hintOpen}</span>
         <span>{T.hintClose}</span>
-        <span className="ml-auto truncate">{T.hintOld}</span>
+        <span className="ml-auto truncate">{T.hintAction}</span>
       </div>
     </Modal>
   )

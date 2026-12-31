@@ -1,6 +1,7 @@
 // @vitest-environment node
 // 构建时的导航校验（DESIGN.md「导航」「检查」导航校验）：校验失败则构建失败。
 import { describe, expect, it } from 'vitest'
+import { msg } from '@/i18n'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { allPages, NAV, shortcuts } from '../nav'
@@ -26,7 +27,7 @@ describe('导航清单', () => {
     })) {
       expect(
         allPages()
-          .filter((p) => p.aliases.some((v) => v === term))
+          .filter((p) => p.keywords.some((v) => v === term))
           .map((p) => p.key),
       ).toEqual([key])
     }
@@ -56,13 +57,15 @@ describe('导航清单', () => {
     expect(new Set(backend).size).toBe(backend.length)
   })
 
-  it('旧名别名不重复，且不和现名冲突', () => {
+  it('业务关键词只属于实际存在的页面，不与菜单名重复', () => {
     const seen = new Map<string, string>()
     const names = new Set(allPages().map((p) => p.label))
+    const pages = new Set(allPages().map((p) => p.key))
+    expect(Object.keys(msg.shell.keywords).filter((key) => !pages.has(key))).toEqual([])
     for (const p of allPages()) {
-      for (const a of p.aliases) {
-        expect(seen.has(a), `别名“${a}”同时属于 ${seen.get(a)} 和 ${p.key}`).toBe(false)
-        expect(names.has(a), `别名“${a}”和现名重复`).toBe(false)
+      for (const a of p.keywords) {
+        expect(seen.has(a), `关键词“${a}”同时属于 ${seen.get(a)} 和 ${p.key}`).toBe(false)
+        expect(names.has(a), `关键词“${a}”和页面名重复`).toBe(false)
         seen.set(a, p.key)
       }
     }

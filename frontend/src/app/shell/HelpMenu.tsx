@@ -1,4 +1,4 @@
-// 帮助：使用手册在新标签页打开；快捷键、改名对照、版本信息是对话框，关闭后焦点回到帮助按钮。
+// 帮助：使用手册在新标签页打开；快捷键和版本信息是对话框，关闭后焦点回到帮助按钮。
 import { useRef, useState } from 'react'
 import { CircleHelp } from 'lucide-react'
 import {
@@ -13,10 +13,9 @@ import { msg } from '@/i18n'
 import { DescriptionList, IconButton, Modal, Time } from '@/kit'
 import { useBootstrapInfo } from '@/lib/auth'
 import { orEmpty } from '@/lib/format'
-import { NAV } from '../nav'
 
 const H = msg.shell.header
-type Dialog = 'shortcuts' | 'about' | 'whatsNew'
+type Dialog = 'shortcuts' | 'about'
 
 export function HelpMenu() {
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -49,7 +48,6 @@ export function HelpMenu() {
             </a>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open('shortcuts')}>{H.shortcuts}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => open('whatsNew')}>{H.whatsNew}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => open('about')}>{H.about}</DropdownMenuItem>
         </DropdownMenuContent>
@@ -70,29 +68,6 @@ export function HelpMenu() {
             </div>
           ))}
         </dl>
-      </Modal>
-      <Modal
-        open={dialog === 'whatsNew'}
-        title={msg.shell.whatsNew.title}
-        description={msg.shell.whatsNew.intro}
-        onClose={close}
-        width={800}
-      >
-        <div className="grid gap-x-8 gap-y-5 pt-2 sm:grid-cols-3">
-          {NAV.filter((g) => g.children || g.aliases?.length).map((g) => (
-            <div key={g.key}>
-              <div className="text-sm font-medium">{g.label}</div>
-              <ul className="mt-1.5 space-y-1 text-13 text-muted-foreground">
-                {(g.children ?? []).map((c) => (
-                  <li key={c.key}>
-                    {c.label}
-                    {c.aliases.length ? msg.shell.whatsNew.formerly(c.aliases) : ''}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
       </Modal>
       <AboutDialog open={dialog === 'about'} onClose={close} />
     </>

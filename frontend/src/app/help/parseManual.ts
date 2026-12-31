@@ -1,7 +1,7 @@
 // 离线用户手册解析器：直接读取仓库内 docs/用户手册.md，确保网页版（/console/help）与离线文档同源一致。
 // 纯 TypeScript 词法解析，不引入外部 Markdown 库，不输出任何原始 HTML，避免 XSS 与外链风险。
 import { manualRaw } from '@/i18n/zh-CN/manual'
-import { allPages, type NavScope } from '../nav'
+import { allPages, compactKeyword, type NavScope } from '../nav'
 
 export type InlineNode =
   | { type: 'text'; text: string }
@@ -30,7 +30,6 @@ export interface ManualSection {
   navKey?: string
   scope?: NavScope
   routePath?: string
-  aliases: string[]
   blocks: ManualBlock[]
   plainText: string
 }
@@ -64,7 +63,7 @@ const navByLabel = new Map(
         p.group.scope === 'platform'
           ? `/console/admin/${p.item?.path ?? ''}`
           : `/console/env/{env}/${p.item?.path ?? p.group.path ?? ''}`,
-      aliases: p.aliases,
+      keywords: p.keywords.map(compactKeyword),
     },
   ]),
 )
@@ -281,9 +280,8 @@ export function parseManualMarkdown(source: string): ManualDoc {
       navKey: navMeta?.key,
       scope: navMeta?.scope,
       routePath: navMeta?.routePath,
-      aliases: navMeta?.aliases ?? [],
       blocks: parseBlocks(currentSecLines),
-      plainText: `${currentGroup.title} ${currentSecTitle} ${(navMeta?.aliases ?? []).join(' ')} ${stripMarkdown(rawBody)}`,
+      plainText: `${currentGroup.title} ${currentSecTitle} ${(navMeta?.keywords ?? []).join(' ')} ${stripMarkdown(rawBody)}`,
     }
     currentGroup.sections.push(section)
     allSections.push(section)

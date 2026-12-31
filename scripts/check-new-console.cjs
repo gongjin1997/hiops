@@ -267,8 +267,14 @@ async function checkSearch(page, hosts, environment) {
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { includeHidden: true });
   const input = named(dialog, "combobox", "搜索页面、页签和操作");
-  await input.fill("资源管理");
-  await dialog.getByRole("option", { name: "主机资产 原名：资产管理 › 资源管理", selected: true, exact: true }).waitFor();
+  for (const [query, label] of [
+    ["jar部署", "产品版本 交付管理 › JAR 部署"],
+    ["安装消息队列", "模板管理 应用部署 › 安装消息队列"],
+    ["接入主机", "主机资产 资产管理 › 接入主机"],
+  ]) {
+    await input.fill(query);
+    await dialog.getByRole("option", { name: label, selected: true, exact: true }).waitFor();
+  }
   await maybeShot(page, "17-search-palette.png");
   await input.press("Enter");
   await dialog.waitFor({ state: "detached" });

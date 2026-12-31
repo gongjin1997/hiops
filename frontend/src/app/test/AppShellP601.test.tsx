@@ -716,7 +716,7 @@ it('帮助菜单提供新标签页“使用手册”本地入口，/console/help
   expect(manualLink.getAttribute('rel')).toContain('noopener')
 })
 
-it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器，关闭帮助三弹窗后回焦帮助按钮，正常跳转不抢焦', async () => {
+it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器，关闭帮助弹窗后回焦帮助按钮，正常跳转不抢焦', async () => {
   stubMatchMedia(() => false)
   const me: Me = {
     user: { id: 'u1', name: '测试员', username: 'u1', isAdmin: false, subjectType: 'user' },
@@ -787,10 +787,11 @@ it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器�
   await waitFor(() => expect(helpBtn.getAttribute('aria-expanded')).toBe('false'))
   expect(document.activeElement).toBe(helpBtn)
 
-  // 2. 帮助三弹窗（键盘快捷键 / 改了什么 / 版本信息）关闭后回焦帮助按钮
-  for (const label of ['键盘快捷键', '改了什么', '版本信息']) {
+  // 2. 帮助弹窗（键盘快捷键、版本信息）关闭后回焦帮助按钮
+  for (const label of ['键盘快捷键', '版本信息']) {
     fireEvent.click(helpBtn)
     const item = await screen.findByRole('menuitem', { name: label })
+    expect(screen.queryByRole('menuitem', { name: '改了什么' })).toBeNull()
     fireEvent.click(item)
     const closeBtn = await screen.findByRole('button', { name: '关闭窗口' })
     fireEvent.click(closeBtn)

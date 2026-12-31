@@ -19,14 +19,13 @@ import { msg } from '@/i18n'
 export type NavScope = 'env' | 'platform'
 
 export interface NavLeaf {
-  /** 前端的键（文案、别名用），如 delivery.projects */
+  /** 前端的键（文案、关键词用），如 delivery.projects */
   key: string
   backendKey: string
   label: string
   /** 相对路径：环境内页面相对 /console/env/{env}/，平台页面相对 /console/admin/ */
   path: string
   perms: string[]
-  aliases: string[]
 }
 
 export interface NavGroup {
@@ -39,11 +38,9 @@ export interface NavGroup {
   path?: string
   perms?: string[]
   children?: NavLeaf[]
-  aliases?: string[]
 }
 
 const N = msg.shell.nav
-const A = msg.shell.aliases
 
 const leaf = (key: keyof typeof N, backendKey: string, path: string, perms: string[]): NavLeaf => ({
   key,
@@ -51,7 +48,6 @@ const leaf = (key: keyof typeof N, backendKey: string, path: string, perms: stri
   label: N[key],
   path,
   perms,
-  aliases: A[key] ?? [],
 })
 
 export const NAV: NavGroup[] = [
@@ -63,7 +59,6 @@ export const NAV: NavGroup[] = [
     scope: 'env',
     path: 'home',
     perms: [],
-    aliases: A.home,
   },
   {
     key: 'delivery',
@@ -173,7 +168,6 @@ export const NAV: NavGroup[] = [
     scope: 'env',
     path: 'audit',
     perms: ['audit.log:read'],
-    aliases: A.audit,
   },
   {
     key: 'admin',
@@ -208,37 +202,31 @@ export function navHref(group: NavGroup, item: NavLeaf | null, env: string | und
   return `${base}/${group.path ?? ''}`
 }
 
+/** 例如 JAR 部署和 jar部署应找到同一页。 */
+export const compactKeyword = (value: string) => value.replace(/\s+/g, '').toLowerCase()
+
 /** 所有可以打开的页面（一级页面加二级菜单），搜索面板和路由校验用。 */
 export interface NavPage {
   group: NavGroup
   item: NavLeaf | null
   key: string
   label: string
-  aliases: string[]
+  keywords: string[]
   perms: string[]
 }
 
 export function allPages(): NavPage[] {
   const out: NavPage[] = []
-  for (const g of NAV) {
-    if (g.children) {
-      for (const c of g.children)
-        out.push({
-          group: g,
-          item: c,
-          key: c.key,
-          label: c.label,
-          aliases: c.aliases,
-          perms: c.perms,
-        })
-    } else {
+  for (const group of NAV) {
+    for (const item of group.children ?? [null]) {
+      const { key, label, perms } = item ?? group
       out.push({
-        group: g,
-        item: null,
-        key: g.key,
-        label: g.label,
-        aliases: g.aliases ?? [],
-        perms: g.perms ?? [],
+        group,
+        item,
+        key,
+        label,
+        perms: perms ?? [],
+        keywords: msg.shell.keywords[key] ?? [],
       })
     }
   }

@@ -218,6 +218,30 @@ function openPalette(perms: string[], pages = deliverPages) {
   return router
 }
 it.each([
+  ['jar', '产品版本', 'delivery/versions'],
+  ['JAR部署', '产品版本', 'delivery/versions'],
+  ['jar 部署', '产品版本', 'delivery/versions'],
+  ['容器化部署', '产品版本', 'delivery/versions'],
+  ['安装数据库', '模板管理', 'apps/templates'],
+  ['安装消息队列', '模板管理', 'apps/templates'],
+  ['搭建 k8s', '模板管理', 'apps/templates'],
+  ['搭建K8s', '模板管理', 'apps/templates'],
+  ['接入主机', '主机资产', 'assets/hosts'],
+])('按业务关键词 %s 定位当前页面 %s', async (term, name, target) => {
+  const router = openPalette([], allPages())
+  const input = await screen.findByRole('combobox')
+  fireEvent.change(input, { target: { value: term } })
+  const result = screen.getByRole('option')
+  expect(result.textContent).toContain(name)
+  expect(result.textContent?.toLowerCase().replaceAll(' ', '')).toContain(
+    term.toLowerCase().replaceAll(' ', ''),
+  )
+  expect(result.textContent).not.toContain('原名')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/lab/' + target))
+})
+
+it.each([
   ['新建模板', 'apps/templates/new'],
   ['新建工程', 'delivery/projects/new'],
   ['新建部署', 'apps/records/new'],
@@ -252,7 +276,7 @@ it('最近访问和快捷操作同时检查菜单及当前权限', async () => {
   expect(recentPages('me', 'lab', [page('apps.templates')], permitted)).toEqual([])
   openPalette(['release.release:execute', 'deploy.template:write'], [page('apps.records')])
   const input = await screen.findByRole('combobox')
-  for (const term of ['快速发布', '新建模板', '组合模板', '新建部署']) {
+  for (const term of ['快速发布', '新建模板', '组合模板', '新建部署', 'JAR', '安装数据库']) {
     fireEvent.change(input, { target: { value: term } })
     expect(screen.queryByRole('option')).toBeNull()
   }

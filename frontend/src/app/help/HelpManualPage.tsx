@@ -1,5 +1,5 @@
 // 离线逐菜单使用手册页（/console/help）：与 docs/用户手册.md 共用同一份正文来源。
-// 采用 SplitPanel + SideList 主从布局（DESIGN.md「内容区与卡片」「窄屏与手机」「页签与侧栏」），支持目录分组定位、实时全文与旧菜单别名搜索及手机端抽屉目录。
+// 采用 SplitPanel + SideList 主从布局（DESIGN.md「内容区与卡片」「窄屏与手机」「页签与侧栏」），支持目录分组定位、全文与业务关键词搜索及手机端抽屉目录。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from '@/lib/router'
 
@@ -110,13 +110,11 @@ export function HelpManualPage() {
         items: fg.sections.map(({ section, hitCount }) => ({
           key: section.id,
           label: section.title,
-          hint:
-            section.aliases.length > 0 && query.trim() ? section.aliases.join(' / ') : undefined,
           count: hitCount > 0 ? hitCount : undefined,
           title: section.title,
         })),
       })),
-    [filtered, query],
+    [filtered],
   )
 
   const side = (
@@ -183,11 +181,6 @@ export function HelpManualPage() {
                   ) : null}
                 </div>
                 <h2 className="m-0 text-lg font-semibold text-foreground">{activeSection.title}</h2>
-                {activeSection.aliases.length > 0 ? (
-                  <span className="text-13 text-muted-foreground">
-                    {M.aliasesLine(activeSection.aliases)}
-                  </span>
-                ) : null}
                 {activeGroup?.intro ? <Notice type="info" title={activeGroup.intro} /> : null}
               </header>
 
