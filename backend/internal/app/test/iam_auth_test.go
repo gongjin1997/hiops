@@ -3517,12 +3517,24 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 		t.Fatalf("/me header mismatch: ver=%q (want %q) cc=%q", meRec.Header().Get(iam.PermVersionHeader), vManage, meRec.Header().Get("Cache-Control"))
 	}
 
+	// A quiet shell refresh only needs the same revision as the full profile.
+	probe := func(want string) {
+		t.Helper()
+		rec := identityRequest(t, h, "HEAD", "/api/v1/me", nil, memberCookie, 200, nil)
+		if rec.Header().Get(iam.PermVersionHeader) != want || rec.Header().Get("Cache-Control") != "no-store" || rec.Body.Len() != 0 {
+			t.Fatalf("profile probe: same revision=%t, cache=%q, body bytes=%d", rec.Header().Get(iam.PermVersionHeader) == want, rec.Header().Get("Cache-Control"), rec.Body.Len())
+		}
+	}
+	identityRequest(t, h, "HEAD", "/api/v1/me", nil, nil, 401, nil)
+	probe(vManage)
+
 	// 3. Active demotion manage -> read changes X-HiOPS-Perm-Version immediately (including on 403).
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
 		"level": "read",
 	}, adminCookie, 200, nil)
 	audit403 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 403, nil)
 	vRead := audit403.Header().Get(iam.PermVersionHeader)
+	probe(vRead)
 	if vRead == "" || vRead == vManage {
 		t.Fatalf("expected %s to change after demote manage->read: before=%q after=%q", iam.PermVersionHeader, vManage, vRead)
 	}

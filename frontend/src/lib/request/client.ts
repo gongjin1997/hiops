@@ -98,12 +98,11 @@ function observePermVersion(res: Response) {
 export async function probeAuthzVersion(signal: AbortSignal): Promise<void> {
   try {
     const res = await fetch(apiUrl('/me'), {
-      method: 'GET',
+      method: 'HEAD',
       credentials: 'same-origin',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-store' },
       signal,
     })
-    void res.body?.cancel().catch(() => undefined)
     if (signal.aborted) return
     observePermVersion(res)
     if (res.status === 401 && onUnauthenticated) {
