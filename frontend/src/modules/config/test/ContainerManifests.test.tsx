@@ -45,6 +45,7 @@ const rev = (
 ) => ({
   id: 'r' + n,
   envId: 'main',
+  product: 'erp',
   serviceName: 'billing',
   revision: n,
   status,
@@ -58,8 +59,8 @@ const active = rev(2, 'active', 'kind: Deployment\n')
 const pending = rev(3, 'pending', 'kind: Deployment # 2.4.0\n')
 const old = rev(1, 'superseded', 'kind: Deployment # old\n')
 const summaries = [
-  { serviceName: 'billing', activeId: active.id, activeNumber: 2, pendingCount: 1 },
-  { serviceName: 'orders', activeId: 'o1', activeNumber: 1, pendingCount: 0 },
+  { product: 'erp', serviceName: 'billing', activeId: active.id, activeNumber: 2, pendingCount: 1 },
+  { product: 'erp', serviceName: 'orders', activeId: 'o1', activeNumber: 1, pendingCount: 0 },
 ]
 
 /** 表头吸顶时组件库把表头单独画成一张表：取最后一张（表体）里有单元格的行 */
@@ -99,7 +100,7 @@ function mount(
   })
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
-    if (path === root + '/k8s/manifests/billing/revisions') {
+    if (path === root + '/k8s/manifests/erp/billing/revisions') {
       const response = revisionRequest?.(init)
       if (response) return response
     }
@@ -116,7 +117,8 @@ function mount(
       })
     if (path === root + '/k8s/manifests')
       return Response.json({ items: history.length ? summaries : [] })
-    if (path === root + '/k8s/manifests/billing/revisions') return Response.json({ items: history })
+    if (path === root + '/k8s/manifests/erp/billing/revisions')
+      return Response.json({ items: history })
     return Response.json({}, { status: 404 })
   })
   const router = createMemoryRouter(
@@ -130,7 +132,7 @@ function mount(
         element: <ContainerManifestsPage />,
       },
       {
-        path: '/console/env/:env/config/manifests/:service',
+        path: '/console/env/:env/config/manifests/:product/:service',
         element: <ContainerManifestsPage />,
       },
     ],
@@ -149,7 +151,7 @@ function mount(
 it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满右栏，不套第二层卡片', async () => {
   const { router } = mount()
   await waitFor(() =>
-    expect(router.state.location.pathname).toBe('/console/env/main/config/manifests/billing'),
+    expect(router.state.location.pathname).toBe('/console/env/main/config/manifests/erp/billing'),
   )
   const content = await screen.findByLabelText('billing', { selector: 'pre' })
   expect(content.textContent).toBe('kind: Deployment\n')
@@ -170,7 +172,7 @@ it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满�
 })
 
 it('修订历史是一张表：生效修订没有操作，待确认的提议可以查看、对比、采用、忽略', async () => {
-  mount('/console/env/main/config/manifests/billing')
+  mount('/console/env/main/config/manifests/erp/billing')
   fireEvent.click(await screen.findByRole('tab', { name: new RegExp(F.revisions) }))
   const rows = await revisionRows()
   expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['R3', 'R2', 'R1'])
@@ -186,7 +188,7 @@ it('修订历史是一张表：生效修订没有操作，待确认的提议可�
 })
 
 it('从修订历史查看旧修订：回到内容页签，提示正在看的修订，可以回到当前', async () => {
-  const { router } = mount('/console/env/main/config/manifests/billing')
+  const { router } = mount('/console/env/main/config/manifests/erp/billing')
   fireEvent.click(await screen.findByRole('tab', { name: new RegExp(F.revisions) }))
   const last = (await revisionRows()).at(-1)!
   fireEvent.click(within(last).getByRole('button', { name: F.viewRevision }))

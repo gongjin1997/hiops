@@ -30,7 +30,7 @@ const containerReceiptSQL = `t.target_kind=i.target_kind AND s.executor_type='co
 // 只认同一环境、产品、实例和目标版本的成功回执。预览和受理各核对一次。
 // 上次成功记录缺少执行证据时不得改用另一份清单。
 func (p Project) containerRevisions(ctx context.Context, tx *sql.Tx, items []*PlanItem, lock bool) (map[string]site.PlanRevision, error) {
-	sel := site.RevisionSelection{ForShare: lock}
+	sel := site.RevisionSelection{Product: p.Product, ForShare: lock}
 	var targets, versions pq.StringArray
 	for _, it := range items {
 		sel.Services = append(sel.Services, it.ServiceName)
@@ -102,8 +102,8 @@ func changedManifest(ctx context.Context, tx *sql.Tx, p Project) (bool, error) {
 	var changed bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
  SELECT FROM unnest($2::text[],$3::text[]) p(name,revision)
- LEFT JOIN delivery_k8s_manifest_revisions r ON r.service_name=p.name AND r.environment_id=$1 AND r.status='active'
- WHERE p.revision<>coalesce(r.id,''))`, p.EnvID, pq.Array(services), pq.Array(planned)).Scan(&changed)
+ LEFT JOIN delivery_k8s_manifest_revisions r ON r.service_name=p.name AND r.environment_id=$1 AND r.product=$4 AND r.status='active'
+ WHERE p.revision<>coalesce(r.id,''))`, p.EnvID, pq.Array(services), pq.Array(planned), p.Product).Scan(&changed)
 	return changed, err
 }
 

@@ -73,7 +73,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		"updateConfig":    "configs",
 		"startStep":       "",
 		"sleepStep":       "seconds millis",
-		"containerDeploy": "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds",
+		"containerDeploy": "product serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds",
 		// The ten host steps of dd5c4672; their field details are checked by
 		// TestD27AllExecutableStepLibraryContractsPostgres.
 		"copyFile":          "hosts execUser fileParams",

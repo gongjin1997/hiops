@@ -25,6 +25,7 @@ const manifest = (id: string, time = '700001'): AttentionItem => ({
   key: 'manifest_revision:' + id,
   type: 'manifest_revision',
   title: '提议 ' + id,
+  product: 'erp',
   serviceName: '网关 + 名称',
   revisionId: id,
   revision: 24,
@@ -159,13 +160,14 @@ describe('同环境待办合并', () => {
     expect(mergeAttention(env, has, { ...sources, tasks: [copy] }).total).toBe(3)
     const task = { ...manifest('rv=+&?'), url: 'https://external.invalid' }
     expect(taskHref('a b', task)).toBe(
-      '/console/env/a%20b/config/manifests/%E7%BD%91%E5%85%B3%20%2B%20%E5%90%8D%E7%A7%B0?rev=rv%3D%2B%26%3F',
+      '/console/env/a%20b/config/manifests/erp/%E7%BD%91%E5%85%B3%20%2B%20%E5%90%8D%E7%A7%B0?rev=rv%3D%2B%26%3F',
     )
     expect(taskHref(env, removal('id=1+2'))).toBe(
       '/console/env/lab/delivery/projects/%E5%B7%A5%E7%A8%8B%261/deploy_run?item=id%3D1%2B2',
     )
     expect(taskHref(env, { ...removal('r'), step: 'verify' })).toBeUndefined()
     expect(taskHref(env, { ...manifest('r'), serviceName: '..' })).toBeUndefined()
+    expect(taskHref(env, { ...manifest('r'), product: '..' })).toBeUndefined()
   })
 })
 
@@ -217,6 +219,7 @@ function mount(
         items: [
           {
             id: 'abc',
+            product: 'erp',
             serviceName: manifest('abc').serviceName,
             envId: env,
             status: options.pending ? 'pending' : 'ignored',

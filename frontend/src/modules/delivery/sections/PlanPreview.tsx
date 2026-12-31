@@ -165,6 +165,7 @@ export function PlanPreview({
                   r.action !== 'remove' &&
                   r.action !== 'skip' && (
                     <ServiceManifest
+                      product={project.product}
                       env={env}
                       service={r.serviceName}
                       version={r.toVersionId}

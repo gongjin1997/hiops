@@ -113,7 +113,7 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		return err
 	}, 1, 1)
 	check(func(ctx context.Context) error {
-		_, err := k8s.DecideRevision(ctx, s.DB, h.EnvID, "web", proposal.ID, k8s.RevisionStatusActive, httpx.Actor{ID: "actor"})
+		_, err := k8s.DecideRevision(ctx, s.DB, h.EnvID, "shop", "web", proposal.ID, k8s.RevisionStatusActive, httpx.Actor{ID: "actor"})
 		return err
 	}, 1, 1)
 	check(nil, 2, 0)

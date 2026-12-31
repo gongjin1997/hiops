@@ -269,6 +269,7 @@ func injectContainerResources(c map[string]any, planSpec map[string]string) {
 
 // ManifestRevision represents one persisted revision of an environment service's container manifest.
 type ManifestRevision struct {
+	Product         string     `json:"product" label:"产品" required:"true"`
 	ID              string     `json:"id" label:"修订编号"`
 	EnvID           string     `json:"envId" label:"环境编号"`
 	ServiceName     string     `json:"serviceName" label:"服务名称"`
@@ -277,8 +278,8 @@ type ManifestRevision struct {
 	Content         string     `json:"content" label:"容器清单内容"`
 	ContentSHA256   string     `json:"contentSha256" label:"内容摘要"`
 	SourceKind      string     `json:"sourceKind" label:"来源类型"`
-	SourceVersionID string     `json:"sourceVersionId,omitempty" label:"来源版本编号"`
-	SourceVersion   string     `json:"sourceVersion,omitempty" label:"来源版本号"`
+	SourceVersionID string     `json:"sourceVersionId" label:"来源版本编号" required:"true"`
+	SourceVersion   string     `json:"sourceVersion" label:"来源版本号" required:"true"`
 	Summary         string     `json:"summary,omitempty" label:"变更说明"`
 	CreatedBy       string     `json:"createdBy,omitempty" label:"创建人"`
 	DecidedBy       string     `json:"decidedBy,omitempty" label:"确认人"`
@@ -288,6 +289,7 @@ type ManifestRevision struct {
 
 // 服务目录只提供选服务时需要的信息。正文随选中服务的修订历史读取。
 type EnvServiceManifestSummary struct {
+	Product      string `json:"product" label:"产品" required:"true"`
 	ServiceName  string `json:"serviceName" label:"服务名称" required:"true"`
 	ActiveID     string `json:"activeId,omitempty" label:"生效修订编号"`
 	ActiveNumber int    `json:"activeNumber,omitempty" label:"生效修订序号"`
@@ -302,8 +304,9 @@ type ManifestRevisionList struct {
 	Items []ManifestRevision `json:"items" label:"清单修订" required:"true"`
 }
 
-// AppliedSnapshot stores the last successfully applied rendered objects for (env, service).
+// AppliedSnapshot stores the last successfully applied rendered objects for (env, product, service).
 type AppliedSnapshot struct {
+	Product      string           `json:"product"`
 	EnvID        string           `json:"envId"`
 	ServiceName  string           `json:"serviceName"`
 	RevisionID   string           `json:"revisionId"`
@@ -323,7 +326,7 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 	var r ManifestRevision
 	var decidedAt sql.NullTime
 	if err := scanner.Scan(
-		&r.ID, &r.EnvID, &r.ServiceName, &r.Revision, &r.Status,
+		&r.ID, &r.EnvID, &r.Product, &r.ServiceName, &r.Revision, &r.Status,
 		&r.Content, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
 		&r.Summary, &r.CreatedBy, &r.DecidedBy, &decidedAt, &r.CreatedAt,
 	); err != nil {
@@ -337,56 +340,46 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 	return r, nil
 }
 
-const manifestRevisionCols = `id, environment_id, service_name, revision, status, content, content_sha256,
- source_kind, source_version_id, source_version, summary, created_by, decided_by, decided_at, created_at`
+const manifestRevisionCols = `id, environment_id, product, service_name, revision, status, content, content_sha256,
+ source_kind, source_version_id, (SELECT v.version FROM delivery_product_versions v WHERE v.id=source_version_id), summary, created_by, decided_by, decided_at, created_at`
 
-// 同一环境、服务最多一份生效修订（唯一索引）。仅剩历史修订的服务也可进入详情。
+// 同一环境、产品、服务最多一份生效修订（唯一索引）。仅剩历史修订的服务也可进入详情。
 func ListEnvManifests(ctx context.Context, db *sql.DB, envID string) ([]EnvServiceManifestSummary, error) {
 	return store.Rows(ctx, db, func(row *sql.Rows, item *EnvServiceManifestSummary) error {
-		return row.Scan(&item.ServiceName, &item.ActiveID, &item.ActiveNumber, &item.PendingCount)
-	}, `SELECT service_name,
+		return row.Scan(&item.Product, &item.ServiceName, &item.ActiveID, &item.ActiveNumber, &item.PendingCount)
+	}, `SELECT product,service_name,
        COALESCE(max(id) FILTER (WHERE status='active'),''),
        COALESCE(max(revision) FILTER (WHERE status='active'),0),
        count(*) FILTER (WHERE status='pending')
     FROM delivery_k8s_manifest_revisions WHERE environment_id=$1
-    GROUP BY service_name ORDER BY service_name`, envID)
+    GROUP BY product, service_name ORDER BY product,service_name`, envID)
 }
 
-// ListServiceRevisions returns all manifest revisions for (envID, serviceName), newest first.
-func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, serviceName string) ([]ManifestRevision, error) {
+// ListServiceRevisions returns all manifest revisions for (envID, product, serviceName), newest first.
+func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, product, serviceName string) ([]ManifestRevision, error) {
 	return store.Rows(ctx, db, func(rows *sql.Rows, item *ManifestRevision) error {
 		var err error
 		*item, err = scanManifestRevision(rows)
 		return err
 	}, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE environment_id=$1 AND service_name=$2
-ORDER BY revision DESC`, envID, serviceName)
+WHERE environment_id=$1 AND product=$2 AND service_name=$3
+ORDER BY revision DESC`, envID, product, serviceName)
 }
 
-// GetRevisionByID loads one manifest revision by ID ensuring it belongs to envID (and optional serviceName).
+// GetRevisionByID 只有环境、产品和服务全部一致时才能使用修订。
 func GetRevisionByID(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, envID, serviceName, revisionID string) (ManifestRevision, error) {
-	q := `SELECT ` + manifestRevisionCols + ` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2`
-	args := []any{revisionID, envID}
-	if strings.TrimSpace(serviceName) != "" {
-		q += ` AND service_name=$3`
-		args = append(args, strings.TrimSpace(serviceName))
-	}
-	rev, err := scanManifestRevision(db.QueryRowContext(ctx, q, args...))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ManifestRevision{}, sql.ErrNoRows
-	}
-	return rev, err
+}, envID, product, serviceName, revisionID string) (ManifestRevision, error) {
+	return scanManifestRevision(db.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND product=$3 AND service_name=$4`, revisionID, envID, product, serviceName))
 }
 
-func beginRevisionWrite(ctx context.Context, db *sql.DB, envID, service string) (*sql.Tx, error) {
+func beginRevisionWrite(ctx context.Context, db *sql.DB, envID, product, service string) (*sql.Tx, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	if err := lockServices(ctx, tx, envID, []string{service}); err != nil {
+	if err := lockServices(ctx, tx, envID, product, []string{service}); err != nil {
 		tx.Rollback()
 		return nil, err
 	}
@@ -399,7 +392,7 @@ func manifestAudit(envID string, actor httpx.Actor, action, target string, detai
 }
 
 func commitRevision(ctx context.Context, tx *sql.Tx, rev ManifestRevision, actor httpx.Actor, action string) (ManifestRevision, error) {
-	detail := map[string]any{"serviceName": rev.ServiceName, "revision": rev.Revision}
+	detail := map[string]any{"product": rev.Product, "serviceName": rev.ServiceName, "revision": rev.Revision}
 	if action == "k8s.manifest.save" {
 		detail["sha256"] = rev.ContentSHA256
 	} else {
@@ -415,33 +408,33 @@ func commitRevision(ctx context.Context, tx *sql.Tx, rev ManifestRevision, actor
 }
 
 // 首个修订来自产品提议。修改时锁住同一服务，按界面开始编辑的修订核对产品来源。
-func saveRevision(ctx context.Context, db *sql.DB, env, service string, req SaveManifestRevisionRequest, actor httpx.Actor) (ManifestRevision, error) {
+func saveRevision(ctx context.Context, db *sql.DB, env, product, service string, req SaveManifestRevisionRequest, actor httpx.Actor) (ManifestRevision, error) {
 	docs, err := version.ParseContainerManifest(req.Content)
 	if err != nil || containsSecretMask(docs) {
 		return ManifestRevision{}, errManifestContent
 	}
 	digest := sha256String(req.Content)
-	tx, err := beginRevisionWrite(ctx, db, env, service)
+	tx, err := beginRevisionWrite(ctx, db, env, product, service)
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	defer tx.Rollback()
 	var base ManifestRevision
 	var next int
-	err = tx.QueryRowContext(ctx, `SELECT id,revision,status,content_sha256,source_version_id,source_version,
- (SELECT max(revision)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2)
+	err = tx.QueryRowContext(ctx, `SELECT id,revision,status,content_sha256,source_version_id,
+ (SELECT max(revision)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND product=$3 AND service_name=$2)
  FROM delivery_k8s_manifest_revisions
- WHERE environment_id=$1 AND service_name=$2 AND status IN ('active','pending')
- ORDER BY (status='active') DESC,revision DESC LIMIT 1 FOR UPDATE`, env, service).Scan(
-		&base.ID, &base.Revision, &base.Status, &base.ContentSHA256, &base.SourceVersionID, &base.SourceVersion, &next)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && base.ID != req.BaseRevisionID {
+ WHERE environment_id=$1 AND product=$3 AND service_name=$2 AND status IN ('active','pending')
+ ORDER BY (status='active') DESC,revision DESC LIMIT 1 FOR UPDATE`, env, service, product).Scan(
+		&base.ID, &base.Revision, &base.Status, &base.ContentSHA256, &base.SourceVersionID, &next)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && base.ID != req.BaseRevisionID) {
 		return ManifestRevision{}, errRevisionChanged
 	}
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	var present int
-	err = tx.QueryRowContext(ctx, `SELECT 1 `+containerCatalog+` AND v.id=$3 FOR SHARE OF v,s`, env, service, base.SourceVersionID).Scan(&present)
+	err = tx.QueryRowContext(ctx, `SELECT 1 `+containerCatalog+` AND v.id=$4 FOR SHARE OF v,s`, env, service, product, base.SourceVersionID).Scan(&present)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManifestRevision{}, errManifestService
 	}
@@ -460,9 +453,9 @@ func saveRevision(ctx context.Context, db *sql.DB, env, service string, req Save
 		return ManifestRevision{}, err
 	}
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
- id,environment_id,service_name,revision,status,content,content_sha256,source_kind,source_version_id,source_version,summary,created_by,decided_by,decided_at
+ id,environment_id,service_name,revision,status,content,content_sha256,source_kind,source_version_id,product,summary,created_by,decided_by,decided_at
 ) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$9,$10,$10,now())
-RETURNING `+manifestRevisionCols, store.UID(), env, service, next, req.Content, digest, base.SourceVersionID, base.SourceVersion, fmt.Sprintf("基于 R%d 修改", base.Revision), actor.ID))
+RETURNING `+manifestRevisionCols, store.UID(), env, service, next, req.Content, digest, base.SourceVersionID, product, fmt.Sprintf("基于 R%d 修改", base.Revision), actor.ID))
 	if err != nil {
 		return ManifestRevision{}, err
 	}
@@ -477,14 +470,14 @@ var (
 )
 
 // DecideRevision 在同一把服务锁内决定修订状态并记录审计。采用历史修订也要重新校验内容。
-func DecideRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisionID, status string, actor httpx.Actor) (ManifestRevision, error) {
-	tx, err := beginRevisionWrite(ctx, db, envID, serviceName)
+func DecideRevision(ctx context.Context, db *sql.DB, envID, product, serviceName, revisionID, status string, actor httpx.Actor) (ManifestRevision, error) {
+	tx, err := beginRevisionWrite(ctx, db, envID, product, serviceName)
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	defer tx.Rollback()
 	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
- FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`, revisionID, envID, serviceName))
+ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND product=$3 AND service_name=$4 FOR UPDATE`, revisionID, envID, product, serviceName))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManifestRevision{}, errRevisionMissing
 	}
@@ -502,7 +495,7 @@ func DecideRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisio
 			return commitRevision(ctx, tx, target, actor, action)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded'
- WHERE environment_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND status='active'`, envID, product, serviceName); err != nil {
 			return ManifestRevision{}, err
 		}
 	case RevisionStatusIgnored:
@@ -521,12 +514,12 @@ func DecideRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisio
 	return commitRevision(ctx, tx, updated, actor, action)
 }
 
-// SaveAppliedSnapshot persists the last-known-good rendered Kubernetes objects for (envID, serviceName).
+// SaveAppliedSnapshot persists the last-known-good rendered Kubernetes objects for (envID, product, serviceName).
 func SaveAppliedSnapshot(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, snap AppliedSnapshot) error {
-	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.ServiceName) == "" {
-		return errors.New("容器应用快照缺少数据库、环境或服务")
+	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.Product) == "" || strings.TrimSpace(snap.ServiceName) == "" {
+		return errors.New("容器应用快照缺少数据库、环境、产品或服务")
 	}
 	if err := kubeyaml.Validate(snap.RenderedDocs); err != nil {
 		return err
@@ -536,24 +529,24 @@ func SaveAppliedSnapshot(ctx context.Context, db interface {
 		return err
 	}
 	result, err := db.ExecContext(ctx, `INSERT INTO delivery_k8s_applied_snapshots(
- environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,now())
-ON CONFLICT(environment_id, service_name) DO UPDATE SET
+ environment_id, product, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,now())
+ON CONFLICT(environment_id, product, service_name) DO UPDATE SET
  revision_id=excluded.revision_id,
  render_digest=excluded.render_digest,
  namespace=excluded.namespace,
  rendered_docs=excluded.rendered_docs,
  applied_run_id=excluded.applied_run_id,
  updated_at=now()`,
-		snap.EnvID, snap.ServiceName, snap.RevisionID, snap.RenderDigest, snap.Namespace, string(rawDocs), snap.AppliedRunID)
+		snap.EnvID, snap.Product, snap.ServiceName, snap.RevisionID, snap.RenderDigest, snap.Namespace, string(rawDocs), snap.AppliedRunID)
 	return store.RequireOne(result, err)
 }
 
 // 漂移检查与回滚读取同一份已应用快照。空对象、缺失标识或错误类型不能视作没有变更。
-func appliedSnapshots(ctx context.Context, db *sql.DB, envID, service string) ([]AppliedSnapshot, error) {
+func appliedSnapshots(ctx context.Context, db *sql.DB, envID, product, service string) ([]AppliedSnapshot, error) {
 	return store.Rows(ctx, db, func(rows *sql.Rows, snap *AppliedSnapshot) error {
 		var raw []byte
-		if err := rows.Scan(&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &raw, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
+		if err := rows.Scan(&snap.EnvID, &snap.Product, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &raw, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(raw, &snap.RenderedDocs); err != nil {
@@ -561,16 +554,16 @@ func appliedSnapshots(ctx context.Context, db *sql.DB, envID, service string) ([
 		}
 		snap.UpdatedAt = snap.UpdatedAt.UTC()
 		return kubeyaml.Validate(snap.RenderedDocs)
-	}, `SELECT environment_id,service_name,revision_id,render_digest,namespace,rendered_docs,applied_run_id,updated_at
- FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name`, envID, service)
+	}, `SELECT environment_id,product,service_name,revision_id,render_digest,namespace,rendered_docs,applied_run_id,updated_at
+ FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3) ORDER BY product,service_name`, envID, product, service)
 }
 
-// LoadAppliedSnapshot loads the last-known-good rendered Kubernetes objects for (envID, serviceName).
-func LoadAppliedSnapshot(ctx context.Context, db *sql.DB, envID, serviceName string) (AppliedSnapshot, bool, error) {
-	if db == nil || serviceName == "" {
+// LoadAppliedSnapshot loads the last-known-good rendered Kubernetes objects for (envID, product, serviceName).
+func LoadAppliedSnapshot(ctx context.Context, db *sql.DB, envID, product, serviceName string) (AppliedSnapshot, bool, error) {
+	if db == nil || product == "" || serviceName == "" {
 		return AppliedSnapshot{}, false, nil
 	}
-	items, err := appliedSnapshots(ctx, db, envID, serviceName)
+	items, err := appliedSnapshots(ctx, db, envID, product, serviceName)
 	if err != nil || len(items) == 0 {
 		return AppliedSnapshot{}, false, err
 	}

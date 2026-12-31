@@ -46,7 +46,7 @@ export function Component() {
         <Route path="files" element={readFile(<ConfigFilesPage />)} />
         <Route path="files/:id" element={readFile(<ConfigFilesPage />)} />
         <Route path="manifests" element={readFile(<ContainerManifestsPage />)} />
-        <Route path="manifests/:service" element={readFile(<ContainerManifestsPage />)} />
+        <Route path="manifests/:product/:service" element={readFile(<ContainerManifestsPage />)} />
         <Route path="master-data" element={readItem(<MasterDataPage />)} />
         <Route path="dictionary" element={readItem(<DictionaryPage />)} />
         <Route index element={<Navigate to="items" replace />} />

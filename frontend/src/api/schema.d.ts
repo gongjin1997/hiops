@@ -1440,6 +1440,7 @@ export interface EnvServiceManifestSummary {
   activeId?: string;
   activeNumber?: number;
   pendingCount: number;
+  product: string;
   serviceName: string;
 }
 
@@ -2180,6 +2181,7 @@ export interface JobRecordDetail {
 }
 
 export interface K8sDriftCheckRequest {
+  product?: string;
   serviceName?: string;
 }
 
@@ -2190,6 +2192,7 @@ export interface K8sDriftFinding {
   message: string;
   name: string;
   namespace: string;
+  product: string;
   serviceName: string;
 }
 
@@ -2335,11 +2338,12 @@ export interface ManifestRevision {
   decidedBy?: string;
   envId: string;
   id: string;
+  product: string;
   revision: number;
   serviceName: string;
   sourceKind: string;
-  sourceVersion?: string;
-  sourceVersionId?: string;
+  sourceVersion: string;
+  sourceVersionId: string;
   status: "active" | "pending" | "superseded" | "ignored";
   summary?: string;
 }
@@ -5189,23 +5193,23 @@ export interface APIPaths {
   "/environments/{environment}/k8s/manifests": {
     get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview": {
     post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview/snapshots": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview/snapshots": {
     get: { operationId: "listManifestPreviewSnapshots"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview/versions": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview/versions": {
     get: { operationId: "listManifestPreviewVersions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions": {
     get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/adopt": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/adopt": {
     post: { operationId: "adoptServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/ignore": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore": {
     post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/k8s/workloads/{name}/live-spec": {

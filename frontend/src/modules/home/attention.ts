@@ -3,6 +3,7 @@ import type { Check } from './taskTypes'
 import L from './taskMessages.json'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
+import { manifestHref } from '@/lib/env/product'
 import { executionHref, workflowRunHref } from '@/lib/executions/links'
 import { enc } from '@/lib/request/client'
 import { incidentName } from '@/lib/overview/incidentName'
@@ -58,8 +59,11 @@ export function taskHref(env: string, item: AttentionItem) {
     return workflowRunHref(env, item.runId, item.stepKey)
   }
   if (!segment(item.serviceName)) return
-  if (item.type === 'manifest_revision' && item.revisionId) {
-    return envHref(env, `config/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`)
+  if (item.type === 'manifest_revision' && segment(item.product) && item.revisionId) {
+    return (
+      manifestHref(env, { product: item.product, serviceName: item.serviceName }) +
+      `?rev=${enc(item.revisionId)}`
+    )
   }
   if (
     item.type === 'manual_removal' &&

@@ -316,7 +316,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"script":            {"host", true, "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params", []string{"host_channel", "registered_script"}},
 		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
 		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
-		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
+		"containerDeploy":   {"container", false, "product serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
 		"updateConfig":      {"config", false, "configs", nil},
 		"sendAPI":           {"external", false, "apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},
 		"copyFile":          {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
@@ -418,7 +418,7 @@ spec:
 			{
 				"key": "k-k8s", "name": "容器发布", "type": "containerDeploy",
 				"config": stepMap{
-					"serviceName":           "w05-web",
+					"product": "w05-prod", "serviceName": "w05-web",
 					"manifestRevisionId":    manifestRev.ID,
 					"namespace":             "w05-ns",
 					"replicas":              2,

@@ -392,11 +392,14 @@ it.each([
   expect(config().repositoryFileSha256).toBe(repoFile.sha256)
 })
 
-const manifestFields = ['serviceName', 'manifestRevisionId', 'namespace'].map((key) => field(key))
+const manifestFields = ['product', 'serviceName', 'manifestRevisionId', 'namespace'].map((key) =>
+  field(key),
+)
 const revision = (n: number, status: string) => ({
   id: 'r' + n,
   revision: n,
   status,
+  product: 'erp',
   serviceName: 'web',
   sourceVersion: n === 2 ? 'v1.2' : '',
 })
@@ -409,18 +412,33 @@ it('容器清单：换服务时用它当前生效的修订，待确认和忽略�
       routes: {
         '/k8s/manifests': {
           items: [
-            { serviceName: 'web', activeId: 'r2', activeNumber: 2, pendingCount: 1 },
-            { serviceName: 'job' },
+            {
+              product: 'erp',
+              serviceName: 'web',
+              activeId: 'r2',
+              activeNumber: 2,
+              pendingCount: 1,
+            },
+            { product: 'finance', serviceName: 'web', activeId: 'other-web' },
+            { product: 'erp', serviceName: 'job' },
           ],
         },
-        '/k8s/manifests/web/revisions': {
+        '/k8s/manifests/finance/web/revisions': {
+          items: [{ ...revision(1, 'active'), product: 'finance', id: 'other-web' }],
+        },
+        '/k8s/manifests/erp/web/revisions': {
           items: [revision(3, 'pending'), revision(2, 'active'), revision(1, 'superseded')],
         },
       },
     },
   )
-  await choose(L.service, 'web')
-  expect(config()).toEqual({ replicas: 0, serviceName: 'web', manifestRevisionId: 'r2' })
+  await choose(L.service, 'erp / web')
+  expect(config()).toEqual({
+    replicas: 0,
+    product: 'erp',
+    serviceName: 'web',
+    manifestRevisionId: 'r2',
+  })
   await waitFor(() => expect(combo(L.revision).disabled).toBe(false))
   await open(L.revision)
   await waitFor(() => expect(document.querySelectorAll("[role='option']")).toHaveLength(2))
@@ -428,8 +446,15 @@ it('容器清单：换服务时用它当前生效的修订，待确认和忽略�
   fireEvent.click(old)
   expect(config().manifestRevisionId).toBe('r1')
   // 没有生效修订的服务，修订留空等人选
-  await choose(L.service, 'job')
-  expect(config()).toEqual({ replicas: 0, serviceName: 'job' })
+  await choose(L.service, 'finance / web')
+  expect(config()).toEqual({
+    replicas: 0,
+    product: 'finance',
+    serviceName: 'web',
+    manifestRevisionId: 'other-web',
+  })
+  await choose(L.service, 'erp / job')
+  expect(config()).toEqual({ replicas: 0, product: 'erp', serviceName: 'job' })
   expect(queryOption('web')).toBeNull()
 })
 

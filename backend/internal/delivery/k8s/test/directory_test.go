@@ -69,7 +69,7 @@ spec:
 			ProjectID: p.ID, Product: v.Product, VersionID: v.ID, Bindings: []site.ServiceBinding{binding},
 		}, 200, nil)
 		if binding.TargetKind == "container" {
-			adoptLatestPendingManifest(t, h, h.EnvID, "api")
+			adoptLatestPendingManifest(t, h, h.EnvID, "orders", "api")
 		}
 		var plan workflow.DeliveryPlan
 		h.API("POST", project+"/plan", obj{}, 200, &plan)

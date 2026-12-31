@@ -62,7 +62,7 @@ func deploymentSteps() []deployapi.TemplateStep {
 		{Key: "file", Type: "sendFile", Config: map[string]any{"repositoryFileId": "file", "repositoryFileSha256": store.TokenDigest(deploymentFile), "targetPath": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "wait", Type: "sleepStep"},
 		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready", "hosts": []string{"sample-node"}, "execUser": "service"}},
-		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
+		{Key: "container", Type: "containerDeploy", Config: map[string]any{"product": "example", "serviceName": "sample", "manifestRevisionId": "r1"}},
 		{Key: "sql", Type: "sqlTool", Config: map[string]any{"connectionRef": "本地测试库", "sqlContent": "SELECT 1"}},
 	}
 }
@@ -465,7 +465,7 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 	}
 	// A step that was saved while its conditions were met is checked again.
 	steps := []deployapi.TemplateStep{
-		{Key: "container", Name: "容器", Type: "containerDeploy", Config: map[string]any{"serviceName": "demo", "manifestRevisionId": "r1"}},
+		{Key: "container", Name: "容器", Type: "containerDeploy", Config: map[string]any{"product": "example", "serviceName": "demo", "manifestRevisionId": "r1"}},
 		{Key: "call", Name: "调用", Type: "sendAPI"},
 		{Key: "config", Name: "配置", Type: "updateConfig"},
 		{Key: "skipped", Name: "跳过", Type: "containerDeploy", Disable: true},

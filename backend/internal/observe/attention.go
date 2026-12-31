@@ -131,7 +131,7 @@ const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
 const attentionSQL = `WITH tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
- ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id,''::text AS version_label
+ ''::text AS run_id,''::text AS step_key,m.product,''::text AS version_id,''::text AS version_label
  FROM delivery_k8s_manifest_revisions m
  WHERE $2 AND m.environment_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
@@ -247,7 +247,7 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 			x.RevisionID = id
 			x.SourceLabel = "容器清单"
 			x.StatusLabel = "待确认修订"
-			x.Title = fmt.Sprintf("请确认服务「%s」的第 %d 版容器清单", x.ServiceName, x.Revision)
+			x.Title = fmt.Sprintf("请确认「%s / %s」的第 %d 版容器清单", x.Product, x.ServiceName, x.Revision)
 		case removalAttention:
 			x.PlanItemID = id
 			x.Step = "deploy_run"

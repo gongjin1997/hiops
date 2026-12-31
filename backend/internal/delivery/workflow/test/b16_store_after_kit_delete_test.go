@@ -265,7 +265,7 @@ spec:
 	}{
 		{"db-svc", "database:db-svc", "database"},
 		{"svc-stay", nodeName, "host"},
-		{"web-k8s", "container:web-k8s", "container"},
+		{"web-k8s", "container:b14-prod/web-k8s", "container"},
 	} {
 		if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest
@@ -315,7 +315,7 @@ spec:
 		"product": "b14-prod", "versionId": v2.ID,
 		"bindings": []map[string]any{{"serviceName": "web-k8s", "replicas": 1}},
 	}, http.StatusOK, nil)
-	revisionsPath := base + "/k8s/manifests/web-k8s/revisions"
+	revisionsPath := base + "/k8s/manifests/b14-prod/web-k8s/revisions"
 	var revisions struct{ Items []k8s.ManifestRevision }
 	h.API(http.MethodGet, revisionsPath, nil, http.StatusOK, &revisions)
 	if len(revisions.Items) != 1 {
@@ -474,7 +474,7 @@ func snapshotPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.Prod
 		if sv.DeployMode != "container" {
 			continue
 		}
-		path := base + "/k8s/manifests/" + sv.Name + "/revisions"
+		path := base + "/k8s/manifests/" + pv.Product + "/" + sv.Name + "/revisions"
 		var revisions struct{ Items []k8s.ManifestRevision }
 		h.API("GET", path, nil, 200, &revisions)
 		if len(revisions.Items) != 1 {
@@ -629,7 +629,7 @@ func TestPlanSnapshotContainerPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": "v1"}, true)
 	path, plan := snapshotPlan(t, h, pv)
-	it := findPlanItem(t, plan.Items, "worker", "container:worker")
+	it := findPlanItem(t, plan.Items, "worker", "container:snap/worker")
 	if it.RenderDigest == "" || it.ArtifactDigest != it.RenderDigest || it.TemplateVersion != "" || it.ManifestRevisionID == "" {
 		t.Fatal("unexpected container render or template source")
 	}
@@ -760,7 +760,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisions, err := (site.RevisionSelection{Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID)
+	revisions, err := (site.RevisionSelection{Product: p.Product, Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID)
 	tx.Rollback()
 	old := revisions["worker"]
 	if err != nil || old.ID == "" {
@@ -771,7 +771,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 		t.Fatal("worker image not found")
 	}
 
-	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: changed}, 201, nil)
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/"+p.Product+"/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: changed}, 201, nil)
 	reject(422, "precheck_stale")
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
 	reject(409, "K8S_MANIFEST_REVISION_CHANGED")

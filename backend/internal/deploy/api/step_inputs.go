@@ -271,22 +271,14 @@ func containerStepInput(e stepErrors) json.RawMessage {
 	}
 	var in step.ContainerDeploy
 	e.decode(&in)
-	if raw, exists := e.st.Config["serviceName"]; !exists {
-		e.config("serviceName", "请填写容器服务名称")
-	} else if s, ok := raw.(string); ok {
-		if strings.TrimSpace(s) == "" {
-			e.config("serviceName", "请填写容器服务名称")
-		} else if strings.TrimSpace(s) != s || utf8.RuneCountInString(s) > 128 || strings.ContainsAny(s, "\r\n\x00/") {
-			e.config("serviceName", "容器服务名称不能含首尾空格、斜杠或控制字符，且最长 128 字")
-		}
-	}
-	if raw, exists := e.st.Config["manifestRevisionId"]; !exists {
-		e.config("manifestRevisionId", "请选择容器清单修订编号")
-	} else if s, ok := raw.(string); ok {
-		if strings.TrimSpace(s) == "" {
-			e.config("manifestRevisionId", "请选择容器清单修订编号")
-		} else if strings.TrimSpace(s) != s || utf8.RuneCountInString(s) > 128 || strings.ContainsAny(s, "\r\n\x00") {
-			e.config("manifestRevisionId", "容器清单修订编号不能含首尾空格或控制字符，且最长 128 字")
+	for _, field := range []struct{ key, label, value string }{
+		{"product", "所属产品", in.Product}, {"serviceName", "容器服务", in.ServiceName}, {"manifestRevisionId", "容器清单修订编号", in.ManifestRevisionID},
+	} {
+		switch {
+		case strings.TrimSpace(field.value) == "":
+			e.config(field.key, "请选择"+field.label)
+		case strings.TrimSpace(field.value) != field.value || utf8.RuneCountInString(field.value) > 128 || strings.ContainsAny(field.value, "\r\n\x00/"):
+			e.config(field.key, field.label+"不能含首尾空格、斜杠或控制字符，且最长 128 字")
 		}
 	}
 	if in.Namespace != "" && !k8sNamespaceRegex.MatchString(in.Namespace) {

@@ -175,7 +175,7 @@ export const config = {
     appOption: (name: string, slug: string) => `${name}（${slug}）`,
     manifests: {
       listLabel: '容器清单',
-      search: '搜索容器服务',
+      search: '搜索产品或容器服务',
       plan: '前往部署规划',
       emptyTitle: '还没有容器清单',
       emptyDesc:
@@ -189,10 +189,7 @@ export const config = {
         superseded: '历史修订',
         ignored: '已忽略',
       } as Record<string, string>,
-      source: { manual: '手工保存', version_baseline: '版本基线', rollback: '回滚' } as Record<
-        string,
-        string
-      >,
+      source: { manual: '手工保存', version_baseline: '版本基线' } as Record<string, string>,
       revLabel: (n: number) => `R${n}`,
       statusCol: '状态',
       sourceCol: '来源',

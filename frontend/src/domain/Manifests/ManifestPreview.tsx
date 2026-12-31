@@ -1,3 +1,4 @@
+import type { ManifestRef } from '@/lib/env/product'
 // 容器清单的渲染预览：选产品版本和工程参数，由服务端渲染。配置文件和部署模板共用。
 import type {
   ManifestPreview as Result,
@@ -61,7 +62,7 @@ export function ManifestPreview({
   notice,
 }: {
   env: string
-  service: string
+  service: ManifestRef
   revisionId: string
   /** 修订来自哪个产品版本；默认用它渲染 */
   sourceVersionId?: string

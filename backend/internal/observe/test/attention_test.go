@@ -82,6 +82,7 @@ func enableOverviewCluster(t *testing.T, h *sampleproduct.ClusterHarness, env st
 
 func propose(t *testing.T, h *sampleproduct.ClusterHarness, env, ver string) k8s.ManifestRevision {
 	t.Helper()
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES($1,'example',$1,'fixture') ON CONFLICT DO NOTHING`, ver)
 	source := "apiVersion: v1\nkind: Secret\nmetadata: {name: sample}\nstringData: {example: fixture-private-" + ver + "}\n"
 	rev := sampleproduct.SeedManifestProposal(t, h, env, "网关-a", ver, ver, source, "initial-admin")
 	return rev
@@ -132,7 +133,7 @@ func TestOverviewAttentionPostgres(t *testing.T) {
 				t.Fatal("foreign manifest")
 			}
 			var detail struct{ Items []k8s.ManifestRevision }
-			h.API("GET", path+"/k8s/manifests/"+url.PathEscape(x.ServiceName)+"/revisions", nil, 200, &detail)
+			h.API("GET", path+"/k8s/manifests/example/"+url.PathEscape(x.ServiceName)+"/revisions", nil, 200, &detail)
 			found := false
 			for _, row := range detail.Items {
 				if row.ID == x.RevisionID && row.Revision == x.Revision && row.Status == "pending" {
@@ -156,9 +157,9 @@ func TestOverviewAttentionPostgres(t *testing.T) {
 	if !reflect.DeepEqual(result, repeat) {
 		t.Fatal("read changed pending queue")
 	}
-	h.API("POST", path+"/k8s/manifests/"+url.PathEscape(first.ServiceName)+"/revisions/"+first.ID+"/adopt", map[string]any{}, 200, nil)
+	h.API("POST", path+"/k8s/manifests/example/"+url.PathEscape(first.ServiceName)+"/revisions/"+first.ID+"/adopt", map[string]any{}, 200, nil)
 	attentionPage(t, h, env, "", 1, 1)
-	h.API("POST", path+"/k8s/manifests/"+url.PathEscape(second.ServiceName)+"/revisions/"+second.ID+"/ignore", map[string]any{}, 200, nil)
+	h.API("POST", path+"/k8s/manifests/example/"+url.PathEscape(second.ServiceName)+"/revisions/"+second.ID+"/ignore", map[string]any{}, 200, nil)
 	pending := attentionPage(t, h, env, "", 0, 1)
 	x := pending.Items[0]
 	action := path + "/delivery/projects/" + x.ProjectID + "/actions/confirm-removed"
@@ -174,12 +175,13 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 	env := h.EnvID
 	enableOverviewCluster(t, h, env)
 	at := u01DBTodayDate(t, h.DB, "UTC").Add(-time.Hour + 123456*time.Microsecond)
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','example','1','fixture')`)
 	for i := 1; i <= 4; i++ {
 		id := fmt.Sprintf("id%d", i)
 		seedRemoval(t, h, env, "project", id, "host-"+id)
 		// Reuse the same identifier in both domains and force timestamp ties.
-		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256,source_kind,created_at)
-   VALUES($1,$2,'shared',$3,'pending','fixture-private',$1,'version_baseline',$4)`, id, env, i, at)
+		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,id,environment_id,service_name,revision,status,content,content_sha256,source_kind,created_at)
+   VALUES('example','v',$1,$2,'shared',$3,'pending','fixture-private',$1,'version_baseline',$4)`, id, env, i, at)
 	}
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=$1 WHERE id='project'`, at)
 	head := attentionPage(t, h, env, "", 4, 4)
@@ -292,7 +294,7 @@ func TestOverviewAttentionAccessPostgres(t *testing.T) {
 	if p := attentionPage(t, &member, env, "", 0, 0); len(p.Items) > 0 || p.NextCursor != "" {
 		t.Fatal("readonly exposed handleable items")
 	}
-	member.API("POST", base+"/k8s/manifests/"+url.PathEscape(rev.ServiceName)+"/revisions/"+rev.ID+"/ignore", map[string]any{}, 403, nil)
+	member.API("POST", base+"/k8s/manifests/example/"+url.PathEscape(rev.ServiceName)+"/revisions/"+rev.ID+"/ignore", map[string]any{}, 403, nil)
 	member.API("POST", base+"/delivery/projects/plan/actions/confirm-removed", map[string]string{"planItemId": "manual", "reason": "已下线"}, 403, nil)
 	setLevel("operate")
 	page := attentionPage(t, &member, env, "?limit=1", 1, 1)
@@ -300,7 +302,7 @@ func TestOverviewAttentionAccessPostgres(t *testing.T) {
 		t.Fatal("operator expected a second page")
 	}
 	h.API("GET", base+attentionSuffix+"?cursor="+url.QueryEscape(page.NextCursor), nil, 400, nil)
-	member.API("GET", base+"/k8s/manifests/"+url.PathEscape(rev.ServiceName)+"/revisions", nil, 200, nil)
+	member.API("GET", base+"/k8s/manifests/example/"+url.PathEscape(rev.ServiceName)+"/revisions", nil, 200, nil)
 	member.API("GET", base+"/delivery/projects/plan", nil, 200, nil)
 	setLevel("read")
 	if p := attentionPage(t, &member, env, "?cursor="+url.QueryEscape(page.NextCursor), 0, 0); len(p.Items) != 0 {

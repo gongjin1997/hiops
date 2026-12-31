@@ -329,9 +329,9 @@ func doJSON(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, 
 	return resp, raw
 }
 
-func adoptLatestPendingManifest(t *testing.T, h *sampleproduct.ClusterHarness, envID, service string) k8s.ManifestRevision {
+func adoptLatestPendingManifest(t *testing.T, h *sampleproduct.ClusterHarness, envID, product, service string) k8s.ManifestRevision {
 	t.Helper()
-	r, b := doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/%s/revisions", envID, service), nil)
+	r, b := doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/%s/%s/revisions", envID, product, service), nil)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("list manifest revisions for %s failed (%d): %s", service, r.StatusCode, b)
 	}
@@ -341,7 +341,7 @@ func adoptLatestPendingManifest(t *testing.T, h *sampleproduct.ClusterHarness, e
 	_ = json.Unmarshal(b, &list)
 	for _, rev := range list.Items {
 		if rev.Status == k8s.RevisionStatusPending {
-			ar, ab := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/%s/revisions/%s/adopt", envID, service, rev.ID), map[string]any{})
+			ar, ab := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/%s/%s/revisions/%s/adopt", envID, product, service, rev.ID), map[string]any{})
 			if ar.StatusCode != http.StatusOK {
 				t.Fatalf("adopt manifest revision %s failed (%d): %s", rev.ID, ar.StatusCode, ab)
 			}
@@ -633,7 +633,7 @@ users:
 	}
 
 	// Adopt 1.0.0 proposal -> now precheck passes cleanly!
-	rev100 := adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
+	rev100 := adoptLatestPendingManifest(t, h, envID, "sample-erp", "gateway-k8s")
 
 	runAndPassPrecheck := func(verID, project string) {
 		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{
@@ -724,7 +724,7 @@ users:
 			}
 		}
 		if scenario == "upgrade" {
-			next := adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
+			next := adoptLatestPendingManifest(t, h, envID, "sample-erp", "gateway-k8s")
 			if next.SourceVersionID != verID {
 				t.Fatal("wrong version proposed for upgrade")
 			}
@@ -807,7 +807,7 @@ users:
 	// 6. Scenario ② Upgrade (1.0.0 -> 1.1.0): planning for 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
 	fakeK8s.setStall(false)
 	v110ID := importVersion("1.1.0")
-	if rev := readPlanRevision(t, h, envID, "gateway-k8s"); rev.Pending != 0 || rev.ID != rev100.ID {
+	if rev := readPlanRevision(t, h, envID, "sample-erp", "gateway-k8s"); rev.Pending != 0 || rev.ID != rev100.ID {
 		t.Fatal("import changed the active site")
 	}
 	runContainerWorkflow("k8s-upgrade-1.1.0", "upgrade", v110ID)
@@ -819,7 +819,7 @@ users:
 	}
 
 	// 目标版本上次成功下发的修订已变成历史，回滚无需切换现场当前采用的修订。
-	activeBefore := readPlanRevision(t, h, envID, "gateway-k8s")
+	activeBefore := readPlanRevision(t, h, envID, "sample-erp", "gateway-k8s")
 	if activeBefore.ID == "" || activeBefore.ID == rev100.ID {
 		t.Fatal("expected a different adopted revision after upgrade")
 	}
@@ -828,7 +828,7 @@ users:
 		"product": "sample-erp", "versionId": v100ID, "bindings": []map[string]any{{"serviceName": "gateway-k8s", "targetKind": "host", "hosts": []string{"next-jar"}, "replicas": 1}},
 	}, 200, nil)
 	runContainerWorkflow("k8s-rollback-1.0.0", "rollback", "")
-	if activeAfter := readPlanRevision(t, h, envID, "gateway-k8s"); activeAfter.ID != activeBefore.ID {
+	if activeAfter := readPlanRevision(t, h, envID, "sample-erp", "gateway-k8s"); activeAfter.ID != activeBefore.ID {
 		t.Fatal("rollback changed adopted manifest for future deployments")
 	}
 	depBack100 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")

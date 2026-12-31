@@ -48,7 +48,12 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 	}
 	call := func(svc string, code int) k8s.K8sDriftReport {
 		t.Helper()
-		r, b := doJSON(t, h, "POST", path, map[string]string{"serviceName": svc})
+		filter := map[string]string{}
+		if svc != "" {
+			filter["product"] = "rollout"
+			filter["serviceName"] = svc
+		}
+		r, b := doJSON(t, h, "POST", path, filter)
 		if r.StatusCode != code {
 			t.Errorf("%q: HTTP %d, want %d", svc, r.StatusCode, code)
 		}
@@ -70,10 +75,10 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 		}
 	}
 	call("app", 422)
-	exec(`INSERT INTO delivery_k8s_applied_snapshots(environment_id,service_name)VALUES($1,'app')`, h.EnvID)
+	exec(`INSERT INTO delivery_k8s_applied_snapshots(environment_id,product,service_name)VALUES($1,'rollout','app')`, h.EnvID)
 	for _, doc := range []string{"null", "[]", "{}", "[null]", `[{"kind":"ConfigMap"}]`} {
 		exec(`UPDATE delivery_k8s_applied_snapshots SET rendered_docs=$1::jsonb WHERE service_name='app'`, doc)
-		if _, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "app"); ok || err == nil {
+		if _, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "app"); ok || err == nil {
 			t.Errorf("loaded invalid snapshot %s", doc)
 		}
 		call("app", 422)
@@ -82,7 +87,7 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 		t.Error("read cluster with invalid snapshot")
 	}
 	for _, svc := range []string{"app", "worker"} {
-		snap := k8s.AppliedSnapshot{EnvID: h.EnvID, ServiceName: svc}
+		snap := k8s.AppliedSnapshot{EnvID: h.EnvID, Product: "rollout", ServiceName: svc}
 		if err := k8s.SaveAppliedSnapshot(ctx, h.DB, snap); err == nil {
 			t.Error("saved empty snapshot")
 		}
@@ -103,7 +108,7 @@ func TestK8sDriftSnapshotPostgres(t *testing.T) {
 	call("app", 409)
 	counts(0, 0)
 	for _, tc := range []struct{ table, when string }{
-		{"delivery_live_inventory_events", "NEW.target_key='container:worker'"},
+		{"delivery_live_inventory_events", "NEW.target_key='container:rollout/worker'"},
 		{"audit_env_events", "NEW.action='k8s.drift_check'"},
 	} {
 		restore := testkit.SkipWrite(t, h.DB, "INSERT", tc.table, tc.when)

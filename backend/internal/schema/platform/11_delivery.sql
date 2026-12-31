@@ -24,7 +24,8 @@ CREATE TABLE delivery_product_versions (
  connections jsonb NOT NULL DEFAULT '[]',
  disabled_at timestamptz,
  disabled_by text NOT NULL DEFAULT '',
- UNIQUE (product, version)
+ UNIQUE (product, version),
+ UNIQUE (id, product)
 );
 CREATE INDEX ON delivery_product_versions (product, created_at DESC, id DESC);
 CREATE INDEX ON delivery_product_versions (created_at, id) WHERE status='ready';
@@ -464,27 +465,28 @@ CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, (ack
 CREATE TABLE delivery_k8s_manifest_revisions (
  id text PRIMARY KEY,
  environment_id text NOT NULL,
+ product text NOT NULL,
  service_name text NOT NULL,
  revision integer NOT NULL,
  status text NOT NULL CHECK (status IN ('active','pending','superseded','ignored')),
  content text NOT NULL,
  content_sha256 text NOT NULL,
- source_kind text NOT NULL DEFAULT 'manual' CHECK (source_kind IN ('manual','version_baseline','rollback')),
- source_version_id text NOT NULL DEFAULT '',
- source_version text NOT NULL DEFAULT '',
+ source_kind text NOT NULL CHECK (source_kind IN ('manual','version_baseline')),
+ source_version_id text NOT NULL CHECK (source_version_id<>''),
+ FOREIGN KEY (source_version_id, product) REFERENCES delivery_product_versions(id, product),
  summary text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (environment_id, service_name, revision)
+ UNIQUE (environment_id, product, service_name, revision)
 );
-CREATE UNIQUE INDEX ON delivery_k8s_manifest_revisions (environment_id, service_name) WHERE status = 'active';
-CREATE INDEX ON delivery_k8s_manifest_revisions (environment_id, service_name, revision DESC);
+CREATE UNIQUE INDEX ON delivery_k8s_manifest_revisions (environment_id, product, service_name) WHERE status = 'active';
 
 -- 集群里最后一次应用的清单。
 CREATE TABLE delivery_k8s_applied_snapshots (
  environment_id text,
+ product text,
  service_name text,
  revision_id text NOT NULL DEFAULT '',
  render_digest text NOT NULL DEFAULT '',
@@ -492,7 +494,7 @@ CREATE TABLE delivery_k8s_applied_snapshots (
  rendered_docs jsonb NOT NULL DEFAULT '[]',
  applied_run_id text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (environment_id, service_name)
+ PRIMARY KEY (environment_id, product, service_name)
 );
 
 -- 验收报告，生成后不能改。

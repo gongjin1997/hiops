@@ -16,6 +16,7 @@ type PlanRevision struct {
 }
 
 type RevisionSelection struct {
+	Product  string
 	Services []string
 	// Pinned 只来自相同实例的成功交付回执或已保存的回滚计划。
 	Pinned   map[string]string
@@ -48,12 +49,12 @@ func (s RevisionSelection) read(ctx context.Context, q siteQueryer, env string, 
 	}, `SELECT sel.name,coalesce(r.id,''),coalesce(r.revision,0),
  CASE WHEN $4 THEN coalesce(r.content,'') ELSE '' END,coalesce(r.content_sha256,''),coalesce(r.source_version_id,''),
  CASE WHEN sel.pin='' THEN (SELECT count(*) FROM delivery_k8s_manifest_revisions
- WHERE environment_id=$1 AND service_name=sel.name AND status='pending') ELSE 0 END
+ WHERE environment_id=$1 AND product=$5 AND service_name=sel.name AND status='pending') ELSE 0 END
  FROM (SELECT * FROM unnest($2::text[],$3::text[]) input(name,pin) ORDER BY name) sel
  LEFT JOIN LATERAL (
   SELECT id,revision,content,content_sha256,source_version_id FROM delivery_k8s_manifest_revisions
-  WHERE environment_id=$1 AND service_name=sel.name AND
+  WHERE environment_id=$1 AND product=$5 AND service_name=sel.name AND
    ((sel.pin='' AND status='active') OR (id=sel.pin AND status IN ('active','superseded')))`+lock+`
- ) r ON true`, env, pq.Array(s.Services), ids, content)
+ ) r ON true`, env, pq.Array(s.Services), ids, content, s.Product)
 	return out, err
 }

@@ -461,6 +461,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                       <div className="flex min-w-0 items-center gap-2">
                         <Mono>{r.containerManifest || P.containerTarget}</Mono>
                         <ServiceManifest
+                          product={product}
                           env={env}
                           service={r.name}
                           version={activeVersionId}

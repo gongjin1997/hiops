@@ -60,8 +60,8 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 		"apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: bad-cr\n",
 		"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: bad-ns\n",
 	} {
-		rb, bb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/revisions", envID), map[string]any{
-			"content": badYAML,
+		rb, bb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
+			"baseRevisionId": "missing", "content": badYAML,
 		})
 		if rb.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("B24 #2: expected 422 for cluster-scoped YAML, got %d: %s", rb.StatusCode, bb)
@@ -160,8 +160,8 @@ spec:
 		},
 	}, http.StatusOK, nil)
 
-	activeA := adoptLatestPendingManifest(t, h, envID, "web-a")
-	previewPath := fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/preview", envID)
+	activeA := adoptLatestPendingManifest(t, h, envID, "b24-prod", "web-a")
+	previewPath := fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/preview", envID)
 	previewRequest := k8s.ManifestPreviewRequest{RevisionID: activeA.ID, VersionID: v100.ID}
 	var initial k8s.ManifestPreview
 	h.API(http.MethodPost, previewPath, previewRequest, http.StatusOK, &initial)
@@ -169,7 +169,7 @@ spec:
 		strings.Contains(initial.RedactedContent, "top-secret-k8s-key") || !strings.Contains(initial.RedactedContent, "已脱敏") {
 		t.Fatal("invalid preview projection before planning")
 	}
-	adoptLatestPendingManifest(t, h, envID, "web-b")
+	adoptLatestPendingManifest(t, h, envID, "b24-prod", "web-b")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
 	// 8. Parallel M3 container rollout + 2. Ingress/Secret/SSA + 3. ${PARAM} snapshot substitution!
@@ -259,7 +259,7 @@ spec:
  JOIN delivery_v2_projects p ON p.id=i.project_id WHERE i.project_id=$1 AND i.service_name='web-a'`, pPar.ID).Scan(&planned, &snapshotID); err != nil || snapshotID == "" {
 		t.Fatalf("plan or frozen parameters missing: %v", err)
 	}
-	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "web-a")
+	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "b24-prod", "web-a")
 	if err != nil || !found || applied.RevisionID != activeA.ID || applied.RenderDigest != planned || planned != initial.RenderDigest {
 		t.Fatalf("preview, plan and execution differ: %s %s %s", initial.RenderDigest, planned, applied.RenderDigest)
 	}
@@ -288,7 +288,7 @@ metadata:
 stringData:
   extra: "only-in-v2"
 `
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/revisions", envID), map[string]any{
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
 		"content":        manifestA2,
 		"baseRevisionId": activeA.ID,
 	}, http.StatusCreated, nil)
@@ -356,7 +356,7 @@ stringData:
 	fakeK8s.deleteObjectDirect("Service", "b24-ns", "web-a-svc")
 
 	var driftRep k8s.K8sDriftReport
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"serviceName": "web-a"}, http.StatusOK, &driftRep)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"product": "b24-prod", "serviceName": "web-a"}, http.StatusOK, &driftRep)
 	if !driftRep.Drifted || driftRep.DriftedCount < 2 {
 		t.Fatalf("B24 #9: expected >=2 drift findings (ConfigMap modified + Service missing), got %+v", driftRep)
 	}
@@ -389,16 +389,16 @@ stringData:
 func TestContainerStepContract(t *testing.T) {
 	ctx := t.Context()
 	e := &k8s.ContainerDeployExecutor{}
-	const input = `"serviceName":"web","manifestRevisionId":"r1"`
+	const input = `"product":"erp","serviceName":"web","manifestRevisionId":"r1"`
 	raw := json.RawMessage("{" + input + "}")
 	if err := e.Validate(ctx, raw); err != nil {
 		t.Fatal(err)
 	}
 	targets, err := e.ExpandTargets(ctx, execution.ExpandRequest{StepInput: raw})
-	if err != nil || len(targets) != 1 || targets[0].ServiceName != "web" || targets[0].Key != "container:web" {
+	if err != nil || len(targets) != 1 || targets[0].ServiceName != "web" || targets[0].Key != "container:erp/web" {
 		t.Fatalf("targets=%v err=%v", targets, err)
 	}
-	for _, bad := range []string{`{}`, `{"serviceName":"web"}`, `{"manifestRevisionId":"r1"}`,
+	for _, bad := range []string{`{}`, `{"serviceName":"web","manifestRevisionId":"r1"}`, `{"product":"bad/name","serviceName":"web","manifestRevisionId":"r1"}`, `{"serviceName":"web"}`, `{"manifestRevisionId":"r1"}`,
 		`{` + input + `,"manifestYaml":"kind: ConfigMap"}`, `{` + input + `,"containerManifest":""}`,
 		`{` + input + `,"params":{"test":"value"}}`, `{` + input + `,"params":{}}`, `{` + input + `,"envId":"lab"}`,
 		`{` + input + `,"replica":3}`, `{` + input + `}{}`} {

@@ -18,12 +18,6 @@ const KINDS: WorkloadKind[] = ['Deployment', 'StatefulSet']
 
 type Values = { name: string; kind: WorkloadKind; namespace?: string }
 
-/** 台账里容器实例的目标是“container:服务名”，集群里的工作负载默认与服务同名（与服务检查的取法一致）。 */
-export const defaultWorkload = (entry: LiveInventoryEntry) =>
-  entry.targetKey.startsWith('container:')
-    ? entry.targetKey.slice('container:'.length)
-    : entry.serviceName
-
 function compared(live: ReactNode, cluster: string, ledger: string | undefined) {
   if (ledger === undefined) return live
   return (
@@ -138,7 +132,7 @@ export function LiveSpecModal({
         <Notice type="info">{L.intro}</Notice>
         <Form
           form={form}
-          initialValues={{ name: defaultWorkload(entry), kind: 'Deployment', namespace: '' }}
+          initialValues={{ name: entry.serviceName, kind: 'Deployment', namespace: '' }}
           onValuesChange={() => setLive(undefined)}
         >
           <div className="grid grid-cols-[minmax(0,2fr)_auto_minmax(0,1.5fr)] gap-x-4">

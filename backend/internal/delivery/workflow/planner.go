@@ -16,6 +16,7 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/step"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 
@@ -272,7 +273,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			continue
 		}
 		liveInstances := liveBySvc[svc.Name]
-		targets := resolvePlannedTargets(svc, deployment, liveInstances, proj.Scenario)
+		targets := resolvePlannedTargets(proj.Product, svc, deployment, liveInstances, proj.Scenario)
 		svcDigest := target[svc.Name].Combined
 		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
 
@@ -617,7 +618,7 @@ type plannedTarget struct {
 	key  string
 }
 
-func resolvePlannedTargets(svc version.ServiceSpec, deployment site.DeploymentTarget, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
+func resolvePlannedTargets(product string, svc version.ServiceSpec, deployment site.DeploymentTarget, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
 	if (scenario == ScenarioRollback || scenario == ScenarioDialingTest) && len(live) != 0 {
 		// 只操作现网，规划中的新主机还没有可回滚或调测的实例。
 		out := make([]plannedTarget, 0, len(live))
@@ -630,7 +631,7 @@ func resolvePlannedTargets(svc version.ServiceSpec, deployment site.DeploymentTa
 	case "external":
 		return []plannedTarget{{kind: "external", key: "none:" + svc.Name}}
 	case "container":
-		return []plannedTarget{{kind: "container", key: "container:" + svc.Name}}
+		return []plannedTarget{{kind: "container", key: step.ContainerTargetKey(product, svc.Name)}}
 	case "database":
 		return []plannedTarget{{kind: "database", key: "database:" + svc.Name}}
 	}

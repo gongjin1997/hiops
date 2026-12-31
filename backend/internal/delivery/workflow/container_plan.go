@@ -96,7 +96,7 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 			switch {
 			case rev.Historical:
 				it.Reason += fmt.Sprintf("。沿用该实例上次成功交付目标版本的清单 R%d", rev.Revision)
-			case rev.SourceVersionID != "" && rev.SourceVersionID != it.ToVersionID:
+			case rev.SourceVersionID != it.ToVersionID:
 				it.PlanIssue = fmt.Sprintf("容器服务 %s 没有目标版本的清单回执，请先采用适用于回滚版本的清单", name)
 				continue
 			default:

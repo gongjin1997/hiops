@@ -21,7 +21,7 @@ import (
 // The environment catalog shows ready versions. A binding alone is not a catalog entry.
 const containerCatalog = `FROM delivery_version_services s
  JOIN delivery_product_versions v ON v.id=s.version_id
- WHERE v.status='ready' AND s.service_name=$2 AND s.deploy_mode IN ('container','dual')
+ WHERE v.status='ready' AND v.product=$3 AND s.service_name=$2 AND s.deploy_mode IN ('container','dual')
  AND EXISTS (SELECT 1 FROM env_environments WHERE id=$1)`
 
 var (
@@ -128,7 +128,7 @@ func (a API) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rev, opts, masked, err := a.previewInputs(ctx, env, svc, in)
+	rev, opts, masked, err := a.previewInputs(ctx, env, r.PathValue("product"), svc, in)
 	if err != nil {
 		if errors.Is(err, errManifestService) {
 			httpx.FailField(w, "service", errManifestService.Error())
@@ -167,7 +167,7 @@ func previewError(field, message string) error {
 	return &fields
 }
 
-func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPreviewRequest) (ManifestRevision, RenderOptions, map[string]string, error) {
+func (a API) previewInputs(ctx context.Context, env, product, svc string, in ManifestPreviewRequest) (ManifestRevision, RenderOptions, map[string]string, error) {
 	var rev ManifestRevision
 	opts := RenderOptions{EnvID: env, ServiceName: svc, RevisionID: in.RevisionID, Namespace: in.Namespace}
 	// 一次预览只使用同一份集群、版本、参数和清单快照。
@@ -188,19 +188,18 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	}
 	opts.RegistryHost = cluster.ImageRegistryHost
 
-	rev, err = GetRevisionByID(ctx, tx, env, svc, in.RevisionID)
+	rev, err = GetRevisionByID(ctx, tx, env, product, svc, in.RevisionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rev, opts, nil, previewError("revisionId", "请选择本环境当前服务的清单修订")
 	}
 	if err != nil {
 		return rev, opts, nil, err
 	}
-	var product string
 	var spec []byte
-	err = tx.QueryRowContext(ctx, `SELECT v.product,s.default_replicas,s.default_spec `+containerCatalog+` AND `+previewVersionScope+` AND v.id=$3`, env, svc, in.VersionID).Scan(&product, &opts.Replicas, &spec)
+	err = tx.QueryRowContext(ctx, `SELECT s.default_replicas,s.default_spec `+containerCatalog+` AND `+previewVersionScope+` AND v.id=$4`, env, svc, product, in.VersionID).Scan(&opts.Replicas, &spec)
 	if errors.Is(err, sql.ErrNoRows) {
 		var validService bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 "+containerCatalog+")", env, svc).Scan(&validService); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 "+containerCatalog+")", env, svc, product).Scan(&validService); err != nil {
 			return rev, opts, nil, err
 		}
 		if !validService {
@@ -210,17 +209,6 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	}
 	if err != nil {
 		return rev, opts, nil, err
-	}
-	if rev.SourceVersionID != "" {
-		var sameProduct bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_product_versions
-  WHERE id=$1 AND product=$2)`, rev.SourceVersionID, product).Scan(&sameProduct)
-		if err != nil {
-			return rev, opts, nil, err
-		}
-		if !sameProduct {
-			return rev, opts, nil, previewError("versionId", "请选择与清单来源相同的产品")
-		}
 	}
 	if err = json.Unmarshal(spec, &opts.Spec); err != nil {
 		return rev, opts, nil, err

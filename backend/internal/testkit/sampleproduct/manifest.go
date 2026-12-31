@@ -11,24 +11,34 @@ import (
 	"hiops/internal/httpx"
 )
 
+func manifestProduct(t *testing.T, h *ClusterHarness, versionID string) string {
+	t.Helper()
+	var product string
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT product FROM delivery_product_versions WHERE id=$1`, versionID).Scan(&product); err != nil {
+		t.Fatal(err)
+	}
+	return product
+}
+
 // SeedManifestProposal 为已采用或已忽略等场景准备独立提议。
 func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, versionID, release, content, actor string) k8s.ManifestRevision {
 	t.Helper()
 	ctx := t.Context()
+	product := manifestProduct(t, h, versionID)
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	files := []version.ManifestBaseline{{ServiceName: service, VersionID: versionID, Version: release, Content: content}}
-	if _, err := k8s.AddProposalsTx(ctx, tx, env, files, actor); err != nil {
+	if _, err := k8s.AddProposalsTx(ctx, tx, env, product, files, actor); err != nil {
 		t.Fatal(err)
 	}
 	var id string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND source_version_id=$3 AND content=$4 AND status='pending'`, env, service, versionID, content).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	rev, err := k8s.GetRevisionByID(ctx, tx, env, service, id)
+	rev, err := k8s.GetRevisionByID(ctx, tx, env, product, service, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +52,7 @@ func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, version
 func SeedActiveManifest(t *testing.T, h *ClusterHarness, env, service, versionID, release, content string) k8s.ManifestRevision {
 	t.Helper()
 	ctx := t.Context()
-	revs, err := k8s.ListServiceRevisions(ctx, h.DB, env, service)
+	revs, err := k8s.ListServiceRevisions(ctx, h.DB, env, manifestProduct(t, h, versionID), service)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +69,7 @@ func SeedActiveManifest(t *testing.T, h *ClusterHarness, env, service, versionID
 	if id == "" {
 		id = SeedManifestProposal(t, h, env, service, versionID, release, content, "tester").ID
 	}
-	rev, err := k8s.DecideRevision(ctx, h.DB, env, service, id, k8s.RevisionStatusActive, httpx.Actor{ID: "tester"})
+	rev, err := k8s.DecideRevision(ctx, h.DB, env, manifestProduct(t, h, versionID), service, id, k8s.RevisionStatusActive, httpx.Actor{ID: "tester"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,14 +18,14 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, service string) site.PlanRevision {
+func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, product, service string) site.PlanRevision {
 	t.Helper()
 	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	revisions, err := (site.RevisionSelection{Services: []string{service}}).Read(t.Context(), tx, env)
+	revisions, err := (site.RevisionSelection{Product: product, Services: []string{service}}).Read(t.Context(), tx, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,10 +73,10 @@ func TestManifestCatalogPostgres(t *testing.T) {
 	seedCatalogService(t, h, "local", "local", "container")
 	seedCatalogService(t, h, "global", "global", "container")
 	seedCatalogService(t, h, "pending", "pending", "container")
-	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_product_versions SET status='importing' WHERE id='pending'`); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_product_versions SET status='importing' WHERE id='pending';INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('missing','preview-product','missing','x')`); err != nil {
 		t.Fatal(err)
 	}
-	base := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/"
+	base := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/preview-product/"
 	input := func(svc string) k8s.SaveManifestRevisionRequest {
 		t.Helper()
 		seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, svc, svc, svc, manifestV1+"\n# original", "actor")
@@ -97,7 +97,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 
 func TestManifestPreviewContract(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	const path = "/environments/{environment}/k8s/manifests/{service}"
+	const path = "/environments/{environment}/k8s/manifests/{product}/{service}"
 	for suffix, code := range map[string]string{"/preview": "200", "/revisions": "201"} {
 		op, ok := doc.Paths[path+suffix]["post"].(map[string]any)
 		if !ok {
@@ -173,7 +173,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID
-	route := base + "/k8s/manifests/local"
+	route := base + "/k8s/manifests/preview-product/local"
 	path := route + "/preview"
 	ensureSafe := func(b []byte) {
 		t.Helper()
@@ -217,7 +217,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if err = json.Unmarshal(offlineJSON, &offline); err != nil {
 		t.Fatal(err)
 	}
-	const opPath = "/environments/{environment}/k8s/manifests/{service}/preview"
+	const opPath = "/environments/{environment}/k8s/manifests/{product}/{service}/preview"
 	if !reflect.DeepEqual(online["paths"].(map[string]any)[opPath], offline["paths"].(map[string]any)[opPath]) {
 		t.Fatal("runtime and offline preview contract differ")
 	}
@@ -267,7 +267,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	bad = in
 	bad.RevisionID = "missing"
 	requirePreviewField(t, h, path, bad, "revisionId")
-	requirePreviewField(t, h, base+"/k8s/manifests/different/preview", in, "revisionId")
+	requirePreviewField(t, h, base+"/k8s/manifests/preview-product/different/preview", in, "revisionId")
 	h.API("POST", path, map[string]any{"revisionId": rev.ID, "versionId": "v1", "params": map[string]any{}}, 400, nil)
 	// An applicable default passes parameter validation, so preview must render
 	// it too. A protected default is rendered but never included in the reply.
@@ -441,7 +441,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	requirePreviewField(t, h, path, in, "service")
 	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, Content: manifestV1}, "service")
-	if active := readPlanRevision(t, h, h.EnvID, "local"); active.ID != rev.ID {
+	if active := readPlanRevision(t, h, h.EnvID, "preview-product", "local"); active.ID != rev.ID {
 		t.Fatal("rejected service changed active revision")
 	}
 	if calls.Load() != 0 {
@@ -460,7 +460,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	defer server.Close()
 	seedCatalogService(t, h, "platform-72", "local", "container")
 	base := "/api/v1/environments/" + h.EnvID
-	route := base + "/k8s/manifests/local"
+	route := base + "/k8s/manifests/preview-product/local"
 	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{
 		"enabled": true, "config": map[string]string{"apiServer": server.URL, "namespace": "isolated"},
 		"credentials": map[string]string{"bearerToken": "test-only"}}, 200, nil)
@@ -470,7 +470,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	h.API("POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: strings.Replace(manifestV1, "ver: v1", "ver: v2", 1)}, 201, &current)
 	other := sampleproduct.SeedActiveManifest(t, h, "main", "local", "platform-72", "platform-72", manifestV1)
 	// A pending proposal cannot become active merely by previewing it.
-	pending := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "platform-72", "v3", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")
+	pending := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "platform-72", "platform-72", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")
 	var member struct {
 		Account           struct{ ID string }
 		TemporaryPassword string
@@ -503,7 +503,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	viewer.API("POST", "/api/v1/me/password", map[string]string{"current": member.TemporaryPassword, "new": next}, 200, nil)
 	login(next)
 	viewer.API("POST", route+"/revisions", map[string]string{"content": manifestV1}, 403, nil)
-	viewer.API("POST", "/api/v1/environments/main/k8s/manifests/local/preview", in, 404, nil)
+	viewer.API("POST", "/api/v1/environments/main/k8s/manifests/preview-product/local/preview", in, 404, nil)
 	in.RevisionID = other.ID
 	requirePreviewField(t, &viewer, route+"/preview", in, "revisionId")
 	digests := map[string]bool{}
@@ -516,7 +516,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 		}
 		digests[out.RenderDigest] = true
 	}
-	active := readPlanRevision(t, h, h.EnvID, "local")
+	active := readPlanRevision(t, h, h.EnvID, "preview-product", "local")
 	if active.ID != current.ID || active.Pending != 1 || hits.Load() != 0 {
 		t.Fatal("preview changed state")
 	}

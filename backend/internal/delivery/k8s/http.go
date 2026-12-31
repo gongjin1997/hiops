@@ -19,9 +19,9 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_k8s",
 		Operations: map[string]openapi.OperationOverride{
-			"GET " + previewSnapshotsPath:                                        previewSnapshotOperation(),
-			"GET " + previewVersionsPath:                                         previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
-			"POST /environments/{environment}/k8s/manifests/{service}/revisions": {SuccessStatus: "201"},
+			"GET " + previewSnapshotsPath: previewSnapshotOperation(),
+			"GET " + previewVersionsPath:  previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
+			"POST /environments/{environment}/k8s/manifests/{product}/{service}/revisions": {SuccessStatus: "201"},
 		},
 	})
 }
@@ -34,6 +34,7 @@ type SaveManifestRevisionRequest struct {
 
 // K8sDriftCheckRequest is the optional filter for Kubernetes cluster drift check.
 type K8sDriftCheckRequest struct {
+	Product     string `json:"product,omitempty" label:"所属产品"`
 	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
 }
 
@@ -55,7 +56,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/preview",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/preview",
 		Permission:  perm.PermConfigFileRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -98,7 +99,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/revisions",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/revisions",
 		Permission:  perm.PermConfigFileRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -109,7 +110,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/revisions",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/revisions",
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -121,7 +122,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/adopt", NoRequestBody: true,
+		Pattern: "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/adopt", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -132,7 +133,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/ignore", NoRequestBody: true,
+		Pattern: "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -224,7 +225,7 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")))
+	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -258,7 +259,7 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "baseRevisionId", "请从当前清单修订开始编辑")
 		return
 	}
-	rev, err := saveRevision(r.Context(), a.DB, envID, svc, req, actor)
+	rev, err := saveRevision(r.Context(), a.DB, envID, r.PathValue("product"), svc, req, actor)
 	if err != nil {
 		switch {
 		case errors.Is(err, errRevisionChanged):
@@ -283,7 +284,7 @@ func (a API) revisionDecision(status string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
+		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
 		switch {
 		case err == nil:
 			writeRevision(w, http.StatusOK, rev)
@@ -311,7 +312,12 @@ func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	report, err := runDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor)
+	product, service := strings.TrimSpace(req.Product), strings.TrimSpace(req.ServiceName)
+	if (service == "") != (product == "") {
+		httpx.FailField(w, "serviceName", "请选择产品下的容器服务")
+		return
+	}
+	report, err := runDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, product, service, actor)
 	var invalid httpx.Rejection
 	switch {
 	case err == nil:

@@ -14,7 +14,7 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
 	seedCatalogService(t, h, "container", "web", "container")
-	path := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/web/revisions"
+	path := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/preview-product/web/revisions"
 	seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "container", "container", manifestV1+"\n# original", "actor")
 	body := k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: manifestV1}
 	var first k8s.ManifestRevision
@@ -42,7 +42,7 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 		if err != nil || len(items) != 1 || items[0].ActiveID != active || items[0].PendingCount != pending {
 			t.Fatalf("unexpected state after decision: services=%d err=%v", len(items), err)
 		}
-		history, err := k8s.ListServiceRevisions(ctx, h.DB, h.EnvID, items[0].ServiceName)
+		history, err := k8s.ListServiceRevisions(ctx, h.DB, h.EnvID, items[0].Product, items[0].ServiceName)
 		if err != nil || len(history) != size {
 			t.Fatalf("history=%d want %d err=%v", len(history), size, err)
 		}
@@ -73,7 +73,7 @@ func TestManifestEditConflictPostgres(t *testing.T) {
 	seedCatalogService(t, h, "v1", "web", "container")
 	seedCatalogService(t, h, "v2", "web", "container")
 	seedCatalogService(t, h, "api", "api", "container")
-	path := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/web/revisions"
+	path := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/preview-product/web/revisions"
 	proposal := func(v string) k8s.ManifestRevision {
 		t.Helper()
 		return sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", v, v, manifestV1+"# "+v+"\n", "actor")
@@ -115,7 +115,7 @@ func TestManifestEditConflictPostgres(t *testing.T) {
 	if got[201] != 1 || got[409] != 1 {
 		t.Fatalf("concurrent saves: %v", got)
 	}
-	history, err := k8s.ListServiceRevisions(t.Context(), h.DB, h.EnvID, "web")
+	history, err := k8s.ListServiceRevisions(t.Context(), h.DB, h.EnvID, "preview-product", "web")
 	if err != nil || len(history) != 3 {
 		t.Fatalf("history=%d err=%v", len(history), err)
 	}

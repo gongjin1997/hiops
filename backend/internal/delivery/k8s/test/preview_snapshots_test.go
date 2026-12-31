@@ -136,10 +136,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	for _, rev := range []string{"rev-ignored", "rev-pending", "rev-else", "rev-api", "unknown"} {
 		catalogGET(t, h, base+"?revisionId="+rev+"&versionId=v-001", 404, nil)
 	}
-	// No source on the revision: the selected version alone fixes the product.
-	if p := snapshotPage(t, h, base+"?revisionId=rev-now&versionId=other"); len(p.Items) != 1 || p.Items[0].Product != "other" || p.Items[0].ParamSnapshotID != "different-snapshot" {
-		t.Fatal("wrong inferred product")
-	}
+	catalogGET(t, h, base+"?revisionId=rev-now&versionId=other", 404, nil)
 	if p := snapshotPage(t, h, path+"v-002&q=snap-001"); len(p.Items) != 1 {
 		t.Fatal("visible local version")
 	}
@@ -208,7 +205,7 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
  INSERT INTO delivery_v2_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
  INSERT INTO delivery_v2_param_snapshots VALUES ('s1','p1'),('s2','p2');
  SET default_transaction_read_only=on`)
-	const path = "/api/v1/environments/one/k8s/manifests/web/preview/snapshots?revisionId=r&versionId=v1&limit=1"
+	const path = "/api/v1/environments/one/k8s/manifests/sample/web/preview/snapshots?revisionId=r&versionId=v1&limit=1"
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	var p k8s.ManifestPreviewSnapshots
@@ -224,6 +221,6 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 }
 
 func TestPreviewSnapshotsContractPostgres(t *testing.T) {
-	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
+	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{product}/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
 	t.Log("evidence live and offline snapshot contract and original preview route")
 }

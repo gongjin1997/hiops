@@ -6,7 +6,7 @@ import L from '../messages.json'
 import { ManifestPreview } from '../ManifestPreview'
 
 const service = 'web + 批次'
-const path = '/k8s/manifests/' + encodeURIComponent(service) + '/preview'
+const path = '/k8s/manifests/erp/' + encodeURIComponent(service) + '/preview'
 const answer = {
   objects: [
     {
@@ -33,7 +33,7 @@ function Page() {
   return (
     <ManifestPreview
       env="lab"
-      service={service}
+      service={{ product: 'erp', serviceName: service }}
       revisionId="r"
       sourceVersionId="v2"
       namespace="test"

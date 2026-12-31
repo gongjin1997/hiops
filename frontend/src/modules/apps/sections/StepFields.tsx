@@ -214,7 +214,10 @@ const sources: Record<string, { keys: readonly string[]; Field: ComponentType<So
   script: { keys: [...scriptSource, 'params'], Field: ScriptSource },
   sendFile: { keys: fileSource, Field: RepositoryFile },
   sqlTool: { keys: sqlSource, Field: SqlSource },
-  containerDeploy: { keys: ['serviceName', 'manifestRevisionId'], Field: ManifestSource },
+  containerDeploy: {
+    keys: ['product', 'serviceName', 'manifestRevisionId'],
+    Field: ManifestSource,
+  },
 }
 
 export function StepFields({

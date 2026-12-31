@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { manifestKey, manifestLabel } from '@/lib/env/product'
 
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
 import { useManifestRevisions, useManifests } from '@/domain/Manifests/requests'
@@ -14,16 +15,18 @@ import { Button, Drawer, Field, Notice, Select } from '@/kit'
 export function ManifestSource({ env, config, issues, readOnly, update }: SourceProps) {
   const perms = usePermissions(env)
   const service = text(config.serviceName)
+  const product = text(config.product)
+  const scope = product && service ? { product, serviceName: service } : undefined
   const revisionId = text(config.manifestRevisionId)
   const services = useManifests(env)
-  const revisions = useManifestRevisions(env, service || undefined)
+  const revisions = useManifestRevisions(env, scope)
   const [open, setOpen] = useState(false)
   const choices = (revisions.data?.items ?? []).filter(
     (r) => r.status === 'active' || r.status === 'superseded',
   )
   const failure = services.error ?? revisions.error
   const errors = {
-    service: fieldError(issues, 'serviceName'),
+    service: fieldError(issues, 'serviceName') || fieldError(issues, 'product'),
     revision: fieldError(issues, 'manifestRevisionId'),
   }
   return (
@@ -38,13 +41,20 @@ export function ManifestSource({ env, config, issues, readOnly, update }: Source
             placeholder={L.serviceSearch}
             emptyText={L.noService}
             loading={services.isLoading}
-            value={service || undefined}
-            options={(services.data?.items ?? []).map((s) => ({ value: s.serviceName }))}
-            onChange={(name) => {
-              if (name === service) return
-              const active = services.data?.items.find((s) => s.serviceName === name)
+            value={scope && manifestKey(scope)}
+            options={(services.data?.items ?? []).map((item) => ({
+              value: manifestKey(item),
+              label: manifestLabel(item),
+            }))}
+            onChange={(key) => {
+              const selected = services.data?.items.find((item) => manifestKey(item) === key)
+              if (!selected || (scope && manifestKey(scope) === key)) return
               update(
-                changed({ ...config, serviceName: name }, 'manifestRevisionId', active?.activeId),
+                changed(
+                  { ...config, product: selected.product, serviceName: selected.serviceName },
+                  'manifestRevisionId',
+                  selected.activeId,
+                ),
               )
             }}
           />
@@ -53,7 +63,7 @@ export function ManifestSource({ env, config, issues, readOnly, update }: Source
           <Select
             aria-label={L.revision}
             aria-invalid={!!errors.revision}
-            disabled={readOnly || !service}
+            disabled={readOnly || !scope}
             loading={revisions.isLoading}
             value={revisionId || undefined}
             options={choices.map((r) => ({
@@ -71,7 +81,7 @@ export function ManifestSource({ env, config, issues, readOnly, update }: Source
         </Field>
       </div>
       {failure && !readOnly && <Notice type="warning">{errorText(failure)}</Notice>}
-      {service &&
+      {scope &&
         revisionId &&
         perms.all('config.file:read', 'delivery.project:read', 'delivery.param:read') && (
           <div>
@@ -80,11 +90,11 @@ export function ManifestSource({ env, config, issues, readOnly, update }: Source
             </Button>
           </div>
         )}
-      {open && (
+      {open && scope && (
         <Drawer open title={L.preview} size={960} onClose={() => setOpen(false)}>
           <ManifestPreview
             env={env}
-            service={service}
+            service={scope}
             revisionId={revisionId}
             sourceVersionId={choices.find((r) => r.id === revisionId)?.sourceVersionId}
             namespace={text(config.namespace)}

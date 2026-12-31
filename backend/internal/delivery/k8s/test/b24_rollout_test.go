@@ -34,7 +34,7 @@ func rolloutInput(t *testing.T, h *sampleproduct.ClusterHarness, content string)
 	t.Helper()
 
 	rev := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web-a", "rollout", "rollout", content)
-	raw, err := json.Marshal(map[string]any{"serviceName": "web-a", "manifestRevisionId": rev.ID, "rolloutTimeoutSeconds": 3, "managedByWorkflow": true})
+	raw, err := json.Marshal(map[string]any{"product": "rollout", "serviceName": "web-a", "manifestRevisionId": rev.ID, "rolloutTimeoutSeconds": 3, "managedByWorkflow": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,10 @@ func newRolloutHarness(t *testing.T, serverURL string) *sampleproduct.ClusterHar
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	// Manual revisions require an existing container service in this environment.
-	seedCatalogService(t, h, "rollout", "web-a", "container")
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('rollout','rollout','rollout','x');
+ INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode) VALUES('rollout','rollout','web-a','container')`); err != nil {
+		t.Fatal(err)
+	}
 	h.AllowLocalOutbound()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster", map[string]any{
 		"enabled": true, "config": map[string]any{"apiServer": serverURL, "namespace": "b24-ns"},
@@ -86,7 +89,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	if err != nil || ready.Status != execution.StatusSucceeded {
 		t.Fatalf("first rollout: %s err=%v", ready.Status, err)
 	}
-	previous, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "web-a")
+	previous, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "web-a")
 	if err != nil || !ok || previous.AppliedRunID != "previous" || len(previous.RenderedDocs) != 2 {
 		t.Fatalf("missing previous snapshot: %v", err)
 	}
@@ -106,7 +109,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
-        VALUES('item','proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
+        VALUES('item','proj',$1,'web-a','container:rollout/web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	advance := func() execution.Target {
@@ -137,7 +140,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 		if _, ok := fake.currentObject("Secret", "b24-ns", "web-a-extra-v2"); ok != extra {
 			t.Errorf("expected extra secret present=%v", extra)
 		}
-		snap, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "web-a")
+		snap, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "web-a")
 		if err != nil || !ok || snap.RevisionID != previous.RevisionID || snap.RenderDigest != previous.RenderDigest || !snap.UpdatedAt.Equal(previous.UpdatedAt) {
 			t.Errorf("previous snapshot changed: %v", err)
 		}
@@ -202,18 +205,18 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 // Only the current, queryable attempt can defer a project's transition to failed.
 func TestB24P520GuardPendingRollout(t *testing.T) {
 	now := time.Now()
-	receipt := json.RawMessage(`{"envId":"env","serviceName":"svc","runId":"run","managedByWorkflow":true,
+	receipt := json.RawMessage(`{"envId":"env","product":"rollout","serviceName":"svc","runId":"run","managedByWorkflow":true,
         "targetId":"t","attemptNo":1,"revisionId":"rv","renderDigest":"digest","appliedResources":["Deployment/svc"],
         "deadlineUnixMilli":1,"workloads":[{"kind":"Deployment","name":"svc","namespace":"ns"}],
         "renderedDocs":[{"kind":"Deployment","metadata":{"name":"svc","namespace":"ns"}}]}`)
 	makeRun := func() execution.Run {
 		target := execution.Target{
-			ID: "t", TargetKey: "container:svc", Status: execution.StatusUnconfirmed, TargetKind: execution.TargetContainer, ServiceName: "svc",
+			ID: "t", TargetKey: "container:rollout/svc", Status: execution.StatusUnconfirmed, TargetKind: execution.TargetContainer, ServiceName: "svc",
 			ExternalRef: "k8s:env:svc:digest", Receipt: receipt, AttemptCount: 1,
 			Attempts: []execution.Attempt{{AttemptNo: 1, ExternalRef: "k8s:env:svc:digest", Status: execution.StatusRunning}},
 		}
 		step := execution.Step{ExecutorType: "containerDeploy", Status: execution.StatusUnconfirmed, Targets: []execution.Target{target},
-			Input: json.RawMessage(`{"serviceName":"svc","manifestRevisionId":"rv","managedByWorkflow":true}`)}
+			Input: json.RawMessage(`{"product":"rollout","serviceName":"svc","manifestRevisionId":"rv","managedByWorkflow":true}`)}
 		return execution.Run{ID: "run", EnvID: "env", Status: execution.StatusUnconfirmed, Steps: []execution.Step{step}}
 	}
 	if !k8s.HasPendingRollout(makeRun()) {
@@ -232,7 +235,7 @@ func TestB24P520GuardPendingRollout(t *testing.T) {
 			target.Attempts[0].AttemptNo++
 		},
 		"other revision": func(r *execution.Run) {
-			r.Steps[0].Input = json.RawMessage(`{"serviceName":"svc","manifestRevisionId":"other","managedByWorkflow":true}`)
+			r.Steps[0].Input = json.RawMessage(`{"product":"rollout","serviceName":"svc","manifestRevisionId":"other","managedByWorkflow":true}`)
 		},
 		"other reference": func(r *execution.Run) {
 			target := &r.Steps[0].Targets[0]
@@ -302,7 +305,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			if managed {
 				exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES($1,$2,'pending','rollout','deploy','running',$3)`, project, h.EnvID, run.ID)
 				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,replicas,spec)
- VALUES('item',$1,$2,'web-a','container:web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
+ VALUES('item',$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
 				h.BindReceiptSnapshot(project)
 			}
 			restore := testkit.SkipWrite(t, h.DB, "UPDATE OR INSERT", "delivery_k8s_applied_snapshots")
@@ -342,7 +345,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			wf := h.Server.Workflows
 			svc = execution.NewService(execution.Options{DB: h.DB, Registry: reg, OnTargetsTerminal: wf.ApplyTargetResultsTx, OnRunTerminal: wf.ApplyRunTerminalTx})
 			checkOtherRollout(t, executor, waiting.QueryRequest(&waiting.Steps[0], &tgt))
-			if _, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "web-a"); err != nil || found {
+			if _, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "web-a"); err != nil || found {
 				t.Fatalf("unexpected snapshot before recovery: %t %v", found, err)
 			}
 			for range 2 {
@@ -388,7 +391,7 @@ func checkOtherRollout(t *testing.T, e execution.StepExecutor, req execution.Que
 		"service":     func(q *execution.QueryRequest) { q.TargetKey = "container:other" },
 		"reference":   func(q *execution.QueryRequest) { q.ExternalRef = "other" },
 		"revision": func(q *execution.QueryRequest) {
-			q.StepInput = json.RawMessage(`{"serviceName":"web-a","manifestRevisionId":"other"}`)
+			q.StepInput = json.RawMessage(`{"product":"rollout","serviceName":"web-a","manifestRevisionId":"other"}`)
 		},
 	} {
 		q := req

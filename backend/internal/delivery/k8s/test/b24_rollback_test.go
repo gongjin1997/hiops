@@ -191,7 +191,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 
 	for _, cancel := range []bool{false, true} {
 		run := start()
-		if _, err := h.DB.Exec(`INSERT INTO delivery_k8s_applied_snapshots(environment_id,service_name,rendered_docs) VALUES($1,'web-a','{}')`, h.EnvID); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_k8s_applied_snapshots(environment_id,product,service_name,rendered_docs) VALUES($1,'rollout','web-a','{}')`, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		target := finish(run, cancel)
@@ -243,6 +243,11 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		if err := json.Unmarshal(rolloutInput(t, h, content), &data); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := h.DB.ExecContext(ctx, `WITH ver AS (
+ INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('id-'||$1,'rollout',$1,'x') ON CONFLICT DO NOTHING RETURNING id)
+ INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode)SELECT id,id,'web-a','container' FROM ver`, version); err != nil {
+			t.Fatal(err)
+		}
 		data["managedByWorkflow"], data["product"], data["version"], data["versionId"] = managed, "rollout", version, "id-"+version
 		raw, err := json.Marshal(data)
 		if err != nil {
@@ -271,7 +276,7 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND l.last_execution_id=$3 AND l.version=$4 AND l.version_id='id-'||$4
  AND l.product='rollout' AND l.target_kind='container' AND (s.applied_run_id<>l.last_execution_id OR l.artifact_digest=s.render_digest)
  FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory l USING(environment_id,service_name)
- WHERE s.environment_id=$1 AND s.service_name='web-a' AND l.target_key='container:web-a'`, h.EnvID, snapshot, ledger, version).Scan(&ok); err != nil || !ok {
+ WHERE s.environment_id=$1 AND s.service_name='web-a' AND l.target_key='container:rollout/web-a'`, h.EnvID, snapshot, ledger, version).Scan(&ok); err != nil || !ok {
 			t.Fatalf("snapshot=%s ledger=%s version=%s match=%t err=%v", snapshot, ledger, version, ok, err)
 		}
 	}

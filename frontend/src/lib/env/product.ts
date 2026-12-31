@@ -28,3 +28,12 @@ export const projectCreateHref = (env: string, versionId?: string) =>
     env,
     'delivery/projects/new' + (versionId ? '?' + new URLSearchParams({ versionId }) : ''),
   )
+
+export type ManifestRef = { product: string; serviceName: string }
+
+export const manifestKey = ({ product, serviceName }: ManifestRef) =>
+  enc(product) + '/' + enc(serviceName)
+export const manifestLabel = ({ product, serviceName }: ManifestRef) =>
+  product + ' / ' + serviceName
+export const manifestHref = (env: string, ref: ManifestRef) =>
+  envHref(env, 'config/manifests/' + manifestKey(ref))

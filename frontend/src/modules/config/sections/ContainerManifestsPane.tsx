@@ -1,5 +1,5 @@
 // 容器清单（页面设计「容器清单」，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
-// 左栏按服务列出，地址 config/manifests/{服务}，没选服务时打开第一个。
+// 左栏按服务列出，地址 config/manifests/{产品}/{服务}，没选服务时打开第一个。
 // 右栏顶部是“内容、预览、修订历史”三个页签：内容铺满右栏（PaneFill），修订历史是一张表。
 import { useMemo, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
@@ -21,7 +21,13 @@ import {
 } from '@/domain/Manifests/requests'
 import type { ManifestRevision } from '@/api/schema'
 import { useRevisionEditor } from './useRevisionEditor'
-import { planHref } from '@/lib/env/product'
+import {
+  manifestHref,
+  manifestLabel,
+  manifestKey,
+  type ManifestRef,
+  planHref,
+} from '@/lib/env/product'
 import {
   BlockState,
   Button,
@@ -67,31 +73,27 @@ interface ManifestAccess {
 
 export function ContainerManifestsPane(access: ManifestAccess) {
   const { env, canReadCatalog, canReadParams } = access
-  const { service } = useParams()
+  const { product, service } = useParams()
   const navigate = useNavigate()
   const list = useManifests(env)
   const [q, setQ] = useState('')
   const all = useMemo(() => list.data?.items ?? [], [list.data])
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase()
-    return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw))
+    return all.filter((item) => !kw || manifestLabel(item).toLowerCase().includes(kw))
   }, [all, q])
-  const active = all.find((x) => x.serviceName === service)
+  const active = all.find((x) => x.product === product && x.serviceName === service)
   usePageCrumbs([
     { label: M.listLabel, to: active ? envHref(env, 'config/manifests') : undefined },
-    active && { label: active.serviceName },
+    active && { label: manifestLabel(active) },
   ])
-  const open = (svc: string) =>
-    navigate(envHref(env, 'config/manifests/' + encodeURIComponent(svc)))
+  const open = (key: string) => {
+    const ref = all.find((item) => manifestKey(item) === key)
+    if (ref) navigate(manifestHref(env, ref))
+  }
   // 没选服务时打开左栏的第一个，右栏不留一块“请选择”的空白
   const first = !q && !service ? filtered[0] : undefined
-  if (first)
-    return (
-      <Navigate
-        replace
-        to={envHref(env, 'config/manifests/' + encodeURIComponent(first.serviceName))}
-      />
-    )
+  if (first) return <Navigate replace to={manifestHref(env, first)} />
 
   if (list.error && !active)
     return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
@@ -114,8 +116,8 @@ export function ContainerManifestsPane(access: ManifestAccess) {
       title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick}
     />
   ) : (
-    <ConfirmProvider key={active.serviceName}>
-      <ManifestServiceDetail {...access} service={active.serviceName} />
+    <ConfirmProvider key={manifestKey(active)}>
+      <ManifestServiceDetail {...access} scope={active} />
     </ConfirmProvider>
   )
 
@@ -130,21 +132,21 @@ export function ContainerManifestsPane(access: ManifestAccess) {
               ? [
                   {
                     items: filtered.map((item) => ({
-                      key: item.serviceName,
-                      label: item.serviceName,
+                      key: manifestKey(item),
+                      label: manifestLabel(item),
                       count:
                         item.pendingCount > 0
                           ? M.pendingBadge(item.pendingCount)
                           : item.activeNumber
                             ? M.revLabel(item.activeNumber)
                             : undefined,
-                      title: item.serviceName,
+                      title: manifestLabel(item),
                     })),
                   },
                 ]
               : []
           }
-          selected={active?.serviceName}
+          selected={active && manifestKey(active)}
           onSelect={open}
           empty={M.noMatch}
         />
@@ -157,14 +159,15 @@ export function ContainerManifestsPane(access: ManifestAccess) {
 
 function ManifestServiceDetail({
   env,
-  service,
+  scope,
   canWrite,
   canReadCatalog,
   canReadParams,
   namespace,
   failedTest,
-}: ManifestAccess & { service: string }) {
-  const revs = useManifestRevisions(env, service)
+}: ManifestAccess & { scope: ManifestRef }) {
+  const service = scope.serviceName
+  const revs = useManifestRevisions(env, scope)
   const confirm = useConfirm()
   const [tab, setTab] = useState('content')
   const [sp, setSp] = useSearchParams()
@@ -207,7 +210,7 @@ function ManifestServiceDetail({
     invalidate: manifestChangeKeys(env),
     save: async (base, content) =>
       M.saved(
-        (await k8sManifestApi.save(env, service, { baseRevisionId: base.id, content })).revision,
+        (await k8sManifestApi.save(env, scope, { baseRevisionId: base.id, content })).revision,
       ),
     onSaved: () => setViewing(null),
     error: revs.error,
@@ -217,8 +220,8 @@ function ManifestServiceDetail({
     setViewing(null)
     setTab('content')
   }
-  const adopt = useAdoptManifest(env, service, showActive)
-  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, service, id), {
+  const adopt = useAdoptManifest(env, scope, showActive)
+  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, scope, id), {
     invalidate: manifestChangeKeys(env),
     success: M.ignored,
     onSuccess: showActive,
@@ -227,7 +230,7 @@ function ManifestServiceDetail({
   const confirmAdopt = (r: ManifestRevision) =>
     void confirm({
       title: M.adoptTitle(r.revision),
-      content: `${service} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
+      content: `${manifestLabel(scope)} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
       okText: M.adopt,
       onOk: () => adopt.mutateAsync(r.id),
     })
@@ -235,7 +238,7 @@ function ManifestServiceDetail({
   const confirmIgnore = (r: ManifestRevision) =>
     void confirm({
       title: M.ignoreTitle(r.revision),
-      content: `${service} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
+      content: `${manifestLabel(scope)} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
       okText: M.ignore,
       onOk: () => ignore.mutateAsync(r.id),
     })
@@ -403,7 +406,7 @@ function ManifestServiceDetail({
             <ManifestPreview
               key={currentRev.id}
               env={env}
-              service={service}
+              service={scope}
               revisionId={currentRev.id}
               sourceVersionId={currentRev.sourceVersionId}
               defaultNamespace={namespace}

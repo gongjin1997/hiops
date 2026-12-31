@@ -311,7 +311,7 @@ function Instances({
     svcInstances.find((it) => it.serviceName === row.serviceName && it.targetKey === row.targetKey)
   const selected = current(detail)
   const live = current(liveEntry)
-  const k8sDrift = useAction((serviceName: string) => runK8sDriftCheck(env, serviceName), {
+  const k8sDrift = useAction((serviceName: string) => runK8sDriftCheck(env, product, serviceName), {
     invalidate: [deliveryKeys.inventory(env, product)],
     onSuccess: (res) => void toast.info(C.k8sDriftResult(res.checkedObjects, res.driftedCount)),
   })

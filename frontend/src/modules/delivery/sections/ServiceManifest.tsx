@@ -6,13 +6,18 @@ import { ClusterRequired } from '@/domain/Manifests/ClusterRequired'
 import { useAdoptManifest, useManifestRevisions } from '@/domain/Manifests/requests'
 import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { usePermissions } from '@/lib/auth'
-import { envHref } from '@/lib/env'
-import { enc } from '@/lib/request/client'
+import { manifestHref, manifestLabel } from '@/lib/env/product'
 import { msg } from '@/i18n'
 import L from '../planMessages.json'
 
 const M = msg.config.files.manifests
-type Target = { env: string; service: string; version?: string; readOnly?: boolean }
+type Target = {
+  env: string
+  product: string
+  service: string
+  version?: string
+  readOnly?: boolean
+}
 
 /** 只在需要时读取单个服务的修订。切换目标或失去权限时丢弃已打开的内容。 */
 export function ServiceManifest(target: Target) {
@@ -26,7 +31,7 @@ export function ServiceManifest(target: Target) {
       </Button>
       {open && (
         <Review
-          key={JSON.stringify([target.env, target.service, target.version])}
+          key={JSON.stringify([target.env, target.product, target.service, target.version])}
           {...target}
           readOnly={target.readOnly || !access.has('config.file:write')}
           close={() => setOpen(false)}
@@ -36,12 +41,22 @@ export function ServiceManifest(target: Target) {
   )
 }
 
-function Review({ env, service, version, readOnly, close }: Target & { close: () => void }) {
+function Review({
+  env,
+  product,
+  service,
+  version,
+  readOnly,
+  close,
+}: Target & { close: () => void }) {
   const cluster = useManifestCluster(env)
-  const query = useManifestRevisions(env, cluster.ready ? service : undefined)
-  const adopt = useAdoptManifest(env, service, close)
+  const scope = { product, serviceName: service }
+  const query = useManifestRevisions(env, cluster.ready ? scope : undefined)
+  const adopt = useAdoptManifest(env, scope, close)
   const revisions =
-    query.data?.items.filter((r) => r.envId === env && r.serviceName === service) ?? []
+    query.data?.items.filter(
+      (r) => r.envId === env && r.product === product && r.serviceName === service,
+    ) ?? []
   const current = revisions.find((r) => r.status === 'active')
   const proposed =
     version && revisions.find((r) => r.status === 'pending' && r.sourceVersionId === version)
@@ -49,7 +64,7 @@ function Review({ env, service, version, readOnly, close }: Target & { close: ()
   return (
     <FormModal
       open
-      title={L.reviewManifest + msg.common.titleSep + service}
+      title={L.reviewManifest + msg.common.titleSep + manifestLabel(scope)}
       width={800}
       readOnly={!canAdopt}
       onClose={close}
@@ -59,11 +74,7 @@ function Review({ env, service, version, readOnly, close }: Target & { close: ()
       onSubmit={() => {
         if (canAdopt && proposed && !query.isFetching) adopt.mutate(proposed.id)
       }}
-      extraFooter={
-        cluster.ready && (
-          <Link to={envHref(env, 'config/manifests/' + enc(service))}>{M.listLabel}</Link>
-        )
-      }
+      extraFooter={cluster.ready && <Link to={manifestHref(env, scope)}>{M.listLabel}</Link>}
     >
       {!cluster.ready ? (
         <ClusterRequired env={env} cluster={cluster} />

@@ -55,7 +55,7 @@ it.each([
 })
 
 it('切换环境后服务清单详情回到清单列表，数字页码和只含游标的地址都回到首页', () => {
-  expect(next('config/manifests/orders', '?rev=7', 'config/manifests')).toBe(
+  expect(next('config/manifests/erp/orders', '?rev=7', 'config/manifests')).toBe(
     '/console/env/b/config/manifests',
   )
   expect(next('delivery/projects', '?page=4')).toBe('/console/env/b/delivery/projects')

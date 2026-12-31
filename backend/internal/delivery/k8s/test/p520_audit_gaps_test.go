@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -61,7 +62,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	// Valid path-referenced product A (1.0.0 & 1.1.0) + separate product B sharing service name "shared-web".
 	mA1 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: shared-web-cfg\ndata:\n  ver: \"a1\"\n"
 	mA2 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: shared-web-cfg\ndata:\n  ver: \"a2\"\n"
-	mB1 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: shared-web-cfg\ndata:\n  ver: \"b1\"\n"
+	mB1 := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: beta-web-cfg\ndata:\n  ver: \"b1\"\n"
 	importProd := func(relDir, prod, ver, body string) version.ProductVersion {
 		rel := sampleproduct.WriteManifest(t, h.KitRoot, relDir, map[string]any{
 			"formatVersion": 2,
@@ -85,18 +86,20 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		"versionId": vA1.ID,
 		"bindings":  []map[string]any{{"serviceName": "shared-web", "replicas": 1}},
 	}, http.StatusOK, nil)
-	activeA1 := adoptLatestPendingManifest(t, h, envID, "shared-web")
+	activeA1 := adoptLatestPendingManifest(t, h, envID, "prod-alpha", "shared-web")
 
 	// Importing unrelated prod-beta with the same service name MUST NOT create a pending proposal for envID.
-	_ = importProd("p520-4a-b1", "prod-beta", "1.0.0", mB1)
-	afterBeta := readPlanRevision(t, h, envID, "shared-web")
+	vB1 := importProd("p520-4a-b1", "prod-beta", "1.0.0", mB1)
+	afterBeta := readPlanRevision(t, h, envID, "prod-alpha", "shared-web")
 	if afterBeta.Pending != 0 || afterBeta.ID != activeA1.ID {
 		t.Fatalf("P5-20 #4a: unrelated product changed proposal state: active=%s pending=%d", afterBeta.ID, afterBeta.Pending)
 	}
 
+	checkSameNameProducts(t, h, activeA1, vA1, vB1)
+
 	// 引入新版本不触碰环境清单。保存该版本的目标后，已采用的修订仍然有效。
 	vA2 := importProd("p520-4a-a2", "prod-alpha", "1.1.0", mA2)
-	if rev := readPlanRevision(t, h, envID, "shared-web"); rev.Pending != 0 || rev.ID != activeA1.ID {
+	if rev := readPlanRevision(t, h, envID, "prod-alpha", "shared-web"); rev.Pending != 0 || rev.ID != activeA1.ID {
 		t.Fatal("import modified the environment")
 	}
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
@@ -109,7 +112,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	var revList struct {
 		Items []k8s.ManifestRevision `json:"items"`
 	}
-	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/shared-web/revisions", envID), nil, http.StatusOK, &revList)
+	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/prod-alpha/shared-web/revisions", envID), nil, http.StatusOK, &revList)
 	var pendingID string
 	for _, r := range revList.Items {
 		if r.Status == k8s.RevisionStatusPending {
@@ -121,11 +124,11 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		t.Fatalf("expected pending proposal for prod-alpha 1.1.0, got %+v", revList.Items)
 	}
 	var ignored k8s.ManifestRevision
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/shared-web/revisions/%s/ignore", envID, pendingID), nil, http.StatusOK, &ignored)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/prod-alpha/shared-web/revisions/%s/ignore", envID, pendingID), nil, http.StatusOK, &ignored)
 	if ignored.Status != k8s.RevisionStatusIgnored {
 		t.Fatalf("expected ignored status, got %s", ignored.Status)
 	}
-	stillActive := readPlanRevision(t, h, envID, "shared-web")
+	stillActive := readPlanRevision(t, h, envID, "prod-alpha", "shared-web")
 	if stillActive.ID != activeA1.ID || stillActive.Pending != 0 {
 		t.Fatalf("ignoring proposal must keep activeA1 (%s), got active=%s pending=%d", activeA1.ID, stillActive.ID, stillActive.Pending)
 	}
@@ -299,7 +302,7 @@ spec:
 		{"apiextensions.k8s.io/v1", "CustomResourceDefinition"},
 	} {
 		bad := fmt.Sprintf("apiVersion: %s\nkind: %s\nmetadata:\n  name: bad-%s\n", tc.apiVer, tc.kind, strings.ToLower(tc.kind))
-		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"baseRevisionId": "bad", "content": bad})
+		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"baseRevisionId": "bad", "content": bad})
 		if r.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("P5-20 #4b: expected 422 rejecting cluster-scoped %s, got %d: %s", tc.kind, r.StatusCode, b)
 		}
@@ -316,7 +319,7 @@ spec:
 			{"serviceName": "all12", "replicas": 3, "spec": map[string]string{"cpu": "600m", "memory": "768Mi", "cpuLimit": "2", "memoryLimit": "1Gi"}},
 		},
 	}, http.StatusOK, nil)
-	original := adoptLatestPendingManifest(t, h, envID, "all12")
+	original := adoptLatestPendingManifest(t, h, envID, "p520-all12", "all12")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 
 	var proj workflow.Project
@@ -389,7 +392,7 @@ spec:
 
 	// Clean drift check across all 12 objects reports 0 drift.
 	var cleanDrift k8s.K8sDriftReport
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"serviceName": "all12"}, http.StatusOK, &cleanDrift)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"product": "p520-all12", "serviceName": "all12"}, http.StatusOK, &cleanDrift)
 	if cleanDrift.CheckedObjects != 12 || cleanDrift.Drifted {
 		t.Fatalf("expected clean drift check across 12 objects, got %+v", cleanDrift)
 	}
@@ -404,7 +407,7 @@ spec:
   minReplicas: 2
   maxReplicas: 6
 `
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": v2Manifest, "baseRevisionId": original.ID}, http.StatusCreated, nil)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"content": v2Manifest, "baseRevisionId": original.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	fakeK8s.setStallName("all12-ds", true)
 
@@ -450,7 +453,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 
 	revTamper := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web-a", "rollout", "rollout", manifestV1)
 	tamperIn, _ := json.Marshal(map[string]any{
-		"serviceName":          "web-a",
+		"product": "rollout", "serviceName": "web-a",
 		"manifestRevisionId":   revTamper.ID,
 		"expectedRenderDigest": strings.Repeat("0", 64),
 	})
@@ -496,7 +499,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES('restart-fail-proj',$1,'rf','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id) VALUES('rf-item','restart-fail-proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id) VALUES('rf-item','restart-fail-proj',$1,'web-a','container:rollout/web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
@@ -587,7 +590,7 @@ stringData:
 		}
 	})
 	var cleanRep k8s.K8sDriftReport
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", h.EnvID), map[string]any{"serviceName": "web-a"}, http.StatusOK, &cleanRep)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", h.EnvID), map[string]any{"product": "rollout", "serviceName": "web-a"}, http.StatusOK, &cleanRep)
 	if cleanRep.Drifted || cleanRep.CheckedObjects != 1 {
 		t.Fatalf("P5-20 #4g: base64 live Secret matching stringData must not false-positive drift: %+v", cleanRep)
 	}
@@ -596,7 +599,7 @@ stringData:
 	fake.mutateObject("Secret", "b24-ns", "web-a-secret", func(doc map[string]any) {
 		doc["data"].(map[string]any)["dbPass"] = base64.StdEncoding.EncodeToString([]byte(tamperedSecret))
 	})
-	rDrift, bDrift := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", h.EnvID), map[string]any{"serviceName": "web-a"})
+	rDrift, bDrift := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", h.EnvID), map[string]any{"product": "rollout", "serviceName": "web-a"})
 	if rDrift.StatusCode != http.StatusOK {
 		t.Fatalf("drift-check failed (%d): %s", rDrift.StatusCode, bDrift)
 	}
@@ -614,7 +617,7 @@ stringData:
 		}
 	}
 	var eventSummary string
-	if err := h.DB.QueryRowContext(ctx, `SELECT summary FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key='container:web-a' AND source_kind='k8s_drift' AND acknowledged_at IS NULL ORDER BY at DESC LIMIT 1`, h.EnvID).Scan(&eventSummary); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT summary FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key='container:rollout/web-a' AND source_kind='k8s_drift' AND acknowledged_at IS NULL ORDER BY at DESC LIMIT 1`, h.EnvID).Scan(&eventSummary); err != nil {
 		t.Fatalf("expected unacknowledged k8s_drift event in delivery_live_inventory_events: %v", err)
 	}
 	if !strings.Contains(eventSummary, "已脱敏") {
@@ -623,6 +626,72 @@ stringData:
 	for _, secret := range []string{expectedSecret, tamperedSecret, rawSecretVal, rawSecretB64} {
 		if strings.Contains(eventSummary, secret) {
 			t.Fatalf("P5-20 #4g SECURITY LEAK: secret %q leaked in delivery_live_inventory_events.summary: %q", secret, eventSummary)
+		}
+	}
+}
+
+// 两个产品在同一环境都部署 shared-web。包括手选修订的模板和工程回滚使用的历史修订。
+func checkSameNameProducts(t *testing.T, h *sampleproduct.ClusterHarness, alpha k8s.ManifestRevision, a, b version.ProductVersion) {
+	t.Helper()
+	ctx := t.Context()
+	const svc = "shared-web"
+	base := "/api/v1/environments/" + h.EnvID
+	h.API("PUT", base+"/site/plan", site.SavePlanRequest{Product: b.Product, VersionID: b.ID, Bindings: []site.ServiceBinding{{ServiceName: svc, Replicas: 1}}}, 200, nil)
+	pending := readPlanRevision(t, h, h.EnvID, b.Product, svc)
+	if pending.ID != "" || pending.Pending != 1 {
+		t.Fatalf("second product reused first product's revision: %+v", pending)
+	}
+	var check site.PrecheckRun
+	h.API("POST", base+"/site/prechecks", map[string]string{"versionId": b.ID}, 201, &check)
+	if check.GateSatisfied {
+		t.Fatal("using the other product's manifest passed precheck")
+	}
+	beta := adoptLatestPendingManifest(t, h, h.EnvID, b.Product, svc)
+	if beta.Product != b.Product || beta.Revision != 1 || alpha.Revision != 1 || alpha.ID == beta.ID {
+		t.Fatal("wrong service scope")
+	}
+	path := base + "/k8s/manifests/" + a.Product + "/" + svc
+	h.API("POST", path+"/revisions/"+beta.ID+"/adopt", nil, 404, nil)
+	h.API("POST", path+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: beta.ID, Content: beta.Content}, 409, nil)
+	requirePreviewField(t, h, path+"/preview", k8s.ManifestPreviewRequest{RevisionID: alpha.ID, VersionID: b.ID}, "versionId")
+	requirePreviewField(t, h, path+"/preview", k8s.ManifestPreviewRequest{RevisionID: beta.ID, VersionID: a.ID}, "revisionId")
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, err := (site.RevisionSelection{Product: a.Product, Services: []string{svc}, Pinned: map[string]string{svc: beta.ID}}).Read(ctx, tx, h.EnvID)
+	tx.Rollback()
+	if err != nil || revs[svc].ID != "" {
+		t.Fatal("foreign rollback binding", err)
+	}
+	executor, _ := h.Server.Execution.Registry.Get("containerDeploy")
+	deploy := func(product string, rev k8s.ManifestRevision) error {
+		t.Helper()
+		input, _ := json.Marshal(map[string]string{"product": product, "serviceName": svc, "manifestRevisionId": rev.ID})
+		_, err := executor.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: product, StepInput: input})
+		return err
+	}
+	if deploy(a.Product, beta) == nil {
+		t.Fatal("accepted a foreign manifest at dispatch")
+	}
+	for _, rev := range []k8s.ManifestRevision{alpha, beta} {
+		if err := deploy(rev.Product, rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rev := range []k8s.ManifestRevision{alpha, beta} {
+		snap, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, rev.Product, svc)
+		if err != nil || !ok || snap.Product != rev.Product || snap.RevisionID != rev.ID {
+			t.Fatal("wrong applied snapshot", err)
+		}
+		var executionID string
+		if err := h.DB.QueryRowContext(ctx, `SELECT last_execution_id FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key='container:'||$2||'/'||$3`, h.EnvID, rev.Product, svc).Scan(&executionID); err != nil || executionID != rev.Product {
+			t.Fatal("wrong deployment inventory", err)
+		}
+		var report k8s.K8sDriftReport
+		h.API("POST", base+"/k8s/drift-check", k8s.K8sDriftCheckRequest{Product: rev.Product, ServiceName: svc}, 200, &report)
+		if report.CheckedServices != 1 || report.CheckedObjects != 1 || report.Drifted {
+			t.Fatalf("drift scope %+v", report)
 		}
 	}
 }

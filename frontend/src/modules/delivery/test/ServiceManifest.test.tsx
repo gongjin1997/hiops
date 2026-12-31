@@ -13,9 +13,9 @@ vi.mock('@/domain/Code/Code', () => ({
 }))
 
 const cluster = '/integrations/k8s_cluster'
-const revisions = '/k8s/manifests/orders/revisions'
+const revisions = '/k8s/manifests/erp/orders/revisions'
 const permission = ['config.file:read', 'env.settings:read', 'config.file:write']
-const env = { envId: 'lab', serviceName: 'orders' }
+const env = { product: 'erp', envId: 'lab', serviceName: 'orders' }
 const target = {
   ...env,
   id: 'new',
@@ -41,7 +41,9 @@ const other = {
 }
 const mount = (items: unknown[], perms = permission, frozen = false) =>
   mountEnv({
-    page: () => <ServiceManifest env="lab" version="v2" service="orders" readOnly={frozen} />,
+    page: () => (
+      <ServiceManifest product="erp" env="lab" version="v2" service="orders" readOnly={frozen} />
+    ),
     at: 'delivery/projects/one/precheck',
     perms,
     routes: {
@@ -80,7 +82,13 @@ it.each([true, false])('首次提议可读，工程冻结或没有写权限时�
   expect(writes()).toHaveLength(0)
 })
 it('别的版本、环境或服务的同名提议不能代替所选目标', async () => {
-  mount([other, { ...target, envId: 'next' }, { ...target, serviceName: 'api' }, current])
+  mount([
+    other,
+    { ...target, product: 'finance' },
+    { ...target, envId: 'next' },
+    { ...target, serviceName: 'api' },
+    current,
+  ])
   await review()
   await screen.findByText('custom')
   expect(screen.queryByText(/orders-v2|other-version/)).toBeNull()

@@ -137,7 +137,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, dbconn.ErrUnavailable
 	}
-	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, in.plan, in.scope.Services, in.hosts)
+	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.Product, pv.ID, in.plan, in.scope.Services, in.hosts)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
@@ -248,7 +248,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	input, _, err := precheckDigest(ctx, tx, envID, versionID, plan, scope.Services, hosts)
+	input, _, err := precheckDigest(ctx, tx, envID, v.Product, versionID, plan, scope.Services, hosts)
 	if err != nil {
 		return "", "", err
 	}
@@ -257,7 +257,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]PlanRevision, error) {
+func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionID string, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]PlanRevision, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	if len(scope) == 0 {
@@ -314,7 +314,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 	}
 
 	// 待确认提议只提醒，不改变下发内容。历史修订与当前修订同样核对内容摘要。
-	manifests, err := (RevisionSelection{Services: plan.containers, Pinned: plan.pins}).read(ctx, q, envID, false)
+	manifests, err := (RevisionSelection{Product: product, Services: plan.containers, Pinned: plan.pins}).read(ctx, q, envID, false)
 	if err != nil {
 		return "", nil, err
 	}
