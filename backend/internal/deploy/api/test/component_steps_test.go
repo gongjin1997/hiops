@@ -179,7 +179,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	in["steps"] = []stepMap{
 		{"type": "startStep", "key": "a", "name": "first"},
-		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"scriptContent": "echo later"}},
+		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"scriptId": "choose-later"}},
 		{"type": "sqlTool", "key": "c", "name": "db", "dependsOn": []string{"b"}, "config": stepMap{"connectionRef": "本地测试库", "sqlContent": "SELECT 1", "forceExecute": false}},
 	}
 	var comp deployapi.ComponentRecord

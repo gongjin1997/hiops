@@ -13,13 +13,7 @@ export const text = (value: unknown) => (typeof value === 'string' ? value : '')
 export const repositoryId = 'repositoryFileId'
 export const repositoryDigest = 'repositoryFileSha256'
 export const fileSource = [repositoryId, repositoryDigest]
-export const scriptSource = [
-  'scriptId',
-  'scriptContent',
-  'scriptType',
-  'scriptDigest',
-  'scriptName',
-]
+export const scriptSource = ['scriptId', 'scriptDigest']
 export const sqlSource = ['sqlFile', 'sqlContent'] as const
 
 export const UPDATE = 'updateConfig'
@@ -80,16 +74,12 @@ export function changed(config: Config, key: string, value: unknown) {
   return next
 }
 
-/** 换脚本来源：清掉另一种来源的内容。换成已登记脚本时，登记里还有的参数沿用原值。 */
-export function scriptConfig(config: Config, inline: boolean, script?: ScriptSummary) {
-  const next = { ...config }
-  for (const k of scriptSource) delete next[k]
-  if (inline) return { ...next, scriptType: 'shell', scriptContent: '' }
-  if (!script) return next
+/** 切换登记时只保留新脚本仍声明的参数。 */
+export function scriptConfig(config: Config, script: ScriptSummary) {
   const rules = scriptRules(script)
   const params = Object.entries(config.params ?? {}).filter(([key]) => Object.hasOwn(rules, key))
   return {
-    ...next,
+    ...config,
     scriptId: script.id,
     scriptDigest: script.sha256,
     params: Object.fromEntries(params),

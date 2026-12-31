@@ -101,7 +101,7 @@ const type = (label: string, value: string) =>
 
 const scriptFields = [
   field('hosts', 'hosts', { required: true }),
-  ...['scriptId', 'scriptContent', 'scriptType', 'execUser'].map((key) => field(key)),
+  ...['scriptId', 'scriptDigest', 'execUser'].map((key) => field(key)),
   field('params', 'stringMap'),
 ]
 
@@ -187,24 +187,13 @@ it('没有登记的参数可以单独移除；服务端的报错写在那个参�
   expect(config().params).toEqual({ DAYS: 'x' })
 })
 
-it('直接编写：先确认才清掉正文，切语言不动正文', async () => {
-  const text = '# 甲\n    # 乙  \n'
-  const { config } = mount('script', scriptFields, { scriptId: 's1', hosts: ['web-01'] })
-  radio(L.inline)
-  await waitFor(() =>
-    expect(config()).toEqual({ hosts: ['web-01'], scriptType: 'shell', scriptContent: '' }),
-  )
-  type(M.scriptContent, text)
-  await choose(M.scriptType, 'python')
-  expect(screen.getByLabelText(M.scriptContent).dataset.language).toBe('python')
-  expect(config().scriptContent).toBe(text)
-
-  radio(L.registered)
-  await click(msg.common.cancel)
-  expect(config().scriptContent).toBe(text)
-  radio(L.registered)
-  await click(msg.apps.components.replace)
-  await waitFor(() => expect(config()).toEqual({ hosts: ['web-01'] }))
+it('环境模板只选择已登记的脚本，不再提供重复填写脚本的来源切换', async () => {
+  const { config } = mount('script', scriptFields, { hosts: ['web-01'] })
+  expect(screen.queryByText('直接编写')).toBeNull()
+  expect(screen.queryByLabelText('脚本正文')).toBeNull()
+  await choose(L.registered, '清理日志 (shell)')
+  expect(config()).not.toHaveProperty('scriptContent')
+  expect(config()).not.toHaveProperty('scriptType')
 })
 
 it('可以查看已选脚本的正文', async () => {
@@ -455,11 +444,16 @@ it('容器清单：换服务时用它当前生效的修订，待确认和忽略�
   expect(queryOption('web')).toBeNull()
 })
 
-it('只读时来源都不能改', async () => {
-  mount('script', scriptFields, { scriptContent: 'echo 1' }, { readOnly: true })
-  expect((await screen.findByLabelText<HTMLTextAreaElement>(M.scriptContent)).readOnly).toBe(true)
-  for (const item of screen.getAllByRole<HTMLButtonElement>('radio'))
-    expect(item.disabled).toBe(true)
+it('只读时不允许修改或登记脚本', async () => {
+  mount(
+    'script',
+    scriptFields,
+    { scriptId: 's1' },
+    { readOnly: true, perms: ['ops.record:read', 'ops.script:write'] },
+  )
+  await screen.findByRole('button', { name: msg.common.view })
+  expect(combo(L.registered).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: /新建脚本/ })).toBeNull()
 })
 
 it('普通脚本只提示用户能选的参数，平台内置值无须填写，选择模板参数保留引用', async () => {

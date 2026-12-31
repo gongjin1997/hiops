@@ -209,7 +209,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
 	addScript := func(service, v, title string) {
 		script := scriptsMap[service+"-deploy"]
-		addTemplate(service, v, title, "script", map[string]any{"scriptName": script.Name, "scriptContent": script.Content})
+		addTemplate(service, v, title, "script", map[string]any{"scriptContent": script.Content})
 	}
 	addScript("cfg-core", "1.0.0", "执行核心配置脚本")
 	addScript("auth-svc", authVer, "执行认证服务脚本")

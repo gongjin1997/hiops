@@ -17,41 +17,6 @@ func ValidVersion(v string) bool {
 		!strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0
 }
 
-// ScriptInput 是模板编辑、产品包和执行前校验共用的脚本配置。
-type ScriptInput struct {
-	ID      string            `json:"scriptId" choice:"source"`
-	Content string            `json:"scriptContent" choice:"source"`
-	Type    string            `json:"scriptType"`
-	Digest  string            `json:"scriptDigest"`
-	Name    string            `json:"scriptName"`
-	User    string            `json:"execUser" required:"true"`
-	Hosts   any               `json:"hosts" required:"true" field:"hosts"`
-	Params  map[string]string `json:"params" field:"stringMap"`
-}
-
-// Source 核对脚本语言和内容，保留仅用登记编号或摘要选择脚本的语义。
-func (in ScriptInput) Source(report func(string, string)) (typ, digest string) {
-	digest = strings.ToLower(in.Digest)
-	typ = agentproto.CanonicalScriptType(in.Type)
-	if typ != "" && typ != "shell" && typ != "python" {
-		report("scriptType", "只支持 Shell 或 Python 脚本")
-	}
-	if in.Content != "" {
-		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
-			report("scriptContent", "脚本内容不能为空或超过 64 KiB，且不能包含空字符")
-		}
-		sum := agentproto.ScriptContentDigest(in.Content)
-		if digest != "" && digest != sum {
-			report("scriptDigest", "脚本内容与摘要不一致")
-		}
-		digest = sum
-		if typ == "" {
-			typ = "shell"
-		}
-	}
-	return typ, digest
-}
-
 // CheckStep 校验模板及产品包的执行顺序和策略。只能依赖已经出现的步骤。
 func CheckStep(seen map[string]bool, key string, dependsOn []string, p execution.StepPolicy, report func(string, string)) {
 	if key != strings.TrimSpace(key) || seen[key] {

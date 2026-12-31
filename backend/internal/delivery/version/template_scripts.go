@@ -56,12 +56,34 @@ func (tpl *bundledTemplate) completeAction(m *ManifestV2, svc *ServiceSpec) (int
 	return len(tpl.Steps) - 1, nil
 }
 
+// 产品模板没有环境编号。脚本来自版本包，主机由工程规划指定。
+type bundledScript struct {
+	Content string            `json:"scriptContent"`
+	Digest  string            `json:"scriptDigest"`
+	Type    string            `json:"scriptType"`
+	User    string            `json:"execUser"`
+	Params  map[string]string `json:"params"`
+}
+
 // 不把脚本正文复制到执行输入。模板与清单同时提供安装脚本时必须指向同一个摘要。
-func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptInput, m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) error {
-	var issue error
-	typ, digest := in.Source(func(_ string, msg string) { issue = errors.New(msg) })
-	if issue != nil {
-		return issue
+func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) error {
+	typ := agentproto.CanonicalScriptType(in.Type)
+	if typ != "" && typ != "shell" && typ != "python" {
+		return errors.New("只支持 Shell 或 Python 脚本")
+	}
+	digest := strings.ToLower(in.Digest)
+	if in.Content != "" {
+		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
+			return errors.New("脚本内容不能为空或超过 64 KiB，且不能包含空字符")
+		}
+		sum := agentproto.ScriptContentDigest(in.Content)
+		if digest != "" && digest != sum {
+			return errors.New("脚本内容与摘要不一致")
+		}
+		digest = sum
+		if typ == "" {
+			typ = "shell"
+		}
 	}
 	st := &tpl.Steps[i]
 	action := "prepare"

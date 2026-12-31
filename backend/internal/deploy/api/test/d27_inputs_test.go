@@ -65,7 +65,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 	}
 	h.API("GET", "/api/v1/environments/"+h.EnvID+"/deploy/step-types", nil, 200, &lib)
 	expected := map[string]string{
-		"script":   "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params",
+		"script":   "scriptId scriptDigest execUser hosts params",
 		"sendFile": "repositoryFileId repositoryFileSha256 targetPath hosts user group mode",
 		"sqlTool":  "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
@@ -130,7 +130,9 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 			}
 		}
 		t.Logf("%s %s, required=%v, source=%v", d.Type, want, required, choices)
-		if d.Available || strings.Join(names, " ") != want || len(choices) < 2 || len(required) == 0 {
+		if d.Available || strings.Join(names, " ") != want || len(required) == 0 ||
+			d.Type == "script" && (len(choices) > 0 || !slices.Equal(required, []string{"scriptId", "execUser", "hosts"})) ||
+			d.Type != "script" && len(choices) < 2 {
 			t.Fatalf("invalid contract %s fields=%v required=%v choices=%v", d.Type, names, required, choices)
 		}
 		delete(expected, d.Type)
@@ -159,7 +161,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
 		{"POST", "/components", stepMap{"name": "bad", "code": "bad", "steps": broken["steps"]}},
 	} {
-		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].config.configs")
+		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.scriptContent", "steps[0].config.scriptId", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].config.configs")
 		unchangedVersions(t, h, before)
 	}
 	for _, tc := range []struct {
@@ -169,7 +171,9 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 	}{
 		{"script", stepMap{"scriptId": "gone", "scriptContent": "text"}, "scriptId"},
 		{"script", stepMap{"scriptContent": "echo node", "hosts": "${noSuchHost}"}, "hosts"},
-		{"script", stepMap{"scriptContent": "echo node", "scriptDigest": strings.Repeat("f", 64)}, "scriptDigest"},
+		{"script", stepMap{"scriptDigest": strings.Repeat("f", 64)}, "scriptId"},
+		{"script", stepMap{"scriptId": "x", "scriptDigest": "bad"}, "scriptDigest"},
+		{"script", stepMap{"scriptName": "duplicate"}, "scriptName"},
 		{"script", stepMap{"scriptContent": "hello", "scriptParams": []stepMap{{"key": "ARG", "value": "a"}}}, "scriptParams"},
 		{"sendFile", stepMap{"targetPath": "/tmp/x"}, "repositoryFileId"},
 		{"sendFile", stepMap{"content": "private-fixture", "targetPath": "/tmp/x"}, "content"},
@@ -233,7 +237,7 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 			"repositoryFileId": "settings", "repositoryFileSha256": digest, "targetPath": "/config/app.txt", "hosts": "${nodes[1,0]}", "user": "owner", "group": "ops", "mode": 416,
 		}},
 		{"name": "run", "type": "script", "key": "script", "policy": stepMap{"timeoutSeconds": 60, "onFailure": "continue"}, "config": stepMap{
-			"scriptContent": source, "scriptType": "sh", "execUser": "service", "hosts": "${nodes}", "params": stepMap{"FLAVOR": "blue"},
+			"scriptId": selected.ID, "execUser": "service", "hosts": "${nodes}", "params": stepMap{"FLAVOR": "blue"},
 		}},
 		{"name": "db", "type": "sqlTool", "key": "db", "config": stepMap{
 			"connectionRef": "本地测试库", "sqlContent": "SELECT N", "replace": []stepMap{{"key": "N", "value": "1"}}, "forceExecute": false,
@@ -310,7 +314,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	}
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "other-account", "type": "shell", "content": "echo sample", "executeUser": "another"}, 201, nil)
 	var foreign struct{ ID string }
-	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-foreign", "type": "shell", "content": "echo other"}, 201, &foreign)
+	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "content": "echo sample", "executeUser": "another"}, 201, &foreign)
 	build := func(typ string, cfg stepMap) stepMap {
 		return stepMap{"name": "local-" + store.UID(), "steps": []stepMap{{"key": "step", "type": typ, "name": "dispatch", "config": cfg, "policy": stepMap{"timeoutSeconds": 37}}}}
 	}
@@ -350,22 +354,21 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		var raw, data []byte
 		var work agentproto.OperationWork
 		err := db.QueryRow(`SELECT b.parameters,b.payload FROM ops_jobs b
-   JOIN ops_job_targets t ON t.job=b.id WHERE b.run_id=$1 AND b.kind=$2 AND t.node_id='local-d27' AND t.status='queued'`, stack.ExecutionRunID, kind).Scan(&raw, &data)
+   JOIN ops_job_targets t ON t.environment_id=b.environment_id AND t.job=b.id WHERE b.environment_id=$3 AND b.run_id=$1 AND b.kind=$2 AND t.node_id='local-d27' AND t.status='queued'`, stack.ExecutionRunID, kind, h.EnvID).Scan(&raw, &data)
 		if err != nil || json.Unmarshal(raw, &work) != nil || work.Timeout != 37 {
 			t.Fatalf("adapter %s queue status %s error=%v", kind, stack.Status, err)
 		}
 		h.API("POST", base+"/stacks/"+stack.ID+"/actions/cancel", nil, 200, nil)
 		return work, string(data)
 	}
-	// 同一账号出现不同的参数规则，直接编写的内容不能猜测登记，选择的编号仍有效。
+	// 同一账号同一正文也能有不同参数规则，只准使用所选的登记。
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "different-rules", "type": "shell", "content": "echo sample", "executeUser": "service"}, 201, nil)
-	inline := create("script", stepMap{"scriptContent": "echo sample", "execUser": "service", "hosts": []string{"node-1"}})
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": inline.ID}, "steps[0].config.scriptContent")
+	badStep(t, h, "POST", base+"/templates", build("script", stepMap{"scriptContent": "echo sample", "execUser": "service", "hosts": []string{"node-1"}}), "steps[0].config.scriptContent", "steps[0].config.scriptId")
 	job, _ := dispatch(saved.ID, "runscript")
 	if job.ScriptID != reg.ID || job.ScriptRevision <= 0 || job.ScriptDigest != reg.SHA256 || job.ScriptType != "shell" || job.User != "service" || job.Parameters["FLAVOR"] != "blue" {
 		t.Fatal("registered script adapter values changed")
 	}
-	writeFixture(t, db, `UPDATE ops_scripts SET sha256=repeat('c',64) WHERE id=$1`, reg.ID)
+	writeFixture(t, db, `UPDATE ops_scripts SET sha256=repeat('c',64) WHERE id=$1 AND environment_id=$2`, reg.ID, h.EnvID)
 	before := deploymentState(t, db)
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": saved.ID}, "steps[0].config.scriptDigest")
 	if deploymentState(t, db) != before {
@@ -422,17 +425,19 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 		bad := stepMap{"type": "script", "disable": true, "config": stepMap{"params": params}}
 		badStep(t, h, "POST", base+"/templates", stepMap{"name": fmt.Sprintf("off-%d", i), "steps": []stepMap{bad}}, "steps[0].config.params")
 	}
-	disabled := stepMap{"key": "off", "type": "script", "name": "disabled", "disable": true, "config": stepMap{"scriptContent": "echo sample"}}
+	var reg struct{ ID string }
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{"scriptName": "sample", "type": "shell", "content": "echo sample"}, 201, &reg)
+	disabled := stepMap{"key": "off", "type": "script", "name": "disabled", "disable": true, "config": stepMap{"scriptId": reg.ID}}
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "off", "steps": []stepMap{disabled}}, 201, &tpl)
 	h.API("PUT", base+"/templates/"+tpl.ID, stepMap{"name": "rename"}, 200, nil)
 	var read deployapi.TemplateRecord
 	h.API("GET", base+"/templates/"+tpl.ID, nil, 200, &read)
-	if len(read.Steps) != 1 || !read.Steps[0].Disable || read.Steps[0].Config["scriptContent"] != "echo sample" {
+	if len(read.Steps) != 1 || !read.Steps[0].Disable || read.Steps[0].Config["scriptId"] != reg.ID {
 		t.Fatal("disabled fields lost")
 	}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": tpl.ID}, "steps")
-	comp := stepMap{"name": "component", "code": "example-component", "disabled": true, "steps": []stepMap{disabled, {"type": "script", "name": "inline", "config": stepMap{"scriptContent": "echo sample", "execUser": "svc", "hosts": "${nodes}"}}}}
+	comp := stepMap{"name": "component", "code": "example-component", "disabled": true, "steps": []stepMap{disabled, {"type": "script", "name": "selected", "config": stepMap{"scriptId": reg.ID, "execUser": "svc", "hosts": "${nodes}"}}}}
 	h.API("POST", base+"/components", comp, 201, nil)
 	var list struct{ Items []deployapi.ComponentRecord }
 	h.API("GET", base+"/components", nil, 200, &list)

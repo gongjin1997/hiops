@@ -37,7 +37,6 @@ export function prepare(
         execUser: script.executeUser || account,
         params: Object.fromEntries(names(script).map((key) => [key, '${' + key + '}'])),
       },
-      false,
       script,
     )
   const outputs = names(check).filter((key) => publish.includes(key))

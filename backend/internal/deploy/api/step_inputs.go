@@ -74,7 +74,7 @@ func stepFields(typ string) []StepInputField {
 	case execution.APICallType:
 		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
-		schema = reflect.TypeFor[contract.ScriptInput]()
+		schema = reflect.TypeFor[scriptInput]()
 	case "sendFile":
 		schema = reflect.TypeFor[fileInput]()
 	case "sqlTool":

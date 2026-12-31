@@ -142,26 +142,32 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 	})
 }
 
+// 环境模板只能引用本环境的登记。语言和名称由登记提供，摘要由保存时固定。
+type scriptInput struct {
+	ID     string            `json:"scriptId" required:"true"`
+	Digest string            `json:"scriptDigest"`
+	User   string            `json:"execUser" required:"true"`
+	Hosts  any               `json:"hosts" required:"true" field:"hosts"`
+	Params map[string]string `json:"params" field:"stringMap"`
+}
+
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
-	var in contract.ScriptInput
+	var in scriptInput
 	if !e.decode(&in) || !contract.CheckScriptParams(e.st.Config, e.config) {
 		return nil, nil
 	}
 	hosts := c.hosts(e, in.Hosts)
-	if strings.TrimSpace(in.ID) == "" && strings.TrimSpace(in.Content) == "" && in.Digest == "" {
-		e.config("scriptId", "请选择已登记脚本或填写脚本内容")
-	}
-	if in.ID != "" && (in.Content != "" || strings.TrimSpace(in.ID) != in.ID || strings.ContainsAny(in.ID, "\r\n\x00")) {
-		e.config("scriptId", "脚本选择与直接编写不能混用，请检查脚本编号")
-		return nil, nil
-	}
-	if in.Digest != "" && !validDigest(in.Digest) {
-		e.config("scriptDigest", "脚本摘要须为 SHA-256 十六进制值")
-		return nil, nil
-	}
-	typ, digest := in.Source(e.config)
 	if !contract.IACFileUserRegex.MatchString(in.User) {
 		e.config("execUser", "请选择有效的执行账号")
+	}
+	if in.ID == "" || strings.TrimSpace(in.ID) != in.ID || strings.ContainsAny(in.ID, "\r\n\x00") {
+		e.config("scriptId", "请选择本环境已登记脚本")
+		return nil, nil
+	}
+	digest := strings.ToLower(in.Digest)
+	if digest != "" && !validDigest(digest) {
+		e.config("scriptDigest", "脚本摘要须为 SHA-256 十六进制值")
+		return nil, nil
 	}
 	params := in.Params
 	in.Params = make(map[string]string, len(params))
@@ -178,73 +184,64 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		in.Params[k], concrete[k] = val, known
 	}
-	// 保存所选脚本的摘要。执行计划还固定登记编号，派发时只核对原登记。
-	if in.ID != "" || (c.run && digest != "") {
-		row, err := scriptread.ForTemplate(c.ctx, c.db, c.env, in.ID, digest, typ, in.User)
+	row, err := scriptread.ForTemplate(c.ctx, c.db, c.env, in.ID)
+	if err != nil {
+		key := "scriptId"
+		if errors.Is(err, scriptread.ErrContentChanged) {
+			key = "scriptDigest"
+		}
+		if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
+			e.config(key, rejection.Error())
+		} else if errors.Is(err, sql.ErrNoRows) {
+			e.config(key, "该脚本未在当前环境登记或已失效，请重新选择")
+		} else {
+			return nil, err
+		}
+		return nil, nil
+	}
+	registered := row.Digest
+	if !validDigest(registered) || (digest != "" && registered != digest) {
+		e.config("scriptDigest", "登记版本已变化，请重新选择脚本")
+		return nil, nil
+	}
+	if row.User != "" && row.User != in.User {
+		e.config("execUser", "执行账号与脚本登记不一致")
+	}
+	var allowed map[string]string
+	if json.Unmarshal(row.Rules, &allowed) != nil || allowed == nil {
+		e.config("params", "登记的参数规则无效")
+		return nil, nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(in.Params)) {
+		expr, ok := allowed[k]
+		if !ok {
+			e.config("params."+k, "脚本没有登记这个参数，请移除")
+			continue
+		}
+		re, err := agentproto.CompileScriptParamRule(k, expr)
 		if err != nil {
-			key := "scriptId"
-			if errors.Is(err, scriptread.ErrContentChanged) || in.ID == "" && in.Content == "" {
-				key = "scriptDigest"
-			} else if in.ID == "" {
-				key = "scriptContent"
-			}
-			if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
-				e.config(key, rejection.Error())
-			} else if errors.Is(err, sql.ErrNoRows) {
-				e.config(key, "该脚本未在当前环境登记或已失效，请重新选择")
-			} else {
-				return nil, err
-			}
-			return nil, nil
-		}
-		registered := row.Digest
-		if !validDigest(registered) || (digest != "" && registered != digest) {
-			e.config("scriptDigest", "登记版本已变化，请重新选择脚本")
-			return nil, nil
-		}
-		if typ != "" && typ != row.Kind {
-			e.config("scriptType", "脚本语言须与已登记脚本一致")
-		}
-		if row.User != "" && row.User != in.User {
-			e.config("execUser", "执行账号与脚本登记不一致")
-		}
-		var allowed map[string]string
-		if json.Unmarshal(row.Rules, &allowed) != nil || allowed == nil {
-			e.config("params", "登记的参数规则无效")
-			return nil, nil
-		}
-		for _, k := range slices.Sorted(maps.Keys(in.Params)) {
-			expr, ok := allowed[k]
-			if !ok {
-				e.config("params."+k, "脚本没有登记这个参数，请移除")
-				continue
-			}
-			re, err := agentproto.CompileScriptParamRule(k, expr)
-			if err != nil {
-				e.config("params."+k, "登记的参数规则无效")
-			} else if concrete[k] && !re.MatchString(in.Params[k]) {
-				e.config("params."+k, "不符合登记的格式")
-			}
-		}
-		if c.run {
-			for _, k := range slices.Sorted(maps.Keys(allowed)) {
-				if _, given := params[k]; given || scriptread.IsPlatformParam(k) {
-					continue
-				}
-				re, err := agentproto.CompileScriptParamRule(k, allowed[k])
-				if err != nil {
-					e.config("params."+k, "登记的参数规则无效")
-				} else if !re.MatchString("") {
-					e.config("params."+k, "请填写这个参数")
-				}
-			}
-		}
-		digest, typ, in.ID, in.Name = registered, row.Kind, row.ID, row.Name
-		if !c.run && in.ID != "" {
-			e.st.Config["scriptDigest"] = registered
+			e.config("params."+k, "登记的参数规则无效")
+		} else if concrete[k] && !re.MatchString(in.Params[k]) {
+			e.config("params."+k, "不符合登记的格式")
 		}
 	}
-	return map[string]any{"hosts": hosts, "scriptId": in.ID, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
+	if c.run {
+		for _, k := range slices.Sorted(maps.Keys(allowed)) {
+			if _, given := params[k]; given || scriptread.IsPlatformParam(k) {
+				continue
+			}
+			re, err := agentproto.CompileScriptParamRule(k, allowed[k])
+			if err != nil {
+				e.config("params."+k, "登记的参数规则无效")
+			} else if !re.MatchString("") {
+				e.config("params."+k, "请填写这个参数")
+			}
+		}
+	}
+	if !c.run {
+		e.st.Config["scriptDigest"] = registered
+	}
+	return map[string]any{"hosts": hosts, "scriptId": row.ID, "scriptName": row.Name, "scriptType": row.Kind, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
 func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {

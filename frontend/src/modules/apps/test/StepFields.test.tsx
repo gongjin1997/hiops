@@ -93,10 +93,9 @@ it('选了 SQL 文件才要版本号；清空的字段从步骤里拿掉，0 保
   expect(changed({ mode: 416 }, 'mode', '')).toEqual({})
 })
 
-it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正文和旧摘要，其他字段不动', () => {
+it('换脚本时只留登记里有的参数，用登记的账号和摘要，其他字段不动', () => {
   const old = {
-    scriptContent: 'body',
-    scriptType: 'shell',
+    scriptId: 'a',
     scriptDigest: 'sha',
     hosts: ['web-01'],
     execUser: 'ops',
@@ -109,18 +108,13 @@ it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正�
     executeUser: 'svc',
     paramRules: { DAYS: '\\d+', DIR: '.*' },
     sha256: 'b'.repeat(64),
-  } as unknown as Parameters<typeof scriptConfig>[2]
-  expect(scriptConfig(old, false, script)).toEqual({
+  } as unknown as Parameters<typeof scriptConfig>[1]
+  expect(scriptConfig(old, script)).toEqual({
     scriptId: 'b',
     scriptDigest: 'b'.repeat(64),
     execUser: 'svc',
     hosts: ['web-01'],
     params: { DAYS: '7' },
-  })
-  expect(scriptConfig({ scriptId: 'a', execUser: 'ops' }, true)).toEqual({
-    execUser: 'ops',
-    scriptType: 'shell',
-    scriptContent: '',
   })
   expect(old.scriptDigest).toBe('sha')
 })

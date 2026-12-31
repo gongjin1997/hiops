@@ -172,9 +172,9 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 			}
 			sql.CheckSource(issue)
 		case "script":
-			var in contract.ScriptInput
-			if !svc.Supports("host") || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.ID != "" || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
-				issue("config", "主机服务请使用本版本的脚本内容或摘要，params 只接受字符串键值")
+			var in bundledScript
+			if !svc.Supports("host") || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
+				issue("config", "主机服务请使用本版本的脚本内容或摘要，params 只接受字符串键值，主机由工程分配")
 				break
 			}
 			if !contract.CheckScriptParams(st.Config, issue) {
@@ -182,9 +182,6 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 			}
 			if in.User != "" && !contract.IACFileUserRegex.MatchString(in.User) {
 				issue("execUser", "执行账号格式无效")
-			}
-			if in.Hosts != nil && in.Hosts != "" {
-				issue("hosts", "产品模板由工程分配主机，请留空")
 			}
 			if st.Policy.TimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
 				issue("policy.timeoutSeconds", "超过节点作业的超时上限")

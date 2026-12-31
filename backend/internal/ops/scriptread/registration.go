@@ -25,39 +25,7 @@ func (r Registration) Binding() agentproto.ScriptBinding {
 const ErrContentChanged httpx.Rejection = "脚本内容与登记时不一致"
 
 // ForTemplate 在保存模板或生成执行计划时读取登记，不持有执行锁。
-// 编写脚本时按内容和语言选择执行账号，精准匹配优先于未指定账号的登记。
-func ForTemplate(ctx context.Context, db *sql.DB, env, id, digest, kind, user string) (Registration, error) {
-	if id == "" {
-		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(type,'shell'),execute_user FROM ops_scripts
- WHERE environment_id=$1 AND script_status='approved' AND lower(sha256)=$2 AND execute_user IN ('',$3)
- ORDER BY (execute_user=$3) DESC,registry_revision DESC,created_date DESC,id DESC`, env, digest, user)
-		if err != nil {
-			return Registration{}, err
-		}
-		defer rows.Close()
-		var account string
-		for rows.Next() {
-			var candidate, language, u string
-			if err := rows.Scan(&candidate, &language, &u); err != nil {
-				return Registration{}, err
-			}
-			language = agentproto.CanonicalScriptType(language)
-			if kind != "" && language != kind {
-				continue
-			}
-			if id == "" {
-				id, account = candidate, u
-			} else if account == u {
-				return Registration{}, httpx.Rejection("相同内容有多份匹配登记，请直接选择已登记脚本")
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return Registration{}, err
-		}
-		if id == "" {
-			return Registration{}, sql.ErrNoRows
-		}
-	}
+func ForTemplate(ctx context.Context, db *sql.DB, env, id string) (Registration, error) {
 	return read(db.QueryRowContext(ctx, byID, env, id))
 }
 

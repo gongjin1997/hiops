@@ -22,7 +22,15 @@ import { group } from '../hostOperations/validate'
 import O from '../hostOperations/messages.json'
 import { StepLibrary } from './StepLibrary'
 import { StepFields } from './StepFields'
-import { fieldError, fieldPath, invalidPolicy, sqlSource, UPDATE } from '../stepInputs'
+import {
+  fieldError,
+  fieldPath,
+  invalidPolicy,
+  scriptSource,
+  fileSource,
+  sqlSource,
+  UPDATE,
+} from '../stepInputs'
 import M from '../stepMessages.json'
 import { ComponentPicker } from './ComponentPicker'
 import { useStepTypes, type TemplateStep } from '../api'
@@ -319,15 +327,9 @@ export function StepOrchestrator({
           : fieldPath(jump)
     const path = apiPath.replace(/^(configs\[\d+\])\.key$/, '$1.itemId')
     const field = path.split(/[.[\]]/)[0]
-    const source = [
-      'scriptId',
-      'scriptDigest',
-      'scriptContent',
-      'scriptType',
-      'scriptName',
-    ].includes(field)
+    const source = scriptSource.includes(field)
       ? 'script-source'
-      : [...sqlSource, 'repositoryFileId', 'repositoryFileSha256'].includes(field)
+      : [...sqlSource, ...fileSource].includes(field)
         ? 'file-source'
         : field
     const nodes = Array.from(panel.current?.querySelectorAll<HTMLElement>('[data-field]') ?? [])

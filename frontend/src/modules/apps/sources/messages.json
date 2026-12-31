@@ -1,9 +1,5 @@
 {
-  "scriptKind": "脚本来源",
   "registered": "已登记脚本",
-  "inline": "直接编写",
-  "inlineHint": "执行前，正文要和一个已登记脚本一致。",
-  "switchInline": "切换后会清除已写的正文，执行主机和账号保留。",
   "digest": "已固定摘要",
   "digestChanged": "这个脚本登记后又改过，步骤里还是旧摘要。",
   "update": "按当前登记更新",
