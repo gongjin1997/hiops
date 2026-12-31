@@ -322,6 +322,7 @@ func TestDeployStackActionErrorsPostgres(t *testing.T) {
 				f.exec(`ALTER TABLE exec_steps RENAME TO ` + private)
 			case "locked":
 				f.exec(`UPDATE exec_targets SET target_kind='host',service_name='order'`)
+				f.exec(`INSERT INTO exec_runs(id,environment_id,kind) VALUES ('holder-run-1',$1,'template')`, apiEnv)
 				f.exec(`INSERT INTO exec_target_locks(environment_id,service_name,target_key,run_id) VALUES($1,'order','control','holder-run-1')`, apiEnv)
 			}
 			logBuf.Reset()

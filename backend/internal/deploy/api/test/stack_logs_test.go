@@ -23,8 +23,8 @@ func TestStackLogsLatestWindowPostgres(t *testing.T) {
  SELECT $1,$2,CASE WHEN i=205 THEN 'run.succeeded' ELSE 'target.started' END,
  CASE WHEN i=205 THEN 'succeeded' ELSE 'running' END,i::text
  FROM generate_series(1,205) AS generated(i) ORDER BY generated.i`, runID, h.EnvID)
-	writeFixture(t, h.DB, `INSERT INTO exec_events(run_id,environment_id,event_type,message)
- VALUES($1,'other','target.started','foreign')`, runID)
+	writeFixture(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind) VALUES('remote','main','template');
+ INSERT INTO exec_events(run_id,environment_id,event_type,message) VALUES('remote','main','target.started','foreign')`)
 	var page struct {
 		StackID, ExecutionRunID string
 		Events                  []execution.Event

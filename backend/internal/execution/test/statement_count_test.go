@@ -82,7 +82,8 @@ func TestCancelQueryCountPostgres(t *testing.T) {
 func TestGetRunDetailSnapshotPostgres(t *testing.T) {
 	s, counter := countedExecution(t)
 	ctx := t.Context()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO exec_runs(id,environment_id,kind,status)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES ('foreign','远端');
+ INSERT INTO exec_runs(id,environment_id,kind,status)
  SELECT 'r'||i,CASE WHEN i=0 THEN 'foreign' ELSE 'main' END,'template','failed' FROM generate_series(0,2) i;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,"position")
  SELECT id||'-s'||n,id,'step'||n,'probe','failed',n FROM exec_runs CROSS JOIN generate_series(1,2)n ORDER BY n DESC;

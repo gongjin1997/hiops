@@ -310,7 +310,6 @@ type Event struct {
 
 // TargetLockKey uniquely identifies a locked service instance in an environment.
 type TargetLockKey struct {
-	EnvID       string
 	ServiceName string
 	TargetKey   string
 }

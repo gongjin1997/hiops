@@ -367,7 +367,7 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
 					svc = run.ServiceName
 				}
 				if svc != "" && (tgt.TargetKind == TargetHost || tgt.TargetKind == TargetContainer) {
-					lockKeys = append(lockKeys, TargetLockKey{EnvID: envID, ServiceName: svc, TargetKey: tgt.TargetKey})
+					lockKeys = append(lockKeys, TargetLockKey{ServiceName: svc, TargetKey: tgt.TargetKey})
 				}
 			}
 		}
@@ -375,7 +375,7 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
 	if len(retryStepIDs) == 0 {
 		return Run{}, ErrNoRetrySteps
 	}
-	if err := AcquireTargetLocksTx(ctx, tx, runID, run.Kind, lockKeys); err != nil {
+	if err := AcquireTargetLocksTx(ctx, tx, envID, runID, lockKeys); err != nil {
 		return Run{}, err
 	}
 

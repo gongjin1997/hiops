@@ -3,7 +3,7 @@
 -- 一次运行。
 CREATE TABLE exec_runs (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  kind text NOT NULL,
  name text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
@@ -25,7 +25,8 @@ CREATE TABLE exec_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  started_at timestamptz,
  finished_at timestamptz,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (environment_id, id)
 );
 CREATE INDEX ON exec_runs (environment_id, created_at DESC, id DESC);
 CREATE INDEX ON exec_runs (environment_id, started_at DESC) WHERE kind='template' AND started_at IS NOT NULL;
@@ -101,8 +102,9 @@ CREATE INDEX ON exec_attempts (target_id, attempt_no DESC);
 -- 运行过程的事件，页面按编号接着读。
 CREATE TABLE exec_events (
  seq bigserial PRIMARY KEY,
- run_id text NOT NULL REFERENCES exec_runs ON DELETE CASCADE,
+ run_id text NOT NULL,
  environment_id text NOT NULL,
+ FOREIGN KEY (environment_id, run_id) REFERENCES exec_runs (environment_id, id) ON DELETE CASCADE,
  step_id text NOT NULL DEFAULT '',
  target_id text NOT NULL DEFAULT '',
  event_type text NOT NULL,
@@ -119,7 +121,8 @@ CREATE TABLE exec_target_locks (
  service_name text,
  target_key text,
  run_id text NOT NULL,
- owner_kind text NOT NULL DEFAULT 'kernel',
+ -- 受理在同一事务先锁定目标再写运行，提交时再核对所属环境。
+ FOREIGN KEY (environment_id, run_id) REFERENCES exec_runs (environment_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
  acquired_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, service_name, target_key)
 );
