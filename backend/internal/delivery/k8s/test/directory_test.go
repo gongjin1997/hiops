@@ -198,11 +198,11 @@ spec:
         image: example.org/orders/api:%s
 `
 	install := "#!/bin/sh\nexit 0\n"
-	load := func(release, apiJar string) version.ProductVersion {
+	load := func(release, file, apiJar string) version.ProductVersion {
 		source := "orders/" + release
 		sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
 			"parameters.json": `[{"key":"IMAGE_TAG","scope":"service","service":"web","targetKind":"container","type":"string","required":true},{"key":"OTHER","scope":"environment","type":"string"}]`,
-			"api/api.jar":     apiJar, "api/install.sh": install,
+			"api/" + file:     apiJar, "api/install.sh": install,
 			"api/deployment.yaml": fmt.Sprintf(manifest, "api", release),
 			"api/checks.json":     fmt.Sprintf(`[{"name":"检查 %s","kind":"workload"}]`, release),
 			"web/web.jar":         release, "web/install.sh": install + "# " + release,
@@ -213,7 +213,7 @@ spec:
 		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &v)
 		return v
 	}
-	v1, v2, v3 := load("1.0", "jar-1"), load("1.1", "jar-1"), load("1.2", "jar-2")
+	v1, v2, v3 := load("1.0", "api.jar", "jar-1"), load("1.1", "api.jar", "jar-1"), load("1.2", "api.jar", "jar-2")
 	bind := func(v version.ProductVersion, replicas int, tag string) {
 		h.API("PUT", env+"/site/plan", site.SavePlanRequest{Product: v.Product, VersionID: v.ID,
 			Bindings:   []site.ServiceBinding{{ServiceName: "api", TargetKind: "host", Hosts: h.AgentNames(), Replicas: 1}, {ServiceName: "web", TargetKind: "container", Replicas: replicas}},
@@ -285,6 +285,10 @@ spec:
 	}
 	bind(v2, 1, "first")
 	review(false)
+	renamed := plan(load("1.3", "orders.jar", "jar-1"))
+	if it := renamed["api"]; it.Action != workflow.ActionUpgrade || !slices.Equal(it.DiffCategories, []string{"制品"}) || renamed["web"].Action != workflow.ActionSkip {
+		t.Fatalf("rename: %s %s, web %s", it.Action, it.Reason, renamed["web"].Action)
+	}
 	for _, it := range plan(v2, "api", "web") {
 		if it.Action != workflow.ActionUpgrade || !it.Reinstall {
 			t.Errorf("%s not forced: %s", it.ServiceName, it.Action)

@@ -500,7 +500,7 @@ func (s ServiceSpec) TemplateDigest() string {
 func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceComponentDigests {
 	artifacts := make(map[string]string, len(pv.Artifacts))
 	for _, a := range pv.Artifacts {
-		artifacts[a.ID] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
+		artifacts[a.ID] = a.definition()
 	}
 	files := make(map[[2]string]string, len(pv.Files))
 	for _, f := range pv.Files {

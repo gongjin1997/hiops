@@ -478,6 +478,8 @@ type DeploymentIndex struct {
 	Filenames map[string]string
 }
 
+func (a ArtifactEntry) filename() string { return path.Base(a.Path) }
+
 func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (DeploymentIndex, error) {
 	files := make(map[string]string, len(artifacts))
 	for i := range artifacts {
@@ -485,7 +487,7 @@ func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (Deploym
 		if _, dup := files[a.ID]; dup {
 			return DeploymentIndex{}, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
 		}
-		files[a.ID] = path.Base(a.Path)
+		files[a.ID] = a.filename()
 	}
 	byService := make(map[string]*ServiceSpec, len(services))
 	for i := range services {
