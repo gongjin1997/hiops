@@ -352,8 +352,8 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := commandRequest().ScriptDigest
-	if _, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != sql.ErrNoRows {
-		t.Fatal("resolved superseded parameter rules")
+	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != nil || row.ID != "script-300" || !strings.Contains(string(row.Rules), "zone") {
+		t.Fatal("lost original parameter rules", err)
 	}
 	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "second", "demo-second", "shell", "other"); err != nil || row.User != "other" {
 		t.Fatal("another account was affected", err)
@@ -369,11 +369,6 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved' WHERE id='script-300'`)
 	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 409, "")
-	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'main', 'newer','second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
- FROM ops_scripts WHERE environment_id='main' AND id='script-300'`)
-	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.db, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
-	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='revoked'`)
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved',content='changed' WHERE id='script-300'`)
@@ -384,7 +379,7 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
 	f.expect(t, commandURL, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
-	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign registration and environment, actual content drift, bound and unbound accounts")
+	t.Log("evidence selected registration, foreign registration and environment, actual content drift, bound and unbound accounts")
 }
 
 // D61: a deleted execution account no longer admits commands; the row is

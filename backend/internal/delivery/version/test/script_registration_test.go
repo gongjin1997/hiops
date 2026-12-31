@@ -151,15 +151,15 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 		}
 		var signed int
 		for _, entry := range bundle.Scripts {
-			if entry.Digest == sha {
+			if entry.ScriptID == item.OpsScriptID {
 				signed++
-				if entry.ScriptID != item.OpsScriptID || entry.ScriptName != name || entry.ExecuteUser != user || !maps.Equal(entry.Parameters, rules) {
+				if entry.Digest != sha || entry.ScriptRevision < 1 || entry.ScriptName != name || entry.ExecuteUser != user || !maps.Equal(entry.Parameters, rules) {
 					t.Fatal("signed registry differs from HTTP or DB")
 				}
 			}
 		}
 		if signed != 1 {
-			t.Fatal("ambiguous or unsigned registry digest")
+			t.Fatal("ambiguous or unsigned registry ID")
 		}
 		var matches int
 		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_scripts s JOIN delivery_version_script_links a USING (version_id,script_name,sha256)
@@ -536,8 +536,7 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 		{"deleted", `DELETE FROM ops_scripts WHERE id=$1`},
 		{"revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`},
 		{"changed", `UPDATE ops_scripts SET content='private-marker' WHERE id=$1`},
-		{"sameAccountRevision", `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
-   SELECT environment_id,'other-script','conflict',type,content,sha256,execute_user,param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
+		{"boundRuleChange", `UPDATE ops_scripts SET param_rules='{}' WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer execVersionFixture(t, h.DB, `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
@@ -619,6 +618,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	}
 	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, h, v2, "sample-runner")
+	assertRegistration(t, h, v1, "sample-runner")
 	var oldID, newID string
 	for _, v := range []version.ProductVersion{v1, v2} {
 		var id string
@@ -840,15 +840,21 @@ func TestVersionRegistrationManifestPostgres(t *testing.T) {
 
 func TestVersionRegistrationSameDigestDifferentRulesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	var shared string
 	rel := scriptKit(t, h, "1.0.0", func(s []version.ScriptEntry) {
+		shared = s[0].SHA256
 		s[3].Path = s[0].Path
 		s[3].SHA256 = s[0].SHA256
 		s[3].Params = []string{"SERVICE_PORT_BASE"}
 	})
-	before := registrationSnapshot(t, h)
-	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{SourcePath: rel}, 422, nil)
-	if registrationSnapshot(t, h) != before {
-		t.Fatal("ambiguous rule set was committed")
+	pv := importAndRegister(t, h, rel, "sample-runner")
+	assertRegistration(t, h, pv, "sample-runner")
+	var distinct, rules int
+	err := h.DB.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.ops_script_id),count(DISTINCT s.param_rules)
+ FROM delivery_version_script_links l JOIN ops_scripts s ON s.environment_id=l.environment_id AND s.id=l.ops_script_id
+ WHERE l.environment_id=$1 AND l.version_id=$2 AND l.sha256=$3`, h.EnvID, pv.ID, shared).Scan(&distinct, &rules)
+	if err != nil || distinct != 2 || rules != 2 {
+		t.Fatalf("expected two bindings for different parameter rules: n=%d rules=%d err=%v", distinct, rules, err)
 	}
 }
 

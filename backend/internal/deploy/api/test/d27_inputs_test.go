@@ -357,8 +357,12 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		h.API("POST", base+"/stacks/"+stack.ID+"/actions/cancel", nil, 200, nil)
 		return work, string(data)
 	}
+	// 同一账号出现不同的参数规则，直接编写的内容不能猜测登记，选择的编号仍有效。
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "different-rules", "type": "shell", "content": "echo sample", "executeUser": "service"}, 201, nil)
+	inline := create("script", stepMap{"scriptContent": "echo sample", "execUser": "service", "hosts": []string{"node-1"}})
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": inline.ID}, "steps[0].config.scriptContent")
 	job, _ := dispatch(saved.ID, "runscript")
-	if job.ScriptDigest != reg.SHA256 || job.ScriptType != "shell" || job.User != "service" || job.Parameters["FLAVOR"] != "blue" {
+	if job.ScriptID != reg.ID || job.ScriptRevision <= 0 || job.ScriptDigest != reg.SHA256 || job.ScriptType != "shell" || job.User != "service" || job.Parameters["FLAVOR"] != "blue" {
 		t.Fatal("registered script adapter values changed")
 	}
 	writeFixture(t, db, `UPDATE ops_scripts SET sha256=repeat('c',64) WHERE id=$1`, reg.ID)

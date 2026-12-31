@@ -632,17 +632,23 @@ test "$HIOPS_PORT" = "%d"
 test "$HIOPS_PRODUCT" = "shop"
 test "$HIOPS_SERVICE" = "api"
 test "$ENDPOINT" = "%s/shop/api"
+if [ "$HIOPS_VERSION" = "2.0" ]; then test "$EDITION" = "second"; else test "${EDITION-unset}" = "unset"; fi
 `, port, srv.URL)
 	type obj = map[string]any
-	template, err := json.Marshal(obj{"name": "Java", "version": "1.0", "steps": []obj{
-		{"type": "script", "key": "prepare", "config": obj{"scriptContent": `test "$HIOPS_ACTION" != "rollback"`}},
-		{"type": "script", "key": "start", "dependsOn": []string{"prepare"}, "config": obj{"scriptContent": script, "params": obj{"ENDPOINT": "http://127.0.0.1:${HIOPS_PORT}/${HIOPS_PRODUCT}/${HIOPS_SERVICE}"}}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	makeVersion := func(label string) version.ProductVersion {
 		t.Helper()
+		// 启动脚本内容完全相同，只有新版多传一个参数。回滚仍须使用原登记。
+		params := obj{"ENDPOINT": "http://127.0.0.1:${HIOPS_PORT}/${HIOPS_PRODUCT}/${HIOPS_SERVICE}"}
+		if label == "2.0" {
+			params["EDITION"] = "second"
+		}
+		template, err := json.Marshal(obj{"name": "Java", "version": label, "steps": []obj{
+			{"type": "script", "key": "prepare", "config": obj{"scriptContent": `test "$HIOPS_ACTION" != "rollback"`}},
+			{"type": "script", "key": "start", "dependsOn": []string{"prepare"}, "config": obj{"scriptContent": script, "params": params}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		rel := sampleproduct.WriteManifest(t, h.KitRoot, "shop/"+label, obj{
 			"formatVersion": 2, "product": "shop", "version": label, "name": "商品",
 			"services": []obj{{"name": "api", "app": "shop", "templateRef": "boot", "deployTimeoutSeconds": 20, "checks": []version.CheckSpec{

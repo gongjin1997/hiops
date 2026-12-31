@@ -981,9 +981,17 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 	}
 }
 
-func TestPlanRegistrationRuleCollisionPostgres(t *testing.T) {
+func TestPlanRegistrationSharedContentPostgres(t *testing.T) {
 	f := newPlanRegistry(t, true)
-	f.rejected(t, "/plan", 409)
+	f.plan(t)
+	f.assertAccounts(t, map[int]string{0: "", 1: ""})
+	var digests, registrations, rules int
+	err := f.h.DB.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.sha256), count(DISTINCT ops_script_id),count(DISTINCT s.param_rules)
+ FROM delivery_version_script_links l JOIN ops_scripts s ON s.environment_id=l.environment_id AND s.id=l.ops_script_id
+ WHERE l.environment_id=$1 AND l.version_id IN ($2,$3)`, f.h.EnvID, f.versions[0].ID, f.versions[1].ID).Scan(&digests, &registrations, &rules)
+	if err != nil || digests != 1 || registrations != 2 || rules != 2 {
+		t.Fatalf("mixed rollback versions: digests=%d registrations=%d rules=%d err=%v", digests, registrations, rules, err)
+	}
 }
 
 func (f planRegistryFixture) register(t *testing.T, idx int, account string) {

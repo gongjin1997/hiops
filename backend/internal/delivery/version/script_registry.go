@@ -130,47 +130,42 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 			return err
 		}
 		row.kind = agentproto.CanonicalScriptType(row.kind)
-		accounts := scripts.accounts(digest)
-		key := scriptAccount{row.kind, row.user}
-		if _, ok := accounts[key]; ok || status != scriptread.Approved {
+		if status != scriptread.Approved {
+			if _, known := scripts[digest]; !known {
+				scripts[digest] = nil
+			}
 			return nil
 		}
 		row.invalid = row.id == "" || row.name == "" ||
 			(row.kind != "shell" && row.kind != "python") || (row.user != "" && !executionAccount.MatchString(row.user)) ||
 			strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
 			json.Unmarshal(rules, &row.rules) != nil || row.rules == nil
-		accounts[key] = row
+		scripts[digest] = append(scripts[digest], row)
 		return nil
 	}, query, t.env, digests)
 	return links, scripts, err
 }
 
-type scriptAccount struct{ kind, user string }
-type registryByDigest map[string]map[scriptAccount]registryScript
+type registryByDigest map[string][]registryScript
 
-func (r registryByDigest) accounts(digest string) map[scriptAccount]registryScript {
-	if r[digest] == nil {
-		r[digest] = map[scriptAccount]registryScript{}
-	}
-	return r[digest]
-}
-
-// 同摘要按语言和账号各保留一份生效登记。已有绑定不受其他账号的新登记影响。
-// 没有绑定时，仅能沿用唯一匹配的账号。已撤销的登记不能自动重建。
-func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string) registryScript {
-	accounts, exists := r[strings.ToLower(sc.SHA256)]
+// 已绑定时只取原登记。未绑定时先确定唯一账号，再优先复用参数规则相同的登记。
+// 相同账号可以有多份不同规则的登记，仓库里仅剩已撤销登记时禁止自动重建。
+func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string, rules map[string]string) registryScript {
+	rows, exists := r[strings.ToLower(sc.SHA256)]
 	if !exists {
 		return registryScript{}
 	}
 	var selected registryScript
-	for identity, row := range accounts {
-		if identity.kind != scriptKind(sc.Type) || user != "" && identity.user != user || link.id != "" && link.id != row.id {
+	for _, row := range rows {
+		if row.kind != scriptKind(sc.Type) || user != "" && row.user != user || link.id != "" && link.id != row.id {
 			continue
 		}
-		if selected.id != "" {
+		if selected.id != "" && selected.user != row.user {
 			return registryScript{invalid: true}
 		}
-		selected = row
+		if selected.id == "" || !maps.Equal(selected.rules, rules) && maps.Equal(row.rules, rules) {
+			selected = row
+		}
 	}
 	if selected.id == "" {
 		selected.invalid = true
@@ -204,20 +199,13 @@ func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, u
 	}
 }
 
-// All uses of a digest in one version must be dispatchable under the same rules.
-// The environment policy and the chosen account are checked only at registration.
 func (m *ManifestV2) validateScriptRules() error {
 	pv := ProductVersion{Product: m.Product, Version: m.Version}
-	seen := make(map[string]ops.OpsScriptMutationRequest, len(m.Scripts))
 	for _, sc := range m.Scripts {
 		req := scriptRequest(pv, sc, ComputeScriptParamRules(sc, m.Parameters), "")
 		if fe := req.Normalize(); fe.Any() {
 			return httpx.Rejection(fmt.Sprintf("版本脚本 %s 无效，%s", sc.Name, fe.Error()))
 		}
-		if prev, ok := seen[sc.SHA256]; ok && (prev.Type != req.Type || !maps.Equal(prev.ParamRules, req.ParamRules)) {
-			return httpx.Rejection(fmt.Sprintf("版本脚本 %s 与同内容脚本的类型或参数规则不一致", sc.Name))
-		}
-		seen[sc.SHA256] = req
 	}
 	return nil
 }
@@ -255,7 +243,6 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 		var added, digests, ids, users pq.StringArray
 		var reused pq.BoolArray
 		registered := 0
-		seen := map[string]bool{}
 		for _, sc := range pv.Scripts {
 			digest := strings.ToLower(sc.SHA256)
 			if agentproto.ScriptContentDigest(sc.Content) != digest {
@@ -264,7 +251,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			rules := ComputeScriptParamRules(sc, pv.Parameters)
 			link, linked := links[scriptKey{pv.ID, sc.Name}]
 			user := t.request.ExecuteUser
-			row := scripts.resolve(sc, link, user)
+			row := scripts.resolve(sc, link, user, rules)
 			if row.invalid {
 				return errRegistrationConflict
 			}
@@ -277,24 +264,17 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 				if !reuse || !link.matches(sc, row) {
 					return errRegistrationConflict
 				}
-				seen[digest] = true
 				continue
 			}
 			if !reuse {
-				// A new version can add a B01 parameter revision under the same
-				// identity. Two rules for one digest in this batch are ambiguous.
-				if seen[digest] {
-					return errRegistrationConflict
-				}
 				created, err := t.create(ctx, tx, pv, sc, rules, user, actor.id)
 				if err != nil {
 					return err
 				}
 				row = created
-				scripts.accounts(digest)[scriptAccount{row.kind, row.user}] = row
+				scripts[digest] = append(scripts[digest], row)
 				registered++
 			}
-			seen[digest] = true
 			digests = append(digests, digest)
 			ids = append(ids, row.id)
 			users = append(users, row.user)
@@ -376,8 +356,9 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		}
 
 		link, linked := links[scriptKey{pv.ID, sc.Name}]
-		row := scripts.resolve(sc, link, "")
-		if row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) && (!linked || link.matches(sc, row)) {
+		rules := ComputeScriptParamRules(sc, pv.Parameters)
+		row := scripts.resolve(sc, link, "", rules)
+		if row.matches(sc, rules) && (!linked || link.matches(sc, row)) {
 			item.Status = scriptread.Approved
 			item.OpsScriptID = row.id
 			item.OpsScriptName = row.name

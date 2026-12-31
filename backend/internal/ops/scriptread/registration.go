@@ -9,7 +9,6 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 // Registration 仅在派发前使用。不要把脚本正文与参数声明写入执行回执。
@@ -36,7 +35,7 @@ func ForTemplate(ctx context.Context, db *sql.DB, env, id, digest, kind, user st
 			return Registration{}, err
 		}
 		defer rows.Close()
-		var pickedKind, account string
+		var account string
 		for rows.Next() {
 			var candidate, language, u string
 			if err := rows.Scan(&candidate, &language, &u); err != nil {
@@ -47,9 +46,9 @@ func ForTemplate(ctx context.Context, db *sql.DB, env, id, digest, kind, user st
 				continue
 			}
 			if id == "" {
-				id, pickedKind, account = candidate, language, u
-			} else if account == u && pickedKind != language {
-				return Registration{}, httpx.Rejection("相同内容登记了多种脚本语言，请指定语言或选择脚本")
+				id, account = candidate, u
+			} else if account == u {
+				return Registration{}, httpx.Rejection("相同内容有多份匹配登记，请直接选择已登记脚本")
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -59,64 +58,34 @@ func ForTemplate(ctx context.Context, db *sql.DB, env, id, digest, kind, user st
 			return Registration{}, sql.ErrNoRows
 		}
 	}
-	return lookup(ctx, db, env, id, false)
+	return read(db.QueryRowContext(ctx, byID, env, id))
 }
 
-// ByID 锁住与所选登记共享节点执行身份的记录，按下发到 Agent 的顺序检查。
-// 同一语言、执行账号和摘要只下发一份参数规则，不能再用已被替代的登记。
+const byID = `SELECT id,script_name,coalesce(type,'shell'),execute_user,lower(sha256),coalesce(content,''),param_rules,
+ script_status,registry_revision FROM ops_scripts WHERE environment_id=$1 AND id=$2`
+
+// ByID 同一份内容可供多个产品和版本使用，登记编号决定账号和参数规则。
 func ByID(ctx context.Context, tx *sql.Tx, env, id string) (Registration, error) {
-	return lookup(ctx, tx, env, id, true)
+	return read(tx.QueryRowContext(ctx, byID+" FOR SHARE", env, id))
 }
 
-func lookup(ctx context.Context, db store.Queryer, env, id string, lock bool) (Registration, error) {
-	query := `SELECT id,script_name,coalesce(type,'shell'),execute_user,lower(sha256),
- CASE WHEN id=$2 THEN content END,CASE WHEN id=$2 THEN param_rules END,script_status,registry_revision
- FROM ops_scripts WHERE environment_id=$1 AND (lower(sha256),execute_user)=
- (SELECT lower(sha256),execute_user FROM ops_scripts WHERE environment_id=$1 AND id=$2)
- ORDER BY registry_revision DESC,created_date DESC,id DESC`
-	if lock {
-		query += " FOR SHARE"
-	}
-	rows, err := db.QueryContext(ctx, query, env, id)
-	if err != nil {
+func read(src *sql.Row) (Registration, error) {
+	var row Registration
+	var status string
+	if err := src.Scan(&row.ID, &row.Name, &row.Kind, &row.User, &row.Digest, &row.Content, &row.Rules, &status, &row.Revision); err != nil {
 		return Registration{}, err
 	}
-	defer rows.Close()
-	seen := map[string]bool{}
-	for rows.Next() {
-		var row Registration
-		var status string
-		var content sql.NullString
-		if err := rows.Scan(&row.ID, &row.Name, &row.Kind, &row.User, &row.Digest, &content, &row.Rules, &status, &row.Revision); err != nil {
-			return Registration{}, err
-		}
-		row.Kind = agentproto.CanonicalScriptType(row.Kind)
-		if row.ID != id {
-			if status == Approved {
-				seen[row.Kind] = true
-			}
-			continue
-		}
-		row.Content = content.String
-		switch {
-		case status != Approved:
-			return Registration{}, httpx.Rejection(fmt.Sprintf("脚本当前状态为「%s」，尚未登记为可执行", StatusLabel(status)))
-		case strings.TrimSpace(row.Content) == "" || agentproto.ScriptContentDigest(row.Content) != row.Digest:
-			return Registration{}, ErrContentChanged
-		case row.Kind != "shell" && row.Kind != "python":
-			return Registration{}, httpx.Rejection("登记的脚本类型无效")
-		case row.Revision < 1:
-			return Registration{}, httpx.Rejection("脚本登记修订号无效")
-		case seen[row.Kind]:
-			return Registration{}, httpx.Rejection("该摘要对应的当前登记已变化，请重新选择脚本")
-		default:
-			return row, nil
-		}
+	row.Kind = agentproto.CanonicalScriptType(row.Kind)
+	switch {
+	case status != Approved:
+		return Registration{}, httpx.Rejection(fmt.Sprintf("脚本当前状态为「%s」，尚未登记为可执行", StatusLabel(status)))
+	case strings.TrimSpace(row.Content) == "" || agentproto.ScriptContentDigest(row.Content) != row.Digest:
+		return Registration{}, ErrContentChanged
+	case !row.Binding().Valid():
+		return Registration{}, httpx.Rejection("脚本登记的编号、修订号或脚本类型无效")
+	default:
+		return row, nil
 	}
-	if err := rows.Err(); err != nil {
-		return Registration{}, err
-	}
-	return Registration{}, sql.ErrNoRows
 }
 
 func ResolveCommand(ctx context.Context, tx *sql.Tx, env, digest, id, name, kind, account string) (Registration, error) {

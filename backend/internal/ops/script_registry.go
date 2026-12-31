@@ -293,14 +293,13 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
  coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,''),registry_revision
  FROM ops_scripts
- WHERE environment_id=$1 ORDER BY registry_revision DESC, created_date DESC, id DESC`, envID)
+ WHERE environment_id=$1 ORDER BY id`, envID)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	defer rows.Close()
 	entries := make([]agentproto.SignedScriptEntry, 0)
 	approvedDigests := map[string]bool{}
-	seenEntryKey := map[string]bool{}
 	rawRevoked := make([]string, 0)
 	for rows.Next() {
 		var id, name, kind, content, storedDigest, execUser, status string
@@ -337,13 +336,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 			_ = json.Unmarshal(rawRules, &paramRules)
 		}
 		approvedDigests[digest] = true
-		// Keep ONLY the highest registry_revision entry per (executeUser, scriptType, digest) so
-		// same-digest parameter-rule upgrades never cause duplicate-digest errors on Agent (B01).
-		dedupKey := execUser + "|" + st + "|" + digest
-		if seenEntryKey[dedupKey] {
-			continue
-		}
-		seenEntryKey[dedupKey] = true
+		// 同一内容的多份登记可能对应不同参数规则，节点按原登记编号选取。
 		entries = append(entries, agentproto.SignedScriptEntry{
 			ScriptID:       id,
 			ScriptRevision: revision,

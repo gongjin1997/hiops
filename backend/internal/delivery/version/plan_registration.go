@@ -106,7 +106,7 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 			return nil, planRegistryError(err)
 		}
 	}
-	// 后登记的版本可能改变同一摘要的脚本参数或执行账号。按最终状态复核整批。
+	// 派发前按完整批次的绑定复核参数规则和执行账号。
 	links, rows, err := p.target.snapshot(ctx, p.tx, scripted, true)
 	if err != nil {
 		return nil, planRegistryError(err)
@@ -114,8 +114,9 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	for _, pv := range scripted {
 		for _, sc := range pv.Scripts {
 			link := links[scriptKey{pv.ID, sc.Name}]
-			row := rows.resolve(sc, link, "")
-			if !link.matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
+			rules := ComputeScriptParamRules(sc, pv.Parameters)
+			row := rows.resolve(sc, link, "", rules)
+			if !link.matches(sc, row) || !row.matches(sc, rules) {
 				return nil, planRegistryError(errRegistrationConflict)
 			}
 		}
