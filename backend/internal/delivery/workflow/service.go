@@ -812,7 +812,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+reportColumns,
 		reportID, proj.ID, envID, proj.Product, proj.Scenario, snapshot.VersionID, snapshot.Version,
 		snapshot.ManifestDigest, proj.PlanDigest, reportDigest, snapBytes,
-		proj.CreatedBy, "", actorID, acceptedAt,
+		snapshot.Executor, "", snapshot.AcceptedBy, acceptedAt,
 	))
 	if err != nil || report.ID != reportID || report.ProjectID != projectID || report.EnvID != envID ||
 		report.ReportDigest != reportDigest || report.Snapshot.ProjectID != projectID {

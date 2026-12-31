@@ -40,7 +40,7 @@ func TestRecordsShowPersonNamesPostgres(t *testing.T) {
 	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_by)
  VALUES ('project','main','年底升级','erp','deploy','accepted','{}','{}','{zhang}');
  INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json,executor,accepted_by)
- VALUES ('report','project','main','erp','deploy','d','{}','张三','{li}');
+ VALUES ('report','project','main','erp','deploy','d','{}','张三','li.si');
  INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,upgrade_from,created_by,disabled_at,disabled_by) VALUES ('version','erp','1','m','{}','{zhang}',now(),'{li}');
  INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product) VALUES ('main','web','host:a','erp');
  INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,service_name,source_kind,actor) VALUES ('event','main','host:a','','ops_job','{li}')`)
