@@ -1,20 +1,19 @@
-package ops
+package exec
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
-	"hiops/internal/exec"
 	"hiops/internal/store"
-	"maps"
-	"slices"
 )
 
 // NodeCheck 是一批相同的节点检查。所属工程、堆栈或巡检负责汇总业务结果。
@@ -30,7 +29,7 @@ type CheckTarget struct {
 }
 
 // QueueNodeChecksTx 每台主机一份独立作业。检查内容只编码、传输一次，两张表按批写入。
-func QueueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, c NodeCheck, nodes []exec.Target) ([]CheckTarget, error) {
+func QueueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, c NodeCheck, nodes []Target) ([]CheckTarget, error) {
 	if len(nodes) == 0 {
 		return nil, nil
 	}
@@ -147,7 +146,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string,
 		return nil, err
 	}
 	defer tx.Rollback()
-	active, err := store.Rows(ctx, tx, func(row *sql.Rows, n *exec.Target) error {
+	active, err := store.Rows(ctx, tx, func(row *sql.Rows, n *Target) error {
 		return row.Scan(&n.NodeID, &n.HostName, &n.Address, &n.CredentialHash)
 	}, `SELECT n.id,n.name,coalesce(n.address,''),n.token_hash FROM node_agents n
  WHERE n.environment_id=$1 AND n.id=ANY($2) AND n.disabled_at IS NULL AND n.token_hash<>''

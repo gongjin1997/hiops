@@ -35,6 +35,7 @@ import (
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/execution"
 	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
@@ -436,7 +437,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 			t.Fatalf("register script %s failed: status=%d", name, r.StatusCode)
 		}
 		var rec ops.ScriptRecord
-		if err := json.Unmarshal(b, &rec); err != nil || rec.ID == "" || rec.Status != ops.ScriptStatusApproved {
+		if err := json.Unmarshal(b, &rec); err != nil || rec.ID == "" || rec.Status != scriptread.Approved {
 			t.Fatalf("decode script %s failed: err=%v status=%s", name, err, rec.Status)
 		}
 		return rec

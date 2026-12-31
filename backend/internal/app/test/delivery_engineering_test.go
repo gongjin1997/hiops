@@ -5,15 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"hiops/internal/agent"
-	"hiops/internal/agent/transport"
-	"hiops/internal/testkit"
-	"sync/atomic"
-
-	"hiops/internal/deploy/apicall"
-	"hiops/internal/observe"
-
-	delivwire "hiops/internal/delivery/wire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +12,16 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
+	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/observe"
+	"hiops/internal/testkit"
 )
 
 // A release-mode service whose bound release cannot be registered fails with the release's own
@@ -341,15 +340,15 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		ID: "chk-mix-script", Name: "混合脚本检查", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode, TimeoutSeconds: 15,
 		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, bareHost}},
 	}
-	targets, err := s.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts)
+	targets, err := s.ObserveService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts)
 	if err != nil {
 		t.Fatalf("resolveNodeCheckTargets failed: %v", err)
 	}
-	spec, err := s.EngineeringService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
+	spec, err := s.ObserveService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
 	if err != nil {
 		t.Fatalf("buildServiceCheckWork failed: %v", err)
 	}
-	dispatched, immediate, err := s.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
+	dispatched, immediate, err := s.ObserveService().DispatchNodeServiceCheckTx(ctx, tx, "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
 	if err != nil {
 		t.Fatalf("dispatchNodeServiceCheckTx failed: %v", err)
 	}

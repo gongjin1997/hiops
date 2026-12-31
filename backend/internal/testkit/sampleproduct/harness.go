@@ -35,6 +35,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
@@ -655,7 +656,7 @@ func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []version.ScriptE
 			"grade":       "ordinary",
 		}, http.StatusCreated, &created)
 		// Z5: saving a script immediately registers it as executable (approved), no submit/approve step.
-		if created.Status != ops.ScriptStatusApproved {
+		if created.Status != scriptread.Approved {
 			h.T.Fatalf("expected created script %s to be immediately registered (approved), got %+v", sc.Name, created)
 		}
 		ids[sc.Name] = created.ID

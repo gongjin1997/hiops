@@ -12,7 +12,6 @@ import (
 	"hiops/internal/cmdb/host"
 	"hiops/internal/exec"
 	"hiops/internal/node/enroll"
-	"hiops/internal/ops"
 )
 
 const workNode = "/api/v1/environments/main/nodes/work-node"
@@ -38,7 +37,7 @@ func queueWork(t *testing.T, tx *sql.Tx) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := ops.QueueNodeChecksTx(t.Context(), tx, "main", ops.NodeCheck{
+	queued, err := exec.QueueNodeChecksTx(t.Context(), tx, "main", exec.NodeCheck{
 		Name: "在途检查", Actor: "initial-admin", Origin: "inspect", Deadline: time.Minute,
 		Spec: &agentproto.ServiceCheckWork{CheckType: "process", ProcessName: "sample", TimeoutSeconds: 30},
 	}, targets)

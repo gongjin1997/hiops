@@ -26,6 +26,7 @@ import (
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -152,7 +153,7 @@ func p608PFRegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, c
 		"paramRules":  paramRules,
 		"grade":       "ordinary",
 	}, http.StatusCreated, &rec)
-	if rec.Status != ops.ScriptStatusApproved {
+	if rec.Status != scriptread.Approved {
 		t.Fatalf("expected approved script, got %+v", rec)
 	}
 	if !waitSync {

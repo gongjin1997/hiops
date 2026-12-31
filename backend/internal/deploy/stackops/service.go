@@ -19,7 +19,8 @@ type Service struct {
 	ProjectAuth httpx.ProjectAuth
 
 	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)
-	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
+
+	RunNodeCheck func(context.Context, observe.CheckDefinition, observe.NodeCheckOptions) (observe.CheckRun, error)
 
 	SelectMemberSteps      func(ctx context.Context, tx *sql.Tx, env, template, version, revision string) (string, map[string]string, error)
 	ReadStackSharedParams  func(ctx context.Context, tx *sql.Tx, env, stack, template, version, revision string) (map[string]string, error)

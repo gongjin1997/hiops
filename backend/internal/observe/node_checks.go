@@ -1,4 +1,4 @@
-package engineering
+package observe
 
 import (
 	"context"
@@ -11,17 +11,12 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
-	depstack "hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
-	"hiops/internal/observe"
-	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 )
 
-const (
-	serviceCheckPendingMessage = "检查项还没有配置完整，请补全后再运行"
-	hostWithoutAgentMessage    = "主机没有接入 hiops-agent，不能执行检查"
-)
+const hostWithoutAgentMessage = "主机没有接入 hiops-agent，不能执行检查"
 
 var errCheckTargetsPendingConfig = errors.New("节点上的检查还没有选择主机")
 
@@ -79,7 +74,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	return resolved, nil
 }
 
-func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
+func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env string, def CheckDefinition) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -100,7 +95,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env str
 		ExpectExitCode:     def.Config.ExpectExitCode,
 		TimeoutSeconds:     def.TimeoutSeconds,
 	}
-	if def.CheckType == observe.CheckTypeScript {
+	if def.CheckType == CheckTypeScript {
 		var scriptType, content, rawStatus, storedDigest string
 		err := tx.QueryRowContext(ctx, `SELECT lower(type),content,script_status,lower(sha256)
  FROM ops_scripts WHERE environment_id=$1 AND id=$2`, env, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
@@ -110,8 +105,8 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env str
 		if err != nil {
 			return nil, err
 		}
-		if rawStatus != ops.ScriptStatusApproved {
-			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
+		if rawStatus != scriptread.Approved {
+			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", scriptread.StatusLabel(rawStatus))
 		}
 		computedDigest := agentproto.ScriptContentDigest(content)
 		if storedDigest != computedDigest {
@@ -126,14 +121,14 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env str
 	return work, nil
 }
 
-func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]ops.CheckTarget, []observe.CheckResult, error) {
+func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]execpkg.CheckTarget, []CheckResult, error) {
 	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return nil, nil, err
 	}
 	var nodes []execpkg.Target
-	var immediate []observe.CheckResult
+	var immediate []CheckResult
 	matches, err := execpkg.ResolveHostBatchTx(ctx, tx, project, targets)
 	if err != nil {
 		return nil, nil, err
@@ -143,128 +138,112 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 		case errors.Is(match.Err, execpkg.ErrHostRetired):
 			return nil, nil, errors.New("目标主机已退役，不能执行服务检查")
 		case errors.Is(match.Err, execpkg.ErrHostUnregistered):
-			immediate = append(immediate, observe.CheckResult{
-				CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType, Executor: observe.ExecutorNode,
-				TargetHost: targets[i].HostName, Attempt: attempt, Verdict: observe.VerdictFailed,
-				Message: hostWithoutAgentMessage, CheckedAt: time.Now(),
-			})
+			result := def.result(attempt, VerdictFailed, hostWithoutAgentMessage, time.Now())
+			result.TargetHost = targets[i].HostName
+			immediate = append(immediate, result)
 			continue
 		case match.Err != nil:
 			return nil, nil, match.Err
 		}
 		nodes = append(nodes, match.Target)
 	}
-	queued, err := ops.QueueNodeChecksTx(ctx, tx, project, ops.NodeCheck{
+	queued, err := execpkg.QueueNodeChecksTx(ctx, tx, project, execpkg.NodeCheck{
 		Name: "服务检查:" + def.Name, Actor: actor, Origin: runID + "/" + def.ID, Spec: spec,
 	}, nodes)
 	return queued, immediate, err
 }
 
 // 每个已派发目标都计入本次结果，缺失的回执不能提高通过率。
-func checkResult(def observe.CheckDefinition, t ops.CheckTarget, attempt int) observe.CheckResult {
-	res := observe.CheckResult{CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType, Executor: observe.ExecutorNode, TargetHost: t.HostName, Attempt: attempt, Verdict: observe.VerdictFailed, CheckedAt: time.Now()}
+func checkResult(def CheckDefinition, t execpkg.CheckTarget, attempt int) CheckResult {
+	res := def.result(attempt, VerdictFailed, "", time.Now())
+	res.TargetHost = t.HostName
 	sc := t.Result
 	if sc == nil {
-		res.Verdict = observe.VerdictTimeout
+		res.Verdict = VerdictTimeout
 		res.Message = "等待节点回执超时"
 		return res
 	}
 	res.Detail = map[string]any{}
-	if sc.MatchedInstances > 0 || def.CheckType == observe.CheckTypeProcess {
+	if sc.MatchedInstances > 0 || def.CheckType == CheckTypeProcess {
 		res.Detail["matchedInstances"] = sc.MatchedInstances
 	}
 	if sc.ExitCode != nil {
 		res.Detail["exitCode"] = *sc.ExitCode
 	}
 	switch sc.Verdict {
-	case observe.VerdictPassed, observe.VerdictFailed, observe.VerdictTimeout:
+	case VerdictPassed, VerdictFailed, VerdictTimeout:
 		res.Verdict = sc.Verdict
 	}
 	res.DurationMS, res.StatusCode, res.Message = sc.DurationMS, sc.StatusCode, sc.Message
 	return res
 }
 
-// RunNodeServiceCheck executes one node-side CheckDefinition on hiops-agent and
-// waits for completion.
-func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
-	if triggerType == "" {
-		triggerType = observe.TriggerManual
+// StackCheckBinding 只在堆栈检查中使用。成员与执行依据在首次派发的事务中确认。
+type StackCheckBinding interface {
+	PrepareDispatch(ctx context.Context, tx *sql.Tx, env, actor, stackID string, def CheckDefinition, targets []execpkg.Target) error
+}
+
+type NodeCheckOptions struct {
+	Actor, TriggerType, TriggerRef string
+	TargetHosts                    []string
+	Stack                          StackCheckBinding
+}
+
+// RunNodeCheck 使用检查定义所属环境，手动检查可以临时指定一组主机。
+func (s *Service) RunNodeCheck(ctx context.Context, def CheckDefinition, req NodeCheckOptions) (CheckRun, error) {
+	project, actor, triggerType, triggerRef := def.EnvID, req.Actor, req.TriggerType, req.TriggerRef
+	bound := req.Stack
+	if project == "" || (bound != nil) != (triggerType == TriggerStack) {
+		return CheckRun{}, &CheckValidationError{Message: "请核对检查环境和堆栈部署对象"}
 	}
-	hosts := targetHosts
+	if triggerType == "" {
+		triggerType = TriggerManual
+	}
+	hosts := req.TargetHosts
 	if len(hosts) == 0 {
 		hosts = def.Config.TargetHosts
 	}
-	if observe.IsPendingConfig(def) || !hasCheckHost(hosts) {
+	if pending := IsPendingConfig(def); pending || !hasCheckHost(hosts) {
 		now := time.Now()
-		msg := serviceCheckPendingMessage
-		if !observe.IsPendingConfig(def) {
-			msg = errCheckTargetsPendingConfig.Error()
+		msg := errCheckTargetsPendingConfig.Error()
+		if pending {
+			msg = pendingConfigReason(def.CheckType)
 		}
-		res := observe.CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   observe.VerdictPendingConfig,
-			Message:   msg,
-			CheckedAt: now,
-		}
-		return s.ObserveService().RecordCheckRun(ctx, observe.CheckRun{
-			EnvID:       project,
-			CheckID:     def.ID,
-			TriggerType: triggerType,
-			TriggerRef:  triggerRef,
-			Status:      observe.VerdictPendingConfig,
-			TotalItems:  1,
-			PassedItems: 0,
-			PassRate:    0,
-			Summary:     msg,
-			StartedBy:   actor,
-			StartedAt:   now,
-			FinishedAt:  &now,
-			Results:     []observe.CheckResult{res},
+		return s.RecordCheckRun(ctx, CheckRun{
+			EnvID: project, CheckID: def.ID, TriggerType: triggerType, TriggerRef: triggerRef, StartedBy: actor,
+			StartedAt: now, FinishedAt: &now, Status: VerdictPendingConfig, TotalItems: 1, Summary: msg,
+			Results: []CheckResult{def.result(1, VerdictPendingConfig, msg, now)},
 		}, def)
 	}
-	if def.StartupDelaySeconds > 0 {
-		t := time.NewTimer(time.Duration(def.StartupDelaySeconds) * time.Second)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return observe.CheckRun{}, ctx.Err()
-		case <-t.C:
-		}
+	if err := contextSleep(ctx, time.Duration(def.StartupDelaySeconds)*time.Second); err != nil {
+		return CheckRun{}, err
 	}
 
 	db := s.DB
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return observe.CheckRun{}, err
+		return CheckRun{}, err
 	}
 	defer tx.Rollback()
-	bound := depstack.ActiveCheck(ctx)
 	if bound != nil {
-		if triggerType != observe.TriggerStack {
-			return observe.CheckRun{}, depstack.ErrCheckChanged
-		}
 		if err = store.LockReleaseProject(ctx, tx, project); err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 	}
 	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts)
 	if err != nil {
-		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
+		return CheckRun{}, &CheckValidationError{Message: err.Error()}
 	}
 	if bound != nil {
 		if err = bound.PrepareDispatch(ctx, tx, project, actor, triggerRef, def, targets); err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 	}
 	spec, err := s.BuildServiceCheckWork(ctx, tx, project, def)
 	if err != nil {
-		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
+		return CheckRun{}, &CheckValidationError{Message: err.Error()}
 	}
-	run, err := observe.CreateCheckRunTx(ctx, tx, observe.CheckRun{
+	run, err := createCheckRunTx(ctx, tx, CheckRun{
 		EnvID:       project,
 		CheckID:     def.ID,
 		TriggerType: triggerType,
@@ -274,7 +253,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		StartedAt:   time.Now(),
 	})
 	if err != nil {
-		return observe.CheckRun{}, err
+		return CheckRun{}, err
 	}
 	// An interrupted observation is not a failed probe. Preserve any results
 	// already committed and leave consecutive failures and alerts unchanged.
@@ -298,44 +277,36 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	}()
 	if bound == nil {
 		if err = tx.Commit(); err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 	}
 
-	attempts := def.Attempts
-	if attempts < 1 {
-		attempts = 1
-	}
-	for attempt := 1; attempt <= attempts; attempt++ {
-		if attempt > 1 && def.IntervalSeconds > 0 {
-			timer := time.NewTimer(time.Duration(def.IntervalSeconds) * time.Second)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return observe.CheckRun{}, ctx.Err()
-			case <-timer.C:
+	for attempt := 1; attempt <= max(1, def.Attempts); attempt++ {
+		if attempt > 1 {
+			if err := contextSleep(ctx, time.Duration(def.IntervalSeconds)*time.Second); err != nil {
+				return CheckRun{}, err
 			}
 		}
 		qTx := tx
 		if bound == nil {
 			qTx, err = db.BeginTx(ctx, nil)
 			if err != nil {
-				return observe.CheckRun{}, err
+				return CheckRun{}, err
 			}
 		}
 		dispatched, attemptResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, actor, run.ID, def, spec, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
-			return observe.CheckRun{}, qErr
+			return CheckRun{}, qErr
 		}
 		needsClose = true
 		if err = qTx.Commit(); err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 
 		until := time.Now().Add(time.Duration(max(15, def.TimeoutSeconds+10)) * time.Second)
-		if err := ops.WaitNodeChecks(ctx, db, project, dispatched, until); err != nil {
-			return observe.CheckRun{}, err
+		if err := execpkg.WaitNodeChecks(ctx, db, project, dispatched, until); err != nil {
+			return CheckRun{}, err
 		}
 		for _, target := range dispatched {
 			attemptResults = append(attemptResults, checkResult(def, target, attempt))
@@ -349,25 +320,25 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 		wTx, err := db.BeginTx(ctx, nil)
 		if err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
-		if err = observe.AppendCheckResultsTx(ctx, wTx, run.ID, attemptResults); err != nil {
+		if err = AppendCheckResultsTx(ctx, wTx, run.ID, attemptResults); err != nil {
 			wTx.Rollback()
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 		if err = wTx.Commit(); err != nil {
-			return observe.CheckRun{}, err
+			return CheckRun{}, err
 		}
 	}
 
 	fTx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return observe.CheckRun{}, err
+		return CheckRun{}, err
 	}
 	defer fTx.Rollback()
-	finalRun, err := observe.FinalizeCheckRunTx(ctx, fTx, project, run.ID, def)
+	finalRun, err := FinalizeCheckRunTx(ctx, fTx, project, run.ID, def)
 	if err != nil {
-		return observe.CheckRun{}, err
+		return CheckRun{}, err
 	}
 	err = fTx.Commit()
 	if err == nil {

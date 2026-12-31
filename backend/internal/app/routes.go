@@ -3,6 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
@@ -15,6 +20,7 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/envapi"
 	"hiops/internal/environment"
+	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/inspect"
@@ -23,10 +29,6 @@ import (
 	"hiops/internal/ops/executions"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/schema"
-	"net/http"
-	"net/url"
-	"strings"
-	"time"
 )
 
 // OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
@@ -133,7 +135,7 @@ func (s *Server) buildHandler() http.Handler {
 	configcenter.DictionaryAPI{API: configs}.Register(m)
 	nodes := assets
 	nodes.Tag = "node"
-	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)
+	inspect.API{API: nodes, CheckFiles: exec.CheckNodeFiles}.Register(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.Execution
 	execSvc.RegisterRoutes(m)

@@ -9,17 +9,17 @@ import (
 
 	"hiops/cmd/hiops-agent/cli"
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/testkit"
 )
 
 func TestScriptRegistrationWordingOffline(t *testing.T) {
-	if got := ops.ScriptStatusLabel(ops.ScriptStatusApproved); got != "已登记" {
+	if got := scriptread.StatusLabel(scriptread.Approved); got != "已登记" {
 		t.Fatalf("approved label got %q, want 已登记", got)
 	}
 
@@ -104,7 +104,7 @@ VALUES
 	for _, rec := range list {
 		if rec.ID == "scr-tampered" {
 			checkedTampered = true
-			if rec.Status != ops.ScriptStatusApproved || !rec.DigestMismatch || rec.Warning != "内容与登记时不一致" {
+			if rec.Status != scriptread.Approved || !rec.DigestMismatch || rec.Warning != "内容与登记时不一致" {
 				t.Fatalf("unexpected tampered record: %+v", rec)
 			}
 		}
@@ -123,28 +123,28 @@ VALUES
 		t.Fatalf("unexpected precheck result: %+v", pre)
 	}
 
-	// 3. delivery/engineering.BuildServiceCheckWork non-approved & digest-mismatch use registration wording.
-	engSvc := &engineering.Service{}
+	// 3. observe.BuildServiceCheckWork non-approved & digest-mismatch use registration wording.
+	checks := &observe.Service{}
 	if _, err := tx.ExecContext(ctx, "UPDATE ops_scripts SET script_name='ok-script' WHERE id='scr-revoked'"); err != nil {
 		t.Fatal(err)
 	}
-	work, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-ok"}})
+	work, err := checks.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-ok"}})
 	if err != nil || work.ScriptType != "shell" || work.ScriptDigest != agentproto.ScriptContentDigest("echo ok") {
 		t.Fatalf("registration ID did not resolve the intended same-name row: %v", err)
 	}
 	for _, id := range []string{"ok-script", work.ScriptDigest} {
-		if _, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: id}}); err == nil {
+		if _, err := checks.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: id}}); err == nil {
 			t.Fatal("name or digest was accepted as a registration ID")
 		}
 	}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
+	_, err = checks.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-revoked"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "尚未登记为可执行") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("BuildServiceCheckWork revoked error unexpected: %v", err)
 	}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
+	_, err = checks.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-tampered"},
 	})

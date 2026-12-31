@@ -8,18 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/agent"
-	"hiops/internal/agent/transport"
-	"hiops/internal/agentproto"
-	"hiops/internal/execution"
-	"hiops/internal/testkit"
-	"hiops/internal/testkit/sampleproduct"
-
-	"hiops/internal/deploy/flow"
-	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
-
-	"hiops/internal/delivery/wire"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +16,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/flow"
+	"hiops/internal/execution"
+	"hiops/internal/ops"
+	"hiops/internal/ops/executions"
+	"hiops/internal/ops/scriptread"
+	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
@@ -71,7 +71,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		"paramRules":  map[string]string{"TARGET": `^[a-z0-9-]+$`},
 	}, admin, http.StatusCreated, &created)
 	// Z5: saving a script immediately registers it as executable ('approved' / "已登记"), no submit/approve step!
-	if created.Status != ops.ScriptStatusApproved || created.ApprovedAt == "" {
+	if created.Status != scriptread.Approved || created.ApprovedAt == "" {
 		t.Fatalf("Z5: expected new script immediately registered as approved, got %+v", created)
 	}
 
@@ -283,14 +283,14 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{"comment": false}, admin, http.StatusUnprocessableEntity, nil)
 	var unchanged ops.ScriptRecord
 	identityRequest(t, h, http.MethodGet, scriptURL, nil, admin, http.StatusOK, &unchanged)
-	if unchanged.Status != ops.ScriptStatusApproved || unchanged.Revision != created.Revision {
+	if unchanged.Status != scriptread.Approved || unchanged.Revision != created.Revision {
 		t.Fatalf("invalid revoke changed status or revision: %+v", unchanged)
 	}
 	var revoked ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
 		"comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
-	if revoked.Status != ops.ScriptStatusRevoked || revoked.RevokeComment != "发现变更，撤销登记" {
+	if revoked.Status != scriptread.Revoked || revoked.RevokeComment != "发现变更，撤销登记" {
 		t.Fatalf("expected revoked status, got %+v", revoked)
 	}
 	if _, refused := run("srv-01"); !strings.Contains(refused, "脚本登记或摘要已变化") {
@@ -454,7 +454,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		"executeUser": currentUser.Username,
 		"grade":       "ordinary",
 	}, opCookie, http.StatusCreated, &created)
-	if created.Status != ops.ScriptStatusApproved {
+	if created.Status != scriptread.Approved {
 		t.Fatalf("Z5: expected operator-created script immediately registered as approved, got %+v", created)
 	}
 
@@ -463,7 +463,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho operator-updated-registered-script\n",
 		"executeUser": currentUser.Username, "grade": "ordinary",
 	}, opCookie, http.StatusOK, &updated)
-	if updated.Status != ops.ScriptStatusApproved || updated.Revision <= created.Revision {
+	if updated.Status != scriptread.Approved || updated.Revision <= created.Revision {
 		t.Fatalf("Z5: expected the saved script registered with a new revision, got %+v", updated)
 	}
 
@@ -511,7 +511,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	identityRequest(t, h, http.MethodPut, scriptURL, map[string]any{
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho registered-again\n",
 		"executeUser": currentUser.Username, "grade": "ordinary"}, opCookie, http.StatusOK, &restored)
-	if restored.Status != ops.ScriptStatusApproved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
+	if restored.Status != scriptread.Approved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
 		t.Fatalf("saving did not replace the revocation: %+v", restored)
 	}
 	deadline := time.Now().Add(8 * time.Second)

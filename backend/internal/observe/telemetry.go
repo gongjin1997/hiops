@@ -18,7 +18,6 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
-
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/ops/executions"
@@ -31,10 +30,9 @@ type Service struct {
 	DB             *sql.DB
 	Routes         *httpx.RouteRegistry
 
-	ProjectAuth     httpx.ProjectAuth
-	ActorAuth       func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	CheckRunner     *PlatformRunner
-	NodeCheckRunner func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
+	ProjectAuth httpx.ProjectAuth
+	ActorAuth   func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
+	CheckRunner *PlatformRunner
 }
 
 type observedWriter struct {

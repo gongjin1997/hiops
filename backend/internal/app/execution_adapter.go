@@ -828,7 +828,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	if err != nil {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
-	targets, err := ops.QueueNodeChecksTx(ctx, tx, req.EnvID, ops.NodeCheck{
+	targets, err := execpkg.QueueNodeChecksTx(ctx, tx, req.EnvID, execpkg.NodeCheck{
 		Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
 		Spec:   workSpec, Deadline: time.Duration(max(20, timeoutSec+15)+30) * time.Second,

@@ -421,11 +421,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if s.NodeCheckRunner == nil {
-			httpx.Fail(w, 422, "节点侧检查执行器未启用")
-			return
-		}
-		run, err := s.NodeCheckRunner(r.Context(), project, actor.ID, def, body.TargetHosts, TriggerManual, "")
+		run, err := s.RunNodeCheck(r.Context(), def, NodeCheckOptions{Actor: actor.ID, TargetHosts: body.TargetHosts})
 		if err != nil {
 			writeCheckErr(w, err)
 			return

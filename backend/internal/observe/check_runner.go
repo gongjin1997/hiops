@@ -72,61 +72,29 @@ func (r *PlatformRunner) now() time.Time {
 	return time.Now()
 }
 
+func (d *CheckDefinition) result(attempt int, verdict, message string, at time.Time) CheckResult {
+	return CheckResult{CheckID: d.ID, CheckName: d.Name, CheckType: d.CheckType, Executor: d.Executor,
+		Attempt: attempt, Verdict: verdict, Message: message, CheckedAt: at}
+}
+
 // Execute runs all configured attempts for a platform-side check definition and evaluates the final verdict.
 func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (CheckEvaluation, []CheckResult) {
+	finish := func(verdict, message string) (CheckEvaluation, []CheckResult) {
+		items := []CheckResult{def.result(1, verdict, message, r.now())}
+		return EvaluateAttempts(items, def.PassThresholdPercent), items
+	}
 	if err := ValidateCheck(&def, true).Err(); err != nil {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictFailed,
-			Message:   err.Error(),
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictFailed, err.Error())
 	}
 	if IsPendingConfig(def) {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictPendingConfig,
-			Message:   pendingConfigReason(def.CheckType),
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictPendingConfig, pendingConfigReason(def.CheckType))
 	}
 	if def.Executor != ExecutorPlatform || (def.CheckType != CheckTypeHTTP && def.CheckType != CheckTypeTCP) {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictFailed,
-			Message:   "平台侧执行器仅支持 platform 类型的 http/tcp 检查",
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictFailed, "平台侧执行器仅支持 platform 类型的 http/tcp 检查")
 	}
-
 	if def.StartupDelaySeconds > 0 {
 		if err := r.sleep(ctx, time.Duration(def.StartupDelaySeconds)*time.Second); err != nil {
-			res := CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   VerdictTimeout,
-				Message:   "启动等待阶段超时或已取消",
-				CheckedAt: r.now(),
-			}
-			return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+			return finish(VerdictTimeout, "启动等待阶段超时或已取消")
 		}
 	}
 
@@ -134,16 +102,7 @@ func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (Chec
 	for attempt := 1; attempt <= def.Attempts; attempt++ {
 		if attempt > 1 && def.IntervalSeconds > 0 {
 			if err := r.sleep(ctx, time.Duration(def.IntervalSeconds)*time.Second); err != nil {
-				results = append(results, CheckResult{
-					CheckID:   def.ID,
-					CheckName: def.Name,
-					CheckType: def.CheckType,
-					Executor:  def.Executor,
-					Attempt:   attempt,
-					Verdict:   VerdictTimeout,
-					Message:   "检查间隔等待超时或已取消",
-					CheckedAt: r.now(),
-				})
+				results = append(results, def.result(attempt, VerdictTimeout, "检查间隔等待超时或已取消", r.now()))
 				break
 			}
 		}
@@ -170,16 +129,7 @@ func (r *PlatformRunner) ExecuteAttempt(ctx context.Context, def CheckDefinition
 	case CheckTypeTCP:
 		return r.runTCP(attemptCtx, def, attempt, timeout)
 	default:
-		return CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   attempt,
-			Verdict:   VerdictFailed,
-			Message:   "平台侧不支持的检查类型: " + def.CheckType,
-			CheckedAt: r.now(),
-		}
+		return def.result(attempt, VerdictFailed, "平台侧不支持的检查类型: "+def.CheckType, r.now())
 	}
 }
 

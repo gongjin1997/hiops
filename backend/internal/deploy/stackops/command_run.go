@@ -5,18 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/audit"
 	"maps"
 	"net/http"
 	"strings"
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 )
 
@@ -82,7 +83,7 @@ sha256,execute_user,param_rules,registry_revision
 		httpx.InternalError(w, err)
 		return
 	}
-	if scriptStatus != ops.ScriptStatusApproved || registryRev < 1 {
+	if scriptStatus != scriptread.Approved || registryRev < 1 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
 		return
 	}

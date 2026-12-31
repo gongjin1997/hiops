@@ -10,13 +10,14 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 type scriptKey struct{ version, name string }
@@ -86,12 +87,12 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 			return err
 		}
 		row.kind = agentproto.CanonicalScriptType(row.kind)
-		row.invalid = status != ops.ScriptStatusApproved || row.id == "" || row.name == "" ||
+		row.invalid = status != scriptread.Approved || row.id == "" || row.name == "" ||
 			(row.kind != "shell" && row.kind != "python") || (row.user != "" && !executionAccount.MatchString(row.user)) ||
 			strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
 			json.Unmarshal(rules, &row.rules) != nil || row.rules == nil
 		if latest, ok := scripts[digest]; ok {
-			if status == ops.ScriptStatusApproved && (latest.user != row.user || latest.kind != row.kind) {
+			if status == scriptread.Approved && (latest.user != row.user || latest.kind != row.kind) {
 				latest.invalid = true
 				scripts[digest] = latest
 			}
@@ -165,7 +166,7 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 		return registryScript{}, err
 	}
 	row := registryScript{id: rec.ID, name: rec.Name, kind: rec.Type, user: rec.ExecuteUser, rules: rec.ParamRules}
-	if rec.Status != ops.ScriptStatusApproved || rec.DigestMismatch || rec.ExecuteUser != user || rec.Name != in.Name || !row.matches(sc, rules) {
+	if rec.Status != scriptread.Approved || rec.DigestMismatch || rec.ExecuteUser != user || rec.Name != in.Name || !row.matches(sc, rules) {
 		return registryScript{}, errRegistrationConflict
 	}
 	return row, nil
@@ -307,7 +308,7 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		row := scripts[strings.ToLower(sc.SHA256)]
 		link, linked := links[scriptKey{pv.ID, sc.Name}]
 		if row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) && (!linked || link.matches(sc, row)) {
-			item.Status = ops.ScriptStatusApproved
+			item.Status = scriptread.Approved
 			item.OpsScriptID = row.id
 			item.OpsScriptName = row.name
 			item.ExecuteUser = row.user

@@ -1,4 +1,4 @@
-package ops_test
+package exec_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
-	"hiops/internal/ops"
+	"hiops/internal/exec"
 	"hiops/internal/testkit"
 )
 
@@ -60,7 +60,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	}
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	got, err := ops.CheckNodeFiles(check, env, "main", ids, path, digest)
+	got, err := exec.CheckNodeFiles(check, env, "main", ids, path, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  VALUES('reject','main','reject','192.0.2.42','test-reject',now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ops.CheckNodeFiles(check, env, "main", []string{"node-1", "reject"}, path, digest); err == nil || !strings.Contains(err.Error(), "reject file check") {
+	if _, err := exec.CheckNodeFiles(check, env, "main", []string{"node-1", "reject"}, path, digest); err == nil || !strings.Contains(err.Error(), "reject file check") {
 		t.Fatalf("want rollback on rejected target, err=%v", err)
 	}
 	var remaining int

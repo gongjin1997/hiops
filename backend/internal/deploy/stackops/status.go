@@ -170,7 +170,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		statusError(w, err)
 		return
 	}
-	results, runErr := s.runChecks(b.Context(ctx))
+	results, runErr := s.runChecks(ctx, b)
 	if err = b.Finish(ctx, s.DB, results, runErr); err != nil {
 		statusError(w, err)
 		return
@@ -179,15 +179,14 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		Verdict: b.State.Verdict, Results: b.State.Results})
 }
 
-func (s *Service) runChecks(ctx context.Context) ([]observe.CheckResult, error) {
-	b := stack.ActiveCheck(ctx)
-	if b == nil || b.Env == "" || s.RunNodeServiceCheck == nil {
+func (s *Service) runChecks(ctx context.Context, b *stack.OpsBinding) ([]observe.CheckResult, error) {
+	if b == nil || b.Env == "" || s.RunNodeCheck == nil {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}
 	for _, c := range b.Config.StatusChecks {
 		def := b.Definition(c)
-		run, err := s.RunNodeServiceCheck(ctx, b.Env, b.Actor, def, def.Config.TargetHosts, observe.TriggerStack, b.ID)
+		run, err := s.RunNodeCheck(ctx, def, observe.NodeCheckOptions{Actor: b.Actor, TriggerType: observe.TriggerStack, TriggerRef: b.ID, Stack: b})
 		if err != nil {
 			return nil, err
 		}

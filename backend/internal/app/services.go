@@ -3,9 +3,9 @@ package app
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"hiops/internal/cmdb/definition"
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -27,7 +27,6 @@ import (
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
 	"hiops/internal/upgrade"
-	"strings"
 )
 
 func (s *Server) NodeService() *node.Service {
@@ -57,16 +56,12 @@ func (s *Server) EnvironmentService() *environment.Service {
 	}
 }
 
-func (s *Server) EngineeringService() *engineering.Service {
-	return &engineering.Service{DB: s.DB, ObserveService: s.ObserveService}
-}
-
 func (s *Server) StackOpsService() *stackops.Service {
 	return &stackops.Service{
 		DB:                     s.DB,
 		Routes:                 s.Routes,
 		ProjectAuth:            s.IAM.Project,
-		RunNodeServiceCheck:    s.EngineeringService().RunNodeServiceCheck,
+		RunNodeCheck:           s.ObserveService().RunNodeCheck,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
@@ -238,9 +233,6 @@ func (s *Server) ObserveService() *observe.Service {
 		Routes:         s.Routes,
 		ProjectAuth:    s.IAM.Project,
 		ActorAuth:      s.IAM.Actor,
-		NodeCheckRunner: func(ctx context.Context, env, actor string, def observe.CheckDefinition, hosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
-			return s.EngineeringService().RunNodeServiceCheck(ctx, env, actor, def, hosts, triggerType, triggerRef)
-		},
 	}
 }
 

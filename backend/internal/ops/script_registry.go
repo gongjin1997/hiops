@@ -16,11 +16,7 @@ import (
 	"hiops/internal/store"
 )
 
-const (
-	MaxScriptBytes       = 64 << 10
-	ScriptStatusApproved = "approved"
-	ScriptStatusRevoked  = "revoked"
-)
+const MaxScriptBytes = 64 << 10
 
 type ScriptRecord struct {
 	ID             string            `json:"id"`
@@ -79,17 +75,6 @@ type ScriptPrecheckResult struct {
 	ActionHint   string                 `json:"actionHint,omitempty"`
 	Nodes        []ScriptNodeSyncStatus `json:"nodes"`
 	MissingNodes []string               `json:"missingNodes"`
-}
-
-func ScriptStatusLabel(status string) string {
-	switch status {
-	case ScriptStatusApproved:
-		return "已登记"
-	case ScriptStatusRevoked:
-		return "已撤销"
-	default:
-		return "未登记"
-	}
 }
 
 func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID string) (int64, error) {
@@ -168,11 +153,11 @@ func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord,
 	); err != nil {
 		return rec, err
 	}
-	rec.StatusLabel = ScriptStatusLabel(rec.Status)
+	rec.StatusLabel = scriptread.StatusLabel(rec.Status)
 	actualDigest := agentproto.ScriptContentDigest(rec.Content)
 	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
 	rec.Digest = actualDigest
-	if rec.Status == ScriptStatusApproved {
+	if rec.Status == scriptread.Approved {
 		rec.ApprovedDigest = storedDigest
 		if storedDigest == "" || storedDigest != actualDigest {
 			rec.DigestMismatch = true
@@ -272,7 +257,7 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	}
 	rules, _ := json.Marshal(in.ParamRules)
 	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, envID, id, in.Name, in.Description, in.Type, in.Content,
-		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, ScriptStatusApproved, rev, actor)
+		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, scriptread.Approved, rev, actor)
 	return scriptRow(envID, row)
 }
 
@@ -284,7 +269,7 @@ func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment s
 	if err != nil {
 		return ScriptRecord{}, err
 	}
-	if rec.Status != ScriptStatusApproved {
+	if rec.Status != scriptread.Approved {
 		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + rec.StatusLabel + "）")
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
@@ -294,7 +279,7 @@ func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment s
 	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
  SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
      registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
- WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, ScriptStatusRevoked, actor, strings.TrimSpace(comment), rev)
+ WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, scriptread.Revoked, actor, strings.TrimSpace(comment), rev)
 	return scriptRow(envID, row)
 }
 
@@ -323,7 +308,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
-		if status == ScriptStatusRevoked {
+		if status == scriptread.Revoked {
 			d := strings.ToLower(strings.TrimSpace(storedDigest))
 			if d == "" && content != "" {
 				d = agentproto.ScriptContentDigest(content)
@@ -335,7 +320,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		// Only explicitly approved scripts whose current content SHA-256 matches the
 		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
-		if status != ScriptStatusApproved || strings.TrimSpace(content) == "" {
+		if status != scriptread.Approved || strings.TrimSpace(content) == "" {
 			continue
 		}
 		digest := agentproto.ScriptContentDigest(content)
@@ -451,8 +436,8 @@ func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, scriptID string, h
 	res.ScriptID, res.ScriptName, res.Digest = scriptID, rec.Name, rec.Digest
 	if !rec.Valid {
 		res.Reason = fmt.Sprintf("脚本「%s」内容或修订与登记时不一致，已禁止执行", rec.Name)
-		if rec.Status != ScriptStatusApproved {
-			res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, ScriptStatusLabel(rec.Status))
+		if rec.Status != scriptread.Approved {
+			res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, scriptread.StatusLabel(rec.Status))
 		}
 		res.ActionHint = "请前往「运维作业 › 脚本仓库」重新保存登记后再试"
 		return res, nil

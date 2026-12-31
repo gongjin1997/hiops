@@ -1,4 +1,4 @@
-package engineering_test
+package observe_test
 
 import (
 	"database/sql"
@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/exec"
+	"hiops/internal/observe"
 	"hiops/internal/testkit"
 )
 
@@ -52,7 +52,7 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
  INSERT INTO cmdb_topology_nodes(environment_id,id,level,name) VALUES('env','not-host','business','not-host')`); err != nil {
 		t.Fatal(err)
 	}
-	svc := &engineering.Service{}
+	svc := &observe.Service{}
 	t.Run("aliases preserve input order and binding", func(t *testing.T) {
 		got, err := svc.ResolveNodeCheckTargets(ctx, tx, "env", []string{
 			" asset ", "  ", "n1", "a", "alpha", "linked", "record", "doc", "i", "old-record", "bare", "h",
@@ -128,7 +128,7 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			for i := range refs {
 				refs[i] = fmt.Sprintf("host-%d", i+1)
 			}
-			svc := &engineering.Service{}
+			svc := &observe.Service{}
 			b.ReportAllocs()
 			for b.Loop() {
 				got, err := svc.ResolveNodeCheckTargets(ctx, tx, "env", refs)
@@ -137,5 +137,16 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestNodeCheckRequiresStackBinding(t *testing.T) {
+	svc := &observe.Service{}
+	for _, def := range []observe.CheckDefinition{{EnvID: "env", ScopeType: observe.ScopeStack}, {}} {
+		_, err := svc.RunNodeCheck(t.Context(), def, observe.NodeCheckOptions{TriggerType: observe.TriggerStack})
+		var bad *observe.CheckValidationError
+		if !errors.As(err, &bad) {
+			t.Fatalf("missing binding must stop before the first write: %v", err)
+		}
 	}
 }

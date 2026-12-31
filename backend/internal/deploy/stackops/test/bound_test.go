@@ -103,7 +103,7 @@ INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,cred
 	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth}).RegisterRoutes(f.mux)
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth,
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
-		RunNodeServiceCheck: f.intercept}
+		RunNodeCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, "main", demoTemplate("v1")).Revision
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
@@ -112,8 +112,9 @@ INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,cred
 	return f
 }
 
-func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.CheckDefinition, hosts []string, kind, id string) (observe.CheckRun, error) {
-	b := stack.ActiveCheck(ctx)
+func (f *fixture) intercept(ctx context.Context, def observe.CheckDefinition, req observe.NodeCheckOptions) (observe.CheckRun, error) {
+	b := req.Stack.(*stack.OpsBinding)
+	env, actor, hosts, kind, id := def.EnvID, req.Actor, def.Config.TargetHosts, req.TriggerType, req.TriggerRef
 	if f.hook != nil {
 		f.hook(b, def)
 	}

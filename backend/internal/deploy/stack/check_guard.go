@@ -156,16 +156,6 @@ func checkDefinition(chk contract.StackOpsCheck) observe.CheckDefinition {
 		Executor: observe.ExecutorNode, Config: chk.Config, TimeoutSeconds: chk.TimeoutSeconds, Attempts: 1, IntervalSeconds: 1, PassThresholdPercent: 100, Status: observe.CheckStatusActive}
 }
 
-type checkKey struct{}
-
-func (b *OpsBinding) Context(ctx context.Context) context.Context {
-	return context.WithValue(ctx, checkKey{}, b)
-}
-func ActiveCheck(ctx context.Context) *OpsBinding {
-	b, _ := ctx.Value(checkKey{}).(*OpsBinding)
-	return b
-}
-
 // validateDispatch runs under the dispatch transaction's project lock,
 // before any node work. Verify resolved identities, never just host labels.
 func (b *OpsBinding) validateDispatch(ctx context.Context, tx *sql.Tx, project, actor, stackID string, targets []exec.Target) error {

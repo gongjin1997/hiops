@@ -1,4 +1,4 @@
-package engineering_test
+package observe_test
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/observe"
 )
 
@@ -28,7 +27,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {
 				t.Fatal(err)
 			}
-			svc := &engineering.Service{DB: db}
+			svc := &observe.Service{DB: db}
 			def := observe.CheckDefinition{
 				ID: "probe", EnvID: "env", Name: "probe", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorNode,
 				Attempts: 2, IntervalSeconds: 60, TimeoutSeconds: 2,
@@ -43,7 +42,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			defer stop()
 			done := make(chan error, 1)
 			go func() {
-				_, err := svc.RunNodeServiceCheck(runCtx, "env", "scheduler", def, nil, observe.TriggerPeriodic, "periodic")
+				_, err := svc.RunNodeCheck(runCtx, def, observe.NodeCheckOptions{Actor: "scheduler", TriggerType: observe.TriggerPeriodic, TriggerRef: "periodic"})
 				done <- err
 			}()
 			if tc.saved != 0 {
