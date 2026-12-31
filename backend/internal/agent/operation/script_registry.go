@@ -3,7 +3,6 @@ package operation
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -304,53 +303,29 @@ func (a *Runner) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, e
 	return &reg, nil
 }
 
-func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
-	wantType := agentproto.CanonicalScriptType(scriptType)
-	// The platform keeps one row per account, type and content, so the same
-	// content can be registered for several accounts, or for one account and
-	// for any account. A row for exactly the requested account wins.
-	var matched *agentproto.SignedScriptEntry
-	exact, tied := false, false
+// 同内容的其他登记不能替代平台选中的登记。脚本内容已在校验签名包时核对。
+func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, env, execUser string, binding agentproto.ScriptBinding) *agentproto.SignedScriptEntry {
 	for i := range reg.Scripts {
 		row := &reg.Scripts[i]
-		if row.Environment != env {
+		if row.Environment != env || row.ScriptID != binding.ScriptID {
 			continue
 		}
-		if row.ExecuteUser != "" && execUser != "" && row.ExecuteUser != execUser {
-			continue
+		if row.ScriptRevision != binding.ScriptRevision || row.Digest != binding.ScriptDigest ||
+			agentproto.CanonicalScriptType(row.ScriptType) != binding.ScriptType || row.ExecuteUser != "" && row.ExecuteUser != execUser {
+			break
 		}
-		if agentproto.CanonicalScriptType(row.ScriptType) != wantType {
-			continue
-		}
-		if row.Digest != digest {
-			continue
-		}
-		rowExact := row.ExecuteUser == execUser
-		switch {
-		case matched == nil || rowExact && !exact:
-			matched, exact, tied = row, rowExact, false
-		case rowExact == exact:
-			tied = true
-		}
+		return row
 	}
-	if tied {
-		return nil, nil, basicFileError("同一脚本内容登记了多个执行账号，请在作业中选择执行账号")
-	}
-	if matched == nil {
-		return nil, nil, nil
-	}
-	src := []byte(matched.Content)
-	sum := sha256.Sum256(src)
-	if hex.EncodeToString(sum[:]) != digest {
-		return nil, nil, basicFileError("节点脚本内容与已登记摘要不符")
-	}
-	return matched, src, nil
+	return nil
 }
 
 // resolveSignedScript finds a script in the platform-signed registry. Revoked and
 // unregistered scripts are refused; a miss first asks the platform for a newer registry,
 // so a script approved or revoked a moment ago takes effect at once.
-func (a *Runner) resolveSignedScript(ctx context.Context, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
+func (a *Runner) resolveSignedScript(ctx context.Context, env, execUser string, binding agentproto.ScriptBinding) (*agentproto.SignedScriptEntry, []byte, error) {
+	if !binding.Valid() {
+		return nil, nil, basicFileError("缺少有效的脚本登记编号、修订或摘要")
+	}
 	find := func() (*agentproto.SignedScriptEntry, []byte, error) {
 		if !a.HasSignedScriptCache() {
 			return nil, nil, nil
@@ -360,10 +335,16 @@ func (a *Runner) resolveSignedScript(ctx context.Context, env, execUser, scriptT
 		if err != nil {
 			return nil, nil, err
 		}
-		if slices.Contains(reg.RevokedDigests, digest) {
+		if reg.Revision < binding.ScriptRevision {
+			return nil, nil, nil
+		}
+		if slices.Contains(reg.RevokedDigests, binding.ScriptDigest) {
 			return nil, nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
 		}
-		return findSignedScriptInBundle(reg, env, execUser, scriptType, digest)
+		if row := findSignedScriptInBundle(reg, env, execUser, binding); row != nil {
+			return row, []byte(row.Content), nil
+		}
+		return nil, nil, nil
 	}
 	entry, src, err := find()
 	if entry != nil || err != nil {

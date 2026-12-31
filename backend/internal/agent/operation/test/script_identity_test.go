@@ -17,8 +17,8 @@ func TestRegisteredScriptAccountEnvironment(t *testing.T) {
 	src := `printf '%s\n' "$USER" "$LOGNAME" "$HOME" "$PWD"`
 	run := func(name string) (string, error) {
 		t.Helper()
-		a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "identity", ScriptName: "identity", Environment: "stage", ExecuteUser: name, ScriptType: "shell", Content: src})
-		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Environment: "stage", User: name, ScriptType: "shell", ScriptDigest: agentproto.ScriptContentDigest(src), Timeout: 10})
+		a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: "identity", ScriptName: "identity", Environment: "stage", ExecuteUser: name, ScriptType: "shell", Content: src})
+		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Environment: "stage", User: name, ScriptBinding: agentproto.BindScript("identity", 1, "shell", agentproto.ScriptContentDigest(src)), Timeout: 10})
 	}
 	cwd := current.HomeDir
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {

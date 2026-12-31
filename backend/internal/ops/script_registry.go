@@ -291,7 +291,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
- coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,'')
+ coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,''),registry_revision
  FROM ops_scripts
  WHERE environment_id=$1 ORDER BY registry_revision DESC, created_date DESC, id DESC`, envID)
 	if err != nil {
@@ -304,8 +304,9 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 	rawRevoked := make([]string, 0)
 	for rows.Next() {
 		var id, name, kind, content, storedDigest, execUser, status string
+		var revision int64
 		var rawRules []byte
-		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status); err != nil {
+		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status, &revision); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
 		if status == scriptread.Revoked {
@@ -320,7 +321,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		// Only explicitly approved scripts whose current content SHA-256 matches the
 		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
-		if status != scriptread.Approved || strings.TrimSpace(content) == "" {
+		if status != scriptread.Approved || id == "" || revision < 1 || strings.TrimSpace(content) == "" {
 			continue
 		}
 		digest := agentproto.ScriptContentDigest(content)
@@ -344,14 +345,15 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		seenEntryKey[dedupKey] = true
 		entries = append(entries, agentproto.SignedScriptEntry{
-			ScriptID:    id,
-			ScriptName:  name,
-			Environment: envID,
-			ExecuteUser: execUser,
-			ScriptType:  st,
-			Digest:      digest,
-			Content:     content,
-			Parameters:  paramRules,
+			ScriptID:       id,
+			ScriptRevision: revision,
+			ScriptName:     name,
+			Environment:    envID,
+			ExecuteUser:    execUser,
+			ScriptType:     st,
+			Digest:         digest,
+			Content:        content,
+			Parameters:     paramRules,
 		})
 	}
 	if err := rows.Err(); err != nil {

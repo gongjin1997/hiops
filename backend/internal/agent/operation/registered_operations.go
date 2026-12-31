@@ -55,23 +55,9 @@ func (a *Runner) RunRegisteredOperationForTest(ctx context.Context, w *agentprot
 }
 
 func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
-	signed, source, e := a.resolveSignedScript(ctx, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
+	signed, source, e := a.resolveSignedScript(ctx, w.Environment, w.User, w.ScriptBinding)
 	if e != nil {
 		return "", nil, e
-	}
-	// B01: If a newer product version bumped param_rules on the same script SHA-256,
-	// refresh the signed script registry once before rejecting on parameter-key mismatch.
-	if !paramKeysMatch(w.Parameters, signed.Parameters) && a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
-		if syncErr := a.SyncScriptRegistry(ctx); syncErr == nil && a.HasSignedScriptCache() {
-			if reg, lerr := a.loadSignedScriptRegistry(); lerr == nil {
-				if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
-					return "", nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
-				}
-				if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
-					signed, source = refreshed, refreshedSrc
-				}
-			}
-		}
 	}
 	cmd, message, runErr := a.runScript(ctx, signed, source, w.User, w.Parameters)
 	if cmd == nil {
@@ -175,16 +161,4 @@ func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptE
 	err := cmd.Run()
 	close(done)
 	return cmd, strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), err
-}
-
-func paramKeysMatch(got map[string]string, rules map[string]string) bool {
-	if len(got) != len(rules) {
-		return false
-	}
-	for k := range rules {
-		if _, ok := got[k]; !ok {
-			return false
-		}
-	}
-	return true
 }

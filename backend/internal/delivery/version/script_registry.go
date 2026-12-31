@@ -23,8 +23,8 @@ import (
 type scriptKey struct{ version, name string }
 
 type scriptLink struct {
-	id, digest string
-	reused     bool
+	id, digest, user string
+	reused           bool
 }
 
 type registryScript struct {
@@ -43,15 +43,15 @@ func scriptKind(kind string) string {
 // ResolveScript 优先使用产品、服务、版本在当前环境的绑定。未声明的检查才按环境登记名引用。
 func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, product, name string, check bool) (scriptread.Registration, error) {
 	missing := httpx.Rejection("服务脚本与当前环境的登记不一致，请核对产品版本和登记")
-	var id, declared, service, kind, digest string
+	var id, declared, service, kind, digest, user string
 	if key.VersionID != "" {
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(s.script_name,''),coalesce(s.service_name,''),coalesce(s.script_type,''),
- coalesce(lower(s.sha256),''),coalesce(l.ops_script_id,'')
+ coalesce(lower(s.sha256),''),coalesce(l.ops_script_id,''),coalesce(l.execute_user,'')
  FROM delivery_product_versions p
  LEFT JOIN delivery_version_scripts s ON s.version_id=p.id AND s.script_name=$3
  LEFT JOIN delivery_version_script_links l ON l.environment_id=$1 AND l.version_id=p.id AND l.script_name=s.script_name AND lower(l.sha256)=lower(s.sha256)
  WHERE p.id=$2 AND p.product=$4 AND p.`+readyVersion, env, key.VersionID, name, product).
-			Scan(&declared, &service, &kind, &digest, &id)
+			Scan(&declared, &service, &kind, &digest, &id, &user)
 		if errors.Is(err, sql.ErrNoRows) {
 			return scriptread.Registration{}, missing
 		}
@@ -79,7 +79,7 @@ func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, produc
 	if err != nil {
 		return scriptread.Registration{}, err
 	}
-	if declared == "" && row.Name != name || declared != "" && (row.Digest != digest || row.Kind != scriptKind(kind)) {
+	if declared == "" && row.Name != name || declared != "" && (row.Digest != digest || row.Kind != scriptKind(kind) || row.User != user) {
 		return scriptread.Registration{}, missing
 	}
 	return row, nil
@@ -105,12 +105,12 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var key scriptKey
 		var link scriptLink
-		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.reused); err != nil {
+		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.user, &link.reused); err != nil {
 			return err
 		}
 		links[key] = link
 		return nil
-	}, `SELECT version_id,script_name,ops_script_id,lower(sha256),reused_existing
+	}, `SELECT version_id,script_name,ops_script_id,lower(sha256),execute_user,reused_existing
  FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
 	if err != nil {
 		return nil, nil, err
@@ -184,7 +184,7 @@ func (r registryScript) matches(sc ScriptEntry, rules map[string]string) bool {
 }
 
 func (l scriptLink) matches(sc ScriptEntry, r registryScript) bool {
-	return l.id == r.id && strings.EqualFold(l.digest, sc.SHA256)
+	return l.id == r.id && l.user == r.user && strings.EqualFold(l.digest, sc.SHA256)
 }
 
 var invalidNameChar = regexp.MustCompile(`[^一-龥a-zA-Z0-9_.-]`)
@@ -252,7 +252,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 		return err
 	}
 	for _, pv := range versions {
-		var added, digests, ids pq.StringArray
+		var added, digests, ids, users pq.StringArray
 		var reused pq.BoolArray
 		registered := 0
 		seen := map[string]bool{}
@@ -297,6 +297,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			seen[digest] = true
 			digests = append(digests, digest)
 			ids = append(ids, row.id)
+			users = append(users, row.user)
 			reused = append(reused, reuse)
 			added = append(added, sc.Name)
 		}
@@ -308,8 +309,8 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			comment = "产品版本自动登记 " + pv.Product + "@" + pv.Version
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_links
- (environment_id,version_id,script_name,sha256,ops_script_id,reused_existing)
- SELECT $1,$2,* FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[])`, t.env, pv.ID, added, digests, ids, reused)
+ (environment_id,version_id,script_name,sha256,ops_script_id,execute_user,reused_existing)
+ SELECT $1,$2,* FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::boolean[])`, t.env, pv.ID, added, digests, ids, users, reused)
 		if err := store.RequireRows(result, err, len(added)); err != nil {
 			return err
 		}

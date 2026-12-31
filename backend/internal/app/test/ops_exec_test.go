@@ -201,7 +201,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		Revision:   99,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
+			{ScriptRevision: 1, ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
 		},
 	}
 	if err := agentproto.SignScriptRegistry(&forgedBundle, forgedMac.Sum(nil)); err != nil {
@@ -221,7 +221,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
 			{
-				ScriptID:    created.ID,
+				ScriptRevision: 1, ScriptID: created.ID,
 				ScriptName:  created.Name,
 				Environment: "staging",
 				ExecuteUser: currentUser.Username,

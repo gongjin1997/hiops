@@ -300,7 +300,7 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	if wantUser == "" {
 		wantUser = w.User
 	}
-	signed, source, policyErr := a.resolveSignedScript(ctx, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
+	signed, source, policyErr := a.resolveSignedScript(ctx, w.Environment, wantUser, spec.ScriptBinding)
 	if policyErr != nil {
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = policyErr.Error()
@@ -378,7 +378,7 @@ func validServiceCheckWireFields(fields map[string]json.RawMessage) bool {
 		case "checkId", "checkName", "checkType", "method", "url", "headers",
 			"expectStatusMin", "expectStatusMax", "expectBodyContains",
 			"host", "port", "processName", "processPattern", "minInstances",
-			"scriptType", "scriptDigest", "scriptUser", "scriptArgs", "expectExitCode",
+			"scriptId", "scriptRevision", "scriptType", "scriptDigest", "scriptUser", "scriptArgs", "expectExitCode",
 			"filePath", "fileSha256", "timeoutSeconds", "deadline":
 		default:
 			return false

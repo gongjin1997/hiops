@@ -26,7 +26,7 @@ func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, job, scriptID s
 	case err != nil:
 		return nil, err
 	}
-	if work.ScriptDigest == "" {
+	if work.ScriptID != scriptID || !work.ScriptBinding.Valid() {
 		return nil, BasicInvalid("请选择已登记的脚本")
 	}
 	names := make([]string, len(targets))

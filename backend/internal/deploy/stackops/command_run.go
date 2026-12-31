@@ -62,38 +62,21 @@ func (s *Service) runStackCommand(
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已登记状态("+chosen.ScriptStatus+")，无法执行")
 		return
 	}
-	var (
-		scriptType     string
-		scriptContent  string
-		scriptStatus   string
-		storedDigest   string
-		scriptExecUser string
-		paramRulesRaw  []byte
-		registryRev    int64
-	)
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(nullif(lower(btrim(type)),''),'shell'),coalesce(content,''),script_status,
-sha256,execute_user,param_rules,registry_revision
-		FROM ops_scripts WHERE environment_id=$1 AND id=$2 FOR SHARE`, project, chosen.ScriptID).
-		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest, &scriptExecUser, &paramRulesRaw, &registryRev)
+	script, err := scriptread.ByID(ctx, tx, project, chosen.ScriptID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
+		return
+	}
+	if rejection, ok := errors.AsType[httpx.Rejection](err); ok {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的"+rejection.Error()+"，无法执行")
 		return
 	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if scriptStatus != scriptread.Approved || registryRev < 1 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
-		return
-	}
-	actualDigest := store.SHA256Hex([]byte(scriptContent))
-	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与登记时不一致，无法执行")
-		return
-	}
 	user := strings.TrimSpace(chosen.ExecUser)
-	if user == "" || user != strings.TrimSpace(scriptExecUser) {
+	if user == "" || user != script.User {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "脚本登记的执行账号已变化，请在模板里重新保存运维配置")
 		return
 	}
@@ -102,16 +85,16 @@ sha256,execute_user,param_rules,registry_revision
 		httpx.InternalError(w, err)
 		return
 	}
-	resolvedParams, paramErrMsg := resolveCommandParams(bound.ID, chosen.ParamMappings, sharedParams, paramRulesRaw)
+	resolvedParams, paramErrMsg := resolveCommandParams(bound.ID, chosen.ParamMappings, sharedParams, script.Rules)
 	if paramErrMsg != "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, paramErrMsg)
 		return
 	}
 	jobID := store.UID()
 	work := agentproto.OperationWork{
-		User: user, ScriptType: scriptType, ScriptDigest: actualDigest, Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
+		User: user, ScriptBinding: script.Binding(), Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
 	}
-	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, scriptContent, work)
+	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, script.Content, work)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -235,7 +218,8 @@ t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
    AND n.address=t.address
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE j.environment_id=$2 AND j.id=$1 AND j.run_id IS NULL AND j.kind='runscript' AND j.name=$3
-   AND j.parameters->>'scriptDigest'=j.digest
+   AND j.parameters->>'scriptDigest'=j.digest AND j.parameters->>'scriptId'=x.id
+   AND j.parameters->>'scriptRevision'=x.registry_revision::text
    AND (SELECT count(*) FROM ops_job_targets WHERE environment_id=j.environment_id AND job=j.id)=$6
 AND (SELECT count(DISTINCT node_name) FROM ops_job_targets WHERE environment_id=j.environment_id AND job=j.id)=$6
  ORDER BY t.node_name COLLATE "C", t.id`

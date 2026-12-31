@@ -33,6 +33,23 @@ const (
 // MaxHTTPCheckBodyBytes 是平台和节点检查共用的响应读取上限。
 const MaxHTTPCheckBodyBytes = 256 << 10
 
+// ScriptBinding 固定任务对应的单条脚本登记，和整个节点登记包的修订分开。
+type ScriptBinding struct {
+	ScriptID       string `json:"scriptId,omitempty"`
+	ScriptRevision int64  `json:"scriptRevision,omitempty"`
+	ScriptType     string `json:"scriptType,omitempty"`
+	ScriptDigest   string `json:"scriptDigest,omitempty"`
+}
+
+func BindScript(id string, revision int64, kind, digest string) ScriptBinding {
+	return ScriptBinding{ScriptID: id, ScriptRevision: revision, ScriptType: CanonicalScriptType(kind), ScriptDigest: digest}
+}
+
+func (b ScriptBinding) Valid() bool {
+	return b.ScriptID != "" && len(b.ScriptID) <= 128 && b.ScriptRevision > 0 &&
+		(b.ScriptType == "shell" || b.ScriptType == "python") && sha256HexPattern.MatchString(b.ScriptDigest)
+}
+
 type ServiceCheckWork struct {
 	CheckID            string            `json:"checkId,omitempty"`
 	CheckName          string            `json:"checkName,omitempty"`
@@ -48,15 +65,14 @@ type ServiceCheckWork struct {
 	ProcessName        string            `json:"processName,omitempty"`
 	ProcessPattern     string            `json:"processPattern,omitempty"`
 	MinInstances       int               `json:"minInstances,omitempty"`
-	ScriptType         string            `json:"scriptType,omitempty"`
-	ScriptDigest       string            `json:"scriptDigest,omitempty"`
-	ScriptUser         string            `json:"scriptUser,omitempty"`
-	ScriptArgs         map[string]string `json:"scriptArgs,omitempty"`
-	ExpectExitCode     *int              `json:"expectExitCode,omitempty"`
-	FilePath           string            `json:"filePath,omitempty"`
-	FileSHA256         string            `json:"fileSha256,omitempty"`
-	TimeoutSeconds     int               `json:"timeoutSeconds,omitempty"`
-	Deadline           time.Time         `json:"deadline,omitzero"`
+	ScriptBinding
+	ScriptUser     string            `json:"scriptUser,omitempty"`
+	ScriptArgs     map[string]string `json:"scriptArgs,omitempty"`
+	ExpectExitCode *int              `json:"expectExitCode,omitempty"`
+	FilePath       string            `json:"filePath,omitempty"`
+	FileSHA256     string            `json:"fileSha256,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	Deadline       time.Time         `json:"deadline,omitzero"`
 }
 
 type ServiceCheckResult struct {
@@ -111,13 +127,7 @@ func (w ServiceCheckWork) Valid() bool {
 		}
 		return w.MinInstances >= 0 && w.MinInstances <= 1000
 	case "script":
-		switch w.ScriptType {
-		case "shell", "sh", "python", "python3":
-		default:
-			return false
-		}
-		decoded, err := hex.DecodeString(w.ScriptDigest)
-		if err != nil || len(decoded) != sha256.Size || strings.ToLower(w.ScriptDigest) != w.ScriptDigest {
+		if !w.ScriptBinding.Valid() {
 			return false
 		}
 		if w.ExpectExitCode != nil && (*w.ExpectExitCode < 0 || *w.ExpectExitCode > 255) {
@@ -185,11 +195,10 @@ type OperationWork struct {
 	Backup        bool               `json:"backup,omitempty"`
 	User          string             `json:"user,omitempty"`
 	Group         string             `json:"group,omitempty"`
-	ScriptDigest  string             `json:"scriptDigest,omitempty"`
-	ScriptType    string             `json:"scriptType,omitempty"`
-	ServiceCheck  *ServiceCheckWork  `json:"serviceCheck,omitempty"`
-	Parameters    map[string]string  `json:"parameters,omitempty"`
-	Timeout       int                `json:"timeout"`
+	ScriptBinding
+	ServiceCheck *ServiceCheckWork `json:"serviceCheck,omitempty"`
+	Parameters   map[string]string `json:"parameters,omitempty"`
+	Timeout      int               `json:"timeout"`
 }
 
 type OperationHeartbeatResponse struct {

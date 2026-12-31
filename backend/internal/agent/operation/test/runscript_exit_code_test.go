@@ -47,19 +47,19 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	sleepSrc := "sleep 5\n"
 	entries := []agentproto.SignedScriptEntry{
 		{
-			ScriptID: "s-ok", ScriptName: "ok", Environment: "prod",
+			ScriptRevision: 1, ScriptID: "s-ok", ScriptName: "ok", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(okSrc), Content: okSrc,
 			Parameters: map[string]string{},
 		},
 		{
-			ScriptID: "s-42", ScriptName: "fail42", Environment: "prod",
+			ScriptRevision: 1, ScriptID: "s-42", ScriptName: "fail42", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(fail42Src), Content: fail42Src,
 			Parameters: map[string]string{},
 		},
 		{
-			ScriptID: "s-sleep", ScriptName: "sleep", Environment: "prod",
+			ScriptRevision: 1, ScriptID: "s-sleep", ScriptName: "sleep", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(sleepSrc), Content: sleepSrc,
 			Parameters: map[string]string{},
@@ -112,8 +112,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	// 1. Normal exit 0 -> Success=true, ExitCode=0.
 	resOK, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
 		Kind: "runscript", Environment: "prod",
-		User: currentUser.Username, ScriptType: "shell",
-		ScriptDigest: entries[0].Digest, Timeout: 10,
+		User: currentUser.Username, ScriptBinding: agentproto.BindScript(entries[0].ScriptID, 1, "shell", entries[0].Digest), Timeout: 10,
 	})
 	if !resOK.Success || resOK.Canceled || resOK.ExitCode == nil || *resOK.ExitCode != 0 {
 		t.Fatalf("exit 0 result = %+v, want Success=true ExitCode=0", resOK)
@@ -122,8 +121,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	// 2. Normal exit 42 -> Success=false, ExitCode=42.
 	res42, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
 		Kind: "runscript", Environment: "prod",
-		User: currentUser.Username, ScriptType: "shell",
-		ScriptDigest: entries[1].Digest, Timeout: 10,
+		User: currentUser.Username, ScriptBinding: agentproto.BindScript(entries[1].ScriptID, 1, "shell", entries[1].Digest), Timeout: 10,
 	})
 	if res42.Success || res42.Canceled || res42.ExitCode == nil || *res42.ExitCode != 42 {
 		t.Fatalf("exit 42 result = %+v, want Success=false ExitCode=42", res42)
@@ -134,8 +132,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	defer cancelTimeout()
 	resTimeout, _ := a.ApplyBasicOperation(tctx, &agentproto.OperationWork{
 		Kind: "runscript", Environment: "prod",
-		User: currentUser.Username, ScriptType: "shell",
-		ScriptDigest: entries[2].Digest, Timeout: 1,
+		User: currentUser.Username, ScriptBinding: agentproto.BindScript(entries[2].ScriptID, 1, "shell", entries[2].Digest), Timeout: 1,
 	})
 	if resTimeout.Success || resTimeout.Canceled || resTimeout.ExitCode != nil {
 		t.Fatalf("timeout result = %+v, want Success=false ExitCode=nil", resTimeout)
@@ -149,8 +146,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	}()
 	resCancel, _ := a.ApplyBasicOperation(cctx, &agentproto.OperationWork{
 		Kind: "runscript", Environment: "prod",
-		User: currentUser.Username, ScriptType: "shell",
-		ScriptDigest: entries[2].Digest, Timeout: 5,
+		User: currentUser.Username, ScriptBinding: agentproto.BindScript(entries[2].ScriptID, 1, "shell", entries[2].Digest), Timeout: 5,
 	})
 	if resCancel.Success || !resCancel.Canceled || resCancel.ExitCode != nil {
 		t.Fatalf("cancel result = %+v, want Canceled=true ExitCode=nil", resCancel)
@@ -159,8 +155,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	// 5. Unregistered / never started -> Success=false, ExitCode MUST be nil.
 	resUnreg, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
 		Kind: "runscript", Environment: "prod",
-		User: currentUser.Username, ScriptType: "shell",
-		ScriptDigest: agentproto.ScriptContentDigest("not-registered"), Timeout: 5,
+		User: currentUser.Username, ScriptBinding: agentproto.BindScript("unknown", 1, "shell", agentproto.ScriptContentDigest("not-registered")), Timeout: 5,
 	})
 	if resUnreg.Success || resUnreg.Canceled || resUnreg.ExitCode != nil {
 		t.Fatalf("unregistered result = %+v, want Success=false ExitCode=nil", resUnreg)

@@ -112,7 +112,7 @@ func Dispatch(ctx context.Context, db *sql.DB, kind string, r execution.Dispatch
 	n := targets[0]
 	b := binding{r.RunID, r.StepID, r.TargetID, r.TargetKey, r.IdempotencyKey, store.UID(), store.UID()}
 	fp := b.fingerprint(p)
-	params, _ := json.Marshal(agentproto.OperationWork{User: p.User, Timeout: p.Timeout, ScriptType: "shell", ScriptDigest: p.Digest})
+	params, _ := json.Marshal(agentproto.OperationWork{User: p.User, Timeout: p.Timeout, ScriptBinding: agentproto.BindScript(p.ScriptID, p.Revision, "shell", p.Digest)})
 	if !one(ctx, tx, `INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,$2,$3,'runscript',$4,$5,'execution-kernel',$6,$7,clock_timestamp()+make_interval(secs=>$8))`, r.EnvID,
 		b.Job, "kernel:"+kind, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
@@ -169,7 +169,7 @@ func Claim(ctx context.Context, tx *sql.Tx, key, env, node, host, id, job, fp st
 	if err != nil || nodes[0].NodeID != node {
 		return no, false
 	}
-	work := agentproto.OperationWork{User: p.User, ScriptType: "shell", ScriptDigest: p.Digest, Timeout: p.Timeout}
+	work := agentproto.OperationWork{User: p.User, ScriptBinding: agentproto.BindScript(p.ScriptID, p.Revision, "shell", p.Digest), Timeout: p.Timeout}
 	if len(p.Password) > 0 {
 		pass, err := keyring.OpenCredential(key, p.CredentialOwner, p.Password)
 		if err != nil || !ValidPassword(pass) || re == nil || !re.MatchString(pass) {

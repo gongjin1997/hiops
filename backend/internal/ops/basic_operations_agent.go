@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 )
 
@@ -185,11 +186,16 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 	}
+	var binding *agentproto.ScriptBinding
+	user := work.User
 	switch {
 	case kind == agentproto.CheckKind:
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
 			finish(agentproto.OperationResult{Message: "服务检查作业参数无效"})
 			return
+		}
+		if work.ServiceCheck.CheckType == "script" {
+			binding, user = &work.ServiceCheck.ScriptBinding, work.ServiceCheck.ScriptUser
 		}
 		work.ServiceCheck.Deadline = deadline.UTC()
 		work = agentproto.OperationWork{Timeout: work.Timeout, User: work.User, ServiceCheck: work.ServiceCheck}
@@ -208,6 +214,20 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 		kind = agentproto.CollectionKind
+	case kind == "runscript":
+		binding = &work.ScriptBinding
+	}
+	// 主机内置动作在 Claim 中单独核对。普通命令与检查在排队期间可能被修改或撤销。
+	if binding != nil {
+		row, err := scriptread.ByID(ctx, tx, a.project, binding.ScriptID)
+		if _, invalid := errors.AsType[httpx.Rejection](err); err != nil && !invalid && !errors.Is(err, sql.ErrNoRows) {
+			httpx.AgentPollError(w, r, err)
+			return
+		}
+		if err != nil || *binding != row.Binding() || row.User != "" && user != row.User {
+			finish(agentproto.OperationResult{Message: "排队期间脚本登记已变化，请核对后重新执行"})
+			return
+		}
 	}
 	work.ID, work.Kind, work.Environment, work.SHA256, work.Size = id, kind, a.project, digest, size
 	work.Lease, e = release.RandomReleaseLease()

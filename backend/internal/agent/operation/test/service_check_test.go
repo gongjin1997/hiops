@@ -43,8 +43,10 @@ func TestServiceCheckProtoValidation(t *testing.T) {
 		{name: "invalid tcp port", work: agentproto.ServiceCheckWork{CheckType: "tcp", Host: "127.0.0.1", Port: 70000}, ok: false},
 		{name: "valid process", work: agentproto.ServiceCheckWork{CheckType: "process", ProcessName: "nginx", MinInstances: 1}, ok: true},
 		{name: "empty process", work: agentproto.ServiceCheckWork{CheckType: "process"}, ok: false},
-		{name: "valid script", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptType: "shell", ScriptDigest: validDigest}, ok: true},
-		{name: "bad script digest", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptType: "shell", ScriptDigest: "not-hex"}, ok: false},
+		{name: "valid script", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: agentproto.BindScript("check", 1, "shell", validDigest)}, ok: true},
+		{name: "missing registration", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: agentproto.BindScript("", 1, "shell", validDigest)}, ok: false},
+		{name: "missing revision", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: agentproto.BindScript("check", 0, "shell", validDigest)}, ok: false},
+		{name: "bad script digest", work: agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: agentproto.BindScript("check", 1, "shell", "not-hex")}, ok: false},
 		{name: "unknown type", work: agentproto.ServiceCheckWork{CheckType: "dns"}, ok: false},
 	}
 	for _, tc := range cases {
@@ -228,7 +230,7 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	}
 	scriptBody := "#!/bin/sh\necho \"ok-$SVC\"\nexit ${WANT_CODE}\n"
 	digest := agentproto.ScriptContentDigest(scriptBody)
-	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "check", ScriptName: "check", Environment: "prod",
+	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: "check", ScriptName: "check", Environment: "prod",
 		ExecuteUser: cur.Username, ScriptType: "shell", Content: scriptBody,
 		Parameters: map[string]string{"SVC": `[a-z0-9-]+`, "WANT_CODE": `[0-9]+`}})
 	zero := 0
@@ -240,8 +242,7 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 		ServiceCheck: &agentproto.ServiceCheckWork{
 			CheckID:        "script-ok",
 			CheckType:      "script",
-			ScriptType:     "shell",
-			ScriptDigest:   digest,
+			ScriptBinding:  agentproto.BindScript("check", 1, "shell", digest),
 			ScriptUser:     cur.Username,
 			ScriptArgs:     map[string]string{"SVC": "api", "WANT_CODE": "0"},
 			ExpectExitCode: &zero,
@@ -261,8 +262,7 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 		ServiceCheck: &agentproto.ServiceCheckWork{
 			CheckID:        "script-fail",
 			CheckType:      "script",
-			ScriptType:     "shell",
-			ScriptDigest:   digest,
+			ScriptBinding:  agentproto.BindScript("check", 1, "shell", digest),
 			ScriptUser:     cur.Username,
 			ScriptArgs:     map[string]string{"SVC": "api", "WANT_CODE": "2"},
 			ExpectExitCode: &zero,
@@ -282,8 +282,7 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 		ServiceCheck: &agentproto.ServiceCheckWork{
 			CheckID:        "script-unreg",
 			CheckType:      "script",
-			ScriptType:     "shell",
-			ScriptDigest:   strings.Repeat("b", 64),
+			ScriptBinding:  agentproto.BindScript("check", 1, "shell", strings.Repeat("b", 64)),
 			ScriptUser:     cur.Username,
 			ScriptArgs:     map[string]string{"SVC": "api", "WANT_CODE": "0"},
 			TimeoutSeconds: 5,

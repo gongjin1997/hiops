@@ -16,6 +16,11 @@ import (
 type Registration struct {
 	ID, Name, Kind, User, Digest, Content string
 	Rules                                 []byte
+	Revision                              int64
+}
+
+func (r Registration) Binding() agentproto.ScriptBinding {
+	return agentproto.BindScript(r.ID, r.Revision, r.Kind, r.Digest)
 }
 
 const ErrContentChanged httpx.Rejection = "脚本内容与登记时不一致"
@@ -65,7 +70,7 @@ func ByID(ctx context.Context, tx *sql.Tx, env, id string) (Registration, error)
 
 func lookup(ctx context.Context, db store.Queryer, env, id string, lock bool) (Registration, error) {
 	query := `SELECT id,script_name,coalesce(type,'shell'),execute_user,lower(sha256),
- CASE WHEN id=$2 THEN content END,CASE WHEN id=$2 THEN param_rules END,script_status
+ CASE WHEN id=$2 THEN content END,CASE WHEN id=$2 THEN param_rules END,script_status,registry_revision
  FROM ops_scripts WHERE environment_id=$1 AND (lower(sha256),execute_user)=
  (SELECT lower(sha256),execute_user FROM ops_scripts WHERE environment_id=$1 AND id=$2)
  ORDER BY registry_revision DESC,created_date DESC,id DESC`
@@ -82,7 +87,7 @@ func lookup(ctx context.Context, db store.Queryer, env, id string, lock bool) (R
 		var row Registration
 		var status string
 		var content sql.NullString
-		if err := rows.Scan(&row.ID, &row.Name, &row.Kind, &row.User, &row.Digest, &content, &row.Rules, &status); err != nil {
+		if err := rows.Scan(&row.ID, &row.Name, &row.Kind, &row.User, &row.Digest, &content, &row.Rules, &status, &row.Revision); err != nil {
 			return Registration{}, err
 		}
 		row.Kind = agentproto.CanonicalScriptType(row.Kind)
@@ -100,6 +105,8 @@ func lookup(ctx context.Context, db store.Queryer, env, id string, lock bool) (R
 			return Registration{}, ErrContentChanged
 		case row.Kind != "shell" && row.Kind != "python":
 			return Registration{}, httpx.Rejection("登记的脚本类型无效")
+		case row.Revision < 1:
+			return Registration{}, httpx.Rejection("脚本登记修订号无效")
 		case seen[row.Kind]:
 			return Registration{}, httpx.Rejection("该摘要对应的当前登记已变化，请重新选择脚本")
 		default:

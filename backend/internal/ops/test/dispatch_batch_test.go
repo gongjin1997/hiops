@@ -28,7 +28,7 @@ SELECT n.id,n.environment_id,n.name,1,jsonb_build_array(s.sha256) FROM node_agen
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	work := agentproto.OperationWork{ScriptDigest: agentproto.ScriptContentDigest("example")}
+	work := agentproto.OperationWork{ScriptBinding: agentproto.BindScript("example", 1, "shell", agentproto.ScriptContentDigest("example"))}
 	t.Run("invalid batch leaves no targets", func(t *testing.T) {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -79,7 +79,7 @@ UPDATE ops_node_script_sync SET node_name='renamed' WHERE node_id='node-3'`)
 				t.Fatalf("accepted unregistered %s by content", id)
 			}
 		}
-		if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "job", "example", targets, agentproto.OperationWork{ScriptDigest: agentproto.ScriptContentDigest("different")}); err == nil {
+		if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "job", "example", targets, agentproto.OperationWork{ScriptBinding: agentproto.BindScript("example", 1, "shell", agentproto.ScriptContentDigest("different"))}); err == nil {
 			t.Fatal("accepted stale digest")
 		}
 		if err := dispatch(); err != nil {

@@ -349,8 +349,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	planExec(t, env, `INSERT INTO delivery_product_versions (id,product,version,manifest_sha256) VALUES('v-health','sample','v1','manifest')`)
 	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,sha256)
  SELECT 'check','v-health','health','api',sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
-	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,reused_existing)
- SELECT $1,version_id,script_name,sha256,'health',true FROM delivery_version_scripts WHERE id='check'`, h.EnvID)
+	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,execute_user,reused_existing)
+ SELECT $1,version_id,script_name,sha256,'health','',true FROM delivery_version_scripts WHERE id='check'`, h.EnvID)
 	verify := func(product, service, envID string, ok bool) {
 		t.Helper()
 		tx, err := env.BeginTx(ctx, nil)
@@ -365,6 +365,9 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		}
 	}
 	verify("sample", "api", h.EnvID, true)
+	planExec(t, env, `UPDATE ops_scripts SET execute_user='changed' WHERE environment_id=$1 AND id='health'`, h.EnvID)
+	verify("sample", "api", h.EnvID, false)
+	planExec(t, env, `UPDATE ops_scripts SET execute_user='' WHERE environment_id=$1 AND id='health'`, h.EnvID)
 	verify("another", "api", h.EnvID, false)
 	verify("sample", "gateway", h.EnvID, false)
 	verify("sample", "api", "main", false)

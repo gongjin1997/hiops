@@ -97,7 +97,7 @@ func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error
 		if !ok || s.User != "" && s.User != c.ExecuteUser || len(ScriptParamProblems(s.Rules, c.ScriptArgs, false)) > 0 {
 			return "", ErrCheckConfig
 		}
-		if !(agentproto.ServiceCheckWork{CheckType: observe.CheckTypeScript, ScriptType: s.Kind, ScriptUser: c.ExecuteUser, ScriptDigest: s.Digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
+		if !(agentproto.ServiceCheckWork{CheckType: observe.CheckTypeScript, ScriptBinding: agentproto.BindScript(c.ScriptID, s.Revision, s.Kind, s.Digest), ScriptUser: c.ExecuteUser, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
 			return "", ErrCheckConfig
 		}
 	}

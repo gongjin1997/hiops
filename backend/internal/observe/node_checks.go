@@ -121,8 +121,7 @@ func (def CheckDefinition) NodeWork(script scriptread.Registration) (*agentproto
 			}
 			work.ScriptUser = script.User
 		}
-		work.ScriptType = script.Kind
-		work.ScriptDigest = script.Digest
+		work.ScriptBinding = script.Binding()
 	}
 	if !work.Valid() {
 		return nil, errors.New("节点侧检查参数校验未通过")

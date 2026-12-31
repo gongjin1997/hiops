@@ -53,7 +53,7 @@ func validCollectionWork(w *agentproto.OperationWork) bool {
 		transport.SafeComponent(w.Environment, 128) &&
 		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionSelection(w.Path, w.Collection, true) && w.Timeout > 0 && w.Timeout <= 120 &&
 		w.StageArtifact == nil && w.ServiceCheck == nil && w.Parameters == nil &&
-		w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.Backup && w.Size == 0 && w.SHA256 == ""
+		w.ScriptBinding == (agentproto.ScriptBinding{}) && w.Group == "" && w.Mode == 0 && !w.Backup && w.Size == 0 && w.SHA256 == ""
 }
 
 func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationWork) error {

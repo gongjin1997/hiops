@@ -124,6 +124,7 @@ CREATE TABLE delivery_version_script_links (
  script_name text NOT NULL,
  sha256 text NOT NULL,
  ops_script_id text NOT NULL CHECK (ops_script_id <> ''),
+ execute_user text NOT NULL,
  reused_existing boolean NOT NULL,
  PRIMARY KEY (environment_id, version_id, script_name),
  FOREIGN KEY (version_id, script_name) REFERENCES delivery_version_scripts (version_id, script_name) ON DELETE CASCADE

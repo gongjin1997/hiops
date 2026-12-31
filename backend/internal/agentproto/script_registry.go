@@ -44,14 +44,15 @@ var (
 
 // SignedScriptEntry describes one platform-approved script cached on a hiops-agent node.
 type SignedScriptEntry struct {
-	ScriptID    string            `json:"scriptId"`
-	ScriptName  string            `json:"scriptName"`
-	Environment string            `json:"environment"`
-	ExecuteUser string            `json:"executeUser,omitempty"`
-	ScriptType  string            `json:"scriptType"`
-	Digest      string            `json:"sha256"`
-	Content     string            `json:"content"`
-	Parameters  map[string]string `json:"parameters,omitempty"`
+	ScriptRevision int64             `json:"scriptRevision"`
+	ScriptID       string            `json:"scriptId"`
+	ScriptName     string            `json:"scriptName"`
+	Environment    string            `json:"environment"`
+	ExecuteUser    string            `json:"executeUser,omitempty"`
+	ScriptType     string            `json:"scriptType"`
+	Digest         string            `json:"sha256"`
+	Content        string            `json:"content"`
+	Parameters     map[string]string `json:"parameters,omitempty"`
 }
 
 // SignedScriptRegistry is the signed bundle of approved scripts distributed to a hiops-agent.
@@ -320,7 +321,12 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 		}
 		revokedSet[d] = true
 	}
+	seen := make(map[string]bool, len(reg.Scripts))
 	for _, entry := range reg.Scripts {
+		if entry.ScriptID == "" || entry.ScriptRevision <= 0 || seen[entry.ScriptID] {
+			return errors.New("节点脚本登记编号或修订号无效")
+		}
+		seen[entry.ScriptID] = true
 		st := CanonicalScriptType(entry.ScriptType)
 		if st != "shell" && st != "python" {
 			return errors.New("节点脚本登记缓存包含不支持的脚本类型")

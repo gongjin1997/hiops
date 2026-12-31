@@ -246,11 +246,10 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	}
 
 	work := agentproto.OperationWork{
-		User:         execUser,
-		Timeout:      timeout,
-		ScriptType:   script.Kind,
-		ScriptDigest: digest,
-		Parameters:   workParams,
+		User:          execUser,
+		Timeout:       timeout,
+		ScriptBinding: script.Binding(),
+		Parameters:    workParams,
 	}
 	fpSum := sha256.Sum256([]byte("kernel:" + req.RunID + ":" + req.StepID + ":" + host + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])

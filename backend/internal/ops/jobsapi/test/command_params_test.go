@@ -12,15 +12,19 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 const jobBase = "/api/v1/environments/main"
@@ -528,4 +532,66 @@ func TestCommandParamsContract(t *testing.T) {
 			t.Fatal("projection")
 		}
 	}
+}
+
+// 排队到领取之间换了登记规则或撤销脚本，旧任务都不能被节点取走。
+func TestScriptClaimRegistrationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	peer := newPeer(t, h, "queued-script")
+	env := h.EnvID
+	var script ops.ScriptRecord
+	h.API("POST", "/api/v1/environments/"+env+"/ops/scripts", map[string]string{"scriptName": "queued", "type": "shell", "content": "echo ok"}, 201, &script)
+	dispatcher, ok := h.Server.Execution.Registry.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	input, err := json.Marshal(map[string]string{"scriptId": script.ID, "scriptDigest": script.Digest, "scriptName": "queued", "scriptType": "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := func(run string) {
+		t.Helper()
+		res, err := dispatcher.Dispatch(ctx, execution.DispatchRequest{RunID: run, EnvID: env, TargetKey: peer.host, StepKey: execution.StepOpsCommand, StepInput: input})
+		if err != nil || res.Done || res.ExternalRef == "" {
+			t.Fatalf("queue failed: %+v %v", res, err)
+		}
+	}
+	rejected := func(expected int) {
+		t.Helper()
+		if peer.claimAs(t, peer.headers()) != nil {
+			t.Fatal("outdated registration reached the node")
+		}
+		var count int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets WHERE environment_id=$1 AND status='fail' AND receipt->>'message' LIKE '%登记已变化%'`, env).Scan(&count); err != nil || count != expected {
+			t.Fatalf("missing failure receipt: count=%d err=%v", count, err)
+		}
+	}
+	dispatch("stale")
+	jobSQL(t, h.DB, `UPDATE ops_scripts SET registry_revision=registry_revision+1 WHERE environment_id=$1 AND id=$2`, env, script.ID)
+	rejected(1)
+	dispatch("current")
+	work := peer.claimAs(t, peer.headers())
+	if work == nil || work.ScriptID != script.ID || work.ScriptRevision != script.Revision+1 || work.ScriptDigest != script.Digest {
+		t.Fatalf("unexpected script registration on claim, initial revision %d", script.Revision)
+	}
+
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	nodes, err := execpkg.ResolveTargetsTx(ctx, tx, env, []execpkg.Target{{HostName: peer.host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: work.ScriptBinding, TimeoutSeconds: 15}
+	if _, err := execpkg.QueueNodeChecksTx(ctx, tx, env, execpkg.NodeCheck{Name: "version check", Actor: "test", Origin: "claim", Spec: spec}, nodes); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	jobSQL(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND id=$2`, env, script.ID)
+	rejected(2)
 }

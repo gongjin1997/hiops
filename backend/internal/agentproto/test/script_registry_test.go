@@ -36,7 +36,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 		RevokedDigests: []string{revokedDigest},
 		Scripts: []agentproto.SignedScriptEntry{
 			{
-				ScriptID:   "s1",
+				ScriptRevision: 1, ScriptID: "s1",
 				ScriptName: "health-check",
 				ScriptType: "shell",
 				Content:    "echo ok\n",
@@ -52,6 +52,14 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 	}
 	if err := agentproto.VerifyScriptRegistry(reg, "node-1", keyV1, 1); err != nil {
 		t.Fatalf("verify valid registry failed: %v", err)
+	}
+
+	for _, invalid := range []agentproto.SignedScriptEntry{reg.Scripts[0], {ScriptID: "other", ScriptRevision: 0, ScriptType: "shell", Content: reg.Scripts[0].Content, Digest: reg.Scripts[0].Digest}} {
+		duplicate := *reg
+		duplicate.Scripts = []agentproto.SignedScriptEntry{reg.Scripts[0], invalid}
+		if err := agentproto.SignScriptRegistry(&duplicate, keyV1); err == nil && agentproto.VerifyScriptRegistry(&duplicate, "node-1", keyV1, 1) == nil {
+			t.Fatal("accepted duplicate registration or invalid revision")
+		}
 	}
 
 	// Reject wrong node ID.
@@ -189,7 +197,7 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		IssuedAt:       time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
 		RevokedDigests: []string{digest},
 		Scripts: []agentproto.SignedScriptEntry{{
-			ScriptID:   "s-conflict",
+			ScriptRevision: 1, ScriptID: "s-conflict",
 			ScriptName: "conflict-demo",
 			ScriptType: "shell",
 			Digest:     digest,
@@ -213,7 +221,7 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		Revision:   5,
 		IssuedAt:   time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
 		Scripts: []agentproto.SignedScriptEntry{{
-			ScriptID:   "s-mismatch",
+			ScriptRevision: 1, ScriptID: "s-mismatch",
 			ScriptName: "mismatch-demo",
 			ScriptType: "shell",
 			Digest:     strings.Repeat("a", 64),
