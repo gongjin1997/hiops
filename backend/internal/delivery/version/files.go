@@ -84,7 +84,7 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 				visible := serviceParameters(m.Parameters, svc.Name, "container")
 				for key := range parameterKeys(data) {
 					if _, ok := visible[key]; !ok {
-						return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 引用了 %s，请在 manifest-v2.json 中为容器声明参数", svc.Name, ref.path, key))
+						return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 引用了 %s，请在版本参数中为容器声明参数（parameters.json 或 manifest-v2.json）", svc.Name, ref.path, key))
 					}
 				}
 				if _, err := ParseContainerManifest(content); err != nil {

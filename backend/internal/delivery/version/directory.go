@@ -21,6 +21,7 @@ import (
 
 const defaultManifest = "manifest-v2.json"
 const directoryTemplate = "template.json"
+const directoryParameters = "parameters.json"
 
 // 文件始终按清单解析。目录内已有清单时，读不到、内容有误或签名失效都不再猜测。
 func kitSource(root *os.Root, key string) (dir, file string, err error) {
@@ -40,6 +41,19 @@ func kitSource(root *os.Root, key string) (dir, file string, err error) {
 	return key, "", nil
 }
 
+// 标准目录只是清单的另一种输入方式。参数和检查共用整版读取预算，直接交给清单校验。
+func directoryArray[T any](root *os.Root, key, label string, remaining *int64, dest *[]T) error {
+	data, err := readKitText(root, key, *remaining)
+	if err != nil {
+		return err
+	}
+	*remaining -= int64(len(data))
+	if httpx.StrictJSON(bytes.NewReader(data), dest) != nil || *dest == nil {
+		return httpx.Rejection(fmt.Sprintf("%s 需要填写与清单一致的%s数组", key, label))
+	}
+	return nil
+}
+
 // 只处理结构确定的交付包。每个目录生成一个普通服务，仍由清单校验、登记和规划决定能否执行。
 func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, error) {
 	product, release := path.Base(path.Dir(dir)), path.Base(dir)
@@ -55,11 +69,17 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 	remaining := int64(maxVersionFileBytes)
 	for _, entry := range entries {
 		name := entry.Name()
+		if name == directoryParameters && entry.Type().IsRegular() {
+			if err := directoryArray(root, name, "参数", &remaining, &m.Parameters); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if name == directoryTemplate && shared {
 			continue
 		}
 		if !entry.IsDir() || !versionStrPattern.MatchString(name) {
-			return nil, httpx.Rejection("版本目录只放服务子目录和可选的 template.json，服务名使用字母、数字、点、短横线和下划线。其他布局请提供 manifest-v2.json")
+			return nil, httpx.Rejection("版本目录只放服务子目录和可选的 template.json、parameters.json，服务名使用字母、数字、点、短横线和下划线。其他布局请提供 manifest-v2.json")
 		}
 		items, err := fs.ReadDir(root.FS(), name)
 		if err != nil {
@@ -106,13 +126,8 @@ func (m *ManifestV2) addServiceFiles(root *os.Root, name string, items []fs.DirE
 		}
 		switch file {
 		case "checks.json":
-			data, err := readKitText(root, key, *remaining)
-			if err != nil {
+			if err := directoryArray(root, key, "检查项", remaining, &service.Checks); err != nil {
 				return err
-			}
-			*remaining -= int64(len(data))
-			if httpx.StrictJSON(bytes.NewReader(data), &service.Checks) != nil || service.Checks == nil {
-				return reject("checks.json 需要填写与清单 checks 字段一致的检查项数组")
 			}
 		case "init.sql":
 			service.SQLFile = key

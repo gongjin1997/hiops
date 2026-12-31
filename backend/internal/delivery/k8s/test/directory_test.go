@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,10 +30,18 @@ func TestDirectoryDeploymentTargetsPostgres(t *testing.T) {
 set -eu
 cd "$HIOPS_ARTIFACT_DIR"
 test "$(cat orders.jar)" = 'orders-demo-1'
+test "$SITE_NAME" = "orders-site"
+test "$JAVA_PROFILE" = "onsite"
+test -z "${IMAGE_TAG+x}"
 test ! -e %[1]q
 printf 'ready' >%[1]q
 `, marker)
 	root := sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
+		"parameters.json": `[
+           {"key":"SITE_NAME","scope":"environment","type":"string","required":true},
+           {"key":"JAVA_PROFILE","scope":"service","service":"api","targetKind":"host","type":"string","required":true},
+           {"key":"IMAGE_TAG","scope":"service","service":"api","targetKind":"container","type":"string","required":true}
+        ]`,
 		"orders-db/init.sql":     "CREATE TABLE delivery_probe AS SELECT 17 AS value;",
 		"orders-db/rollback.sql": "DROP TABLE delivery_probe;",
 		"api/orders.jar":         payload, "api/install.sh": script,
@@ -52,7 +61,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: example.org/orders/api:1.0.0
+          image: example.org/orders/api:${IMAGE_TAG}
 `,
 	})
 	var v version.ProductVersion
@@ -66,8 +75,16 @@ spec:
 		var p workflow.Project
 		h.API("POST", env+"/delivery/projects", obj{"name": "订单 " + binding.TargetKind, "product": v.Product, "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID, "selectedServices": services}, 201, &p)
 		project := env + "/delivery/projects/" + p.ID
+		params := []site.ParamValueInput{
+			{Key: "SITE_NAME", Scope: "environment", Value: "orders-site"},
+			{Key: "JAVA_PROFILE", Scope: "service", Service: "api", Value: "onsite"},
+		}
+		if binding.TargetKind == "container" {
+			params = []site.ParamValueInput{{Key: "IMAGE_TAG", Scope: "service", Service: "api", Value: "orders-v1"}}
+		}
 		h.API("PUT", env+"/site/plan", site.SavePlanRequest{
-			ProjectID: p.ID, Product: v.Product, VersionID: v.ID, Bindings: []site.ServiceBinding{binding},
+			Parameters: params,
+			ProjectID:  p.ID, Product: v.Product, VersionID: v.ID, Bindings: []site.ServiceBinding{binding},
 		}, 200, nil)
 		if binding.TargetKind == "container" {
 			adoptLatestPendingManifest(t, h, h.EnvID, "orders", "api")
@@ -127,8 +144,8 @@ spec:
 		"apiServer": cluster.URL(), "namespace": "orders", "rolloutTimeoutSeconds": 10,
 	}, "credentials": obj{"bearerToken": "test-orders"}}, 200, nil)
 	deliver(site.ServiceBinding{ServiceName: "api", TargetKind: "container", Replicas: 2}, []string{"api"})
-	if _, ok := cluster.Object("StatefulSet", "backend", "orders"); !ok {
-		t.Fatal("missing StatefulSet")
+	if deployed, ok := cluster.Object("StatefulSet", "backend", "orders"); !ok || !strings.Contains(fmt.Sprint(deployed["spec"]), "example.org/orders/api:orders-v1") {
+		t.Fatal("expected StatefulSet with environment image tag")
 	}
 	var kinds string
 	if err := h.DB.QueryRow(`SELECT string_agg(target_kind,',' ORDER BY target_kind) FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND version_id=$3`, h.EnvID, v.Product, v.ID).Scan(&kinds); err != nil || kinds != "container,database,host" {

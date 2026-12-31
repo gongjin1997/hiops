@@ -79,6 +79,10 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{LargeArtifactBytes: 64 << 10, SigningKey: priv}); err != nil {
 		t.Fatal(err)
 	}
+	// 清单优先。即使目录中有额外的声明，也不能被拼入签名版本。
+	if err := os.WriteFile(filepath.Join(h.KitRoot, "1.1.0", sampleproduct.ProductCode, "parameters.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var signed version.ProductVersion
 	h.API("POST", n06System+"/import", version.ImportRequest{
 		SourcePath: "1.1.0/" + sampleproduct.ProductCode, RequireSignature: true, PublicKeyBase64: base64.StdEncoding.EncodeToString(pub),
@@ -104,6 +108,11 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 		files map[string]string
 	}{
 		{"版本目录为空", nil},
+		{"参数数组", map[string]string{"parameters.json": "null", "api/deployment.yaml": directoryYAML}},
+		{"参数数组", map[string]string{"parameters.json": `[{"other":true}]`, "api/deployment.yaml": directoryYAML}},
+		{"重复定义", map[string]string{"parameters.json": `[{"key":"DB_HOST","scope":"environment","type":"string"},{"key":"DB_HOST","scope":"environment","type":"string"}]`, "api/deployment.yaml": directoryYAML}},
+		{"保留键", map[string]string{"parameters.json": `[{"key":"HIOPS_PORT","scope":"environment","type":"string"}]`, "api/deployment.yaml": directoryYAML}},
+		{"声明参数", map[string]string{"parameters.json": `[{"key":"DB_HOST","scope":"service","service":"api","targetKind":"host","type":"string"}]`, "api/install.sh": directoryScript, "api/order.jar": "x", "api/deployment.yaml": directoryYAML + "data: {host: '${DB_HOST}'}\n"}},
 		{"只放服务子目录", map[string]string{"order.jar": "jar"}},
 		{"多个 JAR", map[string]string{"api/a.jar": "x", "api/b.jar": "x", "api/install.sh": directoryScript}},
 		{"数据库和应用", map[string]string{"db/init.sql": "SELECT 1;", "db/deployment.yaml": directoryYAML}},
