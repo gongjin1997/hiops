@@ -128,7 +128,7 @@ func componentFound(w http.ResponseWriter, r *http.Request, err error) bool {
 	return false
 }
 
-const componentColumns = `id,name,code,category,description,disabled,revision,steps,updated_by,updated_at`
+var componentColumns = `id,name,code,category,description,disabled,revision,steps,` + store.PersonName("updated_by") + `,updated_at`
 
 func scanComponent(row rowScanner) (ComponentRecord, error) {
 	var c ComponentRecord

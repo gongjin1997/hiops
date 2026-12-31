@@ -16,6 +16,7 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/iam"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -652,7 +653,7 @@ func TestDeliveryRetrySingleConnectionPostgres(t *testing.T) {
 			defer h.DB.SetMaxOpenConns(before)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			got, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
+			got, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || got.Status != workflow.StatusRunning || len(got.PlanItems) != 2 {
 				t.Fatalf("retry with one connection: %v (context=%v) status=%q items=%d", err, ctx.Err(), got.Status, len(got.PlanItems))
 			}
@@ -835,7 +836,7 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
+		_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 		done <- err
 	}()
 	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)

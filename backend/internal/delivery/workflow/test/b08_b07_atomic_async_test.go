@@ -16,6 +16,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/iam"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -1033,7 +1034,7 @@ func TestDeliveryRetrySnapshotPostgres(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
+				_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: latest})
 				done <- err
 			}()
 			waitForLockWaiterOnTable(t, h.DB, "delivery_acceptance_reports", 8*time.Second)

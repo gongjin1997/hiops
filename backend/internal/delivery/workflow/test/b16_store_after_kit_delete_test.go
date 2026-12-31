@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hiops/internal/app"
+	"hiops/internal/iam"
 	"hiops/internal/openapi"
 	"net/http"
 	"net/http/httptest"
@@ -705,12 +706,12 @@ func TestDeliveryContainerSingleConnectionPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
 			svc := h.Server.Workflows
-			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
+			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 			if err != nil || got.Status != workflow.StatusRunning || got.ExecutionRunID == "" || len(got.PlanItems) != 1 {
 				t.Fatalf("start with one connection: status=%q err=%v context=%v", got.Status, err, ctx.Err())
 			}
 			failRollingAttempt(t, h, got)
-			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
+			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || retry.ExecutionRunID == "" || (retry.ExecutionRunID != got.ExecutionRunID) != latest ||
 				(retry.ParamSnapshotID != got.ParamSnapshotID) != latest || retry.Status != workflow.StatusRunning || len(retry.PlanItems) != 1 ||
 				retry.PlanItems[0].AttemptCount != 2 || retry.PlanItems[0].ManifestRevisionID != p.PlanItems[0].ManifestRevisionID {
@@ -756,7 +757,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if changed == old.Content {
 		t.Fatal("worker image not found")
 	}
-	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", httpx.Actor{ID: p.CreatedBy}); err != nil {
+	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", httpx.Actor{ID: iam.FirstAdminID}); err != nil {
 		t.Fatal(err)
 	}
 	reject(422, "precheck_stale")
@@ -777,7 +778,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, iam.FirstAdminID, "admin", "user")
 		return result{plan, err}
 	}
 	// Block the second read. The transaction reading the bindings must

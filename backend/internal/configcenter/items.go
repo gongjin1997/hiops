@@ -57,7 +57,7 @@ type ConfigItemSecret struct {
 	Value    string `json:"value" label:"明文"`
 }
 
-const itemRow = `SELECT i.id,coalesce(i.label_id,''),` + scopeName + `,i.service_name,i.key,i.value,i.sensitive,i.description,i.revision,i.updated_by,i.updated_at
+var itemRow = `SELECT i.id,coalesce(i.label_id,''),` + scopeName + `,i.service_name,i.key,i.value,i.sensitive,i.description,i.revision,` + store.PersonName("i.updated_by") + `,i.updated_at
  FROM config_items i LEFT JOIN config_labels l ON l.id=i.label_id`
 
 func (i *ConfigItem) scan(row interface{ Scan(...any) error }) error {
@@ -334,7 +334,7 @@ func (a API) listRevisions(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, v *ConfigItemRevision) error {
 				return row.Scan(&v.Revision, &v.LabelName, &v.ServiceName, &v.Key, &v.Value, &v.Sensitive, &v.Description, &v.UpdatedBy, &v.UpdatedAt)
-			}, `SELECT revision,label_name,service_name,key,CASE WHEN $2 THEN '' ELSE value END,sensitive OR $2,description,updated_by,updated_at
+			}, `SELECT revision,label_name,service_name,key,CASE WHEN $2 THEN '' ELSE value END,sensitive OR $2,description,`+store.PersonName("updated_by")+`,updated_at
  FROM config_item_revisions WHERE item_id=$1 ORDER BY revision DESC LIMIT $3 OFFSET $4`, id, sensitive, page.PageSize, page.Offset())
 		}
 		return err

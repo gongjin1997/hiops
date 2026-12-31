@@ -33,13 +33,13 @@ type ExecutionRecordStep struct {
 
 func (d *ExecutionRecordDetail) readJob(ctx context.Context, tx *sql.Tx) error {
 	// 只读元数据及运行日志。参数和作业载荷不返回给页面。
-	return tx.QueryRowContext(ctx, `SELECT name,kind,`+jobStatus+`,requester,started_at,finished_at,
+	return tx.QueryRowContext(ctx, `SELECT name,kind,`+jobStatus+`,`+store.PersonName("requester")+`,started_at,finished_at,
  COALESCE((SELECT running_log FROM ops_job_logs WHERE job=$1 ORDER BY created_date DESC NULLS LAST,id DESC LIMIT 1),'')
  FROM ops_jobs WHERE id=$1`, d.ID).Scan(&d.Name, &d.JobGroup, &d.Status, &d.Actor, &d.StartedAt, &d.EndedAt, &d.RunningLog)
 }
 
 func (d *ExecutionRecordDetail) readFlow(ctx context.Context, tx *sql.Tx, env string) error {
-	if err := tx.QueryRowContext(ctx, `SELECT `+flowName+`,r.template,r.revision,r.state,r.owner_id,r.created_at,r.ended_at `+flowFrom+` AND r.id=$2`,
+	if err := tx.QueryRowContext(ctx, `SELECT `+flowName+`,r.template,r.revision,r.state,`+store.PersonName("r.owner_id")+`,r.created_at,r.ended_at `+flowFrom+` AND r.id=$2`,
 		env, d.ID).Scan(&d.Name, &d.Template, &d.Revision, &d.Status, &d.Actor, &d.StartedAt, &d.EndedAt); err != nil {
 		return err
 	}

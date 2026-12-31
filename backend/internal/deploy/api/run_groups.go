@@ -323,7 +323,7 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	}
 	id := r.PathValue("id")
 	rows, err := scope.db.QueryContext(r.Context(), `SELECT g.current_version,g.revision,v.version,v.description,jsonb_array_length(v.members),
- v.updated_by,v.updated_at,coalesce(counts.total,0)`+groupSource+`
+ `+store.PersonName("v.updated_by")+`,v.updated_at,coalesce(counts.total,0)`+groupSource+`
  LEFT JOIN (SELECT run_group_version,count(*) AS total FROM deploy_stacks
             WHERE run_group_id=$1 AND run_group_id<>'' GROUP BY run_group_version) counts ON counts.run_group_version=v.version
  WHERE g.id=$1 ORDER BY v.seq DESC`, id)

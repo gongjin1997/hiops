@@ -22,6 +22,7 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -1382,7 +1383,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		before := planState(t, f.h)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		_, err = f.h.Server.Workflows.RetryFailed(ctx, f.h.EnvID, f.project.ID, planOperator(f.project.CreatedBy), workflow.ExecutionOverrides{})
+		_, err = f.h.Server.Workflows.RetryFailed(ctx, f.h.EnvID, f.project.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 		var gate *workflow.GateError
 		if !errors.As(err, &gate) || gate.Status != 409 || len(gate.Violations) != 1 ||
 			gate.Violations[0].Code != "retry_requires_reconciliation" || ctx.Err() != nil || before != planState(t, f.h) {
@@ -1759,9 +1760,9 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 			before := planState(t, h)
 			var err error
 			if cmd == "start" {
-				_, err = service.StartExecution(t.Context(), h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
+				_, err = service.StartExecution(t.Context(), h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 			} else {
-				_, err = service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"})
+				_, err = service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"})
 			}
 			var gate *workflow.GateError
 			if !errors.As(err, &gate) || gate.Status != 422 || len(checked) != 1 || checked[0] != first.PlanItems[0].TargetKey || before != planState(t, h) {

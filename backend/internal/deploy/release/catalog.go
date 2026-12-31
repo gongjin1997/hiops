@@ -55,7 +55,8 @@ type CatalogNodeCredential struct {
 
 type CatalogArtifact struct {
 	FromVersion   bool       `json:"fromVersion,omitempty" label:"来自产品版本"`
-	CreatedBy     string     `json:"createdBy,omitempty"`
+	CreatedBy     string     `json:"createdBy,omitempty" label:"上传人编号"`
+	CreatedByName string     `json:"createdByName,omitempty" label:"上传人姓名"`
 	CreatedAt     *time.Time `json:"createdAt,omitempty"`
 	PackageFormat string     `json:"packageFormat,omitempty" enum:"executable,elasticsearch-tar"`
 	ID            string     `json:"id"`
@@ -360,7 +361,7 @@ func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
 	var creator string
 	var at time.Time
 	var kind, location string
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &a.FromVersion, &kind, &location, &header)
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &a.CreatedByName, &at, &a.FromVersion, &kind, &location, &header)
 	if err == nil {
 		if kind == "local" && location != "" {
 			header, _ = readArtifactHeader(location, a.Size)
@@ -384,7 +385,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	items := make([]CatalogArtifact, 0)
 	err = store.InEnvironment(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
- created_by,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
+ created_by,`+store.PersonName("created_by")+`,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
 		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
 		if err != nil {
 			return err

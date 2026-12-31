@@ -721,7 +721,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		if det["id"] != probe.id || det["type"] != probe.typ {
 			t.Fatalf("unexpected detail for %s/%s: %+v", probe.typ, probe.id, det)
 		}
-		if det["actor"] != "initial-admin" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
+		if det["actor"] != "平台管理员" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
 			t.Errorf("missing shared fields or unfiltered detail for %s: %+v", probe.id, det)
 		}
 		if probe.typ == executions.ExecTypeOpsJob {

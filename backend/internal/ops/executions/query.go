@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
 // 各来源只提供本环境的独立记录。总览、总数和翻页共用同一投影。
@@ -107,7 +109,7 @@ func (q recordQuery) records(prefix string) (string, []any) {
 	if q.statuses != nil {
 		where += " AND status=ANY(" + bind(pq.Array(q.statuses)) + "::text[])"
 	}
-	match := func(value string, fields ...string) {
+	match := func(value, people string, fields ...string) {
 		if value == "" {
 			return
 		}
@@ -116,10 +118,14 @@ func (q recordQuery) records(prefix string) (string, []any) {
 		for i, field := range fields {
 			clauses[i] = "strpos(lower(" + field + "), lower(" + term + "::text))>0"
 		}
+		if people != "" {
+			// 按姓名、登录名找人，先找出是谁再对编号，不逐条查账号
+			clauses = append(clauses, people+" IN (SELECT id FROM iam_users WHERE strpos(lower(name||' '||username), lower("+term+"::text))>0)")
+		}
 		where += " AND (" + strings.Join(clauses, " OR ") + ")"
 	}
-	match(q.object, "id", "name", "object")
-	match(q.keyword, "id", "name", "object", "actor", "summary")
+	match(q.object, "", "id", "name", "object")
+	match(q.keyword, "actor", "id", "name", "object", "actor", "summary")
 	return common + `sources(id,typ,kind,route,status,started,finished,name,object,actor,summary) AS NOT MATERIALIZED (` +
 		strings.Join(parts, "\nUNION ALL\n") + `), matching AS NOT MATERIALIZED (SELECT * FROM sources WHERE ` + where + `) `, args
 }
@@ -146,7 +152,7 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		stmt := base + `, keys AS (SELECT id,typ,started,route FROM matching), batch AS (
  SELECT id,route FROM keys ORDER BY started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC
  LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2) + `), page AS (
- SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,actor,summary
+ SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,` + store.PersonName("actor") + ` AS actor,summary
  FROM batch JOIN sources USING(id,route))
  SELECT (SELECT COALESCE(json_object_agg(typ,n),'{}') FROM (SELECT typ,count(*) n FROM keys GROUP BY typ) totals),
  (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC),'[]') FROM page)`

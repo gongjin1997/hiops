@@ -337,8 +337,8 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
  AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($5,$6)))
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
       OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)`
-	const query = `SELECT ` + projectListColumns + `, execution_run_id, verify_run_id,` + projectClosureColumns + filter
-	const order = ` ORDER BY created_at DESC,id DESC LIMIT $7`
+	query := `SELECT ` + projectListColumns + `, execution_run_id, verify_run_id,` + projectClosureColumns + filter
+	order := ` ORDER BY created_at DESC,id DESC LIMIT $7`
 	args := []any{q.env, q.scenario, q.status, q.search, StatusRunning, StatusVerifying}
 	scan := func(row *sql.Rows, it *DeliveryProjectItem) error {
 		var p Project
@@ -1758,6 +1758,12 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 
+	// 报告验收后不再改，写当时的姓名
+	var acceptedBy string
+	if err := tx.QueryRowContext(ctx, `SELECT `+store.PersonName("$1::text"), actorID).Scan(&acceptedBy); err != nil {
+		return AcceptanceReport{}, err
+	}
+
 	acceptedAt := time.Now().UTC()
 	snapshot := AcceptanceSnapshot{
 		ProjectID:      proj.ID,
@@ -1773,7 +1779,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		Waivers:        waivers,
 		RedactedParams: redactedParams,
 		Executor:       proj.CreatedBy,
-		AcceptedBy:     actorID,
+		AcceptedBy:     acceptedBy,
 		AcceptedAt:     acceptedAt,
 	}
 	if err := sealReportVersion(ctx, tx, proj, &snapshot); err != nil {
@@ -1948,19 +1954,19 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 }
 
 // Keep all three project queries in the same order as scanProjectRow.
-const projectListColumns = `id, environment_id, name, product, scenario, target_version_id, target_version, status,
- current_step, created_by, created_at, updated_at`
+var projectListColumns = `id, environment_id, name, product, scenario, target_version_id, target_version, status,
+ current_step, ` + store.PersonName("created_by") + `, created_at, updated_at`
 
 func (p *DeliveryProjectItem) listFields() []any {
 	return []any{&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt}
 }
 
-const projectColumns = projectListColumns + `, selected_services, force_reinstall_services,
+var projectColumns = projectListColumns + `, selected_services, force_reinstall_services,
  plan_digest, plan_frozen, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
-const selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
+var selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
 
 // 用户操作先锁定工程。锁定失败立即归还连接，成功后由调用方结束事务。
 func (s *Service) beginProjectWrite(ctx context.Context, envID, projectID string) (*sql.Tx, Project, error) {

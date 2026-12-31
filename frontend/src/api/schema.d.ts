@@ -422,6 +422,7 @@ export interface Capabilities {
 export interface CatalogArtifact {
   createdAt?: string;
   createdBy?: string;
+  createdByName?: string;
   filename: string;
   fromVersion?: boolean;
   id: string;
@@ -3397,6 +3398,7 @@ export interface RuleSelection {
 
 export interface Run {
   actor: string;
+  actorName?: string;
   actorType: string;
   createdAt: string;
   deadline?: string;

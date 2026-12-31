@@ -397,7 +397,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
- v.updated_by,v.updated_at,v.source_version_id,v.version=t.current_version`+templateSource+`
+ `+store.PersonName("v.updated_by")+`,v.updated_at,v.source_version_id,v.version=t.current_version`+templateSource+`
  WHERE t.id=$1 AND v.live ORDER BY v.created_at,v.seq`, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
