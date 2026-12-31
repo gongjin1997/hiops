@@ -14,12 +14,12 @@ import { enc } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
 import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
 import { ScriptDetail } from '../scriptParams/ScriptDetail'
-import { ScriptEditor } from '../scriptParams/ScriptEditor'
+import { ScriptEditor } from '@/domain/Scripts/ScriptEditor'
 import { useRegistry, type ScriptScope } from '@/domain/Scripts/registry'
 import { useScriptDetail } from '../scriptDetails/Details'
 import { nodeStatus } from '../scriptStatus/NodeStatus'
 import { templateReferences } from '../scriptReferences/TemplateReferences'
-import L from '../scriptParams/messages.json'
+import L from '@/domain/Scripts/messages.json'
 import {
   Button,
   type Column,

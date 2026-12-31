@@ -11,28 +11,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { ContainerManifestsPage } from '../pages/ContainerManifestsPage'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange?: (v: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(e) => onChange?.(e.target.value)} />
-  ),
-  CodeViewer: ({ value, ariaLabel }: { value: string; ariaLabel: string }) => (
-    <pre aria-label={ariaLabel}>{value}</pre>
-  ),
-  DiffViewer: ({ before, after }: { before: string; after: string }) => (
-    <>
-      <pre>{before}</pre>
-      <pre>{after}</pre>
-    </>
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const F = msg.config.files
 const M = F.manifests

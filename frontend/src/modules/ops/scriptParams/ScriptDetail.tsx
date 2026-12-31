@@ -6,7 +6,6 @@ import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import type { OpsScript } from '../api'
 import { readRows, type Row } from '@/domain/Scripts/declarations'
-import L from './messages.json'
 import {
   CopyText,
   DataTable,
@@ -59,22 +58,22 @@ export function ScriptDetail({
             { label: S.cols.digest, value: <CopyText value={script.sha256} />, span: 'all' },
           ]}
         />
-        <FormSection topic="params">{L.title}</FormSection>
+        <FormSection topic="params">{D.title}</FormSection>
         {params ? (
           <DataTable<Row>
             variant="inset"
             query={LOADED}
             rowKey={(r) => r.name}
             data={params}
-            empty={{ title: L.none }}
+            empty={{ title: D.none }}
             columns={[
               {
                 key: 'name',
-                title: L.name,
+                title: D.name,
                 width: 200,
                 render: (_, r) => <Mono>{r.name}</Mono>,
               },
-              { key: 'rule', title: L.rule, render: (_, r) => <Mono>{r.expression}</Mono> },
+              { key: 'rule', title: D.rule, render: (_, r) => <Mono>{r.expression}</Mono> },
             ]}
           />
         ) : (

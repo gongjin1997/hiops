@@ -2,7 +2,7 @@ import type { ScriptSummary } from '@/api/schema'
 import { useState } from 'react'
 import { declaration, identity } from '@/domain/Scripts/binding'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
-import { useRegisteredScripts } from '@/domain/Scripts/registry'
+import { useRegisteredScripts, useScriptRegistration } from '@/domain/Scripts/registry'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { Button, CheckboxGroup, Field, FormModal, Hint, Notice, Select } from '@/kit'
@@ -30,6 +30,7 @@ export function Preparation(props: Props) {
 
 function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: () => void }) {
   const scripts = useRegisteredScripts(env)
+  const canRegister = useScriptRegistration(env)
   const [target, setTarget] = useState<Target>('db')
   const [install, setInstall] = useState<ScriptSummary>()
   const [check, setCheck] = useState<ScriptSummary>()
@@ -96,7 +97,7 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
         onClose()
       }}
     >
-      {empty ? (
+      {empty && !canRegister ? (
         <HostActionNotice env={env} body={L.empty} />
       ) : (
         <div className="flex flex-col gap-4">

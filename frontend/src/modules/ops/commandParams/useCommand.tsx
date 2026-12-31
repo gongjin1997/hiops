@@ -7,7 +7,7 @@ import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { verifyAccount, type Choice } from '@/domain/AccountSelect/candidates'
-import { JobAccountField } from '../JobAccount'
+import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
 import { submitJob, type JobIntent, type OpsScript } from '../api'
 import type { Declaration } from '@/domain/Scripts/binding'
 import { parameters, type Problem } from './model'

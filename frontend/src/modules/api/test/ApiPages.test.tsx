@@ -35,21 +35,7 @@ vi.mock('@/domain/Chart/TimeSeries', () => ({
     </table>
   ),
 }))
-vi.mock('@/domain/Code/Code', () => ({
-  CodeViewer: ({
-    value,
-    language,
-    ariaLabel,
-  }: {
-    value: string
-    language: string
-    ariaLabel: string
-  }) => (
-    <pre aria-label={ariaLabel} data-language={language}>
-      {value}
-    </pre>
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const rule = {
   id: 'a1',

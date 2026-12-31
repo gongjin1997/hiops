@@ -1,11 +1,14 @@
 import type { ScriptRecord } from '@/api/schema'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { list, mountEnv, refuse } from '@/testing/env'
+import { msg } from '@/i18n'
+import { list, mountEnv, refuse, type Call } from '@/testing/env'
 import { findOption } from '@/testing/select'
 import { Component } from '../../routes'
 import { prepare, targets } from '../draft'
 import L from '../messages.json'
+
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const install: ScriptRecord = {
   id: 'a',
@@ -166,10 +169,78 @@ it('空环境明确指向脚本仓库，不虚构安装步骤', async () => {
   const view = page([])
   await click(L.start)
   await screen.findByText(L.empty)
+  expect(screen.queryByRole('button', { name: /新建脚本/ })).toBeNull()
   expect(screen.getByRole('link', { name: /脚本仓库/ }).getAttribute('href')).toContain(
     '/ops/scripts',
   )
   expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+  expect(view.writes()).toEqual([])
+})
+
+it('空环境在原草稿登记安装和检查脚本，保留准备对象和第一项选择，模板只保存引用', async () => {
+  const view = page([], [...permissions, 'ops.script:write'])
+  const items: Omit<ScriptRecord, 'content'>[] = []
+  view.answer('/ops/scripts', () => list([...items]))
+  view.answer('/ops/accounts/candidates', list([{ id: 'svc', name: 'svc', disabled: false }]))
+  view.answer('POST /ops/scripts', ({ body }: Call) => {
+    const { content, ...summary } = {
+      ...install,
+      ...body,
+      id: 'script-' + items.length,
+      sha256: String(items.length + 1).repeat(64),
+      platformParams: [],
+    }
+    items.push(summary)
+    return Response.json({ ...summary, content }, { status: 201 })
+  })
+  await click(L.start)
+  await select(L.kind, L.mq)
+  for (const [label, name] of [
+    [L.install, '安装消息'],
+    [L.check, '验证消息'],
+  ]) {
+    await click('新建脚本 · ' + label)
+    fireEvent.change(await screen.findByLabelText(msg.ops.scripts.name), {
+      target: { value: name },
+    })
+    fireEvent.change(await screen.findByLabelText(msg.ops.scripts.content), {
+      target: { value: 'echo ' + name },
+    })
+    await click(msg.common.create)
+    await screen.findByText(name + ' (shell)')
+  }
+  await select(L.account, 'svc')
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(false),
+  )
+  await click(L.apply)
+  await waitFor(() => expect(screen.queryByText(L.start)).toBeNull())
+  expect(view.writes().map(({ path }) => path)).toEqual(['/ops/scripts', '/ops/scripts'])
+  await click('保存模板')
+  await screen.findByText('名称已被占用')
+  const { parameters, steps } = view.writes()[2].body
+  expect(parameters[0].key).toBe('mq.hosts')
+  expect(steps).toMatchObject(
+    items.map(({ id, sha256 }) => ({
+      config: { scriptId: id, scriptDigest: sha256, execUser: 'svc' },
+    })),
+  )
+  expect(JSON.stringify(steps)).not.toContain('echo')
+})
+
+it('登记草稿不会随权限恢复重新出现', async () => {
+  const rights = [...permissions, 'ops.script:write']
+  const view = page([], rights)
+  await click(L.start)
+  await click('新建脚本 · ' + L.install)
+  fireEvent.change(await screen.findByLabelText(msg.ops.scripts.name), {
+    target: { value: '临时安装' },
+  })
+  view.grant(permissions)
+  await screen.findByText(L.empty)
+  view.grant(rights)
+  await screen.findByRole('button', { name: '新建脚本 · ' + L.install })
+  expect(screen.queryByLabelText(msg.ops.scripts.name)).toBeNull()
   expect(view.writes()).toEqual([])
 })
 

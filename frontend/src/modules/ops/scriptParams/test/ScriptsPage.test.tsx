@@ -7,23 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
-import { type OpsScriptInput } from '../../api'
+import { type OpsScriptInput } from '@/domain/Scripts/registry'
 import { ScriptsPage } from '../../pages/ScriptsPage'
 import D from '@/domain/Scripts/messages.json'
-import L from '../messages.json'
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} />
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 const S = msg.ops.scripts
 const rights = ['ops.record:read', 'ops.script:write']
 const path = '/api/v1/environments/main/ops/scripts'
@@ -146,9 +133,9 @@ it('新建使用 ordinary 和显式空输出，保留表达式', async () => {
   await screen.findByLabelText(S.name)
   fill(S.name, 'demo')
   fill(S.content, '# sample')
-  await click(L.add)
-  fill(L.name + ' 1', '_port')
-  fill(L.rule + ' 1', ' (?i)word ')
+  await click(D.add)
+  fill(D.name + ' 1', '_port')
+  fill(D.rule + ' 1', ' (?i)word ')
   save()
   await closed()
   expect(writes).toEqual([
@@ -187,43 +174,43 @@ it.each(['ordinary', 'danger', 'update'])(
 it('新增特殊名称经刷新仍可见，删除全部再打开为空', async () => {
   const { writes } = mount()
   await edit()
-  await click(L.add)
-  fill(L.name + ' 2', '__proto__')
-  fill(L.rule + ' 2', 'v')
+  await click(D.add)
+  fill(D.name + ' 2', '__proto__')
+  fill(D.rule + ' 2', 'v')
   save()
   await closed()
   await edit()
-  expect(field(L.name + ' 2').value).toBe('__proto__')
-  expect(field(L.rule + ' 2').value).toBe('v')
-  await click(L.remove + ' 1')
-  await click(L.remove + ' 1')
+  expect(field(D.name + ' 2').value).toBe('__proto__')
+  expect(field(D.rule + ' 2').value).toBe('v')
+  await click(D.remove + ' 1')
+  await click(D.remove + ' 1')
   save()
   await closed()
   expect(writes[1].body.paramRules).toEqual({})
   await edit()
-  expect(screen.queryByLabelText(L.name + ' 1')).toBeNull()
+  expect(screen.queryByLabelText(D.name + ' 1')).toBeNull()
 })
 it('空规则、重复和过长均不写，取消后保留原稿', async () => {
   const { writes } = mount()
   await edit()
-  await click(L.add)
-  fill(L.name + ' 2', ' role ')
+  await click(D.add)
+  fill(D.name + ' 2', ' role ')
   save()
   await screen.findByText(D.empty)
   expect(screen.getAllByText(D.duplicate)).toHaveLength(2)
-  fill(L.name + ' 2', 'new')
-  fill(L.rule + ' 2', '界'.repeat(86))
+  fill(D.name + ' 2', 'new')
+  fill(D.rule + ' 2', '界'.repeat(86))
   save()
   await screen.findByText(D.limit)
   await click(msg.common.cancel)
   await click(msg.common.continueEditing)
   await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
-  expect(field(L.name + ' 2').value).toBe('new')
+  expect(field(D.name + ' 2').value).toBe('new')
   await click(msg.common.cancel)
   await click(msg.common.leave)
   await closed()
   await edit()
-  expect(field(L.name + ' 1').value).toBe('role')
+  expect(field(D.name + ' 1').value).toBe('role')
   expect(writes).toHaveLength(0)
 })
 it.each([{ grade: 'normal' }, { paramRules: null }])(
@@ -241,21 +228,21 @@ it('服务端 422 保留原稿且不重试', async () => {
     Response.json({ error: { message: '校验未通过' } }, { status: 422 }),
   )
   await edit()
-  fill(L.rule + ' 1', '[')
+  fill(D.rule + ' 1', '[')
   save()
   await screen.findByText('校验未通过')
-  expect(field(L.rule + ' 1').value).toBe('[')
+  expect(field(D.rule + ' 1').value).toBe('[')
   expect(writes).toHaveLength(1)
 })
 it('无读权不读取列表', async () => {
   const { calls } = mount({}, ['ops.script:write'])
-  await screen.findByText(L.denied)
+  await screen.findByText(D.denied)
   expect(calls).toEqual([])
 })
 it('撤权立即关闭，恢复后不显示原草稿', async () => {
   const { nav, writes } = mount()
   await edit()
-  fill(L.rule + ' 1', 'local')
+  fill(D.rule + ' 1', 'local')
   await act(async () => {
     nav(['ops.record:read'])
   })
@@ -265,7 +252,7 @@ it('撤权立即关闭，恢复后不显示原草稿', async () => {
     nav(rights)
   })
   await edit()
-  expect(field(L.rule + ' 1').value).toBe('[ab]')
+  expect(field(D.rule + ' 1').value).toBe('[ab]')
   expect(writes).toHaveLength(0)
 })
 it('换环境后旧成功不关闭新编辑区', async () => {
@@ -282,9 +269,9 @@ it('换环境后旧成功不关闭新编辑区', async () => {
   })
   await screen.findByText('lab')
   await edit()
-  fill(L.rule + ' 1', 'lab-rule')
+  fill(D.rule + ' 1', 'lab-rule')
   await act(async () => release(Response.json(row)))
-  expect(field(L.rule + ' 1').value).toBe('lab-rule')
+  expect(field(D.rule + ' 1').value).toBe('lab-rule')
   expect(writes).toHaveLength(1)
 })
 
@@ -333,7 +320,7 @@ it('登记刷新时保留草稿但禁止覆盖其他人的修改', async () => {
   await edit()
   fill(S.content, '# unsaved')
   await refresh()
-  await screen.findByText(L.changed)
+  await screen.findByText(D.changed)
   expect(field(S.content).value).toBe('# unsaved')
   expect(screen.getByRole<HTMLButtonElement>('button', { name: msg.common.save }).disabled).toBe(
     true,
@@ -349,7 +336,7 @@ it('保存时收到登记冲突，草稿仍可核对且不能重复覆盖', asyn
   await edit()
   fill(S.content, '# unsaved')
   save()
-  await screen.findByText(L.changed)
+  await screen.findByText(D.changed)
   expect(field(S.content).value).toBe('# unsaved')
   save()
   expect(writes).toHaveLength(1)

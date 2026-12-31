@@ -12,26 +12,7 @@ import L from '../../messages.json'
 import J from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    language,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    language: string
-    ariaLabel: string
-  }) => (
-    <textarea
-      aria-label={ariaLabel}
-      lang={language}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const env = '/api/v1/environments/main'
 const grants = ['deploy.template:read', 'deploy.template:write', 'env.settings:read']

@@ -1,4 +1,3 @@
-import D from '@/domain/Scripts/messages.json'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@/lib/router'
@@ -7,12 +6,12 @@ import { msg } from '@/i18n'
 import { CodeEditor } from '@/domain/Code/Code'
 import { authKeys, loginUrl, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
-import { opsKeys, submitScript, type OpsScript } from '../api'
+import type { ScriptSummary } from '@/api/schema'
 import type { Choice } from '@/domain/AccountSelect/candidates'
-import { JobAccountField } from '../JobAccount'
-import { scriptCodeLanguage } from '@/domain/Scripts/ScriptContent'
-import { useScriptContent } from '@/domain/Scripts/registry'
-import { readRows, rulesForSave, type Row } from '@/domain/Scripts/declarations'
+import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
+import { scriptCodeLanguage } from './ScriptContent'
+import { useScriptContent, scriptsKey, submitScript } from './registry'
+import { readRows, rulesForSave, type Row } from './declarations'
 import { Rules } from './Rules'
 import L from './messages.json'
 import { Button, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
@@ -20,11 +19,12 @@ import { Button, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
 const S = msg.ops.scripts
 type Props = {
   env: string
-  initial?: OpsScript
-  latest?: OpsScript[]
+  initial?: ScriptSummary
+  latest?: ScriptSummary[]
   /** 列表里的记录读不全或变了时，重新读列表 */
-  refresh: () => void
+  refresh?: () => void
   close: () => void
+  onSaved?: (script: ScriptSummary) => void
 }
 
 export function ScriptEditor(props: Props) {
@@ -48,7 +48,7 @@ export function ScriptEditor(props: Props) {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  props.refresh()
+                  props.refresh?.()
                   close()
                 }}
               >
@@ -56,7 +56,7 @@ export function ScriptEditor(props: Props) {
               </Button>
             }
           >
-            {initialRows ? D.loadError : D.missing}
+            {initialRows ? L.loadError : L.missing}
           </Notice>
         ) : (
           msg.common.loading
@@ -72,6 +72,7 @@ function Editor({
   initialContent,
   latest,
   close,
+  onSaved,
   initialRows,
 }: Props & { initialContent?: string; initialRows: Row[] }) {
   const client = useQueryClient()
@@ -152,16 +153,18 @@ function Editor({
         setError(L.response)
         return
       }
+      const { content: _body, ...summary } = result
+      onSaved?.(summary)
       close()
       void toast.success(S.saved)
-      void client.invalidateQueries({ queryKey: opsKeys.scripts(env) })
+      void client.invalidateQueries({ queryKey: scriptsKey(env) })
     } catch (e) {
       if (signal.aborted || !allowed()) return
       if (isApiError(e) && e.status === 401) {
         void navigate(loginUrl(location.pathname + location.search), { replace: true })
       } else if (isApiError(e) && initial && e.status === 409) {
         setConflict(true)
-        void client.invalidateQueries({ queryKey: opsKeys.scripts(env) })
+        void client.invalidateQueries({ queryKey: scriptsKey(env) })
       } else if (isApiError(e) && [403, 404].includes(e.status)) {
         setError(L.denied)
         void client.invalidateQueries({ queryKey: authKeys.navigation(env) })

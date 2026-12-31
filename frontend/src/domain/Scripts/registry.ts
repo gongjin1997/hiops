@@ -1,8 +1,14 @@
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
-import { authKeys, type Me, type Navigation } from '@/lib/auth'
+import { authKeys, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi, envKeys, type Environment } from '@/lib/env'
-import type { ScriptList, ScriptRecord, ScriptSummary } from '@/api/schema'
+import type {
+  OpsScriptMutationRequest,
+  OpsScriptUpdateRequest,
+  ScriptList,
+  ScriptRecord,
+  ScriptSummary,
+} from '@/api/schema'
 import { identity } from './binding'
 import L from './messages.json'
 
@@ -131,4 +137,40 @@ export function useScriptContent(env: string, script?: ScriptSummary) {
       return detail.content
     },
   })
+}
+
+export type OpsScriptInput = Required<OpsScriptMutationRequest>
+
+export function submitScript(
+  env: string,
+  initial: ScriptSummary | undefined,
+  input: OpsScriptInput,
+  signal: AbortSignal,
+) {
+  const path = envApi(env, '/ops/scripts')
+  return initial
+    ? api.put<ScriptRecord>(
+        path + '/' + enc(initial.id),
+        { ...input, revision: initial.revision } satisfies OpsScriptUpdateRequest,
+        {
+          signal,
+          expectedStatus: 200,
+          skipAuthRedirect: true,
+        },
+      )
+    : api.post<ScriptRecord>(path, input, { signal, expectedStatus: 201, skipAuthRedirect: true })
+}
+
+export function useScriptRegistration(env: string) {
+  const { data, error } = useNavigation(env)
+  const { actor, subject } = useScope(env)
+  if (
+    !actor ||
+    error ||
+    data?.environmentId !== env ||
+    !data.permissions.includes('ops.record:read') ||
+    !data.permissions.includes('ops.script:write')
+  )
+    return
+  return JSON.stringify([env, actor, subject])
 }

@@ -7,22 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
-import type { OpsScriptInput } from '../../api'
+import type { OpsScriptInput } from '@/domain/Scripts/registry'
 import { ScriptsPage } from '../../pages/ScriptsPage'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} />
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const S = msg.ops.scripts
 const T = msg.ops.accountChoice

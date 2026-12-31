@@ -1,9 +1,8 @@
 // 步骤来源：脚本、SQL、仓库文件、容器清单、数据库连接。都从步骤表单进来，和模板、组件编辑器走同一条路。
-import { useState, type ComponentProps } from 'react'
+import { useState } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-import type { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import DB from '@/domain/DatabaseSelect/messages.json'
 import DBText from '@/domain/DatabaseSelect/databaseMessages.json'
@@ -16,24 +15,7 @@ import M from '../../stepMessages.json'
 import B from '../../scripts/messages.json'
 import L from '../messages.json'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    language,
-    onChange,
-    readOnly,
-    ariaLabel,
-  }: ComponentProps<typeof CodeEditor>) => (
-    <textarea
-      data-language={language}
-      aria-label={ariaLabel}
-      value={value}
-      readOnly={readOnly}
-      onChange={(e) => onChange?.(e.target.value)}
-    />
-  ),
-  CodeViewer: ({ value }: { value: string }) => <pre>{value}</pre>,
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const field = (key: string, type = 'string', more: Partial<StepInputField> = {}) => ({
   key,
