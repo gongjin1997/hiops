@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/ops/scriptread"
 )
 
 // 一个服务只有一个交付结果。主机以最后一个脚本为安装动作，数据库以服务 SQL 收尾。
@@ -109,7 +110,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 	rules := ComputeScriptParamRules(*sc, m.Parameters)
 	extra := false
 	declare := func(k string) (string, string) {
-		if IsPlatformScriptParam(k) {
+		if scriptread.IsPlatformParam(k) {
 			return "", ""
 		}
 		p, ok := visible[k]
@@ -127,7 +128,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(params)) {
-		if IsPlatformScriptParam(k) || visible[k].IsSensitive() {
+		if scriptread.IsPlatformParam(k) || visible[k].IsSensitive() {
 			return fmt.Errorf("不能改写平台或敏感参数 %s", k)
 		}
 		if _, _, msg := contract.ResolveScriptValue(params[k], false, declare); msg != "" {
@@ -151,7 +152,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 		// 额外的映射名也必须进入节点登记规则。模板准备脚本只接收用到的值。
 		var keys []string
 		for k := range rules {
-			if IsPlatformScriptParam(k) {
+			if scriptread.IsPlatformParam(k) {
 				continue
 			}
 			if _, mapped := params[k]; !mapped && !ScriptReferencesParam(kind, sc.Content, k) {

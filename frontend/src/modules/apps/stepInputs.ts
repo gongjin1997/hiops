@@ -86,7 +86,7 @@ export function scriptConfig(config: Config, inline: boolean, script?: ScriptRec
   for (const k of scriptSource) delete next[k]
   if (inline) return { ...next, scriptType: 'shell', scriptContent: '' }
   if (!script) return next
-  const rules = scriptRules(script.paramRules)
+  const rules = scriptRules(script)
   const params = Object.entries(config.params ?? {}).filter(([key]) => Object.hasOwn(rules, key))
   return {
     ...next,

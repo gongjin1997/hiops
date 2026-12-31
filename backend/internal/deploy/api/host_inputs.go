@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -158,7 +157,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	in.Params = make(map[string]string, len(params))
 	concrete := make(map[string]bool, len(params))
 	for _, k := range sortedConfigKeys(params) {
-		if version.IsPlatformScriptParam(k) {
+		if scriptread.IsPlatformParam(k) {
 			e.config("params."+k, "平台内置参数由执行时提供，请移除")
 			continue
 		}
@@ -219,7 +218,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		if c.run {
 			for _, k := range slices.Sorted(maps.Keys(allowed)) {
-				if _, given := params[k]; given || version.IsPlatformScriptParam(k) {
+				if _, given := params[k]; given || scriptread.IsPlatformParam(k) {
 					continue
 				}
 				re, err := agentproto.CompileScriptParamRule(k, allowed[k])

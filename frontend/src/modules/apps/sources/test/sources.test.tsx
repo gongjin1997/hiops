@@ -482,14 +482,26 @@ it('普通脚本只提示用户能选的参数，平台内置值无须填写，�
       ],
       routes: {
         '/ops/scripts': {
-          items: [{ ...script, paramRules: { HIOPS_HOST: '.+', PORT: '[0-9]+' } }],
+          items: [
+            {
+              ...script,
+              platformParams: ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'],
+              paramRules: {
+                HIOPS_HOST: '.+',
+                HIOPS_PORT: '[0-9]{0,5}',
+                HIOPS_PRODUCT: '.*',
+                PORT: '[0-9]+',
+              },
+            },
+          ],
         },
       },
     },
   )
   const source = B.source.replace('{name}', 'PORT')
   await open(source)
-  expect(screen.queryByLabelText('HIOPS_HOST')).toBeNull()
+  for (const name of ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'])
+    expect(screen.queryByLabelText(name)).toBeNull()
   expect(queryOption('hidden')).toBeNull()
   expect(queryOption('3x')).toBeNull()
   expect(queryOption('dup')).toBeNull()

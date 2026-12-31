@@ -168,7 +168,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		// 映射只读冻结快照。所有引用一次展开，不受 map 遍历顺序影响。
 		values := maps.Clone(flatParams)
 		for _, k := range slices.Sorted(maps.Keys(in.TemplateParams)) {
-			if version.IsPlatformScriptParam(k) {
+			if scriptread.IsPlatformParam(k) {
 				return execution.DispatchResult{}, errors.New("脚本映射不能覆盖平台参数")
 			}
 			raw := in.TemplateParams[k]

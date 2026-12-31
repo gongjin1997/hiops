@@ -98,7 +98,7 @@ export function ScriptSource({
           {(!!config.scriptId || Object.keys(params).length > 0) && (
             <Field label={M.params} data-field="params" error={errorOf('params')}>
               <ScriptParams
-                rules={script && scriptRules(script.paramRules)}
+                rules={script && scriptRules(script)}
                 sources={sources.length ? sources : undefined}
                 values={params}
                 path="params"

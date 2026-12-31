@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -67,7 +66,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 	}
 	// Never reflect an undeclared, client-controlled name in an error.
 	for k := range params {
-		if _, ok := rules[k]; !ok || version.IsPlatformScriptParam(k) {
+		if _, ok := rules[k]; !ok || scriptread.IsPlatformParam(k) {
 			httpx.FailField(w, "params", "仅可填写脚本声明的用户参数")
 			return nil, false
 		}
@@ -80,7 +79,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 			return nil, false
 		}
 		// Values for these declarations are supplied by the adapter per target.
-		if version.IsPlatformScriptParam(k) {
+		if scriptread.IsPlatformParam(k) {
 			continue
 		}
 		value, ok := params[k]

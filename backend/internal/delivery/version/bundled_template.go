@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/scriptread"
 )
 
 // 脚本、部署模板和容器清单共用参数作用域，服务参数覆盖同名环境参数。
@@ -204,7 +205,7 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
 	for _, key := range keys {
-		if visible[key].Key == "" && !IsPlatformScriptParam(key) {
+		if visible[key].Key == "" && !scriptread.IsPlatformParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}
 	}
@@ -227,7 +228,7 @@ func (tpl *bundledTemplate) parameters(m *ManifestV2, svc *ServiceSpec, visible 
 		if p.Sensitive && p.DefaultValue != "" {
 			return fmt.Errorf("请在工程中填写敏感参数 %s", p.Key)
 		}
-		if !agentproto.ValidScriptParamName(p.Key) || IsPlatformScriptParam(p.Key) {
+		if !agentproto.ValidScriptParamName(p.Key) || scriptread.IsPlatformParam(p.Key) {
 			return fmt.Errorf("模板参数 %s 不是有效的工程参数", p.Key)
 		}
 		if old, ok := visible[p.Key]; ok {

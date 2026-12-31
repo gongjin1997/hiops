@@ -30,7 +30,14 @@ const original: OpsScript = {
   statusLabel: '',
   executeUser: 'runner',
   sha256: '03d711dc10d15aa8ff5f5de1c47ec2e69a73a518b816df6258b6ac9779cea09d',
-  paramRules: { zone: 'east|west', enabled: 'true|false', HIOPS_HOST: '.+' },
+  platformParams: ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'],
+  paramRules: {
+    zone: 'east|west',
+    enabled: 'true|false',
+    HIOPS_HOST: '.+',
+    HIOPS_PORT: '[0-9]{0,5}',
+    HIOPS_PRODUCT: '.*',
+  },
 }
 const alternate = {
   ...original,
@@ -137,7 +144,8 @@ afterEach(() => {
 it('逐项提交登记文本和绑定用户，双击只受理一次，参数不进入查询和回执缓存', async () => {
   const client = mount()
   await ready()
-  expect(screen.queryByLabelText('HIOPS_HOST')).toBeNull()
+  for (const name of ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'])
+    expect(screen.queryByLabelText(name)).toBeNull()
   expect(input('执行账号').readOnly).toBe(true)
   run()
   run()

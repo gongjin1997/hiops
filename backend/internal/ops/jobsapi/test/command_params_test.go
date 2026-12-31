@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,20 @@ func plainCommand(t *testing.T, srv *app.Server, env string) jobsapi.OpsCommandR
 	jobSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
  VALUES ($1,$2,$3,$4,'','synthetic-script-300',$5,'{}','approved',1,now())`, env, req.ScriptID, req.ScriptName, req.ScriptType, req.ScriptDigest)
 	return req
+}
+
+func TestScriptPlatformParamsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/ops/scripts"
+	rules := scriptread.PlatformRules()
+	rules["PORT"] = "[0-9]+"
+	rules["HIOPS_REGION"] = ".+"
+	var rec ops.ScriptRecord
+	h.API("POST", path, map[string]any{"scriptName": "platform-params", "type": "shell", "content": "echo ready", "paramRules": rules}, 201, &rec)
+	want := []string{"HIOPS_ACTION", "HIOPS_ARTIFACT_DIR", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_PORT", "HIOPS_PRODUCT", "HIOPS_SERVICE", "HIOPS_VERSION"}
+	if !slices.Equal(rec.PlatformParams, want) || !maps.Equal(rec.ParamRules, rules) {
+		t.Errorf("parameter declaration lost its sources: %v", rec.PlatformParams)
+	}
 }
 
 func TestCommandNoParamsPostgres(t *testing.T) {

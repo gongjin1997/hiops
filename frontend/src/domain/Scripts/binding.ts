@@ -3,14 +3,6 @@ import { readRows, type Row } from './declarations'
 import L from './messages.json'
 
 export type Declaration = { fields: Row[]; error?: string }
-const builtins = new Set([
-  'HIOPS_ACTION',
-  'HIOPS_SERVICE',
-  'HIOPS_VERSION',
-  'HIOPS_FROM_VERSION',
-  'HIOPS_HOST',
-  'HIOPS_ARTIFACT_DIR',
-])
 const reserved = new Set([
   'PATH',
   'IFS',
@@ -28,8 +20,9 @@ const reserved = new Set([
 ])
 const sensitive =
   /password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$/i
-export function scriptRules(rules: Record<string, string> = {}) {
-  return Object.fromEntries(Object.entries(rules).filter(([name]) => !builtins.has(name)))
+export function scriptRules({ paramRules = {}, platformParams }: ScriptRecord) {
+  const builtins = new Set(platformParams)
+  return Object.fromEntries(Object.entries(paramRules).filter(([name]) => !builtins.has(name)))
 }
 
 export function declaration(script: ScriptRecord, env: string): Declaration {
@@ -45,7 +38,8 @@ export function declaration(script: ScriptRecord, env: string): Declaration {
     (script.approvedSha256 !== undefined && script.approvedSha256 !== script.sha256)
   )
     return invalid
-  const fields = rows.filter((r) => !builtins.has(r.name))
+  const rules = scriptRules(script)
+  const fields = rows.filter((r) => Object.hasOwn(rules, r.name))
   if (fields.some(({ name }) => reserved.has(name) || /^(?:LD_|PYTHON)/.test(name)))
     return { fields: [], error: L.reserved }
   if (fields.some(({ name }) => sensitive.test(name.replaceAll('_', ''))))
@@ -69,6 +63,7 @@ export function identity(s?: ScriptRecord) {
       s.type,
       s.executeUser,
       s.paramRules,
+      s.platformParams,
       s.grade,
     ])
   )

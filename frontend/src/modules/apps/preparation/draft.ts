@@ -6,7 +6,7 @@ import L from './messages.json'
 
 export const targets = ['db', 'mq', 'java', 'k8s', 'other'] as const
 export type Target = (typeof targets)[number]
-const names = (script: ScriptRecord) => Object.keys(scriptRules(script.paramRules)).sort()
+const names = (script: ScriptRecord) => Object.keys(scriptRules(script)).sort()
 
 export function inputs(install: ScriptRecord, check: ScriptRecord) {
   return Array.from(new Set([...names(install), ...names(check)]))

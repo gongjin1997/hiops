@@ -3722,6 +3722,7 @@ export interface ScriptRecord {
   grade: string;
   id: string;
   paramRules?: Record<string, string>;
+  platformParams?: string[];
   revision: number;
   revokeComment?: string;
   revokedAt?: string;

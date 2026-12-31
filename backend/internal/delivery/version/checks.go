@@ -7,6 +7,7 @@ import (
 
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/scriptread"
 )
 
 func (c CheckSpec) AppliesTo(target string) bool {
@@ -87,7 +88,7 @@ func (c *CheckSpec) normalize(mode string) error {
 		return errors.New(fields.List()[0].Message)
 	}
 	for key := range parameterKeys([]byte(c.Target)) {
-		if !IsPlatformScriptParam(key) {
+		if !scriptread.IsPlatformParam(key) {
 			continue
 		}
 		if only == "container" || key == "HIOPS_FROM_VERSION" || key == "HIOPS_ARTIFACT_DIR" {
@@ -111,7 +112,7 @@ func (m *ManifestV2) validateCheckTargets() error {
 		visible := map[string]map[string]ParamDefinition{}
 		for _, check := range svc.Checks {
 			for key := range parameterKeys([]byte(check.Target)) {
-				if IsPlatformScriptParam(key) {
+				if scriptread.IsPlatformParam(key) {
 					continue
 				}
 				for _, kind := range []string{"host", "container", "database", "external"} {

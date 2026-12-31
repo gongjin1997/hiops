@@ -19,7 +19,14 @@ const install: ScriptRecord = {
   status: 'approved',
   statusLabel: '',
   content: 'setup-database',
-  paramRules: { HIOPS_HOST: '.+', DB_PORT: '[0-9]+', INSTALL_ROOT: '.+' },
+  platformParams: ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'],
+  paramRules: {
+    HIOPS_HOST: '.+',
+    HIOPS_PORT: '[0-9]{0,5}',
+    HIOPS_PRODUCT: '.*',
+    DB_PORT: '[0-9]+',
+    INSTALL_ROOT: '.+',
+  },
   grade: 'ordinary',
 }
 const check: ScriptRecord = {
@@ -132,7 +139,9 @@ it('仅生成草稿，用户确认保存后才发送。保留名称和说明，�
       config: { configs: [{ parameter: 'DB_PORT' }] },
     },
   ])
-  expect(JSON.stringify(body)).not.toMatch(/HIOPS_HOST|setup-database|check-database/)
+  expect(JSON.stringify(body)).not.toMatch(
+    /HIOPS_HOST|HIOPS_PORT|HIOPS_PRODUCT|setup-database|check-database/,
+  )
 })
 
 it('没有配置写权限也能生成两步并保存，安装和检查必须独立', async () => {
