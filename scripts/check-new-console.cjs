@@ -181,9 +181,8 @@ async function assertPage(page, entry, environment) {
   await page.waitForURL((u) => u.pathname === href);
   const main = page.getByRole("main");
   if (role === "radio") {
-    // 分段控件把原生 input 隐藏在可见标签内，分别验证标签和选中状态。
-    await main.getByText(marker, { exact: true }).waitFor();
-    assert.ok(await named(main, role, marker).isChecked(), marker);
+    // 表头可能与分段同名，只核对当前选中的可见分段。
+    await main.getByRole(role, { name: marker, exact: true, checked: true }).waitFor();
   } else if (role === "panel") {
     await cardTitle(main, marker).waitFor();
   } else if (altRole && altMarker) {
@@ -353,12 +352,15 @@ async function prepareSample(page, versions, env) {
     await assertPage(page, versions, env);
     await named(page, "button", "引入版本").click();
     const dialog = named(page, "dialog", "引入产品版本");
-    await formText(dialog, "交付目录或清单").fill(path.basename(dir));
+    await dialog.getByRole("combobox", { name: /^\*?\s*交付目录或清单$/ }).fill(path.basename(dir));
     const res = await submit(page, named(dialog, "button", "开始引入"), "/system/product-versions/import", 201);
     const saved = await res.json();
     assert.equal(saved.product, product);
     assert.equal(saved.version, version);
-    await page.getByRole("row").filter({ hasText: product }).getByText(version, { exact: true }).waitFor();
+    assert.ok(saved.id);
+    await page.waitForURL((url) => url.pathname === `${versions.href}/${encodeURIComponent(saved.id)}`);
+    await named(header(page), "heading", version).waitFor();
+    await page.getByRole("main").getByText(product, { exact: true }).first().waitFor();
     console.log(`PASS sample import ${saved.product} ${saved.version} (HTTP ${res.status()})`);
     return saved;
   } finally {
@@ -371,7 +373,8 @@ async function checkDelivery(page, projects, versions, env) {
   assert.ok(id && version);
   const main = page.getByRole("main");
   const projName = `验收部署工程-${randomUUID().slice(0, 6)}`;
-  await page.goto(`${base}${versions.href}/${encodeURIComponent(id)}`);
+  const detail = `${versions.href}/${encodeURIComponent(id)}`;
+  if (new URL(page.url()).pathname !== detail) await page.goto(base + detail);
   await named(main,"link","部署此版本").click();
   await page.waitForURL((url)=>url.pathname===projects.href+"/new" && url.searchParams.get("versionId")===id);
   await named(header(page), "heading", "新建工程").waitFor();
