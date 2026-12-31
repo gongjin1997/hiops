@@ -36,17 +36,20 @@ func init() {
 			{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"},
 		},
 	}
+	forward := openapi.OperationOverride{PassThrough: true, SuccessMediaTypes: []string{"application/json", "text/plain"}, AdditionalSuccess: []string{"204"}}
+	sendJSON, sendQuery := forward, forward
+	sendJSON.RequestSchema = "GatewayInvokeJSON"
+	sendJSON.Description = "按规则转发 JSON 请求。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。"
+	sendQuery.Description = "按规则转发查询参数。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。"
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "gateway_manage_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + base + "/invoke/{rule}": {PassThrough: true, SuccessMediaTypes: []string{"application/json", "text/plain"}, AdditionalSuccess: []string{"204"},
-				RequestSchema: "GatewayInvokeJSON",
-				Description:   "按规则转发 JSON 请求。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
-			},
-			"GET " + base + "/invoke/{rule}": {PassThrough: true, SuccessMediaTypes: []string{"application/json", "text/plain"}, AdditionalSuccess: []string{"204"},
-				Description: "按规则转发查询参数。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
-			},
+			"POST " + base + "/invoke/{rule}":   sendJSON,
+			"PUT " + base + "/invoke/{rule}":    sendJSON,
+			"PATCH " + base + "/invoke/{rule}":  sendJSON,
+			"GET " + base + "/invoke/{rule}":    sendQuery,
+			"DELETE " + base + "/invoke/{rule}": sendQuery,
 			"GET " + base + "/rules/{id}/monitor": {
 				Description: "在现场时区按日统计已记录的调用，包含起止时刻。缺少结果的调用只计入调用量。平均耗时只用非负的已记录毫秒数。",
 				QueryParameters: []map[string]any{

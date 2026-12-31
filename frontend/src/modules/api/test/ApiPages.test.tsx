@@ -722,7 +722,37 @@ it('同名查询值按输入顺序透传，保留空项', async () => {
   expect(req?.searchParams.getAll('code')).toEqual(['first', '', 'last'])
 })
 
-it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'])('只读成员没有 %s 试调入口', async (method) => {
+it.each([
+  ['PUT', 'body'],
+  ['PATCH', 'body'],
+  ['HEAD', 'query'],
+  ['DELETE', 'query'],
+])('%s 接口也能测试，参数放在该放的地方；DELETE 先确认', async (method, where) => {
+  let sent: unknown
+  const { requests } = mount(
+    'apis/a1/test',
+    (_, init) => {
+      sent = init.body && JSON.parse(String(init.body))
+      return new Response(null, { status: 204 })
+    },
+    [...READ, 'gateway.rule:write'],
+    'Asia/Tokyo',
+    { ...rule, method },
+  )
+  fireEvent.change(await screen.findByPlaceholderText('取值'), { target: { value: 'first' } })
+  await send()
+  if (method === 'DELETE') {
+    const dialog = await screen.findByRole('dialog')
+    expect(requests.some((r) => r.pathname.includes('/invoke/'))).toBe(false)
+    fireEvent.click(within(dialog).getByRole('button', { name: '发起测试' }))
+  }
+  await screen.findByText('204')
+  const req = requests.find((r) => r.pathname === root + '/invoke/a1')!
+  if (where === 'query') expect(req.searchParams.get('code')).toBe('first')
+  else expect(sent).toEqual({ code: 'first' })
+})
+
+it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('只读成员没有 %s 试调入口', async (method) => {
   const { requests } = mount(
     'apis/a1/test',
     () => new Response(null, { status: 204 }),

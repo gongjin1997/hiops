@@ -5085,8 +5085,11 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentGatewayCallsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/invoke/{rule}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "patchEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/routers": {
     get: { operationId: "getEnvironmentsEnvironmentGatewayRouters"; scope: "environment"; error: ErrorEnvelope };

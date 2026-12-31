@@ -39,11 +39,12 @@ import {
 const A = msg.api
 const C = A.calls
 const PAGE_SIZE = 50
-/** 接口只能按准确的状态码筛，这里列常见的；从链接带进来的别的码也留着，不然看不出按什么筛了 */
+const STATUSES = [...Object.entries(M.statusGroup), ...Object.entries(M.httpStatus)]
+/** 4xx、5xx 整段筛，下面列常见的；从链接带进来的别的码也留着，不然看不出按什么筛了 */
 const statusOptions = (picked?: string) =>
   [
-    ...(picked && !Object.hasOwn(M.httpStatus, picked) ? [[picked, ''] as const] : []),
-    ...Object.entries(M.httpStatus),
+    ...(picked && !STATUSES.some(([value]) => value === picked) ? [[picked, ''] as const] : []),
+    ...STATUSES,
   ].map(([value, label]) => ({ value, label: `${value} ${label}`.trim() }))
 
 export function CallsPage() {
@@ -88,6 +89,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       outcome,
       limit: PAGE_SIZE,
       before: list.before || undefined,
+      sort: list.sort || undefined,
     },
     { range, from, to },
     scope,
@@ -135,6 +137,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
   const columns: Column<GatewayCall>[] = [
     {
       key: 'time',
+      sort: '-createdAt',
       title: C.cols.time,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
@@ -170,6 +173,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
     },
     {
       key: 'elapsed',
+      sort: '-duration',
       title: C.cols.elapsed,
       width: 100,
       align: 'right',
@@ -193,6 +197,11 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
         data={calls.error ? undefined : calls.data?.items}
         query={calls}
         cursor={pager}
+        sort={{
+          value: list.sort,
+          onChange: (sort) => change({ sort }),
+          initial: '-createdAt',
+        }}
         notice={
           expired && (
             <Notice

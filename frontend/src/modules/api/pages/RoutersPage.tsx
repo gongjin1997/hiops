@@ -68,6 +68,7 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
   const columns: Column<GatewayRouter>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: RT.routers.cols.name,
       width: 200,
       render: (_, r) => (
@@ -93,6 +94,7 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
     },
     {
       key: 'updatedAt',
+      sort: '-updatedAt',
       title: RT.routers.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -144,7 +146,15 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
         }}
         columns={columns}
         rowKey={(r) => r.id}
-        {...localPage(list, routers.data ? rows : undefined)}
+        {...localPage(
+          list,
+          routers.data ? rows : undefined,
+          {
+            name: (r) => r.name,
+            updatedAt: (r) => r.updatedAt,
+          },
+          'name',
+        )}
         query={routers}
         empty={{
           title: RT.routers.emptyTitle,

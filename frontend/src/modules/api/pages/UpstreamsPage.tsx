@@ -65,6 +65,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
   const columns: Column<Upstream>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: RT.upstreams.cols.name,
       render: (_, r) => (
         <span className="flex min-w-0 items-center gap-2">
@@ -156,7 +157,9 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
         }}
         columns={columns}
         rowKey={(r) => r.id}
-        {...localPage(list, upstreams.data ? rows : undefined)}
+        {...localPage(list, upstreams.data ? rows : undefined, {
+          name: (r) => r.name,
+        })}
         query={upstreams}
         empty={{
           title: RT.upstreams.emptyTitle,

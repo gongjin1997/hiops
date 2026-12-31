@@ -23,7 +23,12 @@ import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { currentSiteTimezone } from '@/lib/format/site'
 import { rangeToQuery } from '@/kit'
-import M from './gatewayMessages.json'
+
+/** 只读方法：读级别就能测试 */
+export const readOnlyMethod = (method: string) => ['GET', 'HEAD'].includes(method.toUpperCase())
+/** 参数写在地址上的方法，其余的写在 JSON 正文里 */
+export const queryMethod = (method: string) =>
+  readOnlyMethod(method) || method.toUpperCase() === 'DELETE'
 
 /** 转发到上游的调用在响应头里带调用记录编号（backend/internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
 export const CALL_ID_HEADER = 'X-HiOPS-Call-ID'
@@ -214,14 +219,11 @@ export const gatewayApi = {
     params: Record<string, unknown>,
   ) => {
     const path = envApi(env, `/gateway/invoke/${enc(ruleRef)}`)
-    switch (method.toUpperCase()) {
-      case 'GET':
-        return requestRaw('GET', path, { query: params as Query })
-      case 'POST':
-        return requestRaw('POST', path, { body: params })
-      default:
-        throw new Error(M.unsupportedTest)
-    }
+    return requestRaw(
+      method,
+      path,
+      queryMethod(method) ? { query: params as Query } : { body: params },
+    )
   },
   createRouter: (env: string, body: GatewayRouterInput) =>
     api.post<GatewayRouter>(envApi(env, '/gateway/routers'), body),

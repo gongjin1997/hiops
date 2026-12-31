@@ -24,11 +24,13 @@ import {
   CALL_ID_HEADER,
   gatewayApi,
   gatewayKeys,
+  queryMethod,
+  readOnlyMethod,
+  type GatewayParameter,
+  type GatewayRule,
   useGatewayRule,
   useGatewayRuleMonitor,
   useGatewayUpstreams,
-  type GatewayParameter,
-  type GatewayRule,
 } from '../api'
 import { labelOf } from '@/lib/status'
 import { useGatewaySave } from '../useGatewaySave'
@@ -66,6 +68,7 @@ import {
   Tag,
   Time,
   TimeRangeFilter,
+  useConfirm,
 } from '@/kit'
 
 const A = msg.api
@@ -605,11 +608,12 @@ function TestTab({
   canReadCalls: boolean
   canWrite: boolean
 }) {
-  const isGet = rule.method.toUpperCase() === 'GET'
+  const inQuery = queryMethod(rule.method)
   const [fields, setFields] = useState<TestField[]>(() =>
     (rule.queryKeys ?? []).map((k) => ({ key: k, value: '', type: 'string' })),
   )
   const [result, setResult] = useState<TestResult | null>(null)
+  const confirm = useConfirm()
 
   // 任何状态码都是一次完成的试调，原样显示；只有没收到响应才进 invoke.error。
   const invoke = useAction(
@@ -627,7 +631,7 @@ function TestTab({
           if (!['true', 'false', '1', '0'].includes(f.value)) throw new Error(M.boolean)
           value = f.value === 'true' || f.value === '1'
         }
-        if (isGet) {
+        if (inQuery) {
           // 数组保留同名查询参数的顺序和空值，严格校验仍由网关执行。
           const prior = payload[k]
           if (Array.isArray(prior)) prior.push(String(value))
@@ -659,10 +663,18 @@ function TestTab({
           : [],
     },
   )
-  if (!isGet && rule.method.toUpperCase() !== 'POST')
-    return <Notice type="info">{M.unsupportedTest}</Notice>
-  if (!isGet && !canWrite) return <Notice type="info">{M.postDenied}</Notice>
+  if (!readOnlyMethod(rule.method) && !canWrite) return <Notice type="info">{M.writeDenied}</Notice>
   const lost = isApiError(invoke.error) && invoke.error.status === 0
+  const send = () => {
+    if (rule.method.toUpperCase() !== 'DELETE') return invoke.mutate()
+    void confirm({
+      title: D.test.deleteTitle(rule.name),
+      content: D.test.deleteBody,
+      okText: D.test.send,
+      danger: true,
+      onOk: () => invoke.mutate(),
+    })
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -747,7 +759,7 @@ function TestTab({
           </div>
         </div>
         <FormActions>
-          <Button loading={invoke.isPending} onClick={() => invoke.mutate()}>
+          <Button loading={invoke.isPending} onClick={send}>
             <Play aria-hidden />
             {D.test.send}
           </Button>

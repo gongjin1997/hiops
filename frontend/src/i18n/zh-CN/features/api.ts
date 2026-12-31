@@ -137,6 +137,8 @@ export const apiMsg = {
       fieldType: '类型',
       fieldTypes: { string: '文本', number: '数字', boolean: '布尔' } as Record<string, string>,
       send: '发起测试',
+      deleteTitle: (name: string) => `向“${name}”真实发出 DELETE 请求？`,
+      deleteBody: '上游收到后会真的删除数据，不能撤回。',
       resultTitle: '响应结果',
       status: '状态码',
       elapsed: '耗时',

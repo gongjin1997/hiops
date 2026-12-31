@@ -158,6 +158,7 @@ function Rules({ access }: { access: Session }) {
   const columns: Column<GatewayRule>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: R.cols.name,
       width: 168,
       render: (_, r) => (
@@ -198,6 +199,7 @@ function Rules({ access }: { access: Session }) {
     },
     {
       key: 'path',
+      sort: 'path',
       title: R.cols.path,
       width: 180,
       render: (_, r) => <Mono>{r.path}</Mono>,
@@ -360,7 +362,15 @@ function Rules({ access }: { access: Session }) {
           matches={rows}
           columns={columns}
           rowKey={(r) => r.id}
-          {...localPage(list, query.data && !query.error ? rows : undefined)}
+          {...localPage(
+            list,
+            query.data && !query.error ? rows : undefined,
+            {
+              name: (r) => r.name,
+              path: (r) => r.path,
+            },
+            'name',
+          )}
           query={{
             isLoading: query.isLoading,
             isFetching: refreshing,
