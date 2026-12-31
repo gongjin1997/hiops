@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -234,6 +235,7 @@ func hasFailedNode(run site.PrecheckRun, host string) bool {
 // Coverage, not a fixed page of recent runs, determines which one applies.
 func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	h, pv, other := scopedPrecheckPlan(t)
+	testkit.AddEnvironment(t, h.DB, "different")
 	ctx, svc := t.Context(), h.Server.Sites
 	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
 	if err != nil {
@@ -377,6 +379,7 @@ func TestPrecheckGateProjectionPostgres(t *testing.T) {
 
 func TestPrecheckProjectIdentityPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
+	testkit.AddEnvironment(t, h.DB, "another")
 	ctx := t.Context()
 	root := "/api/v1/environments/" + h.EnvID + "/site/prechecks"
 	var whole site.PrecheckRun

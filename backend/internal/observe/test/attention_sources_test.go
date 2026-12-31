@@ -33,6 +33,7 @@ func TestAttentionCheckpointAndExpiryPostgres(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
 	}
+	testkit.AddEnvironment(t, db, "elsewhere")
 	_, err = db.Exec(`INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at) VALUES
  ('old','main','lab','v1','passed',true,now()-interval '2 hours'),
  ('failed','main','lab','v2','failed',false,now()-interval '2 hours'),

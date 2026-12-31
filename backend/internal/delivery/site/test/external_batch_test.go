@@ -63,6 +63,7 @@ func dispatchExternal(t testing.TB, h *sampleproduct.ClusterHarness, n int, kind
 
 func TestExternalInventoryBatchPostgres(t *testing.T) {
 	h := trackedHosts(t, 75)
+	testkit.AddEnvironment(t, h.DB, "another")
 	kernel := h.Server.Execution
 	exec := func(q string) {
 		t.Helper()
