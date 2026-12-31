@@ -100,6 +100,7 @@ function mount(
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/delivery/versions', element: <VersionsPage /> },
+      { path: '/console/env/:env/delivery/versions/:id', element: <VersionDetailPage /> },
       { path: '/console/env/:env/delivery/versions/:id/:tab', element: <VersionDetailPage /> },
     ],
     {
@@ -220,8 +221,8 @@ it('密文默认值只认服务端设置状态，错误返回的内容不展示�
   expect(screen.getByText('ordinary')).toBeTruthy()
 })
 
-it('引入只保存版本并保留验签，不选择执行环境和账号', async () => {
-  mount()
+it('引入保留验签，成功后打开该版本，不选择执行环境和账号', async () => {
+  const router = mount()
   open()
   expect(screen.getByText(R.importHelp)).toBeTruthy()
   expect(screen.queryByText(R.choose)).toBeNull()
@@ -240,6 +241,8 @@ it('引入只保存版本并保留验签，不选择执行环境和账号', asyn
       },
     ]),
   )
+  await waitFor(() => expect(router.state.location.pathname).toBe(root + '/v'))
+  expect(router.state.historyAction).toBe('PUSH')
   expect(candidates()).toHaveLength(0)
 })
 

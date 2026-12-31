@@ -1,8 +1,8 @@
-// 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
+// 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付源目录引入产品。
 import { useVersionImport } from '../sections/useVersionImport'
 import { msg } from '@/i18n'
 import { useRequiredEnvId } from '@/lib/env'
-import { useSearchParams } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
@@ -44,7 +44,8 @@ function VersionList({ env }: { env: string }) {
   const requested = search.get('view')
   const view = requested === 'checks' || requested === 'instances' ? requested : undefined
   const service = search.get('service') || undefined
-  const importer = useVersionImport(env)
+  const navigate = useNavigate()
+  const importer = useVersionImport(env, { onImported: (id) => navigate(serviceHref(env, id)) })
   const query = useVersionPage(env, list.q, list.before)
   const pager = useCursorPager(list, query.data?.nextCursor)
 
