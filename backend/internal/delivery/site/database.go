@@ -82,7 +82,7 @@ func (b PlanBindings) databasePlan(ctx context.Context, tx *sql.Tx, env string, 
 		plan[i].DatabaseChoice = b.database(name)
 		refs[i] = plan[i].Connection
 	}
-	available, err := databaseRevisions(ctx, tx, env, refs, false)
+	available, err := dbconn.Selected(ctx, tx, env, refs, false)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (w *planWrite) writeDatabases(ctx context.Context, tx *sql.Tx, choices []Da
 	for i, d := range choices {
 		names[i], refs[i], revs[i] = d.Name, d.Connection, d.Revision
 	}
-	registered, err := databaseRevisions(ctx, tx, w.envID, refs, true)
+	registered, err := dbconn.Selected(ctx, tx, w.envID, refs, true)
 	if err != nil {
 		return err
 	}

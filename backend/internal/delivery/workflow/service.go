@@ -596,6 +596,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 			Violations: []httpx.GateViolation{changedParamsViolation()}}
 	}
 
+	if err := inputs.lockDatabases(ctx, tx, proj, execItems); err != nil {
+		return Project{}, err
+	}
 	if issues := s.admissionPrechecksTx(ctx, tx, proj, items, snap.sourceDigest); len(issues) != 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: issues}
 	}
@@ -643,7 +646,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID string, a
 			return Project{}, planWriteError()
 		}
 	} else {
-		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, inputs.versions, inputs.chains, snap.ID, actor.ID, ov)
+		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, inputs, snap.ID, actor.ID, ov)
 		if err != nil {
 			return Project{}, err
 		}
@@ -1016,6 +1019,10 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
 	if err := lockPlanSourcesTx(ctx, tx, proj, toRetry, inputs.chains); err != nil {
 		return Project{}, err
 	}
+	if err := inputs.lockDatabases(ctx, tx, proj, toRetry); err != nil {
+		return Project{}, err
+	}
+	canReuseRun = canReuseRun && inputs.registrations.Matches(inputs.previousRegistrations)
 	if err := resolvePlanScripts(ctx, tx, batch, proj, toRetry, canReuseRun, inputs.versions); err != nil {
 		return Project{}, err
 	}
@@ -1093,7 +1100,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
 	}
-	newRun, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, inputs.versions, inputs.chains, snapID, actor.ID, ov)
+	newRun, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, inputs, snapID, actor.ID, ov)
 	if err != nil {
 		return Project{}, err
 	}

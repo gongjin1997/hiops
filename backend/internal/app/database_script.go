@@ -20,13 +20,10 @@ import (
 
 // Database names are resolved from the trusted execution environment, never
 // from a step-supplied environment, session default or platform connection.
-func (s *Server) registeredDatabase(ctx context.Context, env, name string) (dbconn.Connection, error) {
-	if !dbconn.ValidName(name) || env == "" {
-		return dbconn.Connection{}, dbconn.ErrUnavailable
-	}
-	c, err := dbconn.Lookup(ctx, s.DB, s.options.Delivery.CredentialKey, env, "", name)
+func (s *Server) registeredDatabase(ctx context.Context, req execution.DispatchRequest, name string) (dbconn.Connection, error) {
+	c, err := dbconn.LookupForRun(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID, req.RunID, name)
 	if err != nil {
-		return dbconn.Connection{}, errors.New("本环境数据库连接已失效，请核对登记名称和配置")
+		return dbconn.Connection{}, errors.New("数据库登记已变化或不可用，请重新预检或从模板再次部署")
 	}
 	return c, nil
 }
@@ -52,7 +49,7 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if f.Any() {
 		return execution.DispatchResult{}, f.Err()
 	}
-	c, err := s.registeredDatabase(ctx, req.EnvID, cfg.ConnectionRef)
+	c, err := s.registeredDatabase(ctx, req, cfg.ConnectionRef)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -78,13 +75,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, errors.New("数据库脚本输入解析失败")
 	}
-	if in.ParamSnapshotID == "" {
+	if req.TargetKind != execution.TargetDatabase {
 		return s.dispatchDatabaseScript(ctx, req)
 	}
 	if err := s.Workflows.LoadDatabaseStep(ctx, req, &in); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	c, err := s.registeredDatabase(ctx, req.EnvID, in.RegisteredName)
+	c, err := s.registeredDatabase(ctx, req, in.RegisteredName)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}

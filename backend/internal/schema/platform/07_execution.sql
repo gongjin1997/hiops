@@ -14,6 +14,7 @@ CREATE TABLE exec_runs (
  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','succeeded','succeeded_with_warnings','failed','unconfirmed','manual_intervention','skipped','cancelled')),
  policy_json jsonb NOT NULL DEFAULT '{}',
  inputs_json jsonb NOT NULL DEFAULT '{}',
+ database_revisions jsonb NOT NULL DEFAULT '{}',
  summary_json jsonb NOT NULL DEFAULT '{}',
  error_message text NOT NULL DEFAULT '',
  error_count integer NOT NULL DEFAULT 0,

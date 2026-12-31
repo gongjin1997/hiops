@@ -384,7 +384,30 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		t.Fatal("unexpected code", conflict.Error.Code)
 	}
 	probe(0)
-	h.API("POST", projectPath+"/actions/start", map[string]any{}, 202, nil)
+	started := runRegressionAction(t, h, project.ID, "start", map[string]any{})
+	// A user can edit a registration after the project commits but before
+	// the scheduler picks up the first step. Neither destination may change.
+	in.Revision = 2
+	in.Settings[1].Value = other
+	h.API("PUT", single, in, 200, nil)
+	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusFailed {
+		t.Fatal("registration change after admission", p.Status)
+	}
+	var untouched bool
+	if err := h.DB.QueryRow(`SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NULL`, schema+".d26_product", other+".d26_product").Scan(&untouched); err != nil || !untouched {
+		t.Fatal("queued SQL ran against a changed registration", err)
+	}
+	h.API("POST", projectPath+"/actions/retry", map[string]any{}, 422, nil)
+	in.Revision = 3
+	in.Settings[1].Value = schema
+	h.API("PUT", single, in, 200, nil)
+	probe(0)
+	retried := runRegressionAction(t, h, project.ID, "retry", map[string]any{})
+	if retried.ExecutionRunID == started.ExecutionRunID {
+		t.Fatal("changed registration must freeze a new run")
+	}
+	h.API("POST", single+"/test", map[string]int{"revision": 4}, 200, nil)
+	h.RegisterProductConnection(h.EnvID, "其他产品")
 	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatal("named SQL execution failed", p.Status)
 	}
@@ -396,7 +419,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	if verified.Status != workflow.StatusPendingAcceptance || len(verified.PlanItems) != 1 || verified.PlanItems[0].CheckStatus != "passed" {
 		t.Fatal("verification failed", verified.Status)
 	}
-	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; fresh start 202, one row on selected schema, service check passed")
+	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; stale registration rejected at dispatch, reprobe and retry created a new run, one row on selected schema, service check passed")
 }
 
 // TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres verifies that terminal read-only

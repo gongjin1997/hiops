@@ -631,7 +631,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 			if err != nil || in.Connection.Name == "" {
 				return failOutcome("数据库目标与工程声明不符")
 			}
-			c, err := s.registeredDatabase(ctx, req.EnvID, target)
+			c, err := s.registeredDatabase(ctx, req, target)
 			if err != nil || c.Ping(ctx) != nil {
 				return failOutcome("本环境登记的数据库连接检查失败")
 			}

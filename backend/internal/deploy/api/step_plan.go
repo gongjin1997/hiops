@@ -13,6 +13,7 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -38,7 +39,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	var fields httpx.FieldErrors
 	env := r.PathValue("environment")
 	c.env = env
-	var databases map[string]bool
+	var databases dbconn.Revisions
 	seenKeys := make(map[string]bool, len(steps))
 	for i := range steps {
 		st := &steps[i]
@@ -78,7 +79,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				continue
 			}
 			if databases == nil {
-				databases, err = databaseNames(c.ctx, s.DB, env)
+				databases, err = dbconn.Catalog(c.ctx, s.DB, env)
 				if err != nil {
 					return nil, err
 				}

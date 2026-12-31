@@ -12,6 +12,7 @@ import (
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -29,6 +30,7 @@ type StackMember struct {
 
 // stackPlan is a deployment that passed every check that needs no lock.
 type stackPlan struct {
+	databases dbconn.Revisions
 	fields    httpx.FieldErrors
 	params    []contract.TemplateParam
 	revision  string
@@ -176,6 +178,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if plan.selection == nil {
 		plan.stack.Parameters = builder.stackParameters()
 	}
+	plan.databases = availability.selected
 	s.admitStack(w, r, scope, plan)
 }
 
@@ -214,6 +217,13 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			}
 		}
 	}
+	if same, err := plan.databases.Lock(ctx, tx, scope.env, nil); err != nil {
+		httpx.InternalError(w, err)
+		return
+	} else if !same {
+		httpx.FailField(w, "steps", "数据库登记已变更，请刷新后重新选择")
+		return
+	}
 	key := execution.DeploymentKey(scope.actor.ID, r.Header.Get(httpx.IdempotencyKeyHeader))
 	inputs, err := json.Marshal(binding)
 	if err != nil {
@@ -222,7 +232,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID: scope.env, Kind: execution.KindTemplate, Name: st.Name, ServiceName: st.ServiceName, SourceRef: st.TemplateID + st.RunGroupID,
-		Actor: scope.actor.ID, ActorType: scope.actor.SubjectType, Inputs: inputs, Steps: plan.steps, IdempotencyKey: key,
+		Actor: scope.actor.ID, ActorType: scope.actor.SubjectType, Inputs: inputs, DatabaseRevisions: plan.databases.Encode(), Steps: plan.steps, IdempotencyKey: key,
 	})
 	if err != nil {
 		if errors.Is(err, execution.ErrDeploymentAccepted) {

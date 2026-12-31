@@ -2,12 +2,15 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
 // DatabaseStep holds the frozen references in a product SQL execution.
@@ -33,7 +36,7 @@ type DatabaseStep struct {
 // LoadDatabaseStep binds both forward and reverse scripts to the exact plan
 // before loading any executable text. Never accept inline SQL for a product.
 func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRequest, in *DatabaseStep) error {
-	if in.EnvID == "" || in.EnvID != req.EnvID || in.Connection.Name == "" || in.SQLContent != "" {
+	if in.EnvID == "" || in.EnvID != req.EnvID || in.ParamSnapshotID == "" || in.Connection.Name == "" || in.SQLContent != "" {
 		return errors.New("交付 SQL 需要本环境的版本脚本和产品声明的数据库连接")
 	}
 	var it PlanItem
@@ -87,4 +90,42 @@ func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRe
 	}
 	in.RollbackChain = chain
 	return nil
+}
+
+// Acquire the same registrations before the final precheck and keep them
+// locked until the run, its snapshot and all plan items have been committed.
+func (in *dispatchInputs) lockDatabases(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) error {
+	var targets []string
+	for _, it := range items {
+		if it.TargetKind == execution.TargetDatabase {
+			targets = append(targets, it.TargetKey)
+		}
+	}
+	refs, err := lockDatabaseTargets(ctx, tx, p, targets)
+	in.registrations = refs
+	return err
+}
+
+func lockDatabaseTargets(ctx context.Context, tx *sql.Tx, p Project, targets []string) (dbconn.Revisions, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(targets))
+	for _, target := range targets {
+		name, err := site.DatabaseName(p.Product, target)
+		if err != nil {
+			return nil, planChanged()
+		}
+		names = append(names, name)
+	}
+	refs, err := dbconn.Selected(ctx, tx, p.EnvID, names, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if refs[name].ID == "" {
+			return nil, httpx.Rejection("当前环境没有登记计划中的数据库连接，请核对部署规划")
+		}
+	}
+	return refs, nil
 }

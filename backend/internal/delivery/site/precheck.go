@@ -192,8 +192,10 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	defer tx.Rollback()
 
-	if err := lockPrecheckConnections(ctx, tx, envID, plan.connections, plan.databases); err != nil {
+	if same, err := plan.databases.Lock(ctx, tx, envID, plan.connections); err != nil {
 		return PrecheckRun{}, err
+	} else if !same {
+		return PrecheckRun{}, httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
 	}
 	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,

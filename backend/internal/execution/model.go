@@ -183,18 +183,19 @@ type StepSpec struct {
 
 // CreateRunRequest describes a new execution run submitted to the kernel.
 type CreateRunRequest struct {
-	EnvID          string          `json:"envId,omitempty"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	ServiceName    string          `json:"serviceName,omitempty"`
-	SourceRef      string          `json:"sourceRef,omitempty"`
-	ParentRunID    string          `json:"parentRunId,omitempty"`
-	Actor          string          `json:"actor,omitempty"`
-	ActorType      string          `json:"actorType,omitempty"`
-	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
-	Policy         RunPolicy       `json:"policy,omitempty"`
-	Inputs         json.RawMessage `json:"inputs,omitempty"`
-	Steps          []StepSpec      `json:"steps"`
+	DatabaseRevisions json.RawMessage `json:"-"`
+	EnvID             string          `json:"envId,omitempty"`
+	Kind              string          `json:"kind"`
+	Name              string          `json:"name"`
+	ServiceName       string          `json:"serviceName,omitempty"`
+	SourceRef         string          `json:"sourceRef,omitempty"`
+	ParentRunID       string          `json:"parentRunId,omitempty"`
+	Actor             string          `json:"actor,omitempty"`
+	ActorType         string          `json:"actorType,omitempty"`
+	IdempotencyKey    string          `json:"idempotencyKey,omitempty"`
+	Policy            RunPolicy       `json:"policy,omitempty"`
+	Inputs            json.RawMessage `json:"inputs,omitempty"`
+	Steps             []StepSpec      `json:"steps"`
 }
 
 // RunOwner 在执行记录详情中标明负责操作的原任务。无法核对原任务时保留类型，禁止按执行编号直接操作。
@@ -205,30 +206,31 @@ type RunOwner struct {
 
 // Run represents a top-level execution in exec_runs.
 type Run struct {
-	Owner          *RunOwner       `json:"owner,omitempty" label:"原任务"`
-	ID             string          `json:"id"`
-	EnvID          string          `json:"envId"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	ServiceName    string          `json:"serviceName,omitempty"`
-	SourceRef      string          `json:"sourceRef,omitempty"`
-	ParentRunID    string          `json:"parentRunId,omitempty"`
-	Actor          string          `json:"actor"`
-	ActorType      string          `json:"actorType"`
-	Status         string          `json:"status" enum:"pending,running,succeeded,succeeded_with_warnings,failed,unconfirmed,manual_intervention,skipped,cancelled"`
-	Policy         RunPolicy       `json:"policy"`
-	Inputs         json.RawMessage `json:"inputs,omitempty"`
-	Summary        json.RawMessage `json:"summary,omitempty"`
-	ErrorMessage   string          `json:"errorMessage,omitempty"`
-	ErrorCount     int             `json:"errorCount"`
-	ManualReason   string          `json:"manualReason,omitempty"`
-	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
-	Deadline       *time.Time      `json:"deadline,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	StartedAt      *time.Time      `json:"startedAt,omitempty"`
-	FinishedAt     *time.Time      `json:"finishedAt,omitempty"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-	Steps          []Step          `json:"steps,omitempty"`
+	DatabaseRevisions json.RawMessage `json:"-"`
+	Owner             *RunOwner       `json:"owner,omitempty" label:"原任务"`
+	ID                string          `json:"id"`
+	EnvID             string          `json:"envId"`
+	Kind              string          `json:"kind"`
+	Name              string          `json:"name"`
+	ServiceName       string          `json:"serviceName,omitempty"`
+	SourceRef         string          `json:"sourceRef,omitempty"`
+	ParentRunID       string          `json:"parentRunId,omitempty"`
+	Actor             string          `json:"actor"`
+	ActorType         string          `json:"actorType"`
+	Status            string          `json:"status" enum:"pending,running,succeeded,succeeded_with_warnings,failed,unconfirmed,manual_intervention,skipped,cancelled"`
+	Policy            RunPolicy       `json:"policy"`
+	Inputs            json.RawMessage `json:"inputs,omitempty"`
+	Summary           json.RawMessage `json:"summary,omitempty"`
+	ErrorMessage      string          `json:"errorMessage,omitempty"`
+	ErrorCount        int             `json:"errorCount"`
+	ManualReason      string          `json:"manualReason,omitempty"`
+	IdempotencyKey    string          `json:"idempotencyKey,omitempty"`
+	Deadline          *time.Time      `json:"deadline,omitempty"`
+	CreatedAt         time.Time       `json:"createdAt"`
+	StartedAt         *time.Time      `json:"startedAt,omitempty"`
+	FinishedAt        *time.Time      `json:"finishedAt,omitempty"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
+	Steps             []Step          `json:"steps,omitempty"`
 }
 
 // Step represents a DAG node inside exec_steps.

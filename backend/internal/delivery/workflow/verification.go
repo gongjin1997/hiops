@@ -200,6 +200,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 
 	cancelFalse := false
 	var verifySteps []execution.StepSpec
+	var databases []string
 	for groupIndex, g := range groups {
 		def := defs[g.CheckRef]
 		if len(def.Checks) == 0 {
@@ -212,6 +213,9 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		}
 
 		for ckIdx, ck := range def.Checks {
+			if ck.Kind == "connection" {
+				databases = append(databases, g.targets...)
+			}
 			stepKey := "verify:" + g.ServiceName
 			if groupCount[g.ServiceName] > 1 {
 				stepKey = fmt.Sprintf("verify-group:%d:%d", groupIndex, ckIdx)
@@ -271,15 +275,20 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		if s.ExecutionService == nil {
 			return Project{}, httpx.Rejection("未挂载统一执行内核，无法执行异步服务验证")
 		}
+		refs, err := lockDatabaseTargets(ctx, tx, proj, databases)
+		if err != nil {
+			return Project{}, err
+		}
 		run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-			EnvID:       envID,
-			Kind:        execution.KindDeliveryVerify,
-			Name:        fmt.Sprintf("服务验证 · %s", proj.Name),
-			ServiceName: proj.Product,
-			SourceRef:   projectID,
-			Actor:       actor.ID,
-			ActorType:   actor.SubjectType,
-			Steps:       verifySteps,
+			DatabaseRevisions: refs.Encode(),
+			EnvID:             envID,
+			Kind:              execution.KindDeliveryVerify,
+			Name:              fmt.Sprintf("服务验证 · %s", proj.Name),
+			ServiceName:       proj.Product,
+			SourceRef:         projectID,
+			Actor:             actor.ID,
+			ActorType:         actor.SubjectType,
+			Steps:             verifySteps,
 			Policy: execution.RunPolicy{
 				OverallTimeoutSeconds: 1800,
 			},

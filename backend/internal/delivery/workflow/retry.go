@@ -9,14 +9,17 @@ import (
 	"time"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
 
 type dispatchInputs struct {
-	versions map[string]version.ProductVersion
-	chains   map[string][]SQLRollbackStep
-	previous *execution.PreparedRetry
+	registrations         dbconn.Revisions
+	previousRegistrations json.RawMessage
+	versions              map[string]version.ProductVersion
+	chains                map[string][]SQLRollbackStep
+	previous              *execution.PreparedRetry
 }
 
 // Resolve the same host, version and prior-attempt bindings for start and retry.
@@ -65,6 +68,7 @@ func (s *Service) prepareDispatch(ctx context.Context, p Project, items []PlanIt
 		return input, retryUncertain(p.ExecutionRunID)
 	}
 	input.previous = retry
+	input.previousRegistrations = run.DatabaseRevisions
 	return input, nil
 }
 

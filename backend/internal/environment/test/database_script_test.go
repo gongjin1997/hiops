@@ -162,6 +162,50 @@ func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {
 	}
 }
 
+func TestD26QueuedRegistrationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	in, id, original := h.RegisterProductConnection(h.EnvID, "队列库")
+	_, _, other := h.RegisterProductConnection(h.EnvID, "另一个库")
+	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	var tpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", deployapi.DeployTemplateCreateRequest{Name: "排队脚本", Steps: []deployapi.TemplateStep{
+		{Key: "wait", Type: "sleepStep", Config: map[string]any{"seconds": 1}},
+		{Key: "database", Type: "sqlTool", DependsOn: []string{"wait"}, Config: map[string]any{"connectionRef": in.Name, "sqlContent": "CREATE TABLE queued_data(n int)"}},
+	}}, 201, &tpl)
+	stack := func() deployapi.StackRecord {
+		t.Helper()
+		var st deployapi.StackRecord
+		h.API("POST", base+"/stacks", map[string]string{"templateId": tpl.ID}, 202, &st)
+		return st
+	}
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/executions", map[string]any{
+		"kind": "template", "name": "脱离模板", "steps": []map[string]any{{"stepKey": "db", "executorType": "sqlTool", "input": tpl.Steps[1].Config}},
+	}, 422, nil)
+	st := stack()
+	path := connectionPath(h.EnvID) + "/" + id
+	in.Password = ""
+	in.Revision = 1
+	in.Settings[1].Value = other
+	h.API("PUT", path, in, 200, nil)
+	if h.WaitJob(st.ExecutionRunID).Status != execution.StatusFailed {
+		t.Fatal("stale stack ran")
+	}
+	h.API("POST", base+"/stacks/"+st.ID+"/actions/retry", map[string]any{}, 422, nil)
+	var untouched bool
+	if err := h.DB.QueryRow(`SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NULL`, original+".queued_data", other+".queued_data").Scan(&untouched); err != nil || !untouched {
+		t.Fatal("stale SQL write", err)
+	}
+	next := stack()
+	h.API("POST", path+"/test", map[string]int{"revision": 2}, 200, nil)
+	if h.WaitJob(next.ExecutionRunID).Status != execution.StatusSucceeded {
+		t.Fatal("new stack did not use updated registration")
+	}
+	if err := h.DB.QueryRow(`SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NOT NULL`, original+".queued_data", other+".queued_data").Scan(&untouched); err != nil || !untouched {
+		t.Fatal("new stack used the wrong database", err)
+	}
+}
+
 func TestD26OpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
 	base := "/environments/{environment}/database-connections"

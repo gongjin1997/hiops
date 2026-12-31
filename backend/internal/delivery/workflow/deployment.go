@@ -21,10 +21,11 @@ import (
 	"hiops/internal/httpx"
 )
 
-func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
+func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, in dispatchInputs, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
+	pvCache, chains := in.versions, in.chains
 	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
 
 	var stageRoot string
@@ -160,14 +161,15 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		overallTimeout = budget.seconds()
 	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-		EnvID:       proj.EnvID,
-		Kind:        execution.KindDeliveryPlan,
-		SourceRef:   proj.ID,
-		Name:        fmt.Sprintf("%s (%s %s)", proj.Name, scenarioLabel(proj.Scenario), proj.TargetVersion),
-		ServiceName: proj.Product,
-		Actor:       actorID,
-		Steps:       steps,
-		Policy:      execution.RunPolicy{OverallTimeoutSeconds: overallTimeout},
+		EnvID:             proj.EnvID,
+		Kind:              execution.KindDeliveryPlan,
+		DatabaseRevisions: in.registrations.Encode(),
+		SourceRef:         proj.ID,
+		Name:              fmt.Sprintf("%s (%s %s)", proj.Name, scenarioLabel(proj.Scenario), proj.TargetVersion),
+		ServiceName:       proj.Product,
+		Actor:             actorID,
+		Steps:             steps,
+		Policy:            execution.RunPolicy{OverallTimeoutSeconds: overallTimeout},
 	})
 	if err != nil {
 		return execution.Run{}, 0, err

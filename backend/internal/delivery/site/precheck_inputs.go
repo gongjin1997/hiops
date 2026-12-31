@@ -18,8 +18,6 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // PrecheckInputDigestForTest computes a deterministic SHA-256 digest of all inputs that affect
@@ -54,18 +52,19 @@ type precheckPlan struct {
 	certificates []configcenter.Certificate
 	pins         map[string]string
 	containers   []string
-	databases    map[string]dbconn.Connection
+	databases    dbconn.Revisions
 }
 
 type precheckInputs struct {
-	plan       precheckPlan
-	scope      PrecheckScope
-	hosts      precheckHosts
-	cluster    environment.ResolvedK8sCluster
-	configured bool
-	clusterErr error
-	manifests  map[string]PlanRevision
-	digest     string
+	connections map[string]dbconn.Connection
+	plan        precheckPlan
+	scope       PrecheckScope
+	hosts       precheckHosts
+	cluster     environment.ResolvedK8sCluster
+	configured  bool
+	clusterErr  error
+	manifests   map[string]PlanRevision
+	digest      string
 }
 
 // 生成报告和执行前复核共用同一范围。只被范围外服务引用的连接不参与本次预检。
@@ -136,10 +135,15 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if len(in.plan.containers) > 0 {
 		in.cluster, in.configured, in.clusterErr = environment.ResolveK8sCluster(ctx, tx, s.CredentialKey, envID)
 	}
-	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, in.plan.connections)
+	in.connections, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, in.plan.connections)
 	if err != nil {
 		return precheckInputs{}, dbconn.ErrUnavailable
 	}
+	in.plan.databases = make(dbconn.Revisions, len(in.connections))
+	for name, c := range in.connections {
+		in.plan.databases[name] = dbconn.Registration{ID: c.ID, Revision: c.Revision}
+	}
+
 	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.Product, pv.ID, in.plan, in.scope.Services, in.hosts)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
@@ -253,7 +257,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	plan.databases, err = databaseRevisions(ctx, tx, envID, plan.connections, false)
+	plan.databases, err = dbconn.Selected(ctx, tx, envID, plan.connections, false)
 	if err != nil {
 		return "", "", err
 	}
@@ -330,39 +334,4 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), manifests, nil
-}
-
-// Gate reads need only identities and revisions. On report persistence,
-// recheck and lock the referenced registrations in a deterministic order.
-func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []string, lock bool) (map[string]dbconn.Connection, error) {
-	if len(names) == 0 {
-		return nil, nil
-	}
-	query := `SELECT name,id,revision FROM env_database_connections WHERE environment_id=$1 AND name=ANY($2::text[])`
-	if lock {
-		query += " ORDER BY id FOR SHARE"
-	}
-	refs := make(map[string]dbconn.Connection, len(names))
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var c dbconn.Connection
-		if err := rows.Scan(&c.Name, &c.ID, &c.Revision); err != nil {
-			return err
-		}
-		refs[c.Name] = c
-		return nil
-	}, query, envID, pq.Array(names))
-	return refs, err
-}
-
-func lockPrecheckConnections(ctx context.Context, tx *sql.Tx, envID string, connections []string, checked map[string]dbconn.Connection) error {
-	current, err := databaseRevisions(ctx, tx, envID, connections, true)
-	if err != nil {
-		return err
-	}
-	if !maps.EqualFunc(checked, current, func(a, b dbconn.Connection) bool {
-		return a.ID == b.ID && a.Revision == b.Revision
-	}) {
-		return httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
-	}
-	return nil
 }

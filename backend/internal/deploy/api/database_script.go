@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -14,30 +13,12 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-// Read only names. Both the deployment group and stack use one environment
-// snapshot, not one DB query per step. Runtime does a fresh exact lookup.
-func databaseNames(ctx context.Context, db *sql.DB, env string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM env_database_connections WHERE environment_id=$1", env)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	names := make(map[string]bool)
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names[name] = true
-	}
-	return names, rows.Err()
-}
-
-func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.RawMessage, names map[string]bool) {
+func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.RawMessage, names dbconn.Revisions) string {
 	script := step.ParseDatabaseScript(raw, path, label, fields)
-	if dbconn.ValidName(script.ConnectionRef) && !names[script.ConnectionRef] {
+	if dbconn.ValidName(script.ConnectionRef) && names[script.ConnectionRef].ID == "" {
 		fields.Add(path+".connectionRef", fmt.Sprintf("%s 的数据库连接「%s」未在本环境登记，请前往环境管理登记或重新选择", label, script.ConnectionRef))
 	}
+	return script.ConnectionRef
 }
 
 func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request) {

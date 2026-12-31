@@ -108,7 +108,11 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, st := range req.Steps {
-		if strings.TrimSpace(st.ExecutorType) == OpsCollectType {
+		switch strings.TrimSpace(st.ExecutorType) {
+		case "sqlTool":
+			httpx.FailField(w, "steps", "数据库脚本请从部署模板或交付工程提交")
+			return
+		case OpsCollectType:
 			httpx.FailField(w, "steps", "文件收集必须从运维收集入口提交")
 			return
 		}

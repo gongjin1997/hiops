@@ -191,13 +191,12 @@ type Querier interface {
 
 const connectionColumns = "id,name,dbname,revision,sealed,last_test"
 
-// Lookup uses an exact name for runtime references or an opaque ID for management.
-func Lookup(ctx context.Context, db Querier, key, env, id, name string) (Connection, error) {
-	if env == "" || (id == "") == (name == "") {
+// Lookup reads a management record by its environment and registration ID.
+func Lookup(ctx context.Context, db Querier, key, env, id string) (Connection, error) {
+	if env == "" || id == "" {
 		return Connection{Env: env}, sql.ErrNoRows
 	}
-	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
- WHERE environment_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name)
+	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections WHERE environment_id=$1 AND id=$2`, env, id)
 	return scanConnection(row, key, env)
 }
 

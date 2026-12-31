@@ -9,6 +9,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/environment"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -18,11 +19,11 @@ import (
 // A request reads the current environment once, including for all members of a
 // run group. Only types in the resulting step library can enter a deployment.
 type stepAvailability struct {
-	envID     string
-	items     []execution.ExecutorDescriptor
-	byType    map[string]execution.ExecutorDescriptor
-	supported map[string]bool
-	databases map[string]bool
+	envID               string
+	items               []execution.ExecutorDescriptor
+	byType              map[string]execution.ExecutorDescriptor
+	supported           map[string]bool
+	databases, selected dbconn.Revisions
 }
 
 const noOnlineAgentReason = "本环境还没有在线的 hiops-agent"
@@ -49,13 +50,13 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string) (*step
 	if err != nil {
 		return nil, err
 	}
-	names, err := databaseNames(ctx, s.DB, envID)
+	names, err := dbconn.Catalog(ctx, s.DB, envID)
 	if err != nil {
 		return nil, err
 	}
 	raw := s.ExecutionService.Registry.List()
 	a := &stepAvailability{
-		envID: envID, databases: names,
+		envID: envID, databases: names, selected: dbconn.Revisions{},
 		items:     make([]execution.ExecutorDescriptor, 0, len(raw)),
 		byType:    make(map[string]execution.ExecutorDescriptor, len(raw)),
 		supported: make(map[string]bool, len(raw)),
@@ -162,7 +163,8 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 			fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
 		}
 	case typ == "sqlTool":
-		checkDatabaseStep(fields, path+".config", label, input, a.databases)
+		name := checkDatabaseStep(fields, path+".config", label, input, a.databases)
+		a.selected[name] = a.databases[name]
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
 	}
@@ -174,6 +176,9 @@ func (a *stepAvailability) retryFields(run execution.Run, selected map[string]bo
 		if selected[step.ID] {
 			a.checkStep(&fields, 0, step.Position, step.ExecutorType, step.Input)
 		}
+	}
+	if !fields.Any() && !a.selected.Matches(run.DatabaseRevisions) {
+		fields.Add("steps", "数据库登记已变更，请从模板再次部署")
 	}
 	return fields.List()
 }

@@ -92,7 +92,8 @@ func TestD26DatabaseManagementPostgres(t *testing.T) {
 	if !bytes.Contains(databaseRequest(t, h, "POST", path, in, 422, nil), []byte(`"field":"name"`)) {
 		t.Fatal("duplicate field")
 	}
-	databaseRequest(t, h, "POST", connectionPath("main"), in, 201, nil)
+	var other dbconn.DatabaseConnectionDetail
+	databaseRequest(t, h, "POST", connectionPath("main"), in, 201, &other)
 	databaseRequest(t, h, "GET", connectionPath("main")+"/"+detail.ID, nil, 404, nil)
 	databaseRequest(t, h, "POST", connectionPath("main")+"/"+detail.ID+"/test", map[string]int{"revision": 1}, 404, nil)
 	changed := in
@@ -129,7 +130,7 @@ func TestD26DatabaseManagementPostgres(t *testing.T) {
 	if _, err := h.DB.Exec("UPDATE env_database_connections SET sealed=$1 WHERE environment_id='main'", sealed); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dbconn.Lookup(t.Context(), h.DB, strings.Repeat("7c", 32), "main", "", "订单-db"); err == nil {
+	if _, err := dbconn.Lookup(t.Context(), h.DB, strings.Repeat("7c", 32), "main", other.ID); err == nil {
 		t.Fatal("ciphertext transplant accepted")
 	}
 	var n int

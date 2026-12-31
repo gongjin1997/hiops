@@ -21,7 +21,7 @@ func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.Product
 	for _, name := range in.plan.connections {
 		label := fmt.Sprintf("数据库连接检查（%s）", name)
 		details := map[string]any{"connection": name}
-		c, found := in.plan.databases[name]
+		c, found := in.connections[name]
 		switch {
 		case !found:
 			addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
