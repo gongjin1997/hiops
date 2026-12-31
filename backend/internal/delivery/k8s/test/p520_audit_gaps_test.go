@@ -435,7 +435,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 
 	var rejectDeploy atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch && rejectDeploy.Load() && strings.HasSuffix(r.URL.Path, "/deployments/web-a") {
+		if r.Method == http.MethodPost && rejectDeploy.Load() && strings.HasSuffix(r.URL.Path, "/deployments") {
 			http.Error(w, "simulated transient apply error", http.StatusServiceUnavailable)
 			return
 		}

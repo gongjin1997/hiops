@@ -274,7 +274,7 @@ spec:
 	// Add a third-party annotation to web-a Deployment to verify SSA preserves it on subsequent apply!
 	fakeK8s.MutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {
 		m := d["metadata"].(map[string]any)
-		m["annotations"] = map[string]any{"third-party.io/keep-me": "yes"}
+		m["annotations"].(map[string]any)["third-party.io/keep-me"] = "yes"
 	})
 
 	// 4. Plan freeze tamper guard: generate plan, then save a NEW manifest revision -> start MUST return 409!

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -16,7 +17,7 @@ type Kubernetes struct {
 	stallRollout bool
 	stallNames   map[string]bool           // name -> stalled
 	objects      map[string]map[string]any // kind/ns/name -> doc
-	patchHits    int
+	writeCount   int
 	lastManagers []string
 	srv          *httptest.Server
 }
@@ -47,7 +48,7 @@ func (f *Kubernetes) SetObject(key string, doc map[string]any) {
 func (f *Kubernetes) Writes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.patchHits
+	return f.writeCount
 }
 
 func (f *Kubernetes) SetStall(v bool) {
@@ -235,8 +236,7 @@ func (f *Kubernetes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(doc)
 
-	case http.MethodPatch:
-		// Server-Side Apply: verify fieldManager and preserve third-party annotations!
+	case http.MethodPatch, http.MethodPost:
 		if fm := r.URL.Query().Get("fieldManager"); fm != "" {
 			f.lastManagers = append(f.lastManagers, fm)
 		}
@@ -251,10 +251,27 @@ func (f *Kubernetes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			meta = map[string]any{}
 			incoming["metadata"] = meta
 		}
-		if name == "" {
+		if r.Method == http.MethodPost {
+			if name != "" || meta["uid"] != nil || meta["resourceVersion"] != nil {
+				http.Error(w, "invalid create", 400)
+				return
+			}
 			name, _ = meta["name"].(string)
 			key = kind + "/" + ns + "/" + name
+			if _, exists := f.objects[key]; exists {
+				http.Error(w, "already exists", 409)
+				return
+			}
+			meta["uid"] = "object-" + strconv.Itoa(f.writeCount+1)
+		} else {
+			saved, _ := f.objects[key]["metadata"].(map[string]any)
+			if saved == nil || meta["uid"] == nil || meta["resourceVersion"] == nil || saved["uid"] != meta["uid"] || saved["resourceVersion"] != meta["resourceVersion"] {
+				http.Error(w, "resource changed", 409)
+				return
+			}
 		}
+		meta["resourceVersion"] = strconv.Itoa(f.writeCount + 1)
+
 		var gen float64 = 1
 		if prev, exists := f.objects[key]; exists {
 			if pm, ok := prev["metadata"].(map[string]any); ok {
@@ -283,13 +300,21 @@ func (f *Kubernetes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.refreshWorkloadStatusLocked(incoming, name)
 		}
 		f.objects[key] = incoming
-		f.patchHits++
+		f.writeCount++
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(incoming)
 
 	case http.MethodDelete:
 		if _, exists := f.objects[key]; !exists {
 			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Preconditions map[string]string `json:"preconditions"`
+		}
+		meta, _ := f.objects[key]["metadata"].(map[string]any)
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Preconditions["uid"] != meta["uid"] || req.Preconditions["resourceVersion"] != meta["resourceVersion"] {
+			http.Error(w, "resource changed", 409)
 			return
 		}
 		delete(f.objects, key)

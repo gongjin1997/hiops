@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"hiops/internal/delivery/kubeyaml"
 	"reflect"
 	"regexp"
 	"slices"
@@ -207,8 +208,7 @@ func (e stepErrors) decode(out any) bool {
 }
 
 var (
-	k8sNamespaceRegex = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
-	k8sQuantityRegex  = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
+	k8sQuantityRegex = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
 )
 
 func sleepStepInput(e stepErrors) json.RawMessage {
@@ -281,7 +281,7 @@ func containerStepInput(e stepErrors) json.RawMessage {
 			e.config(field.key, field.label+"不能含首尾空格、斜杠或控制字符，且最长 128 字")
 		}
 	}
-	if in.Namespace != "" && !k8sNamespaceRegex.MatchString(in.Namespace) {
+	if in.Namespace != "" && !kubeyaml.ValidNamespace(in.Namespace) {
 		e.config("namespace", "命名空间须为 1 至 63 位小写字母、数字或连字符")
 	}
 	if in.Replicas < 0 || in.Replicas > 10000 {

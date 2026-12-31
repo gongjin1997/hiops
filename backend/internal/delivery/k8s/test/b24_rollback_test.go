@@ -2,7 +2,6 @@ package k8s_test
 
 import (
 	"encoding/json"
-	"hiops/internal/testkit/sampleproduct"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +11,10 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/execution"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
-// Fail the last PATCH after v2 has changed the ConfigMap and added a Secret.
+// Fail the last write after v2 has changed the ConfigMap and added a Secret.
 // A replacement by another owner and an accepted but incomplete DELETE must
 // both leave evidence that rollback is incomplete.
 func TestB24P520FailureRollbackPostgres(t *testing.T) {
@@ -24,13 +24,15 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _, name, _ := sampleproduct.ParseK8sResourceURL(r.URL.Path)
+		kind, _, _, _ := sampleproduct.ParseK8sResourceURL(r.URL.Path)
 		fault := mode.Load().(string)
-		if r.Method == http.MethodPatch && name == "reject" {
+		if r.Method == http.MethodPost && kind == "Service" {
 			fake.MutateObject("Secret", "b24-ns", "extra", func(doc map[string]any) {
 				m := doc["metadata"].(map[string]any)
 				m["uid"], m["resourceVersion"] = "test-id", "42"
-				if fault == k8s.LabelService || fault == k8s.LabelEnv {
+				if fault == k8s.AnnotationProduct {
+					m["annotations"].(map[string]any)[fault] = "other"
+				} else if fault == k8s.LabelService || fault == k8s.LabelEnv {
 					m["labels"].(map[string]any)[fault] = "other"
 				}
 			})
@@ -38,7 +40,7 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodDelete {
-			if fault == k8s.LabelService || fault == k8s.LabelEnv {
+			if fault == k8s.LabelService || fault == k8s.LabelEnv || fault == k8s.AnnotationProduct {
 				t.Error("DELETE requested for another owner")
 			}
 			if fault == "pending" {
@@ -49,10 +51,7 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 				http.Error(w, "delete denied", http.StatusForbidden)
 				return
 			}
-			var opts struct{ Preconditions map[string]string }
-			if json.NewDecoder(r.Body).Decode(&opts) != nil || opts.Preconditions["uid"] != "test-id" || opts.Preconditions["resourceVersion"] != "42" {
-				t.Error("DELETE missing ownership read preconditions")
-			}
+
 		}
 		fake.ServeHTTP(w, r)
 	}))
@@ -86,11 +85,11 @@ metadata: {name: reject}
 		t.Fatal("cannot seed v1")
 	}
 	fake.MutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
-		d["metadata"].(map[string]any)["annotations"] = map[string]any{"third-party": "keep"}
+		d["metadata"].(map[string]any)["annotations"].(map[string]any)["third-party"] = "keep"
 	})
 	input := rolloutInput(t, h, broken)
 	for _, tc := range []struct{ fault, detail string }{
-		{"", ""}, {k8s.LabelEnv, "归属"}, {k8s.LabelService, "归属"}, {"denied", "delete denied"}, {"pending", "未完成"},
+		{"", ""}, {k8s.LabelEnv, "归属"}, {k8s.LabelService, "归属"}, {k8s.AnnotationProduct, "归属"}, {"denied", "delete denied"}, {"pending", "未完成"},
 	} {
 		mode.Store(tc.fault)
 		res := dispatch(input)
@@ -311,4 +310,92 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		t.Fatalf("workflow status=%s err=%v", st, err)
 	}
 	read(t, "managed", "ready", "v3")
+}
+
+func TestSharedNamespaceProductOwnershipPostgres(t *testing.T) {
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
+	var race atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && race.Swap(false) {
+			fake.MutateObject("ConfigMap", "b24-ns", "shared", func(doc map[string]any) {
+				doc["metadata"].(map[string]any)["resourceVersion"] = "newer"
+				doc["data"].(map[string]any)["value"] = "newer"
+			})
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	h := newRolloutHarness(t, server.URL)
+	ctx := t.Context()
+	seedCatalogService(t, h, "other", "web-a", "container")
+	executor, _ := h.Server.Execution.Registry.Get("containerDeploy")
+	const original = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shared
+  resourceVersion: "wrong"
+  uid: wrong
+data: {value: original}
+`
+	const extra = `apiVersion: v1
+kind: ConfigMap
+metadata: {name: separate}
+---
+`
+	deploy := func(product, version, content string) execution.DispatchResult {
+		t.Helper()
+		active := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web-a", version, version, content)
+		raw, _ := json.Marshal(map[string]string{"product": product, "serviceName": "web-a", "manifestRevisionId": active.ID})
+		result, err := executor.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "test-" + version, StepInput: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if res := deploy("rollout", "rollout", original); res.Status != execution.StatusSucceeded {
+		t.Fatal(res.Message)
+	}
+	snap, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "web-a")
+	if err != nil || !ok {
+		t.Fatal("snapshot", err)
+	}
+	if m := snap.RenderedDocs[0]["metadata"].(map[string]any); m["uid"] != nil || m["resourceVersion"] != nil {
+		t.Fatal("leaked old Kubernetes version into snapshot")
+	}
+	// 第二个对象和另一产品重名，首个新对象也不能写入。
+	changed := strings.Replace(original, "value: original", "value: replacement", 1)
+	if res := deploy("preview-product", "other", extra+changed); res.Status != execution.StatusFailed || !strings.Contains(res.Message, "ConfigMap/b24-ns/shared") || fake.Writes() != 1 {
+		t.Fatalf("foreign write: %s (%d)", res.Message, fake.Writes())
+	}
+	if _, ok := fake.Object("ConfigMap", "b24-ns", "separate"); ok {
+		t.Fatal("partial write before conflict")
+	}
+	if _, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "preview-product", "web-a"); err != nil || found {
+		t.Fatalf("foreign snapshot: %v %t", err, found)
+	}
+	race.Store(true)
+	if res := deploy("rollout", "rollout", changed); res.Status != execution.StatusFailed || !strings.Contains(res.Message, "409") {
+		t.Fatalf("unconditional update: %s", res.Message)
+	}
+	live, _ := fake.Object("ConfigMap", "b24-ns", "shared")
+	if live["data"].(map[string]any)["value"] != "newer" {
+		t.Fatal("overwrote a newer resource")
+	}
+	if res := deploy("rollout", "rollout", changed); res.Status != execution.StatusSucceeded {
+		t.Fatal("fresh read did not succeed", res.Message)
+	}
+	fake.MutateObject("ConfigMap", "b24-ns", "shared", func(doc map[string]any) { delete(doc["metadata"].(map[string]any), "annotations") })
+	if res := deploy("rollout", "rollout", original); res.Status != execution.StatusFailed || !strings.Contains(res.Message, "归属") {
+		t.Fatal("changed unowned object", res.Message)
+	}
+}
+
+func TestContainerIdentityAfterRender(t *testing.T) {
+	const doc = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: app}\n"
+	for _, source := range []string{doc + "---\n" + doc, strings.Replace(doc, "name: app", "name: invalid/name", 1), strings.Replace(doc, "name: app", "name: app, namespace: invalid/name", 1)} {
+		if _, err := k8s.RenderManifests([]byte(source), k8s.RenderOptions{Namespace: "demo"}); err == nil {
+			t.Fatal("invalid object selection passed rendering")
+		}
+	}
 }

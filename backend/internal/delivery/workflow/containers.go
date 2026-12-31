@@ -153,7 +153,7 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 			return planChanged()
 		}
 		bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
-			EnvID: p.EnvID, ServiceName: it.ServiceName, RevisionID: rev.ID,
+			EnvID: p.EnvID, Product: p.Product, ServiceName: it.ServiceName, RevisionID: rev.ID,
 			Namespace: cluster.Namespace, RegistryHost: cluster.ImageRegistryHost,
 			Replicas: it.Replicas, Spec: it.Spec,
 			Params: site.ParamsForService(plain, it.ToVersionID, it.ServiceName, "container"), VersionArtifacts: pv.Artifacts,

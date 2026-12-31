@@ -193,6 +193,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 
 	bundle, err := RenderManifests([]byte(rev.Content), RenderOptions{
 		EnvID:            envID,
+		Product:          in.Product,
 		ServiceName:      in.ServiceName,
 		RevisionID:       rev.ID,
 		Namespace:        ns,

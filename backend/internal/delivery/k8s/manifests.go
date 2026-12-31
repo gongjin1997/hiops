@@ -25,14 +25,16 @@ const (
 	RevisionStatusSuperseded = "superseded"
 	RevisionStatusIgnored    = "ignored"
 
-	LabelManagedBy = "app.kubernetes.io/managed-by"
-	LabelEnv       = "hiops.io/env"
-	LabelService   = "hiops.io/service"
-	LabelRevision  = "hiops.io/revision"
+	AnnotationProduct = "hiops.io/product"
+	LabelManagedBy    = "app.kubernetes.io/managed-by"
+	LabelEnv          = "hiops.io/env"
+	LabelService      = "hiops.io/service"
+	LabelRevision     = "hiops.io/revision"
 )
 
 // RenderOptions controls platform-side container manifest rendering (P5-20 #4 / B24).
 type RenderOptions struct {
+	Product          string
 	EnvID            string
 	ServiceName      string
 	RevisionID       string
@@ -84,6 +86,10 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		ns = "default"
 	}
 
+	if !kubeyaml.ValidNamespace(ns) {
+		return RenderedBundle{}, errors.New("容器清单的命名空间无效")
+	}
+	seen := make(map[string]bool, len(docs))
 	images := indexImages(opts)
 	var rewrittenImages []string
 	for _, doc := range docs {
@@ -94,6 +100,24 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		if strings.TrimSpace(docNS) == "" {
 			docNS = ns
 			meta["namespace"] = docNS
+		}
+		name, _ := meta["name"].(string)
+		key := docKey(kind, docNS, name)
+		if seen[key] {
+			return RenderedBundle{}, fmt.Errorf("容器清单重复定义对象 %s", key)
+		}
+		seen[key] = true
+		for _, field := range []string{"uid", "resourceVersion", "generation", "managedFields", "creationTimestamp"} {
+			delete(meta, field)
+		}
+		delete(doc, "status")
+		if opts.Product != "" {
+			annotations, _ := meta["annotations"].(map[string]any)
+			if annotations == nil {
+				annotations = map[string]any{}
+				meta["annotations"] = annotations
+			}
+			annotations[AnnotationProduct] = opts.Product
 		}
 		labels, _ := meta["labels"].(map[string]any)
 		if labels == nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -43,6 +44,14 @@ func CollectionPath(kind, ns string) (string, error) {
 	}
 	return fmt.Sprintf(tmpl, ns), nil
 }
+
+var (
+	objectName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+	namespace  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+)
+
+func ValidObjectName(name string) bool { return len(name) <= 253 && objectName.MatchString(name) }
+func ValidNamespace(ns string) bool    { return len(ns) <= 63 && namespace.MatchString(ns) }
 
 // Parse decodes one or more YAML documents from a container manifest.
 func Parse(raw []byte) ([]map[string]any, error) {
@@ -99,8 +108,13 @@ func Validate(docs []map[string]any) error {
 			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
 		}
 		name, _ := meta["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
+		if !ValidObjectName(name) {
+			return fmt.Errorf("容器清单第 %d 个对象（%s）的 metadata.name 无效", idx+1, kind)
+		}
+		if raw, ok := meta["namespace"]; ok {
+			if ns, ok := raw.(string); !ok || ns != "" && !ValidNamespace(ns) {
+				return fmt.Errorf("容器清单第 %d 个对象的 metadata.namespace 无效", idx+1)
+			}
 		}
 	}
 	return nil

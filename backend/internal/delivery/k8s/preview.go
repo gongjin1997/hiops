@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/delivery/kubeyaml"
 	"net/http"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -27,7 +27,6 @@ const containerCatalog = `FROM delivery_version_services s
 var (
 	errManifestService = errors.New("请选择当前环境服务目录中的容器服务")
 	errManifestContent = errors.New("请检查清单格式和资源种类，并重新填写已脱敏的 Secret 值")
-	namespacePattern   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 )
 
 type ManifestPreviewRequest struct {
@@ -120,7 +119,7 @@ func (a API) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if in.VersionID == "" {
 		fields.Add("versionId", "请选择产品版本")
 	}
-	if in.Namespace != "" && (len(in.Namespace) > 63 || !namespacePattern.MatchString(in.Namespace)) {
+	if in.Namespace != "" && !kubeyaml.ValidNamespace(in.Namespace) {
 		fields.Add("namespace", "请填写有效的命名空间")
 	}
 	if fields.Any() {
@@ -169,7 +168,7 @@ func previewError(field, message string) error {
 
 func (a API) previewInputs(ctx context.Context, env, product, svc string, in ManifestPreviewRequest) (ManifestRevision, RenderOptions, map[string]string, error) {
 	var rev ManifestRevision
-	opts := RenderOptions{EnvID: env, ServiceName: svc, RevisionID: in.RevisionID, Namespace: in.Namespace}
+	opts := RenderOptions{EnvID: env, Product: product, ServiceName: svc, RevisionID: in.RevisionID, Namespace: in.Namespace}
 	// 一次预览只使用同一份集群、版本、参数和清单快照。
 	tx, err := a.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {

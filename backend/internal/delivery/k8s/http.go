@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/delivery/kubeyaml"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"hiops/internal/delivery/site"
@@ -155,11 +155,6 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleDriftCheck)
 }
 
-var (
-	k8sObjectName    = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
-	k8sNamespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-)
-
 func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
@@ -175,10 +170,10 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 	if kind != "Deployment" && kind != "StatefulSet" {
 		invalid.Add("kind", "只能读取 Deployment 或 StatefulSet")
 	}
-	if len(name) > 253 || !k8sObjectName.MatchString(name) {
+	if !kubeyaml.ValidObjectName(name) {
 		invalid.Add("name", "工作负载名称只能用小写字母、数字、连字符和点，不超过 253 个字符")
 	}
-	if ns != "" && (len(ns) > 63 || !k8sNamespaceName.MatchString(ns)) {
+	if ns != "" && !kubeyaml.ValidNamespace(ns) {
 		invalid.Add("namespace", "命名空间只能用小写字母、数字和连字符，不超过 63 个字符")
 	}
 	if invalid.Any() {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -92,10 +93,8 @@ func docKey(kind, ns, name string) string {
 	return kind + "/" + ns + "/" + name
 }
 
-// ApplyRenderedObjects submits every rendered Kubernetes object using Server-Side Apply
-// (fieldManager=hiops, force=true). If any object apply fails mid-way, the entire service
-// is rolled back to prevDocs (if a previous successful snapshot exists) and any newly
-// introduced objects are deleted (P5-20 #4 / B24).
+// ApplyRenderedObjects 先检查整份清单的对象归属，再按提交顺序写入。
+// 同名对象已存在时带上读取时的 UID 与资源版本，防止并发部署覆盖对方。
 func ApplyRenderedObjects(
 	ctx context.Context,
 	cluster environment.ResolvedK8sCluster,
@@ -107,19 +106,28 @@ func ApplyRenderedObjects(
 	if err != nil {
 		return nil, nil, false, err
 	}
-	var appliedSoFar []map[string]any
-	for _, doc := range docs {
+	versions := make([]map[string]string, len(docs))
+	for i, doc := range docs {
 		kind, ns, name := docIdentity(doc, defaultNS)
-		applied, err := applyResourceSSA(ctx, client, cluster, kind, ns, name, doc)
+		versions[i], err = readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
 		if err != nil {
-			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, appliedSoFar, defaultNS)
+			return nil, nil, false, err
+		}
+	}
+	for i, doc := range docs {
+		kind, ns, name := docIdentity(doc, defaultNS)
+		applied, err := writeResource(ctx, client, cluster, kind, ns, name, doc, versions[i])
+		if err != nil {
+			if i == 0 {
+				return nil, nil, false, fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
+			}
+			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, docs[:i], defaultNS)
 			applyErr = fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
 			if rbErr != nil {
 				applyErr = fmt.Errorf("%w，整服务自动回滚失败：%w", applyErr, rbErr)
 			}
 			return appliedResources, workloads, rb, applyErr
 		}
-		appliedSoFar = append(appliedSoFar, doc)
 		appliedResources = append(appliedResources, docKey(kind, ns, name))
 		if isRolloutTrackedKind(kind) {
 			meta, _ := applied["metadata"].(map[string]any)
@@ -247,7 +255,11 @@ func RollbackServiceObjects(
 	for _, doc := range prevDocs {
 		kind, ns, name := docIdentity(doc, defaultNS)
 		prevKeys[docKey(kind, ns, name)] = true
-		if _, err := applyResourceSSA(ctx, client, cluster, kind, ns, name, doc); err != nil && firstErr == nil {
+		version, err := readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
+		if err == nil {
+			_, err = writeResource(ctx, client, cluster, kind, ns, name, doc, version)
+		}
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -332,22 +344,66 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	return out, true, nil
 }
 
-// applyResourceSSA submits doc using Kubernetes Server-Side Apply (PATCH ?fieldManager=hiops&force=true).
-func applyResourceSSA(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]any, error) {
+// 无对象时只能创建。已有对象需同时属于当前环境、产品和服务，更新或删除均携带前置条件。
+func readOwnedVersion(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]string, error) {
+	want, _ := doc["metadata"].(map[string]any)
+	if !kubeyaml.ValidNamespace(ns) || !kubeyaml.ValidObjectName(name) {
+		return nil, errors.New("容器资源的名称或命名空间无效")
+	}
+	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
+	if err != nil || !exists {
+		return nil, err
+	}
+	meta, _ := live["metadata"].(map[string]any)
+	for _, field := range []string{LabelManagedBy, LabelEnv, AnnotationProduct, LabelService} {
+		group := "labels"
+		if field == AnnotationProduct {
+			group = "annotations"
+		}
+		a, _ := want[group].(map[string]any)
+		b, _ := meta[group].(map[string]any)
+		if id, _ := a[field].(string); id == "" || b[field] != id {
+			return nil, fmt.Errorf("资源 %s 归属不符，已保留。请核对命名空间和对象名称", docKey(kind, ns, name))
+		}
+	}
+	version := make(map[string]string, 2)
+	for _, key := range []string{"uid", "resourceVersion"} {
+		value, _ := meta[key].(string)
+		if value == "" {
+			return nil, fmt.Errorf("无法确认资源 %s 的标识和版本", docKey(kind, ns, name))
+		}
+		version[key] = value
+	}
+	return version, nil
+}
+
+func writeResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any, version map[string]string) (map[string]any, error) {
 	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return nil, err
+	}
+	method, contentType := http.MethodPost, "application/json"
+	targetURL := cluster.APIServer + coll + "?fieldManager=hiops"
+	if version != nil {
+		method, contentType = http.MethodPatch, "application/apply-patch+yaml"
+		targetURL = cluster.APIServer + coll + "/" + name + "?fieldManager=hiops&force=true"
+		// 不要将一次写入的元数据放进渲染快照。
+		meta := maps.Clone(doc["metadata"].(map[string]any))
+		for key, value := range version {
+			meta[key] = value
+		}
+		doc = maps.Clone(doc)
+		doc["metadata"] = meta
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
-	targetURL := cluster.APIServer + coll + "/" + name + "?fieldManager=hiops&force=true"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, targetURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/apply-patch+yaml")
+	req.Header.Set("Content-Type", contentType)
 	if cluster.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
 	}
@@ -358,7 +414,7 @@ func applyResourceSSA(ctx context.Context, client *http.Client, cluster environm
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("K8s SSA PATCH %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
+		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
 	}
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -368,25 +424,9 @@ func applyResourceSSA(ctx context.Context, client *http.Client, cluster environm
 }
 
 func deleteOwnedResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, rendered map[string]any) error {
-	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-	if err != nil || !exists {
+	preconditions, err := readOwnedVersion(ctx, client, cluster, kind, ns, name, rendered)
+	if err != nil || preconditions == nil {
 		return err
-	}
-	meta, _ := live["metadata"].(map[string]any)
-	labels, _ := meta["labels"].(map[string]any)
-	wantMeta, _ := rendered["metadata"].(map[string]any)
-	wantLabels, _ := wantMeta["labels"].(map[string]any)
-	for _, key := range []string{LabelEnv, LabelService} {
-		if want, _ := wantLabels[key].(string); want == "" || labels[key] != want {
-			return fmt.Errorf("资源 %s/%s 的环境或服务归属不符，已保留", kind, name)
-		}
-	}
-	// Bind DELETE to the object whose labels were checked, including changes of ownership.
-	preconditions := map[string]string{}
-	for _, key := range []string{"uid", "resourceVersion"} {
-		if value, _ := meta[key].(string); value != "" {
-			preconditions[key] = value
-		}
 	}
 	body, err := json.Marshal(map[string]any{"preconditions": preconditions})
 	if err != nil {

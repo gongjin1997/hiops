@@ -118,7 +118,7 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 			byVersion[pv.ID] = values
 		}
 		bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
-			EnvID: p.EnvID, ServiceName: name, RevisionID: rev.ID,
+			EnvID: p.EnvID, Product: p.Product, ServiceName: name, RevisionID: rev.ID,
 			Namespace: in.namespace, RegistryHost: in.registry,
 			Replicas: it.Replicas, Spec: it.Spec,
 			Params: site.ParamsForService(values, "", name, "container"), VersionArtifacts: pv.Artifacts,
