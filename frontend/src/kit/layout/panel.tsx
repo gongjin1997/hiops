@@ -12,6 +12,7 @@ import { SectionHeading, UnderHeading } from '../display/heading'
 import { TopicIcon } from '../display/kind'
 import { StatusDot } from '../display/status'
 import { Loading } from '../feedback/states'
+import { useEdgeFade } from './edge-fade'
 import { usePaneSize } from './resize'
 
 /*
@@ -45,6 +46,7 @@ export function TabStrip({
   'aria-label'?: string
 }) {
   const strip = React.useRef<HTMLDivElement>(null)
+  const fade = useEdgeFade(strip, items.length)
   React.useLayoutEffect(() => {
     // 页签多到要横向滚动时，把当前页签滚进来
     const el = strip.current
@@ -65,6 +67,7 @@ export function TabStrip({
     >
       <TabsPrimitive.List
         ref={strip}
+        style={fade}
         aria-label={ariaLabel}
         className="scrollbar-none flex items-stretch gap-5 overflow-x-auto"
       >
@@ -216,7 +219,10 @@ export function Panel({
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
             {title && <h2 className="text-15 font-semibold">{title}</h2>}
             {subtitle && (
-              <span className="min-w-0 truncate text-13 text-muted-foreground">{subtitle}</span>
+              // 手机上没有悬停，说明换行写全
+              <span className="min-w-0 truncate text-13 text-muted-foreground max-md:whitespace-normal">
+                {subtitle}
+              </span>
             )}
           </div>
           {extra && (
@@ -415,7 +421,7 @@ export function SubTabs({
   'aria-label'?: string
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-4 border-b px-5 max-md:px-4">
+    <div className="flex shrink-0 items-center gap-4 border-b px-5 max-md:px-4 md:[[data-drawer]_&]:px-6">
       <TabStrip
         size="sm"
         items={items}
@@ -430,7 +436,12 @@ export function SubTabs({
 
 /** 栏里的一段内容：自带内边距，里面竖排、间距 16。 */
 export function PaneSection({ children }: { children: React.ReactNode }) {
-  return <div className="flex shrink-0 flex-col gap-4 p-5 max-md:p-4">{children}</div>
+  // 左栏里和对象摘要、步骤树同一条左边线
+  return (
+    <div className="flex shrink-0 flex-col gap-4 p-5 max-md:p-4 md:[[data-drawer]_&]:px-6 [[data-split-pane=side]_&]:px-4">
+      {children}
+    </div>
+  )
 }
 
 /** 栏里填满余下高度的一块：编辑器、预览、日志。 */

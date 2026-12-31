@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { KindIcon } from '../display/kind'
 import type { ActionDef } from '../overlay/menu'
 import { SearchInput } from '../toolbar/toolbar'
-import { ItemMenu, sideRow, sideRowOn } from './side-list'
+import { ItemMenu, sideCount, sideRow, sideRowOn } from './side-list'
 
 /* 主从页左栏的树：能搜索、能展开收起，方向键移动，回车或空格选中，Shift+F10 打开这一项的菜单。 */
 
@@ -232,7 +232,7 @@ export function SideTree({
                 }}
                 title={node.title ?? node.label}
                 className={cn(
-                  'group/item min-h-9 cursor-pointer pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  'group/item min-h-9 cursor-pointer pr-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:pr-1',
                   sideRow,
                   'gap-1',
                   current && sideRowOn,
@@ -275,9 +275,7 @@ export function SideTree({
                 {node.kind && <KindIcon kind={node.kind} className="mr-1" />}
                 <span className="min-w-0 flex-1 truncate">{node.label}</span>
                 {node.count !== undefined && (
-                  <span className="shrink-0 px-1 text-xs font-normal tabular-nums text-muted-foreground">
-                    {node.count}
-                  </span>
+                  <span className={sideCount(actions.length > 0)}>{node.count}</span>
                 )}
                 {actions.length > 0 ? (
                   <ItemMenu
@@ -286,8 +284,8 @@ export function SideTree({
                     tabIndex={active ? 0 : -1}
                   />
                 ) : (
-                  // 没有菜单的行也留出宽度，计数才和别的行对齐
-                  menu && <span aria-hidden className="w-7 shrink-0" />
+                  // 手机上菜单一直显示：没有菜单的行也留出宽度，计数才对齐
+                  menu && <span aria-hidden className="w-7 shrink-0 md:hidden" />
                 )}
               </div>
             )

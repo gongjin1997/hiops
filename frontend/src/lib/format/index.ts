@@ -118,6 +118,14 @@ export function formatDuration(seconds: number | null | undefined): string {
   return h % 24 ? D.dh(d, h % 24) : D.d(d)
 }
 
+/** 毫秒级的耗时：一秒以内写毫秒，再长写到一位小数的秒，满一分钟按时长写。“38 ms”“3 秒”“1.2 秒”“2 分 5 秒”。 */
+export function formatMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return EMPTY
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`
+  if (ms < 59_950) return msg.common.duration.s(Number((ms / 1000).toFixed(1)))
+  return formatDuration(ms / 1000)
+}
+
 /** 回执中的时间点必须有时区。日期标签、无效日和 Go 的零值都不能用来计时。 */
 export function isInstant(value: unknown): value is string {
   return (
@@ -158,7 +166,8 @@ export function formatBytes(v: number | null | undefined): string {
     n /= 1024
     i += 1
   }
-  return `${n.toFixed(1)} ${UNITS[i]}`
+  // 整数不带“.0”：237 MiB，不写 237.0 MiB
+  return `${Number(n.toFixed(1))} ${UNITS[i]}`
 }
 
 /** ID、哈希过长时中间省略：sha256:9f2c…e41b。 */

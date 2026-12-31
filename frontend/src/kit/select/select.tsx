@@ -682,7 +682,7 @@ export function ComboInput({
             value={value}
             placeholder={placeholder}
             disabled={disabled}
-            className="flex h-9 w-full rounded-md border border-input bg-card px-3 pr-9 text-sm transition-colors placeholder:text-muted-foreground hover:border-input-hover focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-fill disabled:text-muted-foreground aria-[invalid=true]:border-destructive"
+            className="flex h-9 w-full text-ellipsis rounded-md border border-input bg-card px-3 pr-9 text-sm transition-colors placeholder:text-muted-foreground hover:border-input-hover focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-fill disabled:text-muted-foreground aria-[invalid=true]:border-destructive"
             onChange={(e) => {
               onChange?.(e.target.value)
               setActive(-1)

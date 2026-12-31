@@ -58,7 +58,7 @@ export const useStepTypes = (env: string) =>
     refetchOnWindowFocus: false,
   })
 
-export type ListQuery = { page: number; pageSize: number; q?: string }
+export type ListQuery = { page: number; pageSize: number; q?: string; sort?: string }
 
 // 两张列表和两处模板选择共用。页码、搜索和总数都由服务端给出。
 type DeployPages = { templates: DeployTemplateList; 'run-groups': DeployRunGroupList }
@@ -109,7 +109,13 @@ export const saveAsTemplate = (
 
 // ───────────── 组件与组合模板 ─────────────
 
-type ComponentQuery = { q: string; page: number; pageSize: number; usableOnly?: boolean }
+type ComponentQuery = {
+  q: string
+  page: number
+  pageSize: number
+  sort?: string
+  usableOnly?: boolean
+}
 const componentPath = (env: string, id: string) => envApi(env, `/deploy/components/${enc(id)}`)
 
 export const useComponents = (env: string, query: ComponentQuery) =>

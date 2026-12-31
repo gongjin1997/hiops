@@ -47,7 +47,12 @@ function Processes(scope: DefinitionScope) {
   const [viewing, setViewing] = useState<string>()
   const { state } = list.filters
   const filter = { q: list.q, 'filter[state]': state }
-  const query = useProcesses(env, { ...filter, page: list.page, pageSize: list.pageSize })
+  const query = useProcesses(env, {
+    ...filter,
+    page: list.page,
+    pageSize: list.pageSize,
+    sort: list.sorting.value,
+  })
   useLastPage(list, query.data?.total)
 
   const sheet = useSheet({
@@ -58,7 +63,7 @@ function Processes(scope: DefinitionScope) {
     onDone: () => void client.invalidateQueries({ queryKey: assetKeys.processes(env) }),
   })
 
-  const { actions, add, editor } = useDefinitionEditor<ProcessDef>(scope, {
+  const { actions, create, editor } = useDefinitionEditor<ProcessDef>(scope, {
     labels: P,
     remove: deleteProcess,
     invalidate: assetKeys.processes(env),
@@ -67,6 +72,7 @@ function Processes(scope: DefinitionScope) {
   const columns: Column<ProcessDef>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: P.cols.name,
       ellipsis: true,
       render: (_, r) => (
@@ -84,6 +90,8 @@ function Processes(scope: DefinitionScope) {
     },
     {
       key: 'port',
+      sort: 'port',
+      optional: true,
       title: P.cols.port,
       width: 88,
       align: 'right',
@@ -121,6 +129,7 @@ function Processes(scope: DefinitionScope) {
     },
     {
       key: 'updated',
+      sort: '-updatedAt',
       title: P.cols.updated,
       width: TIME_WIDTH,
       showFrom: 960,
@@ -139,6 +148,7 @@ function Processes(scope: DefinitionScope) {
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
+        sort={{ ...list.sorting, initial: 'name' }}
         rowKey={(r) => r.id}
         query={query}
         empty={{ title: P.empty, description: P.emptyDesc }}
@@ -160,16 +170,14 @@ function Processes(scope: DefinitionScope) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: (
-            <>
-              <ActionMenu items={sheet.menu(list.filtered && !query.data?.total ? [] : undefined)}>
-                <Button variant="outline">
-                  {msg.common.more}
-                  <ChevronDown aria-hidden />
-                </Button>
-              </ActionMenu>
-              {add}
-            </>
+            <ActionMenu items={sheet.menu(list.filtered && !query.data?.total ? [] : undefined)}>
+              <Button variant="outline">
+                {msg.common.more}
+                <ChevronDown aria-hidden />
+              </Button>
+            </ActionMenu>
           ),
+          create,
         }}
       />
       {editor && <ProcessEditor {...editor} />}

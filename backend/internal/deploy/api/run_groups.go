@@ -128,7 +128,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := listpage.Read(w, r)
+	page, ok := listpage.Read(w, r, map[string]string{"name": "g.name", "updatedAt": "v.updated_at"})
 	if !ok {
 		return
 	}
@@ -143,7 +143,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY g.seq DESC LIMIT $3 OFFSET $4`,
+	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY `+page.Order+`g.seq DESC LIMIT $3 OFFSET $4`,
 		scope.env, page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -346,7 +346,7 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	}
 	id := r.PathValue("id")
 	rows, err := scope.db.QueryContext(r.Context(), `SELECT g.current_version,g.revision,v.version,v.description,jsonb_array_length(v.members),
- v.updated_by,v.updated_at,coalesce(counts.total,0)`+groupSource+`
+ `+store.PersonName("v.updated_by")+`,v.updated_at,coalesce(counts.total,0)`+groupSource+`
  LEFT JOIN (SELECT run_group_version,count(*) AS total FROM deploy_stacks
             WHERE environment_id=$1 AND run_group_id=$2 AND run_group_id<>'' GROUP BY run_group_version) counts ON counts.run_group_version=v.version
  WHERE g.id=$2 ORDER BY v.seq DESC`, scope.env, id)

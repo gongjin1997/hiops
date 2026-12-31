@@ -132,13 +132,15 @@ describe('RowActions 行内更多菜单键盘回焦与不抢焦回归', () => {
     )
     expect(screen.queryByRole('button', { name: msg.common.more })).toBeNull()
     const revoke = screen.getByRole('button', { name: '撤销' })
-    expect(revoke.classList.contains('text-destructive')).toBe(true)
-    expect(revoke.classList.contains('text-foreground/80')).toBe(false)
+    // 平时不红，免得一列红字盖过失败的行；悬停、聚焦、按下才变
+    expect(revoke.classList.contains('text-destructive')).toBe(false)
+    expect(revoke.classList.contains('hover:text-destructive')).toBe(true)
+    expect(revoke.classList.contains('focus-visible:text-destructive')).toBe(true)
     fireEvent.click(revoke)
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it('危险链接与普通操作用不同颜色，禁用时不能进入详情', () => {
+  it('危险链接悬停时和普通操作分得开，禁用时不能进入详情；没有能做的就空着', () => {
     const action = { key: 'remove', to: '/remove', label: '移除', danger: true }
     const router = createMemoryRouter([
       {
@@ -155,16 +157,15 @@ describe('RowActions 行内更多菜单键盘回焦与不抢焦回归', () => {
       },
     ])
     render(<RouterProvider router={router} />)
-    expect(screen.getByRole('link', { name: '移除' }).classList.contains('text-destructive')).toBe(
-      true,
-    )
-    expect(screen.getByRole('link', { name: '查看' }).classList.contains('text-destructive')).toBe(
-      false,
-    )
+    const red = (el: HTMLElement) => el.classList.contains('hover:text-destructive')
+    expect(red(screen.getByRole('link', { name: '移除' }))).toBe(true)
+    expect(red(screen.getByRole('link', { name: '查看' }))).toBe(false)
     const disabled = screen.getByRole('button', { name: '禁用' })
-    expect(disabled.classList.contains('text-destructive')).toBe(true)
+    expect(red(disabled)).toBe(true)
     expect(disabled.hasAttribute('disabled')).toBe(true)
     expect(screen.queryByRole('link', { name: '禁用' })).toBeNull()
+    const { container } = render(<RowActions actions={[false, null]} />)
+    expect(container.childElementCount).toBe(0)
   })
 
   it('多行触发器支持直接 Esc 与进入菜单项后 Esc 均回到同一行触发器', async () => {

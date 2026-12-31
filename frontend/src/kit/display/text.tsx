@@ -131,7 +131,7 @@ export function CopyButton({ value, className }: { value: string; className?: st
         aria-label={msg.common.copy}
         data-copy-state={state}
         className={cn(
-          'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-fill hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5',
+          '-my-px inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-fill hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5',
           className,
         )}
         onClick={(e) => {
@@ -148,10 +148,10 @@ export function CopyButton({ value, className }: { value: string; className?: st
   )
 }
 
-/** 编号、哈希：过长时中间省略，悬停看全文，旁边可以复制。 */
+/** 编号、哈希：过长时中间省略，悬停看全文，旁边可以复制。全站一种长短（前 8 后 4），同一个编号在哪一页都对得上。 */
 export function CopyText({
   value,
-  head = 12,
+  head = 8,
   tail = 4,
   display,
 }: {
@@ -162,10 +162,14 @@ export function CopyText({
 }) {
   if (!value) return <span>{EMPTY}</span>
   const shown = display ?? middleEllipsis(value, head, tail)
-  const text = <span className={cn('min-w-0 break-words', mono)}>{shown}</span>
+  // 已经截短的不再折行
+  const cut = value !== shown
+  const text = (
+    <span className={cn('min-w-0', cut ? 'whitespace-nowrap' : 'break-words', mono)}>{shown}</span>
+  )
   return (
     <span className="inline-flex max-w-full items-center gap-0.5 align-middle">
-      {value !== shown ? <Tooltip content={value}>{text}</Tooltip> : text}
+      {cut ? <Tooltip content={value}>{text}</Tooltip> : text}
       <CopyButton value={value} />
     </span>
   )

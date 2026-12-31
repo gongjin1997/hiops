@@ -70,14 +70,14 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
   await open(H.add)
   type('hostName', '应用 01')
   type('address', '300.1.1.1')
-  submit(H.add)
+  submit(msg.common.add)
   expect(await dialog().findByText(H.form.nameError)).toBeTruthy()
   expect(dialog().getByText(H.form.invalidIp)).toBeTruthy()
   expect(writes()).toEqual([])
   type('hostName', 'test_01')
   type('address', ' 192.0.2.25 ')
   type('labels', 'env=prod\nrole=web')
-  submit(H.add)
+  submit(msg.common.add)
   await expectFieldFocus('hostName')
   expect(dialog().getByText(H.form.invalid)).toBeTruthy()
   expect(document.body.innerHTML).not.toContain(secret)
@@ -85,7 +85,7 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
   type('hostName', 'test_02')
   fireEvent.mouseDown(dialog().getByRole('combobox', { name: msg.assets.places.node }))
   fireEvent.click(await screen.findByRole('option', { name: 'Beta业务' }))
-  submit(H.add)
+  submit(msg.common.add)
   await closed()
   expect(writes().at(-1)!.body).toEqual({
     hostName: 'test_02',
@@ -94,6 +94,28 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
     lifecycleStatus: 'active',
     labels: { env: 'prod', role: 'web' },
   })
+})
+
+it('添加完主机，从成功提示就能接着接入，名称和地址已经带上；不能接入的人只看到提示', async () => {
+  const added = hostOf('h9', { hostName: 'test_09', address: '192.0.2.99' })
+  const add = async () => {
+    await open(H.add)
+    type('hostName', added.hostName)
+    type('address', added.address)
+    submit(msg.common.add)
+    await closed()
+    await screen.findByText(H.addDone(added.hostName))
+  }
+  const { grant } = mount({}, { 'POST /hosts': added }, {}, 'hosts')
+  await add()
+  expect(screen.queryByRole('button', { name: H.enrollOne })).toBeNull()
+  grant([...WRITE, 'node.agent:read', 'node.agent:write'])
+  await add()
+  const toasts = await screen.findByRole('region', { name: new RegExp(msg.common.toastRegion) })
+  fireEvent.click(await within(toasts).findByRole('button', { name: H.enrollOne }))
+  expect(await screen.findByRole('dialog', { name: msg.assets.enroll.title })).toBeTruthy()
+  expect(field('name').value).toBe(added.hostName)
+  expect(field('address').value).toBe(added.address)
 })
 
 it('部署规划中的主机和已占用的 IP 提示具体原因，不误报格式', async () => {

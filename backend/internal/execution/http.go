@@ -198,6 +198,9 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err = tx.QueryRowContext(ctx, `SELECT `+store.PersonName("$1::text"), run.Actor).Scan(&run.ActorName); err != nil {
+			return err
+		}
 		run.Owner = runOwner(run.Kind, run.SourceRef)
 		if run.Owner == nil || run.Owner.Kind != "stack" {
 			return nil

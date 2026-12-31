@@ -5,6 +5,10 @@
   gap: 1.25rem;
   padding: 1.25rem;
 }
+/* 手机左右留 16 */
+:global([data-hi-phone]) .section {
+  padding: 1rem;
+}
 /* 小号按钮比文字高 2，收回来，不把表格行撑高 */
 .orderBtns {
   display: flex;

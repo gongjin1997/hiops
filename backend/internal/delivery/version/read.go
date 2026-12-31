@@ -126,7 +126,7 @@ func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray, mode vers
 			pq.Array(&p.UpgradeFrom), jsonField{&p.Connections}, &p.SignedVerified, &p.SignatureAlg,
 			&p.CreatedBy, &p.CreatedAt, &p.DisabledAt, &p.DisabledBy)
 	}, `SELECT id,product,name,version,description,manifest_sha256,upgrade_from,connections,
- signed_verified,signature_alg,created_by,created_at,disabled_at,disabled_by
+ signed_verified,signature_alg,`+store.PersonName("created_by")+`,created_at,disabled_at,`+store.PersonName("disabled_by")+`
  FROM delivery_product_versions WHERE id=ANY($1) AND `+readyVersion, ids)
 	if err != nil {
 		return nil, err

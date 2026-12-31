@@ -131,7 +131,8 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 
 it('改条件不会马上查，点“查询”一起生效；没改时点“查询”就是刷新', () => {
   const calls = conditions()
-  expect(button(msg.common.reset).disabled).toBe(true)
+  // 没有条件时没什么可重置，不摆一个灰的
+  expect(screen.queryByRole('button', { name: msg.common.reset })).toBeNull()
   fireEvent.click(button(msg.common.query))
   expect(calls.refresh).toHaveBeenCalledTimes(1)
   fireEvent.change(screen.getByPlaceholderText('搜索主机'), { target: { value: 'web' } })
@@ -158,7 +159,7 @@ it('在搜索框里回车等于点“查询”，“重置”清空已生效的�
 
 it('怎么让都放不下时，“查询”“重置”只留图标，名称和功能不变', () => {
   const { container } = render(<div />)
-  const calls = conditions()
+  const calls = conditions({ search: { value: 'a', onChange: vi.fn(), placeholder: '搜索主机' } })
   expect(button(msg.common.reset).textContent).toBe(msg.common.reset)
   cleanup()
   size.bar = 480
@@ -174,4 +175,33 @@ it('怎么让都放不下时，“查询”“重置”只留图标，名称和�
   expect(button(msg.common.query).textContent).toBe('')
   fireEvent.click(button(msg.common.reset))
   expect(calls.q).toHaveBeenCalledWith('')
+})
+
+it('选中的值比没选时长，筛选框跟着放宽，不把选了什么截掉；太长的到 240 为止', () => {
+  const filter = (value?: string) => ({
+    key: 'status',
+    label: '状态',
+    width: 112,
+    value,
+    onChange: vi.fn(),
+    options: [
+      { value: 'failed', label: '失败' },
+      { value: 'manual', label: '需人工处理' },
+      { value: 'long', label: '一二三四五六七八九十一二三四五六七八九十' },
+    ],
+  })
+  const width = () =>
+    screen.getByRole('combobox', { name: '状态' }).closest<HTMLElement>('[style*="width"]')!.style
+      .width
+  Object.assign(size, { bar: 0, right: 0, calls: 0 })
+  const view = render(<Toolbar filters={[filter()]} />)
+  expect(width()).toBe('112px')
+  for (const [value, want] of [
+    ['failed', '130px'],
+    ['manual', '172px'],
+    ['long', '240px'],
+  ]) {
+    view.rerender(<Toolbar filters={[filter(value)]} />)
+    expect(width()).toBe(want)
+  }
 })

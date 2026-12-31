@@ -99,7 +99,7 @@ const field = (name: string) => fieldEl(name) as HTMLInputElement
 const fill = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
 const save = () => fireEvent.click(dialog().getByRole('button', { name: '创建' }))
 async function open() {
-  fireEvent.click(await screen.findByRole('button', { name: '新建执行账号' }))
+  fireEvent.click((await screen.findAllByRole('button', { name: '新建执行账号' }))[0])
   await screen.findByRole('dialog')
   fill('name', '维护账号')
   fill('username', 'runner')
@@ -222,7 +222,7 @@ it('在筛选后的第二页新建，清除原检索并回到首页按新编号�
 
 it('执行账号只带初值可直接关闭，写过草稿继续编辑不丢值也不发请求', async () => {
   mount(() => success())
-  fireEvent.click(await screen.findByRole('button', { name: '新建执行账号' }))
+  fireEvent.click((await screen.findAllByRole('button', { name: '新建执行账号' }))[0])
   fireEvent.click(dialog().getByRole('button', { name: msg.common.cancel }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await open()

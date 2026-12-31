@@ -185,7 +185,8 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
         tone: manual ? 'error' : 'warning',
         title: ex.name || ex.object,
         at: ex.startedAt,
-        source: ex.typeLabel,
+        // 有原因就写原因：类型在右边已经有了
+        source: ex.reason || ex.typeLabel,
         to: executionHref(env, ex, has),
       })
     }

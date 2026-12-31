@@ -32,7 +32,11 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	p, ok := httpx.ReadPageParams(w, r, 20, "q")
+	p, ok := httpx.ReadPageParams(w, r, 20, "q", "sort")
+	if !ok {
+		return
+	}
+	order, ok := httpx.ReadSort(w, p.Values, map[string]string{"name": "name", "nextRunAt": "next_run_at"})
 	if !ok {
 		return
 	}
@@ -47,7 +51,7 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	page, err := schedulePageTx(ctx, tx, r.PathValue("environment"), p)
+	page, err := schedulePageTx(ctx, tx, r.PathValue("environment"), order, p)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -58,7 +62,7 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func schedulePageTx(ctx context.Context, tx *sql.Tx, env string, p httpx.PageParams) (SchedulePage, error) {
+func schedulePageTx(ctx context.Context, tx *sql.Tx, env, order string, p httpx.PageParams) (SchedulePage, error) {
 	page := SchedulePage{Items: make([]ScheduleListItem, 0)}
 	const condition = ` WHERE s.environment_id=$1 AND s.state<>'cancelled'`
 	const match = ` AND ($2::text='' OR strpos(lower(s.name),lower($2))>0 OR strpos(lower(t.name),lower($2))>0)`
@@ -75,7 +79,7 @@ func schedulePageTx(ctx context.Context, tx *sql.Tx, env string, p httpx.PagePar
 	// workflow still has its own lifecycle, distinct from the trigger state.
 	rows, err := tx.QueryContext(ctx, `WITH page AS (
  SELECT `+schedulePublicFields+scheduleJoin+condition+match+`
- ORDER BY s.created_at DESC,s.id DESC LIMIT $3 OFFSET $4
+ ORDER BY `+order+`s.created_at DESC,s.id DESC LIMIT $3 OFFSET $4
 )
 SELECT p.*,o.id,o.created_at,o.state,o.workflow_run_id,r.state
 FROM page p
@@ -85,7 +89,7 @@ LEFT JOIN LATERAL (
  ORDER BY created_at DESC,id DESC LIMIT 1
 ) o ON true
 LEFT JOIN flow_runs r ON r.environment_id=p.environment_id AND r.id=o.workflow_run_id
-ORDER BY p.created_at DESC,p.id DESC`, env, p.Query, p.PageSize, p.Offset())
+ORDER BY `+order+`p.created_at DESC,p.id DESC`, env, p.Query, p.PageSize, p.Offset())
 	if err != nil {
 		return page, err
 	}

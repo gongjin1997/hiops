@@ -8,6 +8,9 @@ import { hueOf } from '@/lib/kind'
 import { resourceSummary } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
+import { canCreateProject } from '@/domain/Project/projectEntry'
+import { Link } from '@/lib/router'
+import { projectCreateHref } from '@/lib/env/product'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
@@ -310,6 +313,10 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   const databases = plan.data?.databases ?? []
   const databaseByName = new Map(databases.map((d) => [d.name, d]))
   const missing = databases.filter((d) => !d.registered).map((d) => d.name)
+  const plannedSpec = (service: (typeof services)[number]) => {
+    const spec = bindingBySvc.get(service.name)?.spec
+    return spec && Object.keys(spec).length ? spec : service.defaultSpec
+  }
   const serviceOptions = services.map(({ name }) => ({ value: name, label: name }))
   const planned = useMemo(
     () => (plan.data ? parameterRows(plan.data, isParam ? tab : undefined) : undefined),
@@ -363,10 +370,10 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       key: 'val',
       title: P.paramCols.value,
       render: (_, r) =>
-        r.sensitive ? (
-          <StatusDot tone={r.hasValue ? 'success' : 'neutral'}>
-            {r.hasValue ? P.sensitive : P.notSet}
-          </StatusDot>
+        r.missing && !r.value ? (
+          <StatusDot tone="warning">{P.needed}</StatusDot>
+        ) : r.sensitive && r.hasValue ? (
+          <StatusDot tone="success">{P.sensitive}</StatusDot>
         ) : r.value ? (
           <OneLine value={r.value} mono />
         ) : (
@@ -376,6 +383,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     {
       key: 'src',
       title: P.paramCols.source,
+      optional: true,
       width: TIME_WIDTH,
       render: (_, r) => (
         <div className="flex flex-col items-start gap-1">
@@ -416,15 +424,41 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     ...(plan.data?.validationErrors ?? []),
     ...services.map((s) => s.targetIssue).filter(Boolean),
   ]
+  const outdated =
+    !project && readRunning
+      ? (plan.data?.outdated ?? []).filter((s) => s.versionId === activeVersionId)
+      : []
+  const names = outdated.map((s) => s.service)
   const validationNotice =
-    planReady && !plan.isFetching ? (
-      issues.length ? (
-        <Notice type="warning">{P.validation(issues.join(msg.common.listSep))}</Notice>
-      ) : project ? (
-        <Notice type={services.length ? 'success' : 'info'}>
-          {services.length ? D.allGood : D.emptyPlan}
-        </Notice>
-      ) : undefined
+    planReady && !plan.isFetching && (issues.length || project || names.length) ? (
+      <div className="flex flex-col gap-2">
+        {issues.length ? (
+          <Notice type="warning">{P.validation(issues.join(msg.common.listSep))}</Notice>
+        ) : (
+          project && (
+            <Notice type={services.length ? 'success' : 'info'}>
+              {services.length ? D.allGood : D.emptyPlan}
+            </Notice>
+          )
+        )}
+        {names.length > 0 && (
+          <Notice
+            action={
+              !selected?.disabledAt &&
+              canCreateProject(perms) && (
+                <Button variant="outline" asChild>
+                  <Link to={projectCreateHref(env, activeVersionId, names)}>{P.redeploy}</Link>
+                </Button>
+              )
+            }
+          >
+            {P.outdated(
+              P.andMore([...new Set(outdated.flatMap((s) => s.changed))], P.paramUnit),
+              P.andMore(names, P.serviceUnit),
+            )}
+          </Notice>
+        )}
+      </div>
     ) : undefined
   const suggested = useMemo(() => mergedParams?.filter((r) => r.configSource), [mergedParams])
   const confirm = useConfirm()
@@ -615,7 +649,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                 const binding = bindingBySvc.get(r.name)
                 if (r.targetKind === 'database' || r.targetKind === 'external')
                   return msg.common.empty
-                const spec = Object.keys(binding?.spec ?? {}).length ? binding?.spec : r.defaultSpec
+                const spec = plannedSpec(r)
                 const count = binding?.replicas || r.defaultReplicas || 1
                 const summary = resourceSummary(spec)
                 const total = resourceSummary(spec, count)
@@ -644,10 +678,18 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                 const run = runningBySvc.get(r.name)
                 if (!run) return <span className="text-muted-foreground">{P.noRunningSpec}</span>
                 const summary = run.mixed ? R.mixed : resourceSummary(run.runningSpec)
+                const same = !run.mixed && !!summary && summary === resourceSummary(plannedSpec(r))
                 const count = P.instances(run.runningReplicas)
-                const text = summary ? count + msg.common.titleSep + summary : count
+                const text = summary
+                  ? count + msg.common.titleSep + (same ? R.sameAsPlan : summary)
+                  : count
                 return (
-                  <span className={run.mixed ? 'text-warning' : undefined} title={text}>
+                  <span
+                    className={
+                      run.mixed ? 'text-warning' : same ? 'text-muted-foreground' : undefined
+                    }
+                    title={same ? summary : text}
+                  >
                     {text}
                   </span>
                 )

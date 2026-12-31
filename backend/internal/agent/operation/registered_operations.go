@@ -39,14 +39,38 @@ func readLocalOperationFile(name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// Keep registered script output small while always draining both process streams.
-type basicOutput struct{ data bytes.Buffer }
+// 脚本输出只留开头和结尾，两条输出流始终读完。失败的原因多在最后几行，输出再长也不能丢。
+const (
+	basicOutputHead = 1900
+	basicOutputTail = 5900
+)
+
+type basicOutput struct {
+	head, tail []byte
+	total      int
+}
 
 func (w *basicOutput) Write(p []byte) (int, error) {
-	if left := 7900 - w.data.Len(); left > 0 {
-		_, _ = w.data.Write(p[:min(len(p), left)])
+	n := len(p)
+	w.total += n
+	if left := basicOutputHead - len(w.head); left > 0 {
+		take := min(len(p), left)
+		w.head, p = append(w.head, p[:take]...), p[take:]
 	}
-	return len(p), nil
+	w.tail = append(w.tail, p[max(0, len(p)-basicOutputTail):]...)
+	if over := len(w.tail) - basicOutputTail; over > basicOutputTail {
+		w.tail = append(w.tail[:0], w.tail[over:]...)
+	}
+	return n, nil
+}
+
+func (w *basicOutput) String() string {
+	tail := w.tail[max(0, len(w.tail)-basicOutputTail):]
+	text := string(w.head)
+	if cut := w.total - len(w.head) - len(tail); cut > 0 {
+		text += fmt.Sprintf("\n…（中间省略 %d 字节）…\n", cut)
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(text+string(tail), ""))
 }
 
 func (a *Runner) RunRegisteredOperationForTest(ctx context.Context, w *agentproto.OperationWork) (string, error) {
@@ -160,5 +184,5 @@ func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptE
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
 	close(done)
-	return cmd, strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), err
+	return cmd, output.String(), err
 }

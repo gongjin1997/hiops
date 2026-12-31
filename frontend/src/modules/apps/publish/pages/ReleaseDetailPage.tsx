@@ -23,9 +23,8 @@ import {
   ErrorState,
   FailureNotice,
   ForbiddenState,
-  PageLoading,
   Hint,
-  Loading,
+  PageLoading,
   LogPane,
   Mono,
   Notice,
@@ -37,6 +36,7 @@ import {
   SplitPanel,
   StatusBadge,
   Time,
+  toldFailures,
 } from '@/kit'
 
 const R = msg.release.releases
@@ -110,19 +110,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
   )
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !rel) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -144,6 +132,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
     )
   }
 
+  const failures = progress.failures.map((task) => ({
+    id: task.id,
+    name: nodeName(task),
+    reason: task.message,
+  }))
   const parts = [...progress.totals].map(([state, count]) => ({
     ...statusOf('release', state),
     count,
@@ -204,15 +197,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
             {rel.status === 'unconfirmed' && <Notice>{R.confirming}</Notice>}
             <FailureNotice
               total={progress.totals.get('failed')}
-              items={progress.failures.map((task) => ({
-                id: task.id,
-                name: nodeName(task),
-                reason: task.message,
-              }))}
+              items={failures}
               onSelect={setNode}
             />
             <SegmentBar total={nodes.length} parts={parts} />
-            {active && <TaskFacts task={active} />}
+            {active && <TaskFacts task={active} told={toldFailures(failures).has(active.id)} />}
             {earlier.error === 'error' && (
               <Notice
                 type="error"

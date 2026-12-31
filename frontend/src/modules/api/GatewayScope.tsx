@@ -2,7 +2,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { useMe, useNavigation } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { ForbiddenState } from '@/kit'
+import { PageLoading, ForbiddenState } from '@/kit'
 
 export function GatewayScope({
   write,
@@ -14,7 +14,7 @@ export function GatewayScope({
   const env = useRequiredEnvId()
   const me = useMe(),
     nav = useNavigation(env)
-  if (me.isFetching || nav.isFetching) return null
+  if (me.isFetching || nav.isFetching) return <PageLoading />
   if (
     me.error ||
     nav.error ||

@@ -95,10 +95,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+async function setScope(label: string) {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '范围' }))
+  fireEvent.click(await screen.findByRole('option', { name: label }))
+  fireEvent.click(screen.getByRole('button', { name: '查询' }))
+}
+
 it('环境中同名权限不能替代平台权限', async () => {
   mount(() => page('本地'), false)
   await screen.findByText('本地')
-  expect(screen.queryByText('全部环境')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: '范围' })).toBeNull()
   expect(calls.map((u) => u.pathname)).toEqual([ledger('main')])
 })
 
@@ -113,7 +119,7 @@ it.each(['user', 'platform', 'nav', 'env'])(
         : page('本地' + ++n, u.pathname === ledger('lab') ? 'lab' : 'main'),
     )
     await screen.findByText('本地1')
-    fireEvent.click(screen.getByText('全部环境'))
+    await setScope('全部环境')
     await waitFor(() => expect(calls.at(-1)?.pathname).toBe(all))
     act(() => {
       if (kind === 'env') switchEnv()
@@ -131,7 +137,8 @@ it.each(['user', 'platform', 'nav', 'env'])(
       await late.promise
     })
     expect(screen.queryByText('迟到的跨环境记录')).toBeNull()
-    if (kind === 'platform' || kind === 'nav') expect(screen.queryByText('全部环境')).toBeNull()
+    if (kind === 'platform' || kind === 'nav')
+      expect(screen.queryByRole('combobox', { name: '范围' })).toBeNull()
     expect(calls.filter((u) => u.pathname === all)).toHaveLength(1)
   },
 )
@@ -145,7 +152,7 @@ it('撤权隐藏已经展示的报告，恢复权限不自动重开', async () =
         : page('本地'),
   )
   await screen.findByText('本地')
-  fireEvent.click(screen.getByText('全部环境'))
+  await setScope('全部环境')
   fireEvent.click(await screen.findByText('外部'))
   await screen.findByText('审核样本')
   expect(calls.at(-1)?.pathname).toBe(
@@ -160,7 +167,7 @@ it('撤权隐藏已经展示的报告，恢复权限不自动重开', async () =
   act(() => {
     client.setQueryData(authKeys.navigation('main'), navigation('main'))
   })
-  await screen.findByText('全部环境')
+  await screen.findByRole('combobox', { name: '范围' })
   expect(screen.queryByText('审核样本')).toBeNull()
   expect(calls.filter((u) => u.pathname === all)).toHaveLength(1)
 })
@@ -373,7 +380,7 @@ it('全部环境台账与报告抽屉复用有权可见环境名，同名保留�
   // 本环境范围不发 /system/environments
   expect(calls.some((u) => u.pathname === '/api/v1/system/environments')).toBe(false)
 
-  fireEvent.click(screen.getByText('全部环境'))
+  await setScope('全部环境')
   expect(await screen.findByText('生产环境（0973bdc7）')).toBeTruthy()
   expect(screen.getByText('生产环境（c754d58f）')).toBeTruthy()
   expect(screen.getByText('预发验证')).toBeTruthy()
@@ -427,9 +434,9 @@ it('台账从全部环境回到本环境时立即隐藏平台行，即使新请�
         : late.promise,
   )
   await screen.findByText('本地首页')
-  fireEvent.click(screen.getByText('全部环境'))
+  await setScope('全部环境')
   await screen.findByText('仅平台可见')
-  fireEvent.click(screen.getByText('本环境'))
+  await setScope('本环境')
   await waitFor(() => expect(count).toBe(2))
   expect(screen.queryByText('仅平台可见')).toBeNull()
   await act(async () => {

@@ -1,4 +1,3 @@
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { Button } from '@/kit'
 import type { usePermissions } from '@/lib/auth'
@@ -8,24 +7,20 @@ import { Link } from '@/lib/router'
 
 type Access = ReturnType<typeof usePermissions>
 
+export const canCreateProject = (access: Access) =>
+  !access.error && !access.loading && access.all('delivery.project:read', 'delivery.project:write')
+
 export function projectLink(
   env: string,
   access: Access,
-  options: { versionId?: string; label?: string; className?: string } = {},
+  options: { versionId?: string; label?: string; className?: string },
 ) {
-  if (
-    access.error ||
-    access.loading ||
-    !access.all('delivery.project:read', 'delivery.project:write')
-  )
-    return null
+  if (!canCreateProject(access)) return null
   const { versionId, label, className } = options
-  const caption = versionId ? msg.delivery.create.deployVersion : label
   return (
     <Button asChild className={className}>
       <Link to={projectCreateHref(env, versionId)}>
-        {!caption && <Plus aria-hidden />}
-        {caption ?? msg.delivery.list.newProject}
+        {label ?? msg.delivery.create.deployVersion}
       </Link>
     </Button>
   )
@@ -36,7 +31,7 @@ export function projectEntry(env: string, access: Access) {
   const L = msg.delivery.list
   const ready = !access.error && !access.loading
   const prepare = ready && access.all('deploy.template:read', 'deploy.stack:execute')
-  const create = projectLink(env, access)
+  const create = canCreateProject(access) && { label: L.newProject, to: projectCreateHref(env) }
   return {
     title: L.empty,
     description: prepare && create ? L.firstProject : L.emptyDesc,

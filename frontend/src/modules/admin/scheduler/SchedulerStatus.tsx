@@ -77,6 +77,7 @@ function Failures({ k, envName }: { k: KindStatus; envName: (id?: string) => str
     { key: 'attempts', title: L.cols.attempts, width: 72, render: (_, f) => n(f.attempts) },
     {
       key: 'error',
+      optional: true,
       title: L.cols.error,
       render: (_, f) => <Mono>{f.lastError || msg.common.empty}</Mono>,
     },

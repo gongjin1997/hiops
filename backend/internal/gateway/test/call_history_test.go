@@ -12,6 +12,8 @@ import (
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -100,7 +102,49 @@ func TestCallHistoryPostgres(t *testing.T) {
 			t.Fatalf("literal caller search %q: %+v", caller, search)
 		}
 	}
+	for group, want := range map[string]int{"2xx": 4, "4xx": 1, "5xx": 0} {
+		var search page
+		get(path+"&status="+group, 200, &search)
+		if search.Total != want {
+			t.Fatalf("status %s: %+v", group, search)
+		}
+	}
+	// 还没结束的没有耗时，两个方向都排在最后。
+	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,status,elapsed_ms,ended_at,created_at) VALUES
+ ('slow','timing',200,900,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),('quick','timing',200,5,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
+ ('same','timing',500,900,'2026-12-01T09:00:00Z','2026-12-01T09:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at) VALUES ('open','timing','2026-12-01T11:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	for order, want := range map[string]string{"-duration": "slow same quick open", "duration": "quick same slow open", "createdAt": "same quick slow open", "-createdAt": "open slow quick same"} {
+		base, next, got := "gateway/calls?ruleId=timing&limit=1&sort="+order, "", []string{}
+		for {
+			var p page
+			get(base+next, 200, &p)
+			if len(p.Items) != 1 || p.Total != 4 {
+				t.Fatalf("sort %s: %+v", order, p)
+			}
+			got = append(got, p.Items[0].ID)
+			if p.Next == "" {
+				break
+			}
+			next = "&before=" + url.QueryEscape(p.Next)
+		}
+		if strings.Join(got, " ") != want {
+			t.Fatalf("sort %s: got %v want %s", order, got, want)
+		}
+	}
 	var raw map[string]json.RawMessage
+	get("gateway/calls?ruleId=timing&limit=1&sort=duration", 200, &raw)
+	var next string
+	if err := json.Unmarshal(raw["next"], &next); err != nil {
+		t.Fatal(err)
+	}
+	clear(raw)
+	get("gateway/calls?ruleId=timing&limit=1&sort=-duration&before="+url.QueryEscape(next), 400, &raw)
+	clear(raw)
 	get(path, 200, &raw)
 	if raw["offset"] != nil {
 		t.Fatal("unexpected offset")
@@ -132,6 +176,10 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("internal-body-secret"))
+		case "/v1/echo":
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"method": r.Method, "query": r.URL.RawQuery, "body": string(body), "type": r.Header.Get("Content-Type")})
 		case "/v1/redir":
 			w.Header().Set("Location", "/elsewhere")
 			w.WriteHeader(http.StatusFound)
@@ -199,6 +247,38 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 	}`), nil, http.StatusOK)
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
 		t.Fatalf("create rule: %v body=%s", err, w.Body.String())
+	}
+
+	// 登记得了的方法都要调得通：带正文的发 JSON，不带的把参数写在地址上。
+	for method, want := range map[string]map[string]string{
+		http.MethodPut:    {"method": "PUT", "query": "", "body": `{"name":"a"}`, "type": "application/json"},
+		http.MethodPatch:  {"method": "PATCH", "query": "", "body": `{"name":"a"}`, "type": "application/json"},
+		http.MethodDelete: {"method": "DELETE", "query": "name=a", "body": "", "type": ""},
+		http.MethodHead:   nil,
+	} {
+		var rule struct {
+			ID string `json:"id"`
+		}
+		created := do(http.MethodPost, gw+"rules", []byte(`{"name":"方法 `+method+`","service":"fixture","method":"`+method+`","path":"/v1/echo","strictQueryKeys":false,"isLimit":false,"enabled":true}`), nil, http.StatusOK)
+		if err := json.Unmarshal(created.Body.Bytes(), &rule); err != nil {
+			t.Fatal(err)
+		}
+		path, body := gw+"invoke/"+rule.ID, []byte(nil)
+		if want["body"] != "" {
+			body = []byte(want["body"])
+			do(method, path, []byte("{"), nil, http.StatusUnprocessableEntity)
+		} else {
+			path += "?name=a"
+		}
+		res := do(method, path, body, nil, http.StatusOK)
+		var got map[string]string
+		if want == nil {
+			if res.Header().Get(httpx.CanonicalCallIDHeader) == "" {
+				t.Fatal("HEAD call was not recorded")
+			}
+		} else if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("%s: got %v want %v (%v)", method, got, want, err)
+		}
 	}
 
 	windowStart := time.Now().UTC().Add(-time.Second)
@@ -443,6 +523,9 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		"status=abc",
 		"status=99",
 		"status=600",
+		"status=6xx",
+		"sort=status",
+		"sort=--duration",
 		"limit=0",
 		"limit=abc",
 		"offset=-1",

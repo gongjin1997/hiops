@@ -95,7 +95,7 @@ describe('ApiListPage 默认列精简与可恢复列（DEF-FE-B2-03）', () => {
     expect(screen.queryByRole('columnheader', { name: msg.api.rules.cols.auth })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: msg.api.rules.cols.updatedAt })).toBeNull()
     // 列设置可恢复限流列
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(within(colList).getByRole('checkbox', { name: msg.api.rules.cols.limit }))
     expect(await screen.findByRole('columnheader', { name: msg.api.rules.cols.limit })).toBeTruthy()

@@ -5,7 +5,6 @@ import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatNumber } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
@@ -20,7 +19,6 @@ import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
 import { deployHref, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
-  Button,
   type Column,
   Form,
   FormModal,
@@ -52,7 +50,12 @@ function Templates({ env }: { env: string }) {
   const canExec = perms.has('deploy.stack:execute')
   const list = useListState()
   const { q, page, pageSize } = list
-  const query = usePagedTemplates(env, { page, pageSize, q: q || undefined })
+  const query = usePagedTemplates(env, {
+    page,
+    pageSize,
+    q: q || undefined,
+    sort: list.sort || undefined,
+  })
   useLastPage(list, query.data?.total)
 
   const [exportTarget, setExportTarget] = useState<DeployTemplateListItem>()
@@ -97,6 +100,7 @@ function Templates({ env }: { env: string }) {
   const columns: Column<DeployTemplateListItem>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: T.cols.name,
       width: 152,
       render: (_, r) => (
@@ -143,6 +147,7 @@ function Templates({ env }: { env: string }) {
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: T.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -181,12 +186,10 @@ function Templates({ env }: { env: string }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => navigate(envHref(env, 'apps/templates/new'))}>
-              <Plus />
-              {T.add}
-            </Button>
-          ),
+          create: canWrite && {
+            label: T.add,
+            onClick: () => navigate(envHref(env, 'apps/templates/new')),
+          },
         }}
         columns={columns}
         data={query.data?.items}
@@ -196,6 +199,7 @@ function Templates({ env }: { env: string }) {
         pageSize={pageSize}
         total={query.data?.total}
         onPageChange={list.setPage}
+        sort={list.sorting}
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         empty={{ title: T.empty, description: T.emptyDesc }}
       />

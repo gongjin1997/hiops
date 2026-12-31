@@ -22,6 +22,7 @@ import {
 } from '../api'
 import { languageOf, useEnvAccess } from '../util'
 import {
+  Loading,
   BlockState,
   Button,
   ConfirmProvider,
@@ -59,7 +60,7 @@ export function ConfigFilesPage() {
 function RevisionTarget({ env, versionId }: { env: string; versionId: string }) {
   const lookup = useConfigFiles(env, versionId)
   if (lookup.error) return <ErrorState error={lookup.error} onRetry={() => void lookup.refetch()} />
-  if (!lookup.data) return <PageLoading />
+  if (!lookup.data) return <PageLoading split />
   const rows = lookup.data.items
   const item = rows.length === 1 ? rows[0] : undefined
   if (
@@ -127,7 +128,12 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   let right
   if (files.error && !selected)
     right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />
-  else if (files.isLoading) right = <PageLoading />
+  else if (files.isLoading)
+    right = (
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
+    )
   else if (empty) {
     right = (
       <EmptyState
@@ -151,7 +157,9 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
     right = versions.error ? (
       <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
     ) : (
-      <PageLoading />
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
     )
   } else {
     right = (
@@ -189,7 +197,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
               const f = all.find((x) => x.id === fid)
               if (f) open(f)
             }}
-            empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
+            empty={files.isSuccess ? (all.length > 0 ? F.noMatch : F.emptyTitle) : undefined}
             create={
               canWrite && !empty ? { label: F.create, onClick: () => setCreating(true) } : undefined
             }

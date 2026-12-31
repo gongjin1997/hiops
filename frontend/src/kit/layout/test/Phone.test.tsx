@@ -9,6 +9,8 @@ import {
   DescriptionList,
   LOADED,
   SectionNav,
+  RowActions,
+  Segmented,
   SideList,
   SplitPanel,
   type Column,
@@ -220,10 +222,10 @@ it('表格在手机上换成卡片：名称在上，各项“列名 值”，操
   const card = screen.getByText('web-01').closest('li') as HTMLElement
   expect(within(card).getByText('web-01')).toBeTruthy()
   expect(within(card).getByText('列a')).toBeTruthy()
-  expect(within(card).getByText('丁')).toBeTruthy()
-  // 第 5 项收起，点“另有 1 项”展开
+  expect(within(card).getByText('丙')).toBeTruthy()
+  // 后两项收起，点“另有 2 项”展开
   expect(within(card).queryByText('戊')).toBeNull()
-  fireEvent.click(within(card).getByRole('button', { name: new RegExp(msg.common.moreFields(1)) }))
+  fireEvent.click(within(card).getByRole('button', { name: new RegExp(msg.common.moreFields(2)) }))
   expect(within(card).getByText('戊')).toBeTruthy()
   // 操作在卡片里，点操作不触发整卡点击
   fireEvent.click(within(card).getByRole('button', { name: '编辑' }))
@@ -297,13 +299,14 @@ it('分区导航在手机上是横向一行链接：选中项带 aria-current，
 })
 
 it('异步补齐分区和状态点后选中项仍可见，普通刷新保留手动滚动位置', () => {
-  let resize = () => {}
+  const all: (() => void)[] = []
+  const resize = () => all.forEach((run) => run())
   const disconnect = vi.fn()
   vi.stubGlobal(
     'ResizeObserver',
     class {
       constructor(cb: () => void) {
-        resize = cb
+        all.push(cb)
       }
       observe() {}
       disconnect = disconnect
@@ -450,7 +453,7 @@ it('手机长侧栏只滚动列表，搜索和新建都在滚动区外', async (
   const dialog = await screen.findByRole('dialog')
   const sheet = within(dialog)
   const scroll = sheet.getByRole('list').closest('.overflow-auto')
-  const body = scroll?.closest('.overflow-y-hidden')
+  const body = scroll?.closest('.overflow-hidden')
   expect(body?.classList.contains('flex')).toBe(true)
   expect(body?.classList.contains('flex-col')).toBe(true)
   expect(scroll?.contains(sheet.getByText('分组59'))).toBe(true)
@@ -513,4 +516,84 @@ it.each([
   expect(reset).toHaveBeenLastCalledWith({ top: 0 })
   expect(reveal).toHaveBeenCalledTimes(mobile ? 2 : 0)
   if (mobile) expect(reveal).toHaveBeenLastCalledWith({ block: 'start', inline: 'nearest' })
+})
+
+const VIEWS = [
+  { value: 'table', icon: <i />, iconOnly: true, label: '表格视图' },
+  { value: 'hex', icon: <i />, iconOnly: true, label: '蜂窝视图' },
+]
+
+it('两个图标二选一：手机上只放换过去的那一个，电脑上是一组单选', () => {
+  const change = vi.fn()
+  const view = render(
+    <Segmented value="table" onChange={change} options={VIEWS} aria-label="视图" />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '蜂窝视图' }))
+  expect(change).toHaveBeenCalledWith('hex')
+  expect(screen.queryByRole('radio')).toBeNull()
+  view.unmount()
+  phone = false
+  render(<Segmented value="table" onChange={change} options={VIEWS} aria-label="视图" />)
+  expect(screen.getAllByRole('radio')).toHaveLength(2)
+})
+
+it('工具栏里只有刷新时手机上不单独占一行，刷新跟着表格的合计走', () => {
+  const refresh = vi.fn()
+  render(
+    <DataTable<Row>
+      columns={COLUMNS}
+      rowKey={(r) => r.id}
+      data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
+      query={LOADED}
+      empty={{ title: '没有主机' }}
+      toolbar={{ onRefresh: refresh }}
+    />,
+  )
+  expect(screen.queryByRole('toolbar')).toBeNull()
+  const button = screen.getByRole('button', { name: msg.common.refresh })
+  expect(button.closest('[data-table-foot]')).toBeTruthy()
+  fireEvent.click(button)
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('筛选面板里名称写在上面，框里没选时写“不限”', async () => {
+  render(
+    <Toolbar
+      filters={[{ key: 'state', label: '状态', value: undefined, onChange: vi.fn(), options: [] }]}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: msg.common.filter }))
+  const panel = within(await screen.findByRole('dialog'))
+  expect(panel.getByText('状态')).toBeTruthy()
+  expect(panel.getByText(msg.common.anyValue)).toBeTruthy()
+})
+
+it('手机卡片只有一个操作时排在最后一项右边，不单独占一行', () => {
+  const columns: Column<Row>[] = [
+    COLUMNS[0],
+    { key: 'ip', title: '地址', dataIndex: 'ip', width: 140 },
+    {
+      key: 'ops',
+      title: '操作',
+      width: 80,
+      render: () => <RowActions actions={[{ key: 'retry', label: '重试', onClick: vi.fn() }]} />,
+    },
+  ]
+  render(
+    <DataTable<Row>
+      columns={columns}
+      rowKey={(r) => r.id}
+      data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
+      query={LOADED}
+      empty={{ title: '没有主机' }}
+    />,
+  )
+  const row = screen.getByText('10.0.0.1').closest('dd')
+  expect(row?.contains(screen.getByRole('button', { name: '重试' }))).toBe(true)
+})
+
+it('工具栏里的目录、说明不是条件：手机上直接显示，不藏进“筛选”', () => {
+  render(<Toolbar onRefresh={vi.fn()}>根目录</Toolbar>)
+  expect(screen.getByText('根目录')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: msg.common.filter })).toBeNull()
 })

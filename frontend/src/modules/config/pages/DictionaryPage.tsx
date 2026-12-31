@@ -4,7 +4,6 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useListState, localPage } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
@@ -49,7 +48,7 @@ export function DictionaryPage() {
     env,
     sp.get('space') === 'delivery' ? 'delivery' : 'platform',
   )
-  if (loading) return <PageLoading />
+  if (loading) return <PageLoading split />
   if (!scope) return <ForbiddenState />
   return (
     <ConfirmProvider key={scope.key}>
@@ -137,6 +136,7 @@ function Directory({ scope }: { scope: Access }) {
   const columns = compact<Column<DictItem>>([
     {
       key: 'code',
+      sort: 'code',
       title: D.cols.code,
       width: 148,
       render: (_, r) =>
@@ -171,6 +171,7 @@ function Directory({ scope }: { scope: Access }) {
     },
     {
       key: 'description',
+      optional: true,
       title: D.cols.description,
       width: 160,
       maxWidth: 360,
@@ -238,25 +239,22 @@ function Directory({ scope }: { scope: Access }) {
     onRefresh: () => void dict.refetch(),
     refreshing: dict.isFetching,
     actions: (
-      <div className="flex flex-wrap items-center gap-2">
-        <Workbook
-          access={scope}
-          disabled={!ready}
-          locate={locate}
-          onExportError={setExportError}
-          reload={async () => {
-            const result = await dict.refetch({ throwOnError: true })
-            return result.data?.items ?? []
-          }}
-        />
-        {category && canWrite && (
-          <Button onClick={() => setItemDrawer({ parent: category.id })}>
-            <Plus aria-hidden />
-            {D.createItem}
-          </Button>
-        )}
-      </div>
+      <Workbook
+        access={scope}
+        disabled={!ready}
+        locate={locate}
+        onExportError={setExportError}
+        reload={async () => {
+          const result = await dict.refetch({ throwOnError: true })
+          return result.data?.items ?? []
+        }}
+      />
     ),
+    create: !!category &&
+      canWrite && {
+        label: D.createItem,
+        onClick: () => setItemDrawer({ parent: category.id }),
+      },
   }
   const tableNotice =
     parent || risk || exportError ? (
@@ -336,7 +334,7 @@ function Directory({ scope }: { scope: Access }) {
             ]}
             selected={branch.at(-1)?.id}
             onSelect={(k) => setParam('category', k)}
-            empty={dict.isLoading ? undefined : D.categoryEmpty}
+            empty={dict.isSuccess ? D.categoryEmpty : undefined}
             create={
               canWrite ? { label: D.createCategory, onClick: () => setCatModal(true) } : undefined
             }
@@ -351,21 +349,13 @@ function Directory({ scope }: { scope: Access }) {
           notice={tableNotice}
           columns={columns}
           rowKey={(r) => r.id}
-          {...localPage(list, dict.isSuccess ? children : undefined)}
+          {...localPage(list, dict.isSuccess ? children : undefined, {
+            code: (r) => r.code,
+          })}
           query={dict}
           empty={
             category
-              ? {
-                  title: D.emptyTitle,
-                  action: canWrite ? (
-                    <Button
-                      variant="outline"
-                      onClick={() => setItemDrawer({ parent: category.id })}
-                    >
-                      {D.createItem}
-                    </Button>
-                  ) : undefined,
-                }
+              ? { title: D.emptyTitle }
               : {
                   title: catId ? L.missing : D.categoryEmpty,
                   action:

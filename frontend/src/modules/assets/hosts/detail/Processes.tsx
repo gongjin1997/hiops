@@ -42,7 +42,13 @@ export function Processes({ env, host }: { env: string; host: Host }) {
       ellipsis: true,
       render: (_, r) => <Mono>{r.processName || msg.common.empty}</Mono>,
     },
-    { key: 'port', title: P.cols.port, width: 80, render: (_, r) => r.port || msg.common.empty },
+    {
+      key: 'port',
+      optional: true,
+      title: P.cols.port,
+      width: 80,
+      render: (_, r) => r.port || msg.common.empty,
+    },
     {
       key: 'dir',
       title: P.cols.dir,

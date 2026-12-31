@@ -158,12 +158,13 @@ describe('组件总览', () => {
   })
 })
 
-it('仅剩退役时直接显示危险色，其他行将退役收进更多', () => {
+it('仅剩退役时直接显示，平时灰色、悬停才变红，其他行将退役收进更多', () => {
   const { container } = mount()
   const table = within(container.querySelector<HTMLElement>('[data-table-frame="bare"]')!)
   const failed = within(table.getByRole('row', { name: /web-04/ }))
   const retire = failed.getByRole('button', { name: T.table.retire })
-  expect(retire.classList.contains('text-destructive')).toBe(true)
+  expect(retire.classList.contains('text-destructive')).toBe(false)
+  expect(retire.className).toContain('hover:text-destructive')
   const normal = within(table.getByRole('row', { name: /web-01/ }))
   expect(normal.queryByRole('button', { name: T.table.retire })).toBeNull()
   expect(normal.getByRole('button', { name: msg.common.more })).toBeTruthy()

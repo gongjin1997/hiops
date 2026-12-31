@@ -102,7 +102,7 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
 
 it('19 项保持表格，跨环境和跨工程不展示', () => {
   mount(19)
-  expect(screen.queryByText('蜂窝')).toBeNull()
+  expect(screen.queryByRole('radio', { name: '蜂窝视图' })).toBeNull()
   expect(screen.getByText('node-18')).toBeTruthy()
   expect(screen.queryByText('node-9002')).toBeNull()
   expect(screen.queryByText('node-9001')).toBeNull()
@@ -176,11 +176,11 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
   fireEvent.keyDown(grid, { key: 'Enter' })
   const drawer = within(await screen.findByRole('dialog'))
   expect(drawer.getByText('进程样例')).toBeTruthy()
-  expect(drawer.getByText('进程样例未通过')).toBeTruthy()
+  expect(drawer.getByText('没有通过：进程样例')).toBeTruthy()
   expect(drawer.getByText('12 ms')).toBeTruthy()
   expect(drawer.queryByText('not-for-display')).toBeNull()
   fireEvent.click(drawer.getByText('关闭'))
-  fireEvent.click(screen.getByText('表格'))
+  fireEvent.click(screen.getByRole('radio', { name: '表格视图' }))
   await waitFor(() =>
     expect(document.querySelector('tr[data-row-key=i20] [aria-checked=true]')).toBeTruthy(),
   )

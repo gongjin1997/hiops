@@ -20,8 +20,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-const reportColumns = `id, project_id, environment_id, product, scenario, version_id, version,
- manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
+var reportColumns = `id, project_id, environment_id, product, scenario, version_id, version,
+ manifest_digest, plan_digest, report_digest, snapshot_json, executor, ` + store.PersonName("accepted_by") + `, accepted_at,
  signed_by, signed_at, signoff_note`
 
 // GetAcceptanceReport loads the immutable acceptance report for a project.
@@ -367,7 +367,7 @@ func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedge
 			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt)
 	}, func(last *LedgerEntry) string { return q.cursor(last.ID, last.AcceptedAt) }, `SELECT r.id, r.environment_id, r.project_id, p.name,
  r.product, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
- r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
+ `+store.PersonName("r.accepted_by")+`, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 JOIN delivery_v2_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
 WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)

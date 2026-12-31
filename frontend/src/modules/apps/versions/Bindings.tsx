@@ -29,7 +29,7 @@ function Pinned({ env, row }: { env: string; row: Binding }) {
     <span className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
       <TemplateLink env={env} row={row} />
       <Hint>{L.revision}</Hint>
-      <CopyText value={row.templateRevision} head={8} />
+      <CopyText value={row.templateRevision} />
     </span>
   )
 }
@@ -52,7 +52,7 @@ export function BindingSummary({ env, stack }: { env: string; stack: DeploymentR
     )
   return (
     <span>
-      <strong>{stack.sourceName || L.group}</strong>
+      {stack.sourceName || L.group}
       <span className="text-muted-foreground">
         {msg.common.titleSep}
         {stack.sourceVersion}

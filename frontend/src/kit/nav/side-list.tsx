@@ -51,7 +51,10 @@ export const sideRow =
   'relative flex w-full items-center gap-2 rounded-md text-left text-sm transition-colors hover:bg-fill'
 export const sideRowOn = 'bg-selected font-medium hover:bg-selected'
 
-/** 项右端的“更多”：平时隐藏，悬停、聚焦或打开菜单时出现。 */
+/**
+ * 项右端的“更多”：平时隐藏，悬停、聚焦或打开菜单时出现。
+ * 电脑上和计数用同一个位置，计数始终贴着右边；手机上没有悬停，菜单一直在，计数排在它左边。
+ */
 export function ItemMenu({
   items,
   label,
@@ -70,10 +73,10 @@ export function ItemMenu({
         tabIndex={tabIndex}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring',
+          'flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring md:absolute md:right-1 md:top-1/2 md:-translate-y-1/2',
           open
-            ? 'opacity-100'
-            : 'opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 max-md:opacity-100',
+            ? 'bg-fill opacity-100'
+            : 'opacity-0 focus-visible:bg-fill group-hover/item:opacity-100 max-md:opacity-100',
         )}
       >
         <MoreHorizontal className="size-4" aria-hidden />
@@ -81,6 +84,13 @@ export function ItemMenu({
     </ActionMenu>
   )
 }
+
+/** 右端的计数：有菜单的行悬停时让给“更多”。 */
+export const sideCount = (menu: boolean) =>
+  cn(
+    'shrink-0 text-xs font-normal tabular-nums text-muted-foreground',
+    menu && 'md:group-hover/item:opacity-0',
+  )
 
 /** 手机上不占半屏：收成一行“列表名 当前项”，点开从底部升起完整列表，选一项就收回。 */
 export function SideList(props: SideListProps) {
@@ -99,20 +109,14 @@ export function SideList(props: SideListProps) {
       >
         <span className="shrink-0 text-muted-foreground">{label}</span>
         <span className="min-w-0 flex-1 truncate font-medium">
-          {current?.label ?? msg.common.choose}
+          {current?.label ?? (groups.some((g) => g.items.length) && msg.common.choose)}
         </span>
         {current?.count !== undefined && (
           <span className="text-13 tabular-nums text-muted-foreground">{current.count}</span>
         )}
         <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
       </button>
-      <Drawer
-        open={open}
-        side="bottom"
-        title={label}
-        onClose={() => setOpen(false)}
-        bodyClassName="flex flex-col overflow-y-hidden p-0"
-      >
+      <Drawer open={open} side="bottom" title={label} onClose={() => setOpen(false)} flush>
         <Body
           {...props}
           onSelect={(key) => {
@@ -151,7 +155,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
     if (target.top < bounds.top) pane.scrollTop += target.top - bounds.top
     else if (target.bottom > bounds.bottom) pane.scrollTop += target.bottom - bounds.bottom
   }, [position, selected])
-  // 有的行带菜单、有的不带时，不带的也留出菜单的宽度，计数才对得齐
+  // 手机上菜单一直显示：不带菜单的行也留出它的宽度，计数才对得齐
   const menus = items.some((it) => it.menu?.some(Boolean))
   const note = 'px-2.5 py-2 text-13 text-muted-foreground'
   return (
@@ -183,7 +187,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                     <li
                       key={it.key}
                       ref={on ? active : undefined}
-                      className={cn('group/item', sideRow, on && sideRowOn, menus && 'pr-1')}
+                      className={cn('group/item', sideRow, on && sideRowOn, menus && 'max-md:pr-1')}
                     >
                       <button
                         type="button"
@@ -192,7 +196,12 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                         onClick={() => onSelect(it.key)}
                         className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
-                        <span className="min-w-0 flex-1">
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1',
+                            menu.length > 0 && it.count === undefined && 'md:group-hover/item:pr-6',
+                          )}
+                        >
                           <span data-side-label="" className="block truncate">
                             {it.label}
                           </span>
@@ -206,9 +215,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                           )}
                         </span>
                         {it.count !== undefined && (
-                          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-                            {it.count}
-                          </span>
+                          <span className={sideCount(menu.length > 0)}>{it.count}</span>
                         )}
                       </button>
                       {menu.length > 0 ? (
@@ -219,7 +226,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                           )}
                         />
                       ) : (
-                        menus && <span aria-hidden className="w-7 shrink-0" />
+                        menus && <span aria-hidden className="w-7 shrink-0 md:hidden" />
                       )}
                     </li>
                   )

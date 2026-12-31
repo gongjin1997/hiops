@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
 import type { Certificate } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useSiteTimezone } from '@/lib/auth'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
+import { localPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import {
-  Button,
   type Column,
   ComboInput,
   DataTable,
@@ -33,6 +32,7 @@ export function CertificatesPage() {
 
 function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
   const certs = useCertificates(env)
+  const list = useListState()
   const serviceOptions = [
     ...new Set(certs.data?.map((c) => c.serviceName).filter((n): n is string => !!n)),
   ].map((name) => ({ label: name, value: name }))
@@ -75,7 +75,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
   )
 
   const certCols: Column<Certificate>[] = [
-    { key: 'n', title: P.certCols.name, ellipsis: true, dataIndex: 'name' },
+    { key: 'n', sort: 'name', title: P.certCols.name, ellipsis: true, dataIndex: 'name' },
     {
       key: 'svc',
       title: P.certCols.service,
@@ -99,11 +99,20 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
     },
     {
       key: 'exp',
+      sort: 'expiresAt',
       title: P.certCols.expiresAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
-    { key: 'days', title: P.certCols.days, width: 80, align: 'right', dataIndex: 'daysRemaining' },
+    {
+      key: 'days',
+      title: P.certCols.days,
+      width: 96,
+      align: 'right',
+      render: (_, r) => (
+        <span className="tabular-nums">{P.certDays(Number(r.daysRemaining) || 0)}</span>
+      ),
+    },
     {
       key: 'st',
       title: P.certCols.status,
@@ -112,6 +121,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: P.certCols.updatedAt,
       width: TIME_WIDTH,
       defaultHidden: true,
@@ -138,16 +148,19 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: certs.dataUpdatedAt,
           onRefresh: () => void certs.refetch(),
           refreshing: certs.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => openCert()}>
-              <Plus />
-              {P.addCert}
-            </Button>
-          ) : undefined,
+          create: canWrite && { label: P.addCert, onClick: () => openCert() },
         }}
-
         columns={certCols}
-        data={certs.data}
+        {...localPage(
+          list,
+          certs.data,
+          {
+            name: (r) => r.name,
+            expiresAt: (r) => r.expiresAt,
+            updatedAt: (r) => r.updatedAt,
+          },
+          'expiresAt',
+        )}
         rowKey={(r) => r.id}
         query={certs}
         empty={{ title: P.empty }}
@@ -155,7 +168,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
       <FormDrawer
         open={certOpen && canWrite}
         dirty={certDraft.dirty}
-        title={editingCert ? P.editCert : P.addCert}
+        title={editingCert ? P.editCert(editingCert.name) : P.addCert}
         submitText={editingCert ? msg.common.save : msg.common.register}
         size={480}
         submitting={saveCert.isPending}

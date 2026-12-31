@@ -88,7 +88,7 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (ProductVersi
 			}
 		}
 	}
-	const selectPage = `SELECT ` + versionFields + ` FROM delivery_product_versions WHERE ` + readyVersion + versionWindow
+	selectPage := `SELECT ` + versionFields + ` FROM delivery_product_versions WHERE ` + readyVersion + versionWindow
 	items, err := queryVersions(ctx, db, selectPage, q.args(), inventoryEnv, runs)
 	if err != nil {
 		return ProductVersionList{}, err

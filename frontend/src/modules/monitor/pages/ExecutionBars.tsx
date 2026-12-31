@@ -6,6 +6,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { SVGRenderer } from 'echarts/renderers'
 import { formatNumber } from '@/lib/format'
 import { FONT, useColors } from '@/lib/palette'
+import { axisUnit } from '@/domain/Chart/axis'
 import { Link } from '@/lib/router'
 import { dayLink, type OverviewDay } from '@/lib/executions/overview'
 import { msg } from '@/i18n'
@@ -14,7 +15,7 @@ import T from '../incidentMessages.json'
 import s from '../monitor.module.css'
 
 echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
-const grid = { top: 28, left: 48, right: 12, bottom: 24 }
+const grid = { top: 44, left: 40, right: 12, bottom: 24 }
 const K = msg.monitor.metrics
 
 /** 当天既没成功也没失败的：还在执行或已取消 */
@@ -87,7 +88,8 @@ export default function ExecutionBars({
         splitNumber: 3,
         minInterval: 1,
         max: rates ? 100 : undefined,
-        axisLabel: { ...axisLabel, formatter: rates ? '{value}%' : `{value} ${K.unitCall}` },
+        axisLabel: { ...axisLabel, formatter: (v: number) => formatNumber(v) },
+        ...axisUnit(rates ? '%' : K.unitCall, axisLabel),
         splitLine: { lineStyle: { color: color('border') } },
       },
       series: (rates

@@ -17,6 +17,7 @@ import {
   Checkbox,
   type Column,
   CopyText,
+  CreateButton,
   DataTable,
   DateTimePicker,
   DescriptionList,
@@ -185,7 +186,7 @@ function Overlays() {
         open={open === 'table'}
         title={O.tableDrawer}
         size={960}
-        bodyClassName="flex flex-col overflow-hidden p-0"
+        flush
         onClose={() => setOpen(undefined)}
       >
         <DataTable<Row>
@@ -662,7 +663,15 @@ export function Component() {
           <EmptyState
             title={T.states.empty}
             description={T.states.emptyDesc}
-            action={<Button>{T.buttons.primary}</Button>}
+            action={
+              <>
+                <Button variant="outline">{msg.delivery.list.prepare}</Button>
+                <CreateButton
+                  label={T.buttons.primary}
+                  onClick={() => toast.info(T.buttons.primary)}
+                />
+              </>
+            }
           />
           <NoMatchState title={T.states.noMatch} onClear={() => undefined} />
           <ErrorState error={new Error(T.states.error)} onRetry={() => undefined} />

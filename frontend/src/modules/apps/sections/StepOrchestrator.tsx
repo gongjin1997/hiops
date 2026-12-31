@@ -61,6 +61,8 @@ const S = msg.apps.editor.steps
 
 export interface StepOrchestratorProps {
   env: string
+  /** 和别的内容排在一页里时写标题，“添加步骤”在它右边 */
+  title?: string
   steps: TemplateStep[]
   params?: TemplateParam[]
   addHostParam?: (param: TemplateParam) => void
@@ -73,6 +75,7 @@ export interface StepOrchestratorProps {
 
 export function StepOrchestrator({
   env,
+  title,
   steps,
   params = [],
   addHostParam,
@@ -350,6 +353,7 @@ export function StepOrchestrator({
     <div ref={editor} className="flex min-w-0 flex-col gap-4">
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
+          {title && <h3 className="mr-auto text-15 font-semibold">{title}</h3>}
           <Popover
             open={menuOpen}
             onOpenChange={(next) => {
@@ -363,7 +367,10 @@ export function StepOrchestrator({
                 {S.library}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="flex w-[min(30rem,85vw)] flex-col gap-2 p-2">
+            <PopoverContent
+              align={title ? 'end' : 'start'}
+              className="flex w-[min(30rem,85vw)] flex-col gap-2 p-2"
+            >
               <Input
                 aria-label={O.search}
                 placeholder={O.search}

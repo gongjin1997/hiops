@@ -37,6 +37,7 @@ import {
   ErrorState,
   Field,
   FormModal,
+  Loading,
   Notice,
   PageLoading,
   PaneFill,
@@ -48,7 +49,6 @@ import {
   SideList,
   SplitPanel,
   Status,
-  StatusDot,
   SubTabs,
   Tag,
   Time,
@@ -90,7 +90,7 @@ export function ContainerManifestsPane(access: ManifestAccess) {
   const first = !q && !service ? filtered[0] : undefined
   if (first) return <Navigate replace to={manifestHref(env, first)} />
 
-  if (list.isLoading) return <PageLoading />
+  if (list.isLoading) return <PageLoading split />
   if (!all.length || (list.error && !active))
     return (
       <Panel>
@@ -243,7 +243,12 @@ function ManifestServiceDetail({
   const currentRev = edit.base?.revision ?? viewing ?? target ?? revisions[0]
   if (revs.error && !edit.base)
     return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
-  if (revs.isLoading) return <BlockState title={M.revision} />
+  if (revs.isLoading)
+    return (
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
+    )
   if (!currentRev || (revId && !viewing))
     return (
       <BlockState
@@ -357,9 +362,6 @@ function ManifestServiceDetail({
                 <Tag>
                   {M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}
                 </Tag>
-                {pendingCount > 0 && (
-                  <StatusDot tone="warning">{M.pendingBadge(pendingCount)}</StatusDot>
-                )}
               </span>
             </SectionTitle>
             {edit.notice}

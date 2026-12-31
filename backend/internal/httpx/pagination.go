@@ -63,6 +63,25 @@ func pageValue(w http.ResponseWriter, q url.Values, key string, fallback, maximu
 	return n, true
 }
 
+// ReadSort 读列表的排序参数 sort：字段名从小到大，前面加“-”从大到小。返回放在原有顺序前面的一段，没传时是空的。
+// columns 是能排的字段和对应的列，只有写在代码里的列进入 SQL。没有值的始终排在最后。
+func ReadSort(w http.ResponseWriter, q url.Values, columns map[string]string) (string, bool) {
+	raw := q.Get("sort")
+	if raw == "" {
+		return "", true
+	}
+	field, desc := strings.CutPrefix(raw, "-")
+	column, ok := columns[field]
+	if !ok {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "不能按这一列排序", map[string]any{"field": "sort"})
+		return "", false
+	}
+	if desc {
+		return column + " DESC NULLS LAST,", true
+	}
+	return column + " NULLS LAST,", true
+}
+
 // ReadSingleQuery 只接受接口声明的单值条件，解析失败时不能把原本有筛选的请求变成全量查询。
 func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (url.Values, bool) {
 	bad := func(field string) (url.Values, bool) {

@@ -26,6 +26,7 @@ import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
+import type { ListState } from '@/lib/list'
 import { validRunId } from '@/lib/executions/links'
 import { detailInterval, listInterval } from '@/lib/executions/state'
 
@@ -90,6 +91,7 @@ type ExecutionQuery = {
   status?: string
   type?: string
   q?: string
+  sort?: string
   limit: number
   offset: number
 }
@@ -251,11 +253,9 @@ export function useExecutionAccount(env: string, scope: string, id: string) {
 export function useExecutionAccountPage(
   env: string,
   scope: string,
-  page: number,
-  pageSize: number,
-  q: string,
+  { page, pageSize, q, sort }: Pick<ListState, 'page' | 'pageSize' | 'q' | 'sort'>,
 ) {
-  const query = { page, pageSize, q: q.trim() || undefined }
+  const query = { page, pageSize, q: q.trim() || undefined, sort: sort || undefined }
   return useQuery({
     queryKey: [...opsKeys.accounts(env), 'management', scope, query],
     gcTime: 0,
@@ -287,7 +287,7 @@ export function useExecutionAccountPage(
           if (
             status === 400 &&
             typeof details.field === 'string' &&
-            ['page', 'pageSize', 'q'].includes(details.field)
+            ['page', 'pageSize', 'q', 'sort'].includes(details.field)
           )
             throw new ApiError(status, msg.ops.accountChoice.expired)
           throw new ApiError(status, fail)

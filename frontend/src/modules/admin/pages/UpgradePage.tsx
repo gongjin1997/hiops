@@ -255,7 +255,8 @@ function Build({ value }: { value?: string }) {
   const build = text(value)
   return build ? (
     <span role="group" aria-label={L.build}>
-      <CopyText value={build} display={build} />
+      {/* 版本加短提交号写全；40 位的提交号中间省略，复制的还是全文 */}
+      <CopyText value={build} display={build.length > 32 ? undefined : build} />
     </span>
   ) : (
     L.unknown
@@ -561,6 +562,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     },
     {
       key: 'msg',
+      optional: true,
       title: UP.cols.message,
       render: (_, row) => <span title={description(row)}>{description(row)}</span>,
     },
@@ -638,7 +640,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
               {
                 label: UP.currentDigest,
                 value: text(data.currentDigest) ? (
-                  <CopyText value={data.currentDigest} head={20} tail={10} />
+                  <CopyText value={data.currentDigest} />
                 ) : (
                   L.unknown
                 ),
@@ -673,7 +675,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                     {
                       label: L.candidateBinary,
                       value: data.candidateBinaryDigest ? (
-                        <CopyText value={data.candidateBinaryDigest} head={12} tail={8} />
+                        <CopyText value={data.candidateBinaryDigest} />
                       ) : (
                         L.unknown
                       ),
@@ -681,7 +683,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                     {
                       label: L.candidateBundle,
                       value: data.candidateBundleDigest ? (
-                        <CopyText value={data.candidateBundleDigest} head={12} tail={8} />
+                        <CopyText value={data.candidateBundleDigest} />
                       ) : (
                         L.unknown
                       ),
@@ -853,7 +855,7 @@ function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { misma
           { label: L.schema, value: <Code value={schema(info.schemaVersion)} /> },
           {
             label: UP.currentDigest,
-            value: digest ? <CopyText value={digest} head={24} tail={12} /> : L.unknown,
+            value: digest ? <CopyText value={digest} /> : L.unknown,
             span: 2,
           },
           { label: L.id, value: <Mono>{info.id}</Mono> },

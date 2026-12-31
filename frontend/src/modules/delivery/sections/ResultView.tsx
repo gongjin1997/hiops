@@ -1,6 +1,4 @@
 import { useEffect, useId, useState } from 'react'
-import { msg } from '@/i18n'
-import { Segmented } from '@/kit'
 import { localPage } from '@/lib/list'
 import s from '../delivery.module.css'
 
@@ -40,26 +38,4 @@ export function useResultPage<T extends { id: string }>(items: T[], scope = '', 
         }
       : {}),
   }
-}
-
-export type ResultView = 'table' | 'hex'
-export function ResultSwitch({
-  view,
-  change,
-}: {
-  view: ResultView
-  change: (v: ResultView) => void
-}) {
-  const D = msg.delivery.precheck
-  return (
-    <Segmented
-      size="sm"
-      value={view}
-      onChange={(v) => change(v === 'hex' ? 'hex' : 'table')}
-      options={[
-        { value: 'table', label: D.viewTable },
-        { value: 'hex', label: D.viewHex },
-      ]}
-    />
-  )
 }

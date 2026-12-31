@@ -2,7 +2,6 @@
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
 import type { ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
@@ -56,7 +55,12 @@ function Components({ env }: { env: string }) {
   const [view, setView] = useState('')
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize })
+  const query = useComponents(env, {
+    q: list.q,
+    page: list.page,
+    pageSize: list.pageSize,
+    sort: list.sort,
+  })
   useLastPage(list, query.data?.total)
   const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
     invalidate: [appsKeys.components(env)],
@@ -70,6 +74,7 @@ function Components({ env }: { env: string }) {
   const cols: Column<ComponentRecord>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: C.name,
       render: (_, r) => <NameLink onClick={() => setView(r.id)}>{r.name}</NameLink>,
     },
@@ -98,6 +103,7 @@ function Components({ env }: { env: string }) {
     },
     {
       key: 'updated',
+      sort: '-updatedAt',
       title: C.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -152,6 +158,7 @@ function Components({ env }: { env: string }) {
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
+        sort={list.sorting}
         empty={{ title: C.empty, description: C.emptyDesc }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         toolbar={{
@@ -162,7 +169,7 @@ function Components({ env }: { env: string }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: (
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               {canWrite && (
                 <Button variant="outline" onClick={() => setImporting(true)}>
                   {T.import}
@@ -171,14 +178,9 @@ function Components({ env }: { env: string }) {
               <Button variant="outline" onClick={() => setExporting(true)}>
                 {T.export}
               </Button>
-              {canWrite && (
-                <Button onClick={() => edit('new')}>
-                  <Plus />
-                  {C.add}
-                </Button>
-              )}
-            </div>
+            </>
           ),
+          create: canWrite && { label: C.add, onClick: () => edit('new') },
         }}
       />
       {view && <ComponentDetails env={env} id={view} close={() => setView('')} />}

@@ -18,12 +18,15 @@
     "body": "请求体"
   },
   "defaultRoute": "跟随默认路由",
-  "postDenied": "试调 POST 接口需要接口规则写入权限。",
-  "unsupportedTest": "当前网关试调仅支持 GET 和 POST 接口。",
+  "writeDenied": "这个接口会改数据，测试它需要接口规则的写入权限。",
   "repeatBody": "请求体中有同名字段，请修改字段名。",
   "boolean": "布尔值只支持 true、false、1 或 0。",
   "incorrectRecord": "返回的调用编号与当前记录不符，请重新读取。",
   "statusHint": "HTTP 状态码",
+  "statusGroup": {
+    "4xx": "所有请求错误",
+    "5xx": "所有服务错误"
+  },
   "httpStatus": {
     "200": "成功",
     "201": "已创建",

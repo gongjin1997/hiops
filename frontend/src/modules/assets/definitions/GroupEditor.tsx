@@ -54,7 +54,7 @@ export function GroupEditor({
   const conditions = (Form.useWatch('conditions', form) ?? initial.conditions) as GroupCondition[]
   return (
     <FormEditor
-      title={record ? G.editTitle : G.add}
+      title={record ? G.editTitle(record.name) : G.add}
       submitText={record ? msg.common.save : msg.common.create}
       size={720}
       form={form}

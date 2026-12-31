@@ -7,6 +7,7 @@ import { Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useMe, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
+import { formatActorName } from '@/lib/format'
 import { useListState, localPage } from '@/lib/list'
 import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from '../api'
 import { PackageUploadDrawer } from '@/domain/RepositoryFiles/PackageUploadDrawer'
@@ -19,11 +20,16 @@ import {
   DataTable,
   Mono,
   Notice,
+  Person,
   RowActions,
+  Time,
+  TIME_WIDTH,
   toast,
 } from '@/kit'
 
 const P = msg.ops.packages
+
+const canArchive = (r: SoftwareArtifact) => r.packageFormat === 'elasticsearch-tar'
 
 export function PackagesPage() {
   const env = useRequiredEnvId()
@@ -69,33 +75,50 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
   }, [query.data, list.q])
 
   const cols: Column<SoftwareArtifact>[] = [
-    { key: 'name', title: P.cols.name, dataIndex: 'name' },
+    { key: 'name', sort: 'name', title: P.cols.name, dataIndex: 'name' },
     {
       key: 'source',
       title: P.cols.source,
-      width: 108,
+      width: 96,
+      showFrom: 1160,
       render: (_, r) => (r.fromVersion ? P.delivery : P.manual),
     },
-    { key: 'ver', title: P.cols.version, width: 124, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: 'ver', title: P.cols.version, width: 100, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: 'file', title: P.cols.filename, render: (_, r) => <Mono>{r.filename}</Mono> },
     {
       key: 'sha',
       title: P.cols.digest,
       width: 180,
-      showFrom: 1120,
+      showFrom: 1400,
       render: (_, r) => <CopyText value={r.sha256} />,
     },
     {
       key: 'sz',
+      sort: '-size',
       title: P.cols.size,
-      width: 112,
+      width: 104,
       align: 'right',
       render: (_, r) => <Bytes value={r.size} />,
     },
     {
+      key: 'by',
+      title: P.cols.uploader,
+      width: 96,
+      showFrom: 1160,
+      render: (_, r) => <Person name={formatActorName(r.createdByName)} />,
+    },
+    {
+      key: 'at',
+      sort: '-createdAt',
+      title: P.cols.uploadedAt,
+      width: TIME_WIDTH,
+      showFrom: 900,
+      render: (_, r) => <Time value={r.createdAt} />,
+    },
+    {
       key: 'ops',
       title: P.cols.actions,
-      width: canWrite ? 152 : 100,
+      width: canWrite && query.data?.some(canArchive) ? 152 : 100,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -106,7 +129,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
                 window.open(softwareDownloadUrl(env, r.id), '_blank', 'noopener,noreferrer'),
             },
             canWrite &&
-              r.packageFormat === 'elasticsearch-tar' && {
+              canArchive(r) && {
                 key: 'archive',
                 label: t.archive,
                 onClick: () => openUpload(r),
@@ -122,10 +145,20 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<SoftwareArtifact>
         id="ops.packages"
         columns={cols}
-        {...localPage(list, rows)}
+        {...localPage(
+          list,
+          rows,
+          {
+            name: (r) => r.name,
+            size: (r) => r.size,
+            createdAt: (r) => r.createdAt,
+          },
+          'name',
+        )}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
+        noMatch={list.filtered && { title: P.noMatch, onClear: list.reset }}
+        empty={{ title: P.empty, description: P.emptyDesc }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: P.search },
           filtered: list.filtered,
@@ -133,12 +166,11 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => openUpload(true)}>
-              <Upload />
-              {P.upload}
-            </Button>
-          ) : undefined,
+          create: canWrite && {
+            label: P.upload,
+            icon: <Upload aria-hidden />,
+            onClick: () => openUpload(true),
+          },
         }}
         notice={
           list.filtered &&

@@ -119,13 +119,13 @@ func (s *Service) listDeployments(w http.ResponseWriter, r *http.Request) {
 // 在最终页核对可重试状态和节点数量，不读参数、日志、制品和配置正文。
 const retryableStates = `('failed','cancelled','manual_intervention','succeeded_with_warnings')`
 
-const recordsSQL = `WITH page AS MATERIALIZED (
+var recordsSQL = `WITH page AS MATERIALIZED (
  (SELECT d.id,CASE WHEN d.run_group_id='' THEN 'template' ELSE 'run-group' END AS kind,
  d.name,d.service_name,'' AS application,d.template_id||d.run_group_id AS source_id,
  CASE WHEN d.run_group_id='' THEN d.template_name ELSE coalesce(g.name,'') END AS source_name,
  d.template_version||d.run_group_version AS source_version,d.template_revision,
  jsonb_array_length(d.members),'' AS operation,'' AS config_version_id,coalesce(r.id,'') AS run_id,
- coalesce(r.status,'unavailable') AS status,d.created_by,d.created_at,r.started_at,d.seq` + stackSource + `
+ coalesce(r.status,'unavailable') AS status,` + store.PersonName("d.created_by") + ` AS created_by,d.created_at,r.started_at,d.seq` + stackSource + `
  WHERE d.environment_id=$1 AND $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
  AND ($3='' OR coalesce(r.status,'unavailable')=$3)
  AND ($4='' OR strpos(lower(concat_ws(' ',d.name,d.service_name,d.template_name,g.name)),lower($4))>0)
@@ -134,7 +134,7 @@ const recordsSQL = `WITH page AS MATERIALIZED (
  ORDER BY d.created_at DESC,d.seq DESC,d.id DESC LIMIT $10)
  UNION ALL
  (SELECT p.id,'release',p.name,'',p.application,p.artifact_id,p.artifact_name,p.artifact_version,'',
- 0,p.operation,p.config_version_id,'',p.status,p.requested_by,p.created_at,p.started_at,0::bigint
+ 0,p.operation,p.config_version_id,'',p.status,` + store.PersonName("p.requested_by") + `,p.created_at,p.started_at,0::bigint
  FROM release_activity p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
  AND ($3='' OR p.status=$3) AND ($5='' OR p.application=$5)
  AND ($4='' OR strpos(lower(concat_ws(' ',p.name,p.application,p.artifact_name)),lower($4))>0)

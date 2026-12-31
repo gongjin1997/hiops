@@ -726,7 +726,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	const workflowsPath = "/api/v1/environments/main/workflows/runs/"
 	var det map[string]any
 	identityRequest(t, h, "GET", jobsPath+"exec-ops-1", nil, viewerCookie, 200, &det)
-	if det["envId"] != "main" || det["id"] != "exec-ops-1" || det["type"] != executions.ExecTypeOpsJob || det["actor"] != "initial-admin" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
+	if det["envId"] != "main" || det["id"] != "exec-ops-1" || det["type"] != executions.ExecTypeOpsJob || det["actor"] != "平台管理员" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
 		t.Errorf("missing metadata or unfiltered job: %+v", det)
 	}
 	if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {

@@ -47,6 +47,10 @@ export function Pagination({
     const next = Math.min(count, Math.max(1, n))
     if (next !== page) onChange(next, pageSize)
   }
+  // 只有一页时翻页用不上；最小的一档就放得下时，每页条数也不用选
+  const paged = count > 1 || page > 1
+  const sized = !!sizes && total > Math.min(...sizes)
+  if (!paged && !sized) return null
   /** 上一页、下一页带文字；手机上只留箭头 */
   const step = (label: string, to: number, before?: React.ReactNode, after?: React.ReactNode) => (
     <Button
@@ -66,7 +70,7 @@ export function Pagination({
       aria-label={T.pages}
       className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 text-13', className)}
     >
-      {sizes && (
+      {sized && (
         <Select<number>
           size="sm"
           className="w-28"
@@ -81,44 +85,46 @@ export function Pagination({
           onChange={(n) => onChange(1, n)}
         />
       )}
-      <div className="flex items-center gap-1">
-        {step(T.prevPage, page - 1, <ChevronLeft aria-hidden />)}
-        {simple ? (
-          <span className="px-1.5 tabular-nums">
-            {page} / {count}
-          </span>
-        ) : (
-          pageItems(page, count).map((n, i) =>
-            n === 'gap' ? (
-              <span
-                key={`gap${i}`}
-                aria-hidden
-                className="flex size-8 items-center justify-center text-muted-foreground"
-              >
-                <Ellipsis className="size-3.5" />
-              </span>
-            ) : (
-              <button
-                key={n}
-                type="button"
-                disabled={disabled}
-                aria-label={T.pageOf(n)}
-                aria-current={n === page ? 'page' : undefined}
-                onClick={() => go(n)}
-                className={cn(
-                  'h-8 min-w-8 rounded-md px-1.5 tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                  n === page
-                    ? 'bg-selected font-semibold text-foreground'
-                    : 'text-muted-foreground hover:bg-fill hover:text-foreground active:bg-fill-hover',
-                )}
-              >
-                {n}
-              </button>
-            ),
-          )
-        )}
-        {step(T.nextPage, page + 1, undefined, <ChevronRight aria-hidden />)}
-      </div>
+      {paged && (
+        <div className="flex items-center gap-1">
+          {step(T.prevPage, page - 1, <ChevronLeft aria-hidden />)}
+          {simple ? (
+            <span className="px-1.5 tabular-nums">
+              {page} / {count}
+            </span>
+          ) : (
+            pageItems(page, count).map((n, i) =>
+              n === 'gap' ? (
+                <span
+                  key={`gap${i}`}
+                  aria-hidden
+                  className="flex size-8 items-center justify-center text-muted-foreground"
+                >
+                  <Ellipsis className="size-3.5" />
+                </span>
+              ) : (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={disabled}
+                  aria-label={T.pageOf(n)}
+                  aria-current={n === page ? 'page' : undefined}
+                  onClick={() => go(n)}
+                  className={cn(
+                    'h-8 min-w-8 rounded-md px-1.5 tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                    n === page
+                      ? 'bg-selected font-semibold text-foreground'
+                      : 'text-muted-foreground hover:bg-fill hover:text-foreground active:bg-fill-hover',
+                  )}
+                >
+                  {n}
+                </button>
+              ),
+            )
+          )}
+          {step(T.nextPage, page + 1, undefined, <ChevronRight aria-hidden />)}
+        </div>
+      )}
       {/* 页码露不全时才需要跳页 */}
       {!simple && count > 7 && (
         <label className="flex items-center gap-2 text-muted-foreground">

@@ -83,11 +83,14 @@ function validationError(error: ApiError) {
 export function HostDrawer({
   env,
   host,
+  onEnroll,
   onClose,
 }: {
   env: string
   /** 不传是添加 */
   host?: Host
+  /** 刚添加的主机还没有接入，成功提示里带上这一步；不能接入的人不传 */
+  onEnroll?: (host: Host) => void
   onClose: () => void
 }) {
   const [form] = Form.useForm<Values>()
@@ -112,7 +115,7 @@ export function HostDrawer({
   return (
     <FormEditor
       title={host ? H.editTitle(host.hostName) : H.add}
-      submitText={host ? msg.common.save : H.add}
+      submitText={host ? msg.common.save : msg.common.add}
       form={form}
       initial={initial}
       save={async (v) => {
@@ -138,7 +141,13 @@ export function HostDrawer({
           throw error
         }
       }}
-      saved={(saved) => (host ? H.editDone : H.addDone)(saved.hostName)}
+      saved={(saved) => {
+        if (host) return H.editDone(saved.hostName)
+        const content = H.addDone(saved.hostName)
+        return onEnroll && saved.lifecycleStatus !== 'retired'
+          ? { content, action: { label: H.enrollOne, onClick: () => onEnroll(saved) } }
+          : content
+      }}
       onSaved={(saved) => {
         if (saved !== host) void client.invalidateQueries({ queryKey: assetKeys.all(env) })
       }}

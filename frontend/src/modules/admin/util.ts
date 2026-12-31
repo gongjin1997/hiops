@@ -20,7 +20,7 @@ export function accountDisplayStatus(a: AccountState, nowMs = Date.now()): strin
     : a.status
 }
 
-/** 状态后的标签：临时密码过期还没改 → 临时密码已过期；还没改掉临时密码或升级前待激活 → 须改密（已停用的不加）。 */
+/** 状态后的标签：临时密码过期还没改 → 临时密码已过期；还没改掉临时密码 → 须改密。状态已经是待设密码、已停用时不加。 */
 export type AccountPasswordTag = 'tempExpired' | 'mustChange' | null
 
 export function accountPasswordTag(a: AccountState, nowMs = Date.now()): AccountPasswordTag {
@@ -30,8 +30,7 @@ export function accountPasswordTag(a: AccountState, nowMs = Date.now()): Account
     Date.parse(a.tempPasswordExpiresAt) <= nowMs
   )
     return 'tempExpired'
-  if ((a.mustChangePassword || a.status === 'pending') && a.status !== 'disabled')
-    return 'mustChange'
+  if (a.mustChangePassword && a.status === 'active') return 'mustChange'
   return null
 }
 
@@ -61,15 +60,6 @@ export function parseLineList(raw: string): string[] {
     out.push(trimmed)
   }
   return out
-}
-
-/** 格式化字节大小。 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`
 }
 
 /** 常用 IANA 维护时区选项（页面设计「系统管理」）。 */

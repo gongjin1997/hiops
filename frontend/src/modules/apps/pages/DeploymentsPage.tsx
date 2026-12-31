@@ -3,7 +3,6 @@ import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 import type { DeploymentRecord } from '@/api/schema'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
@@ -15,6 +14,7 @@ import { useRecords } from '../records'
 import { useAccess, type Access } from '../publish/catalog/access'
 import { useReleaseActions } from '../publish/records/Actions'
 import { QuickRelease } from '../publish/pages/QuickRelease'
+import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import L from '../publish/catalog/messages.json'
 import { BindingSummary } from '../versions/Bindings'
@@ -26,7 +26,6 @@ import {
   PageLoading,
   Notice,
   Tag,
-  Mono,
   type Column,
   DataTable,
   NameLink,
@@ -82,17 +81,18 @@ function DeploymentList({ s }: { s: Access }) {
       { replace: true },
     )
   const canRead = perms.has('deploy.template:read')
+  const canCreate = canExec && canRead
 
   const act = useStackActions(env, canExec ? rows?.filter((r) => r.kind !== 'release') : undefined)
 
   const opsColumn: Column<DeploymentRecord> = {
     key: 'ops',
     title: S.cols.actions,
-    width: canExec && canRead ? 184 : 110,
+    width: canCreate ? 184 : 110,
     render: (_, r) => {
       if (r.kind === 'release') return <RowActions max={2} actions={releases.choices(r)} />
       if (r.status === 'unavailable') return null
-      const again = canExec && canRead && redeployHref(env, r)
+      const again = canCreate && redeployHref(env, r)
       return (
         <RowActions
           max={2}
@@ -137,27 +137,25 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'kind',
       title: S.kind,
-      width: 114,
+      width: 100,
       render: (_, r) =>
-        r.kind === 'release' ? (
-          <Tag>
-            {r.operation === 'deploy'
-              ? S.kinds.release
-              : labelOf(R.op, r.operation ?? '', 'release.operation')}
+        r.kind === 'release' && r.operation !== 'deploy' ? (
+          <Tag hue={hueOf('action', r.operation)}>
+            {labelOf(R.op, r.operation ?? '', 'release.operation')}
           </Tag>
         ) : (
-          S.kinds[r.kind]
+          <Tag hue={hueOf('execution', r.kind)}>{S.kinds[r.kind]}</Tag>
         ),
     },
     {
       key: 'source',
       title: S.cols.template,
+      width: 188,
+      maxWidth: 320,
       ellipsis: true,
       render: (_, r) =>
         r.kind === 'release' ? (
-          <Mono>
-            {r.sourceName}@{r.sourceVersion}
-          </Mono>
+          [r.sourceName, r.sourceVersion].join(msg.common.titleSep)
         ) : (
           <BindingSummary env={env} stack={r} />
         ),
@@ -173,7 +171,7 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'configuration',
       title: L.configId,
-      width: 136,
+      width: 152,
       showFrom: 1640,
       render: (_, r) => (
         <ConfigRevisionLink env={env} id={r.configVersionId} head={6} canRead={s.config} />
@@ -190,7 +188,7 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'status',
       title: S.cols.status,
-      width: 136,
+      width: 124,
       render: (_, r) => (
         <Status domain={r.kind === 'release' ? 'release' : 'execution'} value={r.status} />
       ),
@@ -285,21 +283,15 @@ function DeploymentList({ s }: { s: Access }) {
         updatedAt: records.dataUpdatedAt,
         onRefresh: () => void records.refetch(),
         refreshing: records.isFetching,
-        actions: (s.create || (canExec && canRead)) && (
-          <div className="flex items-center gap-2">
-            {s.create && (
-              <Button variant="outline" onClick={() => setPublishing(true)}>
-                {R.create}
-              </Button>
-            )}
-            {canExec && canRead && (
-              <Button onClick={() => navigate(envHref(env, 'apps/records/new'))}>
-                <Plus />
-                {S.create}
-              </Button>
-            )}
-          </div>
+        actions: s.create && canCreate && (
+          <Button variant="outline" onClick={() => setPublishing(true)}>
+            {R.create}
+          </Button>
         ),
+        // 不能新建堆栈的人，主按钮就是快速发布
+        create: canCreate
+          ? { label: S.create, onClick: () => navigate(envHref(env, 'apps/records/new')) }
+          : s.create && { label: R.create, onClick: () => setPublishing(true) },
       }}
     />
   )

@@ -24,7 +24,7 @@
   "hiddenIssue": "{field}未通过校验，请核对原配置。",
   "targetIndex": "目标主机第 {n} 项",
   "scriptPlaceholder": "选择当前环境已登记的脚本",
-  "scriptEmpty": "当前环境暂无已登记脚本",
+  "scriptEmpty": "本环境还没有登记脚本",
   "scriptNoMatch": "未找到匹配的已登记脚本",
   "scriptDenied": "没有查看脚本仓库的权限，请核对授权。",
   "scriptUnresolved": "已关联脚本",

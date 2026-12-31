@@ -144,13 +144,13 @@ it('工程列表直接展示当前阶段，不再请求场景目录', async () =
   expect(requests).toEqual([])
 })
 
-it('按地址还原工程筛选与页码，翻页只读当页并保留总数', async () => {
+it('按地址还原工程筛选、排序与页码，翻页只读当页并保留排序和总数', async () => {
   const queries: URLSearchParams[] = []
   mount(
     [],
     true,
     false,
-    '?scenario=deploy&status=in_progress&q=demo&page=3&pageSize=10',
+    '?scenario=deploy&status=in_progress&q=demo&page=3&pageSize=10&sort=name',
     (params) => {
       queries.push(params)
       const start = (Number(params.get('page')) - 1) * 10
@@ -176,6 +176,7 @@ it('按地址还原工程筛选与页码，翻页只读当页并保留总数', a
   for (const q of queries) {
     expect(Object.fromEntries(q)).toMatchObject({
       q: 'demo',
+      sort: 'name',
       scenario: 'deploy',
       status: 'in_progress',
       pageSize: '10',

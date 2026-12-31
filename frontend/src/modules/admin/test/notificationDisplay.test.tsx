@@ -453,7 +453,7 @@ it('默认列保留回执状态和操作，最近测试可从列设置打开并�
   expect(detail.getByText('2026-12-20 16:04:05')).toBeTruthy()
   fireEvent.click(detail.getByRole('button', { name: msg.common.close }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const options = await screen.findByRole('list', { name: msg.common.columnSettings })
   const checkbox = within(options).getByRole('checkbox', { name: last })
   fireEvent.click(checkbox)

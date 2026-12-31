@@ -35,7 +35,7 @@ import {
   DescriptionList,
   ErrorState,
   ForbiddenState,
-  Loading,
+  PageLoading,
   Mono,
   NotFound,
   Notice,
@@ -68,12 +68,11 @@ type EnvSection = (typeof SECTIONS)[number]
 export function EnvironmentSettingsPage({ area }: { area: SettingsArea }) {
   const { id = '' } = useParams()
   const { access, loading, failure } = useSettingsAccess(id, area)
+  if (loading) return <PageLoading split />
   if (!access)
     return (
       <Panel padding="none">
-        {loading ? (
-          <Loading />
-        ) : failure ? (
+        {failure ? (
           <ErrorState error={null} onRetry={() => void failure.refetch()} />
         ) : (
           <ForbiddenState description={area === 'k8s' ? KC.denied : Files.denied} />
@@ -118,12 +117,7 @@ function MemberPanel({
 export function EnvironmentDatabasePage() {
   const { id = '' } = useParams()
   const { loading, failure, access, platform, env } = useDatabaseAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (loading) return <PageLoading split />
   if (failure)
     return (
       <Panel padding="none">
@@ -232,14 +226,7 @@ export function EnvironmentDetailPage({
         <ForbiddenState description={KC.denied} />
       </Panel>
     )
-  if (envQuery.isLoading)
-    return (
-      <Panel padding="none">
-        <div className={s.section}>
-          <Loading />
-        </div>
-      </Panel>
-    )
+  if (envQuery.isLoading) return <PageLoading split />
   if (envQuery.error || !env)
     return (
       <Panel padding="none">
@@ -336,6 +323,7 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
   return (
     <div className={s.section}>
       <SectionTitle
+        topic="basic"
         extra={
           canWrite && (
             <>

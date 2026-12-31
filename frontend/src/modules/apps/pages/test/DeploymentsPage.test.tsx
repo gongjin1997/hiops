@@ -54,7 +54,7 @@ it('模板绑定一行写完，窄屏时不显示服务名和创建人；打开�
   expect(screen.getAllByRole('link', { name: 'redis-native · 1.0.0' })).toHaveLength(items.length)
   for (const name of [S.cols.service, S.cols.creator])
     expect(screen.queryByRole('columnheader', { name })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const columns = await screen.findByRole('list', { name: msg.common.columnSettings })
   fireEvent.click(within(columns).getByRole('checkbox', { name: S.cols.creator }))
   expect((await screen.findAllByText(formatActorName('initial-admin'))).length).toBe(items.length)

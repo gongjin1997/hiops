@@ -76,7 +76,7 @@ export function DescriptionList({ items, columns, layout = 'vertical' }: Descrip
             )}
           >
             <dt
-              className={cn('text-13 text-muted-foreground', beside ? 'w-[88px] shrink-0' : 'mb-1')}
+              className={cn('text-13 text-muted-foreground', beside ? 'w-[92px] shrink-0' : 'mb-1')}
             >
               {it.label}
             </dt>
@@ -175,6 +175,8 @@ export function StatTile({
   tone?: Tone
 }) {
   const bare = value === msg.common.empty
+  // 数字还没有时补充行空着占位，不上下写两个“—”
+  const blank = bare && sub === msg.common.empty
   const content = (
     <>
       <span className="flex items-center gap-1 text-13 text-muted-foreground [[data-area]_&]:text-foreground/75">
@@ -198,7 +200,7 @@ export function StatTile({
           className="mt-0.5 block truncate text-13 text-muted-foreground"
           onMouseEnter={fullOnHover}
         >
-          {sub}
+          {blank ? '\u00a0' : sub}
         </span>
       )}
     </>
@@ -241,7 +243,7 @@ export function StatTile({
 
 /**
  * 一行统计：几项排在同一个框里，中间用竖线分开，不做成一排独立的卡片。
- * bare：已经在卡片里时用，不再画外框。area：总览用，铺燕麦色、数字大一号，一页最多一行。
+ * bare：已经在卡片里时用，不画外框，铺到卡片两边，第一项和上下的标题对齐。area：总览用，铺燕麦色、数字大一号，一页最多一行。
  */
 export function StatRow({
   bare = false,
@@ -261,10 +263,13 @@ export function StatRow({
         'grid shrink-0 gap-px overflow-hidden',
         area
           ? 'rounded-xl bg-selected-border [&>*]:bg-area [&>a:active]:bg-fill-active [&>a:hover]:bg-selected [&>button:hover]:bg-selected'
-          : cn('bg-border [&>*]:bg-card', bare ? 'rounded-lg' : 'rounded-xl border'),
+          : cn(
+              'bg-border [&>*]:bg-card',
+              bare ? '-mx-5 border-y max-md:-mx-4' : 'rounded-xl border',
+            ),
         // 空出来的格子会露出分隔线的底色，所以列数要除得尽；五项排两列时最后一项占一整行
         n <= 3
-          ? ['', '', 'sm:grid-cols-2', 'sm:grid-cols-3'][n]
+          ? ['', '', 'grid-cols-2', 'grid-cols-3 max-sm:[&>*]:px-3'][n]
           : n === 5
             ? 'grid-cols-2 lg:grid-cols-5 max-lg:[&>:last-child]:col-span-2'
             : n === 6

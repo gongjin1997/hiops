@@ -5,15 +5,17 @@ import { Skeleton } from '@/components/ui/misc'
 import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Checkbox } from '../controls/toggles'
-import { cellOf, columnLabel, isActionColumn, type Column } from './columns'
+import { isBlank } from '../display/blank'
+import { cellOf, columnLabel, phoneSlots, type Column } from './columns'
 import type { Expansion } from './expansion'
 
 /*
- * 手机上的表格：一行数据一张卡。首列是标题，下面一行一项“列名 值”，项多时先显示前几项，最下面是行内操作。
- * 用的还是页面写的列定义，不用为手机另写一套。
+ * 手机上的表格：一行数据一张卡。首列是标题，状态在标题右边，下面一行一项“列名 值”，最下面是行内操作。
+ * 没有值的项不占一行；项多时先显示前几项。用的还是页面写的列定义，不用为手机另写一套。
  */
 
-const FIELDS = 4
+/** 先显示几项。只多出一项时直接显示，“另有 1 项”自己也要占一行 */
+const FIELDS = 3
 
 export interface PhoneCardsProps<T> {
   columns: Column<T>[]
@@ -29,6 +31,8 @@ export interface PhoneCardsProps<T> {
   rowClassName?: (row: T) => string
   onRow?: (row: T, index: number) => React.HTMLAttributes<HTMLElement> & Record<string, unknown>
   ariaLabel?: string
+  /** 嵌在正文里：外面已经有留白，卡片不再往里缩 */
+  inset?: boolean
 }
 
 function Card<T>({
@@ -41,6 +45,7 @@ function Card<T>({
   expansion,
   rowClassName,
   onRow,
+  inset,
 }: Omit<PhoneCardsProps<T>, 'rows' | 'loading' | 'empty' | 'ariaLabel'> & {
   row: T
   depth: number
@@ -48,25 +53,53 @@ function Card<T>({
 }) {
   const [open, setOpen] = React.useState(false)
   const [detail, setDetail] = React.useState(false)
-  const check = columns.find((c) => c.selection)
-  const title = columns.find((c) => c !== check && !isActionColumn(c))
-  const action = columns.find(isActionColumn)
-  const fields = columns.filter((c) => c !== check && c !== title && c !== action)
-  const shown = open ? fields : fields.slice(0, FIELDS)
+  const { check, title, corner, action, fields: all } = phoneSlots(columns)
+  const fields = all
+    .map((c) => ({
+      key: c.key,
+      label: columnLabel(c),
+      value: cellOf(c, row, index),
+      // 时间、数字、状态这类窄列；没有定宽的多半是说明和原因，右边再放按钮会把文字挤成几行
+      narrow: typeof c.width === 'number' && c.width <= 260,
+    }))
+    .filter((f) => !isBlank(f.value))
+  const ops = action && cellOf(action, row, index)
+  // 只有一个操作（“展开详情”也算）时放在最后一项的右边，不为几个字单开一行
+  const defs = React.isValidElement(ops) && (ops.props as { actions?: unknown[] }).actions
+  const single = Array.isArray(defs) && defs.filter(Boolean).length === 1
+  // 没有行内操作的卡片（日志、台账）省下一行，多显示一项
+  const limit = isBlank(ops) ? FIELDS + 1 : FIELDS
+  const many = fields.length > limit + 1
+  const shown = open || !many ? fields : fields.slice(0, limit)
+  const status = corner && cellOf(corner, row, index)
   const key = rowKey(row)
   const checked = selection?.selected.includes(key) ?? false
   const canExpand = !!expansion?.render && (expansion.can?.(row) ?? true)
+  const more = canExpand && (
+    <Button
+      variant="quiet"
+      size="row"
+      className={isBlank(ops) ? '-mr-2' : undefined}
+      aria-expanded={detail}
+      onClick={() => setDetail(!detail)}
+    >
+      {detail ? msg.common.collapseDetail : msg.common.expandDetail}
+    </Button>
+  )
+  const room = !many && !!shown[shown.length - 1]?.narrow
+  const last = room && (isBlank(ops) ? more : single && !canExpand && ops)
   const attrs = onRow?.(row, index) ?? {}
   return (
     <li
       {...attrs}
       data-row-key={key}
       className={cn(
-        'border-b px-4 py-3 last:border-b-0',
+        'border-b py-3 last:border-b-0',
+        !inset && 'px-4',
         checked && 'bg-selected',
         rowClassName?.(row),
       )}
-      style={depth ? { paddingLeft: 16 + depth * 16 } : undefined}
+      style={depth ? { paddingLeft: (inset ? 0 : 16) + depth * 16 } : undefined}
     >
       <div className="flex items-start gap-2.5">
         {selection && (
@@ -85,48 +118,55 @@ function Card<T>({
         <div className="min-w-0 flex-1 text-sm font-medium [&_a]:inline-flex [&_a]:min-h-6 [&_a]:items-center [&_button]:min-h-6">
           {title ? cellOf(title, row, index) : key}
         </div>
+        {!isBlank(status) && (
+          <div className="flex min-h-6 max-w-[55%] shrink-0 items-center text-13">{status}</div>
+        )}
       </div>
       {shown.length > 0 && (
-        <dl className="mt-2 space-y-1.5 text-13">
-          {shown.map((c) => (
-            <div key={c.key} className="flex gap-3">
-              <dt className="w-20 shrink-0 text-muted-foreground">{columnLabel(c)}</dt>
-              <dd className="min-w-0 flex-1 break-words">{cellOf(c, row, index)}</dd>
-            </div>
+        // 列名按这张卡里最长的一个对齐，长的列名不折行；标签和文字的行高给成一样，行距才匀
+        <dl className="mt-1.5 grid grid-cols-[fit-content(8.5rem)_minmax(0,1fr)] gap-x-4 gap-y-1 text-13 leading-[22px]">
+          {shown.map((f, i) => (
+            <React.Fragment key={f.key}>
+              <dt className="min-w-[52px] text-muted-foreground">{f.label}</dt>
+              {last && i === shown.length - 1 ? (
+                <dd className="flex min-w-0 items-end justify-between gap-3">
+                  <div className="min-w-0 break-words">{f.value}</div>
+                  <div
+                    className="-my-[7px] flex shrink-0 [&_a]:min-h-9 [&_button]:min-h-9 [&_button]:min-w-9"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {last}
+                  </div>
+                </dd>
+              ) : (
+                <dd className="min-w-0 break-words">{f.value}</dd>
+              )}
+            </React.Fragment>
           ))}
         </dl>
       )}
-      {(action || fields.length > FIELDS || canExpand) && (
+      {!last && (!isBlank(ops) || many || canExpand) && (
         <div
           className="-mb-1.5 mt-1 flex flex-wrap items-center justify-between gap-2 [&_a]:min-h-9 [&_button]:min-h-9 [&_button]:min-w-9"
           onClick={(e) => e.stopPropagation()}
         >
-          {action ? cellOf(action, row, index) : <span />}
+          {isBlank(ops) ? <span /> : ops}
           <span className="flex items-center gap-3">
-            {fields.length > FIELDS && (
+            {many && (
               <Button
                 variant="quiet"
                 size="row"
                 aria-expanded={open}
                 onClick={() => setOpen(!open)}
               >
-                {open ? msg.common.collapseFields : msg.common.moreFields(fields.length - FIELDS)}
+                {open ? msg.common.collapseFields : msg.common.moreFields(fields.length - limit)}
                 <ChevronDown
                   aria-hidden
                   className={cn('transition-transform', open && 'rotate-180')}
                 />
               </Button>
             )}
-            {canExpand && (
-              <Button
-                variant="quiet"
-                size="row"
-                aria-expanded={detail}
-                onClick={() => setDetail(!detail)}
-              >
-                {detail ? msg.common.collapseDetail : msg.common.expandDetail}
-              </Button>
-            )}
+            {more}
           </span>
         </div>
       )}
@@ -138,12 +178,13 @@ function Card<T>({
 }
 
 export function PhoneCards<T>(props: PhoneCardsProps<T>) {
-  const { rows, loading, empty, selection, rowKey, ariaLabel } = props
+  const { rows, loading, empty, selection, rowKey, ariaLabel, inset } = props
+  const edge = inset ? undefined : 'px-4'
   if (loading)
     return (
       <ul aria-busy="true" aria-label={ariaLabel}>
         {[0, 1, 2].map((i) => (
-          <li key={i} className="space-y-2.5 border-b px-4 py-4">
+          <li key={i} className={cn('space-y-2.5 border-b py-4', edge)}>
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-3.5 w-4/5" />
             <Skeleton className="h-3.5 w-2/5" />
@@ -157,7 +198,7 @@ export function PhoneCards<T>(props: PhoneCardsProps<T>) {
   return (
     <>
       {selection && free.length > 0 && (
-        <div className="border-b px-4 py-2.5">
+        <div className={cn('border-b py-2.5', edge)}>
           <Checkbox
             checked={all}
             indeterminate={!all && free.some((k) => selection.selected.includes(k))}

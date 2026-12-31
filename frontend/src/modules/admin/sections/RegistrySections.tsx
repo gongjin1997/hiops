@@ -174,11 +174,13 @@ export function PlatformRegistrySection() {
     return list.error ? (
       <ErrorState error={list.error} onRetry={() => void list.refetch()} />
     ) : (
-      <Loading />
+      <div className={s.section}>
+        <Loading />
+      </div>
     )
   return (
     <div className={s.section}>
-      <SectionTitle extra={<Status domain="integration" value={item.status} />}>
+      <SectionTitle topic="repository" extra={<Status domain="integration" value={item.status} />}>
         {I.title}
       </SectionTitle>
       <Hint>{I.desc}</Hint>
@@ -242,11 +244,14 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
     return query.error ? (
       <ErrorState error={query.error} onRetry={() => void query.refetch()} />
     ) : (
-      <Loading />
+      <div className={s.section}>
+        <Loading />
+      </div>
     )
   return (
     <div className={s.section}>
       <SectionTitle
+        topic="repository"
         extra={
           <Tag>
             {C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, registry.source, 'admin.source'))}

@@ -29,7 +29,7 @@ type ConfigItem struct {
 	Sensitive   bool      `json:"sensitive" label:"是否敏感"`
 	Description string    `json:"description" label:"说明"`
 	Revision    int       `json:"revision" label:"修订号" desc:"每改一次加一。"`
-	UpdatedBy   string    `json:"updatedBy" label:"更新人编号"`
+	UpdatedBy   string    `json:"updatedBy" label:"更新人姓名"`
 	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
 }
 
@@ -57,7 +57,7 @@ type ConfigItemSecret struct {
 	Value    string `json:"value" label:"明文"`
 }
 
-const itemRow = `SELECT i.id,coalesce(i.label_id,''),` + scopeName + `,i.service_name,i.key,i.value,i.sensitive,i.description,i.revision,i.updated_by,i.updated_at
+var itemRow = `SELECT i.id,coalesce(i.label_id,''),` + scopeName + `,i.service_name,i.key,i.value,i.sensitive,i.description,i.revision,` + store.PersonName("i.updated_by") + `,i.updated_at
  FROM config_items i LEFT JOIN config_labels l ON l.environment_id=i.environment_id AND l.id=i.label_id`
 
 func (i *ConfigItem) scan(row interface{ Scan(...any) error }) error {
@@ -70,7 +70,11 @@ func (a API) listItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "labelId", "sensitive", "scope", "serviceName")
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "labelId", "sensitive", "scope", "serviceName", "sort")
+	if !ok {
+		return
+	}
+	order, ok := httpx.ReadSort(w, page.Values, map[string]string{"key": "i.key", "updatedAt": "i.updated_at"})
 	if !ok {
 		return
 	}
@@ -95,7 +99,7 @@ func (a API) listItems(w http.ResponseWriter, r *http.Request) {
 		err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM config_items i`+where, scope.Env, label, sensitive, page.Query, source, svc).Scan(&out.Total)
 		if err == nil {
 			out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, i *ConfigItem) error { return i.scan(row) },
-				itemRow+where+` ORDER BY i.service_name,i.key,i.id LIMIT $7 OFFSET $8`, scope.Env, label, sensitive, page.Query, source, svc, page.PageSize, page.Offset())
+				itemRow+where+` ORDER BY `+order+`i.service_name,i.key,i.id LIMIT $7 OFFSET $8`, scope.Env, label, sensitive, page.Query, source, svc, page.PageSize, page.Offset())
 		}
 		return err
 	})
@@ -319,7 +323,7 @@ type ConfigItemRevision struct {
 	Value       string    `json:"value" label:"值" desc:"敏感的返回空字符串。"`
 	Sensitive   bool      `json:"sensitive" label:"是否敏感" desc:"当时是普通项、现在改成敏感的，也按敏感返回。"`
 	Description string    `json:"description" label:"说明"`
-	UpdatedBy   string    `json:"updatedBy" label:"更新人编号"`
+	UpdatedBy   string    `json:"updatedBy" label:"更新人姓名"`
 	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
 }
 
@@ -345,7 +349,7 @@ func (a API) listRevisions(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, v *ConfigItemRevision) error {
 				return row.Scan(&v.Revision, &v.LabelName, &v.ServiceName, &v.Key, &v.Value, &v.Sensitive, &v.Description, &v.UpdatedBy, &v.UpdatedAt)
-			}, `SELECT revision,label_name,service_name,key,CASE WHEN $3 THEN '' ELSE value END,sensitive OR $3,description,updated_by,updated_at
+			}, `SELECT revision,label_name,service_name,key,CASE WHEN $3 THEN '' ELSE value END,sensitive OR $3,description,`+store.PersonName("config_item_revisions.updated_by")+`,updated_at
  FROM config_item_revisions WHERE environment_id=$1 AND item_id=$2 ORDER BY revision DESC LIMIT $4 OFFSET $5`, scope.Env, id, sensitive, page.PageSize, page.Offset())
 		}
 		return err

@@ -33,7 +33,7 @@ function mount(
     upgradeFrom: ['1.0'],
     upgradeAllowed: false,
     createdAt: '2026-10-11T12:00:00Z',
-    services: [],
+    services: [{ name: 'api' }, { name: 'web' }],
   }
   client.setQueryData(deliveryKeys.version('v'), version)
   client.setQueryData(deliveryKeys.versionPage('lab'), { items: [version] })
@@ -188,4 +188,42 @@ it('无版本引入权限时留在工程页选择已有版本', () => {
   expect(screen.queryByRole('button', { name: msg.delivery.versions.import })).toBeNull()
   expect(screen.queryByRole('link', { name: msg.delivery.versions.import })).toBeNull()
   expect(screen.getByText(/请联系平台管理员/)).toBeTruthy()
+})
+
+it('重新部署只带受影响的服务，切换场景或改成全部后清除原范围', async () => {
+  const { writes } = mount(false, '?versionId=v&service=api&service=web&service=api')
+  expect(await screen.findByText(C.scopeOnly(['api', 'web']))).toBeTruthy()
+  fireEvent.change(fieldEl('name')!, { target: { value: '更新参数' } })
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        name: '更新参数',
+        scenario: 'deploy',
+        targetVersionId: 'v',
+        selectedServices: ['api', 'web'],
+      },
+    ]),
+  )
+  cleanup()
+  const next = mount(false, '?versionId=v&service=api')
+  await screen.findByText(C.scopeOnly(['api']))
+  fireEvent.click(screen.getByText('rollback'))
+  fireEvent.click(screen.getByText('deploy'))
+  await waitFor(() => expect(fieldEl('name')?.value).toContain('erp · 2.0'))
+  expect(screen.queryByText(C.scopeOnly(['api']))).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() => expect(next.writes).toHaveLength(1))
+  expect(next.writes[0]).not.toHaveProperty('selectedServices')
+})
+
+it('指定了不存在的服务不能静默扩大范围，需手动改成全部', async () => {
+  const { writes } = mount(false, '?versionId=v&service=missing')
+  await screen.findByText(C.scopeInvalid)
+  const submit = screen.getByRole('button', { name: C.submit })
+  expect(submit.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: C.scopeAll }))
+  fireEvent.click(submit)
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0]).not.toHaveProperty('selectedServices')
 })

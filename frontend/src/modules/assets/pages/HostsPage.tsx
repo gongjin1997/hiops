@@ -1,13 +1,14 @@
 // 主机资产（页面设计「主机资产」，主从模式）：左栏按业务拓扑或资源分组，右栏表格和蜂窝两种视图。
 import { type Key, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Plus } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import { useSheet } from '@/domain/Sheet/useSheet'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
   Button,
+  CreateButton,
   DataTable,
   EmptyState,
   ErrorState,
@@ -22,7 +23,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { localPage, useListState } from '@/lib/list'
 import { abnormal, useHealth } from '@/lib/overview/health'
 import L from '@/lib/overview/summary.json'
 import { useMasterData } from '@/lib/query/config'
@@ -32,14 +33,13 @@ import { labelOptions, statusOptions } from '@/lib/status'
 import { assetKeys, type Host } from '../api'
 import s from '../assets.module.css'
 import { ALL } from '../assetTree'
-import { hostColumns } from '../hosts/columns'
+import { HOST_SORT, hostColumns } from '../hosts/columns'
 import { EmptyEnvironment } from '../hosts/EmptyEnvironment'
 import { HostHexView } from '../hosts/HostHexView'
 import { useHostActions } from '../hosts/useHostActions'
 import { regionPlaces } from '../places'
 import { useNodeActions } from '../topology/useNodeActions'
 import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
-import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { useAssetView } from '../sections/useAssetView'
 import { ReclassifyModal } from '../sections/ReclassifyModal'
 
@@ -56,7 +56,6 @@ function EnvironmentHosts({ env }: { env: string }) {
   const client = useQueryClient()
   const list = useListState({ filterKeys: ['access', 'lifecycle', 'region', 'health'] })
   const perms = usePermissions(env)
-  const canEnroll = perms.has('node.agent:write')
   const canReclassify = perms.has('cmdb.region:write')
 
   const state = useAssetTree(env)
@@ -102,18 +101,18 @@ function EnvironmentHosts({ env }: { env: string }) {
     canImport: canWrite,
     onDone: refreshAll,
   })
-  const [open, setOpen] = useState<'enroll' | 'reclassify'>()
+  const [open, setOpen] = useState<'reclassify'>()
 
   const columns = hostColumns({
     env,
     topology: topology.data,
-    actions: canWrite || actions.canUse ? actions.of : undefined,
+    actions: actions.canAct ? actions.of : undefined,
   })
 
   const narrowed = list.filtered || state.key !== ALL
   const more = [
     ...sheet.menu(narrowed ? rows.map((h) => h.id) : undefined),
-    canEnroll && { key: 'enroll', label: H.enroll, onClick: () => setOpen('enroll') },
+    actions.canEnroll && { key: 'enroll', label: H.enroll, onClick: actions.enroll },
     canReclassify && {
       key: 'reclassify',
       label: H.reclassify,
@@ -169,22 +168,25 @@ function EnvironmentHosts({ env }: { env: string }) {
     refreshing: hosts.isFetching || state.query.isFetching || health.loading,
     tools,
     actions: (
-      <>
-        <ActionMenu items={more}>
-          <Button variant="outline">
-            {H.more}
-            <ChevronDown aria-hidden />
-          </Button>
-        </ActionMenu>
-        {canWrite && (
-          <Button onClick={actions.add}>
-            <Plus aria-hidden />
-            {H.add}
-          </Button>
-        )}
-      </>
+      <ActionMenu items={more}>
+        <Button variant="outline">
+          {H.more}
+          <ChevronDown aria-hidden />
+        </Button>
+      </ActionMenu>
     ),
+    create: canWrite && { label: H.add, onClick: actions.add },
   }
+
+  const vacant =
+    rows.length === 0 &&
+    hosts.isSuccess &&
+    !hosts.isFetching &&
+    state.query.isSuccess &&
+    !state.denied &&
+    !state.missing &&
+    !list.filtered &&
+    state.key === ALL
 
   function emptyState() {
     if (state.denied) return <ForbiddenState />
@@ -192,13 +194,18 @@ function EnvironmentHosts({ env }: { env: string }) {
       return <ErrorState error={hosts.error} onRetry={() => void hosts.refetch()} />
     if (state.query.isError)
       return <ErrorState error={state.query.error} onRetry={() => void state.query.refetch()} />
-    if (!hosts.isSuccess || hosts.isFetching || state.query.isPending) return <Loading />
+    if (!hosts.isSuccess || hosts.isFetching || state.query.isPending)
+      return (
+        <PaneSection>
+          <Loading />
+        </PaneSection>
+      )
     if (state.missing)
       return (
         <EmptyState
           title={msg.assets.topology.missing}
           action={
-            <Button variant="outline" size="sm" onClick={() => state.select(ALL)}>
+            <Button variant="outline" onClick={() => state.select(ALL)}>
               {H.allHosts}
             </Button>
           }
@@ -206,7 +213,12 @@ function EnvironmentHosts({ env }: { env: string }) {
       )
     if (list.filtered) return <NoMatchState title={H.noMatch} onClear={list.reset} />
     if (state.key !== ALL) return <EmptyState title={msg.assets.topology.business.noHosts} />
-    return <EmptyEnvironment env={env} />
+    return (
+      <EmptyEnvironment
+        env={env}
+        create={canWrite && <CreateButton label={H.add} onClick={actions.add} />}
+      />
+    )
   }
 
   const uncertain = bad && scoped.some((h) => classify(h).state === 'unknown')
@@ -215,8 +227,8 @@ function EnvironmentHosts({ env }: { env: string }) {
       {uncertain && L.noHealth} {health.hint}
     </Hint>
   )
-  // 筛选以后当前页可能超出范围，停在最后一页
-  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
+  // 第一次读取时就是这张表的骨架行
+  const reading = hosts.isLoading && !state.denied && !state.query.isError
 
   return (
     <>
@@ -224,7 +236,7 @@ function EnvironmentHosts({ env }: { env: string }) {
         side={<AssetSidebar key={state.kind} state={state} nodes={nodes} />}
         phoneSideLabel={H.treeLabel}
       >
-        {!hex && !checking && rows.length > 0 ? (
+        {!hex && !checking && (rows.length > 0 || reading) ? (
           <DataTable<Host>
             id="assets.hosts"
             variant="bare"
@@ -242,17 +254,14 @@ function EnvironmentHosts({ env }: { env: string }) {
                   }
                 : undefined
             }
-            data={rows.slice((page - 1) * list.pageSize, page * list.pageSize)}
-            total={rows.length}
-            page={page}
-            pageSize={list.pageSize}
-            onPageChange={list.setPage}
+            {...localPage(list, rows, HOST_SORT, 'name')}
             query={hosts}
             empty={{ title: H.emptyTitle }}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            <Toolbar {...toolbar} />
+            {/* 环境里一台主机都没有时，添加在下面的空状态里给 */}
+            <Toolbar {...toolbar} create={!vacant && toolbar.create} />
             {hint && <div className={s.hintPad}>{hint}</div>}
             {checking ? (
               <PaneSection>
@@ -271,7 +280,6 @@ function EnvironmentHosts({ env }: { env: string }) {
           </div>
         )}
       </SplitPanel>
-      <EnrollDrawer env={env} open={open === 'enroll'} onClose={() => setOpen(undefined)} />
       {canReclassify && open === 'reclassify' && (
         <ReclassifyModal env={env} onClose={() => setOpen(undefined)} />
       )}

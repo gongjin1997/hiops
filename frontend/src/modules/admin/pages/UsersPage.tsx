@@ -1,7 +1,6 @@
 // 用户管理列表（页面设计「用户管理」，列表模式）：仅用户列表，不显示已下线的用户组、服务账号和角色权限（D24）。
 import { useEffect, useMemo, useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useMe, usePermissions } from '@/lib/auth'
 import { hueOf } from '@/lib/kind'
@@ -105,6 +104,7 @@ export function UsersPage() {
   const columns: Column<AdminAccount>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: U.cols.name,
       render: (_, r) => (
         <NameLink
@@ -117,6 +117,7 @@ export function UsersPage() {
     },
     {
       key: 'username',
+      sort: 'username',
       title: U.cols.username,
       width: 168,
       render: (_, r) => <Mono>{r.username}</Mono>,
@@ -226,20 +227,18 @@ export function UsersPage() {
         id="admin.users"
         rowKey={(r) => r.id}
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(
+          list,
+          rows,
+          {
+            name: (r) => r.name,
+            username: (r) => r.username,
+          },
+          'username',
+        )}
         query={accounts}
-        empty={
-          list.filtered
-            ? {
-                title: U.noMatch,
-                action: (
-                  <Button variant="outline" size="sm" onClick={list.reset}>
-                    {msg.common.reset}
-                  </Button>
-                ),
-              }
-            : { title: U.emptyTitle }
-        }
+        noMatch={list.filtered && { title: U.noMatch, onClear: list.reset }}
+        empty={{ title: U.emptyTitle }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: U.search },
           filters: [
@@ -266,12 +265,10 @@ export function UsersPage() {
           updatedAt: accounts.dataUpdatedAt || undefined,
           onRefresh: () => void accounts.refetch(),
           refreshing: accounts.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}>
-              <Plus aria-hidden />
-              {U.create}
-            </Button>
-          ),
+          create: canWrite && {
+            label: U.create,
+            onClick: () => setDrawer({ open: true, editing: null }),
+          },
         }}
       />
       <UserFormDrawer

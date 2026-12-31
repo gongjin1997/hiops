@@ -552,7 +552,7 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 		{PlanInput: workflow.PlanInput{Seq: 3, ServiceName: "gateway", Action: workflow.ActionInstall}, ID: "i3", ExecutionStatus: execution.StatusFailed, LastError: "later"},
 		{PlanInput: workflow.PlanInput{Seq: 1, ServiceName: "api", Action: workflow.ActionInstall}, ID: "i1", ExecutionStatus: execution.StatusSucceeded},
 		{PlanInput: workflow.PlanInput{Seq: 0, ServiceName: "waived", Action: workflow.ActionInstall}, ID: "i0", ExecutionStatus: execution.StatusFailed, Waived: true, LastError: "ignored"},
-		{PlanInput: workflow.PlanInput{Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall}, ID: "i2", ExecutionStatus: execution.StatusFailed, LastError: "端口 5432\n已被占用"},
+		{PlanInput: workflow.PlanInput{Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall}, ID: "i2", ExecutionStatus: execution.StatusFailed, LastError: "节点运维脚本失败 启动 postgres\n端口 5432 已被占用\n恢复原来的配置"},
 	}
 	ec := workflow.EvalContext{
 		Project:    workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Scenario: workflow.ScenarioDeploy, Status: workflow.StatusStopped}, PlanDigest: "d"},

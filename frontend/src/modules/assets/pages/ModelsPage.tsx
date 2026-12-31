@@ -44,13 +44,18 @@ export function ModelsPage() {
     },
     { key: 'code', title: M.cols.code, width: 140, render: (_, r) => <Mono>{r.code}</Mono> },
     { key: 'count', title: M.cols.count, width: 88, align: 'right', render: (_, r) => r.count },
-    { key: 'desc', title: M.cols.description, ellipsis: true, render: (_, r) => r.description },
+    {
+      key: 'desc',
+      optional: true,
+      title: M.cols.description,
+      ellipsis: true,
+      render: (_, r) => r.description,
+    },
   ]
   return (
     <>
       <DataTable<AssetModel>
         id="assets.models"
-        noFoot
         columns={columns}
         data={query.data}
         rowKey={(r) => r.code}
@@ -80,6 +85,7 @@ const fieldColumns: Column<ModelField>[] = [
   { key: 'key', title: M.fieldCols.key, width: 180, render: (_, r) => <Mono>{r.key}</Mono> },
   {
     key: 'description',
+    optional: true,
     title: M.cols.description,
     render: (_, r) => (
       <span className="whitespace-normal">{r.description || msg.common.empty}</span>

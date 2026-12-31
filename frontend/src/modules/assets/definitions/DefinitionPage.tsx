@@ -1,14 +1,6 @@
 import { useState, type ComponentType } from 'react'
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import {
-  Button,
-  type Column,
-  ConfirmProvider,
-  type RowActionDef,
-  RowActions,
-  useConfirm,
-} from '@/kit'
+import { type Column, ConfirmProvider, type RowActionDef, RowActions, useConfirm } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
@@ -102,12 +94,7 @@ export function useDefinitionEditor<T extends { id: string; name: string }>(
   }
   return {
     actions: canWrite && actions,
-    add: canWrite && (
-      <Button onClick={() => setEditing('new')}>
-        <Plus aria-hidden />
-        {labels.add}
-      </Button>
-    ),
+    create: canWrite && { label: labels.add, onClick: () => setEditing('new') },
     editor:
       canWrite && editing
         ? {

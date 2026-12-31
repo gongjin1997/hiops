@@ -648,7 +648,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     expect(await screen.findByText('订单局部失败发布')).toBeTruthy()
     // 默认定位到失败节点；发布级跳过事件在切回“全部节点”后出现。
     const node = screen.getByRole('button', { name: 'app-fail-02', pressed: true })
-    expect(screen.getByRole('alert').textContent).toContain('app-fail-02 · 应用目录无法写入')
+    expect(screen.getByRole('alert').textContent).toMatch(/app-fail-02.*应用目录无法写入/)
     expect(screen.getByRole('log').textContent).not.toContain('跳过节点 · 排队中')
     fireEvent.click(node)
     await waitFor(() => expect(screen.getByRole('log').textContent).toContain('跳过节点 · 排队中'))

@@ -18,6 +18,7 @@ import {
   quantities,
   readSpec,
   resourceSummary,
+  UNIT_NAMES,
   specRevisions,
   specErrors,
   writeSpec,
@@ -39,14 +40,9 @@ import {
 } from '@/kit'
 
 const P = msg.delivery.params
-const cpu = [
-  { value: 'm', label: P.unitMilli },
-  { value: 'core', label: P.unitCore },
-]
-const memory = [
-  { value: 'Mi', label: 'Mi' },
-  { value: 'Gi', label: 'Gi' },
-]
+const unitOption = (value: string) => ({ value, label: UNIT_NAMES[value] })
+const cpu = ['m', 'core'].map(unitOption)
+const memory = ['Mi', 'Gi'].map(unitOption)
 
 export interface SpecDraft {
   targetKind: 'host' | 'container'

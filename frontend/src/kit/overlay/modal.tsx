@@ -178,7 +178,7 @@ export function Modal(props: ModalProps) {
               className,
             )}
           >
-            <div className={bare ? 'sr-only' : 'shrink-0 px-6 pb-3 pr-14 pt-5'}>
+            <div className={bare ? 'sr-only' : 'shrink-0 px-6 pb-3 pr-14 pt-5 max-md:pl-4'}>
               <DialogPrimitive.Title asChild>
                 <h2 className="text-base font-semibold leading-6">{title ?? rest['aria-label']}</h2>
               </DialogPrimitive.Title>
@@ -191,7 +191,7 @@ export function Modal(props: ModalProps) {
               className={cn(
                 bare
                   ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-                  : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1',
+                  : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1 max-md:px-4',
                 !bare && !foot && 'pb-6',
                 bodyClassName,
               )}
@@ -199,7 +199,7 @@ export function Modal(props: ModalProps) {
               <UnderHeading>{children}</UnderHeading>
             </div>
             {foot && (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4 max-md:px-4">
                 {foot}
               </div>
             )}
@@ -220,6 +220,8 @@ export interface DrawerProps extends BaseProps {
   size?: number | 'full'
   /** bottom：手机上从底部升起的面板 */
   side?: 'right' | 'left' | 'bottom'
+  /** 内容自己铺满、自己滚动（整张表、列表），抽屉不留边 */
+  flush?: boolean
 }
 
 export function Drawer(props: DrawerProps) {
@@ -236,6 +238,7 @@ export function Drawer(props: DrawerProps) {
     className,
     size = 480,
     side = 'right',
+    flush,
     ...rest
   } = props
   const { panel, body, autoFocus, returnFocus } = useOverlay(props)
@@ -247,6 +250,7 @@ export function Drawer(props: DrawerProps) {
           <DialogPrimitive.Content
             ref={panel}
             aria-label={rest['aria-label']}
+            data-drawer=""
             tabIndex={-1}
             aria-describedby={undefined}
             onOpenAutoFocus={autoFocus}
@@ -268,7 +272,7 @@ export function Drawer(props: DrawerProps) {
               className,
             )}
           >
-            <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-6 py-3 pr-14">
+            <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-6 py-3 pr-14 max-md:pl-4">
               <div className="min-w-0 flex-1">
                 <DialogPrimitive.Title asChild>
                   <h2 className="truncate text-base font-semibold leading-6">
@@ -280,12 +284,16 @@ export function Drawer(props: DrawerProps) {
             </div>
             <div
               ref={body}
-              className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}
+              className={cn(
+                'min-h-0 flex-1',
+                flush ? 'flex flex-col overflow-hidden' : 'overflow-y-auto px-6 py-5 max-md:px-4',
+                bodyClassName,
+              )}
             >
               <UnderHeading>{children}</UnderHeading>
             </div>
             {footer && (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3 max-md:px-4">
                 {footer}
               </div>
             )}

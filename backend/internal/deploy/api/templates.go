@@ -20,7 +20,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := listpage.Read(w, r)
+	page, ok := listpage.Read(w, r, map[string]string{"name": "v.name", "updatedAt": "v.updated_at"})
 	if !ok {
 		return
 	}
@@ -38,7 +38,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,v.updated_at,v.updated_by,
  jsonb_array_length(v.steps),jsonb_array_length(v.parameters),
- EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $3 OFFSET $4`,
+ EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY `+page.Order+`t.seq DESC LIMIT $3 OFFSET $4`,
 		scope.env, page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -439,7 +439,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
- v.updated_by,v.updated_at,v.version=t.current_version`+templateSource+`
+ `+store.PersonName("v.updated_by")+`,v.updated_at,v.version=t.current_version`+templateSource+`
  WHERE t.id=$2 AND v.live ORDER BY v.created_at,v.seq`, scope.env, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)

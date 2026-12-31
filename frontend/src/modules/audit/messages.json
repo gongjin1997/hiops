@@ -1,6 +1,6 @@
 {
-  "actor": "主体名称或编号",
-  "actorType": "主体类型",
+  "actor": "操作人名称或编号",
+  "actorType": "操作人类型",
   "resourceType": "对象类型",
   "object": "对象名称或编号",
   "action": "动作",

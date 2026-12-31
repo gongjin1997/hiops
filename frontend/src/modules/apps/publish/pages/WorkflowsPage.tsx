@@ -114,6 +114,7 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
     },
     {
       key: 'dur',
+      optional: true,
       title: W.runCols.duration,
       width: 120,
       render: (_, r) => (
@@ -435,6 +436,7 @@ function Workspace({ session }: { session: Session }) {
   const tplCols = compact<Column<WorkflowTemplateSummary>>([
     {
       key: 'name',
+      sort: 'name',
       title: W.tplCols.name,
       render: (_, r) => <NameLink onClick={() => setRunsOf(r)}>{r.name}</NameLink>,
     },
@@ -453,6 +455,7 @@ function Workspace({ session }: { session: Session }) {
     },
     {
       key: 'last',
+      sort: '-lastRunAt',
       title: W.tplCols.lastRun,
       width: 256,
       render: (_, r) => {
@@ -471,6 +474,7 @@ function Workspace({ session }: { session: Session }) {
     },
     {
       key: 'at',
+      sort: '-createdAt',
       title: W.tplCols.createdAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
@@ -541,27 +545,30 @@ function Workspace({ session }: { session: Session }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => void openTemplate()}>
-              <Plus />
-              {W.createTemplate}
-            </Button>
-          ) : undefined,
+          create: canWrite
+            ? { label: W.createTemplate, onClick: () => void openTemplate() }
+            : undefined,
         }}
         columns={tplCols}
-        {...localPage(list, query.data && !query.error ? filteredTemplates : undefined)}
+        {...localPage(
+          list,
+          query.data && !query.error ? filteredTemplates : undefined,
+          {
+            name: (r) => r.name,
+            lastRunAt: (r) => lastRuns.get(r.id)?.createdAt,
+            createdAt: (r) => r.createdAt,
+          },
+          'name',
+        )}
         rowKey={(r) => `${r.id}:${r.revision}`}
         query={query}
-        empty={
-          list.filtered
-            ? { title: W.noMatch }
-            : { title: W.emptyTemplates, description: W.emptyTemplatesDesc }
-        }
+        noMatch={list.filtered && { title: W.noMatch, onClear: list.reset }}
+        empty={{ title: W.emptyTemplates, description: W.emptyTemplatesDesc }}
       />
       <Drawer
         open={runsOf !== null}
         size={960}
-        bodyClassName="flex flex-col overflow-hidden p-0"
+        flush
         title={runsOf ? W.detailTitle(runsOf.name, runsOf.revision) : ''}
         onClose={() => setRunsOf(null)}
       >

@@ -36,7 +36,7 @@ it('事先展示大小上限，键盘可打开原生选择器，选择后允许�
   const user = userEvent.setup()
   const { upload, attempts } = receiver()
   render(<FileUpload maxBytes={1024} upload={upload} />)
-  expect(zone().textContent).toContain('1.0 KiB')
+  expect(zone().textContent).toContain('1 KiB')
   const spy = vi.spyOn(input(), 'click')
   await user.tab()
   expect(document.activeElement).toBe(zone())

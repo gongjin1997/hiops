@@ -517,7 +517,7 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
   )
   const firstLink = await screen.findByRole('link', { name: '最旧创建最新更新工程' })
   expect(firstLink.getAttribute('href')).toBe('/console/env/a/delivery/projects/proj-old-hot')
-  expect(screen.getByText('已停止 7 · 本环境共 221 个交付工程')).toBeTruthy()
+  expect(screen.getByText('已停止 7 · 共 221 个')).toBeTruthy()
   expect(screen.getByText('11')).toBeTruthy()
   expect(
     vi

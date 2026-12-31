@@ -19,7 +19,7 @@ import {
 } from '../incident'
 import T from '../incidentMessages.json'
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from '../api'
-import { episodeDuration, IncidentSource, LatestCheck } from '../incidentSource'
+import { episodeDuration, episodeSeconds, IncidentSource, LatestCheck } from '../incidentSource'
 import { incidentName } from '@/lib/overview/incidentName'
 import {
   Button,
@@ -135,6 +135,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     },
     {
       key: 'firstSeen',
+      sort: '-firstSeen',
       title: A.cols.firstSeen,
       width: TIME_WIDTH,
       showFrom: 1440,
@@ -142,12 +143,15 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     },
     {
       key: 'lastSeen',
+      sort: '-lastSeen',
       title: A.cols.lastSeen,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.lastSeen} />,
     },
     {
       key: 'duration',
+      sort: '-duration',
+      optional: true,
       title: T.duration,
       width: 132,
       showFrom: 860,
@@ -225,7 +229,11 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
         columns={columns}
         footExtra={pending > 0 && <StatusDot tone="error">{A.pending(pending)}</StatusDot>}
         rowKey={(r) => String(r.id)}
-        {...localPage(list, !incidents.error && incidents.data ? rows : undefined)}
+        {...localPage(list, !incidents.error && incidents.data ? rows : undefined, {
+          firstSeen: (r) => r.firstSeen,
+          lastSeen: (r) => r.lastSeen,
+          duration: (r) => episodeSeconds(r),
+        })}
         query={incidents}
         empty={{ title: A.emptyTitle, description: A.emptyDesc }}
         noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}

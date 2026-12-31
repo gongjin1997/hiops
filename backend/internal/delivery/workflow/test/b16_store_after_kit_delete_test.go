@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/app"
+	"hiops/internal/iam"
 	"hiops/internal/openapi"
 	"net/http"
 	"net/http/httptest"
@@ -709,12 +710,12 @@ func TestDeliveryContainerSingleConnectionPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
 			svc := h.Server.Workflows
-			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
+			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 			if err != nil || got.Status != workflow.StatusRunning || got.ExecutionRunID == "" || len(got.PlanItems) != 1 {
 				t.Fatalf("start with one connection: status=%q err=%v context=%v", got.Status, err, ctx.Err())
 			}
 			failRollingAttempt(t, h, got)
-			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
+			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || retry.ExecutionRunID == "" || (retry.ExecutionRunID != got.ExecutionRunID) != latest ||
 				(retry.ParamSnapshotID != got.ParamSnapshotID) != latest || retry.Status != workflow.StatusRunning || len(retry.PlanItems) != 1 ||
 				retry.PlanItems[0].AttemptCount != 2 || retry.PlanItems[0].ManifestRevisionID != p.PlanItems[0].ManifestRevisionID {
@@ -780,7 +781,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
+		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 		return result{plan, err}
 	}
 	initial := planState(t, h)

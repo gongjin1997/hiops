@@ -257,7 +257,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
       if (
         disabling &&
         !(await confirm({
-          title: N.disable + msg.common.titleSep + source.name,
+          title: N.disableTitle.replace('{name}', source.name),
           content: N.disabledHint,
           okText: msg.common.disable,
           danger: true,
@@ -371,7 +371,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
   return (
     <FormDrawer
       open
-      title={original ? N.edit + msg.common.titleSep + original.name : N.add}
+      title={original ? `${N.edit}“${original.name}”` : N.add}
       dirty={dirty}
       submitting={busy}
       error={error}

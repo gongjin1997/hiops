@@ -31,20 +31,25 @@ import L from '../planMessages.json'
 import { DependencyNotice } from '../sections/ServiceScope'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
-import { executionPlan, projectSteps, planRows, projectAllows, projectPrechecks } from '../util'
+import {
+  executionPlan,
+  failuresListed,
+  projectSteps,
+  planRows,
+  projectAllows,
+  projectPrechecks,
+} from '../util'
 import s from '../delivery.module.css'
 import {
   Button,
   ConfirmProvider,
   ErrorState,
-  Loading,
   Mono,
   Notice,
   ObjectSummary,
   PageLoading,
   Panel,
   PanelReason,
-  PaneSection,
   Person,
   SplitPanel,
   StatusBadge,
@@ -79,7 +84,7 @@ function RemovalEntry({ env, id, item }: { env: string; id: string; item: string
     queryFn: () => authApi.navigation(env),
     refetchOnMount: 'always',
   })
-  if (nav.isFetching) return <PageLoading />
+  if (nav.isFetching) return <PageLoading split />
   if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />
   if (nav.data?.environmentId !== env || !nav.data.permissions.includes('delivery.project:read')) {
     return <Notice type="warning">{D.run.itemGone}</Notice>
@@ -228,19 +233,7 @@ function ProjectWorkspace({
   }, [changed, requestedExecution, permitted])
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !project || !checks) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -398,7 +391,10 @@ function ProjectWorkspace({
             readOnly ? (
               DT.readOnlyNote
             ) : activeNode?.gateReason && !activeNode.gateSatisfied ? (
-              <PanelReason reason={activeNode.gateReason} />
+              // 内容顶部已经列出失败的项和原因，这里只说怎样才能往下走
+              <PanelReason
+                reason={failuresListed(project, activeNode) ? DT.failedGate : activeNode.gateReason}
+              />
             ) : undefined
           }
           footer={

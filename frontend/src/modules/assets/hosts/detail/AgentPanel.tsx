@@ -1,4 +1,4 @@
-// 这台主机上的 hiops-agent：有没有接入、在不在线，能接入或轮换凭据。
+// 这台主机上的 hiops-agent：有没有接入、在不在线，能轮换凭据。接入在页头的操作里。
 import { useState } from 'react'
 import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
@@ -19,7 +19,6 @@ import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { agentStatus, assetKeys, rotateNode, useAgentNodes, type Host } from '../../api'
-import { EnrollDrawer } from '../../sections/EnrollDrawer'
 
 const P = msg.assets.hostDetail.agent
 const N = msg.assets.nodes.agents
@@ -30,7 +29,6 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
   const canRead = can.has('node.agent:read')
   const canWrite = canRead && can.has('node.agent:write')
   const nodes = useAgentNodes(env, host.nodeId, canRead && !!host.nodeId)
-  const [enrolling, setEnrolling] = useState(false)
   const [rotated, setRotated] = useState<{ name: string; token: string }>()
 
   const node = canRead ? nodes.data?.find((n) => n.id === host.nodeId) : undefined
@@ -53,18 +51,11 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
       <SectionTitle
         extra={
           canWrite &&
-          (node ? (
+          node && (
             <Button variant="outline" size="sm" onClick={() => askRotate(node.id, node.name)}>
               {P.rotate}
             </Button>
-          ) : (
-            !host.nodeId &&
-            host.lifecycleStatus !== 'retired' && (
-              <Button variant="outline" size="sm" onClick={() => setEnrolling(true)}>
-                {P.enroll}
-              </Button>
-            )
-          ))
+          )
         }
       >
         {P.title}
@@ -90,12 +81,6 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
           { label: P.seen, value: node?.lastSeen && <Time value={node.lastSeen} /> },
           { label: P.version, value: node?.agentVersion && <Mono>{node.agentVersion}</Mono> },
         ]}
-      />
-      <EnrollDrawer
-        env={env}
-        open={enrolling}
-        prefill={{ name: host.hostName, address: host.address }}
-        onClose={() => setEnrolling(false)}
       />
       <Modal
         open={!!rotated}

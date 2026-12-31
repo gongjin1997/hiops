@@ -11,11 +11,12 @@ import { Link, useNavigate, useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { planServices, usePlanLog } from '../planLinks'
 import { msg } from '@/i18n'
-import { formatTarget } from '@/lib/format'
+import { formatMs, formatTarget } from '@/lib/format'
 import { CheckGrid, checkState } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
-import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
+import { useResultPage } from './ResultView'
+import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { ServiceScope } from './ServiceScope'
 import { type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
@@ -60,6 +61,9 @@ import {
   ErrorState,
   errorContent,
   FailureNotice,
+  LongValue,
+  TextLink,
+  toldFailures,
   Form,
   FormDrawer,
   FormModal,
@@ -389,7 +393,7 @@ function DeployRunStep({
   const [focused, focus] = useState<{ id: string; request: number }>()
   const logFor = usePlanLog(env)
   const navigate = useNavigate()
-  const [view, setView] = useState<ResultView>('table')
+  const [hex, setHex] = useState(false)
   const [hidden, setHidden] = useState<string[]>([])
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null)
   const [state, setState] = useState<string>()
@@ -399,9 +403,8 @@ function DeployRunStep({
   const progress = useMemo(() => planProgress(filtered), [filtered])
   // 点图例只看一种状态；那种状态已经没有了就回到全部
   const only = progress.some((p) => p.state === state) ? state : undefined
-  const rows = only ? filtered.filter((r) => r.hexState === only) : filtered
-  // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
-  const failures = items.filter((r) => r.hexState === 'err')
+  const { failures, ordered, note } = useResults(items, filtered, false)
+  const rows = only ? ordered.filter((r) => r.hexState === only) : ordered
   const manualOnly = executionPlan(project).manualOnly
   const { actionFor, dialog, allowed } = usePlanItemActions(env, project, canExec, items)
   const selected = requestedItem
@@ -410,13 +413,13 @@ function DeployRunStep({
   const table = useResultPage(
     rows,
     JSON.stringify([tier, only, focused?.request]),
-    view === 'table' ? (focused?.id ?? selected?.id) : undefined,
+    !hex ? (focused?.id ?? selected?.id) : undefined,
   )
   function locate(id: string) {
     if (!filtered.some((r) => r.id === id)) setTier('ALL')
     if (!rows.some((r) => r.id === id)) setState(undefined)
     focus((last) => ({ id, request: (last?.request ?? 0) + 1 }))
-    setView('table')
+    setHex(false)
   }
 
   const hexGroups = useMemo<HexGroup[]>(
@@ -514,13 +517,9 @@ function DeployRunStep({
         </Notice>
       )}
       <FailureNotice
-        items={failures.map((r) => ({
-          id: r.id,
-          name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
-          reason: r.remark,
-        }))}
+        items={failures}
         onSelect={(id) => {
-          const item = failures.find((r) => r.id === id)
+          const item = items.find((r) => r.id === id)
           const to = item && logFor(item)
           if (to) navigate(to)
           else if (item?.attempts?.length) setAttemptsItem(item)
@@ -531,7 +530,7 @@ function DeployRunStep({
       {progress.length > 0 && (
         <SegmentBar
           parts={progress.map((p) => ({ ...p, key: p.state }))}
-          legend={view === 'table'}
+          legend={!hex}
           selected={only}
           onSelect={setState}
         />
@@ -539,11 +538,11 @@ function DeployRunStep({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         {tierControl}
-        <ResultSwitch view={view} change={setView} />
+        <ViewSwitch hex={hex} onChange={setHex} />
       </div>
 
       {!manualOnly && !projectReadOnly(project) && intro && <Hint>{intro}</Hint>}
-      {view === 'hex' ? (
+      {hex ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1">
             {!manualOnly && (
@@ -595,7 +594,7 @@ function DeployRunStep({
             { ...planColumns.action, showFrom: 760 },
             planColumns.execution,
             durationColumn(false, project.status),
-            planNote,
+            note,
             // 没有一行有可做的操作时不留空列
             ...(rows.some((r) => rowActions(r).some(Boolean))
               ? [
@@ -631,7 +630,7 @@ function DeployRunStep({
           },
           {
             label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+            value: <CopyText value={project.planDigest} />,
           },
         ]}
       />
@@ -682,8 +681,9 @@ function DeployRunStep({
             {
               key: 'msg',
               title: D.detail.attemptCols.message,
+              optional: true,
               ellipsis: true,
-              render: (_, a) => a.message || msg.common.empty,
+              render: (_, a) => (a.message ? <LongValue text={a.message} /> : msg.common.empty),
             },
           ]}
           data={attemptsItem?.attempts ?? []}
@@ -703,15 +703,48 @@ function checkRemark(item: PlanRow) {
   if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
   if (item.checkStatus === 'failed') {
     const check = checkEntries(item).find((c) => !c.passed && c.name.trim())
-    return check ? D.verify.failedCheck(check.name.trim()) : D.accept.summary.checksFailed
+    return check
+      ? D.verify.failedCheck(check.name.trim(), check.reason)
+      : D.accept.summary.checksFailed
   }
   if (['waived', 'skipped'].includes(item.checkStatus) && item.waiveReason) return item.waiveReason
   return item.remark
 }
 
-const checkNote: Column<PlanRow> = {
-  ...planNote,
-  render: (_, item) => <OneLine value={checkRemark(item)} />,
+// 失败汇总覆盖整个工程。表格保留当前分层，未在汇总中列出的原因直接换行。
+function useResults(items: PlanRow[], visible: PlanRow[], checking: boolean) {
+  return useMemo(() => {
+    const failed = (r: PlanRow) => (checking ? checkState(r) : r.hexState) === 'err'
+    const failures = items.filter(failed).map((r) => ({
+      id: r.id,
+      name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
+      reason: checking ? checkRemark(r) : r.remark,
+    }))
+    const told = toldFailures(failures)
+    const note: Column<PlanRow> = {
+      ...planNote,
+      render: (_, r) => {
+        const value = checking
+          ? told.has(r.id)
+            ? undefined
+            : checkRemark(r)
+          : told.has(r.id)
+            ? r.source
+            : remarkText(r)
+        return failed(r) && value ? (
+          <span className="block whitespace-normal py-1 text-destructive [overflow-wrap:anywhere]">
+            {value}
+          </span>
+        ) : (
+          <OneLine value={value} />
+        )
+      },
+    }
+    const ordered = failures.length
+      ? [...visible].sort((a, b) => Number(failed(b)) - Number(failed(a)))
+      : visible
+    return { failures, ordered, note }
+  }, [items, visible, checking])
 }
 
 function CheckDetail({
@@ -747,12 +780,11 @@ function CheckDetail({
             ]}
           />
           {item.action !== 'remove' && (
-            <Link
+            <TextLink
               to={serviceHref(env, item.toVersionId || versionId, 'checks', item.serviceName)}
-              className="underline underline-offset-4"
             >
               {D.run.viewChecks}
-            </Link>
+            </TextLink>
           )}
           {item.action !== 'skip' &&
             item.action !== 'remove' &&
@@ -768,9 +800,10 @@ function CheckDetail({
                       label: D.precheck.cols.status,
                       value: c.passed ? msg.status.check.passed : msg.status.check.failed,
                     },
+                    !c.passed && !!c.reason && { label: D.run.cols.remark, value: c.reason },
                     {
                       label: D.run.cols.duration,
-                      value: ms === null ? msg.common.empty : `${ms} ms`,
+                      value: formatMs(ms),
                     },
                   ]}
                 />
@@ -784,6 +817,7 @@ function CheckDetail({
 
 // 调测场景使用 execute，其他交付场景使用 verify。只消费详情返回的本工程计划项。
 function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
+  const { failures, ordered, note } = useResults(all, items, true)
   const [params, setParams] = useSearchParams()
   const [marked, setMarked] = useState<Set<string>>(new Set())
   const [detail, open] = useState('')
@@ -797,20 +831,17 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
   const hidden = (params.get('hide') ?? '').split(',').filter(Boolean)
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
-    if (key === 'view') focus(value ? undefined : items.find((it) => selected.has(it.id))?.id)
+    if (key === 'view') focus(value ? undefined : ordered.find((it) => selected.has(it.id))?.id)
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next, { replace: true })
   }
 
   const switcher = items.length >= 20 && (
-    <ResultSwitch
-      view={hex ? 'hex' : 'table'}
-      change={(v) => change('view', v === 'hex' ? 'hex' : '')}
-    />
+    <ViewSwitch hex={hex} onChange={(on) => change('view', on ? 'hex' : '')} />
   )
   const table = {
-    ...useResultPage(items, tier, focused),
+    ...useResultPage(ordered, tier, focused),
     selection: {
       selected: [...selected],
       actions: [],
@@ -832,6 +863,8 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
     grid,
     table,
     switcher,
+    failures,
+    note,
     open,
     current,
   }
@@ -847,16 +880,7 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
 
   return (
     <div className="flex flex-col gap-4">
-      <FailureNotice
-        items={items
-          .filter((r) => checkState(r) === 'err')
-          .map((r) => ({
-            id: r.id,
-            name: r.target ? `${r.serviceName} ${r.target}` : r.serviceName,
-            reason: checkRemark(r),
-          }))}
-        onSelect={checks.open}
-      />
+      <FailureNotice items={checks.failures} onSelect={checks.open} />
       <DescriptionList
         layout="inline"
         items={[
@@ -864,7 +888,7 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
           ...checkFacts(project.summary),
           dialing && {
             label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+            value: <CopyText value={project.planDigest} />,
           },
           dialing && {
             label: D.run.facts.attempts,
@@ -877,12 +901,9 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
       <SectionTitle
         extra={
           <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={planServices(env, 'checks', project.targetVersionId, items)}
-              className="text-sm underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-            >
+            <TextLink to={planServices(env, 'checks', project.targetVersionId, items)}>
               {D.run.viewChecks}
-            </Link>
+            </TextLink>
             {checks.switcher}
           </div>
         }
@@ -905,7 +926,7 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
             planColumns.service,
             planColumns.check,
             durationColumn(true, project.status),
-            checkNote,
+            checks.note,
             {
               key: 'ops',
               title: D.run.cols.actions,

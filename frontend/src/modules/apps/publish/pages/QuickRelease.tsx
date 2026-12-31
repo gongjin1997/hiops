@@ -194,7 +194,7 @@ export function QuickRelease({ s, onClose }: { s: Access; onClose: () => void })
       <FormDrawer
         open
         dirty={draft.dirty}
-        title={R.createTitle}
+        title={R.create}
         size={720}
         submitText={R.submit}
         submitting={submitRelease.isPending}

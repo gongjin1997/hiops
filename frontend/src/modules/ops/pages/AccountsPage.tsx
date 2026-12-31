@@ -1,7 +1,6 @@
 // 执行账号（页面设计「执行账号」，列表模式）：登记作业能用哪些系统用户运行。
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useQueryClient } from '@tanstack/react-query'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
@@ -18,7 +17,7 @@ import {
   type ExecutionAccount,
 } from '../api'
 import {
-  Button,
+  Loading,
   type Column,
   CopyText,
   DataTable,
@@ -140,7 +139,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       access(env, nav?.data, me?.data, envs?.data)?.key === scope
     )
   }
-  const query = useExecutionAccountPage(env, scope, list.page, list.pageSize, list.q)
+  const query = useExecutionAccountPage(env, scope, list)
   const data = query.error || query.isFetching ? undefined : query.data
   const display = useDisplayedPage(scope, data, query.isFetching && !query.error)
   const status = isApiError(query.error) ? query.error.status : undefined
@@ -239,6 +238,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
   const cols: Column<ExecutionAccount>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: A.cols.name,
       render: (_, row) => (
         <NameLink disabled={!data} pressed={row.id === selected} onClick={() => select(row.id)}>
@@ -248,12 +248,14 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     },
     {
       key: 'user',
+      sort: 'username',
       title: A.cols.username,
       width: 136,
       render: (_, r) => <Mono>{r.username}</Mono>,
     },
     {
       key: 'desc',
+      optional: true,
       title: A.cols.description,
       dataIndex: 'description',
       ellipsis: true,
@@ -261,6 +263,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: A.cols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -305,6 +308,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
         page={display?.page ?? list.page}
         pageSize={display?.pageSize ?? list.pageSize}
         onPageChange={data ? list.setPage : undefined}
+        sort={list.sorting}
         rowKey={(r) => r.id}
         query={{
           isLoading: query.isFetching,
@@ -313,7 +317,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           refetch: invalidPage ? list.reset : query.refetch,
         }}
         noFoot={!display}
-        empty={list.filtered ? { title: A.noMatch } : { title: A.empty, description: A.emptyDesc }}
+        noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}
+        empty={{ title: A.empty, description: A.emptyDesc }}
         toolbar={{
           search: {
             value: list.q,
@@ -327,19 +332,17 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions:
-            canWrite && data ? (
-              <Button
-                onClick={() => {
-                  setBanner('')
-                  create.reset()
-                  setOpen(true)
-                }}
-              >
-                <Plus />
-                {A.add}
-              </Button>
-            ) : undefined,
+          create:
+            canWrite && data
+              ? {
+                  label: A.add,
+                  onClick: () => {
+                    setBanner('')
+                    create.reset()
+                    setOpen(true)
+                  },
+                }
+              : undefined,
         }}
       />
       {selected && data && (
@@ -354,7 +357,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       )}
       <FormDrawer
         open={open && canWrite && !denied}
-        title={A.addTitle}
+        title={A.add}
         submitText={msg.common.create}
         dirty={draft.dirty}
         size={480}
@@ -436,7 +439,7 @@ function AccountDetail({
       {query.error ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : !account ? (
-        <PageLoading />
+        <Loading />
       ) : (
         <DescriptionList
           columns={1}

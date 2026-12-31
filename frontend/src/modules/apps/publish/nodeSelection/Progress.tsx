@@ -114,7 +114,7 @@ export function NodeProgress({
         </>
       ) : (
         // 左栏里的表格直接铺到两边，不在栏里再套一个框
-        <div className="-mx-5 max-md:-mx-4">
+        <div className="-mx-4">
           <DataTable
             variant="bare"
             noFoot
@@ -138,7 +138,8 @@ export function NodeProgress({
 }
 
 /** 选中节点后在日志上方列出它的进度、尝试次数和说明；回到整次发布：再点一次高亮的节点，或日志范围下拉选“全部节点”。 */
-export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
+/** told 是原因已经写在上面的失败提示里，这里不重复。 */
+export function TaskFacts({ task, told }: { task: ReleaseNodeTask; told: boolean }) {
   // 节点名已经在左栏高亮、在日志范围里写着，这里不重复；排成一行，把高度留给日志
   const status = taskStatus(task)
   return (
@@ -150,8 +151,7 @@ export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
         { label: D.nodeCols.attempt, value: task.attempt },
         { label: D.nodeCols.updatedAt, value: <Time value={task.updatedAt} /> },
         { label: T.task, value: <CopyText value={task.id} /> },
-        // 上面的失败提示一行放不下时省略，完整的原因在这里
-        !!task.message && { label: D.nodeCols.message, value: task.message },
+        !!task.message && !told && { label: D.nodeCols.message, value: task.message },
         !!task.releaseBlockedReason && { label: T.blocked, value: task.releaseBlockedReason },
         !!task.rollbackVersion && { label: T.previous, value: task.rollbackVersion },
       ]}

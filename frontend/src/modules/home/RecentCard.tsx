@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import { Link } from '@/lib/router'
 
 import { Info } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -16,6 +15,7 @@ import {
   Panel,
   RefreshButton,
   StatusDot,
+  TextLink,
   Time,
   TIME_WIDTH,
   Tooltip,
@@ -44,12 +44,7 @@ export function RecentCard(props: Props) {
   const all = canDelivery && (
     <>
       {props.refresh}
-      <Link
-        to={envHref(env, 'delivery/projects')}
-        className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-      >
-        {P.viewAll}
-      </Link>
+      <TextLink to={envHref(env, 'delivery/projects')}>{P.viewAll}</TextLink>
     </>
   )
   if (!authorized)
@@ -89,12 +84,7 @@ function WithDeployments({
           </Tooltip>
           {!query.error && <UpdatedAt at={query.dataUpdatedAt} />}
           <RefreshButton onRefresh={() => void query.refetch()} refreshing={query.isFetching} />
-          <Link
-            to={envHref(env, 'apps/records')}
-            className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-          >
-            {M.list}
-          </Link>
+          <TextLink to={envHref(env, 'apps/records')}>{M.list}</TextLink>
         </>
       )
     : all

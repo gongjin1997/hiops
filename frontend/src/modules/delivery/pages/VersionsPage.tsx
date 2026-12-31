@@ -3,7 +3,9 @@ import { useVersionImport } from '../sections/useVersionImport'
 import { msg } from '@/i18n'
 import { useRequiredEnvId } from '@/lib/env'
 import { useNavigate, useSearchParams } from '@/lib/router'
-import { serviceHref } from '@/lib/env/product'
+import { canCreateProject } from '@/domain/Project/projectEntry'
+import { usePermissions } from '@/lib/auth'
+import { projectCreateHref, serviceHref } from '@/lib/env/product'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
@@ -45,6 +47,7 @@ function VersionList({ env }: { env: string }) {
   const view = requested === 'checks' || requested === 'instances' ? requested : undefined
   const service = search.get('service') || undefined
   const navigate = useNavigate()
+  const canStart = canCreateProject(usePermissions(env))
   const importer = useVersionImport(env, { onImported: (id) => navigate(serviceHref(env, id)) })
   const query = useVersionPage(env, list.q, list.before)
   const pager = useCursorPager(list, query.data?.nextCursor)
@@ -103,6 +106,7 @@ function VersionList({ env }: { env: string }) {
     },
     {
       key: 'deployment',
+      phone: 'corner',
       title: L.title,
       width: 160,
       render: (_, row) => <VersionDeployment row={row} />,
@@ -132,32 +136,39 @@ function VersionList({ env }: { env: string }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    ...(importer.canManage
+    ...(importer.canManage || canStart
       ? [
           {
             key: 'ops',
             title: V.cols.actions,
-            width: 88,
+            width: 144,
             render: (_: unknown, r: ProductVersionListItem) => (
               <RowActions
                 actions={[
-                  r.disabledAt
-                    ? {
-                        key: 'enable',
-                        label: V.enable,
-                        onClick: () => toggle.mutate({ id: r.id, disabled: false }),
-                      }
-                    : {
-                        key: 'disable',
-                        label: V.disable,
-                        onClick: () =>
-                          void confirm({
-                            title: V.disableTitle(`${r.product} ${r.version}`),
-                            content: V.disableConfirm,
-                            okText: V.disable,
-                            onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),
-                          }),
-                      },
+                  canStart &&
+                    !r.disabledAt && {
+                      key: 'project',
+                      label: msg.delivery.create.deployVersion,
+                      to: projectCreateHref(env, r.id),
+                    },
+                  importer.canManage &&
+                    (r.disabledAt
+                      ? {
+                          key: 'enable',
+                          label: V.enable,
+                          onClick: () => toggle.mutate({ id: r.id, disabled: false }),
+                        }
+                      : {
+                          key: 'disable',
+                          label: V.disable,
+                          onClick: () =>
+                            void confirm({
+                              title: V.disableTitle(`${r.product} ${r.version}`),
+                              content: V.disableConfirm,
+                              okText: V.disable,
+                              onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),
+                            }),
+                        }),
                 ]}
               />
             ),
@@ -187,7 +198,7 @@ function VersionList({ env }: { env: string }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: importer.button,
+          create: importer.create,
         }}
       />
       {importer.dialog}

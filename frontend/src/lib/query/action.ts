@@ -5,12 +5,12 @@ import { applyFormFieldErrors, isApiError, type FieldNameMapper } from '@/lib/re
 import { msg } from '@/i18n'
 // 不从 @/kit 总入口引：底座里的表单和确认框也用这个文件，绕回总入口会让分包成环
 import { internalError } from '@/kit/feedback/request-error'
-import { toast } from '@/kit/feedback/toast'
+import { toast, type ToastContent } from '@/kit/feedback/toast'
 import type { FormInstance } from '@/kit/form/form'
 
 export interface ActionOptions<V, R, F = unknown> {
   /** 成功提示；不给则不提示 */
-  success?: string | ((result: R, vars: V) => string)
+  success?: string | ((result: R, vars: V) => ToastContent)
   /** 成功后失效的查询键（前缀匹配）；写成数组的，别人先改了（409）时也重新读 */
   invalidate?: readonly QueryKey[] | ((result: R, vars: V) => readonly QueryKey[])
   /** 同步类写操作可能已部分完成，失败时也刷新固定的查询键。 */

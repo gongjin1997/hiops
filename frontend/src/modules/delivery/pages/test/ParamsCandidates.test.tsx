@@ -25,6 +25,7 @@ function mount(
     tab?: 'plan' | 'environment' | 'service' | 'history'
     grants?: string[]
     validationErrors?: string[]
+    outdated?: { service: string; versionId?: string; changed: string[] }[]
     withVersion?: boolean
     multiple?: boolean
     registeredPlan?: object
@@ -68,6 +69,7 @@ function mount(
         { name: 'auth-svc', tier: 'M1', targetKind: 'host', defaultReplicas: 1 },
       ],
       validationErrors: options.validationErrors,
+      outdated: options.outdated,
     })
     qc.setQueryData(groupListKey(e), [])
   }
@@ -188,6 +190,32 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(active(groupListKey('lab'))).toBe(tab === 'plan')
     },
   )
+
+  it('部署后又改过参数时写明现网哪些服务还在用旧值，能只重新部署这几个；别的版本的不算', async () => {
+    const outdated = [
+      { service: 'auth-svc', versionId: 'pv-1', changed: ['DB_HOST'] },
+      { service: 'order-api', versionId: 'pv-1', changed: ['DB_HOST', 'JVM_OPTS'] },
+      { service: 'legacy', versionId: 'pv-0', changed: ['OLD_KEY'] },
+    ]
+    const text = P.outdated('DB_HOST、JVM_OPTS', 'auth-svc、order-api')
+    mount({ tab: 'environment', outdated })
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: P.redeploy })).toBeNull()
+    cleanup()
+    mount({
+      tab: 'service',
+      outdated,
+      grants: ['delivery.param:read', 'delivery.project:read', 'delivery.project:write'],
+    })
+    const link = await screen.findByRole('link', { name: P.redeploy })
+    expect(link.getAttribute('href')).toBe(
+      '/console/env/lab/delivery/projects/new?versionId=pv-1&service=auth-svc&service=order-api',
+    )
+    cleanup()
+    mount({ tab: 'environment', outdated: outdated.slice(2) })
+    await screen.findByText(P.empty)
+    expect(screen.queryByText(/OLD_KEY/)).toBeNull()
+  })
 
   it.each(['versions', 'plan'])(
     '规划依赖读取失败时隐藏修改入口，重试成功后恢复 %s',
@@ -317,7 +345,7 @@ describe('工程参数的部署规划与服务候选', () => {
         { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
       ])
     })
-    expect(await screen.findByText('2 个实例 · CPU 申请 500m · 内存申请 1Gi')).toBeTruthy()
+    expect(await screen.findByText('2 个实例 · CPU 申请 500 毫核 · 内存申请 1 GiB')).toBeTruthy()
     expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
   })
 
@@ -523,14 +551,14 @@ describe('工程参数的部署规划与服务候选', () => {
 
   it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
     const { writes } = mount({ tab: 'plan', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
-    await screen.findByText(/可分次保存.*DB_PASSWORD/)
+    await screen.findByText(/DB_PASSWORD.*可以分几次保存/)
     const row = (await screen.findByText('order-api')).closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: P.spec }))
     const amount = within(dialog).getByRole('textbox', { name: P.specCpuApply })
     fireEvent.change(amount, { target: { value: '375' } })
-    await within(dialog).findByText(/750m/)
+    await within(dialog).findByText(/750 毫核/)
     fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0].body).toMatchObject({
@@ -779,6 +807,7 @@ describe('工程参数的部署规划与服务候选', () => {
       qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
         definitions: [
           { ...row, type: 'secret', defaultValue: 'old-value' },
+          { ...row, key: 'REQUIRED', type: 'secret', required: true },
           { ...row, key: 'PRIVATE_DEFAULT', type: 'string', sensitive: true, hasDefault: true },
         ],
         envId: 'lab',
@@ -795,6 +824,9 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(screen.queryByText(P.suggested)).toBeNull()
     expect(screen.queryByText(P.adoptCount(1))).toBeNull()
     expect(within(entry).getByText(P.notSet)).toBeTruthy()
+    const required = screen.getByText('REQUIRED').closest('tr')!
+    expect(required.parentElement?.firstElementChild).toBe(required)
+    expect(within(required).getByText(P.needed)).toBeTruthy()
     expect(
       within(screen.getByText('PRIVATE_DEFAULT').closest('tr')!).getByText(P.sensitive),
     ).toBeTruthy()

@@ -44,7 +44,7 @@ import {
   Notice,
   ObjectSummary,
   Panel,
-  PaneSection,
+  PageLoading,
   Person,
   SectionTitle,
   Button,
@@ -90,21 +90,7 @@ export function VersionDetailPage() {
 
   usePageCrumbs([ver.data && { label: ver.data.version }])
 
-  if (ver.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
-  }
+  if (ver.isLoading) return <PageLoading split />
   if (ver.error || !ver.data) {
     return <ErrorState error={ver.error} onRetry={() => void ver.refetch()} />
   }

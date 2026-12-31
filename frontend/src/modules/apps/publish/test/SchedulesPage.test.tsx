@@ -379,7 +379,7 @@ it('只读成员在任务配置与触发记录间切换，不串修订、时间�
   for (const [row, text, start, state] of [
     [once, '一次 2028-01-31 06:49', '2028-01-31 06:49', '已完成'],
     [daily, '每日 06:49', '2028-01-31 06:49', '已暂停'],
-    [weekly, '每周一 00:15', '2028-01-31 00:15', '启用中'],
+    [weekly, '每周一 00:15', '2028-01-31 00:15', '已启用'],
   ] as const) {
     const tr = within(screen.getByText(row.name).closest('tr')!)
     expect(tr.getByText(text)).toBeTruthy()

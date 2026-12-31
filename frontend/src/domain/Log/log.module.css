@@ -45,6 +45,15 @@
   min-width: 96px;
   max-width: 240px;
 }
+.tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+.break {
+  display: none;
+}
 /* 铺满一栏的日志：工具条左右与上面的内容对齐 20 */
 .box:not(.bordered):not(.full) > .bar {
   padding-inline: 1.25rem;
@@ -124,8 +133,31 @@
     height: min(70vh, 560px);
   }
 }
-/* 手机上时间单独占一行会把正文挤没，改成正文前面的一段 */
+/* 手机上工具条固定成两行：标题和三个按钮一行，查找和两个开关一行；没有标题时查找和按钮一行。
+   时间和正文排一行会把正文挤没，正文换到时间下面 */
 @media (max-width: 767px) {
+  .box:not(.bordered):not(.full) > .bar {
+    padding-inline: 1rem;
+  }
+  /* 空行自己也占一份行距，行距减半，两行之间正好 8 */
+  .bar {
+    row-gap: 0.25rem;
+  }
+  .bar .break {
+    display: block;
+    flex-basis: 100%;
+    order: 1;
+  }
+  .bar label {
+    order: 2;
+  }
+  .bar .search {
+    max-width: none;
+  }
+  .titled .search,
+  .titled .search + span:not(.break) {
+    order: 2;
+  }
   .ln {
     flex-wrap: wrap;
   }

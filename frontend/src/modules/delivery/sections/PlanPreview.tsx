@@ -43,17 +43,25 @@ export const planColumns = {
   },
   action: {
     key: 'planAction',
+    optional: true,
     title: D.run.cols.action,
     width: 64,
     render: (_, r) => <Tag hue={hueOf('action', r.action)}>{r.actionLabel}</Tag>,
   },
   execution: {
     key: 'ex',
+    phone: 'corner',
     title: D.run.cols.exec,
     width: 116,
     render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
   },
-  check: { key: 'ck', title: D.run.cols.check, width: 116, render: (_, r) => checkResult(r) },
+  check: {
+    key: 'ck',
+    phone: 'corner',
+    title: D.run.cols.check,
+    width: 116,
+    render: (_, r) => checkResult(r),
+  },
   version: {
     key: 'ver',
     title: D.precheck.planCols.version,
@@ -75,6 +83,7 @@ export const remarkText = (r: PlanRow) =>
   [r.source, r.remark].filter(Boolean).join(msg.common.titleSep)
 export const planNote: Column<PlanRow> = {
   key: 'remark',
+  optional: true,
   title: D.run.cols.remark,
   render: (_, r) => <OneLine value={remarkText(r)} />,
 }

@@ -3,7 +3,11 @@ import * as React from 'react'
 import { Checkbox as Box } from '@/components/ui/checkbox'
 import { RadioGroupItem, RadioGroupRoot } from '@/components/ui/radio-group'
 import { Switch as BaseSwitch } from '@/components/ui/switch'
+import { Tooltip } from '@/components/ui/tooltip'
+import { usePhone } from '@/lib/compat/useMedia'
 import { cn } from '@/lib/utils'
+import { IconButton } from '../display/icon-button'
+import { useEdgeFade } from '../layout/edge-fade'
 import { DisabledContext, useDisabled } from './disabled'
 
 /** 组合控件的标记：表单项用 aria-labelledby 把标签和它关联（label for 只能指向单个输入框）。 */
@@ -233,17 +237,41 @@ export function Segmented<V extends string | number = string>({
 }: GroupProps & {
   value?: V
   onChange?: (v: V) => void
-  options: readonly (V | (ChoiceOption<V> & { icon?: React.ReactNode }))[]
+  /** iconOnly：只画图标，文字留给读屏和悬停提示（“表格视图”“蜂窝视图”这类工具开关）；手机上两个图标收成一个按钮 */
+  options: readonly (V | (ChoiceOption<V> & { icon?: React.ReactNode; iconOnly?: boolean }))[]
   size?: 'sm' | 'default'
   block?: boolean
 }) {
   const disabled = useDisabled(own)
+  const phone = usePhone()
   const list = options.map((o) =>
-    typeof o === 'object' ? o : { value: o, label: String(o), icon: undefined, disabled: false },
+    typeof o === 'object'
+      ? { icon: undefined, iconOnly: false, ...o }
+      : { value: o, label: String(o), icon: undefined, iconOnly: false, disabled: false },
   )
+  // 选项比一行还宽时左右滑，被切住的那一头渐隐
+  const root = React.useRef<HTMLDivElement>(null)
+  const fade = useEdgeFade(root, list.length)
+  // 手机一行放不下几样东西：两个图标二选一时只放一个按钮，图标是点了以后换成的那一个
+  const other =
+    phone && list.length === 2 && list.every((o) => o.iconOnly)
+      ? list.find((o) => o.value !== value)
+      : undefined
+  if (other)
+    return (
+      <IconButton
+        label={String(other.label)}
+        icon={other.icon}
+        disabled={disabled || other.disabled}
+        className={className}
+        onClick={() => onChange?.(other.value)}
+      />
+    )
   return (
     <RadioGroupRoot
       {...rest}
+      ref={root}
+      style={fade}
       value={value === undefined ? '' : String(value)}
       disabled={disabled}
       orientation="horizontal"
@@ -252,7 +280,7 @@ export function Segmented<V extends string | number = string>({
         if (hit) onChange?.(hit.value)
       }}
       className={cn(
-        'max-w-full items-center gap-0.5 rounded-lg bg-fill p-0.5 dark:bg-background',
+        'scrollbar-none max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-fill p-0.5 dark:bg-background',
         block ? 'flex' : 'inline-flex',
         className,
       )}
@@ -263,13 +291,25 @@ export function Segmented<V extends string | number = string>({
           value={String(o.value)}
           disabled={o.disabled}
           className={cn(
-            'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-xs dark:data-[state=checked]:bg-fill-hover [&_svg]:size-4',
-            size === 'sm' ? 'h-7 px-2.5 text-13' : 'h-8 px-3 text-sm',
+            'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-xs dark:data-[state=checked]:bg-fill-hover [&_svg]:size-4',
+            size === 'sm' ? 'h-7 text-13' : 'h-8 text-sm',
+            !o.iconOnly && (size === 'sm' ? 'px-2.5' : 'px-3'),
             block && 'flex-1',
           )}
         >
-          {'icon' in o ? o.icon : null}
-          {o.label}
+          {o.iconOnly ? (
+            <Tooltip content={o.label}>
+              <span className="flex h-full items-center px-2.5">
+                {o.icon}
+                <span className="sr-only">{o.label}</span>
+              </span>
+            </Tooltip>
+          ) : (
+            <>
+              {o.icon}
+              {o.label}
+            </>
+          )}
         </RadioPrimitive.Item>
       ))}
     </RadioGroupRoot>

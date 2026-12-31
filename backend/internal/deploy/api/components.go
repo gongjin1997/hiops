@@ -85,6 +85,7 @@ func init() {
 		"GET " + componentBase: {QueryParameters: []map[string]any{
 			{"name": "q", "in": "query", "description": "组件名称或编码", "schema": map[string]any{"type": "string"}},
 			{"name": "usableOnly", "in": "query", "description": "只列没有停用的组件", "schema": map[string]any{"type": "boolean"}},
+			openapi.StringParameter("query", "sort", "排序字段 name 或 updatedAt，前面加 - 从大到小，不传按新建时间从新到旧", false),
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 1}},
 			{"name": "pageSize", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 100, "maximum": httpx.MaxPageSize}},
 		}},
@@ -128,7 +129,7 @@ func componentFound(w http.ResponseWriter, r *http.Request, err error) bool {
 	return false
 }
 
-const componentColumns = `id,name,code,category,description,disabled,revision,steps,updated_by,updated_at`
+var componentColumns = `id,name,code,category,description,disabled,revision,steps,` + store.PersonName("updated_by") + `,updated_at`
 
 func scanComponent(row rowScanner) (ComponentRecord, error) {
 	var c ComponentRecord
@@ -180,7 +181,11 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pg, ok := httpx.ReadPageParams(w, r, 100, "q", "usableOnly")
+	pg, ok := httpx.ReadPageParams(w, r, 100, "q", "usableOnly", "sort")
+	if !ok {
+		return
+	}
+	order, ok := httpx.ReadSort(w, pg.Values, map[string]string{"name": "name", "updatedAt": "updated_at"})
 	if !ok {
 		return
 	}
@@ -206,7 +211,7 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT `+componentColumns+match+`ORDER BY seq DESC LIMIT $4 OFFSET $5`, scope.env, pg.Query, usable, pg.PageSize, pg.Offset())
+	rows, err := tx.QueryContext(r.Context(), `SELECT `+componentColumns+match+`ORDER BY `+order+`seq DESC LIMIT $4 OFFSET $5`, scope.env, pg.Query, usable, pg.PageSize, pg.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

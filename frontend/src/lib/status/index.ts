@@ -35,7 +35,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   },
   execution: {
     pending: N,
-    queued: P,
+    queued: N,
     pending_config: W,
     running: P,
     paused: W,
@@ -58,7 +58,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     timed_out: E,
   },
   stackCommandJob: {
-    queued: P,
+    queued: N,
     running: P,
     success: S,
     fail: E,
@@ -69,7 +69,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   stackCheck: { missing: N, running: P, passed: S, failed: E, timeout: E, unknown: N },
   scriptNodeSync: { included: S, missing: E, stale: W, unknown: N },
   release: {
-    queued: P,
+    queued: N,
     running: P,
     succeeded: S,
     failed: E,
@@ -82,7 +82,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   },
   workflowRun: {
     pending: N,
-    queued: P,
+    queued: N,
     running: P,
     waiting: W,
     cancelling: P,
@@ -105,7 +105,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   schedule: { active: S, paused: W, completed: N, cancelled: N },
   scheduleOccurrence: { started: S, skipped: W, blocked: E, pending: N, failed: E },
   nodeJob: {
-    queued: P,
+    queued: N,
     leased: P,
     succeeded: S,
     failed: E,
@@ -113,9 +113,9 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     expired: N,
     rolled_back: N,
   },
-  nodeMaintenance: { queued: P, leased: P, succeeded: S, failed: E, rolled_back: W, expired: E },
+  nodeMaintenance: { queued: N, leased: P, succeeded: S, failed: E, rolled_back: W, expired: E },
   managedFile: { present: S, absent: N, unavailable: W },
-  peerProbe: { queued: P, leased: P, reachable: S, unreachable: E, refused: W, expired: E },
+  peerProbe: { queued: N, leased: P, reachable: S, unreachable: E, refused: W, expired: E },
   serviceUnit: {
     active: S,
     inactive: N,
@@ -125,7 +125,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     reloading: P,
     maintenance: W,
   },
-  schedulerFailure: { queued: P, running: P, done: S, failed: E, reconcile: W },
+  schedulerFailure: { queued: N, running: P, done: S, failed: E, reconcile: W },
   enrollment: { issued: P, claimed: P, online: S, revoked: N, expired: N },
   agent: { registered: N, online: S, offline: E, disabled: N, maintenance: W, retired: N },
   // 登记的进程在主机上的情况，来自 hiops-agent 最近一次检查
@@ -145,7 +145,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   inspectionFile: { match: S, mismatch: E, missing: E, unchecked: N },
   upgrade: {
     waiting: W,
-    queued: P,
+    queued: N,
     running: P,
     success: S,
     fail: E,

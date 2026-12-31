@@ -121,7 +121,7 @@ var scenarioRegistry = []ScenarioDefinition{
 	{
 		Code:        ScenarioRollback,
 		Label:       "回滚",
-		Description: "把服务实例回退到现网台账中记录的上一个已运行版本并重新验证",
+		Description: "把服务退回现网台账里记录的上一个版本，并重新检查",
 		Steps: []StepTemplate{
 			scenarioStep("scene_confirm", "回滚范围", "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划"),
 			scenarioStep("precheck", "回滚前检查", "检查目标实例以及上一版本需要的脚本和连接"),
@@ -249,7 +249,7 @@ func firstExecFailure(items []PlanItem) string {
 	if first == nil {
 		return ""
 	}
-	what := strings.TrimSpace(first.LastError)
+	what := execution.FailureReason(first.LastError)
 	if what == "" {
 		what = map[string]string{execution.StatusFailed: "执行失败", execution.StatusCancelled: "执行已取消", execution.StatusUnconfirmed: "结果待核对", execution.StatusManualIntervention: "需要人工处理"}[first.ExecutionStatus]
 	}
@@ -496,7 +496,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = manualRemovalReason
 		} else {
 			node.Status = StepStatusPending
-			node.GateReason = "等待启动部署与调测"
+			node.GateReason = "还没有开始部署和调测"
 		}
 	case "accept":
 		switch ec.Project.Status {

@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@/lib/router'
 import { hueOf } from '@/lib/kind'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useMe } from '@/lib/auth'
 import { adminKeys } from '../api'
@@ -101,7 +100,7 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
   }
   const send = async (item: Channel) => {
     const ok = await confirm({
-      title: N.send + msg.common.titleSep + item.name,
+      title: N.sendTo.replace('{name}', item.name),
       okText: N.send,
       content: (
         <div className="flex flex-col gap-4">
@@ -118,12 +117,6 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
     })
     if (ok) await model.test(item)
   }
-  const add = write && (
-    <Button onClick={() => show()}>
-      <Plus aria-hidden />
-      {N.add}
-    </Button>
-  )
   const attemptFor = (c: Channel) => (attempt?.channel.id === c.id ? attempt : undefined)
   const resultOf = (c: Channel) => {
     const local = attemptFor(c)
@@ -293,14 +286,14 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
             void address.refetch()
           },
           refreshing: refreshing || address.isFetching,
-          actions: list.items.length > 0 && add,
+          create: write && { label: N.add, onClick: () => show() },
         }}
         notice={notice}
         data={list.items}
         columns={columns}
         query={{ ...LOADED, isFetching: refreshing }}
         rowKey={(c) => c.id}
-        empty={{ title: N.empty, description: write ? F.empty : N.readOnly, action: add }}
+        empty={{ title: N.empty, description: write ? F.empty : N.readOnly }}
       />
       {/* 确认层与抽屉同寿命，避免重开时旧确认层被新抽屉挡住。 */}
       {write && editor && (

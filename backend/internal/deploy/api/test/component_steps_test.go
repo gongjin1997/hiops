@@ -14,6 +14,7 @@ import (
 	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -153,7 +154,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	// D61: the row stays, says who removed it when, and no longer holds its
 	// name or code.
 	var deletedBy string
-	if err := db.QueryRow(`SELECT deleted_by FROM deploy_components WHERE id=$1 AND deleted_at IS NOT NULL`, c.ID).Scan(&deletedBy); err != nil || deletedBy != updated.UpdatedBy {
+	if err := db.QueryRow(`SELECT deleted_by FROM deploy_components WHERE id=$1 AND deleted_at IS NOT NULL`, c.ID).Scan(&deletedBy); err != nil || deletedBy != iam.FirstAdminID {
 		t.Fatalf("soft delete by=%q err=%v", deletedBy, err)
 	}
 	componentReply(t, h, "GET", base, nil, 200, &list)
@@ -316,7 +317,7 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 	var changed deployapi.ComponentRecord
 	in["revision"] = 1
 	componentReply(t, &member, "PUT", path, in, 200, &changed)
-	if changed.UpdatedBy != person.Account.ID || changed.Revision != 2 {
+	if changed.UpdatedBy != "reader" || changed.Revision != 2 {
 		t.Fatal("attribution or revision mismatch")
 	}
 	componentReply(t, &member, "POST", path+"/expand", stepMap{"revision": 2}, 200, nil)

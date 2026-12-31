@@ -1,12 +1,16 @@
 // 运维总览文案（页面设计「运维总览」、A02）。
+import { countParts } from '../counts'
+
 export const home = {
   stats: {
     runningProjects: '进行中的工程',
-    projectsSub: (total: number) => `本环境共 ${total} 个交付工程`,
+    projectsSub: (total: number) => `共 ${total} 个`,
+    checkpointSub: (checkpoint: number, expired: number, other: number) =>
+      countParts(['等待确认', checkpoint], ['预检过期', expired], ['其他', other]),
     attentionSub: (manifest: number, removal: number, other: number) =>
-      `清单 ${manifest} · 下线 ${removal} · 其他 ${other}`,
+      countParts(['清单', manifest], ['下线', removal], ['其他', other]),
     focusSub: (runs: number, checks: number, alerts: number) =>
-      `异常执行 ${runs} · 预检 ${checks} · 告警 ${alerts}`,
+      countParts(['异常执行', runs], ['预检', checks], ['告警', alerts]) || '没有要处理的',
     failed7d: '近 7 天失败执行',
     failedCompare: (delta: number) =>
       delta > 0
@@ -15,8 +19,8 @@ export const home = {
           ? `较前 7 天减少 ${Math.abs(delta)} 次`
           : '与前 7 天持平',
     abnormalHosts: '异常主机',
-    hostsSub: (err: number, warn: number, total: number) =>
-      `失联 ${err} · 告警 ${warn} · 共 ${total} 台`,
+    hostsBad: (err: number, warn: number) => countParts(['失联', err], ['告警', warn]),
+    hostsAll: (total: number) => `共 ${total} 台`,
     unitItem: '项',
     unitCount: '次',
     unitHost: '台',
@@ -65,7 +69,7 @@ export const home = {
     aria: '近 14 天执行次数趋势',
     failed: '失败',
     others: '其余',
-    emptyTitle: '近 14 天暂无执行记录',
+    emptyTitle: '近 14 天没有执行记录',
   },
   nodes: {
     title: '节点健康',

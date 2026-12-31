@@ -419,6 +419,7 @@ export interface Capabilities {
 export interface CatalogArtifact {
   createdAt?: string;
   createdBy?: string;
+  createdByName?: string;
   filename: string;
   fromVersion?: boolean;
   id: string;
@@ -1579,6 +1580,7 @@ export interface ExecutionRecordView {
   id: string;
   name: string;
   object: string;
+  reason?: string;
   stackId?: string;
   startedAt: string;
   status: string;
@@ -2627,6 +2629,12 @@ export interface OpsScriptUpdateRequest {
   type: "shell" | "python";
 }
 
+export interface OutdatedService {
+  changed: string[];
+  service: string;
+  versionId?: string;
+}
+
 export interface OutsideDependency {
   inInventory: boolean;
   requiredBy?: string[];
@@ -2811,6 +2819,7 @@ export interface PlanItem {
   diffCategories?: string[];
   durationMs: number;
   envId: string;
+  errorReason?: string;
   executionId?: string;
   executionStatus: string;
   executionStepId?: string;
@@ -3155,6 +3164,7 @@ export interface RecordedCheck {
   message: string;
   name: string;
   passed: boolean;
+  reason?: string;
   target: string;
 }
 
@@ -3425,6 +3435,7 @@ export interface RuleSelection {
 
 export interface Run {
   actor: string;
+  actorName?: string;
   actorType: string;
   createdAt: string;
   deadline?: string;
@@ -3968,6 +3979,7 @@ export interface SitePlanView {
   databases?: DatabasePlan[];
   definitions?: ParamDefinition[];
   envId: string;
+  outdated?: OutdatedService[];
   parameters?: ParamValueView[];
   product: string;
   projectId?: string;
@@ -4287,6 +4299,7 @@ export interface Target {
   batchIndex: number;
   deadline?: string;
   errorMessage?: string;
+  errorReason?: string;
   externalRef?: string;
   finishedAt?: string;
   id: string;
@@ -5170,8 +5183,11 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentGatewayCallsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/invoke/{rule}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "patchEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/routers": {
     get: { operationId: "getEnvironmentsEnvironmentGatewayRouters"; scope: "environment"; error: ErrorEnvelope };

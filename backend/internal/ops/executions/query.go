@@ -14,7 +14,12 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/deploy/binding"
+	"hiops/internal/execution"
+	"hiops/internal/store"
 )
+
+// 没有成功、要写出原因的状态
+var unsuccessful = []string{"failed", "unconfirmed", "manual_intervention", "succeeded_with_warnings"}
 
 // 各来源只提供本环境的独立记录。总览、总数和翻页共用同一投影。
 const kernelRows = `SELECT id,
@@ -59,12 +64,18 @@ var detailPaths = map[string]string{
 	"check":    "/check-runs/",
 }
 
+// 耗时：跑完的看起止时间，还在跑的算到现在，卡住的会排在前面。等着执行和不知道何时结束的没有耗时。
+const spent = `CASE WHEN finished IS NOT NULL THEN finished-started WHEN status IN ('running','cancelling') THEN now()-started END`
+
+var recordOrders = map[string]string{"startedAt": "started", "duration": "spent", "name": "name"}
+
 type recordQuery struct {
 	env             string
 	from, until     time.Time
 	types, statuses []string
 	host            string
 	object, keyword string
+	order           string
 }
 
 func (q recordQuery) includes(t string) bool { return q.types == nil || slices.Contains(q.types, t) }
@@ -112,7 +123,7 @@ func (q recordQuery) records() (string, []any) {
 	if q.statuses != nil {
 		where += " AND status=ANY(" + bind(pq.Array(q.statuses)) + "::text[])"
 	}
-	match := func(value string, fields ...string) {
+	match := func(value, people string, fields ...string) {
 		if value == "" {
 			return
 		}
@@ -121,10 +132,14 @@ func (q recordQuery) records() (string, []any) {
 		for i, field := range fields {
 			clauses[i] = "strpos(lower(" + field + "), lower(" + term + "::text))>0"
 		}
+		if people != "" {
+			// 按姓名、登录名找人，先找出是谁再对编号，不逐条查账号
+			clauses = append(clauses, people+" IN (SELECT id FROM iam_users WHERE strpos(lower(name||' '||username), lower("+term+"::text))>0)")
+		}
 		where += " AND (" + strings.Join(clauses, " OR ") + ")"
 	}
-	match(q.object, "id", "name", "object")
-	match(q.keyword, "id", "name", "object", "actor", "summary")
+	match(q.object, "", "id", "name", "object")
+	match(q.keyword, "actor", "id", "name", "object", "actor", "summary")
 	return common + `sources(id,typ,kind,source,status,started,finished,name,object,actor,summary) AS NOT MATERIALIZED (` +
 		strings.Join(parts, "\nUNION ALL\n") + `), matching AS NOT MATERIALIZED (SELECT * FROM sources WHERE ` + where + `) `, args
 }
@@ -144,15 +159,17 @@ func pageRecords(ctx context.Context, tx *sql.Tx, q recordQuery, limit, offset i
 	for typ := range validExecutionTypes {
 		p.CountsByType[typ] = 0
 	}
+	// 默认先看新的。同样大小的再按时间、编号和来源排，翻页不重不漏。
+	order := q.order + ` started DESC,id COLLATE "C" DESC,source COLLATE "C" DESC`
 	err := readRecords(ctx, tx, q, func(base string, args []any) error {
-		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按来源关联。
-		stmt := base + `, keys AS (SELECT id,typ,started,source FROM matching), batch AS (
- SELECT id,source FROM keys ORDER BY started DESC,id COLLATE "C" DESC,source COLLATE "C" DESC
+		// 不同来源可以同号，取本页详情时还要按来源关联。
+		stmt := base + `, keys AS (SELECT id,typ,started,source,name,` + spent + ` AS spent FROM matching), batch AS (
+ SELECT id,source,spent FROM keys ORDER BY ` + order + `
  LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2) + `), page AS (
- SELECT id,typ AS type,kind,source,status,started AS "startedAt",finished AS "finishedAt",name,object,actor,summary
+ SELECT id,typ AS type,kind,source,status,started AS "startedAt",finished AS "finishedAt",name,object,` + store.PersonName("actor") + ` AS actor,summary,started,spent
  FROM batch JOIN sources USING(id,source))
  SELECT (SELECT COALESCE(json_object_agg(typ,n),'{}') FROM (SELECT typ,count(*) n FROM keys GROUP BY typ) totals),
- (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,source COLLATE "C" DESC),'[]') FROM page)`
+ (SELECT COALESCE(json_agg(page ORDER BY ` + order + `),'[]') FROM page)`
 		if q.host != "" {
 			stmt += " FROM selected_host"
 		}
@@ -188,6 +205,7 @@ func pageRecords(ctx context.Context, tx *sql.Tx, q recordQuery, limit, offset i
 			return err
 		}
 		prefix := "/api/v1/environments/" + url.PathEscape(q.env)
+		kernel := map[string]int{}
 		p.Items = make([]ExecutionRecordView, 0, n)
 		for _, item := range rows {
 			row := item.ExecutionRecordView
@@ -213,9 +231,39 @@ func pageRecords(ctx context.Context, tx *sql.Tx, q recordQuery, limit, offset i
 			case "delivery_verify":
 				row.TypeLabel = "交付调测"
 			}
+			if item.Kind == "service_check" && row.Status == "failed" {
+				row.Reason = row.Summary
+			}
 			p.Items = append(p.Items, row)
+			if item.Source == "kernel" {
+				kernel[row.ID] = len(p.Items) - 1
+			}
 		}
-		return nil
+		return failureReasons(ctx, tx, q.env, p.Items, kernel)
 	})
 	return p, err
+}
+
+// 列表里就写出为什么失败，不用一条条点进去看。只读本页没有成功的执行，规则和执行详情一样。
+func failureReasons(ctx context.Context, tx *sql.Tx, env string, items []ExecutionRecordView, kernel map[string]int) error {
+	var ids []string
+	for id, i := range kernel {
+		if slices.Contains(unsuccessful, items[i].Status) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	type failure struct{ id, message string }
+	failures, err := store.Rows(ctx, tx, func(rows *sql.Rows, f *failure) error {
+		return rows.Scan(&f.id, &f.message)
+	}, `SELECT r.id,coalesce((SELECT t.error_message FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id AND s.run_id=r.id
+  WHERE t.run_id=r.id AND t.status=ANY($2::text[]) AND t.error_message<>''
+  ORDER BY s.position,t.batch_index,t.ordinal LIMIT 1),r.error_message)
+ FROM exec_runs r WHERE r.environment_id=$3 AND r.id=ANY($1::text[])`, pq.Array(ids), pq.Array(unsuccessful), env)
+	for _, f := range failures {
+		items[kernel[f.id]].Reason = execution.FailureReason(f.message)
+	}
+	return err
 }

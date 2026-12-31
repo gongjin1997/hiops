@@ -59,7 +59,7 @@ func (s *Service) ListInventoryChanges(ctx context.Context, env, service, target
 				runs = append(runs, e.RunID)
 			}
 			return nil
-		}, `SELECT id,service_name,source_kind,run_id,stack_id,summary,actor,at,acknowledged_by,acknowledged_at`+filter+` ORDER BY at DESC,id DESC LIMIT $5 OFFSET $6`, env, target, service, reviewed, pg.PageSize, pg.Offset())
+		}, `SELECT id,service_name,source_kind,run_id,stack_id,summary,`+store.PersonName("actor")+`,at,`+store.PersonName("acknowledged_by")+`,acknowledged_at`+filter+` ORDER BY at DESC,id DESC LIMIT $5 OFFSET $6`, env, target, service, reviewed, pg.PageSize, pg.Offset())
 		if err != nil || len(runs) == 0 {
 			return err
 		}

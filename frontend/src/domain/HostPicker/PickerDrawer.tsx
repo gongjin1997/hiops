@@ -195,13 +195,22 @@ export function PickerDrawer({
     },
     {
       key: 'access',
+      phone: 'corner',
       title: T.access,
       width: 108,
       render: (_, h) => <AgentState host={h} />,
     },
     // 这一页都能选时，说明一列全是“—”，不占地方
     ...(rows.some((h) => note(h) !== msg.common.empty)
-      ? [{ key: 'note', title: T.cols.note, width: 88, render: (_: unknown, h: Host) => note(h) }]
+      ? [
+          {
+            key: 'note',
+            optional: true,
+            title: T.cols.note,
+            width: 88,
+            render: (_: unknown, h: Host) => note(h),
+          },
+        ]
       : []),
   ]
 

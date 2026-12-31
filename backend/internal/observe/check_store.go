@@ -197,8 +197,8 @@ func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, ver
 	return nil
 }
 
-const checkRunColumns = `id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at`
+var checkRunColumns = `id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+ total_items,passed_items,pass_rate,summary,` + store.PersonName("started_by") + `,started_at,finished_at`
 
 func scanRun(row interface{ Scan(...any) error }, run *CheckRun) error {
 	return row.Scan(&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,

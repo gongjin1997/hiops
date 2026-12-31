@@ -82,7 +82,7 @@ describe('监控列表页默认列精简与统一状态字典（DEF-FE-B2-08 / W
       screen.queryByRole('columnheader', { name: msg.monitor.alerts.cols.resolvedAt }),
     ).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(
       within(colList).getByRole('checkbox', { name: msg.monitor.alerts.cols.firstSeen }),

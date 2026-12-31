@@ -149,7 +149,7 @@ it.each(['succeeded', 'failed', 'running'])('待确认回执不按原始 %s 计�
   expect(taskStatus({ ...node, resultUncertain: false })).toBe(status)
 })
 
-it('同一任务只计一次，优先打开明确失败的任务，预览有限但总数不截断', () => {
+it('同一任务只计一次，优先打开明确失败的任务，失败的全部列出', () => {
   const rows = Array.from(
     { length: 100 },
     (_, i) =>
@@ -165,7 +165,8 @@ it('同一任务只计一次，优先打开明确失败的任务，预览有限�
     ['failed', 98],
   ])
   expect(stats.initialNode).toBe('t-2')
-  expect(stats.failures.map((task) => task.id)).toEqual(['t-2', 't-3', 't-4'])
+  expect(stats.failures).toHaveLength(98)
+  expect(stats.failures[0].id).toBe('t-2')
   expect(taskProgress(rows.slice(0, 2)).initialNode).toBe('t-0')
   expect(taskProgress([]).initialNode).toBeUndefined()
 })

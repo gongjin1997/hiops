@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment } from '@/lib/env'
@@ -23,7 +22,6 @@ import {
 } from '../api'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
 import {
-  Button,
   type Column,
   DataTable,
   Hint,
@@ -138,6 +136,7 @@ export function EnvironmentsPage() {
   const columns: Column<SystemEnvironment>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: E.cols.name,
       render: (_, r) => (
         <div className="flex flex-wrap items-center gap-2">
@@ -149,6 +148,7 @@ export function EnvironmentsPage() {
     },
     {
       key: 'class',
+      phone: 'corner',
       title: E.cols.class,
       width: 112,
       render: (_, r) => {
@@ -184,6 +184,7 @@ export function EnvironmentsPage() {
       : []),
     {
       key: 'desc',
+      optional: true,
       title: E.cols.description,
       render: (_, r) => r.description || msg.common.empty,
     },
@@ -227,20 +228,12 @@ export function EnvironmentsPage() {
         id="admin.environments"
         rowKey={(r) => r.id}
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(list, rows, {
+          name: (r) => r.name,
+        })}
         query={envs}
-        empty={
-          list.filtered
-            ? {
-                title: E.noMatch,
-                action: (
-                  <Button variant="outline" size="sm" onClick={list.reset}>
-                    {msg.common.reset}
-                  </Button>
-                ),
-              }
-            : { title: E.emptyTitle, description: E.emptyDesc }
-        }
+        noMatch={list.filtered && { title: E.noMatch, onClear: list.reset }}
+        empty={{ title: E.emptyTitle, description: E.emptyDesc }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: E.search },
           filters: [
@@ -260,12 +253,10 @@ export function EnvironmentsPage() {
             if (canReadLoad) void metrics.refetch()
           },
           refreshing: envs.isFetching || metrics.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}>
-              <Plus aria-hidden />
-              {E.create}
-            </Button>
-          ),
+          create: canWrite && {
+            label: E.create,
+            onClick: () => setDrawer({ open: true, editing: null }),
+          },
         }}
       />
       <EnvEditDrawer

@@ -28,6 +28,7 @@ func init() {
 			"GET /environments/{environment}/schedules/{schedule}": {QueryParameters: historyParams()},
 			"GET /environments/{environment}/schedules": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "q", "按计划或模板名称搜索", false),
+				openapi.StringParameter("query", "sort", "排序字段 name 或 nextRunAt，前面加 - 从大到小，不传按原来的顺序", false),
 				{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 				{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 20}},
 			}},

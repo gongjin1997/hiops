@@ -96,7 +96,7 @@ const select = (...files: File[]) =>
   fireEvent.drop(drawer().getByRole('button', { name: '拖入文件，或点击选择' }), {
     dataTransfer: { types: ['Files'], files },
   })
-const submit = () => fireEvent.click(drawer().getByRole('button', { name: '上传软件包' }))
+const submit = () => fireEvent.click(drawer().getByRole('button', { name: '上传' }))
 const action = (name: string) =>
   fireEvent.click(drawer().getByRole('button', { name: name + ' demo.bin' }))
 const input = (label: string, value: string) =>

@@ -96,13 +96,7 @@ export function ScheduleDetails(props: ScheduleDetailsProps) {
   const [plans, setPlans] = useState([row.id])
   const selected = plans[plans.length - 1]
   return (
-    <Drawer
-      open
-      size={960}
-      title={row.name}
-      onClose={props.onClose}
-      bodyClassName="flex flex-col overflow-hidden p-0"
-    >
+    <Drawer open size={960} title={row.name} onClose={props.onClose} flush>
       <SubTabs
         aria-label={row.name}
         items={[
@@ -201,6 +195,7 @@ function Plan({
     },
     {
       key: 'msg',
+      optional: true,
       title: S.occCols.reason,
       ellipsis: true,
       render: (_, r) => {
@@ -248,7 +243,7 @@ function Plan({
   return (
     <>
       {(historical || previous) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-2 max-md:px-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-6 py-2 max-md:px-4">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {historical ? <Tag>{S.previousPlan}</Tag> : <Tag>{S.currentPlan}</Tag>}
             {page && (
@@ -311,7 +306,7 @@ function Plan({
       ) : !page ? (
         <Loading />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-5 max-md:p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5 max-md:p-4">
           <DescriptionList
             columns={2}
             items={[

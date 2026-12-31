@@ -113,7 +113,6 @@ export function Services({ env, host }: { env: string; host: Host }) {
   return (
     <DataTable<InstalledService>
       variant="bare"
-      noFoot
       rowKey={(r) => `${r.nodeId}:${r.application}:${r.releaseId}`}
       columns={columns}
       data={services.data}

@@ -142,7 +142,7 @@ describe('运维总览按环境授权', () => {
   })
   it.each([
     [false, '本环境还没有部署记录'],
-    [true, '暂无可核实开始时间的部署'],
+    [true, '没有可核实开始时间的部署'],
   ] as const)('按可见堆栈呈现空状态 %s', async (hasDeployments, label) => {
     mount([stackRead, 'deploy.template:read', 'deploy.stack:execute'], () =>
       Response.json({ envId: env, hasDeployments, items: [] }),

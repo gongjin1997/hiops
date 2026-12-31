@@ -11,6 +11,7 @@ const columns: Column<Change>[] = [
   { key: 'service', title: V.diffCols.service, dataIndex: 'service' },
   {
     key: 'change',
+    phone: 'corner',
     title: V.diffCols.action,
     width: 110,
     render: (_, row) => (

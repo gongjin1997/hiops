@@ -4,7 +4,6 @@ import T from '../incidentMessages.json'
 import { hueOf } from '@/lib/kind'
 import { useLocation } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -21,7 +20,6 @@ import { CheckAccountField, CheckScriptField } from '../checks/ScriptCheckInputs
 import { initialCheck } from '../checks/definition'
 import L from '../checks/messages.json'
 import {
-  Button,
   type Column,
   ConfirmProvider,
   DataTable,
@@ -112,7 +110,6 @@ function EnvironmentChecks({
   const catalog = canRead && !link.open && nav.data?.permissions.includes('delivery.project:read')
   // Resolve a link against the environment's full list, before filtering and pagination.
   const items = checks.error || checks.isPlaceholderData ? undefined : checks.data?.items
-  const emptyList = Array.isArray(items) && !items.length && !list.filtered
   const { rows: definitions, byId } = useMemo(() => indexChecks(env, items), [env, items])
 
   const notifications = useNotificationBinding(
@@ -169,6 +166,7 @@ function EnvironmentChecks({
   const columns: Column<CheckDefinition>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: C.cols.name,
       render: (_, r) =>
         canRead ? (
@@ -214,6 +212,7 @@ function EnvironmentChecks({
     },
     {
       key: 'verdict',
+      phone: 'corner',
       title: C.cols.verdict,
       width: 96,
       render: (_, r) => <Status domain="checkVerdict" value={r.lastVerdict || 'pending'} />,
@@ -227,6 +226,7 @@ function EnvironmentChecks({
     },
     {
       key: 'lastRun',
+      sort: '-lastRunAt',
       title: C.cols.lastRun,
       width: TIME_WIDTH,
       showFrom: 1080,
@@ -321,32 +321,22 @@ function EnvironmentChecks({
             notifications.refresh()
           },
           refreshing: checks.isFetching,
-          actions: (
-            <>
-              {catalog && (
-                <NameLink to={serviceHref(env, undefined, 'checks')}>{T.delivery}</NameLink>
-              )}
-              {editable && !emptyList && (
-                <Button onClick={() => setDrawer({})}>
-                  <Plus aria-hidden />
-                  {C.create}
-                </Button>
-              )}
-            </>
+          actions: catalog && (
+            <NameLink to={serviceHref(env, undefined, 'checks')}>{T.delivery}</NameLink>
           ),
+          create: editable && { label: C.create, onClick: () => setDrawer({}) },
         }}
         notice={notifications.feedback}
         columns={columns}
         rowKey={(r) => r.id}
-        {...localPage(list, items ? rows : undefined)}
+        {...localPage(list, items ? rows : undefined, {
+          name: (r) => r.name,
+          lastRunAt: (r) => r.lastRunAt,
+        })}
         query={link.open && checks.error ? { ...checks, error: null } : checks}
         empty={{
           title: C.emptyTitle,
           description: C.emptyDesc,
-          action:
-            editable && emptyList ? (
-              <Button onClick={() => setDrawer({})}>{C.create}</Button>
-            ) : undefined,
         }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['monitor.checks']}

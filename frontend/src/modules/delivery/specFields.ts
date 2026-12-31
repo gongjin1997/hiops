@@ -85,6 +85,14 @@ export function writeSpec(original: Spec, values: SpecValues) {
   return { spec, errors, changed }
 }
 
+/** 单位在界面上的写法，编辑和摘要同一套 */
+export const UNIT_NAMES: Record<string, string> = {
+  m: P.unitMilli,
+  core: P.unitCore,
+  Mi: 'MiB',
+  Gi: 'GiB',
+}
+
 // Count in the submitted unit. Multiplying decimal strings avoids rounding a
 // fractional core or MiB amount before summing a service's replicas.
 function total(value: string, replicas: number) {
@@ -95,7 +103,7 @@ function total(value: string, replicas: number) {
   const amount = fraction
     ? (n.slice(0, -fraction.length) + '.' + n.slice(-fraction.length)).replace(/\.?0+$/, '')
     : n
-  return amount + (m[3] ?? L.cores)
+  return amount + ' ' + UNIT_NAMES[m[3] ?? 'core']
 }
 
 export function resourceSummary(spec: Record<string, unknown> | undefined, replicas = 1) {

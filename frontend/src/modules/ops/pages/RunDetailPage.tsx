@@ -35,7 +35,7 @@ import {
   DescriptionList,
   ErrorState,
   LOADED,
-  Loading,
+  PageLoading,
   LogPane,
   Mono,
   NameLink,
@@ -59,6 +59,7 @@ import {
   StatusTag,
   Tag,
   Time,
+  toldFailures,
   useConfirm,
 } from '@/kit'
 
@@ -178,19 +179,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   }, [modal, modalValid])
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !run) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -201,10 +190,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const { active, unresolved, parts, failureCount, failures } = targetProgress(
-    collecting ? [] : steps,
-    picked,
-  )
+  const { active, unresolved, parts, failures } = targetProgress(collecting ? [] : steps, picked)
   if (picked && active?.target.id !== picked) {
     return (
       <Notice
@@ -299,12 +285,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
       {unresolved && !decisions.length && (
         <Notice type="warning">{run.owner ? D.managedPending : D.unconfirmedHint}</Notice>
       )}
-      <FailureNotice
-        message={run.errorMessage}
-        total={failureCount}
-        items={failures}
-        onSelect={setPicked}
-      />
+      <FailureNotice message={run.errorMessage} items={failures} onSelect={setPicked} />
     </>
   )
 
@@ -334,7 +315,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                   label: D.facts.kind,
                   value: <Tag hue={hueOf('execution', run.kind)}>{kindOf(run)}</Tag>,
                 },
-                { label: D.facts.actor, value: <Person name={run.actor} /> },
+                { label: D.facts.actor, value: <Person name={run.actorName || run.actor} /> },
                 { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
                 { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
                 { label: D.facts.runId, value: <CopyText value={run.id} /> },
@@ -371,7 +352,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 rows={rows}
                 controls={(r) => {
                   const actions = settle(r, r.stepId, false)
-                  return actions.length ? <RowActions actions={actions} /> : msg.common.empty
+                  return <RowActions actions={actions} />
                 }}
               />
             </PaneSection>
@@ -383,6 +364,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 {active && (
                   <TargetFacts
                     target={active.target}
+                    told={toldFailures(failures).has(active.target.id)}
                     step={steps.length > 1 ? active.step : undefined}
                   />
                 )}
@@ -457,7 +439,6 @@ const legendOrder: Tone[] = ['success', 'processing', 'warning', 'error', 'neutr
 
 function targetProgress(steps: KernelRunStep[], picked?: string) {
   const groups = new Map<string, SegmentPart>()
-  let failureCount = 0
   const failures: FailureItem[] = []
   let unresolved = false
   let active: Located | undefined
@@ -470,15 +451,11 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
       else groups.set(label, { tone, label, count: 1 })
 
       if (tone === 'error') {
-        failureCount++
-        if (failures.length < 3) {
-          failures.push({
-            id: target.id,
-            name:
-              steps.length > 1 ? `${step.name} · ${formatTarget(target)}` : formatTarget(target),
-            reason: target.errorMessage,
-          })
-        }
+        failures.push({
+          id: target.id,
+          name: steps.length > 1 ? `${step.name} · ${formatTarget(target)}` : formatTarget(target),
+          reason: target.errorReason || target.errorMessage,
+        })
       }
 
       const pending = needsResolution(target.status)
@@ -493,7 +470,7 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
   const parts = [...groups.values()].sort(
     (a, b) => legendOrder.indexOf(a.tone) - legendOrder.indexOf(b.tone),
   )
-  return { active, unresolved, parts, failureCount, failures }
+  return { active, unresolved, parts, failures }
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */
@@ -508,7 +485,7 @@ function outputOf(target: KernelRunTarget | undefined) {
   if (!out || typeof out !== 'object') return { text: '', exitCode: undefined }
   const { message, exitCode } = out as { message?: unknown; exitCode?: unknown }
   return {
-    text: typeof message === 'string' ? message : '',
+    text: typeof message === 'string' ? message.trimEnd() : '',
     exitCode: typeof exitCode === 'number' ? exitCode : undefined,
   }
 }
@@ -561,7 +538,7 @@ function TargetList({
             >
               {steps.length > 1 ? st.name : `${D.targetsTitle} · ${total}`}
             </SectionTitle>
-            <div className="-mx-5 max-md:-mx-4">
+            <div className="-mx-4">
               <DataTable<KernelRunTarget>
                 variant="bare"
                 noFoot
@@ -585,24 +562,36 @@ function TargetList({
   )
 }
 
-/** 所选目标的状态、退出码、尝试和说明，排成一行，把高度留给下面的输出；目标名在左栏高亮、在输出的工具条里写着，这里不重复。 */
-function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelRunStep }) {
-  const { exitCode } = outputOf(target)
+/**
+ * 所选目标的状态、尝试和说明，排成一行，把高度留给下面的输出；目标名在左栏高亮、在输出的工具条里写着，这里不重复。
+ * 退出码写在输出的末尾；told 是原因已经写在上面的失败提示里。
+ */
+function TargetFacts({
+  target,
+  step,
+  told,
+}: {
+  target: KernelRunTarget
+  step?: KernelRunStep
+  told: boolean
+}) {
   const kind = target.targetKind
   return (
     <DescriptionList
       layout="inline"
       items={[
         { label: D.targetCols.status, value: <Status domain="execution" value={target.status} /> },
-        exitCode !== undefined && { label: D.targetCols.exitCode, value: exitCode },
         { label: D.targetCols.attempts, value: `${target.attemptCount}/${target.maxAttempts}` },
         kind !== 'host' && {
           label: D.targetCols.kind,
           value: labelOf(msg.common.targetKinds, kind, 'ops.targetKind'),
         },
         !!step && { label: D.targetCols.step, value: step.name },
-        // 上面的失败提示一行放不下时省略，完整的原因在这里
-        !!target.errorMessage && { label: D.targetCols.message, value: target.errorMessage },
+        !!target.errorMessage &&
+          !told && {
+            label: D.targetCols.message,
+            value: target.errorReason || target.errorMessage,
+          },
       ]}
     />
   )
@@ -611,13 +600,22 @@ function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelR
 /** 所选目标的输出（节点回报的标准输出和错误），到终态后最后一行写退出码。 */
 function TargetOutput({ runId, target }: { runId: string; target?: KernelRunTarget }) {
   const { text, exitCode } = outputOf(target)
-  const running = !!target && statusTone('execution', target.status) === 'processing'
+  // 排队的也还没有结果
+  const running =
+    !!target &&
+    (target.status === 'queued' || statusTone('execution', target.status) === 'processing')
   return (
     <LogViewer
       lines={text ? toLogLines(text) : []}
       running={running}
-      endNote={!running && exitCode !== undefined ? D.exitCode(exitCode) : undefined}
-      empty={running ? D.outputRunning : D.noOutput}
+      endNote={text && !running && exitCode !== undefined ? D.exitCode(exitCode) : undefined}
+      empty={
+        running
+          ? D.outputRunning
+          : exitCode === undefined
+            ? D.noOutput
+            : D.noOutput + msg.common.titleSep + D.exitCode(exitCode)
+      }
       filename={`run-${runId}-${target?.targetKey ?? 'target'}.log`}
       ariaLabel={D.outputTitle}
       title={

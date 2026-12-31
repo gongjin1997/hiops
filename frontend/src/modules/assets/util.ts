@@ -23,7 +23,7 @@ export function isValidIpAddress(raw: string): boolean {
 export function formatMemoryBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''
   const gib = bytes / (1024 * 1024 * 1024)
-  if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 0 : 1)} GiB`
+  if (gib >= 1) return `${Number(gib.toFixed(gib >= 10 ? 0 : 1))} GiB`
   return `${Math.round(bytes / (1024 * 1024))} MiB`
 }
 

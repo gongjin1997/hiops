@@ -27,11 +27,11 @@ const original = {
 const prefix = 'bindings[0].spec.'
 it('实例总量按原始单位精确计算，不展示扩展值', () => {
   const text = resourceSummary({ cpu: '0.100000000000000001', memory: '0.05Gi', ext: 'hidden' }, 3)
-  expect(text).toContain('0.300000000000000003核')
-  expect(text).toContain('0.15Gi')
+  expect(text).toContain('0.300000000000000003 核')
+  expect(text).toContain('0.15 GiB')
   expect(text).not.toContain('hidden')
   expect(resourceSummary({ cpu: '500m', memoryLimit: '512Mi' }, 4)).toBe(
-    'CPU 申请 2000m · 内存限制 2048Mi',
+    'CPU 申请 2000 毫核 · 内存限制 2048 MiB',
   )
   expect(resourceSummary({}, 3)).toBe('')
 })
@@ -67,7 +67,7 @@ it('规格修订只带入本环境、本产品和本服务的公开资源记录'
   expect(revisions).toEqual([
     { id: row.id, createdAt: row.createdAt, replicas: 3, spec: { cpu: '375m' } },
   ])
-  expect(revisionLabel(row.newValue)).toContain('375m')
+  expect(revisionLabel(row.newValue)).toContain('375 毫核')
 })
 
 const cols = ['cpu', 'cpuLimit', 'memory', 'memoryLimit']

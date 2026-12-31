@@ -35,7 +35,7 @@ it('现场时区显示并保存已有证书，只读用户没有登记或编辑�
   page.client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
   fireEvent.click(await screen.findByRole('button', { name: msg.common.edit }))
   const dialog = await screen.findByRole('dialog')
-  expect(within(dialog).getByText(P.editCert)).toBeTruthy()
+  expect(within(dialog).getByText(P.editCert(cert.name))).toBeTruthy()
   expect((fieldEl('expiresAt', dialog) as HTMLInputElement).value).toBe('2030-02-01 09:02:03')
   fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
   await waitFor(() => expect(page.writes()).toHaveLength(1))

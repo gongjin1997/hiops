@@ -21,14 +21,18 @@ const permissions = ['ops.record:read', 'ops.script:write', 'system.integration:
 function mount(
   write?: (body: Record<string, unknown>) => Response | Promise<Response>,
   read = () => Response.json({ items: [] }),
+  list?: { permissions: string[]; items: unknown[] },
 ) {
   const posts: Record<string, unknown>[] = []
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
   client.setQueryData(envKeys.list, [{ id: 'a', name: '甲区' }])
-  client.setQueryData(authKeys.navigation('a'), { permissions })
-  client.setQueryData(deliveryKeys.versionPage('a'), { items: [], total: 0 })
+  client.setQueryData(authKeys.navigation('a'), { permissions: list?.permissions ?? permissions })
+  client.setQueryData(deliveryKeys.versionPage('a'), {
+    items: list?.items ?? [],
+    total: list?.items.length ?? 0,
+  })
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const u = new URL(path, 'http://localhost')
     if (u.pathname === '/api/v1/system/product-versions/sources') return read()
@@ -346,4 +350,19 @@ it('提交进行中禁止右上角关闭并保持对话框打开', async () => {
 
   finish(Response.json({ id: 'v-ok', version: '1.0.0' }, { status: 201 }))
   await expectImported('v-ok')
+})
+
+it('有工程读写权限时可以从可用版本直接部署，停用版本与只读用户没有入口', () => {
+  const ready = { id: 'pv-1', product: 'erp', version: '1.0', serviceCount: 2 }
+  const items = [ready, { ...ready, id: 'pv-2', version: '2.0', disabledAt: 'now' }]
+  mount(undefined, undefined, {
+    permissions: ['delivery.project:read', 'delivery.project:write'],
+    items,
+  })
+  const start = screen.getByRole('link', { name: msg.delivery.create.deployVersion })
+  expect(start.getAttribute('href')).toBe('/console/env/a/delivery/projects/new?versionId=pv-1')
+  expect(screen.queryByRole('button', { name: V.import })).toBeNull()
+  cleanup()
+  mount(undefined, undefined, { permissions: ['delivery.project:read'], items })
+  expect(screen.queryByRole('link', { name: msg.delivery.create.deployVersion })).toBeNull()
 })

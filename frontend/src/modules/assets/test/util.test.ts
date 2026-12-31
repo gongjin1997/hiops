@@ -28,7 +28,7 @@ describe('assets/util', () => {
   it('formats memory bytes and status tones', () => {
     expect(formatMemoryBytes(undefined)).toBe('')
     expect(formatMemoryBytes(512 * 1024 * 1024)).toBe('512 MiB')
-    expect(formatMemoryBytes(4 * 1024 * 1024 * 1024)).toBe('4.0 GiB')
+    expect(formatMemoryBytes(4 * 1024 * 1024 * 1024)).toBe('4 GiB')
     expect(formatMemoryBytes(32 * 1024 * 1024 * 1024)).toBe('32 GiB')
 
     expect(statusOf('hostLifecycle', 'active').tone).toBe('success')

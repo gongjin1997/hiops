@@ -9,7 +9,7 @@ import { TimeSeries } from '@/domain/Chart/TimeSeries'
 import { executionTrend, failedTile, useExecutionOverview } from '@/lib/executions/overview'
 import { useMe, useNavigation, usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatNumber } from '@/lib/format'
+import { formatMs, formatNumber } from '@/lib/format'
 import { labelOf } from '@/lib/status'
 import { useCheckMetrics, useTelemetry } from '../api'
 import type { TelemetryRoute, VersionDistributionItem } from '@/api/schema'
@@ -155,7 +155,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       title: K.routeCols.averageMs,
       width: 84,
       align: 'right',
-      render: (_, r) => K.ms(Math.round(r.averageMs)),
+      render: (_, r) => formatMs(r.averageMs),
     },
     {
       key: 'max',
@@ -163,7 +163,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       width: 88,
       align: 'right',
       defaultHidden: true,
-      render: (_, r) => K.ms(Math.round(r.maxMs)),
+      render: (_, r) => formatMs(r.maxMs),
     },
   ]
 
@@ -216,6 +216,9 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
     (bm?.failedPrecheckCount ?? 0)
   const queueTotal = (bm?.pendingExecutions ?? 0) + (bm?.runningExecutions ?? 0)
   const openAlerts = bm?.openIncidentsCount ?? 0
+  // 数字没有时，补充行只在读取失败时写原因
+  const missing = overview.error ? msg.common.errors.readFailed : msg.common.empty
+  const callsMissing = telemetry.error ? msg.common.errors.readFailed : msg.common.empty
 
   return (
     <>
@@ -228,21 +231,19 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               : msg.common.empty
           }
           sub={
-            ov
-              ? `${formatNumber(ov.online)} / ${formatNumber(ov.nodes)} ${K.unitNode}`
-              : msg.common.empty
+            ov ? `${formatNumber(ov.online)} / ${formatNumber(ov.nodes)} ${K.unitNode}` : missing
           }
           to={perms.has('node.agent:read') ? envHref(env, 'assets/nodes') : undefined}
         />
         <StatTile
           {...failed}
-          label={jobs ? T.failedJobs : T.failedRuns}
+          label={ov && !jobs ? T.failedRuns : T.failedJobs}
           to={jobs && failed.to ? failed.to + '&type=ops_job' : failed.to}
           sub={
             delta !== undefined ? (
               <Trend bad={delta > 0}>{msg.home.stats.failedCompare(delta)}</Trend>
             ) : (
-              msg.common.empty
+              missing
             )
           }
         />
@@ -253,7 +254,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               ? `${formatNumber(Math.round((totals.errors * 10000) / totals.calls) / 100)}%`
               : msg.common.empty
           }
-          sub={totals ? K.errorSub(K.hoursOptions[String(hours)], totals.errors) : msg.common.empty}
+          sub={totals ? K.errorSub(K.hoursOptions[String(hours)], totals.errors) : callsMissing}
           to={envHref(env, 'monitor/alerts?kind=api')}
         />
         <StatTile
@@ -272,7 +273,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 {K.queueSub(bm.runningExecutions, bm.pendingExecutions)}
               </span>
             ) : (
-              msg.common.empty
+              missing
             )
           }
         />
@@ -298,7 +299,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 )
               )
             ) : (
-              msg.common.empty
+              missing
             )
           }
         />
@@ -306,7 +307,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           label={K.statAlerts}
           value={bm ? formatNumber(openAlerts) : msg.common.empty}
           unit={K.unitCount}
-          sub={bm ? openAlerts ? <Trend bad>{T.activeScope}</Trend> : T.noActive : msg.common.empty}
+          sub={bm ? (openAlerts ? T.activeScope : T.noActive) : missing}
           to={envHref(env, 'monitor/alerts?state=active')}
         />
       </StatRow>
@@ -411,7 +412,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           <Panel
             height="fit"
             padding="none"
-            title={jobs ? T.daily : K.chartReleaseTitle}
+            title={ov && !jobs ? K.chartReleaseTitle : T.daily}
             extra={
               <div className="flex flex-wrap items-center gap-1">
                 {jobs && (

@@ -228,10 +228,10 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
   return (
     <FormDrawer
       open
-      title={archive ? t.archive : P.uploadTitle}
+      title={archive ? t.archive : P.upload}
       dirty={metadata.dirty || !!ready || !!row}
       size={480}
-      submitText={archive ? t.archive : P.upload}
+      submitText={archive ? t.archive : msg.common.upload}
       cancelText={msg.common.cancel}
       readOnly={!!row && !ready}
       onClose={onClose}

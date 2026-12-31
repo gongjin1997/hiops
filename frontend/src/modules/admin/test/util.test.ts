@@ -5,7 +5,6 @@ import {
   accountDisplayStatus,
   accountPasswordTag,
   computeTokenHealth,
-  formatBytes,
   isMemberLevel,
   memberLevels,
   parseLineList,
@@ -19,7 +18,7 @@ describe('系统管理辅助函数', () => {
       expect(isMemberLevel(value)).toBe(false)
   })
 
-  it('账号状态：锁定期内显示已锁定，临时密码过期优先于须改密，已停用不加须改密', () => {
+  it('账号状态：锁定期内显示已锁定，临时密码过期优先于须改密，待设密码和已停用不加须改密', () => {
     const now = Date.UTC(2026, 11, 12, 0, 0, 0)
     const later = new Date(now + 3600_000).toISOString()
     const earlier = new Date(now - 60_000).toISOString()
@@ -42,7 +41,7 @@ describe('系统管理辅助函数', () => {
         now,
       ),
     ).toBe('mustChange')
-    expect(accountPasswordTag({ status: 'pending' }, now)).toBe('mustChange')
+    expect(accountPasswordTag({ status: 'pending' }, now)).toBeNull()
     expect(accountPasswordTag({ status: 'disabled', mustChangePassword: true }, now)).toBeNull()
     expect(accountPasswordTag({ status: 'active' }, now)).toBeNull()
   })
@@ -70,12 +69,5 @@ describe('系统管理辅助函数', () => {
       '10.0.0.2',
       'example.com',
     ])
-  })
-
-  it('字节数格式化清晰准确', () => {
-    expect(formatBytes(0)).toBe('0 B')
-    expect(formatBytes(512)).toBe('512 B')
-    expect(formatBytes(2048)).toBe('2.0 KiB')
-    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MiB')
   })
 })

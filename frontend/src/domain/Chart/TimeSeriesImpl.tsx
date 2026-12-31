@@ -6,6 +6,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { SVGRenderer } from 'echarts/renderers'
 import { EMPTY, formatNumber } from '@/lib/format'
 import { FONT, useColors } from '@/lib/palette'
+import { axisUnit, hourTicks, tickWidth } from './axis'
 
 echarts.use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 
@@ -57,14 +58,17 @@ export default function TimeSeriesImpl({
     const axisText = { color: color('muted-foreground'), fontSize: 12, fontFamily: FONT }
     const shown = series.slice(0, 8)
     const split = shown.some((sr) => sr.lower)
-    const top = shown.length > 1 ? 36 : 16
-    const side = { left: 8, right: 16, containLabel: true }
+    const top = (shown.length > 1 ? 36 : 16) + (unit ? 12 : 0)
+    const side = {
+      left: tickWidth(shown.flatMap((sr) => sr.data)) + 12,
+      right: 16,
+    }
     const xAxis = {
       type: 'category' as const,
       data: x,
       axisLine: { lineStyle: { color: color('border-strong') } },
       axisTick: { show: false },
-      axisLabel: { ...axisText, formatter: axisTime },
+      axisLabel: { ...axisText, formatter: axisTime, ...hourTicks(x) },
     }
     const yAxis = {
       type: 'value' as const,
@@ -76,20 +80,21 @@ export default function TimeSeriesImpl({
       // 图矮的时候刻度会挤在一起，放不下的不画
       axisLabel: {
         ...axisText,
-        formatter: unit ? `{value} ${unit}` : '{value}',
+        formatter: (v: number) => formatNumber(v),
         hideOverlap: true,
       },
     }
+    const unitTop = axisUnit(unit, axisText)
     chart.setOption({
       animation: false,
       aria: { enabled: true, label: { description: ariaLabel } },
       color: PALETTE.map((name) => color(name)),
       grid: split
         ? [
-            { ...side, top, bottom: '46%' },
-            { ...side, top: '62%', bottom: 8 },
+            { ...side, top, bottom: '49%' },
+            { ...side, top: '64%', bottom: 28 },
           ]
-        : { ...side, top, bottom: 8 },
+        : { ...side, top, bottom: 28 },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       legend:
         shown.length > 1
@@ -117,7 +122,12 @@ export default function TimeSeriesImpl({
             { ...xAxis, gridIndex: 1 },
           ]
         : xAxis,
-      yAxis: split ? [yAxis, { ...yAxis, gridIndex: 1, minInterval: 1, splitNumber: 1 }] : yAxis,
+      yAxis: split
+        ? [
+            { ...yAxis, ...unitTop },
+            { ...yAxis, gridIndex: 1, minInterval: 1, splitNumber: 1 },
+          ]
+        : { ...yAxis, ...unitTop },
       series: shown.map((sr) => {
         const alone = shown.filter((other) => !!other.lower === !!sr.lower).length === 1
         const lone = kind === 'line' ? lonePoints(sr.data) : []

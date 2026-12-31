@@ -17,6 +17,7 @@ export type HomeExecution = Pick<
   | 'name'
   | 'object'
   | 'status'
+  | 'reason'
   | 'startedAt'
   | 'stackId'
 >

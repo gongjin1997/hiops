@@ -2,7 +2,7 @@
 // 新建和编辑配置项是盖在列表上的对话框（config/items/new、config/items/{id}/edit）；一次录入很多用“批量粘贴”。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ClipboardPaste, Plus } from 'lucide-react'
+import { ClipboardPaste } from 'lucide-react'
 import type { ConfigItem, ConfigLabel, ConfigLabelInput } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
@@ -61,6 +61,7 @@ export function ConfigCenterPage() {
       : { labelId: list.filters.label }),
     page: list.page,
     pageSize: list.pageSize,
+    sort: list.sorting.value,
   }
   const items = useQuery({
     queryKey: [...configCenterKey(env), 'items', query],
@@ -95,6 +96,7 @@ export function ConfigCenterPage() {
   const columns = compact<Column<ConfigItem>>([
     {
       key: 'key',
+      sort: 'key',
       title: T.items.cols.key,
       width: 224,
       ellipsis: true,
@@ -126,6 +128,7 @@ export function ConfigCenterPage() {
     },
     {
       key: 'description',
+      optional: true,
       title: T.groups.cols.description,
       width: 160,
       ellipsis: true,
@@ -141,6 +144,7 @@ export function ConfigCenterPage() {
     },
     {
       key: 'updatedAt',
+      sort: '-updatedAt',
       title: T.items.cols.updatedAt,
       width: TIME_WIDTH,
       showFrom: 900,
@@ -236,6 +240,7 @@ export function ConfigCenterPage() {
           page={list.page}
           pageSize={list.pageSize}
           onPageChange={list.setPage}
+          sort={list.sorting}
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
@@ -253,21 +258,16 @@ export function ConfigCenterPage() {
             },
             refreshing: items.isFetching,
             actions: canWrite && (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  disabled={!validScope}
-                  onClick={() => setPasting(scopeKey)}
-                >
-                  <ClipboardPaste aria-hidden />
-                  {T.paste.action}
-                </Button>
-                <Button disabled={!validScope} onClick={createItem}>
-                  <Plus aria-hidden />
-                  {T.items.create}
-                </Button>
-              </div>
+              <Button variant="outline" disabled={!validScope} onClick={() => setPasting(scopeKey)}>
+                <ClipboardPaste aria-hidden />
+                {T.paste.action}
+              </Button>
             ),
+            create: canWrite && {
+              label: T.items.create,
+              disabled: !validScope,
+              onClick: createItem,
+            },
           }}
         />
       </SplitPanel>

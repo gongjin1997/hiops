@@ -14,9 +14,10 @@ import { Hint, NameLink, Time } from '@/kit'
 import { useCheckRuns, type Incident } from './api'
 import T from './incidentMessages.json'
 
-export function episodeDuration(item: Incident) {
-  return formatDuration(secondsBetween(item.firstSeen, item.sourceResolvedAt))
-}
+export const episodeSeconds = (item: Incident) =>
+  secondsBetween(item.firstSeen, item.sourceResolvedAt)
+
+export const episodeDuration = (item: Incident) => formatDuration(episodeSeconds(item))
 
 export function incidentHref(env: string, item: Incident, has: (key: string) => boolean) {
   const id = item.sourceId

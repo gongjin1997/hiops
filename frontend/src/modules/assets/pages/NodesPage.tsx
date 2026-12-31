@@ -1,7 +1,6 @@
 // 执行节点（页面设计「执行节点」，列表模式）：本环境的 hiops-agent 节点，表格和蜂窝两种视图。
 // 巡检从工具栏进入，是单独的页面，不分页签（D54）。
 import { useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
   Button,
@@ -63,11 +62,18 @@ function NodeList({ env }: { env: string }) {
   const columns: Column<AgentNode>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: A.cols.name,
       ellipsis: true,
       render: (_, r) => <NameLink to={href(r.id)}>{r.name}</NameLink>,
     },
-    { key: 'addr', title: A.cols.address, width: 136, render: (_, r) => <Mono>{r.address}</Mono> },
+    {
+      key: 'addr',
+      sort: 'address',
+      title: A.cols.address,
+      width: 136,
+      render: (_, r) => <Mono>{r.address}</Mono>,
+    },
     {
       key: 'st',
       title: A.cols.status,
@@ -84,6 +90,7 @@ function NodeList({ env }: { env: string }) {
     },
     {
       key: 'seen',
+      sort: '-lastSeen',
       title: A.cols.seen,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.lastSeen} />,
@@ -125,24 +132,15 @@ function NodeList({ env }: { env: string }) {
     onRefresh: () => void nodes.refetch(),
     refreshing: nodes.isFetching,
     tools,
-    actions: (
-      <>
-        {can.has('node.inspect:execute') && (
-          <Button
-            variant="outline"
-            onClick={() => navigate(envHref(env, 'assets/nodes/inspection'))}
-          >
-            {N.inspection.title}
-          </Button>
-        )}
-        {actions.canWrite && (
-          <Button onClick={() => setEnroll(true)}>
-            <Plus aria-hidden />
-            {msg.assets.hosts.enroll}
-          </Button>
-        )}
-      </>
+    actions: can.has('node.inspect:execute') && (
+      <Button variant="outline" onClick={() => navigate(envHref(env, 'assets/nodes/inspection'))}>
+        {N.inspection.title}
+      </Button>
     ),
+    create: actions.canWrite && {
+      label: msg.assets.hosts.enroll,
+      onClick: () => setEnroll(true),
+    },
   }
 
   return (
@@ -162,7 +160,11 @@ function NodeList({ env }: { env: string }) {
           toolbar={toolbar}
           rowKey={(r) => r.id}
           columns={columns}
-          {...localPage(list, rows)}
+          {...localPage(list, rows, {
+            name: (r) => r.name,
+            address: (r) => r.address,
+            lastSeen: (r) => r.lastSeen,
+          })}
           query={nodes}
           empty={{ title: A.empty, description: A.emptyDesc }}
           noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}

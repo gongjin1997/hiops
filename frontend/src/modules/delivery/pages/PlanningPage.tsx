@@ -77,7 +77,12 @@ function ParamHistory({ env }: { env: string }) {
         r.serviceName ||
         (r.scope === 'environment' ? P.tabs.environment : r.scope || msg.common.empty),
     },
-    { key: 'k', title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
+    {
+      key: 'k',
+      phone: 'title',
+      title: P.historyCols.key,
+      render: (_, r) => <Mono>{r.paramKey}</Mono>,
+    },
     {
       key: 'act',
       title: P.historyCols.action,

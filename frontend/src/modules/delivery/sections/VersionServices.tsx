@@ -31,6 +31,7 @@ import {
   DataTable,
   DescriptionList,
   EmptyState,
+  Duration,
   Mono,
   NameLink,
   LOADED,
@@ -203,7 +204,7 @@ function Services({
                 container && { label: C.facts.replicas, value: String(r.defaultReplicas) },
                 r.deployMode !== 'none' && {
                   label: C.facts.timeout,
-                  value: C.seconds(r.deployTimeoutSeconds),
+                  value: <Duration seconds={r.deployTimeoutSeconds} />,
                 },
               ]}
             />

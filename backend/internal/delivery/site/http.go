@@ -225,7 +225,7 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 	}
 	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("environment"), versionID, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "尚未执行部署前预检", nil)
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "还没有做部署前检查", nil)
 		return
 	}
 	if err != nil {

@@ -106,6 +106,7 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
  id text PRIMARY KEY,product text,name text,version text,
  description text,manifest_sha256 text,upgrade_from text[],signed_verified boolean,signature_alg text,
  created_by text,created_at timestamptz,status text,disabled_at timestamptz);
+ CREATE TABLE iam_users(id text,name text,username text);
  CREATE TABLE delivery_version_services(version_id text);
  INSERT INTO delivery_product_versions
  SELECT 'p'||lpad(n::text,3,'0'),'same','product',n::text,'','digest',ARRAY[]::text[],false,'','',

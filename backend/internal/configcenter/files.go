@@ -40,6 +40,7 @@ func init() {
 			openapi.StringParameter("query", "labelId", "匹配标签编号", false),
 			openapi.StringParameter("query", "sensitive", "敏感状态 true 或 false", false),
 			openapi.StringParameter("query", "q", "查找键、普通值、服务名称和说明", false),
+			openapi.StringParameter("query", "sort", "排序字段 key 或 updatedAt，前面加 - 从大到小，不传按原来的顺序", false),
 			openapi.StringParameter("query", "page", "页码，默认 1", false),
 			openapi.StringParameter("query", "pageSize", "每页条数，默认 20，最多 200", false),
 		}},

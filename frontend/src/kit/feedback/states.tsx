@@ -14,7 +14,7 @@ import { Skeleton } from '@/components/ui/misc'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import { cn } from '@/lib/utils'
-import { Panel } from '../layout/panel'
+import { PaneSection, Panel, SplitPanel } from '../layout/panel'
 import { errorContent, renderErrorText } from './request-error'
 
 /*
@@ -74,7 +74,9 @@ export function BlockState({
       )}
       <div className="text-sm font-medium">{title}</div>
       {description && (
-        <div className="max-w-md break-words text-13 text-muted-foreground">{description}</div>
+        <div className="max-w-md break-words text-13 text-muted-foreground [text-wrap:balance]">
+          {description}
+        </div>
       )}
       {action && (
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
@@ -114,15 +116,27 @@ export function ErrorState({
   error,
   onRetry,
   title,
+  description,
+  actions,
   compact,
 }: {
   error: unknown
   onRetry?: () => void
   title?: React.ReactNode
+  /** 代替接口给的原因 */
+  description?: React.ReactNode
+  /** 重试左边的其他出路 */
+  actions?: React.ReactNode
   compact?: boolean
 }) {
   if (isApiError(error) && error.status === 403)
-    return <ForbiddenState description={error.message} compact={compact} />
+    return (
+      <ForbiddenState
+        description={description ?? error.message}
+        action={actions}
+        compact={compact}
+      />
+    )
   return (
     <BlockState
       role="alert"
@@ -130,13 +144,18 @@ export function ErrorState({
       compact={compact}
       icon={<CircleAlert aria-hidden />}
       title={title ?? msg.common.errors.readFailed}
-      description={errorContent(error)}
+      description={description ?? errorContent(error)}
       action={
-        onRetry && (
-          <Button variant="outline" onClick={onRetry}>
-            <RotateCw aria-hidden />
-            {msg.common.retry}
-          </Button>
+        (actions || onRetry) && (
+          <>
+            {actions}
+            {onRetry && (
+              <Button variant="outline" onClick={onRetry}>
+                <RotateCw aria-hidden />
+                {msg.common.retry}
+              </Button>
+            )}
+          </>
         )
       }
     />
@@ -146,9 +165,11 @@ export function ErrorState({
 /** 没有权限：需要什么权限、找谁开通。 */
 export function ForbiddenState({
   description,
+  action,
   compact,
 }: {
   description?: React.ReactNode
+  action?: React.ReactNode
   compact?: boolean
 }) {
   return (
@@ -158,6 +179,7 @@ export function ForbiddenState({
       icon={<Lock aria-hidden />}
       title={msg.shell.states.forbiddenBlockTitle}
       description={description ?? msg.shell.states.forbiddenPageBody}
+      action={action}
     />
   )
 }
@@ -203,8 +225,22 @@ export function Loading({
   )
 }
 
-/** 整页加载：页面还没有任何内容时用。 */
-export function PageLoading() {
+/** 整页加载：页面还没有任何内容时用。split：左栏加正文的详情页。 */
+export function PageLoading({ split }: { split?: boolean }) {
+  if (split)
+    return (
+      <SplitPanel
+        side={
+          <PaneSection>
+            <Loading />
+          </PaneSection>
+        }
+      >
+        <PaneSection>
+          <Loading rows={8} />
+        </PaneSection>
+      </SplitPanel>
+    )
   return (
     <Panel>
       <Loading rows={8} />

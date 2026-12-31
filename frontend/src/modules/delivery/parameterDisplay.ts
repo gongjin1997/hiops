@@ -43,6 +43,8 @@ export interface ParameterRow {
   value: string
   sensitive: boolean
   hasValue: boolean
+  /** 必填又还没有值 */
+  missing: boolean
   source?: string
   configSource?: ParamSuggestion['configSource']
   updatedAt?: string
@@ -59,15 +61,19 @@ export function parameterRows(plan: SitePlanView, scope?: ParameterRow['scope'])
     if (scope && d.scope !== scope) continue
     const id = identity(d)
     const val = saved.get(id)
+    const shown = parameterDisplay(d, val, suggested.get(id))
     rows.push({
       id,
       scope: d.scope,
       service: d.service ?? '',
       key: d.key,
       updatedAt: val?.updatedAt,
-      ...parameterDisplay(d, val, suggested.get(id)),
+      ...shown,
+      missing: !!d.required && !shown.hasValue,
     })
   }
+  // 还要填的排最前，其余按版本里的顺序
+  rows.sort((a, b) => Number(b.missing) - Number(a.missing))
   return rows
 }
 

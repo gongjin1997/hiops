@@ -11,10 +11,9 @@ const columns: Column<RecordRow>[] = [
     key: 'node',
     title: L.node,
     render: (_, r) => (
-      <div className="flex flex-col gap-1">
-        <strong>{r.nodeName}</strong>
-        <Hint>{r.nodeId}</Hint>
-      </div>
+      <span title={r.nodeName + ' ' + r.nodeId}>
+        {r.nodeName} <Hint>{r.nodeId}</Hint>
+      </span>
     ),
   },
   {

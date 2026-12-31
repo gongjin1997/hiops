@@ -229,7 +229,7 @@ it('只读成员可查看三态，无编辑和另存入口', async () => {
   await open()
   expect(row('参数行 1').getByRole('switch').hasAttribute('disabled')).toBe(true)
   expect(row('参数行 3').queryByRole('button')).toBeNull()
-  for (const title of ['新增参数', '保存模板', '批量粘贴', '另存为'])
+  for (const title of ['添加参数', '保存模板', '批量粘贴', '另存为'])
     expect(screen.queryByText(title)).toBeNull()
 })
 
@@ -350,10 +350,10 @@ it('生产确认连续回车只提交一次，明确 false 不丢', async () => 
   expect(sent[0].body).toMatchObject({ confirmEnvironment: '甲区', parameters: { on: 'false' } })
 })
 
-it('新增参数从文本改为开关，默认未设置，明确选择否才写入 false', async () => {
+it('添加参数从文本改为开关，默认未设置，明确选择否才写入 false', async () => {
   mount(editor)
   await open()
-  await click('新增参数')
+  await click('添加参数')
   const added = row('参数行 6')
   change(added.getByLabelText('参数名'), 'newFlag')
   fireEvent.mouseDown(added.getByRole('combobox'))

@@ -53,6 +53,7 @@ export function ProjectCreatePage() {
   usePageCrumbs([{ label: D.list.newProject }])
   const [search] = useSearchParams()
   const initialVersion = search.get('versionId') || undefined
+  const initialServices = [...new Set(search.getAll('service'))]
   const scenarios = useScenarios(env)
   if (scenarios.isLoading) return <PageLoading />
   if (scenarios.error || !scenarios.data?.length)
@@ -64,9 +65,10 @@ export function ProjectCreatePage() {
     )
   return (
     <CreateForm
-      key={JSON.stringify([env, initialVersion])}
+      key={JSON.stringify([env, initialVersion, initialServices])}
       env={env}
       initialVersion={initialVersion}
+      initialServices={initialServices}
       scenarios={scenarios.data}
     />
   )
@@ -76,10 +78,12 @@ function CreateForm({
   env,
   scenarios,
   initialVersion,
+  initialServices,
 }: {
   env: string
   scenarios: ScenarioDef[]
   initialVersion?: string
+  initialServices: string[]
 }) {
   const navigate = useNavigate()
   const [form] = Form.useForm<CreateFormValues>()
@@ -106,6 +110,10 @@ function CreateForm({
     targetId && versions.isSuccess ? (selected ? unavailable(selected) : C.unavailable) : undefined
   const picked = useProductVersion(!versions.error && !blocked ? selected?.id : undefined)
   const details = picked.data
+  const [scope, setScope] = useState(initialServices)
+  const only = code === 'deploy' && initialVersion && initialVersion === selected?.id ? scope : []
+  const invalidScope =
+    !!details && only.some((name) => !details.services?.some((s) => s.name === name))
   const mismatch =
     !!selected &&
     !!details &&
@@ -115,7 +123,7 @@ function CreateForm({
       details.manifestSha256 !== selected.manifestSha256 ||
       !!details.disabledAt)
   const loading = options.isLoading || (!!selected && !blocked && picked.isLoading)
-  const invalid = needsVersion && (!!blocked || !!picked.error || mismatch)
+  const invalid = needsVersion && (!!blocked || !!picked.error || mismatch || invalidScope)
   const manualName = useRef(false)
   const [startedAt] = useState(() => formatTime(new Date()))
   const product = Form.useWatch('product', form)
@@ -144,7 +152,10 @@ function CreateForm({
   const importer = useVersionImport(env, {
     inline: true,
     disabled: create.isPending,
-    onImported: (id) => form.setFieldValue('targetVersionId', id),
+    onImported: (id) => {
+      setScope([])
+      form.setFieldValue('targetVersionId', id)
+    },
   })
   const submit = (values: CreateFormValues) => {
     if (!scenario || failed || loading || invalid || create.isPending) return
@@ -161,6 +172,7 @@ function CreateForm({
         name: values.name.trim(),
         scenario: scenario.code,
         description: values.description?.trim(),
+        ...(only.length > 0 && { selectedServices: only }),
         ...(needsVersion ? { targetVersionId: selected?.id } : { product: values.product }),
       },
       { onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)) },
@@ -262,6 +274,8 @@ function CreateForm({
         initialValues={{ targetVersionId: initialVersion }}
         onValuesChange={(changed) => {
           if ('name' in changed) manualName.current = true
+          if ('targetVersionId' in changed && changed.targetVersionId !== initialVersion)
+            setScope([])
         }}
         onFinish={submit}
         disabled={create.isPending}
@@ -282,6 +296,7 @@ function CreateForm({
                 product: undefined,
                 targetVersionId: next === 'deploy' ? initialVersion : undefined,
               })
+              if (next !== code) setScope([])
               setCode(next)
             }}
           />
@@ -340,6 +355,17 @@ function CreateForm({
               loading={loading}
               options={live.map((p) => ({ value: p, label: p }))}
             />
+          </Form.Item>
+        )}
+
+        {only.length > 0 && (
+          <Form.Item label={C.scope}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {invalidScope ? <Notice type="warning">{C.scopeInvalid}</Notice> : C.scopeOnly(only)}
+              <Button variant="outline" size="sm" onClick={() => setScope([])}>
+                {C.scopeAll}
+              </Button>
+            </div>
           </Form.Item>
         )}
 

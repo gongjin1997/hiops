@@ -16,6 +16,7 @@ import {
   returnHostUse,
   setHostsLifecycle,
 } from '../api'
+import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { AssignModal } from './AssignModal'
 import { HostDrawer } from './HostDrawer'
 import { UseModal } from './UseModal'
@@ -25,7 +26,10 @@ const U = msg.assets.hostDetail.usage
 const names = (hosts: Host[]) => H.names(hosts.map((h) => h.hostName))
 
 type Open =
-  { type: 'add' } | { type: 'edit' | 'use'; host: Host } | { type: 'assign'; hosts: Host[] }
+  | { type: 'add' }
+  | { type: 'edit' | 'use'; host: Host }
+  | { type: 'enroll'; host?: Host }
+  | { type: 'assign'; hosts: Host[] }
 
 /** 每种改动能用在哪些主机上，确认框怎么写。 */
 const moves = {
@@ -49,8 +53,10 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
   const { env: environment } = useCurrentEnvironment()
   const canWrite = perms.has('cmdb.asset:write')
   const canUse = perms.has('cmdb.use:write')
+  const canEnroll = perms.all('node.agent:read', 'node.agent:write')
   const [open, setOpen] = useState<Open>()
   const close = () => setOpen(undefined)
+  const enroll = (host?: Host) => setOpen({ type: 'enroll', host })
 
   const run = async (hosts: Host[], write: () => Promise<string>) => {
     try {
@@ -180,6 +186,10 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
         onClick: () => move([host], to),
       }
     const list: (RowActionDef | false)[] = [
+      // 没接入的主机什么都做不了，接入排在最前
+      canEnroll &&
+        !retired &&
+        !host.nodeId && { key: 'enroll', label: H.enrollOne, onClick: () => enroll(host) },
       canWrite &&
         !retired && {
           key: 'edit',
@@ -237,9 +247,26 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
   }
 
   let dialog: ReactNode = null
-  if (open && !(open.type === 'use' ? canUse : canWrite)) {
+  const allowed = {
+    use: canUse,
+    enroll: canEnroll,
+    add: canWrite,
+    edit: canWrite,
+    assign: canWrite,
+  }
+  if (open && !allowed[open.type]) {
     // 权限被收回时，开着的表单一起撤掉
     setOpen(undefined)
+  } else if (open?.type === 'enroll') {
+    const { host } = open
+    dialog = (
+      <EnrollDrawer
+        env={env}
+        open
+        prefill={host && { name: host.hostName, address: host.address }}
+        onClose={close}
+      />
+    )
   } else if (open?.type === 'use') {
     dialog = <UseModal env={env} host={open.host} onClose={close} />
   } else if (open?.type === 'assign') {
@@ -253,8 +280,22 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
     )
   } else if (open) {
     dialog = (
-      <HostDrawer env={env} host={open.type === 'edit' ? open.host : undefined} onClose={close} />
+      <HostDrawer
+        env={env}
+        host={open.type === 'edit' ? open.host : undefined}
+        onEnroll={canEnroll ? enroll : undefined}
+        onClose={close}
+      />
     )
   }
-  return { canWrite, canUse, add: () => setOpen({ type: 'add' }), of, batch, dialog }
+  return {
+    canWrite,
+    canEnroll,
+    canAct: canWrite || canUse || canEnroll,
+    add: () => setOpen({ type: 'add' }),
+    enroll: () => enroll(),
+    of,
+    batch,
+    dialog,
+  }
 }

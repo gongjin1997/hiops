@@ -84,7 +84,7 @@ it.each(['表格视图', '蜂窝视图'])(
   async (view) => {
     const { requests, router } = mount()
     fireEvent.click(await screen.findByText(view))
-    await screen.findByText(/当前环境为「甲环境」/)
+    await screen.findByText(/只显示“甲环境”的主机/)
     expect(screen.queryByText(/乙环境/)).toBeNull()
     const button = screen.getByRole('button', { name: '切换环境' })
     fireEvent.click(button)
@@ -96,13 +96,13 @@ it.each(['表格视图', '蜂窝视图'])(
     expect(requests.filter((r) => !r.startsWith('GET '))).toEqual([
       'POST /api/v1/session/environment {"environmentId":"b"}',
     ])
-    expect(await screen.findByText(/当前环境为「乙环境」/)).toBeTruthy()
+    expect(await screen.findByText(/只显示“乙环境”的主机/)).toBeTruthy()
   },
 )
 
 it('只剩当前环境时撤掉入口，授权范围缺少当前环境也不列出其他项', async () => {
   const { client, requests } = mount()
-  await screen.findByText(/当前环境为「甲环境」/)
+  await screen.findByText(/只显示“甲环境”的主机/)
   expect(action()).toBeTruthy()
   await act(async () => {
     client.setQueryData(envKeys.list, [main])
@@ -112,7 +112,7 @@ it('只剩当前环境时撤掉入口，授权范围缺少当前环境也不列�
   await act(async () => {
     client.setQueryData(envKeys.list, [other])
   })
-  await screen.findByText(/这里只显示当前环境的主机/)
+  await screen.findByText(/只显示当前环境的主机/)
   expect(action()).toBeNull()
   expect(requests.some((r) => r.includes('/b/') || !r.startsWith('GET '))).toBe(false)
 })
@@ -155,7 +155,7 @@ it.each([
   await screen.findByText('读取失败')
   expect(action()).toBeNull()
   fireEvent.click(screen.getByText('重试'))
-  await screen.findByText(/当前环境为「甲环境」/)
+  await screen.findByText(/只显示“甲环境”的主机/)
   expect(hosts).toHaveBeenCalledTimes(2)
 })
 
@@ -170,10 +170,10 @@ it('读取中不提前展示空态，跨环境迟回不替换当前环境', asyn
   expect(screen.queryByText('还没有主机')).toBeNull()
   expect(action()).toBeNull()
   await act(() => router.navigate('/console/env/b/assets/hosts'))
-  await screen.findByText(/当前环境为「乙环境」/)
+  await screen.findByText(/只显示“乙环境”的主机/)
   await act(async () => {
     release(Response.json({ items: [{ id: 'old', hostName: '旧主机' }] }))
   })
-  expect(screen.getByText(/当前环境为「乙环境」/)).toBeTruthy()
+  expect(screen.getByText(/只显示“乙环境”的主机/)).toBeTruthy()
   expect(screen.queryByText('旧主机')).toBeNull()
 })

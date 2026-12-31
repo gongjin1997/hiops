@@ -1,6 +1,6 @@
 // 环境详情 · 接口调用规则、容器集群与交付文件分区（页面设计「环境管理」、D1、R1、R2）。
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Folder, Plus, Upload } from 'lucide-react'
+import { ChevronRight, File as FileIcon, Folder, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import type {
   APICallRule,
@@ -24,7 +24,7 @@ import {
   useEnvApiCallRules,
   useEnvDeliveryFiles,
 } from '../api'
-import { formatBytes } from '../util'
+import { formatBytes } from '@/lib/format'
 import s from '../admin.module.css'
 
 import { useQueryClient } from '@tanstack/react-query'
@@ -147,12 +147,10 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
           updatedAt: rules.dataUpdatedAt || undefined,
           onRefresh: () => void rules.refetch(),
           refreshing: rules.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}>
-              <Plus aria-hidden />
-              {A.add}
-            </Button>
-          ),
+          create: canWrite && {
+            label: A.add,
+            onClick: () => setDrawer({ open: true, editing: null }),
+          },
         }}
         variant="bare"
         rowKey={(r) => r.id}
@@ -394,15 +392,8 @@ export function EnvK8sSection({
             { label: KC.credential, value: data.hasCredentials ? C.configured : C.unconfigured },
             { label: C.updatedAt, value: <Time value={data.updatedAt} /> },
             { label: C.lastTestedAt, value: <Time value={data.lastTestedAt} /> },
-            {
-              label: C.lastTestMessage,
-              value:
-                data.lastTestStatus === 'failed'
-                  ? KC.failed
-                  : data.lastTestStatus === 'passed'
-                    ? C.testPassed
-                    : undefined,
-            },
+            // 通过时标题右边已经写了，这里只写没通过的
+            data.lastTestStatus === 'failed' && { label: C.lastTestMessage, value: KC.failed },
           ]}
         />
       ) : (
@@ -461,7 +452,12 @@ export function EnvDeliveryFilesSection({ access }: { access: SettingsAccess }) 
       )
     return <ErrorState error={new Error(Files.failed)} onRetry={refresh} />
   }
-  if (!data) return <Loading />
+  if (!data)
+    return (
+      <div className={s.section}>
+        <Loading />
+      </div>
+    )
   return (
     <ConfirmProvider key={JSON.stringify([access.key, prefix, page, files.dataUpdatedAt])}>
       <DirectoryTable
@@ -510,7 +506,10 @@ function DirectoryTable({
             {r.key.slice(prefix.length)}
           </NameLink>
         ) : (
-          <Mono>{r.key.slice(prefix.length)}</Mono>
+          <span className="flex min-w-0 items-center gap-2">
+            <FileIcon size={14} aria-hidden className="shrink-0 text-muted-foreground" />
+            <Mono>{r.key.slice(prefix.length)}</Mono>
+          </span>
         ),
     },
     {
@@ -531,8 +530,7 @@ function DirectoryTable({
       title: F.cols.sha,
       width: 148,
       showFrom: 860,
-      render: (_, r) =>
-        r.sha256 ? <CopyText value={r.sha256} head={8} tail={4} /> : msg.common.empty,
+      render: (_, r) => (r.sha256 ? <CopyText value={r.sha256} /> : msg.common.empty),
     },
     {
       key: 'ops',
@@ -590,7 +588,9 @@ function DirectoryTable({
                   </Fragment>
                 ))}
               </nav>
-              <span className="text-muted-foreground">{msg.common.pageOf(page)}</span>
+              {(page > 1 || hasMore) && (
+                <span className="text-muted-foreground">{msg.common.pageOf(page)}</span>
+              )}
               <span className="text-muted-foreground">{F.maxSize(formatBytes(view.maxBytes))}</span>
             </div>
           ),
@@ -630,9 +630,9 @@ function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
       dirty={change.dirty}
       readOnly={change.readOnly}
       danger={remove}
-      title={remove ? F.deleteTitle(draft.key) : create ? F.uploadTitle : F.replaceTitle(draft.key)}
+      title={remove ? F.deleteTitle(draft.key) : create ? F.upload : F.replaceTitle(draft.key)}
       submitText={
-        remove ? C.delete : latest?.entry ? Files.overwrite : create ? F.upload : F.replace
+        remove ? C.delete : latest?.entry ? Files.overwrite : create ? msg.common.upload : F.replace
       }
       submitting={busy}
       onClose={change.close}

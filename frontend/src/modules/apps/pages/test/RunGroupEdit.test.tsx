@@ -189,7 +189,7 @@ const dialogOf = async (text: string | RegExp) =>
 // 打开编辑：成员只存了版本号，等成员字段读到模板名（同时记下修订）后才能保存
 async function openEdit() {
   fireEvent.click((await groupRow()).getByRole('button', { name: '编辑' }))
-  const d = await dialogOf('编辑组合模板 · 组合发布 · v2')
+  const d = await dialogOf('编辑组合模板“组合发布” · v2')
   await waitFor(() => expect(d.getAllByText('甲模板').length).toBeGreaterThan(0))
   await waitFor(() => expect(d.getAllByText('乙模板').length).toBeGreaterThan(0))
   return d
@@ -230,7 +230,7 @@ it('编辑带出当前版本，保存前确认覆盖，提交带打开时读到�
   expect(d.queryByText('模板版本或修订已变化，请重新选择。')).toBeNull()
   fireEvent.change(d.getByDisplayValue('组合发布'), { target: { value: '组合发布 2' } })
   fireEvent.click(d.getByRole('button', { name: '保存' }))
-  const ask = await dialogOf('保存组合模板“组合发布”的 v2')
+  const ask = await dialogOf('保存组合模板“组合发布”的 v2？')
   expect(ask.getByText(/其他版本不变/)).toBeTruthy()
   fireEvent.click(ask.getByRole('button', { name: '确认保存' }))
   expect(await screen.findByText('组合模板已保存')).toBeTruthy()
@@ -249,7 +249,7 @@ it('修订已变时保存被拒，草稿留在抽屉里', async () => {
   fireEvent.change(d.getByDisplayValue('两个成员'), { target: { value: '改过的说明' } })
   fireEvent.click(d.getByRole('button', { name: '保存' }))
   fireEvent.click(
-    (await dialogOf('保存组合模板“组合发布”的 v2')).getByRole('button', { name: '确认保存' }),
+    (await dialogOf('保存组合模板“组合发布”的 v2？')).getByRole('button', { name: '确认保存' }),
   )
   expect(await d.findByText('模板或组合模板已更改，请刷新后重试')).toBeTruthy()
   expect(d.getByDisplayValue('改过的说明')).toBeTruthy()
@@ -292,7 +292,7 @@ it('删除先写明后果，带列表读到的修订；失败原因留在确认�
   )
   fireEvent.click((await groupRow()).getByRole('button', { name: /更多/ }))
   fireEvent.click(await screen.findByRole('menuitem', { name: '删除' }))
-  const ask = await dialogOf('删除组合模板“组合发布”')
+  const ask = await dialogOf('删除组合模板“组合发布”？')
   expect(ask.getByText(/已创建的堆栈和执行记录不受影响，组合模板记录保留/)).toBeTruthy()
   fireEvent.click(ask.getByRole('button', { name: '删除' }))
   expect(await ask.findByText('模板或组合模板已更改，请刷新后重试')).toBeTruthy()
@@ -322,7 +322,7 @@ it('列表按需读取成员，读取失败时不打开编辑表单，重试后�
   const retry = await d.findByRole('button', { name: /重试/ })
   failed = false
   fireEvent.click(retry)
-  await dialogOf('编辑组合模板 · 组合发布 · v3')
+  await dialogOf('编辑组合模板“组合发布” · v3')
   expect(writes()).toEqual([])
 })
 

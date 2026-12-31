@@ -103,7 +103,7 @@ describe.each(['home', 'monitor/metrics'])('%s 按总览现场日期下钻', (pa
       page,
       days.map((d) => ({ ...d, total: 0, failed: undefined, done: 0 })),
     )
-    await screen.findByText('近 14 天暂无执行记录')
+    await screen.findByText('近 14 天没有执行记录')
     expect(screen.getByText(tile).closest('[data-stat]')?.textContent).toContain('—')
     expect(screen.getByText(tile).closest('a')).toBeNull()
     expect(screen.queryByText('与前 7 天持平')).toBeNull()
@@ -159,7 +159,7 @@ it.each(['home', 'monitor/metrics'])(
 it('首页和空态一致使用执行口径', () => {
   expect(msg.home.stats.failed7d).toBe('近 7 天失败执行')
   expect(msg.home.trend.title).toBe('近 14 天执行次数')
-  expect(msg.home.trend.emptyTitle).toBe('近 14 天暂无执行记录')
+  expect(msg.home.trend.emptyTitle).toBe('近 14 天没有执行记录')
 })
 
 it('标签不做瞬时换算，跳过、重复、倒序和无效日均拒绝', () => {

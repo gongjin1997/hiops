@@ -64,6 +64,10 @@ export const delivery = {
     suggestedName: (target: string, scenario: string, at: string) =>
       `${target} · ${scenario} · ${at}`,
     versionHelp: '只列已引入并校验通过的版本。',
+    scope: '部署范围',
+    scopeOnly: (names: string[]) => `只部署 ${names.join('、')}`,
+    scopeAll: '改成全部服务',
+    scopeInvalid: '所选服务与当前版本不匹配，请返回现场规划重新选择，或改成全部服务。',
     name: '工程名称',
     nameRequired: '请输入工程名称',
     nameTooLong: '工程名称不能超过 256 个字',
@@ -107,6 +111,7 @@ export const delivery = {
     prev: '上一步',
     next: '下一步',
     readOnlyNote: '工程已结束，只读',
+    failedGate: '处理完失败的项，才能进入下一步',
     wrongProject: '返回的数据与当前环境或工程不符，请刷新后重试。',
     facts: {
       version: '版本',
@@ -135,7 +140,7 @@ export const delivery = {
       accept: '工程已验收',
     } as Record<string, string>,
     prerequisiteTitle: (action: string, svc: string, target: string) =>
-      `${action} · ${svc}（${target}）的前置步骤`,
+      `${action}“${svc}（${target}）”的前置步骤`,
     prerequisiteName: (step: PendingPrerequisite) =>
       `${step.kind === 'script' ? '准备 ' + step.name : '分发 ' + (step.filename || step.artifactId)}（第 ${step.attemptCount} 次）`,
     prerequisiteDecision: (count: number, action: string, kind: string) => {
@@ -151,16 +156,16 @@ export const delivery = {
             : '本次只核对当前步骤的回执，后续脚本会按执行结果继续。'
       return `共 ${count} 个前置步骤待核对。${detail}`
     },
-    reconcileTitle: (svc: string, host: string) => `核对 ${svc}（${host}）节点实际结果？`,
+    reconcileTitle: (svc: string, host: string) => `核对“${svc}（${host}）”节点实际结果？`,
     reconcileBody:
       '将实时查询节点作业回执并回写结果；若节点实际已成功，将自动更新现网台账而不再重复下发。',
-    confirmSucceededTitle: (svc: string, host: string) => `人工确认 ${svc}（${host}）已成功？`,
+    confirmSucceededTitle: (svc: string, host: string) => `人工确认“${svc}（${host}）”已成功？`,
     confirmSucceededBody:
       '仅在已在目标主机人工核实执行结果成功时使用，确认后将更新现网台账并继续后续步骤。',
-    abandonItemTitle: (svc: string, host: string) => `放弃处理待核对项 ${svc}（${host}）？`,
+    abandonItemTitle: (svc: string, host: string) => `放弃处理待核对项“${svc}（${host}）”？`,
     abandonItemBody: '将把该待核对项标为失败以便后续重试或跳过，操作理由记入审计。',
     attemptsAction: '尝试历史',
-    attemptsTitle: (svc: string, host: string) => `${svc}（${host}）尝试历史`,
+    attemptsTitle: (svc: string, host: string) => `尝试历史 · ${svc}（${host}）`,
     attemptCols: {
       no: '次序',
       status: '结果',
@@ -221,15 +226,15 @@ export const delivery = {
       '默认沿用上一次执行的参数。切换参数或调整策略会为未完成项创建新执行。未指定的策略按服务配置计算。',
     retryLatest: '使用最新现场参数。',
     retryFrozen: '沿用上一次冻结的参数。',
-    skipTitle: (svc: string, target: string) => `跳过 ${svc}（${target}）？`,
+    skipTitle: (svc: string, target: string) => `跳过“${svc}（${target}）”？`,
     skipBody: '跳过后该计划项不再执行，理由记入审计记录。',
-    skipCheckTitle: (svc: string, target: string) => `跳过 ${svc}（${target}）的调测？`,
+    skipCheckTitle: (svc: string, target: string) => `跳过“${svc}（${target}）”的调测？`,
     skipCheckBody: '本计划不再向这个目标派发检查，其他目标照常调测。跳过不计入通过率。',
     skipDownstreamWarn: (svcs: string[]) =>
       `以下下游服务依赖该服务，跳过后将被标记警告“依赖的服务已跳过”：${svcs.join('、')}`,
-    waiveTitle: (svc: string, target: string) => `豁免 ${svc}（${target}）的执行失败？`,
-    waiveCheckTitle: (svc: string, target: string) => `豁免 ${svc}（${target}）的本次调测失败？`,
-    confirmRemovedTitle: (svc: string, host: string) => `确认 ${svc}（${host}）已在主机手工下线？`,
+    waiveTitle: (svc: string, target: string) => `豁免“${svc}（${target}）”的执行失败？`,
+    waiveCheckTitle: (svc: string, target: string) => `豁免“${svc}（${target}）”的本次调测失败？`,
+    confirmRemovedTitle: (svc: string, host: string) => `确认“${svc}（${host}）”已在主机手工下线？`,
     confirmRemovedBody: '确认后将从现网台账中移除该实例，操作理由写入台账历史与审计记录。',
     reinstallNotice: (n: number, list: string[]) =>
       `将重装 ${n} 个已在运行的实例：${list.join('、')}`,
@@ -318,12 +323,8 @@ export const delivery = {
     missingVersion: (services: string[]) =>
       `${services.join('、')} 缺少有效的回滚目标版本编号，无法执行，请重新规划。`,
     wrongRun: '检查记录与当前环境或目标版本不符，请重新读取。',
-    viewTable: '表格',
-    viewHex: '蜂窝',
     noRun: '还没有执行部署前检查',
     noRunDesc: '执行检查后，这里逐主机列出检查结果。',
-    summary: (p: number, w: number, f: number, v: number) =>
-      `通过 ${p}、警告 ${w}、不通过 ${f}、已豁免 ${v}`,
     cols: {
       category: '检查项',
       status: '结果',
@@ -345,7 +346,8 @@ export const delivery = {
       planning_hosts: '规划主机',
     } as Record<string, string>,
     waive: '豁免',
-    nonWaivable: '不可豁免',
+    nonWaivable: '不能豁免，修好后重新检查',
+    waived: '已豁免',
     waiveTitle: (name: string) => `豁免检查项“${name}”？`,
     waiveBody: '只豁免本次检查的这一项。理由将写入审计记录。',
     planCols: {
@@ -416,7 +418,8 @@ export const delivery = {
   verify: {
     intro: '按产品版本执行 HTTP、TCP、进程或脚本检查。未配置检查的服务不计入通过率。',
     passRate: '通过率',
-    failedCheck: (name: string) => `${name}未通过`,
+    failedCheck: (name: string, reason?: string) =>
+      reason ? `${name}：${reason}` : `没有通过：${name}`,
     details: '检查明细',
   },
   accept: {
@@ -596,7 +599,7 @@ export const delivery = {
       `这个版本${by ? `已由 ${by} ` : '已'}停用，新建交付工程时不能再选它，已有工程不受影响。`,
     disable: '停用',
     enable: '恢复使用',
-    disableTitle: (name: string) => `停用版本 ${name}？`,
+    disableTitle: (name: string) => `停用版本“${name}”？`,
     disableConfirm: '停用后，新建交付工程时不能再选这个版本，已有工程照常执行。',
     disabledDone: '版本已停用',
     enabledDone: '版本已恢复使用',
@@ -617,7 +620,7 @@ export const delivery = {
       hosts: '部署目标',
     },
     editBinding: '编辑规划',
-    bindingTitle: (svc: string) => `部署规划 · ${svc}`,
+    bindingTitle: (svc: string) => `编辑规划“${svc}”`,
     hosts: '目标主机',
     group: '动态分组',
     replicas: '实例数',
@@ -629,7 +632,16 @@ export const delivery = {
     portHint: '部署脚本和检查可直接使用这个端口。预检会核对同机占用，不需要端口时可留空。',
     spec: '规格',
     saved: '已保存',
-    validation: (problems: string) => `可分次保存，请在部署前补齐或修正参数（${problems}）`,
+    outdated: (keys: string, services: string) =>
+      `改过的 ${keys} 还没部署到 ${services}，现网用的仍是旧值。`,
+    andMore: (names: string[], unit: string) =>
+      names.length > 3
+        ? `${names.slice(0, 3).join('、')} 等 ${names.length} 个${unit}`
+        : names.join('、'),
+    paramUnit: '参数',
+    serviceUnit: '服务',
+    redeploy: '重新部署',
+    validation: (problems: string) => `${problems}。部署前要补齐，可以分几次保存。`,
     paramCols: {
       key: '参数',
       service: '服务',
@@ -648,8 +660,9 @@ export const delivery = {
       `${service ? '服务 ' + service : '环境配置'} · 修订 ${revision}`,
     sensitive: '已设置',
     notSet: '未设置',
+    needed: '还没填',
     edit: '修改',
-    editTitle: (k: string) => `修改参数 ${k}`,
+    editTitle: (k: string) => `修改参数“${k}”`,
     value: '值',
     sensitiveHelp: '留空会保留已保存的密文。',
     search: '搜索参数',
@@ -662,7 +675,7 @@ export const delivery = {
     specMemLimit: '内存限制',
     noRunningSpec: '现网无运行记录',
     unitCore: '核',
-    unitMilli: '毫核 (m)',
+    unitMilli: '毫核',
     empty: '这个版本没有定义参数',
     historyCols: {
       at: '变更时间',
@@ -766,7 +779,7 @@ export const delivery = {
     installationTime: '回执时间',
     configRevision: '配置修订',
     configDigest: '配置摘要',
-    emptyInstallation: '暂无可唯一关联到此服务的节点安装回执。',
+    emptyInstallation: '没有能唯一对应到此服务的节点安装回执。',
     installHint: '展示节点最近一次确认安装的软件和配置。交付版本以工程记录为准。',
     openChanges: '变更明细',
     externalSource: {
@@ -823,6 +836,5 @@ export const delivery = {
       replicas: '默认实例数',
       timeout: '部署超时',
     },
-    seconds: (n: number) => `${n} 秒`,
   },
 }

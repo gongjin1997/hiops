@@ -237,7 +237,10 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 
 	// Unified invoke
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "使用 GET 调用环境接口"}, s.gatewayInvoke)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "提交 JSON 调用环境接口", Request: json.RawMessage{}}, s.gatewayInvoke)
+	for _, method := range []string{"POST", "PUT", "PATCH"} {
+		httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: method, Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "用 " + method + " 提交 JSON 调用环境接口", Request: json.RawMessage{}}, s.gatewayInvoke)
+	}
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "使用 DELETE 调用环境接口"}, s.gatewayInvoke)
 }
 
 // readGateway 在一次只读快照里读取环境数据。只有详情查询将未找到映射为 404。
@@ -674,7 +677,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	q, ok := httpx.ReadSingleQuery(w, r, "ruleId", "caller", "outcome", "status", "from", "to", "limit", "before")
+	q, ok := httpx.ReadSingleQuery(w, r, "ruleId", "caller", "outcome", "status", "from", "to", "sort", "limit", "before")
 	if !ok {
 		return
 	}
@@ -692,8 +695,13 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("c.outcome = $%d", len(args)))
 	}
-	if q.Has("status") {
-		code, convErr := strconv.Atoi(strings.TrimSpace(q.Get("status")))
+	if group := q.Get("status"); len(group) == 3 && group[0] >= '1' && group[0] <= '5' && group[1:] == "xx" {
+		// 4xx、5xx 这样按段筛
+		from := int(group[0]-'0') * 100
+		args = append(args, from, from+99)
+		preds = append(preds, fmt.Sprintf("c.status BETWEEN $%d AND $%d", len(args)-1, len(args)))
+	} else if q.Has("status") {
+		code, convErr := strconv.Atoi(strings.TrimSpace(group))
 		if convErr != nil || code < 100 || code > 599 {
 			httpx.Fail(w, http.StatusBadRequest, "状态码筛选参数无效")
 			return
@@ -726,12 +734,17 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	if len(preds) > 0 {
 		where = " AND " + strings.Join(preds, " AND ")
 	}
+	order, ok := callOrders[q.Get("sort")]
+	if !ok {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "不能按这一列排序", map[string]any{"field": "sort"})
+		return
+	}
 	var cursor callCursor
 	before := q.Get("before")
 	if q.Has("before") {
 		if before == "" || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
 			!validGatewayPathID(cursor.ID) || cursor.At.IsZero() || cursor.Total <= 0 ||
-			cursor.encode(p, actor, where, args) != before {
+			cursor.encode(p, actor, where+order.by(), args) != before {
 			httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
 			return
 		}
@@ -744,16 +757,17 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		} else {
-			query += fmt.Sprintf(" AND (c.created_at,c.id)<($%d,$%d)", len(params)+1, len(params)+2)
-			params = append(params, cursor.At, cursor.ID)
+			after, last := order.after(len(params)+1, cursor)
+			query += after
+			params = append(params, last...)
 		}
-		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d", len(params)+1)
+		query += fmt.Sprintf("%s LIMIT $%d", order.by(), len(params)+1)
 		var err error
 		resp.Items, resp.Next, err = store.CursorPage(ctx, tx, limit, func(row *sql.Rows, item *UnifiedCallView) error {
 			return item.scan(row.Scan)
 		}, func(last *UnifiedCallView) string {
-			next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: resp.Total}
-			return next.encode(p, actor, where, args)
+			next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: resp.Total, Elapsed: last.ElapsedMs}
+			return next.encode(p, actor, where+order.by(), args)
 		}, selectGatewayCalls+query, append(params, limit+1)...)
 		return err
 	}) {
@@ -824,10 +838,16 @@ func dispatchFailure(w http.ResponseWriter, err error) {
 	}
 }
 
+// 这几种方法的参数写在 JSON 正文里，其余的写在地址上。
+func sendsJSON(method string) bool {
+	return method == "POST" || method == "PUT" || method == "PATCH"
+}
+
 func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
-	minimum := perm.LevelRead
-	if r.Method == "POST" {
-		minimum = perm.LevelOperate
+	// GET 路由也收 HEAD。其余方法会改上游的数据，要操作级别
+	minimum := perm.LevelOperate
+	if r.Method == "GET" || r.Method == "HEAD" {
+		minimum = perm.LevelRead
 	}
 	a, ok := s.ProjectAuth(w, r, minimum)
 	if !ok {
@@ -837,7 +857,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	callerType := iam.RequestSubjectType(ctx)
 	var body json.RawMessage
 	var e error
-	if r.Method == "POST" {
+	if sendsJSON(r.Method) {
 		body, e = io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if e != nil || !json.Valid(body) {
 			httpx.FailField(w, "body", "调用需要 1 MiB 以内的 JSON")
@@ -993,7 +1013,7 @@ func (s *NativeService) callGateway(ctx context.Context, method, dest, call stri
 		req.Header.Set("Accept", "application/json, text/plain")
 	}
 	req.Header.Set("X-Relay-Call", call)
-	if method == "POST" && req.Header.Get("Content-Type") == "" {
+	if sendsJSON(method) && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	client := s.Client

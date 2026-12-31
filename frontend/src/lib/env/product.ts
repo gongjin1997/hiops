@@ -23,11 +23,16 @@ export function planHref(env: string, versionId?: string, tab = 'plan') {
   return envHref(env, path + (versionId ? '?' + new URLSearchParams({ versionId }) : ''))
 }
 
-export const projectCreateHref = (env: string, versionId?: string) =>
-  envHref(
-    env,
-    'delivery/projects/new' + (versionId ? '?' + new URLSearchParams({ versionId }) : ''),
-  )
+export function projectCreateHref(
+  env: string,
+  versionId?: string,
+  services: readonly string[] = [],
+) {
+  if (!versionId) return envHref(env, 'delivery/projects/new')
+  const query = new URLSearchParams({ versionId })
+  for (const name of services) query.append('service', name)
+  return envHref(env, `delivery/projects/new?${query}`)
+}
 
 export type ManifestRef = { product: string; serviceName: string }
 

@@ -13,7 +13,7 @@ export const audit = {
   } as Record<string, string>,
   cols: {
     time: '时间',
-    actor: '主体',
+    actor: '操作人',
     action: '动作',
     object: '对象',
     outcome: '结果',

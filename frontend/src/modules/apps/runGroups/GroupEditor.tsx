@@ -199,7 +199,7 @@ export function GroupEditor({
                   onChange={(choice) => patchMember(index, choice)}
                 />
                 <div className="grid grid-cols-12 gap-x-6 gap-y-5">
-                  <div className="col-span-6 min-w-0">
+                  <div className="col-span-6 min-w-0 max-md:col-span-12">
                     <Field label={T.groupMemberKey} data-member={String(index)}>
                       <Input
                         value={member.key}
@@ -210,7 +210,7 @@ export function GroupEditor({
                       />
                     </Field>
                   </div>
-                  <div className="col-span-6 min-w-0">
+                  <div className="col-span-6 min-w-0 max-md:col-span-12">
                     <Field label={T.groupMemberDepends}>
                       <Select
                         multiple

@@ -74,6 +74,7 @@ export const auditColumns = (
   },
   {
     key: 'eventAction',
+    phone: 'title',
     title: T.cols.action,
     width: 180,
     render: (_, r) => (
@@ -92,6 +93,7 @@ export const auditColumns = (
   },
   {
     key: 'outcome',
+    phone: 'corner',
     title: T.cols.outcome,
     width: 96,
     render: (_, r) => <Status domain="auditOutcome" value={r.outcome} />,
@@ -134,7 +136,7 @@ export function AuditDrawer({
                   open.actorId && isLongAuditId(open.actorId) ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <Person name={formatAuditActor(open.actorName, open.actorId)} />
-                      <CopyText value={open.actorId} head={8} />
+                      <CopyText value={open.actorId} />
                     </div>
                   ) : (
                     <Person
@@ -166,7 +168,7 @@ export function AuditDrawer({
                       )}
                       {open.resourceId &&
                         (isLongAuditId(open.resourceId) ? (
-                          <CopyText value={open.resourceId} head={8} />
+                          <CopyText value={open.resourceId} />
                         ) : (
                           <Mono>{open.resourceId}</Mono>
                         ))}

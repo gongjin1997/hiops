@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
+import { useResultPage } from './ResultView'
+import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { msg } from '@/i18n'
 import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { CheckGrid } from './CheckGrid'
@@ -29,6 +30,7 @@ import {
   RowActions,
   SectionTitle,
   Segmented,
+  SegmentBar,
   Status,
   StatusDot,
   Time,
@@ -79,7 +81,7 @@ export function VersionPrecheck({
       marker.current?.scrollIntoView?.({ block: 'center' })
     }
   }, [exact, run?.id])
-  const [view, setView] = useState<ResultView>('table')
+  const [hex, setHex] = useState(false)
   const [focused, focus] = useState<string>()
   const [hidden, setHidden] = useState<string[]>([])
   const [requested, setRequested] = useState<PrecheckItem | null>(null)
@@ -128,7 +130,7 @@ export function VersionPrecheck({
   const table = useResultPage(
     shown,
     JSON.stringify([run?.id, shown === items]),
-    view === 'table' ? focused : undefined,
+    !hex ? focused : undefined,
   )
   const maintenance = useMemo(
     () => [
@@ -145,6 +147,7 @@ export function VersionPrecheck({
     ],
     [items, run?.id],
   )
+  const locked = (item: PrecheckItem) => item.status === 'failed' && !item.waivable
   const waivable = (item: PrecheckItem) =>
     canExec &&
     !!run &&
@@ -172,55 +175,68 @@ export function VersionPrecheck({
         ))}
       <SectionTitle
         extra={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {run && !precheck.error && <ResultSwitch view={view} change={setView} />}
-            {canExec && !precheck.isPending && (!precheck.error || expired) && (
-              <Button
-                variant="outline"
-                size="sm"
-                loading={pending}
-                disabled={busy}
-                onClick={() => submit({ action: 'run' })}
-              >
-                {run || expired ? D.precheck.rerun : D.precheck.run}
-              </Button>
-            )}
-          </div>
+          canExec &&
+          !precheck.isPending &&
+          (!precheck.error || expired) && (
+            <Button
+              variant="outline"
+              size="sm"
+              loading={pending}
+              disabled={busy}
+              onClick={() => submit({ action: 'run' })}
+            >
+              {run || expired ? D.precheck.rerun : D.precheck.run}
+            </Button>
+          )
         }
       >
         {label}
       </SectionTitle>
       {error && !waiveItem && <Notice type="error">{error}</Notice>}
       {run && !precheck.error && (
-        <div className="flex flex-wrap items-center gap-2">
-          {blocked && run.gateSatisfied && (
-            <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
-          )}
-          <span className="text-13 text-muted-foreground">
-            {D.precheck.lastRun} <Time value={run.createdAt} />
-          </span>
-          <span>
-            {D.precheck.summary(
-              run.passedCount,
-              run.warningCount,
-              run.failedCount,
-              run.waivedCount,
-            )}
-          </span>
-          {partial && view === 'table' && (
-            <span className="ml-auto">
-              <Segmented
-                size="sm"
-                value={everything ? 'all' : 'issues'}
-                onChange={(v) => setEverything(v === 'all')}
-                options={[
-                  { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
-                  { value: 'all', label: D.precheck.allChecks(items.length) },
-                ]}
-              />
-            </span>
-          )}
-        </div>
+        <>
+          <SegmentBar
+            parts={[
+              { label: msg.status.precheck.failed, count: run.failedCount, tone: 'error' as const },
+              {
+                label: msg.status.precheck.warning,
+                count: run.warningCount,
+                tone: 'warning' as const,
+              },
+              {
+                label: msg.status.precheck.passed,
+                count: run.passedCount,
+                tone: 'success' as const,
+              },
+              { label: D.precheck.waived, count: run.waivedCount, tone: 'neutral' as const },
+            ].filter((part) => part.count > 0)}
+          />
+          {/* 看哪些、怎么看放在同一行：左边是哪一次的结果，右边先选范围再选表格或蜂窝 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-muted-foreground">
+              <span>
+                {D.precheck.lastRun} <Time value={run.createdAt} />
+              </span>
+              {blocked && run.gateSatisfied && (
+                <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {partial && !hex && (
+                <Segmented
+                  size="sm"
+                  value={everything ? 'all' : 'issues'}
+                  onChange={(v) => setEverything(v === 'all')}
+                  options={[
+                    { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
+                    { value: 'all', label: D.precheck.allChecks(items.length) },
+                  ]}
+                />
+              )}
+              <ViewSwitch hex={hex} onChange={setHex} />
+            </div>
+          </div>
+        </>
       )}
       {!precheck.error && <MaintenanceNotice names={maintenance} />}
       {precheck.isPending ? (
@@ -235,7 +251,7 @@ export function VersionPrecheck({
           title={D.precheck.noRun}
           description={canExec ? D.precheck.noRunDesc : undefined}
         />
-      ) : view === 'hex' ? (
+      ) : hex ? (
         <CheckGrid
           items={items}
           hidden={hidden}
@@ -244,7 +260,7 @@ export function VersionPrecheck({
           onOpen={({ id }) => {
             if (!shown.some((it) => it.id === id)) setEverything(true)
             focus(id)
-            setView('table')
+            setHex(false)
           }}
         />
       ) : (
@@ -273,11 +289,17 @@ export function VersionPrecheck({
             },
             {
               key: 'msg',
+              optional: true,
               title: D.precheck.cols.message,
               render: (_, r) =>
-                r.message ? (
+                r.message || locked(r) ? (
                   <span className="block whitespace-normal py-1.5 [overflow-wrap:anywhere]">
                     {r.message}
+                    {locked(r) && (
+                      <span className="block text-13 text-muted-foreground">
+                        {D.precheck.nonWaivable}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   msg.common.empty
@@ -286,28 +308,23 @@ export function VersionPrecheck({
             {
               key: 'ops',
               title: D.precheck.cols.actions,
-              width: 88,
-              render: (_, r) =>
-                r.status === 'failed' && !r.waivable ? (
-                  <span className="text-muted-foreground">{D.precheck.nonWaivable}</span>
-                ) : (
-                  <RowActions
-                    actions={[
-                      waivable(r)
-                        ? {
-                            key: 'waive',
-                            label: D.precheck.waive,
-                            disabled: busy,
-                            disabledReason: msg.common.loading,
-                            onClick: () => {
-                              operation.reset()
-                              setRequested(r)
-                            },
-                          }
-                        : false,
-                    ]}
-                  />
-                ),
+              width: 72,
+              render: (_, r) => (
+                <RowActions
+                  actions={[
+                    waivable(r) && {
+                      key: 'waive',
+                      label: D.precheck.waive,
+                      disabled: busy,
+                      disabledReason: msg.common.loading,
+                      onClick: () => {
+                        operation.reset()
+                        setRequested(r)
+                      },
+                    },
+                  ]}
+                />
+              ),
             },
           ]}
           {...table}

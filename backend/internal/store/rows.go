@@ -16,6 +16,12 @@ func TextList(s []string) pq.StringArray {
 	return s
 }
 
+// PersonName 是一段查询：把记下的账号编号换成现在的姓名，没有姓名的用登录名。
+// 系统自己做的（scheduler、system）和已经查不到的账号照原样返回。column 只能是代码里写死的列名。
+func PersonName(column string) string {
+	return `coalesce((SELECT coalesce(nullif(u.name,''),u.username) FROM iam_users u WHERE u.id=` + column + `),` + column + `)`
+}
+
 // Queryer 是能查一批行的连接、数据库或事务。
 type Queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

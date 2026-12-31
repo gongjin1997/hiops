@@ -123,7 +123,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
 
     renderWithProviders(<EnvAppsSection envId="main" />, qc)
 
-    fireEvent.click(screen.getByRole('button', { name: /新建|添加/ }))
+    fireEvent.click(screen.getAllByRole('button', { name: /新建|添加/ })[0])
     const slugInput = await waitFor(() => {
       const el = fieldEl('slug') as HTMLInputElement | null
       expect(el).not.toBeNull()

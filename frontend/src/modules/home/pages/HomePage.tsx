@@ -30,6 +30,7 @@ import s from '../home.module.css'
 import {
   Button,
   type Column,
+  CreateButton,
   DataTable,
   EmptyState,
   ErrorState,
@@ -47,6 +48,7 @@ import {
   StatTile,
   Status,
   Tag,
+  TextLink,
   Time,
   TIME_WIDTH,
   Trend,
@@ -162,9 +164,10 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
           unit={H.stats.unitProject}
           sub={
             summary
-              ? `${L.stopped} ${summary.stopped} · ${H.stats.projectsSub(summary.total)}`
+              ? (summary.stopped ? `${L.stopped} ${summary.stopped}${msg.common.titleSep}` : '') +
+                H.stats.projectsSub(summary.total)
               : canDelivery && projects.error
-                ? L.failed
+                ? msg.common.errors.readFailed
                 : msg.common.empty
           }
           to={canDelivery ? envHref(env, 'delivery/projects?status=in_progress') : undefined}
@@ -175,6 +178,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
           sub={
             trend.delta !== undefined ? (
               <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
+            ) : canObserve && overview.error ? (
+              msg.common.errors.readFailed
             ) : (
               msg.common.empty
             )
@@ -189,10 +194,18 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
               partial ? (
                 `${L.confirmed} ${abnormal} · ${L.missing} ${counts.unknown} · ${L.total} ${total} ${H.stats.unitHost}`
               ) : (
-                <Trend bad={abnormal > 0}>{H.stats.hostsSub(counts.err, counts.warn, total)}</Trend>
+                <>
+                  {abnormal > 0 && (
+                    <>
+                      <Trend bad>{H.stats.hostsBad(counts.err, counts.warn)}</Trend>
+                      {msg.common.titleSep}
+                    </>
+                  )}
+                  {H.stats.hostsAll(total)}
+                </>
               )
             ) : canHosts && hosts.error ? (
-              L.failed
+              msg.common.errors.readFailed
             ) : (
               msg.common.empty
             )
@@ -236,7 +249,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                   action: (entry.prepare || entry.create) && (
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {entry.prepare}
-                      {entry.create}
+                      {entry.create && <CreateButton {...entry.create} />}
                     </div>
                   ),
                 }}
@@ -304,12 +317,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                     onRefresh={refresh}
                     refreshing={hosts.isFetching || health.loading}
                   />
-                  <Link
-                    to={envHref(env, 'assets/hosts?view=hex')}
-                    className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                  >
-                    {H.nodes.viewAll}
-                  </Link>
+                  <TextLink to={envHref(env, 'assets/hosts?view=hex')}>{H.nodes.viewAll}</TextLink>
                 </div>
               )
             }

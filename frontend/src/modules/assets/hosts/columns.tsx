@@ -3,6 +3,7 @@ import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import { type Column, KindName, Mono, NameLink, type RowActionDef, RowActions, Status } from '@/kit'
 import { envHref } from '@/lib/env'
+import type { SortFields } from '@/lib/list'
 import { enc } from '@/lib/request/client'
 import type { Host, TopologyNode } from '../api'
 import { nodeKinds } from '../places'
@@ -11,6 +12,12 @@ import { formatMemoryBytes } from '../util'
 const H = msg.assets.hosts
 const C = H.cols
 const or = (v: string | undefined) => v || msg.common.empty
+
+/** 主机列表能排的字段，IP 按数字大小排 */
+export const HOST_SORT: SortFields<Host> = {
+  name: (h) => h.hostName,
+  address: (h) => h.address,
+}
 
 export function hostColumns({
   env,
@@ -26,12 +33,19 @@ export function hostColumns({
   const columns: Column<Host>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: C.name,
       render: (_, r) => (
         <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>
       ),
     },
-    { key: 'ip', title: C.ip, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    {
+      key: 'ip',
+      sort: 'address',
+      title: C.ip,
+      width: 132,
+      render: (_, r) => <Mono>{r.address}</Mono>,
+    },
     {
       key: 'node',
       title: msg.assets.places.node,
@@ -87,7 +101,13 @@ export function hostColumns({
       width: 92,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: 'access', title: C.access, width: 128, render: (_, r) => <AgentState host={r} /> },
+    {
+      key: 'access',
+      phone: 'corner',
+      title: C.access,
+      width: 128,
+      render: (_, r) => <AgentState host={r} />,
+    },
   ]
   if (actions)
     columns.push({

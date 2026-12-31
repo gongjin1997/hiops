@@ -4,7 +4,6 @@ import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import type { RunGroupSummary } from '@/api/schema'
 import { useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -17,7 +16,6 @@ import { useNavigate } from '@/lib/router'
 import { deployHref } from '../versions/requests'
 import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
-  Button,
   type Column,
   DataTable,
   FormDrawer,
@@ -50,7 +48,12 @@ function RunGroups({ env }: { env: string }) {
   const canExec = perms.has('deploy.stack:execute')
   const list = useListState()
   const { q, page, pageSize } = list
-  const query = usePagedRunGroups(env, { page, pageSize, q: q || undefined })
+  const query = usePagedRunGroups(env, {
+    page,
+    pageSize,
+    q: q || undefined,
+    sort: list.sort || undefined,
+  })
   useLastPage(list, query.data?.total)
   const [open, setOpen] = useState<Selected | { kind: 'new' }>()
   const close = () => setOpen(undefined)
@@ -64,6 +67,7 @@ function RunGroups({ env }: { env: string }) {
   const columns: Column<RunGroupSummary>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: T.groupCols.name,
       render: (_, group) => (
         <NameLink onClick={() => setOpen({ kind: 'detail', group })}>{group.name}</NameLink>
@@ -84,12 +88,14 @@ function RunGroups({ env }: { env: string }) {
     },
     {
       key: 'desc',
+      optional: true,
       title: T.groupCols.description,
       ellipsis: true,
       render: (_, r) => r.description || msg.common.empty,
     },
     {
       key: 'upd',
+      sort: '-updatedAt',
       title: T.groupCols.updatedAt,
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.updatedAt} />,
@@ -144,12 +150,7 @@ function RunGroups({ env }: { env: string }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setOpen({ kind: 'new' })}>
-              <Plus />
-              {T.addGroup}
-            </Button>
-          ),
+          create: canWrite && { label: T.addGroup, onClick: () => setOpen({ kind: 'new' }) },
         }}
         columns={columns}
         data={query.data?.items}
@@ -159,6 +160,7 @@ function RunGroups({ env }: { env: string }) {
         pageSize={pageSize}
         total={query.data?.total}
         onPageChange={list.setPage}
+        sort={list.sorting}
         noMatch={list.filtered && { title: T.groupNoMatch, onClear: list.reset }}
         empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
       />

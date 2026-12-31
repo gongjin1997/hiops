@@ -59,7 +59,7 @@ it('名称进详情；业务节点、状态、在不在线都写明；列可以�
   expect(r.getByText('模块')).toBeTruthy()
   expect(r.getByText(msg.status.hostLifecycle.active)).toBeTruthy()
   expect(r.getByText(msg.status.agent.online)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const columns = await screen.findByRole('list', { name: msg.common.columnSettings })
   const region = within(columns).getByRole('checkbox', { name: msg.assets.places.region })
   const shown = !!screen.queryByRole('columnheader', { name: msg.assets.places.region })

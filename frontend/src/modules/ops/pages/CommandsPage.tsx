@@ -2,7 +2,7 @@ import D from '@/domain/Scripts/messages.json'
 // 命令执行（页面设计「命令执行」，整页表单模式）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { ScriptPreview } from '@/domain/Scripts/ScriptContent'
@@ -28,6 +28,7 @@ import {
   Notice,
   NumberInput,
   Select,
+  TextLink,
   useErrorFocus,
 } from '@/kit'
 
@@ -313,13 +314,7 @@ function CommandsForm({
         error={tried && !selectedScript ? M.needScript : scriptIssue ? L.scriptIssue : undefined}
         help={
           <>
-            {M.intro}{' '}
-            <Link
-              className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-              to={envHref(env, 'ops/scripts')}
-            >
-              {M.goScripts}
-            </Link>
+            {M.intro} <TextLink to={envHref(env, 'ops/scripts')}>{M.goScripts}</TextLink>
           </>
         }
       >

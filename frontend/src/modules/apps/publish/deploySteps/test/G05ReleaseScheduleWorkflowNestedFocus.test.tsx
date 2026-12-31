@@ -229,7 +229,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
         )
       })
 
-      fireEvent.click(await screen.findByRole('button', { name: '新建定时任务' }))
+      fireEvent.click((await screen.findAllByRole('button', { name: '新建定时任务' }))[0])
       const dialog = within(await screen.findByRole('dialog'))
       const nameInput = dialog.getByLabelText(/任务名称/) as HTMLInputElement
       fireEvent.change(nameInput, { target: { value: '嵌套绑定保留草稿' } })
@@ -523,7 +523,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     fireEvent.change(fileInput, { target: { files: [pkg] } })
 
     await uploadDlg.findByText('待上传')
-    const submitButtons = uploadDlg.getAllByRole('button', { name: '上传软件包' })
+    const submitButtons = uploadDlg.getAllByRole('button', { name: '上传' })
     fireEvent.click(submitButtons[submitButtons.length - 1])
 
     expect(await uploadDlg.findByText('请填写软件名称，最多 128 字节。')).toBeTruthy()

@@ -416,8 +416,8 @@ func checkVersionFileDigest(relPath, kind, content, digest string) (string, erro
 	return got, nil
 }
 
-const versionFields = `id,product,name,version,description,
- manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at,disabled_at`
+var versionFields = `id,product,name,version,description,
+ manifest_sha256,upgrade_from,signed_verified,signature_alg,` + store.PersonName("created_by") + ` AS created_by,created_at,disabled_at`
 
 // 列表与停用回执使用同一组字段，在同一条语句里汇总本页服务数。
 func queryVersions(ctx context.Context, db store.Queryer, page string, args []any, inventoryEnv string, runs bool) ([]ProductVersionListItem, error) {
@@ -655,7 +655,7 @@ func (a registrationActor) event(envID, action, versionID string, detail map[str
 
 // 仅改变新工程可选范围。重复停用保留第一次的时间和操作人。
 func (s *Service) setVersionDisabled(ctx context.Context, versionID string, disabled bool, actorName string) (ProductVersionListItem, error) {
-	const update = `UPDATE delivery_product_versions
+	update := `UPDATE delivery_product_versions
  SET disabled_at=CASE WHEN $2 THEN coalesce(disabled_at,now()) END,
      disabled_by=CASE WHEN NOT $2 THEN '' WHEN disabled_at IS NULL THEN $3 ELSE disabled_by END
  WHERE id=$1 RETURNING ` + versionFields

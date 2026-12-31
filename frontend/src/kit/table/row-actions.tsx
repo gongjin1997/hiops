@@ -58,9 +58,10 @@ export function NameLink({
 function RowActionButton({ action: a }: { action: RowActionDef }) {
   const look = cn(
     'px-1.5',
-    a.danger
-      ? 'text-destructive hover:bg-destructive-soft hover:text-destructive active:bg-destructive/20 active:text-destructive'
-      : 'text-foreground/80',
+    'text-foreground/80',
+    // 平时和别的操作一样，悬停、聚焦、按下才变红：一列红字会盖过真正失败的那一行
+    a.danger &&
+      'hover:bg-destructive-soft hover:text-destructive focus-visible:text-destructive active:bg-destructive/20 active:text-destructive',
   )
   if (a.to !== undefined && !a.disabled)
     return (
@@ -98,6 +99,8 @@ export function RowActions({
   // 只有一个操作时直接显示，不藏进只有一项的“更多”
   const visible = list.length === 1 ? list : overflow ? safe.slice(0, max - 1) : safe
   const hidden = list.length === 1 ? [] : overflow ? [...safe.slice(max - 1), ...danger] : danger
+  // 没有能做的就空着：“—”只表示没有值
+  if (!list.length) return null
   return (
     <div className="-mx-1.5 flex items-center">
       {visible.map((a) => (

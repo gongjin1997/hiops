@@ -22,13 +22,13 @@ import { AccountStatus } from '../sections/AccountStatus'
 import { accountDisplayStatus, computeTokenHealth } from '../util'
 import s from '../admin.module.css'
 import {
+  PageLoading,
   Button,
   type Column,
   DataTable,
   DescriptionList,
   ErrorState,
   Hint,
-  Loading,
   Mono,
   NotFound,
   ObjectSummary,
@@ -62,14 +62,7 @@ export function UserDetailPage() {
   ])
 
   if (!known) return <NotFound />
-  if (accounts.isLoading)
-    return (
-      <Panel padding="none">
-        <div className={s.section}>
-          <Loading />
-        </div>
-      </Panel>
-    )
+  if (accounts.isLoading) return <PageLoading split />
   if (accounts.error)
     return (
       <Panel padding="none">

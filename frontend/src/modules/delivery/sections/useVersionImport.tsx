@@ -31,12 +31,9 @@ export function useVersionImport(
   const [modal, setModal] = useState({ open: false, session: 0 })
   const canManage = !perms.error && perms.has('system.integration:write')
   if (!canManage) return { canManage }
+  const open = () => setModal((s) => (s.open ? s : { open: true, session: s.session + 1 }))
   const button = (
-    <Button
-      variant={opts.inline ? 'link' : undefined}
-      disabled={opts.disabled}
-      onClick={() => setModal((s) => (s.open ? s : { open: true, session: s.session + 1 }))}
-    >
+    <Button variant={opts.inline ? 'link' : undefined} disabled={opts.disabled} onClick={open}>
       {!opts.inline && <Plus />}
       {V.import}
     </Button>
@@ -51,7 +48,7 @@ export function useVersionImport(
       />
     </ConfirmProvider>
   )
-  return { canManage, button, dialog }
+  return { canManage, button, dialog, create: { label: V.import, onClick: open } }
 }
 
 function hasImportDraft(values: Partial<ImportRequest>): boolean {

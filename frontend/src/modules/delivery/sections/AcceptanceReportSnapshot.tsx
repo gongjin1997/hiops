@@ -121,6 +121,7 @@ export function AcceptanceReportView({
     planColumns.check,
     {
       key: 'log',
+      optional: true,
       title: D.run.log,
       width: 64,
       render: (_, r) => {
@@ -206,10 +207,9 @@ export function WaiverTable({
       key: 'item',
       title: D.accept.waiverCols.item,
       width: 108,
-      render: (_, r) =>
-        r.planItemId ? <CopyText value={r.planItemId} head={5} tail={3} /> : msg.common.empty,
+      render: (_, r) => (r.planItemId ? <CopyText value={r.planItemId} /> : msg.common.empty),
     },
-    { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
+    { key: 'reason', optional: true, title: D.accept.waiverCols.reason, dataIndex: 'reason' },
     {
       key: 'actor',
       title: D.accept.waiverCols.actor,

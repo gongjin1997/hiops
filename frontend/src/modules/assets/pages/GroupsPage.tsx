@@ -54,7 +54,7 @@ function Groups(scope: DefinitionScope) {
     )
   }, [query.data, list.q, choices])
 
-  const { actions, add, editor } = useDefinitionEditor<DynamicGroup>(scope, {
+  const { actions, create, editor } = useDefinitionEditor<DynamicGroup>(scope, {
     labels: G,
     remove: deleteDynamicGroup,
     invalidate: assetKeys.groups(env),
@@ -63,6 +63,7 @@ function Groups(scope: DefinitionScope) {
   const columns: Column<DynamicGroup>[] = [
     {
       key: 'name',
+      sort: 'name',
       title: G.cols.name,
       width: 200,
       ellipsis: true,
@@ -90,6 +91,7 @@ function Groups(scope: DefinitionScope) {
     },
     {
       key: 'matched',
+      sort: '-hostCount',
       title: G.cols.matched,
       width: 104,
       align: 'right',
@@ -97,6 +99,7 @@ function Groups(scope: DefinitionScope) {
     },
     {
       key: 'description',
+      optional: true,
       title: G.cols.description,
       showFrom: 1180,
       ellipsis: true,
@@ -104,6 +107,7 @@ function Groups(scope: DefinitionScope) {
     },
     {
       key: 'updated',
+      sort: '-updatedAt',
       title: msg.assets.processes.cols.updated,
       width: TIME_WIDTH,
       showFrom: 1000,
@@ -117,7 +121,16 @@ function Groups(scope: DefinitionScope) {
       <DataTable<DynamicGroup>
         id="assets.groups"
         columns={columns}
-        {...localPage(list, rows)}
+        {...localPage(
+          list,
+          rows,
+          {
+            name: (r) => r.name,
+            hostCount: (r) => r.hostCount,
+            updatedAt: (r) => r.updatedAt,
+          },
+          'name',
+        )}
         rowKey={(r) => r.id}
         query={query}
         empty={{ title: G.empty, description: G.emptyDesc }}
@@ -129,7 +142,7 @@ function Groups(scope: DefinitionScope) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: add,
+          create,
         }}
       />
       {editor && <GroupEditor {...editor} choices={choices} />}
@@ -170,7 +183,13 @@ function MatchedHosts({
             width: 104,
             render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
           },
-          { key: 'access', title: C.access, width: 128, render: (_, r) => <AgentState host={r} /> },
+          {
+            key: 'access',
+            phone: 'corner',
+            title: C.access,
+            width: 128,
+            render: (_, r) => <AgentState host={r} />,
+          },
         ]}
         data={hosts.data}
         query={hosts}

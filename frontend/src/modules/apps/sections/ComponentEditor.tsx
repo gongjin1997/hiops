@@ -306,23 +306,22 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
               }}
             />
           </Field>
-          {/* 新建时没有“停用”这回事 */}
+          {/* 新建时没有“停用”这回事；开关写“启用”，开着就是能用 */}
           {original && (
             <div className="flex flex-wrap items-center gap-2">
               <Switch
-                aria-label={T.disable}
-                checked={disabled}
-                onChange={(value) => {
-                  setDisabled(value)
+                aria-label={msg.common.enable}
+                checked={!disabled}
+                onChange={(on) => {
+                  setDisabled(!on)
                   change()
                 }}
               />
-              {T.disable}
+              {msg.common.enable}
               <Hint>{C.stateHint}</Hint>
             </div>
           )}
-          <span className="font-medium">{C.steps}</span>
-          <div ref={feedback}>
+          <div ref={feedback} className="empty:hidden">
             {issue && (
               <Notice
                 type="error"
@@ -340,6 +339,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
           </div>
           <StepOrchestrator
             env={env}
+            title={C.steps}
             steps={steps}
             apiState={apiState}
             errors={errors}

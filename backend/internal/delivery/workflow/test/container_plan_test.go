@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -53,7 +54,7 @@ func TestPlanContainerWithoutScriptLockPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
+	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 	if err != nil || len(plan.Items) != 1 || plan.Items[0].RenderDigest == "" {
 		t.Fatalf("container plan blocked by unrelated script writer: items=%d err=%v", len(plan.Items), err)
 	}
@@ -68,7 +69,7 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
 	generate := func() (workflow.DeliveryPlan, error) {
-		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
+		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 	}
 	before, err := generate()
 	if err != nil || len(before.Items) != 3 {
@@ -126,7 +127,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
  VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
 	generate := func() workflow.DeliveryPlan {
 		t.Helper()
-		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
+		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 		if err != nil || len(plan.Items) != 2 {
 			t.Fatalf("plan inputs: %v", err)
 		}
@@ -142,7 +143,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Error("substituting the same version defaults changed the rendered plan")
 	}
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='sealed:unreadable',sensitive=true WHERE id='title'`)
-	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(p.CreatedBy))
+	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 	if err == nil || strings.Contains(err.Error(), "sealed:") {
 		t.Error("an unreadable site parameter should reject planning before replacing the previous plan")
 	}
@@ -154,7 +155,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	// frozen snapshot renders exactly the defaults shown during planning.
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='  ',sensitive=false WHERE id='title'`)
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
-	queued, err := h.Server.Workflows.StartExecution(t.Context(), h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
+	queued, err := h.Server.Workflows.StartExecution(t.Context(), h.EnvID, p.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}

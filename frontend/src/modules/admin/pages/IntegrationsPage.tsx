@@ -22,7 +22,7 @@ import {
 import { PlatformRegistrySection } from '../sections/RegistrySections'
 import { ObjectStores } from '../fileStores/ObjectStores'
 import {
-  BlockState,
+  ErrorState,
   Button,
   CopyText,
   ForbiddenState,
@@ -86,8 +86,7 @@ function IntegrationDetails({ sec }: { sec: IntegrationSection | 'notify' }) {
   const statusFailed = !notify && !!status.error && !statusDenied
   const retry = (
     <Button
-      variant="outline"
-      size="sm"
+      variant="link"
       onClick={() => {
         if (statusFailed && !model.error) void status.refetch()
         else void model.refresh()
@@ -113,9 +112,11 @@ function IntegrationDetails({ sec }: { sec: IntegrationSection | 'notify' }) {
             ]}
           />
           {(statusFailed || (!notify && !denied && !!model.error)) && (
-            <Notice type="error" action={retry}>
-              {statusFailed ? msg.admin.integrations.statusUnavailable : N.unavailable}
-            </Notice>
+            <div className="px-3 pb-3 max-md:pt-3">
+              <Notice type="error" action={retry}>
+                {statusFailed ? msg.admin.integrations.statusUnavailable : N.unavailable}
+              </Notice>
+            </div>
           )}
         </>
       }
@@ -126,14 +127,14 @@ function IntegrationDetails({ sec }: { sec: IntegrationSection | 'notify' }) {
         ) : model.list ? (
           <NotificationSection model={model} list={model.list} statusError={!!status.error} />
         ) : model.error ? (
-          <BlockState
-            title={msg.common.errors.readFailed}
+          <ErrorState
+            error={model.error}
             description={
               <>
                 {N.unavailable} {requestId && <CopyText value={requestId} />}
               </>
             }
-            action={retry}
+            onRetry={() => void model.refresh()}
           />
         ) : (
           <div className={s.section} aria-busy aria-label={msg.common.loading}>

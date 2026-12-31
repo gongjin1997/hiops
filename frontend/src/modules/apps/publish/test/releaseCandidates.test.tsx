@@ -561,7 +561,7 @@ it('快速发布修改后取消保留草稿，明确离开后重开清空且没�
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   fireEvent.click(await screen.findByRole('button', { name: '离开' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  fireEvent.click(screen.getByText('快速发布'))
+  fireEvent.click(screen.getAllByText('快速发布')[0])
   expect(screen.queryByDisplayValue('保留发布草稿')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -603,7 +603,7 @@ it.each(['回读失败', '本地摘要不符', '回执环境错误'])(
     await panel.findByText(uploadText.ready)
     // 先留一份无效的仓库回读，保证成功回执不能独自决定发布制品。
     details.artifacts = { items: [{ ...saved, sha256: 'c'.repeat(64) }] }
-    fireEvent.click(panel.getByRole('button', { name: '上传软件包' }))
+    fireEvent.click(panel.getByRole('button', { name: '上传' }))
     await panel.findByText(
       mode === '回读失败'
         ? uploadText.mismatch
