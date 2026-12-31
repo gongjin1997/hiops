@@ -14,7 +14,7 @@ vi.mock('@/domain/Code/Code', () => ({
 
 const cluster = '/integrations/k8s_cluster'
 const revisions = '/k8s/manifests/erp/orders/revisions'
-const permission = ['config.file:read', 'env.settings:read', 'config.file:write']
+const permission = ['config.file:read', 'config.file:write']
 const env = { product: 'erp', envId: 'lab', serviceName: 'orders' }
 const target = {
   ...env,
@@ -47,13 +47,6 @@ const mount = (items: unknown[], perms = permission, frozen = false) =>
     at: 'delivery/projects/one/precheck',
     perms,
     routes: {
-      [cluster]: {
-        scope: 'lab',
-        kind: 'k8s_cluster',
-        source: 'environment',
-        enabled: true,
-        configured: true,
-      },
       [revisions]: { items },
     },
   })
@@ -61,11 +54,12 @@ const adopt = msg.config.files.manifests.adopt
 const review = async () =>
   fireEvent.click(await screen.findByRole('button', { name: L.reviewManifest }))
 
-it('在工程内核对选定版本的清单差异并明确采用，保留原页面', async () => {
+it('无需访问集群，在工程内核对并采用选定版本的提议', async () => {
   const { reads, writes } = mount([other, target, current])
   expect(reads(revisions)).toBe(0)
   await review()
   await screen.findByText('custom → orders-v2')
+  expect(reads(cluster)).toBe(0)
   expect(screen.queryByText(/other-version/)).toBeNull()
   expect(writes()).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: adopt }))
@@ -75,7 +69,7 @@ it('在工程内核对选定版本的清单差异并明确采用，保留原页�
 })
 
 it.each([true, false])('首次提议可读，工程冻结或没有写权限时不提供采用操作 %s', async (frozen) => {
-  const { writes } = mount([target], frozen ? permission : permission.slice(0, 2), frozen)
+  const { writes } = mount([target], frozen ? permission : permission.slice(0, 1), frozen)
   await review()
   await screen.findByText('orders-v2')
   expect(screen.queryByRole('button', { name: adopt })).toBeNull()

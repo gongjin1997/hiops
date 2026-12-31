@@ -42,9 +42,8 @@ export function useManifestCluster(env: string) {
   return {
     state,
     ready,
-    loading: permissions.loading || (allowed && query.isLoading),
+    canManage: permissions.has('system.environment:read'),
     failedTest: ready && query.data?.status === 'test_failed',
     namespace: ready && typeof namespace === 'string' ? namespace : '',
-    retry: () => void query.refetch(),
   }
 }

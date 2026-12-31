@@ -93,7 +93,6 @@ function mount(
     permissions: [
       'config.file:read',
       'config.file:write',
-      'env.settings:read',
       'delivery.project:read',
       ...(canPlan ? ['delivery.param:read'] : []),
     ],
@@ -105,16 +104,6 @@ function mount(
       if (response) return response
     }
     if (init.method !== 'GET') return Response.json({}, { status: 400 })
-    if (path === root + '/integrations/k8s_cluster')
-      return Response.json({
-        scope: 'main',
-        kind: 'k8s_cluster',
-        source: 'environment',
-        enabled: true,
-        configured: true,
-        status: 'configured_untested',
-        config: { namespace: 'demo' },
-      })
     if (path === root + '/k8s/manifests')
       return Response.json({ items: history.length ? summaries : [] })
     if (path === root + '/k8s/manifests/erp/billing/revisions')

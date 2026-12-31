@@ -298,17 +298,30 @@ func ResolveK8sCluster(ctx context.Context, db IntegrationQuerier, credKey, envI
 	if resolved.APIServer == "" {
 		return ResolvedK8sCluster{}, false, nil
 	}
-	if resolved.ImageRegistryHost == "" {
-		if resolved.ImageRegistryHost, err = environmentRegistryHost(ctx, db, env); err != nil {
-			return ResolvedK8sCluster{}, false, err
-		}
+	resolved.ImageRegistryHost, err = effectiveRegistryHost(ctx, db, env, resolved.ImageRegistryHost)
+	if err != nil {
+		return ResolvedK8sCluster{}, false, err
 	}
 	return resolved, true, nil
 }
 
-// environmentRegistryHost is where a cluster without an image address of its own pulls from:
-// the registry of the environment, else the default registry of the integrations.
-func environmentRegistryHost(ctx context.Context, db IntegrationQuerier, env string) (string, error) {
+// K8sRenderDefaults reads only public render settings. Previewing a product
+// before cluster registration must neither request nor open cluster credentials.
+func K8sRenderDefaults(ctx context.Context, tx *sql.Tx, env string) (namespace, registry string, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(config->>'namespace',''), COALESCE(config->>'imageRegistryHost','')
+FROM env_integrations WHERE scope=$1 AND kind=$2 AND enabled`, env, IntegrationKindK8sCluster).Scan(&namespace, &registry)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	registry, err = effectiveRegistryHost(ctx, tx, env, registry)
+	return strings.TrimSpace(namespace), registry, err
+}
+
+// Preview and execution apply the same cluster, environment and platform precedence.
+func effectiveRegistryHost(ctx context.Context, db IntegrationQuerier, env, override string) (string, error) {
+	if host := strings.TrimSpace(override); host != "" {
+		return host, nil
+	}
 	row, err := readRegisteredRegistry(db.QueryRowContext(ctx, selectEnvironmentRegistry, env))
 	if err == nil {
 		return normalizeRegistryHost(row.URL, row.Namespace), nil

@@ -175,17 +175,14 @@ func (a API) previewInputs(ctx context.Context, env, product, svc string, in Man
 		return rev, opts, nil, err
 	}
 	defer tx.Rollback()
-	cluster, registered, err := environment.ResolveK8sCluster(ctx, tx, a.CredentialKey, env)
+	namespace, registry, err := environment.K8sRenderDefaults(ctx, tx, env)
 	if err != nil {
 		return rev, opts, nil, err
 	}
-	if !registered {
-		return rev, opts, nil, previewError("cluster", "当前环境尚未配置已启用的容器集群")
-	}
 	if opts.Namespace == "" {
-		opts.Namespace = cluster.Namespace
+		opts.Namespace = namespace
 	}
-	opts.RegistryHost = cluster.ImageRegistryHost
+	opts.RegistryHost = registry
 
 	rev, err = GetRevisionByID(ctx, tx, env, product, svc, in.RevisionID)
 	if errors.Is(err, sql.ErrNoRows) {

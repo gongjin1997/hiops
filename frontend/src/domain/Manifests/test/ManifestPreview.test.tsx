@@ -40,11 +40,11 @@ function Page() {
     />
   )
 }
-const mount = (reply: unknown, routes: Record<string, unknown> = {}) =>
+const mount = (reply: unknown, routes: Record<string, unknown> = {}, extra: string[] = []) =>
   mountEnv({
     page: Page,
     at: 'config',
-    perms: ['delivery.project:read', 'delivery.param:read', 'config.file:read'],
+    perms: ['delivery.project:read', 'delivery.param:read', 'config.file:read', ...extra],
     routes: {
       [path + '/versions']: { items: versions },
       [path + '/snapshots']: { items: [] },
@@ -134,4 +134,33 @@ it('再次预览被拒时，不留着上一次的结果', async () => {
   await screen.findByText(/已失去权限/)
   expect(screen.queryByText(L.digest)).toBeNull()
   expect(screen.queryByText('app')).toBeNull()
+})
+
+it.each([
+  ['unconfigured', false, '本环境未登记容器集群'],
+  ['environment', false, '本环境的容器集群未启用'],
+  ['environment', true, '集群上次连接测试失败'],
+] as const)('集群状态 %s %s 只提示，不影响渲染', async (source, enabled, reason) => {
+  mount(
+    answer,
+    {
+      '/integrations/k8s_cluster': {
+        scope: 'lab',
+        kind: 'k8s_cluster',
+        source,
+        enabled,
+        configured: enabled,
+        status: 'test_failed',
+        config: { namespace: 'team' },
+      },
+    },
+    ['system.environment:read'],
+  )
+  await screen.findByText(new RegExp(reason))
+  expect(screen.getByRole('link', { name: '管理集群' }).getAttribute('href')).toBe(
+    '/console/admin/environments/lab/k8s',
+  )
+  if (enabled) expect(screen.getByPlaceholderText('team')).toBeTruthy()
+  await run()
+  await screen.findByText(L.digest)
 })

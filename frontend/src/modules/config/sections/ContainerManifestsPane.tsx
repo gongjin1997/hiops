@@ -67,8 +67,6 @@ interface ManifestAccess {
   canWrite: boolean
   canReadCatalog: boolean
   canReadParams: boolean
-  namespace: string
-  failedTest: boolean
 }
 
 export function ContainerManifestsPane(access: ManifestAccess) {
@@ -163,8 +161,6 @@ function ManifestServiceDetail({
   canWrite,
   canReadCatalog,
   canReadParams,
-  namespace,
-  failedTest,
 }: ManifestAccess & { scope: ManifestRef }) {
   const service = scope.serviceName
   const revs = useManifestRevisions(env, scope)
@@ -409,8 +405,6 @@ function ManifestServiceDetail({
               service={scope}
               revisionId={currentRev.id}
               sourceVersionId={currentRev.sourceVersionId}
-              defaultNamespace={namespace}
-              notice={failedTest && <Notice type="warning">{M.clusterFailed}</Notice>}
               before={
                 <Field label={M.revision} required>
                   <Select

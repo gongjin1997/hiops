@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@/lib/router'
 import { Button, ErrorState, FormModal, Notice, PageLoading } from '@/kit'
-import { useManifestCluster } from '@/lib/env/manifestCluster'
-import { ClusterRequired } from '@/domain/Manifests/ClusterRequired'
 import { useAdoptManifest, useManifestRevisions } from '@/domain/Manifests/requests'
 import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { usePermissions } from '@/lib/auth'
@@ -49,9 +47,8 @@ function Review({
   readOnly,
   close,
 }: Target & { close: () => void }) {
-  const cluster = useManifestCluster(env)
   const scope = { product, serviceName: service }
-  const query = useManifestRevisions(env, cluster.ready ? scope : undefined)
+  const query = useManifestRevisions(env, scope)
   const adopt = useAdoptManifest(env, scope, close)
   const revisions =
     query.data?.items.filter(
@@ -60,7 +57,7 @@ function Review({
   const current = revisions.find((r) => r.status === 'active')
   const proposed =
     version && revisions.find((r) => r.status === 'pending' && r.sourceVersionId === version)
-  const canAdopt = cluster.ready && !readOnly && !query.error && !!proposed
+  const canAdopt = !readOnly && !query.error && !!proposed
   return (
     <FormModal
       open
@@ -74,11 +71,9 @@ function Review({
       onSubmit={() => {
         if (canAdopt && proposed && !query.isFetching) adopt.mutate(proposed.id)
       }}
-      extraFooter={cluster.ready && <Link to={manifestHref(env, scope)}>{M.listLabel}</Link>}
+      extraFooter={<Link to={manifestHref(env, scope)}>{M.listLabel}</Link>}
     >
-      {!cluster.ready ? (
-        <ClusterRequired env={env} cluster={cluster} />
-      ) : query.error ? (
+      {query.error ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : query.isLoading ? (
         <PageLoading />

@@ -65,7 +65,7 @@ function expectedMenus(env) {
     group("config", "配置中心", "config", [
       leaf("items", "参数配置", "searchbox", "搜索键、值、服务或说明", { shot: "09-config-center.png" }),
       leaf("files", "配置文件", "searchbox", "搜索文件名"),
-      leaf("manifests", "容器清单", "searchbox", "搜索容器服务", { altRole: "link", altMarker: "管理集群" }),
+      leaf("manifests", "容器清单", "searchbox", "搜索容器服务", { altRole: "button", altMarker: "前往部署规划" }),
       leaf("certificates", "证书管理", "button", "登记证书"),
       leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
       leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),

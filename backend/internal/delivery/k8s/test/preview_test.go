@@ -202,7 +202,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal("service directory must identify the active revision without its content")
 	}
 	in := k8s.ManifestPreviewRequest{RevisionID: rev.ID, VersionID: "v1", ParamsRef: "current"}
-	requirePreviewField(t, h, path, in, "cluster")
+	requirePreviewField(t, h, path, in, "paramsRef")
 	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{
 		"enabled": true, "config": map[string]string{"apiServer": tripwire.URL, "namespace": "planned", "imageRegistryHost": "registry.invalid/team"},
 		"credentials": map[string]string{"bearerToken": "fixture-private-input"}}, 200, nil)
@@ -451,6 +451,33 @@ func TestManifestPreviewPostgres(t *testing.T) {
 }
 
 // Validate the public route using real project membership and a normal login.
+func TestManifestPreviewBeforeRegistrationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCatalogService(t, h, "before", "local", "container")
+	rev := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "local", "before", "before", manifestV1)
+	preview := func(ns, want string) {
+		t.Helper()
+		var out k8s.ManifestPreview
+		h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/preview-product/local/preview", k8s.ManifestPreviewRequest{RevisionID: rev.ID, VersionID: "before", Namespace: ns}, 200, &out)
+		if len(out.Objects) == 0 || out.Objects[0].Namespace != want || len(out.RenderDigest) != 64 {
+			t.Fatalf("preview namespace %q, got %+v", want, out.Objects)
+		}
+	}
+	preview("", "default")
+	preview("demo", "demo")
+	// An unusable cluster credential cannot break offline rendering.
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO env_integrations(scope, kind, enabled, config, secret_enc)
+	 VALUES ($1,'k8s_cluster',false,'{"apiServer":"https://example.invalid","namespace":"registered"}', 'invalid')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	preview("", "default")
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE env_integrations SET enabled=true WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	preview("", "registered")
+	preview("other", "other")
+}
+
 func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 

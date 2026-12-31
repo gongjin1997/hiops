@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { CodeViewer } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
+import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { planHref } from '@/lib/env/product'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
@@ -57,7 +58,6 @@ export function ManifestPreview({
   revisionId,
   sourceVersionId,
   namespace: preset = '',
-  defaultNamespace,
   before,
   notice,
 }: {
@@ -67,11 +67,19 @@ export function ManifestPreview({
   /** 修订来自哪个产品版本；默认用它渲染 */
   sourceVersionId?: string
   namespace?: string
-  defaultNamespace?: string
   /** 放在最前面的条件，如选修订 */
   before?: ReactNode
   notice?: ReactNode
 }) {
+  const cluster = useManifestCluster(env)
+  const m = msg.config.files.manifests
+  const warning = cluster.failedTest
+    ? m.clusterFailed
+    : cluster.state === 'missing'
+      ? m.clusterMissing
+      : cluster.state === 'disabled'
+        ? m.clusterDisabled
+        : ''
   const target = [...manifestKeys.revisions(env, service), 'preview', revisionId] as const
   const [picked, setPicked] = useState<ManifestPreviewVersion>()
   const [params, setParams] = useState(current.id)
@@ -148,7 +156,7 @@ export function ManifestPreview({
         <Field label={L.namespace} error={errorOf('namespace')}>
           <Input
             aria-label={L.namespace}
-            placeholder={defaultNamespace || L.defaultNamespace}
+            placeholder={cluster.namespace || L.defaultNamespace}
             maxLength={63}
             value={namespace}
             onChange={(e) => change(setNamespace)(e.target.value)}
@@ -160,6 +168,20 @@ export function ManifestPreview({
       </div>
       <div className={s.scroll}>
         {notice}
+        {warning && (
+          <Notice
+            type="warning"
+            action={
+              cluster.canManage && (
+                <Link to={`/console/admin/environments/${encodeURIComponent(env)}/k8s`}>
+                  {m.manageCluster}
+                </Link>
+              )
+            }
+          >
+            {warning}
+          </Notice>
+        )}
         {first.error ? (
           <Notice
             type="error"
