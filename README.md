@@ -2,6 +2,16 @@
 
 Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
+## 第一次交付产品
+
+一个现场的所有环境共用一个 PostgreSQL schema。产品版本和制品可以跨环境复用。目标、参数、执行记录和验收结果按 `environment_id` 区分。
+
+1. 在“系统管理 › 环境管理”创建环境，或切换到已有环境。要在主机执行脚本或部署 JAR，在“资产管理 › 主机资产”添加主机，点“接入主机”，按页面命令安装节点程序。
+2. 缺少 Java、数据库、消息队列或 Kubernetes 时，在“应用部署 › 模板管理”用现场的安装和检查脚本生成模板。检查成功后可把普通参数登记到配置中心。已有基础设施可以跳过这一步。
+3. 平台管理员在“交付管理 › 产品版本”引入[产品目录或清单](docs/交付清单格式.md)，点“部署此版本”。主机 JAR、Kubernetes 工作负载和数据库脚本可以在同一工程里规划、预检、执行和验收。
+
+[用户手册](docs/用户手册.md)的“典型场景　从准备环境到交付产品”以订单服务为例，介绍如何复用配置、切换部署方式和只更新部分服务。
+
 ## 仓库结构
 
 | 目录 | 内容 |
@@ -25,7 +35,7 @@ Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后�
 
 在 `backend/` 里执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。
 
-- 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。旧链接 `/activate` 和 `/activate/` 仅以 HTTP 303 跳转至 `/login`，不转发原查询参数。
+- 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。
 
 ## 三个可执行文件
 
@@ -55,20 +65,22 @@ go build -o ../bin/hiops-upgrader ./cmd/hiops-upgrader
 
 ## 本地运行（隔离实例）
 
-预编译发行包运行需要 Linux amd64、Docker、curl、openssl 和 flock；源码构建需要 Go 1.26+，前端构建需要 Node.js 与 npm，恢复校验需要 Python 3。离线环境需预先导入 `postgres:16` 与 `registry:2.8.3` 镜像。
+随包的 `scripts/local` 在 Linux amd64 上使用 Docker、`postgres:16` 镜像、curl、openssl 和 flock。源码构建需要 Go 1.26+，前端构建需要 Node.js 与 npm，恢复校验需要 Python 3。
 
 为避免影响已运行的本地实例，开发与验证时应使用独立的状态目录与端口：
 
 ```sh
-HIOPS_STATE_DIR=/tmp/hiops-dev \
-HIOPS_PORT=18880 \
-HIOPS_DB_PORT=16452 \
-./scripts/local start
+STATE="$(mktemp -d)"
+HIOPS_STATE_DIR="$STATE" HIOPS_PORT=18880 HIOPS_DB_PORT=16452 ./scripts/local start
+HIOPS_STATE_DIR="$STATE" ./scripts/local status
+curl --noproxy '*' -fsS http://127.0.0.1:18880/readyz
 ```
 
-- 首次启动会自动生成仅当前用户可读的凭据文件（`hiops.env`），并以只读 `/run/secrets/*` 方式挂载给容器，传递 `HIOPS_*` 配置变量。
-- 常用操作：`./scripts/local status`、`./scripts/local logs`、`./scripts/local stop`、`./scripts/local lan <本机IPv4地址|off>`。
-- 节点接入：在系统管理页面签发主机接入凭证后，在目标主机设置 `HIOPS_AGENT_SERVER`、`HIOPS_AGENT_NODE_ID`、`HIOPS_AGENT_TOKEN_FILE`（`0600` 权限文件）、`HIOPS_AGENT_ROOT` 并运行 `bin/hiops-agent`。
+示例使用临时目录。需要长期保存时，请把 `STATE` 设成新的持久目录。首次启动后，访问 `http://127.0.0.1:18880/login`，使用 `$STATE/hiops.env` 里的初始管理员口令登录。该文件也包含数据库口令和密钥，请妥善保管。
+
+把产品目录放入 `$STATE/delivery-source`，例如 `$STATE/delivery-source/orders/1.0.0`。在页面引入时填 `orders/1.0.0`。如果已有产品目录，启动时可用 `HIOPS_DELIVERY_KIT_ROOT` 指定其根目录。
+
+后续操作使用同一个状态目录，例如 `HIOPS_STATE_DIR="$STATE" ./scripts/local stop`。日志、局域网访问和备份见[运维手册](docs/运维手册.md)。
 
 ## 构建与验证
 
@@ -79,7 +91,7 @@ HIOPS_DB_PORT=16452 \
 # 快速本地预检（不含临时 PG 集成测试）
 ./scripts/ci --quick
 
-# 端到端与脱敏样本恢复验证（可选 --no-browser）
+# 空库安装、样例产品交付和端到端验收（可选 --no-browser）
 ./scripts/ci-e2e
 ./scripts/ci-e2e --no-browser
 ```

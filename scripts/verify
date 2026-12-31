@@ -42,9 +42,9 @@ export HIOPS_STATE_DIR="$verify_dir/source" HIOPS_PORT="$port" HIOPS_DB_PORT="$d
 npm run lint --prefix frontend
 if [[ "$browser" == 1 ]]; then
  npm run build --prefix frontend
- export HIOPS_DELIVERY_KIT_ROOT="$verify_dir/delivery-source" HIOPS_UI_CATALOG_VERSION=2.4.6.8
- mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$HIOPS_UI_CATALOG_VERSION"
+ export HIOPS_UI_CATALOG_VERSION=2.4.6.8
 fi
+unset HIOPS_DELIVERY_KIT_ROOT
 "$root/scripts/local" database
 head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$HIOPS_STATE_DIR/audit-hmac.key"
 chmod 600 "$HIOPS_STATE_DIR/audit-hmac.key"
@@ -55,6 +55,13 @@ printf '%s\n' \
 "$root/scripts/local" start
 source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
 source_db="hiops-db-$source_instance"
+check_delivery_mount(){
+ local actual
+ actual=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/delivery-source"}}{{.Source}} {{.RW}}{{end}}{{end}}' "$1")
+ [[ "$actual" == "$(realpath "$2") false" ]] || { echo '交付源目录未按只读方式挂载到指定位置' >&2;exit 1; }
+ docker exec "$1" sh -ec 'test "$HIOPS_DELIVERY_KIT_ROOT" = /delivery-source && test -d /delivery-source'
+}
+check_delivery_mount "hiops-web-$source_instance" "$HIOPS_STATE_DIR/delivery-source"
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_MAX_OPEN_CONNS" = 24 && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_AUDIT_HMAC_KEY_FILE" = /run/secrets/audit-hmac.key && test -r "$HIOPS_AUDIT_HMAC_KEY_FILE"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
@@ -127,7 +134,7 @@ node scripts/check-recovery.mjs
 HIOPS_TEST_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
- node scripts/check-new-console.cjs
+ HIOPS_DELIVERY_KIT_ROOT="$HIOPS_STATE_DIR/delivery-source" node scripts/check-new-console.cjs
 fi
 python3 - <<'PY'
 import http.cookiejar, json, os, urllib.error, urllib.parse, urllib.request, uuid
@@ -248,8 +255,9 @@ INSERT INTO node_service_operations(id,environment_id,node_id,application,target
  CASE WHEN phase='leased' THEN repeat('0',64) END,CASE WHEN phase='leased' THEN clock_timestamp()+interval '1 hour' END FROM fixture;
 SQL
 "$root/scripts/backup" "$verify_dir/backup"
+mkdir "$verify_dir/custom-source"
 restore_instance(){
- HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/hiops.env" "$verify_dir/restored"
+ HIOPS_DELIVERY_KIT_ROOT="$verify_dir/custom-source" HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/hiops.env" "$verify_dir/restored"
 }
 restore_db="hiops-db-$(printf '%s' "$verify_dir/restored" | sha256sum | cut -c1-12)"
 restore_instance > "$verify_dir/interrupted-restore.log" 2>&1 & first_restore=$!
@@ -297,6 +305,8 @@ original_oid=$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SEL
 docker exec "$restore_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops -c 'CREATE TABLE restore_verification_marker(id integer); INSERT INTO restore_verification_marker VALUES(1)'
 rm -- "$verify_dir/restored/bin"
 restore_instance
+check_delivery_mount "hiops-web-${restore_db#hiops-db-}" "$verify_dir/custom-source"
+echo "PASS local launcher mounted default and custom delivery directories read-only"
 [[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SELECT oid FROM pg_database WHERE datname='hiops'")" == "$original_oid" ]]
 [[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
 docker exec "$restore_db" psql -Xq -U hiops -d hiops -c 'DROP TABLE restore_verification_marker'

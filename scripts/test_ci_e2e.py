@@ -26,7 +26,7 @@ import verify_restore_versions as vrv  # noqa: E402
 
 class CiE2EScriptTest(unittest.TestCase):
     def test_bash_syntax_valid(self):
-        for name in ("ci-e2e", "verify", "package", "check-platform-upgrade"):
+        for name in ("ci-e2e", "verify", "local", "package", "check-platform-upgrade"):
             proc = subprocess.run(
                 ["bash", "-n", str(SCRIPTS_DIR / name)],
                 capture_output=True,
@@ -34,6 +34,22 @@ class CiE2EScriptTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
+
+    def test_local_requires_an_existing_source_and_never_follows_a_default_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            docker = state / "docker"
+            docker.write_text("#!/bin/sh\nexit 1\n")
+            docker.chmod(0o700)
+            env = {"PATH": tmp + os.pathsep + os.environ["PATH"], "HIOPS_STATE_DIR": tmp}
+            for source, message in ((str(state / "missing"), "HIOPS_DELIVERY_KIT_ROOT"), ("", "符号链接")):
+                if not source:
+                    (state / "delivery-source").symlink_to(state)
+                proc = subprocess.run([SCRIPTS_DIR / "local", "start"], capture_output=True, text=True,
+                                      env=dict(env, HIOPS_DELIVERY_KIT_ROOT=source))
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn(message, proc.stderr)
+            self.assertFalse((state / "missing").exists())
 
     def test_package_version_and_existing_outputs_are_checked_before_build(self):
         package = str(SCRIPTS_DIR / "package")
