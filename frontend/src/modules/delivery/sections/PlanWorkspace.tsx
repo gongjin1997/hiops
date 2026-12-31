@@ -334,12 +334,20 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     {
       key: 'k',
       title: P.paramCols.key,
-      width: tab === 'service' ? 156 : 200,
+      width: tab === 'service' ? 142 : 200,
       maxWidth: 280,
-      render: (_, r) => <Mono>{r.key}</Mono>,
+      render: (_, r) => <OneLine value={r.key} mono />,
     },
     ...(tab === 'service'
-      ? [{ key: 'svc', title: P.paramCols.service, width: 150, dataIndex: 'service' as const }]
+      ? [
+          {
+            key: 'svc',
+            title: P.paramCols.service,
+            width: 112,
+            maxWidth: 192,
+            dataIndex: 'service' as const,
+          },
+        ]
       : []),
     {
       key: 'val',
@@ -350,7 +358,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             {r.hasValue ? P.sensitive : P.notSet}
           </StatusDot>
         ) : r.value ? (
-          <Mono>{r.value}</Mono>
+          <OneLine value={r.value} mono />
         ) : (
           <span className="text-muted-foreground">{P.notSet}</span>
         ),
@@ -358,19 +366,22 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     {
       key: 'src',
       title: P.paramCols.source,
-      width: 132,
-      render: (_, r) => (r.source ? <Tag>{r.source}</Tag> : msg.common.empty),
-    },
-    {
-      key: 'upd',
-      title: P.paramCols.updatedAt,
       width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.updatedAt} />,
+      render: (_, r) => (
+        <div className="flex flex-col items-start gap-1">
+          {r.source ? <Tag>{r.source}</Tag> : msg.common.empty}
+          {r.updatedAt && (
+            <Hint>
+              <Time value={r.updatedAt} />
+            </Hint>
+          )}
+        </div>
+      ),
     },
     {
       key: 'ops',
       title: P.paramCols.actions,
-      width: 100,
+      width: 80,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -449,7 +460,10 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     actions:
       tab === 'plan' && planReady && databases.length ? (
         <>
-          <Button onClick={() => setEditor({ ...target, tab: 'plan', databases })}>
+          <Button
+            variant="outline"
+            onClick={() => setEditor({ ...target, tab: 'plan', databases })}
+          >
             {P.databasePlan(missing.length)}
           </Button>
           {canWrite &&
@@ -459,7 +473,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             )}
         </>
       ) : canWrite && planReady && suggested?.length ? (
-        <Button disabled={saveParam.isPending} onClick={adopt}>
+        <Button variant="outline" disabled={saveParam.isPending} onClick={adopt}>
           {P.adoptCount(suggested.length)}
         </Button>
       ) : undefined,
@@ -500,23 +514,28 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           toolbar={sharedToolbar}
           notice={validationNotice}
           columns={[
-            { key: 'svc', title: P.planCols.service, dataIndex: 'name' },
             {
-              key: 'tier',
-              title: P.planCols.tier,
-              width: 76,
-              render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
-            },
-            {
-              key: 'mode',
-              title: P.planCols.mode,
-              width: 108,
-              render: (_, r) =>
-                labelOf(
-                  V.mode,
-                  r.targetKind === 'external' ? 'none' : r.targetKind,
-                  'delivery.deployMode',
-                ),
+              key: 'svc',
+              title: P.planCols.service,
+              width: 148,
+              maxWidth: 240,
+              render: (_, r) => (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="truncate">
+                    <OneLine value={r.name} />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>
+                    <Hint>
+                      {labelOf(
+                        V.mode,
+                        r.targetKind === 'external' ? 'none' : r.targetKind,
+                        'delivery.deployMode',
+                      )}
+                    </Hint>
+                  </div>
+                </div>
+              ),
             },
             {
               key: 'hosts',
@@ -527,10 +546,15 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                   case 'database': {
                     const d = databaseByName.get(r.connection ?? '')
                     return (
-                      <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <Mono>
-                          {P.databaseTarget(d?.connection ?? r.connection ?? '', r.sqlFile ?? '')}
-                        </Mono>
+                      <div className="flex min-w-0 flex-col items-start gap-1">
+                        <div className="max-w-full truncate">
+                          <OneLine value={d?.connection ?? r.connection} mono />
+                        </div>
+                        {r.sqlFile && (
+                          <Hint className="max-w-full truncate">
+                            <OneLine value={r.sqlFile} mono />
+                          </Hint>
+                        )}
                         {d && !d.registered && (
                           <StatusDot tone="warning">{R.databaseMissing}</StatusDot>
                         )}
@@ -540,7 +564,9 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                   case 'container':
                     return (
                       <div className="flex min-w-0 items-center gap-2">
-                        <Mono>{r.containerManifest || P.containerTarget}</Mono>
+                        <span className="min-w-0 truncate">
+                          <OneLine value={r.containerManifest || P.containerTarget} mono />
+                        </span>
                         <ServiceManifest
                           product={product}
                           env={env}
@@ -572,6 +598,8 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             {
               key: 'plan',
               title: P.specCols.planned,
+              width: 118,
+              maxWidth: 225,
               ellipsis: true,
               render: (_, r) => {
                 const binding = bindingBySvc.get(r.name)
@@ -594,6 +622,8 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             {
               key: 'run',
               title: P.specCols.running,
+              width: 128,
+              maxWidth: 230,
               ellipsis: true,
               render: (_, r) => {
                 if (!readRunning || r.targetKind === 'database' || r.targetKind === 'external')
@@ -616,7 +646,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             {
               key: 'ops',
               title: P.paramCols.actions,
-              width: 112,
+              width: 96,
               render: (_, r) => (
                 <RowActions
                   actions={[
