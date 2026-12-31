@@ -350,6 +350,42 @@ func (s *Service) changedSkippedContainers(ctx context.Context, tx *sql.Tx, p Pr
 	return false, nil
 }
 
+// 创建工程和改变范围时就能核对清单。只加载选中服务的部署方式，
+// 沿用版本的目标判定和环境绑定，不写入默认绑定，不替用户采用修订。
+func prepareProjectManifestsTx(ctx context.Context, tx *sql.Tx, env, product, scenario, versionID string, selected []string, actor string) error {
+	if scenario != ScenarioDeploy && scenario != ScenarioUpgrade {
+		return nil
+	}
+	if err := site.LockPlanning(ctx, tx, env, product); err != nil {
+		return planWriteError()
+	}
+	var containers []string
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var svc version.ServiceSpec
+		var choice string
+		if err := row.Scan(&svc.Name, &svc.DeployMode, &choice); err != nil {
+			return err
+		}
+		if svc.TargetKind(choice) == "container" {
+			containers = append(containers, svc.Name)
+		}
+		return nil
+	}, `SELECT v.service_name,v.deploy_mode,coalesce(b.target_kind,'')
+ FROM delivery_version_services v
+ LEFT JOIN delivery_site_service_bindings b ON b.environment_id=$1 AND b.product=$2 AND b.service_name=v.service_name
+ WHERE v.version_id=$3 AND v.deploy_mode IN ('container','dual')
+ AND (cardinality($4::text[])=0 OR v.service_name=ANY($4::text[]))`, env, product, versionID, store.TextList(selected))
+	if err != nil {
+		return planWriteError()
+	}
+	if len(containers) > 0 {
+		if _, err := k8s.ProposeBaselinesTx(ctx, tx, env, product, versionID, containers, actor); err != nil {
+			return planWriteError()
+		}
+	}
+	return nil
+}
+
 func (c containerPlan) proposeTx(ctx context.Context, tx *sql.Tx, p Project, actor string) error {
 	if len(c.items) == 0 {
 		return nil

@@ -185,6 +185,9 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		}
 		return Project{}, planWriteError()
 	}
+	if err := prepareProjectManifestsTx(ctx, tx, envID, product, req.Scenario, targetVerID, normSel, actorID); err != nil {
+		return Project{}, err
+	}
 	if err := s.appendEventTx(ctx, tx, id, envID, "project.created", scenario.Steps[0].Key, StatusDraft,
 		fmt.Sprintf("已创建 %s 交付工程 %s", scenarioLabel(req.Scenario), name), actorID, nil); err != nil {
 		return Project{}, planWriteError()
@@ -270,6 +273,11 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		envID, projectID, proj.Description, store.TextList(proj.SelectedServices), store.TextList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest, proj.planningDigest,
 	); err != nil {
 		return Project{}, planWriteError()
+	}
+	if scopeChanged {
+		if err := prepareProjectManifestsTx(ctx, tx, envID, proj.Product, proj.Scenario, proj.TargetVersionID, proj.SelectedServices, actorID); err != nil {
+			return Project{}, err
+		}
 	}
 	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.update", projectID, map[string]any{
 		"selectedCount": len(proj.SelectedServices), "planInvalidated": invalidate,

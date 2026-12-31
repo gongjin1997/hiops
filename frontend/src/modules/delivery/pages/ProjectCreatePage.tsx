@@ -10,6 +10,7 @@ import type { CreateProjectRequest, ProductVersionListItem } from '@/api/schema'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { enc } from '@/lib/request/client'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
@@ -144,7 +145,7 @@ function CreateForm({
   const tierCounts = useMemo(() => groupByTier(picked.data?.services ?? []), [picked.data])
 
   const create = useAction((body: CreateProjectRequest) => createProject(env, body), {
-    invalidate: [deliveryKeys.projects(env)],
+    invalidate: [deliveryKeys.projects(env), ...manifestInvalidations(env)],
     success: C.created,
     form,
   })

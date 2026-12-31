@@ -6,6 +6,7 @@ import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { usePermissions } from '@/lib/auth'
 import { manifestHref, manifestLabel } from '@/lib/env/product'
 import { msg } from '@/i18n'
+import { useProductVersion } from '../api'
 import L from '../planMessages.json'
 
 const M = msg.config.files.manifests
@@ -78,9 +79,31 @@ function Review({
       (r) => r.envId === env && r.product === product && r.serviceName === service,
     ) ?? []
   const current = revisions.find((r) => r.status === 'active')
+  const pending = revisions.filter((r) => r.status === 'pending')
+  // 版本间相同的清单只提议一次。仅在本版本没有修订时按原文件摘要核对，
+  // 既不因版本号不同漏掉待确认项，也不重新推荐已处理的内容。
+  const lookup =
+    version &&
+    pending.some((r) => r.contentSha256) &&
+    !revisions.some((r) => r.sourceVersionId === version)
+  const original = useProductVersion(lookup ? version : undefined)
+  const file =
+    lookup && original.data?.id === version && original.data.product === product
+      ? original.data.files?.find(
+          (f) => f.serviceName === service && f.kind === 'container_manifest',
+        )
+      : undefined
+  const digest = file?.sha256.toLowerCase()
   const proposed =
-    version && revisions.find((r) => r.status === 'pending' && r.sourceVersionId === version)
-  const canAdopt = !readOnly && !query.error && !!proposed
+    version &&
+    pending.find(
+      (r) =>
+        r.sourceVersionId === version ||
+        (digest && current?.contentSha256 !== digest && r.contentSha256 === digest),
+    )
+  const failed = query.error ? query : original.error ? original : undefined
+  const busy = query.isFetching || original.isFetching
+  const canAdopt = !readOnly && !failed && !!proposed
   return (
     <FormModal
       open
@@ -89,16 +112,16 @@ function Review({
       readOnly={!canAdopt}
       onClose={close}
       submitting={adopt.isPending}
-      submitDisabled={query.isFetching}
+      submitDisabled={busy}
       submitText={M.adopt}
       onSubmit={() => {
-        if (canAdopt && proposed && !query.isFetching) adopt.mutate(proposed.id)
+        if (canAdopt && proposed && !busy) adopt.mutate(proposed.id)
       }}
       extraFooter={<Link to={manifestHref(env, scope)}>{M.listLabel}</Link>}
     >
-      {query.error ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : query.isLoading ? (
+      {failed ? (
+        <ErrorState error={failed.error} onRetry={() => void failed.refetch()} />
+      ) : query.isLoading || original.isLoading ? (
         <PageLoading />
       ) : (
         <div className="flex flex-col gap-3">
@@ -107,6 +130,7 @@ function Review({
               <Notice type="info">
                 {M.versionCol} {proposed.sourceVersion} · {M.revLabel(proposed.revision)} ·{' '}
                 {M.status.pending}
+                {proposed.sourceVersionId !== version && <> · {L.matchingProposal}</>}
                 {current && (
                   <>
                     {' '}

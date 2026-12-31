@@ -76,7 +76,11 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
   const client = useQueryClient()
   const [draft, setDraft] = useState<ScopeChoice | null>(null)
   const [issue, setIssue] = useState('')
-  const invalidate = [deliveryKeys.prechecks(env, id), deliveryKeys.projects(env)]
+  const invalidate = [
+    deliveryKeys.prechecks(env, id),
+    deliveryKeys.projects(env),
+    ...manifestInvalidations(env),
+  ]
   const save = useProjectAction(
     env,
     id,
@@ -89,7 +93,7 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
     (expectedProjectUpdatedAt: string | undefined) =>
       generateProjectPlan(env, id, { expectedProjectUpdatedAt }),
     {
-      invalidate: [...invalidate, ...manifestInvalidations(env)],
+      invalidate,
       success: msg.delivery.detail.actionDone.plan,
     },
   )

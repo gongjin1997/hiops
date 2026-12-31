@@ -13,7 +13,7 @@ import (
 	"github.com/lib/pq"
 )
 
-// 人工编辑、采用和两种规划操作对同一服务使用同一把锁。统一按锁键排序，
+// 人工编辑、采用和规划提议对同一服务使用同一把锁。统一按锁键排序，
 // 等待结束后用下一条语句读出新的修订和人工决定。
 func lockServices(ctx context.Context, tx *sql.Tx, env, product string, names []string) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(k) FROM (
@@ -22,7 +22,7 @@ func lockServices(ctx context.Context, tx *sql.Tx, env, product string, names []
 	return err
 }
 
-// ProposeBaselinesTx 只随当前环境的现场规划或工程计划提交，不改变已采用的修订。
+// ProposeBaselinesTx 随当前环境的工程范围、现场规划或计划提交，不改变已采用的修订。
 func ProposeBaselinesTx(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error) {
 	files, err := version.SitePlanManifests(ctx, tx, product, versionID, services)
 	if err != nil || len(files) == 0 {

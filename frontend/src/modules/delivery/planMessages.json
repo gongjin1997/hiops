@@ -9,6 +9,7 @@
   "reviewManifest": "核对清单",
   "afterAdopt": "采用后请重新生成计划并执行检查。",
   "activeManifest": "当前生效",
+  "matchingProposal": "与目标版本的清单内容相同",
   "noProposal": "本版本没有待确认的提议。",
   "needProposal": "当前没有可用的清单。保存容器部署目标或生成计划后再核对，也可以在容器清单中手动维护。",
   "defaultScope": "当前范围为全部服务。",
