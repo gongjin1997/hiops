@@ -136,13 +136,13 @@ it('没接入的主机写明并给接入入口；退役的不给', async () => {
   const bare = { ...host, nodeId: undefined, nodeOnline: false }
   const perms = [...READ, 'node.agent:read', 'node.agent:write']
   const { reads } = mount('overview', perms, { '/hosts/h1': bare })
-  expect(await screen.findByRole('button', { name: P.enroll })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: msg.assets.hosts.enrollOne })).toBeTruthy()
   expect(reads('/nodes')).toBe(0)
   expect(screen.getAllByText(msg.assets.access.none)).toHaveLength(2)
   cleanup()
   mount('overview', perms, { '/hosts/h1': { ...bare, lifecycleStatus: 'retired' } })
   await panel()
-  expect(screen.queryByRole('button', { name: P.enroll })).toBeNull()
+  expect(screen.queryByRole('button', { name: msg.assets.hosts.enrollOne })).toBeNull()
 })
 
 it('无效详情分区不读取主机和关联资料', async () => {

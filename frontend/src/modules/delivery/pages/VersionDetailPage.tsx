@@ -1,10 +1,11 @@
 // 产品版本详情（页面设计「产品版本」，对象详情模式）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { useParams } from '@/lib/router'
+import { useNavigate, useParams } from '@/lib/router'
 
 import { usePageCrumbs } from '@/lib/page/meta'
 import { msg } from '@/i18n'
+import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -17,6 +18,7 @@ import {
   type ServiceSpec,
   type VersionFile,
 } from '../api'
+import { newProjectHref } from '../util'
 import { parameterDisplay } from '../parameterDisplay'
 import { VersionScriptDiff } from '../sections/VersionScriptDiff'
 import L from '../versionScriptDiff.json'
@@ -24,6 +26,7 @@ import { VersionScripts } from '../sections/VersionScripts'
 import { labelOf } from '@/lib/status'
 import s from '../delivery.module.css'
 import {
+  Button,
   Bytes,
   type Column,
   CopyText,
@@ -52,6 +55,8 @@ const V = D.versions
 
 export function VersionDetailPage() {
   const env = useRequiredEnvId()
+  const navigate = useNavigate()
+  const perms = usePermissions(env)
   const { id, tab = 'services' } = useParams<{ id: string; tab?: string }>()
   const [selectedId, setCompareId] = useState<string | undefined>(undefined)
 
@@ -256,6 +261,15 @@ export function VersionDetailPage() {
               { label: V.facts.creator, value: <Person name={pv.createdBy} /> },
               { label: V.facts.createdAt, value: <Time value={pv.createdAt} /> },
             ]}
+            actions={
+              !pv.disabledAt &&
+              !perms.error &&
+              perms.has('delivery.project:write') && (
+                <Button onClick={() => navigate(newProjectHref(env, pv.id))}>
+                  {D.list.newProject}
+                </Button>
+              )
+            }
           />
           {pv.disabledAt && (
             <div className={s.sidePad}>

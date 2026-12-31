@@ -69,6 +69,7 @@ export const assets = {
     view: '视图',
     more: '更多',
     enroll: '接入主机',
+    enrollOne: '接入',
     reclassify: '按区域规则重新归类',
     add: '添加主机',
     cols: {
@@ -202,7 +203,6 @@ export const assets = {
       node: '节点名称',
       seen: '最近心跳',
       version: '版本',
-      enroll: '接入',
       rotate: '轮换凭据',
     },
     services: {

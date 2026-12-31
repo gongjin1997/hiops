@@ -40,7 +40,6 @@ import { useHostActions } from '../hosts/useHostActions'
 import { regionPlaces } from '../places'
 import { useNodeActions } from '../topology/useNodeActions'
 import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
-import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { useAssetView } from '../sections/useAssetView'
 import { ReclassifyModal } from '../sections/ReclassifyModal'
 
@@ -57,7 +56,6 @@ function EnvironmentHosts({ env }: { env: string }) {
   const client = useQueryClient()
   const list = useListState({ filterKeys: ['access', 'lifecycle', 'region', 'health'] })
   const perms = usePermissions(env)
-  const canEnroll = perms.has('node.agent:write')
   const canReclassify = perms.has('cmdb.region:write')
 
   const state = useAssetTree(env)
@@ -103,18 +101,18 @@ function EnvironmentHosts({ env }: { env: string }) {
     canImport: canWrite,
     onDone: refreshAll,
   })
-  const [open, setOpen] = useState<'enroll' | 'reclassify'>()
+  const [open, setOpen] = useState<'reclassify'>()
 
   const columns = hostColumns({
     env,
     topology: topology.data,
-    actions: canWrite || actions.canUse ? actions.of : undefined,
+    actions: actions.canAct ? actions.of : undefined,
   })
 
   const narrowed = list.filtered || state.key !== ALL
   const more = [
     ...sheet.menu(narrowed ? rows.map((h) => h.id) : undefined),
-    canEnroll && { key: 'enroll', label: H.enroll, onClick: () => setOpen('enroll') },
+    actions.canEnroll && { key: 'enroll', label: H.enroll, onClick: actions.enroll },
     canReclassify && {
       key: 'reclassify',
       label: H.reclassify,
@@ -271,7 +269,6 @@ function EnvironmentHosts({ env }: { env: string }) {
           </div>
         )}
       </SplitPanel>
-      <EnrollDrawer env={env} open={open === 'enroll'} onClose={() => setOpen(undefined)} />
       {canReclassify && open === 'reclassify' && (
         <ReclassifyModal env={env} onClose={() => setOpen(undefined)} />
       )}

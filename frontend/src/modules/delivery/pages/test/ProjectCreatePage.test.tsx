@@ -10,7 +10,7 @@ import { ProjectCreatePage } from '../ProjectCreatePage'
 
 const C = msg.delivery.create
 
-function mount(empty = false) {
+function mount(empty = false, query = '') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -46,7 +46,7 @@ function mount(empty = false) {
   render(
     <TestShell>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/console/env/lab/delivery/projects/new']}>
+        <MemoryRouter initialEntries={['/console/env/lab/delivery/projects/new' + query]}>
           <Routes>
             <Route path="/console/env/:env/delivery/projects/new" element={<ProjectCreatePage />} />
             <Route path="/console/env/:env/delivery/projects/done" element={null} />
@@ -66,6 +66,40 @@ it('空场景不生成本地操作入口', () => {
   mount(true)
   expect(screen.queryByRole('button', { name: C.submit })).toBeNull()
   expect(screen.queryByRole('radio')).toBeNull()
+})
+
+it('从产品版本点过来时已经选好版本；没有这个版本就留空重选', async () => {
+  const { writes } = mount(false, '?versionId=v')
+  expect(screen.getByText('erp · 2.0', { exact: false, selector: 'span' })).toBeTruthy()
+  fireEvent.change(fieldEl('name')!, { target: { value: '首次交付' } })
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() =>
+    expect(writes).toEqual([expect.objectContaining({ scenario: 'deploy', targetVersionId: 'v' })]),
+  )
+  cleanup()
+  mount(false, '?versionId=gone')
+  expect(screen.getByText(C.versionPlaceholder)).toBeTruthy()
+})
+
+it('从改过的参数点过来时只部署用旧值的服务，可以改成全部；换了场景不要版本时不带', async () => {
+  const { writes } = mount(false, '?versionId=v&service=api&service=web')
+  expect(screen.getByText(C.scopeOnly(['api', 'web']))).toBeTruthy()
+  fireEvent.change(fieldEl('name')!, { target: { value: '更新参数' } })
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() =>
+    expect(writes).toEqual([expect.objectContaining({ selectedServices: ['api', 'web'] })]),
+  )
+  cleanup()
+  const next = mount(false, '?versionId=v&service=api')
+  fireEvent.click(screen.getByText('rollback'))
+  expect(screen.queryByText(C.scopeOnly(['api']))).toBeNull()
+  fireEvent.click(screen.getByText('deploy'))
+  fireEvent.click(screen.getByRole('button', { name: C.scopeAll }))
+  expect(screen.queryByText(C.scopeOnly(['api']))).toBeNull()
+  fireEvent.change(fieldEl('name')!, { target: { value: '全部重装' } })
+  fireEvent.click(screen.getByRole('button', { name: C.submit }))
+  await waitFor(() => expect(next.writes).toHaveLength(1))
+  expect(next.writes[0]).not.toHaveProperty('selectedServices')
 })
 
 it('按产品匹配现网版本，切换场景后要求重新选择，不混入隐藏字段', async () => {

@@ -7,6 +7,7 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
+import { useNavigate } from '@/lib/router'
 import { enc } from '@/lib/request/client'
 import {
   deliveryKeys,
@@ -22,6 +23,7 @@ import {
   useRegistrationCheck,
 } from '../sections/RegistrationAccount'
 import { VersionDeployment } from '../sections/VersionDeployment'
+import { newProjectHref } from '../util'
 import R from '../registrationMessages.json'
 import L from '../versionDeployment.json'
 import {
@@ -62,12 +64,14 @@ export function VersionsPage() {
   const perms = usePermissions(env)
   const isAdmin = !perms.error && perms.has('system.integration:write')
   const canBind = isAdmin && perms.all('ops.script:write', 'ops.record:read')
+  const canStart = !perms.error && perms.has('delivery.project:write')
   return (
     <VersionList
-      key={JSON.stringify([env, isAdmin, canBind])}
+      key={JSON.stringify([env, isAdmin, canBind, canStart])}
       env={env}
       isAdmin={isAdmin}
       canBind={canBind}
+      canStart={canStart}
     />
   )
 }
@@ -76,11 +80,15 @@ function VersionList({
   env,
   isAdmin,
   canBind,
+  canStart,
 }: {
   env: string
   isAdmin: boolean
   canBind: boolean
+  canStart: boolean
 }) {
+  const navigate = useNavigate()
+  const start = (id: string) => navigate(newProjectHref(env, id))
   const list = useListState()
   const [importOpen, setImportOpen] = useState(false)
   const [importSession, setImportSession] = useState(0)
@@ -171,32 +179,39 @@ function VersionList({
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    ...(isAdmin
+    ...(isAdmin || canStart
       ? [
           {
             key: 'ops',
             title: V.cols.actions,
-            width: 88,
+            width: 136,
             render: (_: unknown, r: ProductVersionListItem) => (
               <RowActions
                 actions={[
-                  r.disabledAt
-                    ? {
-                        key: 'enable',
-                        label: V.enable,
-                        onClick: () => toggle.mutate({ id: r.id, disabled: false }),
-                      }
-                    : {
-                        key: 'disable',
-                        label: V.disable,
-                        onClick: () =>
-                          void confirm({
-                            title: V.disableTitle(`${r.product} ${r.version}`),
-                            content: V.disableConfirm,
-                            okText: V.disable,
-                            onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),
-                          }),
-                      },
+                  canStart &&
+                    !r.disabledAt && {
+                      key: 'project',
+                      label: msg.delivery.list.newProject,
+                      onClick: () => start(r.id),
+                    },
+                  isAdmin &&
+                    (r.disabledAt
+                      ? {
+                          key: 'enable',
+                          label: V.enable,
+                          onClick: () => toggle.mutate({ id: r.id, disabled: false }),
+                        }
+                      : {
+                          key: 'disable',
+                          label: V.disable,
+                          onClick: () =>
+                            void confirm({
+                              title: V.disableTitle(`${r.product} ${r.version}`),
+                              content: V.disableConfirm,
+                              okText: V.disable,
+                              onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),
+                            }),
+                        }),
                 ]}
               />
             ),
@@ -242,6 +257,7 @@ function VersionList({
             open={importOpen}
             env={env}
             canBind={canBind}
+            onStart={canStart ? start : undefined}
             onClose={() => setImportOpen(false)}
           />
         </ConfirmProvider>
@@ -254,11 +270,14 @@ function ImportDialog({
   open,
   env,
   canBind,
+  onStart,
   onClose,
 }: {
   open: boolean
   env: string
   canBind: boolean
+  /** 引入以后接着用它新建工程；没有权限不传 */
+  onStart?: (id: string) => void
   onClose: () => void
 }) {
   const check = useRegistrationCheck(env, 'scriptRegistration')
@@ -279,12 +298,15 @@ function ImportDialog({
       invalidate: [deliveryKeys.envVersions(env), ...versionSyncKeys(env), [env, 'ops', 'scripts']],
       form,
       errorToast: false,
-      success: (pv) => (pv.notice ? '' : R.imported),
       onSuccess: (pv) => {
         onClose()
-        if (pv?.notice) {
-          toast.info(pv.notice)
-        }
+        toast[pv.notice ? 'info' : 'success']({
+          content: pv.notice || R.imported,
+          action: onStart && {
+            label: msg.delivery.list.newProject,
+            onClick: () => onStart(pv.id),
+          },
+        })
       },
     },
   )

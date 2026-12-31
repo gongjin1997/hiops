@@ -16,7 +16,12 @@ import { VersionsPage } from '../VersionsPage'
 const V = msg.delivery.versions
 const C = msg.common
 const root = '/console/env/a/delivery/versions'
-const permissions = ['ops.record:read', 'ops.script:write', 'system.integration:write']
+const permissions = [
+  'delivery.project:write',
+  'ops.record:read',
+  'ops.script:write',
+  'system.integration:write',
+]
 
 function mount(write?: (body: Record<string, unknown>) => Response | Promise<Response>) {
   const posts: Record<string, unknown>[] = []
@@ -37,7 +42,10 @@ function mount(write?: (body: Record<string, unknown>) => Response | Promise<Res
     throw new Error(`unexpected fetch ${path}`)
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/delivery/versions', element: <VersionsPage /> }],
+    [
+      { path: '/console/env/:env/delivery/versions', element: <VersionsPage /> },
+      { path: '/console/env/:env/delivery/projects/new', element: null },
+    ],
     { initialEntries: [root] },
   )
   render(
@@ -47,7 +55,7 @@ function mount(write?: (body: Record<string, unknown>) => Response | Promise<Res
       </QueryClientProvider>
     </TestShell>,
   )
-  return { posts }
+  return { posts, at: () => router.state.location.pathname + router.state.location.search }
 }
 
 function getTrigger() {
@@ -275,4 +283,16 @@ it('提交进行中禁止右上角关闭并保持对话框打开', async () => {
   finish(Response.json({ id: 'v-ok', version: '1.0.0' }, { status: 201 }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(trigger))
+})
+
+it('引入以后从提示就能接着新建工程，版本已经带上', async () => {
+  const { at } = mount()
+  const { dialog } = await openImportDialog()
+  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+    target: { value: 'demo/manifest.yaml' },
+  })
+  fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(await screen.findByRole('button', { name: msg.delivery.list.newProject }))
+  await waitFor(() => expect(at()).toBe('/console/env/a/delivery/projects/new?versionId=v-1'))
 })

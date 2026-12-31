@@ -96,6 +96,28 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
   })
 })
 
+it('添加完主机，从成功提示就能接着接入，名称和地址已经带上；不能接入的人只看到提示', async () => {
+  const added = hostOf('h9', { hostName: 'test_09', address: '192.0.2.99' })
+  const add = async () => {
+    await open(H.add)
+    type('hostName', added.hostName)
+    type('address', added.address)
+    submit(msg.common.add)
+    await closed()
+    await screen.findByText(H.addDone(added.hostName))
+  }
+  const { grant } = mount({}, { 'POST /hosts': added }, {}, 'hosts')
+  await add()
+  expect(screen.queryByRole('button', { name: H.enrollOne })).toBeNull()
+  grant([...WRITE, 'node.agent:read', 'node.agent:write'])
+  await add()
+  const toasts = await screen.findByRole('region', { name: new RegExp(msg.common.toastRegion) })
+  fireEvent.click(await within(toasts).findByRole('button', { name: H.enrollOne }))
+  expect(await screen.findByRole('dialog', { name: msg.assets.enroll.title })).toBeTruthy()
+  expect(field('name').value).toBe(added.hostName)
+  expect(field('address').value).toBe(added.address)
+})
+
 it('部署规划中的主机和已占用的 IP 提示具体原因，不误报格式', async () => {
   mount(
     {},

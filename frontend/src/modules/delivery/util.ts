@@ -3,8 +3,19 @@ import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { DeliveryProjectItem, StepNode } from '@/api/schema'
+import { envHref } from '@/lib/env'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
 import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
+
+/** 用某个产品版本新建工程：表单打开时已经选好这个版本，给了服务就只部署这几个。 */
+export const newProjectHref = (env: string, versionId: string, services: string[] = []) =>
+  envHref(
+    env,
+    `delivery/projects/new?${new URLSearchParams([
+      ['versionId', versionId],
+      ...services.map((name) => ['service', name]),
+    ]).toString()}`,
+  )
 
 // 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。
 export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) {

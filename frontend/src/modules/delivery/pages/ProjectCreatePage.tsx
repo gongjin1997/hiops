@@ -1,7 +1,7 @@
 // 新建交付工程（页面设计「新建工程」，整页表单模式）：选择场景、目标产品版本与工程信息，创建后进入步骤工作台。
 // 两栏（D25）：右边摘要栏写这个场景会经过哪些步骤、选中的版本里有什么（服务分层、制品、参数、签名）。
 import { useMemo, useState } from 'react'
-import { useNavigate } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import type { CreateProjectRequest } from '@/api/schema'
@@ -49,7 +49,12 @@ export function ProjectCreatePage() {
   const env = useRequiredEnvId()
   usePageCrumbs([{ label: D.list.newProject }])
   const scenarios = useScenarios(env)
-  if (scenarios.isLoading) return <PageLoading />
+  // 从产品版本点过来时已经选好版本；停用了或者没有了就让人重新选
+  const [search] = useSearchParams()
+  const wanted = search.get('versionId')
+  const versions = useEnvVersions(env, !!wanted)
+  const version = versions.data?.find((v) => v.id === wanted && !v.disabledAt)
+  if (scenarios.isLoading || versions.isLoading) return <PageLoading />
   if (scenarios.error || !scenarios.data?.length)
     return (
       <ErrorState
@@ -57,10 +62,29 @@ export function ProjectCreatePage() {
         onRetry={() => void scenarios.refetch()}
       />
     )
-  return <CreateForm key={env} env={env} scenarios={scenarios.data} />
+  return (
+    <CreateForm
+      key={env}
+      env={env}
+      scenarios={scenarios.data}
+      targetVersionId={version?.id}
+      services={search.getAll('service')}
+    />
+  )
 }
 
-function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] }) {
+function CreateForm({
+  env,
+  scenarios,
+  targetVersionId,
+  services,
+}: {
+  env: string
+  scenarios: ScenarioDef[]
+  targetVersionId?: string
+  /** 只部署这几个服务；空的是全部 */
+  services: string[]
+}) {
   const navigate = useNavigate()
   const [form] = Form.useForm<CreateFormValues>()
   const [code, setCode] = useState<string>('deploy')
@@ -82,6 +106,9 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
     }))
   const versionById = new Map(versionOptions.map((option) => [option.value, option]))
   const selected = versionById.get(Form.useWatch('targetVersionId', form) ?? '')
+  // 范围是按带过来的那个版本定的，换了版本就不再适用
+  const [scope, setScope] = useState(services)
+  const only = needsVersion && selected?.value === targetVersionId ? scope : []
   const picked = useProductVersion(
     needsVersion && !versions.error && !selected?.disabled ? selected?.value : undefined,
   )
@@ -119,6 +146,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
         scenario: scenario.code,
         description: values.description?.trim(),
         ...(needsVersion ? { targetVersionId: choice?.value } : { product: values.product }),
+        ...(only.length > 0 && { selectedServices: only }),
       },
       { onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)) },
     )
@@ -202,7 +230,12 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
         </>
       }
     >
-      <Form form={form} onFinish={submit} disabled={create.isPending}>
+      <Form
+        form={form}
+        initialValues={{ targetVersionId }}
+        onFinish={submit}
+        disabled={create.isPending}
+      >
         <Form.Item label={C.scenario}>
           <OptionCards
             label={C.scenario}
@@ -283,6 +316,17 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
               loading={loading}
               options={live.map((p) => ({ value: p, label: p }))}
             />
+          </Form.Item>
+        )}
+
+        {only.length > 0 && (
+          <Form.Item label={C.scope}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {C.scopeOnly(only)}
+              <Button variant="outline" size="sm" onClick={() => setScope([])}>
+                {C.scopeAll}
+              </Button>
+            </div>
           </Form.Item>
         )}
 
