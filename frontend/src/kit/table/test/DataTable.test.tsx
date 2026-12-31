@@ -382,14 +382,25 @@ const states = (props: Partial<ComponentProps<typeof DataTable<Host>>>) => (
 )
 const CREATE = { label: '添加主机', onClick: vi.fn() }
 
-it('还没有数据时正文里也给新建，是次按钮；筛不到时给清除筛选，不给新建', () => {
+it('新建一屏只有一个：一条都没有时在正文里，有内容、筛不到、出错时在工具栏里', () => {
+  const place = () => {
+    const button = screen.getByRole('button', { name: '添加主机' })
+    expect(button.className).toContain('bg-primary')
+    return button.closest('[data-block-state]') ? 'body' : 'toolbar'
+  }
   const view = render(states({ toolbar: { create: CREATE } }))
-  const [main, second] = screen.getAllByRole('button', { name: '添加主机' })
-  expect(main.className).toContain('bg-primary')
-  expect(second.className).not.toContain('bg-primary')
-  expect(second.closest('[data-block-state]')).toBeTruthy()
-  fireEvent.click(second)
+  expect(place()).toBe('body')
+  fireEvent.click(screen.getByRole('button', { name: '添加主机' }))
   expect(CREATE.onClick).toHaveBeenCalledOnce()
+  view.rerender(states({ toolbar: { create: CREATE }, data: HOSTS }))
+  expect(place()).toBe('toolbar')
+  view.rerender(
+    states({
+      toolbar: { create: CREATE },
+      query: { ...LOADED, data: undefined, error: new Error('x') },
+    }),
+  )
+  expect(place()).toBe('toolbar')
 
   const clear = vi.fn()
   view.rerender(
@@ -398,7 +409,7 @@ it('还没有数据时正文里也给新建，是次按钮；筛不到时给清�
       noMatch: { title: '未找到匹配的主机', onClear: clear },
     }),
   )
-  expect(screen.getAllByRole('button', { name: '添加主机' })).toHaveLength(1)
+  expect(place()).toBe('toolbar')
   fireEvent.click(screen.getByRole('button', { name: msg.common.clearFilters }))
   expect(clear).toHaveBeenCalledOnce()
 })

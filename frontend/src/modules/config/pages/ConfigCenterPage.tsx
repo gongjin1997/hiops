@@ -245,8 +245,6 @@ export function ConfigCenterPage() {
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            // 配置中心的空列表只留工具栏里的一个新建（页面设计「配置中心」）
-            action: null,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav['config.items']}

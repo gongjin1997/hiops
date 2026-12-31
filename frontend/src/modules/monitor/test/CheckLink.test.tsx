@@ -409,8 +409,8 @@ it('Chrome 88 没有 URLSearchParams.size 时关闭详情不留下多余的问�
   }
 })
 
-it('空列表的正文里也能新建', async () => {
+it('空列表只有一个新建', async () => {
   mount('', { grants: [read, write], list: () => Response.json({ items: [] }) })
   await screen.findByText(C.emptyTitle)
-  expect(screen.getAllByRole('button', { name: C.create })).toHaveLength(2)
+  expect(screen.getAllByRole('button', { name: C.create })).toHaveLength(1)
 })

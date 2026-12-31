@@ -342,13 +342,10 @@ describe('个人访问令牌（P7-09）', () => {
     expiresAt: '2026-12-08T00:00:00Z',
   }
 
-  it('空态保留两个新建入口且只有一个主按钮，空态入口可打开表单', async () => {
+  it('还没有令牌时，正文里的新建可打开表单', async () => {
     mountAccount('/account/tokens', () => Response.json({ items: [] }))
     await screen.findByText(msg.account.tokensEmpty)
-    const buttons = screen.getAllByRole('button', { name: msg.account.newToken })
-    expect(buttons).toHaveLength(2)
-    expect(buttons.filter((b) => b.classList.contains('bg-primary'))).toHaveLength(1)
-    fireEvent.click(buttons[1])
+    fireEvent.click(screen.getByRole('button', { name: msg.account.newToken }))
     expect(await screen.findByRole('dialog', { name: msg.account.newToken })).toBeTruthy()
   })
 

@@ -243,6 +243,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   // 正文里的小表、总览里高度有限的卡片，不放图标少留白
   const small = inset || !!panel?.title
   let state: React.ReactNode = null
+  // 真的一条都没有时，新建在正文里给，工具栏里的收起来：一屏只有一个（DESIGN.md「表格」）
+  const createInBody =
+    !failed && !firstLoad && rows.length === 0 && !noMatch && !toolbar?.filtered && toolbar?.create
   if (failed) {
     state = denied ? (
       <ForbiddenState description={errorText(query.error)} />
@@ -255,11 +258,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     ) : (
       <EmptyState
         compact={small || undefined}
-        action={
-          toolbar?.create && !toolbar.filtered ? (
-            <CreateButton {...toolbar.create} variant="outline" />
-          ) : undefined
-        }
+        action={createInBody ? <CreateButton {...createInBody} /> : undefined}
         {...empty}
       />
     )
@@ -580,6 +579,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     !settingsInHead && (toolbar || settings || batch || sortMenu) ? (
       <Toolbar
         {...toolbar}
+        create={!createInBody && toolbar?.create}
         onRefresh={refreshInFoot ? undefined : toolbar?.onRefresh}
         inset={inset}
         batch={batch}

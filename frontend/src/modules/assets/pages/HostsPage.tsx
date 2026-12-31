@@ -178,6 +178,16 @@ function EnvironmentHosts({ env }: { env: string }) {
     create: canWrite && { label: H.add, onClick: actions.add },
   }
 
+  const vacant =
+    rows.length === 0 &&
+    hosts.isSuccess &&
+    !hosts.isFetching &&
+    state.query.isSuccess &&
+    !state.denied &&
+    !state.missing &&
+    !list.filtered &&
+    state.key === ALL
+
   function emptyState() {
     if (state.denied) return <ForbiddenState />
     if (hosts.isError)
@@ -206,7 +216,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     return (
       <EmptyEnvironment
         env={env}
-        create={canWrite && <CreateButton label={H.add} onClick={actions.add} variant="outline" />}
+        create={canWrite && <CreateButton label={H.add} onClick={actions.add} />}
       />
     )
   }
@@ -250,7 +260,8 @@ function EnvironmentHosts({ env }: { env: string }) {
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            <Toolbar {...toolbar} />
+            {/* 环境里一台主机都没有时，添加在下面的空状态里给 */}
+            <Toolbar {...toolbar} create={!vacant && toolbar.create} />
             {hint && <div className={s.hintPad}>{hint}</div>}
             {checking ? (
               <PaneSection>
