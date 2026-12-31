@@ -112,7 +112,7 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	case "terminal":
 		if strings.Contains(q, "FROM exec_runs ") {
 			b := []byte("{}")
-			return e03Row("run", "lab", execution.KindOpsJob, "fixture", "", "", "", "u", "user", "succeeded", b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
+			return e03Row("run", "lab", execution.KindOpsJob, "fixture", "", "", "", "u", "user", "succeeded", b, b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
 		}
 		return &e03Rows{n: 1}, nil
 	}

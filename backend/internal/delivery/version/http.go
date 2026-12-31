@@ -361,8 +361,12 @@ func versionFailure(w http.ResponseWriter, err error) bool {
 		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, errRegistrationDenied.Error(), nil)
 	case errRegistrationConflict:
 		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errRegistrationConflict.Error(), nil)
-	case errInvalidScript, errNoKitRoot, errOpenKitRoot:
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+	case errInvalidScript:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errInvalidScript.Error(), nil)
+	case errNoKitRoot:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errNoKitRoot.Error(), nil)
+	case errOpenKitRoot:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errOpenKitRoot.Error(), nil)
 	default:
 		httpx.InternalError(w, err)
 	}
