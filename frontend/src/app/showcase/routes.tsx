@@ -43,6 +43,7 @@ import {
   PanelReason,
   PasswordInput,
   RowActions,
+  rowExpansion,
   SectionNav,
   SideList,
   SplitPanel,
@@ -647,6 +648,14 @@ export function Component() {
           ariaLabel={T.sections.inset}
           noFoot
           columns={columns.slice(0, 3)}
+          expansion={rowExpansion<Row>({
+            show: msg.common.expandDetail,
+            hide: msg.common.collapseDetail,
+            name: (r) => r.id,
+            render: () => (
+              <DescriptionList items={[{ label: T.table.updated, value: <Time value={AT} /> }]} />
+            ),
+          })}
           data={ROWS.slice(0, 2)}
           rowKey={(r) => r.id}
           query={LOADED}

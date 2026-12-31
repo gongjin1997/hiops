@@ -10,6 +10,7 @@ import {
   LOADED,
   SectionNav,
   RowActions,
+  rowExpansion,
   Segmented,
   SideList,
   SplitPanel,
@@ -568,7 +569,8 @@ it('筛选面板里名称写在上面，框里没选时写“不限”', async (
   expect(panel.getByText(msg.common.anyValue)).toBeTruthy()
 })
 
-it('手机卡片只有一个操作时排在最后一项右边，不单独占一行', () => {
+it.each(['重试', '展开详情'])('手机内嵌卡片把%s放在末项右侧，点击范围不越出行边界', (action) => {
+  const expand = action === '展开详情'
   const columns: Column<Row>[] = [
     COLUMNS[0],
     { key: 'ip', title: '地址', dataIndex: 'ip', width: 140 },
@@ -581,7 +583,18 @@ it('手机卡片只有一个操作时排在最后一项右边，不单独占一�
   ]
   render(
     <DataTable<Row>
-      columns={columns}
+      variant="inset"
+      columns={expand ? columns.slice(0, 2) : columns}
+      expansion={
+        expand
+          ? rowExpansion<Row>({
+              name: (r) => r.name,
+              show: msg.common.expandDetail,
+              hide: msg.common.collapseDetail,
+              render: (r) => r.id,
+            })
+          : undefined
+      }
       rowKey={(r) => r.id}
       data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
       query={LOADED}
@@ -589,7 +602,13 @@ it('手机卡片只有一个操作时排在最后一项右边，不单独占一�
     />,
   )
   const row = screen.getByText('10.0.0.1').closest('dd')
-  expect(row?.contains(screen.getByRole('button', { name: '重试' }))).toBe(true)
+  const button = screen.getByRole('button', { name: expand ? '展开详情 · web-01' : '重试' })
+  expect(row?.contains(button)).toBe(true)
+  expect(button.closest('.-mr-2, .-mx-1\\.5')).toBeNull()
+  if (expand) {
+    fireEvent.click(button)
+    expect(screen.getByRole('button', { name: '收起详情 · web-01' })).toBeTruthy()
+  }
 })
 
 it('工具栏里的目录、说明不是条件：手机上直接显示，不藏进“筛选”', () => {

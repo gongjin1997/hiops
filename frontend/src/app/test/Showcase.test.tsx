@@ -181,6 +181,10 @@ it('内嵌表格示例保留表头和全部目标行', () => {
   mount()
   const inset = screen.getByRole('table', { name: T.sections.inset })
   expect(within(inset).getAllByRole('row')).toHaveLength(3)
+  fireEvent.click(within(inset).getByRole('button', { name: /展开详情 · web-01/ }))
+  expect(within(inset).getByText(T.table.updated)).toBeTruthy()
+  fireEvent.click(within(inset).getByRole('button', { name: /收起详情 · web-01/ }))
+  expect(within(inset).queryByText(T.table.updated)).toBeNull()
 })
 
 it('演示刷新时只在表体显示进度，表行和外部操作仍在原处', () => {

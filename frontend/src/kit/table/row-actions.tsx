@@ -102,7 +102,7 @@ export function RowActions({
   // 没有能做的就空着：“—”只表示没有值
   if (!list.length) return null
   return (
-    <div className="-mx-1.5 flex items-center">
+    <div className="flex items-center md:-mx-1.5">
       {visible.map((a) => (
         <RowActionButton key={a.key} action={a} />
       ))}
