@@ -97,39 +97,37 @@ function Evidence({
           },
         ]}
       />
-      {entry.targetKind === 'host' && (
+      {entry.targetKind === 'host' && i && (
         <>
           <SectionTitle>{C.installEvidence}</SectionTitle>
-          <p className="text-muted-foreground">{i ? C.installHint : C.emptyInstallation}</p>
-          {i && (
-            <DescriptionList
-              columns={2}
-              items={[
-                { label: C.application, value: <Mono>{i.application}</Mono> },
-                {
-                  label: C.package,
-                  value: canDeploy ? (
-                    <NameLink to={deploymentRecordHref(env, 'release', i.releaseId)}>
-                      {i.artifactName} {i.artifactVersion}
-                    </NameLink>
-                  ) : (
-                    <Mono>
-                      {i.artifactName} {i.artifactVersion}
-                    </Mono>
-                  ),
-                },
-                { label: C.installationTime, value: <Time value={i.installedAt} /> },
-                { label: C.instanceCols.artifact, value: <CopyText value={i.artifactSha256} /> },
-                {
-                  label: C.configRevision,
-                  value: (
-                    <ConfigRevisionLink env={env} id={i.configVersionId} canRead={canReadConfig} />
-                  ),
-                },
-                { label: C.configDigest, value: <CopyText value={i.configSha256} /> },
-              ]}
-            />
-          )}
+          <p className="text-muted-foreground">{C.installHint}</p>
+          <DescriptionList
+            columns={2}
+            items={[
+              { label: C.application, value: <Mono>{i.application}</Mono> },
+              {
+                label: C.package,
+                value: canDeploy ? (
+                  <NameLink to={deploymentRecordHref(env, 'release', i.releaseId)}>
+                    {i.artifactName} {i.artifactVersion}
+                  </NameLink>
+                ) : (
+                  <Mono>
+                    {i.artifactName} {i.artifactVersion}
+                  </Mono>
+                ),
+              },
+              { label: C.installationTime, value: <Time value={i.installedAt} /> },
+              { label: C.instanceCols.artifact, value: <CopyText value={i.artifactSha256} /> },
+              {
+                label: C.configRevision,
+                value: (
+                  <ConfigRevisionLink env={env} id={i.configVersionId} canRead={canReadConfig} />
+                ),
+              },
+              { label: C.configDigest, value: <CopyText value={i.configSha256} /> },
+            ]}
+          />
         </>
       )}
     </>

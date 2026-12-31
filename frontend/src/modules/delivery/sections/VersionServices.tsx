@@ -330,7 +330,7 @@ function Instances({
   const svcInstances = (inventory.data ?? []).filter(
     (it) => it.envId === env && it.product === product && names.has(it.serviceName),
   )
-  const hasHost = svcInstances.some((i) => i.targetKind === 'host')
+  const hasInstallation = svcInstances.some((i) => i.installation)
   const showContainer = cluster.ready && svcInstances.some((i) => i.targetKind === 'container')
   const selectedName = filter.value || (services.length === 1 ? services[0].name : undefined)
   const current = (row?: LiveInventoryEntry) =>
@@ -343,7 +343,7 @@ function Instances({
     onSuccess: (res) => void toast.info(C.k8sDriftResult(res.checkedObjects, res.driftedCount)),
   })
 
-  // 交付记录与节点回执分列，较窄窗口在实例详情中查看验收状态。
+  // 交付记录与独立软件发布回执分列，较窄窗口在实例详情中查看验收状态。
   const instCols: Column<LiveInventoryEntry>[] = [
     {
       key: 'tgt',
@@ -404,7 +404,7 @@ function Instances({
       key: 'installed',
       title: C.instanceCols.installation,
       width: 104,
-      defaultHidden: !hasHost,
+      defaultHidden: !hasInstallation,
       showFrom: showContainer ? 800 : undefined,
       render: (_, r) =>
         r.installation ? (

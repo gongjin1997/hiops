@@ -169,6 +169,7 @@ function mount(
     reply?: Reply
     canReview?: boolean
     config?: boolean
+    scriptOnly?: boolean
     review?: (body: unknown) => void
   } = {},
 ) {
@@ -216,7 +217,9 @@ function mount(
     if (path === '/system/product-versions/v1') return Response.json(opts.detail ?? version)
     if (path === '/environments/lab/site/inventory') {
       inventories.push(url.search)
-      return Response.json({ items: [ledger, hostRow] })
+      return Response.json({
+        items: [ledger, opts.scriptOnly ? { ...hostRow, installation: undefined } : hostRow],
+      })
     }
     if (path.endsWith('/inventory/changes')) {
       if (
@@ -369,7 +372,6 @@ it('主机实例和没有登记集群的环境都没有这个操作', async () =
 })
 
 async function openHost() {
-  await screen.findByText('容器 · gateway')
   fireEvent.click(await screen.findByRole('button', { name: 'host-1' }))
   const dialog = within(await screen.findByRole('dialog'))
   await dialog.findByText('紧急修复')
@@ -455,14 +457,27 @@ it('服务没有配置检查时不显示通向空检查页的链接，仍能查�
   expect(inventories).toEqual([])
 })
 
-it('双模式服务只有主机实例时保留节点安装版本，不展示没有目标的集群操作', async () => {
+it('只通过交付工程脚本安装时保留工程和执行入口，收起空的软件发布列和回执', async () => {
+  mount({ tab: 'instances?service=order', scriptOnly: true })
+  const row = within((await screen.findByText('host-1')).closest('tr')!)
+  expect(row.getByText('1.0.0')).toBeTruthy()
+  expect(row.getByRole('link', { name: '执行记录' })).toBeTruthy()
+  expect(screen.queryByRole('columnheader', { name: '软件发布' })).toBeNull()
+  const dialog = await openHost()
+  expect(dialog.getByRole('link', { name: '冬季交付' })).toBeTruthy()
+  expect(dialog.queryByText('软件发布回执')).toBeNull()
+  expect(dialog.queryByText('回执时间')).toBeNull()
+})
+
+it('双模式服务只有主机实例时保留软件发布版本，不展示没有目标的集群操作', async () => {
   mount({ tab: 'instances?service=order' })
   const row = within((await screen.findByText('host-1')).closest('tr')!)
+  expect(screen.getByRole('columnheader', { name: '软件发布' })).toBeTruthy()
   expect(row.getByRole('button', { name: '2.1' })).toBeTruthy()
   expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
   expect(screen.queryByRole('button', { name: '容器漂移检查' })).toBeNull()
   fireEvent.click(row.getByRole('button', { name: '2.1' }))
-  expect(await screen.findByText('节点安装回执')).toBeTruthy()
+  expect(await screen.findByText('软件发布回执')).toBeTruthy()
 })
 
 it('版本缺少指定服务时不擅自改选，主动查看全部后才能读台账', async () => {
