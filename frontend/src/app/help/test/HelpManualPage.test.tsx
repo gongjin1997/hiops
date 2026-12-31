@@ -106,6 +106,19 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     expect(MANUAL_DOC.groups.some((g) => g.title.includes('典型场景'))).toBe(true)
   })
 
+  it.each([
+    ['从脚本生成 消息队列', '用模板准备缺少的基础服务'],
+    ['orders.jar deployment.yaml', '引入产品版本'],
+    ['采用配置建议 Kubernetes', '选择交付目标并确认参数'],
+    ['未配置检查 验收', '预检、执行与验收'],
+    ['数据库回退 回退脚本', '版本升级与回滚'],
+  ])('可从离线帮助检索产品交付示例 %s', (query, title) => {
+    const titles = filterManual(MANUAL_DOC, query).flatMap((g) =>
+      g.sections.map((s) => s.section.title),
+    )
+    expect(titles.some((t) => t.endsWith(title))).toBe(true)
+  })
+
   it('用户手册不含外链、原始 HTML、内部工单号、本地实例端口或已退役入口', () => {
     expect(diskManual).not.toMatch(/\[[^\]]+\]\(https?:\/\/[^)]+\)/)
     expect(diskManual).not.toMatch(/<(?:script|iframe|img|div|span|table|br|a\s)[^>]*>/i)
@@ -210,9 +223,9 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
 
   it('窄屏保留完整的长章节名，并能从页尾翻页和返回', () => {
     stubMatchMedia((q) => q.includes('max-width: 767px') || q.includes('max-width: 991px'))
-    renderManual(`/console/help?section=${encodeURIComponent('个人账号')}`)
-    const first = '第一步：准备环境与基础集成（平台管理员）'
-    const second = '第二步：添加主机并接入执行节点（管理 / 实施）'
+    renderManual(`/console/help?section=${encodeURIComponent('先选入口')}`)
+    const first = '第一步　建环境并核对接入条件'
+    const second = '第二步　用模板准备缺少的基础服务'
     fireEvent.click(screen.getByRole('button', { name: `下一章：${first}` }))
     fireEvent.click(screen.getByRole('button', { name: `下一章：${second}` }))
     expect(screen.getByRole('article', { name: second })).toBeTruthy()
