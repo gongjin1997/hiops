@@ -52,7 +52,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(built.ProductDir, "package.json")); !os.IsNotExist(err) {
 			t.Fatalf("unexpected secondary manifest: %v", err)
 		}
-		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.URLParam != "DB_JDBC_URL" {
+		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.Name != "erp" {
 			t.Fatal("missing sample database connection")
 		}
 	}

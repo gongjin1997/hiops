@@ -140,7 +140,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.StartScheduler()
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	h.RegisterProductConnection(h.EnvID, "test")
 	sqlBody := "SELECT pg_sleep(30);\n"
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b07/1.0.0", map[string]any{
 		"formatVersion": 2,
@@ -164,11 +164,6 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		"product":   "b07-prod",
 		"versionId": ver.ID,
 		"bindings":  []map[string]any{},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 

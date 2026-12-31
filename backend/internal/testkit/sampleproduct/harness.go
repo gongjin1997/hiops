@@ -706,6 +706,21 @@ func (h *ClusterHarness) StartScheduler() func() {
 func (h *ClusterHarness) RegisterProductConnection(env, name string) (dbconn.DatabaseConnectionInput, string, string) {
 	h.T.Helper()
 	jdbc, user, pw, schema := h.PGTargetSchema()
+	in, id := h.registerProductConnection(env, name, jdbc, user, pw, schema)
+	return in, id, schema
+}
+
+// RegisterSampleERP sets up the SQL execution target and supplies the sample
+// application's independently declared runtime settings.
+func (h *ClusterHarness) RegisterSampleERP() (jdbc, user, pw, schema string) {
+	h.T.Helper()
+	jdbc, user, pw, schema = h.PGTargetSchema()
+	h.registerProductConnection(h.EnvID, "erp", jdbc, user, pw, schema)
+	return
+}
+
+func (h *ClusterHarness) registerProductConnection(env, name, jdbc, user, pw, schema string) (dbconn.DatabaseConnectionInput, string) {
+	h.T.Helper()
 	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
 	if err != nil || u.Hostname() != "127.0.0.1" {
 		h.T.Fatal("private PostgreSQL required")
@@ -716,5 +731,5 @@ func (h *ClusterHarness) RegisterProductConnection(env, name string) (dbconn.Dat
 	}}
 	var d dbconn.DatabaseConnectionDetail
 	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
-	return in, d.ID, schema
+	return in, d.ID
 }

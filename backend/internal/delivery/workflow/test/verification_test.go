@@ -296,7 +296,7 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
 	id, path := prepareVerification(t, h, "混合版本调测", true)
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,connections)
  VALUES ('second','sample','2.0',repeat('2',64),'ready',
- '[{"name":"newdb","type":"postgres","urlParam":"LOCATION"}]')`)
+ '[{"name":"newdb","type":"postgres"}]')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='checks';
  INSERT INTO delivery_version_services(id,version_id,service_name,checks,connection_name)
  VALUES ('new-web','second','web',
@@ -315,7 +315,7 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
  count(*) FILTER (WHERE t.target_key='host:first' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='1'
  AND input_json->'check'->>'name'='存活' AND NOT input_json?'connection'),
  count(*) FILTER (WHERE t.target_key IN ('host:two','host:three') AND input_json->>'versionId'='second' AND input_json->>'version'='2.0'
- AND input_json->>'totalChecks'='2' AND input_json->'connection'->>'urlParam'='LOCATION'
+ AND input_json->>'totalChecks'='2' AND input_json->'connection'->>'name'='newdb'
  AND input_json->'check'->>'name'=CASE WHEN input_json->>'checkIndex'='0' THEN '新版存活' ELSE '新版备用' END),
  count(*) FILTER (WHERE t.target_key='container:group' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='4'),
  (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$2 AND service_name='worker' AND check_status='unconfigured')

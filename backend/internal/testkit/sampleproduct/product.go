@@ -382,7 +382,7 @@ spec:
 		Description:   ProductName + " " + version + " 产品版本清单（v2）",
 		UpgradeFrom:   upgradeFrom,
 		Artifactory:   artifacts,
-		Connections:   []deliveryversion.ConnectionSpec{{Name: "erp", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}},
+		Connections:   []deliveryversion.ConnectionSpec{{Name: "erp"}},
 		Services:      services,
 		Parameters:    params,
 		Scripts:       scriptDefs,

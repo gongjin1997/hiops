@@ -268,7 +268,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}, http.StatusCreated, &v100)
 
 	// Save initial site plan (3 real hiops-agents + real PostgreSQL).
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, pgSchema := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
@@ -752,7 +752,7 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 	h.AllowLocalOutbound()
 	hosts := h.AgentNames()
 	base := "/api/v1/environments/" + h.EnvID
-	jdbc, user, pass, _ := h.PGTargetSchema()
+	jdbc, user, pass, _ := h.RegisterSampleERP()
 	var target version.ProductVersion
 	for _, name := range []string{"1.0.0", "1.1.0"} {
 		if _, err := sampleproduct.BuildVersion(h.KitRoot, name, sampleproduct.BuildOptions{}); err != nil {

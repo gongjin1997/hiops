@@ -277,7 +277,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 
-	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
+	// Check the database names referenced by services.
 	connByName := make(map[string]bool, len(m.Connections))
 	for i := range m.Connections {
 		c := &m.Connections[i]
@@ -286,9 +286,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Type == "" {
 			c.Type = "postgres"
 		}
-		c.URLParam = strings.TrimSpace(c.URLParam)
-		c.UserParam = strings.TrimSpace(c.UserParam)
-		c.PasswordParam = strings.TrimSpace(c.PasswordParam)
 		if c.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
 		}
@@ -298,8 +295,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Type != "postgres" {
 			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
 		}
-		if c.URLParam == "" && (!dbconn.ValidName(c.Name) || c.UserParam != "" || c.PasswordParam != "") {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
+		if !dbconn.ValidName(c.Name) {
+			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效的数据库连接名称", c.Name)
 		}
 		connByName[c.Name] = true
 	}
@@ -636,15 +633,6 @@ func (svc ServiceSpec) TargetKind(choice string) string {
 }
 
 func (svc ServiceSpec) Supports(kind string) bool { return svc.TargetKind(kind) == kind }
-
-// RegisteredName distinguishes name-only D26 entries from existing B15
-// parameter declarations. Never silently replace a parameter-bound target.
-func (c ConnectionSpec) RegisteredName() string {
-	if c.URLParam != "" {
-		return ""
-	}
-	return c.Name
-}
 
 // ResolveServiceConnection 只使用服务点名的连接。
 func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {

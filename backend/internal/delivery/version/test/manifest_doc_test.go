@@ -99,7 +99,7 @@ func TestResourceSpecMatchesQuantities(t *testing.T) {
 }
 
 func TestDeclaredServiceConnections(t *testing.T) {
-	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
+	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders"}]}`
 	for _, tc := range []struct {
 		name, from, to string
 		ok             bool
@@ -109,10 +109,11 @@ func TestDeclaredServiceConnections(t *testing.T) {
 		{"timeout boundary", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86400`, true},
 		{"timeout exceeds SQL executor", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86401`, false},
 		{"unknown", `"name":"db"`, `"name":"db","connection":"other"`, false},
-		{"ambiguous", `"connections":[`, `"connections":[{"name":"second","urlParam":"SECOND"},`, false},
-		{"not declared", `{"name":"orders","urlParam":"DSN"}`, ``, false},
+		{"ambiguous", `"connections":[`, `"connections":[{"name":"second"},`, false},
+		{"removed parameter connection", `{"name":"orders"}`, `{"name":"orders","urlParam":"JDBC"}`, false},
+		{"not declared", `{"name":"orders"}`, ``, false},
 		{"typo", `"name":"db"`, `"name":"db","connction":"orders"`, false},
-		{"not a single document", `"DSN"}]}`, `"DSN"}]} {}`, false},
+		{"not a single document", `"orders"}]}`, `"orders"}]} {}`, false},
 	} {
 		raw := strings.Replace(sql, tc.from, tc.to, 1)
 		_, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
@@ -120,7 +121,7 @@ func TestDeclaredServiceConnections(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
-	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders", URLParam: "DSN"}}}
+	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders"}}}
 	for _, name := range []string{"", "other"} {
 		if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: name}); ok || c != (version.ConnectionSpec{}) {
 			t.Fatalf("unexpected substitution for %q", name)

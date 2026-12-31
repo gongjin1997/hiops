@@ -125,7 +125,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	saveParams := func(portBase string) {
 		h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 			"product":   sampleproduct.ProductCode,

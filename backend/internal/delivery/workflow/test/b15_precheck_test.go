@@ -22,20 +22,19 @@ import (
 //     re-running precheck allows execution to start;
 //  2. Backdating precheck created_at to 25 hours ago causes StartExecution to be rejected with "precheck_expired";
 //  3. Waiving node_online is allowed (D-05), and fake host_resources / exec_channel checks are gone;
-//  4. A product version declaring connections=[{name:"orders-db", urlParam:"ORDERS_PG_URL", ...}] (no DB_* params!)
+//  4. One registered connection, orders-db,
 //     succeeds end-to-end across precheck, sqlTool execution, and serviceCheck verification.
 func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "orders-db")
 
 	art := "orders-app-1.0.0\n"
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
 	sqlBody := "CREATE TABLE IF NOT EXISTS b15_orders (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b15_orders(id, tag) VALUES(1, 'orders-db-ok') ON CONFLICT DO NOTHING;\n"
 
-	// Manifest declares custom connection "orders-db" with NON-DB_* parameter names!
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b15/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b15-orders",
@@ -43,20 +42,14 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 		"version":       "1.0.0",
 		"connections": []map[string]any{
 			{
-				"name":          "orders-db",
-				"type":          "postgres",
-				"urlParam":      "ORDERS_PG_URL",
-				"userParam":     "ORDERS_PG_USER",
-				"passwordParam": "ORDERS_PG_PASS",
+				"name": "orders-db",
+				"type": "postgres",
 			},
 		},
 		"artifactory": []map[string]any{
 			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "orders-app", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"parameters": []map[string]any{
-			{"key": "ORDERS_PG_URL", "scope": "environment", "type": "string", "required": true},
-			{"key": "ORDERS_PG_USER", "scope": "environment", "type": "string", "required": true},
-			{"key": "ORDERS_PG_PASS", "scope": "environment", "type": "string", "required": true, "sensitive": true},
 			{"key": "ORDERS_TAG", "scope": "environment", "type": "string", "required": false, "defaultValue": "alpha"},
 		},
 		"services": []map[string]any{
@@ -70,7 +63,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 				"defaultReplicas":      1,
 				"deployTimeoutSeconds": 120,
 				"checks": []map[string]any{
-					{"name": "orders-db-ping", "kind": "tcp", "execution": "platform", "target": "${ORDERS_PG_URL}", "timeoutSeconds": 10},
+					{"name": "orders-db-ping", "kind": "connection", "execution": "platform", "timeoutSeconds": 10},
 				},
 			},
 			{
@@ -105,9 +98,6 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 			{"serviceName": "orders-app", "hosts": []string{"offline-ghost"}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
-			{"key": "ORDERS_PG_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "ORDERS_PG_USER", "scope": "environment", "value": pgUser},
-			{"key": "ORDERS_PG_PASS", "scope": "environment", "value": pgPass, "sensitive": true},
 			{"key": "ORDERS_TAG", "scope": "environment", "value": "alpha"},
 		},
 	}, http.StatusOK, nil)
@@ -214,7 +204,6 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 		t.Fatalf("B15 Case 4: expected sqlTool to insert row via orders-db connection, got %d err=%v", cnt, err)
 	}
 
-	// VerifyProject executes the DB tcp/ping check using ORDERS_PG_URL + ORDERS_PG_USER + ORDERS_PG_PASS!
 	verified := verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	if verified.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B15 Case 4: expected verify with orders-db connection to pass, got status=%s items=%+v", verified.Status, verified.PlanItems)

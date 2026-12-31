@@ -31,7 +31,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	art100 := "b16-kit-free-1.0.0\n"
 	art110 := "b16-kit-free-1.1.0\n"
@@ -89,11 +89,6 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 		"product": "b16-kitfree", "versionId": v100.ID,
 		"bindings": []map[string]any{
 			{"serviceName": "app-svc", "hosts": []string{nodeName}, "replicas": 1},
-		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
 
@@ -168,7 +163,7 @@ func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/integrations/k8s_cluster/test", map[string]any{}, http.StatusOK, nil)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	h.RegisterProductConnection(h.EnvID, "test")
 
 	art := "b14-unchanged-art\n"
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
@@ -252,11 +247,6 @@ spec:
 		"product": "b14-prod", "versionId": v1.ID,
 		"bindings": []map[string]any{
 			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
-		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
 	v1Digests := version.ComputeServiceComponentDigests(v1)

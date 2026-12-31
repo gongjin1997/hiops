@@ -27,7 +27,6 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
-	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
@@ -36,8 +35,6 @@ import (
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // buildExecutionAdapter wires real platform domain executors (PostgreSQL sqlTool,
@@ -96,7 +93,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	}
 }
 
-func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (result execution.DispatchResult, dispatchErr error) {
+func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
 		VersionID           string                     `json:"versionId"`
 		ServiceName         string                     `json:"serviceName"`
@@ -132,23 +129,6 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		}
 		in.RollbackChain = chain
 	}
-	var databaseURL, username, password string
-	if in.Connection.URLParam != "" {
-		snap, err := workflow.LoadParamSnapshot(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID, in.ParamSnapshotID)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
-		}
-		// A rollback runs SQL from the source version against the
-		// database selected by the approved destination plan.
-		versionID := in.VersionID
-		if in.IsRollback {
-			versionID = in.RollbackChain[len(in.RollbackChain)-1].ToVersionID
-		}
-		databaseURL, username, password = site.DatabaseParams(snap.Plain, versionID, in.ServiceName, in.Connection)
-		if databaseURL == "" {
-			return execution.DispatchResult{}, errors.New("未填写目标数据库连接串")
-		}
-	}
 	var sqlText string
 	if !in.IsRollback {
 		const kind = "sql"
@@ -162,33 +142,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		}
 	}
 
-	var db *sql.DB
-	if name := in.Connection.RegisteredName(); name != "" {
-		c, err := s.registeredDatabase(ctx, req.EnvID, name)
-		if err != nil {
-			return execution.DispatchResult{}, err
-		}
-		db, err = c.Open(ctx)
-		if err != nil {
-			return execution.DispatchResult{}, err
-		}
-		// Never return connection metadata or driver diagnostics to run logs.
-		defer func() {
-			if dispatchErr != nil {
-				dispatchErr = errors.New("已登记数据库连接或 SQL 执行失败，请核对连接、脚本与版本记录")
-			}
-		}()
-	} else {
-		dsn, err := sqlstep.TargetDSN(databaseURL, username, password)
-		if err != nil {
-			return execution.DispatchResult{}, err
-		}
-		connector, err := pq.NewConnector(dsn)
-		if err != nil {
-			return execution.DispatchResult{}, err
-		}
-		connector.Dialer(&kernelPQDialer{ctx: ctx})
-		db = sql.OpenDB(connector)
+	c, err := s.registeredDatabase(ctx, req.EnvID, in.Connection.Name)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	db, err := c.Open(ctx)
+	if err != nil {
+		return execution.DispatchResult{}, err
 	}
 	defer db.Close()
 
@@ -204,13 +164,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	defer cancel()
 	tx, err := db.BeginTx(runCtx, nil)
 	if err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("连接目标 PostgreSQL 失败: %w", err)
+		return execution.DispatchResult{}, errors.New("无法连接已登记的数据库，请核对连接设置")
 	}
 	defer tx.Rollback()
 
 	// B23 #3: Serialize concurrent SQL executions targeting the same database using a transaction-scoped advisory lock.
 	if _, err := tx.ExecContext(runCtx, `SELECT pg_advisory_xact_lock(hashtext('hiops_sql_versions'))`); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("获取目标库 SQL 版本互斥锁失败: %w", err)
+		return execution.DispatchResult{}, errors.New("未能取得数据库版本锁，请确认其他脚本是否执行中")
 	}
 
 	if in.IsRollback {
@@ -224,13 +184,15 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
  sql_version text PRIMARY KEY, file_name text NOT NULL DEFAULT '', shasum text NOT NULL DEFAULT '',
  execute_type text NOT NULL DEFAULT 'delivery', execute_date text NOT NULL DEFAULT ''
 )`); err != nil {
-			return execution.DispatchResult{}, err
+			return execution.DispatchResult{}, errors.New("建立 SQL 版本记录失败")
 		}
 		var prevSum string
 		qErr := tx.QueryRowContext(runCtx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1`, in.SQLVersion).Scan(&prevSum)
 		if qErr == nil {
 			if prevSum == digest {
-				_ = tx.Commit()
+				if err := tx.Commit(); err != nil {
+					return execution.DispatchResult{}, errors.New("未能提交 SQL 版本核对结果")
+				}
 				summary := "SQL 版本已执行且摘要一致（幂等跳过，耗时 0 ms，影响 0 行）"
 				out, _ := json.Marshal(map[string]any{
 					"sqlVersion":        in.SQLVersion,
@@ -242,10 +204,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 				})
 				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 			}
-			// B23 #2: Fail closed when the same sqlVersion has already executed with a different digest.
+			// Report only validated digests. Raw database errors may contain credentials or SQL.
+			if raw, err := hex.DecodeString(prevSum); err != nil || len(raw) != sha256.Size {
+				return execution.DispatchResult{}, fmt.Errorf("无法核实 SQL 版本 %s 的已执行摘要", in.SQLVersion)
+			}
 			return execution.DispatchResult{}, fmt.Errorf("SQL 版本 %s 已执行过且内容不同：已执行摘要 %s，本次摘要 %s", in.SQLVersion, prevSum, digest)
 		} else if !errors.Is(qErr, sql.ErrNoRows) {
-			return execution.DispatchResult{}, qErr
+			return execution.DispatchResult{}, errors.New("读取已执行 SQL 的版本记录失败")
 		}
 	}
 
@@ -253,7 +218,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	sqlStart := time.Now()
 	res, err := tx.ExecContext(runCtx, sqlText)
 	if err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("执行 SQL 脚本失败: %w", err)
+		return execution.DispatchResult{}, errors.New("SQL 脚本执行失败，请核对脚本和执行权限")
 	}
 	durMS := time.Since(sqlStart).Milliseconds()
 	rowsAffected, _ := res.RowsAffected()
@@ -263,11 +228,11 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
  VALUES($1,$2,$3,'delivery',$4)`,
 			in.SQLVersion, filepath.Base(in.SQLFile), digest, time.Now().UTC().Format(time.RFC3339),
 		); err != nil {
-			return execution.DispatchResult{}, err
+			return execution.DispatchResult{}, errors.New("写入 SQL 版本记录失败")
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return execution.DispatchResult{}, err
+		return execution.DispatchResult{}, errors.New("提交 SQL 事务失败，请核对数据库执行结果")
 	}
 	summary := fmt.Sprintf("SQL 脚本在单事务内执行成功（耗时 %d ms，影响 %d 行）", durMS, rowsAffected)
 	out, _ := json.Marshal(map[string]any{
@@ -289,7 +254,7 @@ func executeRollbackChain(ctx context.Context, tx *sql.Tx, chain []workflow.SQLR
 		var actual string
 		err := tx.QueryRowContext(ctx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1 FOR UPDATE`, ver).Scan(&actual)
 		if err != nil {
-			return fmt.Errorf("无法核实已执行 SQL 版本 %s：%w", ver, err)
+			return fmt.Errorf("无法核实已执行 SQL 版本 %s", ver)
 		}
 		if actual != digest {
 			return fmt.Errorf("已执行 SQL 版本 %s 的摘要与回退链不符", ver)
@@ -312,46 +277,25 @@ func executeRollbackChain(ctx context.Context, tx *sql.Tx, chain []workflow.SQLR
 		res, err := tx.ExecContext(stepCtx, step.Content)
 		cancel()
 		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("版本 %s 的回退脚本 %s 执行失败：%w", step.Version, step.SQLFile, err)
+			return execution.DispatchResult{}, fmt.Errorf("版本 %s 的回退脚本 %s 执行失败", step.Version, step.SQLFile)
 		}
 		n, _ := res.RowsAffected()
 		affected += n
 		result, err := tx.ExecContext(ctx, `DELETE FROM hiops_sql_versions WHERE sql_version=$1 AND shasum=$2`, step.RollbackFromSQLVersion, step.ForwardDigest)
 		if err != nil {
-			return execution.DispatchResult{}, err
+			return execution.DispatchResult{}, errors.New("更新 SQL 回退记录失败")
 		}
 		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
 			return execution.DispatchResult{}, fmt.Errorf("SQL 版本 %s 已变更", step.RollbackFromSQLVersion)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return execution.DispatchResult{}, err
+		return execution.DispatchResult{}, errors.New("提交 SQL 事务失败，请核对数据库执行结果")
 	}
 	elapsed := time.Since(start).Milliseconds()
 	summary := fmt.Sprintf("已在单事务内执行 %d 个 SQL 回退脚本（耗时 %d ms，影响 %d 行）", len(chain), elapsed, affected)
 	out, _ := json.Marshal(map[string]any{"sqlVersion": last.SQLVersion, "sha256": chain[0].RollbackDigest, "isRollback": true, "durationMs": elapsed, "rowsAffected": affected, "summary": summary})
 	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
-}
-
-type kernelPQDialer struct{ ctx context.Context }
-
-func (d *kernelPQDialer) Dial(network, address string) (net.Conn, error) {
-	ctx := d.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return outbound.DialContext(nil, outbound.Purpose{Name: "kernel-sql"}, 10*time.Second)(ctx, network, address)
-}
-
-func (d *kernelPQDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
-	ctx := d.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return outbound.DialContext(nil, outbound.Purpose{Name: "kernel-sql"}, timeout)(ctx, network, address)
 }
 
 // resolveKernelAgentTargetTx enforces unified host-channel resolution (hiops-agent only,
@@ -854,7 +798,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		return execution.DispatchResult{Done: true, Status: status, Output: raw, Message: out.Message}, nil
 	}
 	platform := func(spec version.CheckSpec) (execution.DispatchResult, error) {
-		return complete(s.executePlatformHTTPOrTCPCheck(ctx, spec, target, params[in.Connection.UserParam], params[in.Connection.PasswordParam]))
+		return complete(s.executePlatformHTTPOrTCPCheck(ctx, spec, target))
 	}
 	failOutcome := func(msg string) (execution.DispatchResult, error) {
 		out := workflow.CheckOutcome{
@@ -887,25 +831,15 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	// B17 #5: Database targets support ONLY tcp and manifest-declared connection checks!
 	if isDatabase {
 		switch kind {
-		case "tcp", "connection":
-			if name := in.Connection.RegisteredName(); name != "" && (kind == "connection" || strings.TrimSpace(target) == "") {
-				target = name
-				c, err := s.registeredDatabase(ctx, req.EnvID, name)
-				if err != nil || c.Ping(ctx) != nil {
-					return failOutcome("本环境登记的数据库连接检查失败")
-				}
-				out := workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true, Message: "已登记的数据库连接检查通过"}
-				return complete(out)
+		case "tcp":
+			return platform(in.Check)
+		case "connection":
+			target = in.Connection.Name
+			c, err := s.registeredDatabase(ctx, req.EnvID, target)
+			if err != nil || c.Ping(ctx) != nil {
+				return failOutcome("本环境登记的数据库连接检查失败")
 			}
-			if strings.TrimSpace(target) == "" || kind == "connection" {
-				target = strings.TrimSpace(params[in.Connection.URLParam])
-				if in.Connection.URLParam == "" || target == "" {
-					return failOutcome("缺少清单中声明的数据库连接或地址参数")
-				}
-			}
-			specCopy := in.Check
-			specCopy.Kind = "tcp"
-			return platform(specCopy)
+			return complete(workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true, Message: "已登记的数据库连接检查通过"})
 		default:
 			return failOutcome(fmt.Sprintf("数据库服务不支持该检查种类：%s", in.Check.Kind))
 		}
@@ -1120,8 +1054,8 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	}, nil
 }
 
-// executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP/DB service check.
-func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target, username, password string) workflow.CheckOutcome {
+// executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP service check.
+func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string) workflow.CheckOutcome {
 	start := time.Now()
 	out := workflow.CheckOutcome{
 		Name:      spec.Name,
@@ -1136,34 +1070,9 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 
 	switch strings.ToLower(strings.TrimSpace(spec.Kind)) {
 	case "tcp":
-		scheme, _, _ := strings.Cut(target, ":")
-		switch strings.ToLower(scheme) {
-		case "jdbc", "postgres", "postgresql":
-			out.Target = "PostgreSQL"
-			dsn, err := sqlstep.TargetDSN(target, strings.TrimSpace(username), password)
-			if err != nil {
-				out.Message = err.Error()
-				out.LatencyMS = time.Since(start).Milliseconds()
-				return out
-			}
-			connector, err := pq.NewConnector(dsn)
-			if err != nil {
-				out.Message = "数据库连接串无效"
-				out.LatencyMS = time.Since(start).Milliseconds()
-				return out
-			}
-			connector.Dialer(&kernelPQDialer{ctx: ctx})
-			db := sql.OpenDB(connector)
-			defer db.Close()
-			pCtx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-			if err := db.PingContext(pCtx); err != nil {
-				out.Message = "数据库连接检查失败，请核对连接参数和网络"
-			} else {
-				out.Passed = true
-				out.Message = "目标 PostgreSQL 连通性检查通过"
-			}
-			out.LatencyMS = time.Since(start).Milliseconds()
+		if _, _, err := net.SplitHostPort(target); err != nil {
+			out.Target = ""
+			out.Message = "TCP 检查需要主机和端口"
 			return out
 		}
 		conn, err := outbound.DialContext(nil, outbound.Purpose{Name: "service-check-tcp"}, timeout)(ctx, "tcp", target)

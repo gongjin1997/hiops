@@ -88,15 +88,10 @@ type ArtifactEntry struct {
 	Size           int64  `json:"size"`
 }
 
-// ConnectionSpec declares a named external/database connection in Manifest v2 (B15).
-// Services reference it by name via ServiceSpec.Connection so precheck, sqlTool, and
-// service checks resolve parameter keys dynamically instead of hardcoding DB_*.
+// ConnectionSpec identifies the named database needed by the product.
 type ConnectionSpec struct {
-	Name          string `json:"name"`
-	Type          string `json:"type"` // e.g. "postgres"
-	URLParam      string `json:"urlParam"`
-	UserParam     string `json:"userParam,omitempty"`
-	PasswordParam string `json:"passwordParam,omitempty"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // ServiceSpec describes one service in a product version.

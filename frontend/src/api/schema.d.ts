@@ -955,11 +955,7 @@ export interface ConfigSource {
 
 export interface ConnectionSpec {
   name: string;
-  /** @writeOnly */
-  passwordParam?: string;
   type: string;
-  urlParam: string;
-  userParam?: string;
 }
 
 export interface CreateChannelRequest {

@@ -1117,7 +1117,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 	execSvc := h.Server.Execution
 
 	realSQL, ok := execSvc.Registry.Get("sqlTool")
@@ -1150,11 +1150,6 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 		"product":   "b20-sql-sync",
 		"versionId": ver.ID,
 		"bindings":  []map[string]any{},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 
 	var proj workflow.Project

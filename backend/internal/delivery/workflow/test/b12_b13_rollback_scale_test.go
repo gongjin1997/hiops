@@ -33,7 +33,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	art100 := "b12-1.0.0\n"
 	sc100 := "#!/bin/sh\nset -eu\necho ok-1.0.0\n"
@@ -104,11 +104,6 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 		"bindings": []map[string]any{
 			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
 			{"serviceName": "svc-upg", "hosts": []string{nodeName}, "replicas": 1},
-		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
 
@@ -512,7 +507,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	// Helper to import a single-DB-service version.
 	importDBVer := func(product, verStr, svcName, sqlVer, sqlBody string, timeoutSec int) version.ProductVersion {
@@ -531,11 +526,6 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 				"name": svcName, "app": product, "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "mig.sql", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
-			"parameters": []map[string]any{
-				{"key": "DB_JDBC_URL", "scope": "environment", "type": "jdbc", "required": true},
-				{"key": "DB_USERNAME", "scope": "environment", "type": "string", "required": true},
-				{"key": "DB_PASSWORD", "scope": "environment", "type": "secret", "required": true},
-			},
 		}, map[string]string{"mig.sql": sqlBody})
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
@@ -549,11 +539,6 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-digest", "versionId": v1.ID,
 		"bindings": []map[string]any{{"serviceName": "db-main", "replicas": 1}},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v1.ID}, http.StatusCreated, nil)
 
@@ -597,19 +582,12 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Fatalf("B23 Case 2: expected target DB untouched (2 rows), got cnt=%d err=%v", cnt, err)
 	}
 
-	dbParams := []map[string]any{
-		{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-		{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-		{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-	}
-
 	// ---- Case 1: Service deployTimeoutSeconds=2 actually aborts a 5-second SQL statement ----
 	sqlSlow := "SELECT pg_sleep(5);\n"
 	vSlow := importDBVer("b23-timeout", "1.0.0", "db-slow", "V_SLOW_1", sqlSlow, 2)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-timeout", "versionId": vSlow.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-slow", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-slow", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
 	var pSlow workflow.Project
@@ -638,13 +616,11 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	vConcB := importDBVer("b23-conc-b", "1.0.0", "db-conc-b", "V_CONC_B", sqlConcB, 30)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-a", "versionId": vConcA.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-a", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-conc-a", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-b", "versionId": vConcB.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-b", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-conc-b", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcA.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcB.ID}, http.StatusCreated, nil)
@@ -810,7 +786,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
-	jdbc, user, pass, schema := h.PGTargetSchema()
+	_, _, schema := h.RegisterProductConnection(h.EnvID, "test")
 	services := []string{"db-current", "db-middle", "db-ok", "db-stay"}
 	versions := []string{"1.0.0", "1.1.0", "1.2.0", "1.1.5"}
 	pv := make([]version.ProductVersion, len(versions))
@@ -845,13 +821,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv[idx])
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/site/"
-	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID,
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbc},
-			{"key": "DB_USERNAME", "scope": "environment", "value": user},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pass, "sensitive": true},
-		},
-	}, http.StatusOK, nil)
+	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID}, http.StatusOK, nil)
 	if _, err := h.DB.Exec(`CREATE TABLE ` + schema + `.undo_log(id serial,v text); CREATE TABLE ` + schema + `.block_undo(id int)`); err != nil {
 		t.Fatal(err)
 	}
@@ -1922,7 +1892,7 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 }
 
 func sqlFixtureConnections() []version.ConnectionSpec {
-	return []version.ConnectionSpec{{Name: "test", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
+	return []version.ConnectionSpec{{Name: "test"}}
 }
 
 func TestProjectBoundRollbackPrecheckPostgres(t *testing.T) {

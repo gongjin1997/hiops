@@ -288,12 +288,8 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 	// Only referenced registrations affect a gate. Tests update last_test
 	// without changing the revision or invalidating an otherwise fresh check.
 	for _, conn := range plan.connections {
-		if name := conn.RegisteredName(); name != "" {
-			c := plan.databases[name]
-			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, c.ID, c.Revision)
-		} else {
-			_, _ = fmt.Fprintf(h, "database-params:%q|%q|%q|%q\n", conn.Name, conn.URLParam, conn.UserParam, conn.PasswordParam)
-		}
+		c := plan.databases[conn.Name]
+		_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", conn.Name, c.ID, c.Revision)
 	}
 	// 主机和数据库任务不连接集群，也不依赖其他服务的容器清单。
 	if len(plan.containers) == 0 {
@@ -328,11 +324,9 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 }
 
 func registeredNames(connections []version.ConnectionSpec) []string {
-	var names []string
-	for _, conn := range connections {
-		if name := conn.RegisteredName(); name != "" {
-			names = append(names, name)
-		}
+	names := make([]string, len(connections))
+	for i, conn := range connections {
+		names[i] = conn.Name
 	}
 	return names
 }

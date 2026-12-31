@@ -40,7 +40,7 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	if other == "" {
 		t.Fatalf("sample version needs a second host service: %+v", pv.Services)
 	}
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,

@@ -154,7 +154,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	// Spin up cluster harness with 0 node agents (proving D1: platform calls K8s API directly without any node agent!)
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
-	jdbcURL, dbUser, dbPass, _ := h.PGTargetSchema()
+	jdbcURL, dbUser, dbPass, _ := h.RegisterSampleERP()
 	// 合成健康端点只在实际下发给模拟集群的清单中带有现场连接地址时返回成功。
 	encodedAddress, _ := json.Marshal(jdbcURL)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
