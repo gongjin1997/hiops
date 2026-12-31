@@ -156,11 +156,12 @@ function StackRequest({
     env,
     blocked ? undefined : template,
     permissions,
-    inputs,
+    localRows.flatMap((row) => (row.override === undefined ? [] : [row.param.key])),
     serviceName.trim(),
     kind,
   )
   const rows = sources.enabled ? displayRows(localRows, sources.preview) : localRows
+  const emptyManual = sources.enabled && rows.some((row) => row.override === '')
   const missing = rows.filter((row) => row.missing)
   const missingRequired = missing.filter((row) => row.param.required)
   // 正在填写的未配置项保留到失焦，避免输入首个字符后行被过滤。
@@ -263,11 +264,13 @@ function StackRequest({
       ? templateId
         ? P.invalidTemplate
         : C.selectTemplateFirst
-      : sources.blocked
-        ? S.blocked
-        : missingRequired.length
-          ? C.missingParams(missingRequired.length)
-          : rows.some((row) => row.invalid) && P.boolInvalid
+      : emptyManual
+        ? S.emptyManual
+        : sources.blocked
+          ? S.blocked
+          : missingRequired.length
+            ? C.missingParams(missingRequired.length)
+            : rows.some((row) => row.invalid) && P.boolInvalid
     if (problem) return void toast.error(problem)
     if (
       prod.isProd &&
@@ -290,7 +293,7 @@ function StackRequest({
             {msg.common.cancel}
           </Button>
           <Button
-            disabled={sources.blocked || (!!templateId && blocked)}
+            disabled={emptyManual || sources.blocked || (!!templateId && blocked)}
             loading={submitMutation.isPending}
             onClick={() => void handleSubmit()}
           >
@@ -509,6 +512,7 @@ function StackRequest({
                 const source = sources.preview?.items.get(param.key)
                 const members = deployment?.parameterMembers?.[param.key]
                 const error =
+                  (sources.enabled && override === '' ? S.emptyManual : undefined) ||
                   errors.find((e) => e.field === 'parameters.' + param.key)?.message ||
                   (sources.fields.includes('parameters.' + param.key) ? S.field : source?.issue) ||
                   (tried && param.required && missing ? P.missingRequired : undefined)
@@ -516,8 +520,7 @@ function StackRequest({
                   if (submitMutation.isError) submitMutation.reset()
                   setOverrides((prev) => {
                     const updated = new Map(prev)
-                    if (next === undefined || (sources.enabled && next === ''))
-                      updated.delete(param.key)
+                    if (next === undefined) updated.delete(param.key)
                     else updated.set(param.key, { type: param.type, value: next })
                     return updated
                   })
@@ -542,7 +545,7 @@ function StackRequest({
                           <Hint>{msg.apps.templates.execParamFrom(members)}</Hint>
                         )}
                         {sources.enabled ? (
-                          <Hint>{override ? S.manual : sourceName(source)}</Hint>
+                          <Hint>{override !== undefined ? S.manual : sourceName(source)}</Hint>
                         ) : (
                           <ValueHint param={param} override={override} missing={missing} />
                         )}

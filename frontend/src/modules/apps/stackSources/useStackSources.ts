@@ -27,7 +27,7 @@ export function useStackSources(
   env: string,
   template: DeployTemplate | undefined,
   permissions: string[],
-  inputs: Record<string, string>,
+  manualKeys: string[],
   serviceName: string,
   templateKind?: 'group',
 ) {
@@ -41,7 +41,7 @@ export function useStackSources(
   const enabled = mode !== 'template' && !!template?.parameters.length
   const empty = mode === 'labels' && !labels.length
   // 键集不变时不因每个输入字符重新预览，手填值只留在表单中。
-  const keys = JSON.stringify(Object.keys(inputs).sort())
+  const keys = JSON.stringify(manualKeys)
   const request = useMemo<StackParameterPreviewRequest | undefined>(() => {
     if (!template || !enabled || !config || empty || locked) return undefined
     return {

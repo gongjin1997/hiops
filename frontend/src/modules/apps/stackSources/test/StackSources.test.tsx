@@ -234,6 +234,41 @@ it('环境、标签和手工 false 同步，预览不传值，创建只带手动
   expect(writes[0].parameters).toEqual({ enabled: 'false' })
 })
 
+it('配置取值清空后保持可编辑，填入新值时只提交手填值', async () => {
+  mount()
+  await screen.findByDisplayValue('global-east')
+  setRegion('')
+  expect(region().value).toBe('')
+  await waitFor(() => expect(previews.at(-1)?.manualKeys).toEqual(['region']))
+  expect(submit().disabled).toBe(true)
+  expect(screen.getByText('请填写新值或取消覆盖')).toBeTruthy()
+  const count = previews.length
+  setRegion('local')
+  await ready()
+  expect(previews).toHaveLength(count)
+  expect(JSON.stringify(previews)).not.toContain('local')
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'local' })
+})
+
+it('可选参数删空后也不自动取回，取消覆盖才恢复原值', async () => {
+  mount()
+  await firstLabel()
+  const port = screen.getByRole<HTMLInputElement>('textbox', { name: '端口' })
+  expect(port.value).toBe('80')
+  fireEvent.change(port, { target: { value: '' } })
+  fireEvent.blur(port)
+  expect(port.value).toBe('')
+  await waitFor(() => expect(previews.at(-1)?.manualKeys).toEqual(['port']))
+  expect(submit().disabled).toBe(true)
+  fireEvent.click(within(screen.getByRole('group', { name: 'port' })).getByText('取消覆盖'))
+  await ready()
+  expect(port.value).toBe('80')
+  expect(previews.at(-1)?.manualKeys).toEqual([])
+  expect(writes).toEqual([])
+})
+
 it('多标签冲突不覆盖，手动纠正后清除覆盖重新核对', async () => {
   mount()
   await firstLabel()
