@@ -10,24 +10,12 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/store"
 )
 
-type verifyStepInputMeta struct {
-	EnvID       string            `json:"envId"`
-	ProjectID   string            `json:"projectId"`
-	VersionID   string            `json:"versionId"`
-	Version     string            `json:"version"`
-	ServiceName string            `json:"serviceName"`
-	Check       version.CheckSpec `json:"check"`
-	CheckIndex  *int              `json:"checkIndex"`
-	TotalChecks int               `json:"totalChecks"`
-}
-
-func verifyStepMeta(step *execution.Step) *verifyStepInputMeta {
-	var meta verifyStepInputMeta
+func verifyStepMeta(step *execution.Step) *VerificationInput {
+	var meta VerificationInput
 	if json.Unmarshal(step.Input, &meta) != nil || meta.CheckIndex == nil ||
 		*meta.CheckIndex < 0 || *meta.CheckIndex >= meta.TotalChecks ||
 		meta.VersionID == "" || meta.Version == "" || meta.ServiceName == "" {
@@ -42,7 +30,7 @@ func receiptSucceeded(status string) bool {
 	return status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings
 }
 
-func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome {
+func (meta *VerificationInput) outcome(target *execution.Target) CheckOutcome {
 	var out CheckOutcome
 	if len(target.Output) > 0 {
 		_ = json.Unmarshal(target.Output, &out)
@@ -116,7 +104,7 @@ func (d *VerificationDetails) prepare() bool {
 	return true
 }
 
-func (d *VerificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
+func (d *VerificationDetails) record(meta *VerificationInput, out CheckOutcome, attempt int) bool {
 	idx, found := slices.BinarySearchFunc(d.Checks, *meta.CheckIndex, func(c RecordedCheck, position int) int {
 		return *c.CheckIndex - position
 	})
@@ -157,7 +145,7 @@ type verifyItem struct {
 
 type verifyRecord struct {
 	item   *verifyItem
-	meta   *verifyStepInputMeta
+	meta   *VerificationInput
 	target *execution.Target
 }
 
@@ -176,7 +164,7 @@ type verifyEvent struct {
 func verificationInputs(proj Project, run *execution.Run, items []execution.TerminalTarget) ([]verifyRecord, map[instanceKey]*verifyItem) {
 	records := make([]verifyRecord, 0, len(items))
 	plans := make(map[instanceKey]*verifyItem, len(items))
-	metas := make(map[*execution.Step]*verifyStepInputMeta)
+	metas := make(map[*execution.Step]*VerificationInput)
 	for _, it := range items {
 		step, tgt := it.Step, it.Target
 		if !ownsTarget(run, step, tgt) || step.ExecutorType != "serviceCheck" || !execution.IsTerminalStatus(tgt.Status) {
@@ -187,10 +175,11 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 			meta = verifyStepMeta(step)
 			metas[step] = meta
 		}
-		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID {
+		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID ||
+			meta.Product != proj.Product || meta.ParamSnapshotID != proj.ParamSnapshotID {
 			continue
 		}
-		if tgt.ServiceName != meta.ServiceName {
+		if tgt.ServiceName != meta.ServiceName || tgt.TargetKind != meta.TargetKind || !meta.Check.AppliesTo(meta.TargetKind) {
 			continue
 		}
 		key := instanceKey{meta.ServiceName, tgt.TargetKey}
@@ -230,7 +219,7 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		proj.EnvID, proj.ID, services, targets)
 }
 
-func (v *verifyItem) matches(meta *verifyStepInputMeta, tgt *execution.Target) bool {
+func (v *verifyItem) matches(meta *VerificationInput, tgt *execution.Target) bool {
 	return v.id != "" && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
 		v.versionID == meta.VersionID && v.version == meta.Version
 }

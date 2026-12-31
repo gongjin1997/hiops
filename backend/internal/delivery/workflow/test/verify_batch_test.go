@@ -32,7 +32,7 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
  SELECT environment_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
 	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status,input_json)
  SELECT $1||'-s'||j,$1,'verify:svc:'||j,'serviceCheck',j,'succeeded',jsonb_build_object(
- 'envId',$3::text,'projectId',$1::text,'serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
+ 'envId',$3::text,'projectId',$1::text,'product','sample','targetKind','host','serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
  'check',jsonb_build_object('name','存活','kind','tcp','target','port-'||j),
  'checkIndex',j,'totalChecks',$2::int,'versionId','one','version','v1')
  FROM generate_series(0,$2::int-1)j`, id, checks, h.EnvID)
@@ -202,7 +202,7 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	svc, ctx := h.Server.Workflows, t.Context()
-	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "plan without version", "plan without id", "plan without label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
+	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong product", "wrong snapshot", "wrong declared target kind", "no target kind", "wrong environment", "wrong version", "wrong version label", "plan without version", "plan without id", "plan without label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -242,6 +242,14 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 				r.Target.ServiceName = "other"
 			case "wrong kind":
 				r.Target.TargetKind = execution.TargetContainer
+			case "wrong product":
+				modify("product", "other")
+			case "wrong snapshot":
+				modify("paramSnapshotId", "other")
+			case "wrong declared target kind":
+				modify("targetKind", "container")
+			case "no target kind":
+				modify("targetKind", nil)
 			case "wrong project":
 				modify("projectId", "other")
 			case "wrong environment":
@@ -292,6 +300,7 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 			case "matching":
 				valid = true
 			case "database", "container", "external":
+				modify("targetKind", name)
 				r.Target.TargetKind = execution.TargetExternal
 				if name == "database" {
 					r.Target.TargetKey, r.Target.TargetKind = "database:sample/test", execution.TargetDatabase

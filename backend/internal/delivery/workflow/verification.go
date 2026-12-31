@@ -21,6 +21,23 @@ type verificationChanges struct {
 	expected                                             pq.Int64Array
 }
 
+// VerificationInput 是派发、重试和验收回执共用的检查依据。目标列表只在内核展开时读取。
+type VerificationInput struct {
+	version.CheckRef
+	Product          string                 `json:"product"`
+	EnvID            string                 `json:"envId"`
+	ProjectID        string                 `json:"projectId"`
+	ParamSnapshotID  string                 `json:"paramSnapshotId"`
+	ExpectedReplicas int                    `json:"expectedReplicas"`
+	Port             int                    `json:"port,omitempty"`
+	RenderDigest     string                 `json:"renderDigest,omitempty"`
+	DeploymentRunID  string                 `json:"deploymentRunId,omitempty"`
+	Connection       version.ConnectionSpec `json:"connection,omitzero"`
+	Check            version.CheckSpec      `json:"check"`
+	CheckIndex       *int                   `json:"checkIndex"`
+	TotalChecks      int                    `json:"totalChecks"`
+}
+
 // The project lock serializes verification with other commands and receipts.
 // Each non-skipped item must be accounted for exactly once.
 func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, projectID string) error {
@@ -225,28 +242,20 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 			} else if len(def.Checks) > 1 {
 				stepKey = fmt.Sprintf("verify:%s:%d", g.ServiceName, ckIdx)
 			}
-			inputObj := map[string]any{
-				"envId":            envID,
-				"projectId":        projectID,
-				"product":          proj.Product,
-				"serviceName":      g.ServiceName,
-				"versionId":        g.VersionID,
-				"version":          g.Version,
-				"paramSnapshotId":  snapshotID,
-				"targets":          g.targets,
-				"check":            ck,
-				"checkIndex":       ckIdx,
-				"totalChecks":      len(def.Checks),
-				"expectedReplicas": g.replicas,
-				"port":             g.port,
+			in := VerificationInput{
+				CheckRef: g.CheckRef, EnvID: envID, ProjectID: projectID, Product: proj.Product, ParamSnapshotID: snapshotID,
+				Check: ck, Connection: def.Connection, CheckIndex: &ckIdx, TotalChecks: len(def.Checks), ExpectedReplicas: g.replicas, Port: g.port,
 			}
 			if ck.Kind == "workload" {
-				inputObj["renderDigest"], inputObj["deploymentRunId"] = g.renderDigest, g.executionID
+				in.RenderDigest, in.DeploymentRunID = g.renderDigest, g.executionID
 			}
-			if def.Connection.Name != "" {
-				inputObj["connection"] = def.Connection
+			rawIn, err := json.Marshal(struct {
+				VerificationInput
+				Targets []string `json:"targets"`
+			}{in, g.targets})
+			if err != nil {
+				return Project{}, planWriteError()
 			}
-			rawIn, _ := json.Marshal(inputObj)
 			verifySteps = append(verifySteps, execution.StepSpec{
 				Key:          stepKey,
 				Name:         fmt.Sprintf("验证 %s · %s", g.ServiceName, ck.Name),

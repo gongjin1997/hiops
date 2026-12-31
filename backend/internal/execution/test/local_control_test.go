@@ -196,3 +196,31 @@ func TestCompiledHostTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestCompiledVerificationTargets(t *testing.T) {
+	reg := execution.NewRegistry()
+	execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{})
+	check, ok := reg.Get("serviceCheck")
+	if !ok {
+		t.Fatal("missing verification executor")
+	}
+	req := execution.ExpandRequest{RunKind: execution.KindDeliveryVerify}
+	for _, kind := range []string{"host", "database", "container", "external", "", "invalid"} {
+		req.StepInput = []byte(`{"serviceName":"orders","targetKind":"` + kind + `","targets":["database:sample/test","database:sample/test"]}`)
+		targets, err := check.ExpandTargets(t.Context(), req)
+		if kind == "" || kind == "invalid" {
+			if err == nil {
+				t.Fatal("accepted missing or invalid target kind")
+			}
+			continue
+		}
+		if err != nil || len(targets) != 1 || targets[0].Kind != kind || targets[0].ServiceName != "orders" {
+			t.Fatalf("did not use declared kind %s: %+v err=%v", kind, targets, err)
+		}
+	}
+	req.RunKind = execution.KindTemplate
+	req.StepInput = []byte(`{"serviceName":"orders","targetKind":"host","targets":["a"]}`)
+	if _, err := check.ExpandTargets(t.Context(), req); err == nil {
+		t.Fatal("accepted a service check outside a verification project")
+	}
+}

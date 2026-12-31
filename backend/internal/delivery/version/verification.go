@@ -14,7 +14,10 @@ import (
 
 // CheckRef is the service version frozen in the plan.
 type CheckRef struct {
-	VersionID, Version, ServiceName, TargetKind string
+	VersionID   string `json:"versionId"`
+	Version     string `json:"version"`
+	ServiceName string `json:"serviceName"`
+	TargetKind  string `json:"targetKind"`
 }
 
 type CheckDefinition struct {

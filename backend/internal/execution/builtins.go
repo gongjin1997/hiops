@@ -276,6 +276,7 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		TargetKey   string   `json:"targetKey"`
 		Hosts       []string `json:"hosts"`
 		Targets     []string `json:"targets"`
+		TargetKind  string   `json:"targetKind"`
 	}
 	if json.Unmarshal(req.StepInput, &in) != nil {
 		return nil, errors.New("步骤目标格式无效")
@@ -293,9 +294,17 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
 	}
-	keys := in.Hosts
+	keys, targetKind := in.Hosts, TargetHost
 	if check {
-		keys = in.Targets
+		if req.RunKind != KindDeliveryVerify {
+			return nil, errors.New("服务检查必须由交付调测发起")
+		}
+		keys, targetKind = in.Targets, in.TargetKind
+		switch targetKind {
+		case TargetHost, TargetContainer, TargetDatabase, TargetExternal:
+		default:
+			return nil, errors.New("调测步骤缺少有效的目标类型")
+		}
 	}
 	if len(keys) == 0 {
 		return nil, errors.New("步骤缺少目标实例")
@@ -310,18 +319,7 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 			continue
 		}
 		seen[key] = true
-		kind := TargetHost
-		if check {
-			switch {
-			case strings.HasPrefix(key, "container:"):
-				kind = TargetContainer
-			case strings.HasPrefix(key, "database:"):
-				kind = TargetDatabase
-			case strings.HasPrefix(key, "none:"):
-				kind = TargetExternal
-			}
-		}
-		out = append(out, TargetSpec{Kind: kind, Key: key, ServiceName: service})
+		out = append(out, TargetSpec{Kind: targetKind, Key: key, ServiceName: service})
 	}
 	return out, nil
 }

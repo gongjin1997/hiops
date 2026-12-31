@@ -308,7 +308,7 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
  ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, body, agentproto.ScriptContentDigest(body))
 	input := func(env, name, kind, target string) json.RawMessage {
 		t.Helper()
-		raw, err := json.Marshal(map[string]any{"envId": env, "serviceName": "api", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
+		raw, err := json.Marshal(map[string]any{"envId": env, "projectId": "checks", "product": "sample", "targetKind": "host", "serviceName": "api", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -321,6 +321,16 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 			t.Fatalf("accepted check for %q: %v", wrong, err)
 		}
 	}
+	req.StepInput = input(h.EnvID, "external", "process", "sample")
+	req.TargetKind = execution.TargetExternal
+	if _, err := check.Dispatch(ctx, req); err == nil || !strings.Contains(err.Error(), "目标类型") {
+		t.Fatalf("mixed planned and actual target types: %v", err)
+	}
+	req.StepInput = json.RawMessage(strings.Replace(string(req.StepInput), `"targetKind":"host"`, `"targetKind":"external"`, 1))
+	if res, err := check.Dispatch(ctx, req); err != nil || !res.Done || res.Status != execution.StatusFailed || !strings.Contains(res.Message, "外部依赖") {
+		t.Fatalf("dispatched external dependency to a node: %+v %v", res, err)
+	}
+	req.TargetKind = execution.TargetHost
 	req.StepInput = input(h.EnvID, "health", "script", "${__HIOPS_NAME}")
 	result, err := check.Dispatch(ctx, req)
 	if err != nil || result.Done || result.ExternalRef == "" {

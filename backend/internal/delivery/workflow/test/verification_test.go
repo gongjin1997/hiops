@@ -322,6 +322,7 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
  FROM exec_steps s JOIN exec_targets t ON s.id=t.step_id AND t.run_id=s.run_id
  JOIN delivery_v2_plan_items i ON i.project_id=$2 AND i.target_key=t.target_key AND i.service_name=t.service_name
  AND i.check_details->>'totalChecks'=s.input_json->>'totalChecks'
+ AND i.target_kind=t.target_kind AND s.input_json->>'targetKind'=t.target_kind AND s.input_json->>'product'='sample'
  WHERE s.run_id=$1`, p.VerifyRunID, id).Scan(&steps, &total, &first, &second, &container, &idle); err != nil {
 		t.Fatal(err)
 	}
