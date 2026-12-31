@@ -28,8 +28,9 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 		if r.Method == http.MethodPost && kind == "Service" {
 			fake.MutateObject("Secret", "b24-ns", "extra", func(doc map[string]any) {
 				m := doc["metadata"].(map[string]any)
-				m["uid"], m["resourceVersion"] = "test-id", "42"
-				if fault == k8s.AnnotationProduct {
+				if fault == "replaced" {
+					m["uid"], m["resourceVersion"] = "replacement", "42"
+				} else if fault == k8s.AnnotationProduct {
 					m["annotations"].(map[string]any)[fault] = "other"
 				} else if fault == k8s.LabelService || fault == k8s.LabelEnv {
 					m["labels"].(map[string]any)[fault] = "other"
@@ -39,8 +40,8 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodDelete {
-			if fault == k8s.LabelService || fault == k8s.LabelEnv || fault == k8s.AnnotationProduct {
-				t.Error("DELETE requested for another owner")
+			if fault == "replaced" || fault == k8s.LabelService || fault == k8s.LabelEnv || fault == k8s.AnnotationProduct {
+				t.Error("DELETE requested for a replacement or another owner")
 			}
 			if fault == "pending" {
 				w.WriteHeader(http.StatusAccepted)
@@ -88,7 +89,7 @@ metadata: {name: reject}
 	})
 	input := rolloutInput(t, h, broken)
 	for _, tc := range []struct{ fault, detail string }{
-		{"", ""}, {k8s.LabelEnv, "归属"}, {k8s.LabelService, "归属"}, {k8s.AnnotationProduct, "归属"}, {"denied", "delete denied"}, {"pending", "未完成"},
+		{"", ""}, {"replaced", "已变化"}, {k8s.LabelEnv, "归属"}, {k8s.LabelService, "归属"}, {k8s.AnnotationProduct, "归属"}, {"denied", "delete denied"}, {"pending", "未完成"},
 	} {
 		mode.Store(tc.fault)
 		res := dispatch(input)
@@ -157,6 +158,15 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	if res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "old", StepInput: previous}); err != nil || res.Status != execution.StatusSucceeded {
 		t.Fatalf("seed previous snapshot: %v", err)
 	}
+	// 首次安装留下的 Deployment 在成功快照之外，下一次取消不能误删。
+	retained := finish(start(), true)
+	var kept k8s.ApplyResult
+	if _, exists := fake.Object("Deployment", "b24-ns", "web-a"); !exists || retained.Status != execution.StatusCancelled ||
+		json.Unmarshal(retained.Output, &kept) != nil || kept.RolledBack || !strings.Contains(retained.Attempts[0].Message, "无匹配") {
+		t.Fatal("cancellation should preserve a preexisting workload outside the snapshot")
+	}
+	// 清理首次安装留下的对象。接下来验证本次新建的 Deployment 可以正常回退。
+	fake.DeleteObject("Deployment", "b24-ns", "web-a")
 	active, err := svc.GetRun(ctx, h.EnvID, start().ID)
 	if err != nil {
 		t.Fatal(err)
@@ -182,6 +192,23 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	var restored k8s.ApplyResult
 	if canceled.Status != execution.StatusCancelled || json.Unmarshal(canceled.Output, &restored) != nil || !restored.RolledBack || cm["data"].(map[string]any)["ver"] != "old" {
 		t.Fatal("stop did not settle as cancelled with the previous ConfigMap")
+	}
+	if _, exists := fake.Object("Deployment", "b24-ns", "web-a"); exists {
+		t.Fatal("cancellation did not remove the newly created workload")
+	}
+	for _, cancel := range []bool{false, true} {
+		run := start()
+		fake.MutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
+			d["metadata"].(map[string]any)["resourceVersion"] = "newer"
+			d["data"].(map[string]any)["ver"] = "manual"
+		})
+		target := finish(run, cancel)
+		var result k8s.ApplyResult
+		cm, _ := fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
+		if json.Unmarshal(target.Output, &result) != nil || result.RolledBack || cm["data"].(map[string]any)["ver"] != "manual" ||
+			!strings.Contains(target.Attempts[0].Message, "下发后已变化") {
+			t.Errorf("cancel=%t overwrote a newer ConfigMap or reported a full rollback", cancel)
+		}
 	}
 	if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
 		t.Fatal(err)

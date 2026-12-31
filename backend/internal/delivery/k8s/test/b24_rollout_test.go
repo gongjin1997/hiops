@@ -297,7 +297,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 func TestB24P520GuardPendingRollout(t *testing.T) {
 	now := time.Now()
 	receipt := json.RawMessage(`{"envId":"env","product":"rollout","serviceName":"svc","runId":"run","managedByWorkflow":true,
-        "targetId":"t","attemptNo":1,"revisionId":"rv","renderDigest":"digest","appliedResources":["Deployment/svc"],
+        "targetId":"t","attemptNo":1,"revisionId":"rv","renderDigest":"digest","submitted":[{"key":"Deployment/ns/svc","definition":"submitted"}],
         "deadlineUnixMilli":1,"workloads":[{"kind":"Deployment","name":"svc","namespace":"ns"}],
         "renderedDocs":[{"kind":"Deployment","metadata":{"name":"svc","namespace":"ns"}}]}`)
 	makeRun := func() execution.Run {

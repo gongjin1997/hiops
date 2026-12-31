@@ -70,7 +70,7 @@ type k8sRolloutReceipt struct {
 	RevisionID        string            `json:"revisionId"`
 	RenderDigest      string            `json:"renderDigest"`
 	Namespace         string            `json:"namespace"`
-	AppliedResources  []string          `json:"appliedResources"`
+	Submitted         []SubmittedObject `json:"submitted"`
 	RewrittenImages   []string          `json:"rewrittenImages"`
 	Workloads         []TrackedWorkload `json:"workloads"`
 	RenderedDocs      []map[string]any  `json:"renderedDocs"`
@@ -219,7 +219,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		prevDocs = prevSnap.RenderedDocs
 	}
 
-	appliedRes, workloads, rolledBack, applyErr := ApplyRenderedObjects(ctx, cluster, bundle.Docs, prevDocs, ns)
+	submitted, workloads, rolledBack, applyErr := ApplyRenderedObjects(ctx, cluster, bundle.Docs, prevDocs, ns)
 	receipt := k8sRolloutReceipt{
 		EnvID:             envID,
 		Product:           in.Product,
@@ -229,7 +229,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		RevisionID:        rev.ID,
 		RenderDigest:      bundle.RenderDigest,
 		Namespace:         ns,
-		AppliedResources:  appliedRes,
+		Submitted:         submitted,
 		RewrittenImages:   bundle.RewrittenImages,
 		Workloads:         workloads,
 		RenderedDocs:      bundle.Docs,
@@ -242,7 +242,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	if applyErr != nil {
 		msg := applyErr.Error()
 		if rolledBack {
-			msg += "，已自动将整个服务回滚至上一次成功的渲染结果"
+			msg += "，已自动回滚本次提交的对象"
 		}
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Output: receipt.output(nil), Message: msg}, nil
 	}
@@ -277,7 +277,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		Status:      execution.StatusRunning,
 		ExternalRef: receipt.reference(),
 		Receipt:     rawReceipt,
-		Message:     fmt.Sprintf("已通过服务端应用提交 %d 个 Kubernetes 对象，等待工作负载滚动就绪", len(appliedRes)),
+		Message:     fmt.Sprintf("已通过服务端应用提交 %d 个 Kubernetes 对象，等待工作负载滚动就绪", len(submitted)),
 	}, nil
 }
 
@@ -286,7 +286,11 @@ func (r *k8sRolloutReceipt) reference() string {
 }
 
 func (r *k8sRolloutReceipt) output(live *LiveWorkloadSpec) json.RawMessage {
-	raw, _ := json.Marshal(ApplyResult{AppliedResources: r.AppliedResources, RewrittenImages: r.RewrittenImages, RenderDigest: r.RenderDigest, RevisionID: r.RevisionID, LiveWorkload: live, RolledBack: r.RolledBack})
+	keys := make([]string, len(r.Submitted))
+	for i, obj := range r.Submitted {
+		keys[i] = obj.Key
+	}
+	raw, _ := json.Marshal(ApplyResult{AppliedResources: keys, RewrittenImages: r.RewrittenImages, RenderDigest: r.RenderDigest, RevisionID: r.RevisionID, LiveWorkload: live, RolledBack: r.RolledBack})
 	return raw
 }
 
@@ -300,7 +304,7 @@ func readRollout(req execution.QueryRequest) (k8sRolloutReceipt, containerDeploy
 		req.TargetKind != execution.TargetContainer || req.TargetKey != step.ContainerTargetKey(r.Product, r.ServiceName) ||
 		r.ServiceName != in.ServiceName || r.RevisionID != in.ManifestRevisionID ||
 		r.ManagedByWorkflow != in.ManagedByWorkflow || r.Product != in.Product || r.VersionID != in.VersionID || r.Version != in.Version ||
-		r.RenderDigest == "" || r.reference() != req.ExternalRef || len(r.RenderedDocs) == 0 || len(r.AppliedResources) == 0 ||
+		r.RenderDigest == "" || r.reference() != req.ExternalRef || len(r.RenderedDocs) == 0 || len(r.Submitted) != len(r.RenderedDocs) ||
 		(r.RolledBack && !r.Canceled) {
 		return r, in, false
 	}
@@ -444,19 +448,19 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 func (e *ContainerDeployExecutor) rollbackRollout(ctx context.Context, cluster environment.ResolvedK8sCluster, r *k8sRolloutReceipt) string {
 	prev, found, err := LoadAppliedSnapshot(ctx, e.DB, r.EnvID, r.Product, r.ServiceName)
 	if err != nil {
-		return "，整服务自动回滚失败：读取上一次成功快照失败: " + err.Error()
+		return "，自动回滚失败：读取上一次成功快照失败: " + err.Error()
 	}
 	if !found {
 		return "（首次安装无上一成功快照，保留对象以便排查后重试）"
 	}
-	r.RolledBack, err = RollbackServiceObjects(ctx, cluster, prev.RenderedDocs, r.RenderedDocs, r.Namespace)
+	r.RolledBack, err = RollbackServiceObjects(ctx, cluster, prev.RenderedDocs, r.RenderedDocs, r.Submitted, r.Namespace)
 	if err != nil {
-		return "，整服务自动回滚失败：" + err.Error()
+		return "，自动回滚失败：" + err.Error()
 	}
 	if !r.RolledBack {
 		return "，未执行回滚"
 	}
-	return "，已自动将整个服务回滚至上一次成功的渲染结果"
+	return "，已自动回滚本次提交的对象"
 }
 
 // 取消可能迟于下一次下发。回滚前核对已提交的目标，写回时再核对一次。

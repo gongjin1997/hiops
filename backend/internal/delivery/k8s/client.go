@@ -95,6 +95,13 @@ func docKey(kind, ns, name string) string {
 	return kind + "/" + ns + "/" + name
 }
 
+// SubmittedObject 只保存集群确认过的写入，供部分失败、超时和取消共用。
+type SubmittedObject struct {
+	Key        string `json:"key"`
+	Definition string `json:"definition"`
+	Created    bool   `json:"created,omitempty"`
+}
+
 // ApplyRenderedObjects 先检查整份清单的对象归属，再按提交顺序写入。
 // 同名对象已存在时带上读取时的 UID 与资源版本，防止并发部署覆盖对方。
 func ApplyRenderedObjects(
@@ -103,7 +110,7 @@ func ApplyRenderedObjects(
 	docs []map[string]any,
 	prevDocs []map[string]any,
 	defaultNS string,
-) (appliedResources []string, workloads []TrackedWorkload, rolledBack bool, applyErr error) {
+) (submitted []SubmittedObject, workloads []TrackedWorkload, rolledBack bool, applyErr error) {
 	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
 	if err != nil {
 		return nil, nil, false, err
@@ -119,22 +126,24 @@ func ApplyRenderedObjects(
 	for i, doc := range docs {
 		kind, ns, name := docIdentity(doc, defaultNS)
 		applied, err := writeResource(ctx, client, cluster, kind, ns, name, doc, versions[i])
-		if err != nil {
-			if i == 0 {
-				return nil, nil, false, fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
-			}
-			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, docs[:i], defaultNS)
-			applyErr = fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
-			if rbErr != nil {
-				applyErr = fmt.Errorf("%w，整服务自动回滚失败：%w", applyErr, rbErr)
-			}
-			return appliedResources, workloads, rb, applyErr
+		var confirmed *objectVersion
+		if err == nil {
+			confirmed, err = inspectVersion(applied, doc, kind, ns, name)
 		}
-		appliedResources = append(appliedResources, docKey(kind, ns, name))
+		if err != nil {
+			applyErr = fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
+			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, docs[:i], submitted, defaultNS)
+			if rbErr != nil {
+				applyErr = fmt.Errorf("%w，自动回滚失败：%w", applyErr, rbErr)
+			}
+			return submitted, workloads, rb, applyErr
+		}
+		submitted = append(submitted, SubmittedObject{
+			Key: docKey(kind, ns, name), Definition: confirmed.definition, Created: versions[i] == nil,
+		})
 		if isRolloutTrackedKind(kind) {
 			meta, _ := applied["metadata"].(map[string]any)
-			uid, _ := meta["uid"].(string)
-			workloads = append(workloads, TrackedWorkload{UID: uid,
+			workloads = append(workloads, TrackedWorkload{UID: confirmed.UID,
 				Kind:               kind,
 				Namespace:          ns,
 				Name:               name,
@@ -143,7 +152,7 @@ func ApplyRenderedObjects(
 			})
 		}
 	}
-	return appliedResources, workloads, false, nil
+	return submitted, workloads, false, nil
 }
 
 func isRolloutTrackedKind(kind string) bool {
@@ -155,46 +164,56 @@ func isRolloutTrackedKind(kind string) bool {
 	}
 }
 
-// RollbackServiceObjects reverts the ENTIRE service back to prevDocs via Server-Side Apply
-// and deletes any objects present in currentDocs that did not exist in prevDocs (P5-20 #4).
-// When prevDocs is empty (initial install), objects are preserved for inspection/retry (rolledBack=false).
+// RollbackServiceObjects 只处理本次已确认的写入。首次安装保留现场，以便排查后重试。
 func RollbackServiceObjects(
 	ctx context.Context,
 	cluster environment.ResolvedK8sCluster,
-	prevDocs []map[string]any,
-	currentDocs []map[string]any,
+	prevDocs, currentDocs []map[string]any,
+	submitted []SubmittedObject,
 	defaultNS string,
 ) (bool, error) {
-	if len(prevDocs) == 0 {
+	if len(prevDocs) == 0 || len(currentDocs) == 0 {
 		return false, nil
+	}
+	if len(submitted) != len(currentDocs) {
+		return false, errors.New("集群写入回执不完整，已保留现场")
 	}
 	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
 	if err != nil {
 		return false, err
 	}
-	prevKeys := make(map[string]bool, len(prevDocs))
-	var firstErr error
+	previous := make(map[string]map[string]any, len(prevDocs))
 	for _, doc := range prevDocs {
+		previous[docKey(docIdentity(doc, defaultNS))] = doc
+	}
+	var failures []error
+	for i, doc := range currentDocs {
 		kind, ns, name := docIdentity(doc, defaultNS)
-		prevKeys[docKey(kind, ns, name)] = true
+		key := docKey(kind, ns, name)
+		old := previous[key]
+		written := submitted[i]
 		version, err := readOwnedVersion(ctx, client, cluster, kind, ns, name, doc)
 		if err == nil {
-			_, err = writeResource(ctx, client, cluster, kind, ns, name, doc, version)
+			switch {
+			case written.Key != key || written.Definition == "":
+				err = fmt.Errorf("资源 %s 的写入回执不符，已保留", key)
+			case version == nil && old == nil:
+				continue
+			case version == nil || version.definition != written.Definition:
+				err = fmt.Errorf("资源 %s 在下发后已变化，请核对现场", key)
+			case old != nil && ownerOf(old) == ownerOf(doc):
+				_, err = writeResource(ctx, client, cluster, kind, ns, name, old, version)
+			case old == nil && written.Created:
+				err = deleteOwnedResource(ctx, client, cluster, kind, ns, name, version)
+			default:
+				err = fmt.Errorf("资源 %s 无匹配的上次成功快照，已保留", key)
+			}
 		}
-		if err != nil && firstErr == nil {
-			firstErr = err
+		if err != nil {
+			failures = append(failures, err)
 		}
 	}
-	for _, doc := range currentDocs {
-		kind, ns, name := docIdentity(doc, defaultNS)
-		if prevKeys[docKey(kind, ns, name)] {
-			continue
-		}
-		if err := deleteOwnedResource(ctx, client, cluster, kind, ns, name, doc); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr == nil, firstErr
+	return len(failures) == 0, errors.Join(failures...)
 }
 
 func getResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) (map[string]any, bool, error) {
@@ -227,18 +246,12 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, false, fmt.Errorf("K8s GET %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
 	}
-	out, err := decodeResource(raw)
-	if err != nil {
-		return nil, false, err
-	}
-	if k, n, id := docIdentity(out, ns); k != kind || n != ns || id != name {
-		return nil, false, errors.New("集群返回的对象与指定资源不一致")
-	}
-	return out, true, nil
+	out, err := decodeResource(raw, kind, ns, name)
+	return out, err == nil, err
 }
 
 // 保留原始数值。两个相邻的大整数转成 float64 后可能相等，不能据此判断规格未变。
-func decodeResource(raw []byte) (map[string]any, error) {
+func decodeResource(raw []byte, kind, ns, name string) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var doc map[string]any
@@ -247,6 +260,9 @@ func decodeResource(raw []byte) (map[string]any, error) {
 	}
 	if len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
 		return nil, errors.New("集群返回了多余的对象内容")
+	}
+	if k, n, id := docIdentity(doc, ns); k != kind || n != ns || id != name {
+		return nil, errors.New("集群返回的对象与指定资源不一致")
 	}
 	return doc, nil
 }
@@ -264,6 +280,11 @@ func readOwnedVersion(ctx context.Context, client *http.Client, cluster environm
 	if err != nil || !exists {
 		return nil, err
 	}
+	return inspectVersion(live, doc, kind, ns, name)
+}
+
+// live 是本次 GET、POST 或 PATCH 独立解码的响应。只修改该副本。
+func inspectVersion(live, doc map[string]any, kind, ns, name string) (*objectVersion, error) {
 	meta, _ := live["metadata"].(map[string]any)
 	owner := ownerOf(doc)
 	if !owner.valid() || ownerOf(live) != owner {
@@ -275,10 +296,8 @@ func readOwnedVersion(ctx context.Context, client *http.Client, cluster environm
 	if v.UID == "" || v.Revision == "" {
 		return nil, fmt.Errorf("无法确认资源 %s 的标识和版本", docKey(kind, ns, name))
 	}
-	if !isRolloutTrackedKind(kind) {
-		return v, nil
-	}
-	// live 是本次 GET 的独立副本。控制器写 status 时还会更新对应的字段管理记录。
+	// 控制器写 status 时还会更新对应的字段管理记录。
+	var err error
 	v.status, err = digestJSON(live["status"])
 	if err != nil {
 		return nil, err
@@ -358,18 +377,10 @@ func sendResource(ctx context.Context, client *http.Client, cluster environment.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
 	}
-	out, err := decodeResource(raw)
-	if err != nil {
-		return doc, nil
-	}
-	return out, nil
+	return decodeResource(raw, kind, ns, name)
 }
 
-func deleteOwnedResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, rendered map[string]any) error {
-	preconditions, err := readOwnedVersion(ctx, client, cluster, kind, ns, name, rendered)
-	if err != nil || preconditions == nil {
-		return err
-	}
+func deleteOwnedResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, preconditions *objectVersion) error {
 	body, err := json.Marshal(map[string]any{"preconditions": preconditions})
 	if err != nil {
 		return err

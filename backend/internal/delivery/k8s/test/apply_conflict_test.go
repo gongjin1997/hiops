@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/environment"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func ownedWorkload(name string) map[string]any {
@@ -43,6 +44,7 @@ func TestWorkloadUpdateConflict(t *testing.T) {
 			docs := []map[string]any{ownedWorkload("orders")}
 			before, _ := json.Marshal(docs)
 			var reads, writes atomic.Int32
+			var seeding atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				live := ownedWorkload("orders")
 				meta := live["metadata"].(map[string]any)
@@ -51,6 +53,12 @@ func TestWorkloadUpdateConflict(t *testing.T) {
 				meta["managedFields"] = []any{manager}
 				live["spec"].(map[string]any)["activeDeadlineSeconds"] = int64(9007199254740992)
 				live["status"] = map[string]any{"readyReplicas": 0}
+				if seeding.Load() {
+					if err := json.NewEncoder(w).Encode(live); err != nil {
+						t.Error(err)
+					}
+					return
+				}
 				if r.Method == http.MethodGet {
 					newer := reads.Add(1) > 1
 					if tc.change == "create" || newer && tc.change == "missing" {
@@ -116,8 +124,14 @@ func TestWorkloadUpdateConflict(t *testing.T) {
 			cluster := environment.ResolvedK8sCluster{APIServer: server.URL}
 			var err error
 			if tc.change == "rollback" {
+				seeding.Store(true)
+				previous, _, _, seedErr := k8s.ApplyRenderedObjects(t.Context(), cluster, docs, nil, "lab")
+				seeding.Store(false)
+				if seedErr != nil {
+					t.Fatal(seedErr)
+				}
 				var ok bool
-				ok, err = k8s.RollbackServiceObjects(t.Context(), cluster, docs, docs, "lab")
+				ok, err = k8s.RollbackServiceObjects(t.Context(), cluster, docs, docs, previous, "lab")
 				if !ok {
 					t.Error("rollback incomplete")
 				}
@@ -133,6 +147,67 @@ func TestWorkloadUpdateConflict(t *testing.T) {
 			}
 			if after, _ := json.Marshal(docs); string(after) != string(before) {
 				t.Error("modified rendered snapshot")
+			}
+		})
+	}
+}
+
+func TestPartialApplyPreservesConcurrentEdit(t *testing.T) {
+	for _, change := range []string{"conflict", "alreadyApplied", "created"} {
+		t.Run(change, func(t *testing.T) {
+			fake := sampleproduct.NewKubernetes(t, "")
+			var intercept atomic.Bool
+			mutate := func(name string) {
+				fake.MutateObject("StatefulSet", "lab", name, func(live map[string]any) {
+					live["metadata"].(map[string]any)["resourceVersion"] = "newer"
+					live["spec"].(map[string]any)["replicas"] = 7
+				})
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/conflict") && !intercept.Swap(true) {
+					mutate("conflict")
+					if change == "alreadyApplied" {
+						mutate("first")
+					}
+					if change == "created" {
+						mutate("extra")
+					}
+				}
+				fake.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			cluster := environment.ResolvedK8sCluster{APIServer: server.URL}
+			prev := []map[string]any{ownedWorkload("first"), ownedWorkload("conflict"), ownedWorkload("last")}
+			if _, _, _, err := k8s.ApplyRenderedObjects(t.Context(), cluster, prev, nil, "lab"); err != nil {
+				t.Fatal(err)
+			}
+			untouched, _ := fake.Object("StatefulSet", "lab", "last")
+			current := []map[string]any{ownedWorkload("first"), ownedWorkload("extra"), ownedWorkload("conflict"), ownedWorkload("last")}
+			for _, doc := range current {
+				doc["spec"].(map[string]any)["replicas"] = 4
+			}
+			written, _, restored, err := k8s.ApplyRenderedObjects(t.Context(), cluster, current, prev, "lab")
+			if err == nil || !strings.Contains(err.Error(), "409") || len(written) != 2 || restored != (change == "conflict") {
+				t.Errorf("written=%v rollback=%v err=%v", written, restored, err)
+			}
+			expect := map[string]int{"first": 2, "conflict": 7, "last": 2}
+			if change == "alreadyApplied" {
+				expect["first"] = 7
+			}
+			if change == "created" {
+				expect["extra"] = 7
+			} else if _, exists := fake.Object("StatefulSet", "lab", "extra"); exists {
+				t.Error("new object not removed")
+			}
+			for name, replicas := range expect {
+				live, exists := fake.Object("StatefulSet", "lab", name)
+				if !exists || live["spec"].(map[string]any)["replicas"] != float64(replicas) {
+					t.Errorf("expected %d replicas on %s, got %v", replicas, name, live["spec"])
+				}
+			}
+			last, _ := fake.Object("StatefulSet", "lab", "last")
+			if last["metadata"].(map[string]any)["resourceVersion"] != untouched["metadata"].(map[string]any)["resourceVersion"] {
+				t.Error("rollback rewrote an object never submitted by this attempt")
 			}
 		})
 	}
