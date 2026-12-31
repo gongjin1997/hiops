@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -316,4 +317,30 @@ func sameCheckedPlan(before Project, old []PlanItem, locked Project, current []P
 	// Compare the whole stored projection, including execution bindings,
 	// selection, script names and outcomes absent from the canonical digest.
 	return reflect.DeepEqual(before, locked) && reflect.DeepEqual(old, current)
+}
+
+func checkUnconfirmedItems(items []PlanItem) error {
+	var labels []string
+	var violations []httpx.GateViolation
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
+			continue
+		}
+		if it.ExecutionStatus == execution.StatusUnconfirmed || it.ExecutionStatus == execution.StatusManualIntervention {
+			lbl := fmt.Sprintf("%s [%s]", it.ServiceName, it.TargetKey)
+			labels = append(labels, lbl)
+			violations = append(violations, httpx.GateViolation{
+				Code:    "unconfirmed_item",
+				Message: lbl + " 处于待核对状态",
+			})
+		}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return &GateError{
+		Status:     http.StatusConflict,
+		Message:    fmt.Sprintf("存在待核对项（%s），先对待核对项做核对、确认成功或放弃", strings.Join(labels, "、")),
+		Violations: violations,
+	}
 }
