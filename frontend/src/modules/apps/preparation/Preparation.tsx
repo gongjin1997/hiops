@@ -1,5 +1,6 @@
 import type { ScriptSummary } from '@/api/schema'
 import { useState } from 'react'
+import { msg } from '@/i18n'
 import { declaration, identity } from '@/domain/Scripts/binding'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { useRegisteredScripts, useScriptRegistration } from '@/domain/Scripts/registry'
@@ -131,7 +132,7 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
               <div className="[overflow-wrap:anywhere]">
                 {keys
                   .map(({ key, required }) => (required ? key : L.optional.replace('{name}', key)))
-                  .join('、')}
+                  .join(msg.common.listSep)}
               </div>
             </Field>
           )}
