@@ -16,7 +16,6 @@ import (
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
-	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -157,11 +156,10 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
  WHERE t.environment_id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
- AND (NOT starts_with(j.fingerprint,$6) OR $7)
- AND (NOT starts_with(j.fingerprint,$8) OR ($9::text<>'' AND j.parameters->>'user'=$9
+ AND (NOT starts_with(j.fingerprint,$6) OR ($7::text<>'' AND j.parameters->>'user'=$7
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  ORDER BY j.deadline,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.project, a.id, a.name, a.address, a.hash,
-		executions.ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
+		collect.Prefix, collectUser).
 		Scan(&id, &kind, &job, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -176,65 +174,42 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
-		var allowed bool
-		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.id, a.name, id, job, fingerprint)
-		if !allowed {
-			out := hostaction.Project(agentproto.OperationResult{})
-			if err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, out); err != nil || tx.Commit() != nil {
-				httpx.Fail(w, 503, "主机操作待核对")
-				return
-			}
-			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
-			return
+	finish := func(out agentproto.OperationResult) {
+		err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, out)
+		if err == nil {
+			err = tx.Commit()
 		}
-	}
-	if strings.HasPrefix(fingerprint, collect.Prefix) {
-		options, err := collect.ClaimOptions(r, tx, a.project, id)
 		if err != nil {
-			err = completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
-			if err == nil {
-				err = tx.Commit()
-			}
-			if err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
+			httpx.InternalError(w, err)
 			return
 		}
-		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
+		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 	}
-	serviceCheck := strings.HasPrefix(fingerprint, executions.ServiceCheckFingerprintPrefix)
-	if serviceCheck {
-		refused := ""
+	switch {
+	case kind == agentproto.CheckKind:
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
-			refused = "服务检查作业参数无效"
-		} else if work.ServiceCheck.CheckType == "file" && r.Header.Get(agentproto.FileCheckHeader) != agentproto.FileCheckVersion {
-			refused = "节点程序版本过旧，升级后才能核对文件"
-		}
-		if refused != "" {
-			if err := completeBasicTarget(ctx, tx, BasicClaim{env: a.project, id: id, job: job, kind: kind},
-				agentproto.OperationResult{Message: refused}); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			if err := tx.Commit(); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
+			finish(agentproto.OperationResult{Message: "服务检查作业参数无效"})
 			return
 		}
 		work.ServiceCheck.Deadline = deadline.UTC()
 		work = agentproto.OperationWork{Timeout: work.Timeout, User: work.User, ServiceCheck: work.ServiceCheck}
+	case strings.HasPrefix(fingerprint, hostaction.Prefix):
+		var allowed bool
+		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.id, a.name, id, job, fingerprint)
+		if !allowed {
+			finish(hostaction.Project(agentproto.OperationResult{}))
+			return
+		}
+	case strings.HasPrefix(fingerprint, collect.Prefix):
+		options, err := collect.ClaimOptions(r, tx, a.project, id)
+		if err != nil {
+			finish(agentproto.OperationResult{Message: "文件收集授权已失效"})
+			return
+		}
+		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
+		kind = agentproto.CollectionKind
 	}
 	work.ID, work.Kind, work.Environment, work.SHA256, work.Size = id, kind, a.project, digest, size
-	if strings.HasPrefix(fingerprint, collect.Prefix) {
-		work.Kind = agentproto.CollectionKind
-	} else if serviceCheck {
-		work.Kind = "check"
-	}
 	work.Lease, e = release.RandomReleaseLease()
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -422,19 +397,18 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
-	serviceCheck := strings.HasPrefix(c.fingerprint, executions.ServiceCheckFingerprintPrefix)
-	out, valid := report.Result(c.kind == "runscript" && !serviceCheck)
+	out, valid := report.Result(c.kind == "runscript")
 	if !valid || len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
 		httpx.Fail(w, 422, "回执内容无效")
 		return
 	}
-	if serviceCheck {
-		checkMeta, err := ReadServiceCheckWork(r.Context(), tx, c.env, c.job)
-		if err != nil {
+	if c.kind == agentproto.CheckKind {
+		var work agentproto.OperationWork
+		if err := json.Unmarshal(c.parameters, &work); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.SHA256 != "" || out.FileUser != "" {
+		if !out.ServiceCheck.ValidFor(work.ServiceCheck, out.Success) || out.SHA256 != "" || out.FileUser != "" {
 			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
 		}

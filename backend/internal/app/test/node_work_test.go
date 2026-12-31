@@ -38,16 +38,14 @@ func queueWork(t *testing.T, tx *sql.Tx) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := targets[0]
-	id, err := ops.QueueNodeCheckTx(t.Context(), tx, "main", ops.NodeCheck{
-		Name: "在途检查", Actor: "initial-admin", Origin: "inspect/" + uid(), Deadline: time.Minute,
-		NodeID: n.NodeID, HostName: n.HostName, Address: "192.0.2.63", KeyHash: n.CredentialHash,
-		Work: agentproto.OperationWork{Timeout: 60},
-	})
+	queued, err := ops.QueueNodeChecksTx(t.Context(), tx, "main", ops.NodeCheck{
+		Name: "在途检查", Actor: "initial-admin", Origin: "inspect", Deadline: time.Minute,
+		Spec: &agentproto.ServiceCheckWork{CheckType: "process", ProcessName: "sample", TimeoutSeconds: 30},
+	}, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	return queued[0].ID
 }
 
 func TestNodeProvisionDeadlinePostgres(t *testing.T) {

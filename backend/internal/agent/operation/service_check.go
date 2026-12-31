@@ -39,7 +39,7 @@ func (a *Runner) RunServiceCheck(ctx context.Context, w *agentproto.OperationWor
 		CheckType: spec.CheckType,
 		Verdict:   agentproto.CheckVerdictFailed,
 	}
-	if w.Kind != "check" || !spec.Valid() {
+	if w.Kind != agentproto.CheckKind || !spec.Valid() {
 		res.Message = "节点服务检查任务参数无效"
 		return agentproto.OperationResult{Success: false, Message: res.Message, ServiceCheck: res}
 	}

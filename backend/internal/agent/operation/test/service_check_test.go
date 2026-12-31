@@ -17,6 +17,18 @@ import (
 	"hiops/internal/agentproto"
 )
 
+func TestServiceCheckClaimKind(t *testing.T) {
+	const valid = `{"work":{"kind":"check","serviceCheck":{"checkType":"tcp","host":"localhost","port":8080}}}`
+	if w, err := operation.DecodeBasicOperationClaim(strings.NewReader(valid)); err != nil || w == nil || w.Kind != agentproto.CheckKind || w.ServiceCheck == nil {
+		t.Fatalf("expected typed check: %v", err)
+	}
+	for _, raw := range []string{strings.Replace(valid, `"check"`, `"runscript"`, 1), `{"work":{"kind":"check"}}`, `{"work":{"kind":"check","serviceCheck":null}}`} {
+		if _, err := operation.DecodeBasicOperationClaim(strings.NewReader(raw)); err == nil {
+			t.Fatal("check must carry both its kind and matching parameters")
+		}
+	}
+}
+
 func TestServiceCheckProtoValidation(t *testing.T) {
 	validDigest := strings.Repeat("a", 64)
 	cases := []struct {

@@ -11,62 +11,47 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
-	"hiops/internal/ops/executions"
+	"hiops/internal/exec"
 	"hiops/internal/store"
+	"maps"
+	"slices"
 )
 
-// NodeCheck 是派给一台节点的一次检查，不属于任何作业页面能看到的作业。
+// NodeCheck 是一批相同的节点检查。所属工程、堆栈或巡检负责汇总业务结果。
 type NodeCheck struct {
-	Name, Actor, Parent string
-	// Origin 接在服务检查的指纹前缀后面，说明这次检查从哪来。
-	Origin                             string
-	NodeID, HostName, Address, KeyHash string
-	Work                               agentproto.OperationWork
-	Deadline                           time.Duration
+	Name, Actor, Parent, Origin string
+	Spec                        *agentproto.ServiceCheckWork
+	Deadline                    time.Duration
 }
 
-// QueueNodeCheckTx 登记一次节点检查，返回目标编号。节点下次轮询时领取。
-func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, env string, c NodeCheck) (string, error) {
-	ids, err := queueNodeChecksTx(ctx, tx, env, []NodeCheck{c})
-	if err != nil {
-		return "", err
-	}
-	return ids[0], nil
+type CheckTarget struct {
+	ID, NodeID, HostName string
+	Result               *agentproto.ServiceCheckResult
 }
 
-// 批量登记同一轮巡检。每个节点仍有独立的作业、超时与指纹，某个节点失败
-// 不影响其他节点领取。用事先生成的编号关联各表，不依赖 RETURNING 返回顺序。
-func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, checks []NodeCheck) ([]string, error) {
-	if len(checks) == 0 {
+// QueueNodeChecksTx 每台主机一份独立作业。检查内容只编码、传输一次，两张表按批写入。
+func QueueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, c NodeCheck, nodes []exec.Target) ([]CheckTarget, error) {
+	if len(nodes) == 0 {
 		return nil, nil
 	}
-	type row struct {
-		Job    string `json:"job"`
-		Target string `json:"target"`
-
-		Name        string          `json:"name"`
-		Actor       string          `json:"actor"`
-		Parent      string          `json:"parent"`
-		Fingerprint string          `json:"fingerprint"`
-		Params      json.RawMessage `json:"params"`
-		Seconds     float64         `json:"seconds"`
-		Node        string          `json:"node"`
-		Host        string          `json:"host"`
-		Address     string          `json:"address"`
-		KeyHash     string          `json:"key_hash"`
+	if c.Spec == nil || !c.Spec.Valid() {
+		return nil, errors.New("节点检查参数无效")
 	}
-	rows := make([]row, len(checks))
-	ids := make([]string, len(checks))
-	for i, c := range checks {
-		params, err := json.Marshal(c.Work)
-		if err != nil {
-			return nil, err
-		}
-		ids[i] = store.UID()
-		rows[i] = row{Job: store.UID(), Target: ids[i], Name: c.Name,
-			Actor: c.Actor, Parent: c.Parent, Fingerprint: executions.ServiceCheckFingerprintPrefix + c.Origin,
-			Params: params, Seconds: c.Deadline.Seconds(),
-			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
+	timeout := max(20, c.Spec.TimeoutSeconds+15)
+	if c.Deadline == 0 {
+		c.Deadline = time.Duration(timeout) * time.Second
+	}
+	params, err := json.Marshal(agentproto.OperationWork{Timeout: timeout, User: c.Spec.ScriptUser, ServiceCheck: c.Spec})
+	if err != nil {
+		return nil, err
+	}
+	type row struct{ Job, Target, Node, Host, Address, Credential string }
+	rows := make([]row, len(nodes))
+	targets := make([]CheckTarget, len(nodes))
+	for i, n := range nodes {
+		id := store.UID()
+		targets[i] = CheckTarget{ID: id, NodeID: n.NodeID, HostName: n.HostName}
+		rows[i] = row{store.UID(), id, n.NodeID, n.HostName, n.Address, n.CredentialHash}
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -74,16 +59,15 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, env string, checks []Nod
 	}
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
  SELECT * FROM jsonb_to_recordset($2::jsonb) AS c(
-   job text,target text,name text,actor text,parent text,fingerprint text,
- params jsonb,seconds double precision,node text,host text,address text,key_hash text)
+ "Job" text,"Target" text,"Node" text,"Host" text,"Address" text,"Credential" text)
 ), jobs AS (
  INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,requester,fingerprint,deadline)
- SELECT $1,job,name,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
- FROM checks RETURNING id AS job
+ SELECT $1,"Job",$3,'check',NULLIF($4,''),$5,$6,$7||'/'||"Target",clock_timestamp()+make_interval(secs=>$8)
+ FROM checks RETURNING id
 )
 INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
-SELECT $1,target,job,node,host,address,key_hash,'queued'
-FROM checks JOIN jobs USING(job)`, env, string(data))
+SELECT $1,"Target","Job","Node","Host","Address","Credential",'queued'
+FROM checks JOIN jobs ON jobs.id="Job"`, env, string(data), c.Name, c.Parent, string(params), c.Actor, c.Origin, c.Deadline.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -91,106 +75,102 @@ FROM checks JOIN jobs USING(job)`, env, string(data))
 	if err != nil {
 		return nil, err
 	}
-	if n != int64(len(checks)) {
+	if n != int64(len(nodes)) {
 		return nil, errors.New("未能登记全部节点检查")
 	}
-	return ids, nil
+	return targets, nil
 }
 
-const nodeFilePoll = 250 * time.Millisecond
+// WaitNodeChecks 将已完成的结果写回原目标，超时的目标保留空结果。
+// 只拉取尚未收齐的回执。节点、目标和环境必须同时匹配，不能按主机名猜测归属。
+func WaitNodeChecks(ctx context.Context, db *sql.DB, env string, targets []CheckTarget, until time.Time) error {
+	pending := make(map[string]*CheckTarget, len(targets))
+	for i := range targets {
+		pending[targets[i].ID] = &targets[i]
+	}
+	for len(pending) > 0 {
+		atLimit := !time.Now().Before(until)
+		err := store.EachRow(ctx, db, func(row *sql.Rows) error {
+			var id, node, host, status string
+			var receipt []byte
+			if err := row.Scan(&id, &node, &host, &status, &receipt); err != nil {
+				return err
+			}
+			t := pending[id]
+			if t == nil {
+				return errors.New("节点检查回执与下发目标不一致")
+			}
+			delete(pending, id)
+			if status == "" {
+				t.Result = &agentproto.ServiceCheckResult{Message: "未找到节点检查目标记录"}
+				return nil
+			}
+			if t.NodeID != node || t.HostName != host {
+				return errors.New("节点检查回执与下发目标不一致")
+			}
+			if status == "queued" || status == "running" {
+				return nil
+			}
+			var r agentproto.OperationResult
+			if json.Unmarshal(receipt, &r) != nil || r.ServiceCheck == nil {
+				if r.Message == "" {
+					r.Message = "节点未返回有效的服务检查回执"
+				}
+				r.ServiceCheck = &agentproto.ServiceCheckResult{Message: r.Message}
+			}
+			t.Result = r.ServiceCheck
+			return nil
+		}, `SELECT q.id,coalesce(t.node_id,''),coalesce(t.node_name,''),CASE WHEN j.id IS NULL THEN '' ELSE t.status END,t.receipt
+ FROM unnest($2::text[]) q(id) LEFT JOIN ops_job_targets t ON t.environment_id=$1 AND t.id=q.id
+ LEFT JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job AND j.kind='check'
+ WHERE $3 OR j.id IS NULL OR t.status NOT IN ('queued','running') OR j.deadline<=statement_timestamp()`, env, pq.Array(slices.Collect(maps.Keys(pending))), atLimit)
+		if err != nil || len(pending) == 0 || atLimit {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(100*time.Millisecond, time.Until(until))):
+		}
+	}
+	return nil
+}
 
-// CheckNodeFiles 让这些节点各自核对同一个文件，等到都答完或 ctx 到期。
-// 没答完的节点不在结果里；到期的作业由过期清理收尾，节点也不会再领取。
+// CheckNodeFiles 核对同一文件。只返回已答复的节点，超时由调用方显示为未核对。
 func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return nil, errors.New("核对节点文件必须有截止时间")
 	}
-	queued, err := queueNodeFiles(ctx, db, env, nodes, path, sum, time.Until(deadline))
-	if err != nil {
-		return nil, err
-	}
-	targets := make([]string, 0, len(queued))
-	answers := map[string]agentproto.ServiceCheckResult{}
-	timer := time.NewTicker(nodeFilePoll)
-	defer timer.Stop()
-	for len(queued) > 0 {
-		select {
-		case <-ctx.Done():
-			// 到时间就用已有的回答，调用方自己被取消才算失败。
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return answers, nil
-			}
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-		targets = targets[:0]
-		for target := range queued {
-			targets = append(targets, target)
-		}
-		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_job_targets WHERE environment_id=$1 AND id=ANY($2) AND status NOT IN ('queued','running')`, env, pq.Array(targets))
-		if err != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return answers, nil
-			}
-			return nil, err
-		}
-		for rows.Next() {
-			var target, receipt string
-			if err = rows.Scan(&target, &receipt); err != nil {
-				break
-			}
-			var result agentproto.OperationResult
-			_ = json.Unmarshal([]byte(receipt), &result)
-			if result.ServiceCheck == nil {
-				result.ServiceCheck = &agentproto.ServiceCheckResult{Message: result.Message}
-			}
-			answers[queued[target]] = *result.ServiceCheck
-			delete(queued, target)
-		}
-		if closed := errors.Join(err, rows.Err(), rows.Close()); closed != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return answers, nil
-			}
-			return nil, closed
-		}
-	}
-	return answers, nil
-}
-
-func queueNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string, wait time.Duration) (map[string]string, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,coalesce(n.address,''),n.token_hash FROM node_agents n
+	active, err := store.Rows(ctx, tx, func(row *sql.Rows, n *exec.Target) error {
+		return row.Scan(&n.NodeID, &n.HostName, &n.Address, &n.CredentialHash)
+	}, `SELECT n.id,n.name,coalesce(n.address,''),n.token_hash FROM node_agents n
  WHERE n.environment_id=$1 AND n.id=ANY($2) AND n.disabled_at IS NULL AND n.token_hash<>''
  AND NOT `+hostref.NodeRetired("n")+` ORDER BY n.id FOR SHARE OF n`, env, pq.Array(nodes))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	seconds := max(1, int(wait.Seconds()))
-	var checks []NodeCheck
-	for rows.Next() {
-		c := NodeCheck{Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
-			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
-		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
-			return nil, err
-		}
-		checks = append(checks, c)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
-	}
-	ids, err := queueNodeChecksTx(ctx, tx, env, checks)
+	wait := time.Until(deadline)
+	targets, err := QueueNodeChecksTx(ctx, tx, env, NodeCheck{Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect", Deadline: wait, Spec: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: min(120, max(1, int(wait.Seconds())))}}, active)
 	if err != nil {
 		return nil, err
 	}
-	queued := make(map[string]string, len(ids))
-	for i, id := range ids {
-		queued[id] = checks[i].NodeID
+	if err = tx.Commit(); err != nil {
+		return nil, err
 	}
-	return queued, tx.Commit()
+	if err = WaitNodeChecks(ctx, db, env, targets, deadline); err != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, err
+	}
+	answers := map[string]agentproto.ServiceCheckResult{}
+	for _, t := range targets {
+		if t.Result != nil {
+			answers[t.NodeID] = *t.Result
+		}
+	}
+	return answers, nil
 }

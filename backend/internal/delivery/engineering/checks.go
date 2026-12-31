@@ -3,7 +3,6 @@ package engineering
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,7 +15,6 @@ import (
 	execpkg "hiops/internal/exec"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -26,15 +24,6 @@ const (
 )
 
 var errCheckTargetsPendingConfig = errors.New("节点上的检查还没有选择主机")
-
-type dispatchedNodeCheckJob struct {
-	JobID       string   `json:"jobId"`
-	CheckID     string   `json:"checkId"`
-	CheckName   string   `json:"checkName"`
-	CheckType   string   `json:"checkType"`
-	Attempt     int      `json:"attempt"`
-	TargetHosts []string `json:"targetHosts"`
-}
 
 func hasCheckHost(hosts []string) bool {
 	for _, host := range hosts {
@@ -137,19 +126,13 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, env str
 	return work, nil
 }
 
-func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
+func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]ops.CheckTarget, []observe.CheckResult, error) {
 	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return nil, nil, err
 	}
-	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
-	jobID := "chkjob-" + store.UID()[:16]
-	job := ops.NodeJob{ID: jobID, Actor: actor,
-		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
-		Fingerprint: executions.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
-		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
-	var hosts []string
+	var nodes []execpkg.Target
 	var immediate []observe.CheckResult
 	matches, err := execpkg.ResolveHostBatchTx(ctx, tx, project, targets)
 	if err != nil {
@@ -169,127 +152,36 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 		case match.Err != nil:
 			return nil, nil, match.Err
 		}
-		hosts = append(hosts, match.Target.HostName)
-		job.Targets = append(job.Targets, match.Target)
+		nodes = append(nodes, match.Target)
 	}
-	if len(hosts) == 0 {
-		return nil, immediate, nil
-	}
-	if err := ops.QueueNodeJob(ctx, tx, project, job); err != nil {
-		return nil, nil, err
-	}
-	return []dispatchedNodeCheckJob{{JobID: jobID, CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType,
-		Attempt: attempt, TargetHosts: hosts}}, immediate, nil
+	queued, err := ops.QueueNodeChecksTx(ctx, tx, project, ops.NodeCheck{
+		Name: "服务检查:" + def.Name, Actor: actor, Origin: runID + "/" + def.ID, Spec: spec,
+	}, nodes)
+	return queued, immediate, err
 }
 
-// Poll only the pending flag. Fetch receipt bodies once, when all targets
-// finish or the synchronous wait ends, even if the queue deadline is later.
-func readNodeServiceCheckJob(ctx context.Context, db *sql.DB, env string, job dispatchedNodeCheckJob, atLimit bool) (bool, []observe.CheckResult, error) {
-	if !atLimit {
-		var waiting bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM ops_jobs j JOIN ops_job_targets t ON t.environment_id=j.environment_id AND t.job=j.id
- WHERE j.environment_id=$1 AND j.id=$2 AND j.deadline>statement_timestamp() AND t.status IN ('queued','running'))`, env, job.JobID).Scan(&waiting); err != nil {
-			return false, nil, err
-		}
-		if waiting {
-			return false, nil, nil
-		}
+// 每个已派发目标都计入本次结果，缺失的回执不能提高通过率。
+func checkResult(def observe.CheckDefinition, t ops.CheckTarget, attempt int) observe.CheckResult {
+	res := observe.CheckResult{CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType, Executor: observe.ExecutorNode, TargetHost: t.HostName, Attempt: attempt, Verdict: observe.VerdictFailed, CheckedAt: time.Now()}
+	sc := t.Result
+	if sc == nil {
+		res.Verdict = observe.VerdictTimeout
+		res.Message = "等待节点回执超时"
+		return res
 	}
-	rows, err := db.QueryContext(ctx, `SELECT node_name,status,coalesce(receipt,'{}'::jsonb)
- FROM ops_job_targets WHERE environment_id=$1 AND job=$2`, env, job.JobID)
-	if err != nil {
-		return false, nil, err
+	res.Detail = map[string]any{}
+	if sc.MatchedInstances > 0 || def.CheckType == observe.CheckTypeProcess {
+		res.Detail["matchedInstances"] = sc.MatchedInstances
 	}
-	defer rows.Close()
-
-	// Use the original target list, including when a target record is
-	// missing. Dropping an item would incorrectly improve the pass rate.
-	results := make([]observe.CheckResult, len(job.TargetHosts))
-	index := make(map[string]int, len(job.TargetHosts))
-	now := time.Now()
-	for i, host := range job.TargetHosts {
-		index[host] = i
-		results[i] = observe.CheckResult{
-			CheckID: job.CheckID, CheckName: job.CheckName, CheckType: job.CheckType,
-			Executor: observe.ExecutorNode, TargetHost: host, Attempt: max(1, job.Attempt),
-			Verdict: observe.VerdictFailed, Message: "未找到节点检查目标记录", CheckedAt: now,
-		}
+	if sc.ExitCode != nil {
+		res.Detail["exitCode"] = *sc.ExitCode
 	}
-	for rows.Next() {
-		var host, status string
-		var receipt []byte
-		if err := rows.Scan(&host, &status, &receipt); err != nil {
-			return false, nil, err
-		}
-		i, ok := index[host]
-		if !ok {
-			return false, nil, errors.New("服务检查回执与下发目标不一致")
-		}
-		delete(index, host)
-		res := &results[i]
-		if status == "queued" || status == "running" {
-			res.Verdict = observe.VerdictTimeout
-			res.Message = "等待节点回执超时"
-			continue
-		}
-		var opRes agentproto.OperationResult
-		if json.Unmarshal(receipt, &opRes) != nil || opRes.ServiceCheck == nil {
-			res.Message = strings.TrimSpace(opRes.Message)
-			if res.Message == "" {
-				res.Message = "节点未返回有效的服务检查回执"
-			}
-			continue
-		}
-		sc := opRes.ServiceCheck
-		res.Detail = map[string]any{}
-		if sc.MatchedInstances > 0 || job.CheckType == observe.CheckTypeProcess {
-			res.Detail["matchedInstances"] = sc.MatchedInstances
-		}
-		if sc.ExitCode != nil {
-			res.Detail["exitCode"] = *sc.ExitCode
-		}
-		switch sc.Verdict {
-		case observe.VerdictPassed, observe.VerdictFailed, observe.VerdictTimeout:
-			res.Verdict = sc.Verdict
-		}
-		res.DurationMS, res.StatusCode, res.Message = sc.DurationMS, sc.StatusCode, sc.Message
+	switch sc.Verdict {
+	case observe.VerdictPassed, observe.VerdictFailed, observe.VerdictTimeout:
+		res.Verdict = sc.Verdict
 	}
-	if err := rows.Err(); err != nil {
-		return false, nil, err
-	}
-	return true, results, nil
-}
-
-func waitNodeCheckJobs(ctx context.Context, db *sql.DB, env string, jobs []dispatchedNodeCheckJob, timeoutSeconds int) ([]observe.CheckResult, error) {
-	deadline := time.Now().Add(time.Duration(max(15, timeoutSeconds+10)) * time.Second)
-	var results []observe.CheckResult
-	for len(jobs) > 0 {
-		pending := jobs[:0]
-		for _, job := range jobs {
-			done, got, err := readNodeServiceCheckJob(ctx, db, env, job, !time.Now().Before(deadline))
-			if err != nil {
-				return nil, err
-			}
-			if !done {
-				pending = append(pending, job)
-				continue
-			}
-			results = append(results, got...)
-		}
-		jobs = pending
-		if len(jobs) == 0 {
-			break
-		}
-		timer := time.NewTimer(min(50*time.Millisecond, time.Until(deadline)))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
-	return results, nil
+	res.DurationMS, res.StatusCode, res.Message = sc.DurationMS, sc.StatusCode, sc.Message
+	return res
 }
 
 // RunNodeServiceCheck executes one node-side CheckDefinition on hiops-agent and
@@ -431,7 +323,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 				return observe.CheckRun{}, err
 			}
 		}
-		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, actor, run.ID, def, spec, targets, attempt)
+		dispatched, attemptResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, actor, run.ID, def, spec, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			return observe.CheckRun{}, qErr
@@ -441,11 +333,13 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 
-		received, err := waitNodeCheckJobs(ctx, db, project, dispatchedJobs, def.TimeoutSeconds)
-		if err != nil {
+		until := time.Now().Add(time.Duration(max(15, def.TimeoutSeconds+10)) * time.Second)
+		if err := ops.WaitNodeChecks(ctx, db, project, dispatched, until); err != nil {
 			return observe.CheckRun{}, err
 		}
-		attemptResults := append(immediateResults, received...)
+		for _, target := range dispatched {
+			attemptResults = append(attemptResults, checkResult(def, target, attempt))
+		}
 
 		if bound != nil {
 			for i := range attemptResults {

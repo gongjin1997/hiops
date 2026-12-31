@@ -819,15 +819,6 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点检查参数无效（种类 %s，目标 %s）", kind, target)}, nil
 	}
 
-	opTimeout := timeoutSec + 15
-	if opTimeout < 20 {
-		opTimeout = 20
-	}
-	opWork := agentproto.OperationWork{
-		Timeout:      opTimeout,
-		User:         workSpec.ScriptUser,
-		ServiceCheck: workSpec,
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -837,12 +828,11 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	if err != nil {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
-	targetID, err := ops.QueueNodeCheckTx(ctx, tx, req.EnvID, ops.NodeCheck{
+	targets, err := ops.QueueNodeChecksTx(ctx, tx, req.EnvID, ops.NodeCheck{
 		Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
-		NodeID: agentTarget.NodeID, HostName: agentTarget.HostName, Address: agentTarget.Address, KeyHash: agentTarget.CredentialHash,
-		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,
-	})
+		Spec:   workSpec, Deadline: time.Duration(max(20, timeoutSec+15)+30) * time.Second,
+	}, []execpkg.Target{agentTarget})
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -852,7 +842,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 	return execution.DispatchResult{
 		Done:        false,
 		Status:      execution.StatusRunning,
-		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
+		ExternalRef: "basic:" + req.EnvID + ":" + targets[0].ID,
 		Message:     fmt.Sprintf("已下发节点服务检查至 %s", host),
 	}, nil
 }

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/iam/perm"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -197,36 +196,5 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	}
 	if got := check(filepath.Dir(outside), real); got[first] != "unchecked 目标路径不是普通文件" {
 		t.Fatalf("目录：%v", got)
-	}
-
-	// 旧版节点不带核对文件的声明：平台当场答复，不等满时限，也不把任务派过去。
-	h.StopAgent(h.Agents[0])
-	token, err := os.ReadFile(h.Agents[0].TokenFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	defer func() { <-done }()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() {
-		defer close(done)
-		for ctx.Err() == nil {
-			req, _ := http.NewRequestWithContext(ctx, "POST", h.HTTP.URL+agentproto.OperationPrefix+"claim", nil)
-			req.Header.Set("X-Node-ID", h.Agents[0].NodeID)
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-			req.Header.Set(agentproto.ServiceCheckHeader, agentproto.ServiceCheckVersion)
-			if res, err := http.DefaultClient.Do(req); err == nil {
-				body, _ := io.ReadAll(res.Body)
-				res.Body.Close()
-				if bytes.Contains(body, []byte("filePath")) {
-					t.Errorf("任务派给了旧版节点：%s", body)
-				}
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-	if got := check(outside, real); got[first] != "unchecked 节点程序版本过旧，升级后才能核对文件" || got[second] != "match" {
-		t.Fatalf("旧版节点：%v", got)
 	}
 }

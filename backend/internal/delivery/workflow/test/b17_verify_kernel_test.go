@@ -24,7 +24,7 @@ import (
 
 // TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParamsPostgres verifies all 5 B17 requirements:
 //  1. Calling /actions/verify when execution has a failed item returns HTTP 409 "执行未完成或有失败项，先处理执行结果";
-//  2. Host process check for a nonexistent process dispatches a real Agent check job (service-check-v1/),
+//  2. Host process check for a nonexistent process dispatches a real Agent check job,
 //     fails with real Agent message ("进程实例数不足"), and sets project status to verify_failed;
 //  3. Container service configured with kind="process" fails closed with "容器服务不支持该检查种类";
 //  4. Delayed service becoming available on the 3rd attempt (with retries + intervalSeconds + startupWaitSeconds)

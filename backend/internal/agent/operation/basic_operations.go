@@ -25,8 +25,6 @@ import (
 func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
 	headers := CollectionHeaders()
-	headers.Set(agentproto.ServiceCheckHeader, agentproto.ServiceCheckVersion)
-	headers.Set(agentproto.FileCheckHeader, agentproto.FileCheckVersion)
 	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}
@@ -148,6 +146,9 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 			}
 		}
 		return w, nil
+	}
+	if (w.Kind == agentproto.CheckKind) != (w.ServiceCheck != nil) {
+		return nil, errors.New("检查类型和任务内容不一致")
 	}
 	for key := range fields {
 		if strings.EqualFold(key, "serviceCheck") && (w.ServiceCheck == nil || !validServiceCheckWireFields(fields)) {

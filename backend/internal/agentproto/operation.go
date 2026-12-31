@@ -16,8 +16,7 @@ const MaxOperationTimeoutSeconds = 9999
 
 const OperationPrefix = APIPrefix + "/operations/"
 
-const ServiceCheckHeader = "X-HiOPS-Service-Check"
-const ServiceCheckVersion = "service-check-v1"
+const CheckKind = "check"
 const (
 	CheckVerdictPassed  = "passed"
 	CheckVerdictFailed  = "failed"
@@ -29,12 +28,6 @@ const (
 	FileStateMatch    = "match"
 	FileStateMismatch = "mismatch"
 	FileStateMissing  = "missing"
-)
-
-// 节点领取任务时用这个头声明会核对文件。旧版节点会领走再丢掉，所以平台不能派给它。
-const (
-	FileCheckHeader  = "X-HiOPS-File-Check"
-	FileCheckVersion = "file-check-v1"
 )
 
 type ServiceCheckWork struct {

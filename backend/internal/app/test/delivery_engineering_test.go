@@ -357,7 +357,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		t.Fatalf("expected 1 queued job and 1 immediate failure, got dispatched=%+v immediate=%+v", dispatched, immediate)
 	}
 	var queued string
-	if err := tx.QueryRow(`SELECT string_agg(node_name,',') FROM ops_job_targets WHERE job=$1`, dispatched[0].JobID).Scan(&queued); err != nil {
+	if err := tx.QueryRow(`SELECT node_name FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job WHERE t.id=$1 AND t.environment_id='main' AND j.kind='check'`, dispatched[0].ID).Scan(&queued); err != nil {
 		t.Fatal(err)
 	}
 	if queued != agentHost {

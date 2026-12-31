@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
 	"hiops/internal/testkit"
 )
 
@@ -83,15 +82,18 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  FROM ops_job_targets d JOIN ops_jobs j ON j.id=d.job
  JOIN node_agents n ON n.id=d.node_id
  WHERE j.requester='node-inspect' AND j.name='节点巡检：核对文件'
- AND (j.parameters->>'timeout')::int>0 AND j.kind='runscript' AND j.run_id IS NULL
+ AND (j.parameters->>'timeout')::int>0 AND j.kind='check' AND j.run_id IS NULL
  AND j.parameters#>>'{serviceCheck,filePath}'=$2 AND j.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND j.fingerprint LIKE $4 AND j.deadline>j.started_at
  AND n.name=d.node_name AND n.address=d.address AND n.environment_id=$1
- AND d.credential_hash=n.token_hash`, "main", path, digest, executions.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
+ AND d.credential_hash=n.token_hash`, "main", path, digest, "inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
 	if targets != 32 || jobs != 32 || origins != 32 {
 		t.Errorf("targets=%d jobs=%d origins=%d, want 32 each", targets, jobs, origins)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE ops_jobs SET kind='runscript' WHERE environment_id='main' AND kind='check'`); err == nil {
+		t.Fatal("a service check cannot be a script job")
 	}
 	var writes, tables int
 	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT name) FROM check_inserts`).Scan(&writes, &tables); err != nil {

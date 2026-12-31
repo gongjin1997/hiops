@@ -30,11 +30,8 @@ const jobRows = `SELECT id,'ops_job','','job',` + jobStatus + `,
  started_at,finished_at,name,kind,requester,kind
  FROM `
 
-// ServiceCheckFingerprintPrefix 标识服务检查派发的底层作业。
-const ServiceCheckFingerprintPrefix = "service-check-v1/"
-
 // StandaloneJobs 是执行记录与告警共用的筛选条件，内核运行和服务检查由各自的上层记录统计。
-const StandaloneJobs = `environment_id=$1 AND run_id IS NULL AND NOT starts_with(fingerprint,'` + ServiceCheckFingerprintPrefix + `')`
+const StandaloneJobs = `environment_id=$1 AND run_id IS NULL AND kind<>'check'`
 
 const checkRows = `SELECT r.id,'ops_job','service_check','check',
  CASE r.status WHEN 'passed' THEN 'succeeded' WHEN 'timeout' THEN 'failed' ELSE r.status END,

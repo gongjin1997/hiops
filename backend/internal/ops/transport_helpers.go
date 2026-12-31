@@ -1,15 +1,11 @@
 package ops
 
 import (
-	"context"
-	"database/sql"
-	"encoding/json"
 	"regexp"
 	"strings"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/hostaction"
-	"hiops/internal/ops/executions"
 )
 
 // FileDispatchFingerprint identifies receipts from the operations file endpoint.
@@ -45,16 +41,4 @@ func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult)
 		return agentproto.OperationResult{Message: "文件分发失败"}
 	}
 	return out
-}
-
-func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, env, job string) (agentproto.ServiceCheckWork, error) {
-	var raw []byte
-	var meta agentproto.ServiceCheckWork
-	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM ops_jobs
- WHERE environment_id=$1 AND id=$2 AND starts_with(fingerprint,$3)`, env, job, executions.ServiceCheckFingerprintPrefix).Scan(&raw)
-	if err != nil {
-		return meta, err
-	}
-	err = json.Unmarshal(raw, &meta)
-	return meta, err
 }

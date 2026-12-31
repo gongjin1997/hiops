@@ -15,7 +15,7 @@ node AS (
  SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$4
 ),
 job AS (
- SELECT j.environment_id,j.id,j.run_id,j.name,j.kind,j.status,j.requester,j.fingerprint,j.started_at,j.finished_at
+ SELECT j.environment_id,j.id,j.run_id,j.name,j.kind,j.status,j.requester,j.started_at,j.finished_at
  FROM ops_jobs j WHERE j.environment_id=$1 AND j.id IN (
    SELECT b.job FROM ops_job_targets b WHERE b.environment_id=$1 AND b.node_id IN (SELECT id FROM node)
  )
