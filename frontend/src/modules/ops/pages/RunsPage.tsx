@@ -99,7 +99,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'name',
       sort: 'name',
       title: R.cols.name,
-      width: 196,
+      width: 176,
       maxWidth: failing ? undefined : 320,
       render: (_, r) => {
         const to = targetHref(r)

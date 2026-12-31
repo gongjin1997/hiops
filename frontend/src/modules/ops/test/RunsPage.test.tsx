@@ -1,3 +1,4 @@
+import { NARROW_TABLE, stubTableWidth } from '@/testing/table'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -478,11 +479,14 @@ it('完整时刻按同一现场时间展示，结束时刻为空仍显示空值'
 
 it('筛出失败的执行时，每一行直接写出原因；不筛时停在状态上看', async () => {
   const failed = { ...flow, reason: 'Error: port 8080 already in use' }
+  stubTableWidth(NARROW_TABLE)
   mount('?status=failed', [failed, check])
   expect(await screen.findByRole('columnheader', { name: '失败原因' })).toBeTruthy()
   expect(await screen.findByText(failed.reason)).toBeTruthy()
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(NARROW_TABLE)
   cleanup()
   mount('', [failed])
   expect(await screen.findByTitle(failed.reason)).toBeTruthy()
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(NARROW_TABLE)
   expect(screen.queryByRole('columnheader', { name: '失败原因' })).toBeNull()
 })

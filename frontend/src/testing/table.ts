@@ -1,7 +1,7 @@
 import { vi } from 'vitest'
 
 /** 1280 × 720 下表格有多宽：整张卡片，和分栏卡片的右栏 */
-export const NARROW_TABLE = 1008
+export const NARROW_TABLE = 1006 // 卡片外宽 1008，左右各有 1 像素边框
 export const NARROW_PANE = 768
 
 /**
