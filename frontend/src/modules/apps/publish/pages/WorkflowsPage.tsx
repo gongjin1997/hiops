@@ -6,7 +6,6 @@ import type { WorkflowTemplateSummary } from '@/api/schema'
 import { readWorkflowRevision, useWorkflowRevision } from '../revisions'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { useQueryClient } from '@tanstack/react-query'
 import { useMe, useNavigation } from '@/lib/auth'
@@ -111,7 +110,7 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
     {
       key: 'own',
       title: W.runCols.owner,
-      render: (_, r) => <Person name={formatActorName(r.owner)} />,
+      render: (_, r) => <Person name={r.owner} />,
     },
     {
       key: 'dur',

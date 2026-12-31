@@ -1,7 +1,6 @@
 // 检查和原生记录为只读回执，不传给执行内核，也不复用其控制命令。
 
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useCheckDetail, useJobRecord } from '../api'
 import {
@@ -39,7 +38,7 @@ export function CheckDetail({ env, id }: Props) {
               label: C.runCols.passRate,
               value: run.passRate != null ? run.passRate + '%' : undefined,
             },
-            { label: R.cols.actor, value: <Person name={formatActorName(run.startedBy)} /> },
+            { label: R.cols.actor, value: <Person name={run.startedBy} /> },
             { label: R.cols.startedAt, value: <Time value={run.startedAt} /> },
             { label: R.cols.finishedAt, value: <Time value={run.finishedAt} /> },
             { label: C.runCols.summary, value: run.summary, span: 'all' },
@@ -79,7 +78,7 @@ export function JobDetail({ env, id }: Props) {
             { label: R.cols.status, value: <Status domain="execution" value={data.status} /> },
             { label: R.cols.type, value: msg.ops.execType.ops_job },
             { label: W.runCols.id, value: <CopyText value={id} /> },
-            { label: R.cols.actor, value: <Person name={formatActorName(data.actor)} /> },
+            { label: R.cols.actor, value: <Person name={data.actor} /> },
             { label: R.cols.startedAt, value: <Time value={data.startedAt} /> },
             { label: R.cols.finishedAt, value: <Time value={data.endedAt} /> },
           ]}

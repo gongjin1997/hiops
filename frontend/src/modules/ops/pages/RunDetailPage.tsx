@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { formatActorName, formatTarget } from '@/lib/format'
+import { formatTarget } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import {
   executeKernelAction,
@@ -334,7 +334,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                   label: D.facts.kind,
                   value: <Tag hue={hueOf('execution', run.kind)}>{kindOf(run)}</Tag>,
                 },
-                { label: D.facts.actor, value: <Person name={formatActorName(run.actor)} /> },
+                { label: D.facts.actor, value: <Person name={run.actor} /> },
                 { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
                 { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
                 { label: D.facts.runId, value: <CopyText value={run.id} /> },

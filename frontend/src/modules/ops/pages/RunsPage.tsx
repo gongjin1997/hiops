@@ -5,7 +5,6 @@ import type { ExecutionRecordView } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
 import { siteTimezone, zoneId } from '@/lib/format/calendar'
 import { hueOf } from '@/lib/kind'
 import { useListState, useWindowQuery } from '@/lib/list'
@@ -123,7 +122,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'actor',
       title: R.cols.actor,
       width: 116,
-      render: (_, r) => <Person name={formatActorName(r.actor)} />,
+      render: (_, r) => <Person name={r.actor} />,
     },
     {
       key: 'start',

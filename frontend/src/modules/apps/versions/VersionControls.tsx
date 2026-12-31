@@ -158,7 +158,7 @@ export function VersionTable({
       ellipsis: true,
       render: (_, r) => (
         <span title={formatActorName(r.updatedBy)}>
-          <Person name={formatActorName(r.updatedBy)} />
+          <Person name={r.updatedBy} />
         </span>
       ),
     },

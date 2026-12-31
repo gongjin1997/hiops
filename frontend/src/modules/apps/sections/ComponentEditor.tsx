@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { remainingIssues } from '../stepInputs'
@@ -79,7 +78,7 @@ export function ComponentDetails({
               },
               { label: C.category, value: item.category || T.empty },
               { label: C.cols.steps, value: item.stepCount },
-              { label: C.updatedBy, value: <Person name={formatActorName(item.updatedBy)} /> },
+              { label: C.updatedBy, value: <Person name={item.updatedBy} /> },
               { label: C.cols.updatedAt, value: <Time value={item.updatedAt} /> },
               { label: C.description, value: item.description || T.empty, span: 'all' },
             ]}

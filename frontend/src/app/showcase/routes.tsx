@@ -12,6 +12,7 @@ import {
   Avatar,
   Button,
   ActorTime,
+  Person,
   Bytes,
   Checkbox,
   type Column,
@@ -569,6 +570,7 @@ export function Component() {
       <Section title={T.sections.data}>
         <DescriptionList
           items={[
+            { label: T.table.owner, value: <Person name="initial-admin" /> },
             { label: T.table.updated, value: <Time value={AT} /> },
             { label: T.table.updated, value: <Time value={AT} relative /> },
             {

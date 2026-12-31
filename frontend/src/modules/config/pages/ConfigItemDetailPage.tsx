@@ -132,7 +132,7 @@ function Detail({ id }: { id: string }) {
       title: T.items.cols.updatedBy,
       width: 104,
       maxWidth: 160,
-      render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
+      render: (_, r) => <Person name={r.updatedBy} />,
     },
     {
       key: 'at',

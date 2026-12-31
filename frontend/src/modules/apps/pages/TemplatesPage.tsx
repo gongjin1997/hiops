@@ -7,7 +7,7 @@ import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import { formatActorName, formatNumber } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
@@ -139,7 +139,7 @@ function Templates({ env }: { env: string }) {
       width: 96,
       ellipsis: true,
       showFrom: 1120,
-      render: (_, r) => <Person name={formatActorName(r.updatedByName)} />,
+      render: (_, r) => <Person name={r.updatedByName} />,
     },
     {
       key: 'upd',

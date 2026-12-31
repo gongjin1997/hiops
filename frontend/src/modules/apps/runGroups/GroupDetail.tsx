@@ -3,7 +3,6 @@ import type { RunGroupVersionRow } from '@/api/schema'
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import type { RunGroup } from '../api'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { deploymentGraph } from '../groupGraph'
@@ -67,7 +66,7 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
       width: TIME_WIDTH,
       render: (_, r) => (
         <div className="flex flex-col gap-1">
-          <Person name={formatActorName(r.updatedBy)} />
+          <Person name={r.updatedBy} />
           <Time value={r.updatedAt} />
         </div>
       ),

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
-import { formatActorName, middleEllipsis } from '@/lib/format'
+import { middleEllipsis } from '@/lib/format'
 import { usePhone } from '@/lib/compat/useMedia'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -216,7 +216,7 @@ function RunDetail({ access }: { access: RunAccess }) {
             facts={[
               { label: W.runCols.id, value: <CopyText value={run.id} /> },
               { label: D.facts.revision, value: <Mono>v{run.revision}</Mono> },
-              { label: D.facts.owner, value: <Person name={formatActorName(run.owner)} /> },
+              { label: D.facts.owner, value: <Person name={run.owner} /> },
               { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
               {
                 label: W.runCols.duration,

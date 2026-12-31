@@ -12,7 +12,7 @@ import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatActorName, formatTarget, middleEllipsis } from '@/lib/format'
+import { formatTarget, middleEllipsis } from '@/lib/format'
 import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
 import { labelOf, statusOf } from '@/lib/status'
@@ -279,7 +279,7 @@ export function StackDetailPage() {
               { label: D.facts.service, value: stack.serviceName || msg.common.empty },
               {
                 label: D.facts.creator,
-                value: <Person name={formatActorName(stack.createdBy)} />,
+                value: <Person name={stack.createdBy} />,
               },
               { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
               { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },

@@ -8,7 +8,6 @@ import type { ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { enc, newIdempotencyKey } from '@/lib/request/client'
@@ -95,7 +94,7 @@ function Components({ env }: { env: string }) {
       title: C.updatedBy,
       width: 128,
       showFrom: 1160,
-      render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
+      render: (_, r) => <Person name={r.updatedBy} />,
     },
     {
       key: 'updated',

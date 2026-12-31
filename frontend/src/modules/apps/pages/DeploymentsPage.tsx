@@ -8,7 +8,6 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { deploymentRecordHref } from '@/lib/executions/links'
-import { formatActorName } from '@/lib/format'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
 import { isRunning } from '@/lib/executions/state'
@@ -201,7 +200,7 @@ function DeploymentList({ s }: { s: Access }) {
       title: S.cols.creator,
       width: 120,
       showFrom: 1440,
-      render: (_, r) => <Person name={formatActorName(r.createdBy)} />,
+      render: (_, r) => <Person name={r.createdBy} />,
     },
     {
       key: 'at',
