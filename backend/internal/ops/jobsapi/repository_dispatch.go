@@ -67,8 +67,8 @@ func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {
 	if strings.TrimSpace(req.Group) != req.Group || strings.ContainsAny(req.Group, "/\\") || strings.IndexFunc(req.Group, unicode.IsControl) >= 0 {
 		fe.Add("group", "请填写有效的目标属组")
 	}
-	if req.Mode < 0 || req.Mode > 0777 {
-		fe.Add("mode", "文件权限模式须在 0 至 511 之间")
+	if _, err := execution.FileMode(req.Mode); err != nil {
+		fe.Add("mode", err.Error())
 	}
 	switch {
 	case req.Content != nil:
@@ -143,7 +143,7 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 		}
 		content = string(body)
 	}
-	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": content, "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode, "backup": req.Backup})
+	input, err := json.Marshal(execution.FileInput{Hosts: req.Hosts, Path: req.Path, Content: content, User: req.ExecuteUser, Group: req.Group, Mode: req.Mode, Backup: req.Backup})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

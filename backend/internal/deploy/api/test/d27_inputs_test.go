@@ -66,7 +66,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 	h.API("GET", "/api/v1/environments/"+h.EnvID+"/deploy/step-types", nil, 200, &lib)
 	expected := map[string]string{
 		"script":   "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params",
-		"sendFile": "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode",
+		"sendFile": "repositoryFileId repositoryFileSha256 targetPath hosts user group mode",
 		"sqlTool":  "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
 	remaining := map[string]string{
@@ -147,7 +147,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 	h.API("POST", base+"/templates", stepMap{"name": "origin", "steps": []stepMap{{"type": "startStep", "name": "start"}}}, 201, &saved)
 	broken := stepMap{"name": "bad", "steps": []stepMap{
 		{"type": "script", "name": "script", "config": stepMap{"scriptContent": "echo sample", "scriptType": "unknown", "hosts": "${absent}", "execUser": "bad user"}},
-		{"type": "sendFile", "name": "file", "config": stepMap{"targetPath": "/tmp/../bad", "hosts": []string{"node-1"}, "execUser": "svc"}},
+		{"type": "sendFile", "name": "file", "config": stepMap{"targetPath": "/tmp/../bad", "hosts": []string{"node-1"}}},
 		{"type": "sqlTool", "name": "database", "config": stepMap{"connectionRef": "missing", "sqlFile": "a.sql", "replace": []stepMap{{"key": "x", "value": "v"}, {"key": "x", "value": ""}}}},
 		{"type": "sendAPI", "name": "unused"}, {"type": "updateConfig", "name": "unused"},
 	}}
@@ -176,6 +176,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"sendFile", stepMap{"targetPath": "relative"}, "targetPath"},
 		{"sendFile", stepMap{"targetPath": "/"}, "targetPath"},
 		{"sendFile", stepMap{"targetPath": "/tmp/x", "mode": 777}, "mode"},
+		{"sendFile", stepMap{"targetPath": "/tmp/x", "execUser": "svc"}, "execUser"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": "false"}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": true}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "lockTimeoutSeconds": -1}, "lockTimeoutSeconds"},
@@ -225,7 +226,7 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 		{"name": "delay", "type": "startStep", "key": "before", "policy": stepMap{"startAfterSeconds": 600}},
 		{"name": "ignore", "type": "script", "key": "off", "disable": true},
 		{"name": "settings", "type": "sendFile", "key": "file", "dependsOn": []string{"off"}, "policy": stepMap{"timeoutSeconds": 120}, "config": stepMap{
-			"repositoryFileId": "settings", "repositoryFileSha256": digest, "targetPath": "/config/app.txt", "execUser": "service", "hosts": "${nodes[1,0]}", "user": "owner", "group": "ops", "mode": 416,
+			"repositoryFileId": "settings", "repositoryFileSha256": digest, "targetPath": "/config/app.txt", "hosts": "${nodes[1,0]}", "user": "owner", "group": "ops", "mode": 416,
 		}},
 		{"name": "run", "type": "script", "key": "script", "policy": stepMap{"timeoutSeconds": 60, "onFailure": "continue"}, "config": stepMap{
 			"scriptContent": source, "scriptType": "sh", "execUser": "service", "hosts": "${nodes}", "params": stepMap{"FLAVOR": "blue"},
@@ -253,12 +254,16 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 		if !slices.Equal(run.Steps[1].DependsOn, []string{prefix + "before"}) || run.Steps[1].StepKey != prefix+"file" || run.Steps[2].Policy.OnFailure != "continue" {
 			t.Fatal("dependency, disabled step or policy drift")
 		}
+		encoded, err := json.Marshal(run.Steps[1])
+		if err != nil || strings.Contains(string(encoded), `"content"`) {
+			t.Fatal("文件正文出现在执行详情")
+		}
 		var file struct {
 			Hosts                                []string
 			Path, Content, ExecUser, User, Group string
 			Mode, Timeout                        int
 		}
-		if json.Unmarshal(run.Steps[1].Input, &file) != nil || file.Path != "/config/app.txt" || file.Content != contents || file.ExecUser != "service" || file.User != "owner" || file.Group != "ops" || file.Mode != 416 || file.Timeout != 120 || !slices.Equal(file.Hosts, []string{"two", "one"}) {
+		if json.Unmarshal(run.Steps[1].Input, &file) != nil || file.Path != "/config/app.txt" || file.Content != contents || file.ExecUser != "" || file.User != "owner" || file.Group != "ops" || file.Mode != 416 || file.Timeout != 120 || !slices.Equal(file.Hosts, []string{"two", "one"}) {
 			t.Fatal("file adapter input or host order changed")
 		}
 		var script struct {
@@ -358,7 +363,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		t.Fatal("stale script started execution")
 	}
 	digest := seedRepositoryFile(t, h, "text-asset", []byte("sample text"), "")
-	file := stepMap{"repositoryFileId": "text-asset", "repositoryFileSha256": digest, "targetPath": "/tmp/d27.txt", "execUser": "service", "user": "fileowner", "group": "filegroup", "mode": 416, "hosts": []string{"node-1"}}
+	file := stepMap{"repositoryFileId": "text-asset", "repositoryFileSha256": digest, "targetPath": "/tmp/d27.txt", "user": "fileowner", "group": "filegroup", "mode": 416, "hosts": []string{"node-1"}}
 	fileTpl := create("sendFile", file)
 	job, payload := dispatch(fileTpl.ID, "sendfile")
 	if job.Path != "/tmp/d27.txt" || payload != "sample text" || job.User != "fileowner" || job.Group != "filegroup" || job.Mode != 416 {
@@ -378,6 +383,22 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	}
 	if job, payload = dispatch(fromPart.ID, "sendfile"); job.Path != "/tmp/d27.txt" || payload != "sample text" {
 		t.Fatal("component file step changed")
+	}
+	// 没有执行账号或属主仍可下发。0000 和留空必须传给节点不同的权限。
+	delete(file, "user")
+	delete(file, "group")
+	for _, tc := range []struct {
+		specified bool
+		want      uint32
+	}{{false, 0600}, {true, 0}} {
+		delete(file, "mode")
+		if tc.specified {
+			file["mode"] = tc.want
+		}
+		job, _ := dispatch(create("sendFile", file).ID, "sendfile")
+		if job.Mode != tc.want || job.User != "" || job.Group != "" {
+			t.Fatalf("mode=%04o want %04o", job.Mode, tc.want)
+		}
 	}
 	file["repositoryFileSha256"] = strings.Repeat("0", 64)
 	part["code"], part["name"] = "stale", "stale"
@@ -500,7 +521,7 @@ func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) s
 }
 
 func repositoryConfig(id, digest string) stepMap {
-	return stepMap{"repositoryFileId": id, "repositoryFileSha256": digest, "targetPath": "/opt/demo/note.txt", "execUser": "service", "hosts": []string{"demo"}}
+	return stepMap{"repositoryFileId": id, "repositoryFileSha256": digest, "targetPath": "/opt/demo/note.txt", "hosts": []string{"demo"}}
 }
 
 func repositoryTemplate(cfg stepMap) stepMap {
@@ -584,7 +605,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 			t.Fatal("unsafe template")
 		}
 		cfg := row.Steps[0].Config
-		if len(cfg) != 5 || cfg["repositoryFileId"] != "repo-1" || cfg["repositoryFileSha256"] != sum {
+		if len(cfg) != 4 || cfg["execUser"] != nil || cfg["repositoryFileId"] != "repo-1" || cfg["repositoryFileSha256"] != sum {
 			t.Fatal("source binding changed")
 		}
 	}

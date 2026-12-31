@@ -27,11 +27,10 @@ type fileInput struct {
 	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
 	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
 	TargetPath           string `json:"targetPath" required:"true"`
-	ExecUser             string `json:"execUser" required:"true"`
 	Hosts                any    `json:"hosts" required:"true" field:"hosts"`
 	User                 string `json:"user"`
 	Group                string `json:"group"`
-	Mode                 int    `json:"mode"`
+	Mode                 *int   `json:"mode" field:"integer"`
 }
 
 type startInput struct{}

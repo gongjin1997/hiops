@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-
-	"hiops/internal/execution/hoststep"
 )
 
 // ConfigChanges describes committed work. Only keys of environment parameters
@@ -153,22 +151,4 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 		return errors.New("配置更新回执保存失败")
 	}
 	return appendEventTx(ctx, tx, run.ID, run.EnvID, step.ID, target.ID, "target."+state, state, msg, nil)
-}
-
-// StepOpsCommand is set by the registered-command endpoint only.
-const StepOpsCommand = "command-exec"
-
-// StepOpsFile identifies text and repository files admitted by operations.
-const StepOpsFile = "file-dispatch"
-
-// Do not expose the sealed admission envelope through stack detail, live run
-// queries or event snapshots. It is meaningful only inside the worker.
-func (s Step) MarshalJSON() ([]byte, error) {
-	type wire Step
-	if hoststep.Fields(s.ExecutorType) != nil || s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
-		(s.ExecutorType == "script" && s.StepKey == StepOpsCommand) ||
-		(s.ExecutorType == "sendFile" && s.StepKey == StepOpsFile) {
-		s.Input = nil
-	}
-	return json.Marshal(wire(s))
 }

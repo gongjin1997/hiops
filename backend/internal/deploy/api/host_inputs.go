@@ -18,6 +18,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -102,12 +103,6 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 	return hosts
 }
 
-func execUser(e stepErrors, account string) {
-	if !contract.IACFileUserRegex.MatchString(account) {
-		e.config("execUser", "请选择有效的执行账号")
-	}
-}
-
 func validDigest(s string) bool {
 	if len(s) != 64 {
 		return false
@@ -155,7 +150,9 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		return nil, nil
 	}
 	typ, digest := in.Source(e.config)
-	execUser(e, in.User)
+	if !contract.IACFileUserRegex.MatchString(in.User) {
+		e.config("execUser", "请选择有效的执行账号")
+	}
 	params := in.Params
 	in.Params = make(map[string]string, len(params))
 	concrete := make(map[string]bool, len(params))
@@ -250,13 +247,12 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
-func (c stepContext) file(e stepErrors) (map[string]any, error) {
+func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {
 	var in fileInput
 	if !e.decode(&in) {
 		return nil, nil
 	}
 	hosts := c.hosts(e, in.Hosts)
-	execUser(e, in.ExecUser)
 	if !agentproto.ValidOperationPath(in.TargetPath) || utf8.RuneCountInString(in.TargetPath) > 512 || strings.TrimSpace(in.TargetPath) != in.TargetPath {
 		e.config("targetPath", "请填写规范的绝对文件路径，不能包含上级目录或超过 512 字")
 	}
@@ -266,8 +262,8 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if in.Group != "" && !contract.IACFileUserRegex.MatchString(in.Group) {
 		e.config("group", "文件属组无效")
 	}
-	if in.Mode < 0 || in.Mode > 0777 {
-		e.config("mode", "文件权限须为 0 至 0777 范围内的整数")
+	if _, err := execution.FileMode(in.Mode); err != nil {
+		e.config("mode", err.Error())
 	}
 	if !validRepositoryPair(e) || !c.run {
 		return nil, nil
@@ -280,8 +276,8 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": string(text), "execUser": in.ExecUser,
-		"user": in.User, "group": in.Group, "mode": in.Mode, "timeout": e.st.Policy.TimeoutSeconds}, nil
+	return &execution.FileInput{Hosts: hosts, Path: in.TargetPath, Content: string(text),
+		User: in.User, Group: in.Group, Mode: in.Mode, Timeout: e.st.Policy.TimeoutSeconds}, nil
 }
 
 const repositoryCandidatesPath = "/environments/{environment}/deploy/software-files/candidates"

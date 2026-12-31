@@ -336,15 +336,7 @@ SELECT $1,$12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`, req.EnvID,
 }
 
 func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
-	var in struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
-		User    string `json:"user"`
-		Group   string `json:"group"`
-		Mode    int    `json:"mode"`
-		Backup  bool   `json:"backup"`
-		Timeout int    `json:"timeout"`
-	}
+	var in execution.FileInput
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sendFile 输入解析失败: %w", err)
 	}
@@ -359,15 +351,15 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if timeout <= 0 {
 		timeout = 300
 	}
-	mode := in.Mode
-	if mode <= 0 {
-		mode = 0o600
+	mode, err := execution.FileMode(in.Mode)
+	if err != nil {
+		return execution.DispatchResult{}, err
 	}
 	work := agentproto.OperationWork{
 		User:    in.User,
 		Group:   in.Group,
 		Path:    in.Path,
-		Mode:    uint32(mode),
+		Mode:    mode,
 		Backup:  in.Backup,
 		Timeout: timeout,
 	}

@@ -399,7 +399,7 @@ func TestOpsRepositoryContract(t *testing.T) {
 	for _, v := range []struct {
 		key, typ string
 		hide     bool
-	}{{"file-dispatch", "sendFile", true}, {"file-dispatch", "script", false}, {"other", "sendFile", false}} {
+	}{{"file-dispatch", "sendFile", true}, {"file-dispatch", "script", false}, {"other", "sendFile", true}} {
 		step := execution.Step{StepKey: v.key, ExecutorType: v.typ, Input: json.RawMessage(`{"path":"/PRIVATE_MARK"}`)}
 		data, err := json.Marshal(step)
 		if err != nil || strings.Contains(string(data), "PRIVATE_MARK") == v.hide || len(step.Input) == 0 {

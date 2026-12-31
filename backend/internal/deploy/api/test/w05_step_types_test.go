@@ -222,7 +222,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"startStep":         {"control", false, "", nil},
 		"sleepStep":         {"control", false, "seconds millis", nil},
 		"script":            {"host", true, "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params", []string{"host_channel", "registered_script"}},
-		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
+		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath hosts user group mode", []string{"host_channel"}},
 		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
 		"containerDeploy":   {"container", false, "product serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
 		"updateConfig":      {"config", false, "configs", nil},
@@ -429,7 +429,7 @@ spec:
 	for i, config := range []stepMap{
 		{"type": "copyFile", "config": stepMap{"hosts": []string{"bare-node"}, "execUser": execUser, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		{"type": "script", "config": stepMap{"scriptId": bareScript.ID, "execUser": execUser, "hosts": []string{"bare-node"}}},
-		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-att.conf", "repositoryFileSha256": bareFile, "targetPath": "/opt/hiops/files/bare-att.conf", "execUser": execUser, "hosts": []string{"bare-node"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-att.conf", "repositoryFileSha256": bareFile, "targetPath": "/opt/hiops/files/bare-att.conf", "hosts": []string{"bare-node"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord
@@ -504,7 +504,7 @@ spec:
 	mixedFile := seedRepositoryFile(t, h, "bare.conf", []byte("SAMPLE=NO\n"), "")
 	for i, config := range []stepMap{
 		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
-		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "hosts": []string{"bare-mixed"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord
@@ -583,7 +583,7 @@ spec:
 		"name": "w05-n2-file",
 		"steps": []stepMap{{
 			"key": "k-sf", "name": "分发", "type": "sendFile",
-			"config": stepMap{"repositoryFileId": "w05-guard.conf", "repositoryFileSha256": guardFile, "targetPath": "/opt/hiops/files/w05-guard.conf", "execUser": execUser, "hosts": []string{node2}},
+			"config": stepMap{"repositoryFileId": "w05-guard.conf", "repositoryFileSha256": guardFile, "targetPath": "/opt/hiops/files/w05-guard.conf", "hosts": []string{node2}},
 		}},
 	}, http.StatusCreated, &n2FileTpl)
 	h.API(http.MethodPost, base+"/templates", stepMap{

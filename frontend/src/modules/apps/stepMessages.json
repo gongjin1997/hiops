@@ -26,7 +26,7 @@
   "user": "文件属主",
   "group": "文件属组",
   "mode": "文件权限（八进制）",
-  "modeHint": "例如 0640",
+  "modeHint": "留空默认 0600",
   "modeInvalid": "请输入 0000 至 0777 的八进制权限。",
   "hostRef": "主机参数",
   "specific": "指定主机",

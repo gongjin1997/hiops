@@ -530,7 +530,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 					"hosts":            "${targetHosts}",
 					"repositoryFileId": configID, "repositoryFileSha256": configSHA,
 					"targetPath": "/opt/hiops/files/p608/app-config.conf",
-					"execUser":   currentUser.Username,
+					"user":       currentUser.Username,
 					"mode":       0600,
 				},
 			},

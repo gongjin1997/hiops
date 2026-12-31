@@ -509,7 +509,7 @@ func TestCommandParamsContract(t *testing.T) {
 	for _, v := range []struct {
 		key, typ string
 		hide     bool
-	}{{execution.StepOpsCommand, "script", true}, {"other", "script", false}, {execution.StepOpsCommand, "sendFile", false}} {
+	}{{execution.StepOpsCommand, "script", true}, {"other", "script", false}, {execution.StepOpsCommand, "sendFile", true}} {
 		step := execution.Step{StepKey: v.key, ExecutorType: v.typ, Input: json.RawMessage(`{"a":"value"}`)}
 		data, err := json.Marshal(step)
 		if err != nil || strings.Contains(string(data), "value") == v.hide || len(step.Input) == 0 {

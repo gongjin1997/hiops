@@ -461,7 +461,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 				"config": doc{
 					"repositoryFileId": "w04-inline-file", "repositoryFileSha256": inlineSHA,
 					"targetPath": "/opt/hiops/files/w04/inline.conf",
-					"execUser":   execUser, "user": execUser, "group": primaryGroup, "mode": 0o640, "hosts": "${TARGET_HOSTS}",
+					"user":       execUser, "group": primaryGroup, "mode": 0o640, "hosts": "${TARGET_HOSTS}",
 				},
 			},
 			{
@@ -469,7 +469,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 				"config": doc{
 					"repositoryFileId": "w04-stored-file", "repositoryFileSha256": storedSHA,
 					"targetPath": "/opt/hiops/files/w04/stored.conf",
-					"execUser":   execUser, "mode": 0o600, "hosts": "${TARGET_HOSTS}",
+					"hosts":      "${TARGET_HOSTS}",
 				},
 			},
 			{

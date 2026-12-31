@@ -203,9 +203,16 @@ it('键值表在弹窗里改，重复的键不能保存；副本数 0 不丢', a
 
 it('文件权限按八进制填写，存成整数；不合法时不改原值', async () => {
   const { step: get } = mount(step({ targetPath: '/tmp/a', mode: 416 }, 'sendFile'), [
-    descriptor('sendFile', [field('targetPath'), field('mode', 'integer')]),
+    descriptor('sendFile', [field('targetPath'), field('user'), field('mode', 'integer')]),
   ])
   await screen.findByDisplayValue('0640')
+  expect(screen.queryByText('执行账号')).toBeNull()
+  expect(screen.getByLabelText('文件属主')).toBeTruthy()
+  change('文件权限（八进制）', '0000')
+  expect(get().config?.mode).toBe(0)
+  change('文件权限（八进制）', '')
+  expect(get().config?.mode).toBeUndefined()
+  expect(screen.getByPlaceholderText('留空默认 0600')).toBeTruthy()
   change('文件权限（八进制）', '0600')
   change('文件权限（八进制）', '0890')
   expect(screen.getByRole('alert').textContent).toContain('八进制')

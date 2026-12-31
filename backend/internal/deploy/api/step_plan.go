@@ -190,7 +190,7 @@ func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
 }
 
 func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
-	var out map[string]any
+	var out any
 	var err error
 	if e.st.Type == "script" {
 		out, err = c.script(e)

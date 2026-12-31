@@ -86,7 +86,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	componentIssue(t, h, "POST", base, exampleComponent(c.Name, "newcode"), 409, "name")
 	before := componentSnapshot(t, db)
 	bad := exampleComponent("bad", "invalid")
-	bad["steps"] = []stepMap{{"type": "sendFile", "key": "f", "config": stepMap{"hosts": []string{"n"}, "execUser": "svc", "filePath": "one", "targetPath": "relative"}}}
+	bad["steps"] = []stepMap{{"type": "sendFile", "key": "f", "config": stepMap{"hosts": []string{"n"}, "filePath": "one", "targetPath": "relative"}}}
 	bad["revision"] = 1
 	componentIssue(t, h, "PUT", path, bad, 422, "steps[0].config.targetPath")
 	delete(bad, "revision")
