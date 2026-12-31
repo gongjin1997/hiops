@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -220,13 +219,6 @@ spec:
 		DB:            h.DB,
 		CredentialKey: sampleproduct.CredentialKey,
 		SiteService:   h.Server.Sites,
-		LoadParamSnapshot: func(ctx context.Context, envID, snapshotID, versionID, serviceName string) (map[string]string, error) {
-			snap, err := workflow.LoadParamSnapshot(ctx, h.DB, sampleproduct.CredentialKey, envID, snapshotID)
-			if err != nil {
-				return nil, err
-			}
-			return site.ParamsForService(snap.Plain, versionID, serviceName, "container"), nil
-		},
 	})
 	freshExecSvc := execution.NewService(execution.Options{
 		DB:                h.DB,

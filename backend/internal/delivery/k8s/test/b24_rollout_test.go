@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/testkit"
@@ -34,11 +35,56 @@ func rolloutInput(t *testing.T, h *sampleproduct.ClusterHarness, content string)
 	t.Helper()
 
 	rev := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web-a", "rollout", "rollout", content)
-	raw, err := json.Marshal(map[string]any{"product": "rollout", "serviceName": "web-a", "manifestRevisionId": rev.ID, "rolloutTimeoutSeconds": 3, "managedByWorkflow": true})
+	raw, err := json.Marshal(map[string]any{"product": "rollout", "serviceName": "web-a", "manifestRevisionId": rev.ID, "rolloutTimeoutSeconds": 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// Standalone template steps carry no project snapshot. Workflow tests bind
+// an actual sealed snapshot and plan before the first dispatch.
+func managedInput(t *testing.T, raw json.RawMessage, project string) json.RawMessage {
+	t.Helper()
+	data := map[string]any{"versionId": "rollout", "version": "rollout"}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	data["managedByWorkflow"], data["paramSnapshotId"] = true, project
+	input, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+func bindRollout(t *testing.T, h *sampleproduct.ClusterHarness, run, step string, input json.RawMessage) {
+	t.Helper()
+	var in struct {
+		ParamSnapshotID, VersionID, Version, ManifestRevisionID string
+		Replicas                                                int
+		Spec                                                    json.RawMessage
+	}
+	in.Spec = json.RawMessage(`{}`)
+	if err := json.Unmarshal(input, &in); err != nil {
+		t.Fatal(err)
+	}
+	project := in.ParamSnapshotID
+	enc, digest, err := site.SealSnapshotValues(h.Server.Sites.CredentialKey, project, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,param_snapshot_id)
+ VALUES($1,$2,'rollout','rollout','deploy','running',$3,$1)`, project, h.EnvID, run)
+	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES($1,$1,$2,$3)`, project, digest, enc)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,to_version_id,to_version,manifest_revision_id,replicas,spec)
+ VALUES($1,$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,$5,$6,$7,$8,$9)`, project, h.EnvID, run, step, in.VersionID, in.Version, in.ManifestRevisionID, max(in.Replicas, 1), in.Spec)
 }
 
 type observedRollout struct {
@@ -98,19 +144,12 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	fake.SetStallName("web-a", true)
 	v2 := strings.Replace(manifestV1, "ver: v1", "ver: v2", 1) + "---\napiVersion: v1\nkind: Secret\nmetadata: {name: web-a-extra-v2}\n"
 	run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindDeliveryPlan, SourceRef: "proj",
-		Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: rolloutInput(t, h, v2), Policy: execution.StepPolicy{TimeoutSeconds: 3}}},
+		Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: managedInput(t, rolloutInput(t, h, v2), "proj"), Policy: execution.StepPolicy{TimeoutSeconds: 3}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
-        VALUES('proj',$1,'rollout','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
-        VALUES('item','proj',$1,'web-a','container:rollout/web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	bindRollout(t, h, run.ID, run.Steps[0].ID, run.Steps[0].Input)
 	advance := func() execution.Target {
 		t.Helper()
 		if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
@@ -289,22 +328,14 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			project := ""
 			if managed {
 				project = "snapshot-retry"
+				input = managedInput(t, input, project)
 			}
 			run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: kind, SourceRef: project, Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: input, Policy: execution.StepPolicy{RetryCount: 2}}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			exec := func(q string, args ...any) {
-				t.Helper()
-				if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if managed {
-				exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES($1,$2,'pending','rollout','deploy','running',$3)`, project, h.EnvID, run.ID)
-				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,replicas,spec)
- VALUES('item',$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
-				h.BindReceiptSnapshot(project)
+				bindRollout(t, h, run.ID, run.Steps[0].ID, input)
 			}
 			restore := testkit.SkipWrite(t, h.DB, "UPDATE OR INSERT", "delivery_k8s_applied_snapshots")
 			read := func() execution.Run {
@@ -355,7 +386,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			tgt = after.Steps[0].Targets[0]
 			var ok bool
 			if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND i.last_execution_id=$2 AND s.render_digest=i.artifact_digest AND i.running_replicas=3
- AND (NOT $3 OR i.param_snapshot_digest='frozen') AND i.running_spec='{"setting":"a"}'
+ AND (NOT $3 OR i.param_snapshot_digest=(SELECT digest FROM delivery_v2_param_snapshots WHERE id='snapshot-retry')) AND i.running_spec='{"setting":"a"}'
  FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory i USING(environment_id,service_name)
  WHERE s.environment_id=$1 AND s.service_name='web-a'`, h.EnvID, run.ID, managed).Scan(&ok); err != nil || !ok {
 				t.Fatalf("recovered=%t err=%v", ok, err)

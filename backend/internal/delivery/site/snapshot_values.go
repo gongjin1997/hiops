@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"hiops/internal/execution"
 )
 
 // 参数的作用域和值都允许包含业务文本。使用快照自身的 JSON，
@@ -139,4 +141,40 @@ func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, pro
 		return FrozenParameters{}, err
 	}
 	return frozen, nil
+}
+
+// ParameterSource identifies the service whose parameters are frozen for the step.
+// Verification can also run on a plan that has never deployed.
+type ParameterSource struct {
+	Product, VersionID, Version, ServiceName, SnapshotID string
+	VerifyProjectID                                      string
+}
+
+// StepParameters also covers preparation scripts: they have a different step
+// ID from the terminal action, but share the same run and planned target.
+func (s *Service) StepParameters(ctx context.Context, req execution.DispatchRequest, src ParameterSource) (map[string]string, error) {
+	if req.EnvID == "" || req.RunID == "" || req.TargetKey == "" || src.Product == "" || src.ServiceName == "" || src.VersionID == "" || src.Version == "" || src.SnapshotID == "" {
+		return nil, errors.New("缺少交付计划项或参数快照信息")
+	}
+	var enc, digest string
+	err := s.DB.QueryRowContext(ctx, `SELECT s.values_enc, s.digest
+ FROM delivery_v2_param_snapshots s
+ JOIN delivery_v2_projects p ON p.id=s.project_id AND p.param_snapshot_id=s.id
+ JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ WHERE p.environment_id=$1 AND s.id=$2 AND p.product=$3 AND i.service_name=$4
+ AND i.target_kind=$5 AND i.target_key=$6 AND i.to_version_id=$7 AND i.to_version=$8
+ AND (($9='' AND p.execution_run_id=$10 AND i.execution_id=$10)
+   OR ($9<>'' AND p.id=$9 AND p.verify_run_id=$10))`,
+		req.EnvID, src.SnapshotID, src.Product, src.ServiceName, req.TargetKind, req.TargetKey, src.VersionID, src.Version, src.VerifyProjectID, req.RunID).Scan(&enc, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("参数快照与本次执行的交付计划不一致，请重新核对计划")
+	}
+	if err != nil {
+		return nil, err
+	}
+	plain, err := OpenSnapshotValues(s.CredentialKey, src.SnapshotID, enc, digest)
+	if err != nil {
+		return nil, err
+	}
+	return ParamsForService(plain, src.VersionID, src.ServiceName, req.TargetKind), nil
 }

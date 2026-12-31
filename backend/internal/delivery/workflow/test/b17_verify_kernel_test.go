@@ -300,15 +300,26 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
- VALUES('checks',$1,'checks','sample',$2,'planned','execute','plan')`, h.EnvID, workflow.ScenarioDialingTest)
+	planExec(t, env, `INSERT INTO delivery_product_versions (id,product,version,manifest_sha256) VALUES('v-health','sample','v1','manifest')`)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest,param_snapshot_id,verify_run_id) VALUES
+ ('checks',$1,'checks','sample',$2,'verifying','verify','plan','frozen','checks-run'),
+ ('other',$1,'other','sample',$2,'verifying','verify','plan','elsewhere','other-run')`, h.EnvID, workflow.ScenarioDialingTest)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,to_version_id,to_version,action) VALUES
+ ('host','checks',$1,'api',$2,'host','v-health','v1','check'),
+ ('external','checks',$1,'api','none:api','external','v-health','v1','check'),
+ ('another','other',$1,'api',$2,'host','v-health','v1','check')`, h.EnvID, h.Agents[0].Name)
+	otherValues, otherDigest, err := site.SealSnapshotValues(h.Server.Workflows.CredentialKey, "elsewhere", map[string]string{"service|api|REGION": "other-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('elsewhere','other',$1,$2)`, otherDigest, otherValues)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
 	const body = "echo ok"
 	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,param_rules,script_status) VALUES
  ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, body, agentproto.ScriptContentDigest(body))
 	input := func(env, name, kind, target string) json.RawMessage {
 		t.Helper()
-		raw, err := json.Marshal(map[string]any{"envId": env, "projectId": "checks", "product": "sample", "targetKind": "host", "serviceName": "api", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
+		raw, err := json.Marshal(map[string]any{"envId": env, "projectId": "checks", "product": "sample", "targetKind": "host", "serviceName": "api", "versionId": "v-health", "version": "v1", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +333,7 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		}
 	}
 	req.StepInput = input(h.EnvID, "external", "process", "sample")
-	req.TargetKind = execution.TargetExternal
+	req.TargetKind, req.TargetKey = execution.TargetExternal, "none:api"
 	if _, err := check.Dispatch(ctx, req); err == nil || !strings.Contains(err.Error(), "目标类型") {
 		t.Fatalf("mixed planned and actual target types: %v", err)
 	}
@@ -330,8 +341,32 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if res, err := check.Dispatch(ctx, req); err != nil || !res.Done || res.Status != execution.StatusFailed || !strings.Contains(res.Message, "外部依赖") {
 		t.Fatalf("dispatched external dependency to a node: %+v %v", res, err)
 	}
-	req.TargetKind = execution.TargetHost
+	req.TargetKind, req.TargetKey = execution.TargetHost, h.Agents[0].Name
 	req.StepInput = input(h.EnvID, "health", "script", "${__HIOPS_NAME}")
+	for _, wrong := range []string{`"paramSnapshotId":"elsewhere"`, `"projectId":"other"`, `"serviceName":"other"`, `"product":"another"`, `"versionId":"other"`, `"version":"v2"`, "run", "target"} {
+		bad := req
+		switch wrong {
+		case "run":
+			bad.RunID = "other-run"
+		case "target":
+			bad.TargetKey = "unplanned"
+		default:
+			var input workflow.VerificationInput
+			if err := json.Unmarshal(req.StepInput, &input); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte("{"+wrong+"}"), &input); err != nil {
+				t.Fatal(err)
+			}
+			bad.StepInput, err = json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := check.Dispatch(ctx, bad); err == nil || !strings.Contains(err.Error(), "交付计划不一致") {
+			t.Fatalf("unbound check %s: %v", wrong, err)
+		}
+	}
 	result, err := check.Dispatch(ctx, req)
 	if err != nil || result.Done || result.ExternalRef == "" {
 		t.Fatalf("expected a queued check: %+v %v", result, err)
@@ -356,7 +391,6 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if err != nil || !result.Done || result.Status != execution.StatusFailed || !strings.Contains(result.Message, "同名") {
 		t.Fatalf("accepted ambiguous check: %+v %v", result, err)
 	}
-	planExec(t, env, `INSERT INTO delivery_product_versions (id,product,version,manifest_sha256) VALUES('v-health','sample','v1','manifest')`)
 	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,sha256)
  SELECT 'check','v-health','health','api',sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
 	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,execute_user,reused_existing)

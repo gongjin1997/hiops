@@ -486,17 +486,12 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	v2 := strings.Replace(manifestV1, "ver: v1", "ver: v2", 1) + "---\napiVersion: v1\nkind: Secret\nmetadata: {name: web-a-restart-extra}\n"
 	run, err := svc.CreateRun(ctx, execution.CreateRunRequest{
 		EnvID: h.EnvID, Kind: execution.KindDeliveryPlan, SourceRef: "restart-fail-proj",
-		Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: rolloutInput(t, h, v2)}},
+		Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: managedInput(t, rolloutInput(t, h, v2), "restart-fail-proj")}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES('restart-fail-proj',$1,'rf','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id) VALUES('rf-item','restart-fail-proj',$1,'web-a','container:rollout/web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	bindRollout(t, h, run.ID, run.Steps[0].ID, run.Steps[0].Input)
 	if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}

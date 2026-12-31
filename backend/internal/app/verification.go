@@ -35,7 +35,12 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if targetKind == "" || targetKind != req.TargetKind {
 		return execution.DispatchResult{}, errors.New("服务检查与计划中的目标类型不一致")
 	}
-	params, err := s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
+	if in.ProjectID == "" {
+		return execution.DispatchResult{}, errors.New("服务检查缺少交付工程")
+	}
+	params, err := s.Sites.StepParameters(ctx, req, site.ParameterSource{
+		Product: in.Product, VersionID: in.VersionID, Version: in.Version, ServiceName: in.ServiceName, SnapshotID: in.ParamSnapshotID, VerifyProjectID: in.ProjectID,
+	})
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}

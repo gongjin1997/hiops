@@ -1466,7 +1466,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if current.ParamSnapshotID != want || current.PlanFrozen || current.ExecutionRunID != "" || current.VerifyRunID != "" {
 				t.Error("new draft did not match its retained history")
 			}
-			if _, err := workflow.LoadParamSnapshot(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, f.h.EnvID, original.ParamSnapshotID); err != nil {
+			if _, err := readStoredSnapshot(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, f.h.EnvID, original.ParamSnapshotID); err != nil {
 				t.Fatal("replan lost original receipt parameters", err)
 			}
 		})

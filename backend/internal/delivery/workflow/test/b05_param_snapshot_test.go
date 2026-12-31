@@ -18,6 +18,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -437,12 +438,26 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
-	refreshed, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, retried.ParamSnapshotID)
+	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: retried.ExecutionRunID, TargetKey: h.Agents[0].Name, TargetKind: execution.TargetHost}
+	src := site.ParameterSource{Product: sampleproduct.ProductCode, VersionID: v100.ID, Version: v100.Version, ServiceName: "cfg-core", SnapshotID: retried.ParamSnapshotID}
+	if params, err := h.Server.Sites.StepParameters(ctx, req, src); err != nil || params["SERVICE_PORT_BASE"] != "31337" {
+		t.Fatalf("cannot read parameters of retried step: %v", err)
+	}
+	stale := req
+	stale.RunID = startedRetry.ExecutionRunID
+	if _, err := h.Server.Sites.StepParameters(ctx, stale, src); err == nil {
+		t.Error("previous run accessed new parameters")
+	}
+	src.SnapshotID = oldSnapID
+	if _, err := h.Server.Sites.StepParameters(ctx, req, src); err == nil {
+		t.Error("retry accessed previous parameters")
+	}
+	refreshed, err := readStoredSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, retried.ParamSnapshotID)
 	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core", "host")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}
 
-	frozen, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, oldSnapID)
+	frozen, err := readStoredSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, oldSnapID)
 	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc", "host")
 	if err != nil || original["SITE_TITLE"] != "frozen-site-title" || original["PROTECTED_LABEL"] != "frozen-hidden-label" {
 		t.Fatal("retry changed original defaults")
@@ -541,7 +556,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `UPDATE delivery_version_params SET default_value='later' WHERE param_key='TITLE'`)
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='later' WHERE id='common'`)
-	snap, err := workflow.LoadParamSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, started.ParamSnapshotID)
+	snap, err := readStoredSnapshot(ctx, h.DB, h.Server.Workflows.CredentialKey, h.EnvID, started.ParamSnapshotID)
 	if err != nil || snap.Digest == "" || snap.Plain["environment||EXPLICIT"] != "shared" {
 		t.Fatal("later edits changed the shared frozen value")
 	}
@@ -574,7 +589,7 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 		t.Fatalf("initial check: %s %+v", p.Status, p.Summary)
 	}
 	ref := p.ParamSnapshotID
-	if snap, err := workflow.LoadParamSnapshot(t.Context(), h.DB, svc.CredentialKey, "main", ref); !errors.Is(err, sql.ErrNoRows) || snap.Plain != nil {
+	if snap, err := readStoredSnapshot(t.Context(), h.DB, svc.CredentialKey, "main", ref); !errors.Is(err, sql.ErrNoRows) || snap.Plain != nil {
 		t.Fatal("a snapshot ID from another environment must not resolve")
 	}
 	var sealed, digest string
@@ -582,7 +597,7 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	load := func() (workflow.ParamSnapshot, error) {
-		return workflow.LoadParamSnapshot(t.Context(), h.DB, svc.CredentialKey, h.EnvID, ref)
+		return readStoredSnapshot(t.Context(), h.DB, svc.CredentialKey, h.EnvID, ref)
 	}
 	checkEmpty := func() {
 		t.Helper()
@@ -621,4 +636,18 @@ func readyHTTPChecks(t *testing.T, h *sampleproduct.ClusterHarness) []version.Ch
 	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ready")) }))
 	t.Cleanup(ready.Close)
 	return []version.CheckSpec{{Name: "就绪", Kind: "http", Execution: "platform", Target: ready.URL, ExpectedCode: 200, ExpectedContent: "ready", TimeoutSeconds: 5}}
+}
+
+// Also inspect historical snapshots after a retry switched to new parameters.
+func readStoredSnapshot(ctx context.Context, db *sql.DB, key, envID, id string) (workflow.ParamSnapshot, error) {
+	var snap workflow.ParamSnapshot
+	var enc string
+	if err := db.QueryRowContext(ctx, `SELECT s.id,s.digest,s.values_enc
+ FROM delivery_v2_param_snapshots s JOIN delivery_v2_projects p ON p.id=s.project_id
+ WHERE p.environment_id=$1 AND s.id=$2`, envID, id).Scan(&snap.ID, &snap.Digest, &enc); err != nil {
+		return workflow.ParamSnapshot{}, err
+	}
+	var err error
+	snap.Plain, err = site.OpenSnapshotValues(key, snap.ID, enc, snap.Digest)
+	return snap, err
 }

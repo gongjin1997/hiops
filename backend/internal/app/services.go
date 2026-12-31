@@ -118,9 +118,6 @@ func (s *Server) newExecutionService() *execution.Service {
 		DB:            s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,
 		SiteService:   s.Sites,
-		LoadParamSnapshot: func(ctx context.Context, envID, snapshot, version, service string) (map[string]string, error) {
-			return s.snapshotParams(ctx, envID, snapshot, version, service, "container")
-		},
 	})
 	return execution.NewService(execution.Options{
 		DB:                s.DB,

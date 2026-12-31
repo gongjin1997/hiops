@@ -303,7 +303,17 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		t.Fatalf("rollout status=%s err=%v", st, err)
 	}
 	read(t, "ready", "ready", "v3")
-	if st, err := run(t, "managed", input(cfg, "v4", true), false); err != nil || st != execution.StatusSucceeded {
+	in := input(cfg, "v4", true)
+	if _, err := run(t, "managed", in, false); err == nil {
+		t.Fatal("workflow deployment accepted a missing snapshot")
+	}
+	in = managedInput(t, in, "managed-proj")
+	bindRollout(t, h, "managed", "step", in)
+	if _, err := run(t, "other", in, false); err == nil {
+		t.Fatal("another run accessed the workflow snapshot")
+	}
+	read(t, "ready", "ready", "v3")
+	if st, err := run(t, "managed", in, false); err != nil || st != execution.StatusSucceeded {
 		t.Fatalf("workflow status=%s err=%v", st, err)
 	}
 	read(t, "managed", "ready", "v3")

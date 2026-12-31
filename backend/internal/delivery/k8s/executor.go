@@ -22,10 +22,9 @@ import (
 // ContainerDeployExecutor implements execution.StepExecutor for platform-controlled
 // asynchronous Kubernetes container service deployment (Decision D1 / P5-20 #4 / B24).
 type ContainerDeployExecutor struct {
-	DB                *sql.DB
-	CredentialKey     string
-	SiteService       *site.Service
-	LoadParamSnapshot func(ctx context.Context, envID, snapshotID, versionID, serviceName string) (map[string]string, error)
+	DB            *sql.DB
+	CredentialKey string
+	SiteService   *site.Service
 }
 
 func (e *ContainerDeployExecutor) Type() string       { return "containerDeploy" }
@@ -158,15 +157,16 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 
 	// 交付工程只从冻结的参数快照读取参数。
 	params := map[string]string{}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		if e.LoadParamSnapshot == nil {
-			return execution.DispatchResult{}, errors.New("未挂载参数快照加载器，无法解密容器部署参数")
+	if in.ManagedByWorkflow || in.ParamSnapshotID != "" {
+		if !in.ManagedByWorkflow || req.TargetKind != execution.TargetContainer || e.SiteService == nil {
+			return execution.DispatchResult{}, errors.New("容器参数快照需要关联交付工程")
 		}
-		loaded, perr := e.LoadParamSnapshot(ctx, envID, strings.TrimSpace(in.ParamSnapshotID), in.VersionID, in.ServiceName)
-		if perr != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载容器部署参数快照失败: %w", perr)
+		params, err = e.SiteService.StepParameters(ctx, req, site.ParameterSource{
+			Product: in.Product, VersionID: in.VersionID, Version: in.Version, ServiceName: in.ServiceName, SnapshotID: in.ParamSnapshotID,
+		})
+		if err != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载容器部署参数快照失败: %w", err)
 		}
-		params = loaded
 	}
 
 	// Load target version's image artifacts (if versionId specified) for versioned image rewrite.

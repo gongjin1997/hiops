@@ -105,6 +105,7 @@ func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host str
 
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
+		EnvID       string `json:"envId"`
 		ServiceName string `json:"serviceName"`
 		VersionID   string `json:"versionId"`
 		Version     string `json:"version"`
@@ -135,7 +136,8 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	}
 
 	source, bound := in.Sources[host]
-	if (in.Sources != nil || in.VersionID != "" && in.ParamSnapshotID != "") && (!bound || in.Product == "") {
+	deliveryStep := in.Sources != nil || in.VersionID != "" || in.ParamSnapshotID != ""
+	if deliveryStep && (!bound || in.Product == "" || in.EnvID != req.EnvID || req.TargetKind != execution.TargetHost) {
 		return execution.DispatchResult{}, errors.New("交付脚本缺少当前主机的来源信息，请重新核对计划")
 	}
 	if in.Action == "uninstall" {
@@ -145,9 +147,11 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	}
 
 	flatParams := map[string]string{}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+	if deliveryStep {
 		var serr error
-		flatParams, serr = s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, "host")
+		flatParams, serr = s.Sites.StepParameters(ctx, req, site.ParameterSource{
+			Product: in.Product, VersionID: in.VersionID, Version: in.Version, ServiceName: in.ServiceName, SnapshotID: in.ParamSnapshotID,
+		})
 		if serr != nil {
 			return execution.DispatchResult{}, serr
 		}
@@ -550,12 +554,4 @@ func nonEmptyJSON(s string) string {
 		return "{}"
 	}
 	return s
-}
-
-func (s *Server) snapshotParams(ctx context.Context, envID, snapshot, version, service, kind string) (map[string]string, error) {
-	snap, err := workflow.LoadParamSnapshot(ctx, s.DB, s.options.Delivery.CredentialKey, envID, snapshot)
-	if err != nil {
-		return nil, fmt.Errorf("加载参数快照失败: %w", err)
-	}
-	return site.ParamsForService(snap.Plain, version, service, kind), nil
 }
