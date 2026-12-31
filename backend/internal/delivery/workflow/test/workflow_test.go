@@ -63,6 +63,9 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 // 场景和工程详情共用步骤标签。进度条需要的阶段数只在工程里返回。
 func TestDeliveryStepContract(t *testing.T) {
 	for _, def := range workflow.ListScenarios() {
+		if def.Code == workflow.ScenarioDeploy && def.Label != "版本部署" {
+			t.Errorf("deploy covers both full and partial plans, got %q", def.Label)
+		}
 		start, next := "site_plan_params", "precheck"
 		if def.Code == workflow.ScenarioRollback || def.Code == workflow.ScenarioDialingTest {
 			start = "scene_confirm"
@@ -306,11 +309,11 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// ==================== SCENARIO ①: FULL DEPLOY 1.0.0 ====================
 	var proj1 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name":            "场景1-全量部署-1.0.0",
+		"name":            "场景1-版本部署-1.0.0",
 		"product":         sampleproduct.ProductCode,
 		"scenario":        workflow.ScenarioDeploy,
 		"targetVersionId": v100.ID,
-		"description":     "新现场全量部署",
+		"description":     "新现场版本部署",
 	}, http.StatusCreated, &proj1)
 
 	// Security / authority proof: client direct status write MUST be rejected (422)!

@@ -731,7 +731,7 @@ async function launch(scenario, version, title) {
 async function normal(n, before) {
   const specs = [
     null,
-    ['全量部署', '1.0.0', 'A-01-部署'],
+    ['版本部署', '1.0.0', 'A-01-部署'],
     ['补丁升级', '1.1.0', 'A-02-滚动升级'],
     ['规格扩容', '1.1.0', 'A-03-扩容'],
     ['补丁升级', '1.1.0', 'A-04-缩容'],
@@ -871,7 +871,7 @@ async function verifyTooltip(id, info) {
 }
 
 async function stopCase() {
-  await launch('全量部署', '1.0.0', 'A-停止')
+  await launch('版本部署', '1.0.0', 'A-停止')
   await wait(
     () => latest?.status === 'running' && observe.attempts().some((x) => x.service === 'cfg-core' && x.running),
     65000,
@@ -960,7 +960,7 @@ async function waitForDetail(pred, ms) {
 }
 
 async function retryCase() {
-  await launch('全量部署', '1.0.0', 'A-失败重试')
+  await launch('版本部署', '1.0.0', 'A-失败重试')
   await waitForDetail((p) => p.status === 'failed', 95000)
   const failed = await observe.frame(project, 'retry-failed')
   const failure = await reason('report-worker')
@@ -1041,7 +1041,7 @@ async function clickRowAction(service, label) {
 }
 
 async function disconnectCase() {
-  await launch('全量部署', '1.0.0', 'A-断网恢复')
+  await launch('版本部署', '1.0.0', 'A-断网恢复')
   await wait(
     () => latest?.status === 'running' && observe.attempts().some((x) => x.service === 'cfg-core' && x.running),
     65000,

@@ -429,6 +429,61 @@ describe('工作台按版本检查', () => {
   )
 })
 
+describe('限定服务的版本部署', () => {
+  it('多服务只汇总数量，查看其他工程的失败记录不能替它豁免', async () => {
+    const last = { ...run(versionB, [failure('port')]), projectId: 'p0' }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(last))
+    const selectedServices = ['api', 'web', 'worker']
+    mount(
+      project({
+        scenario: 'deploy',
+        scenarioLabel: '版本部署',
+        targetVersionId: versionB,
+        targetVersion: '1.1',
+        selectedServices,
+        planItems: selectedServices.map((serviceName, i) =>
+          planItem(i + 1, versionB, { action: 'install', serviceName }),
+        ),
+        precheckPassed: { [versionB]: false },
+      }),
+      `precheck?versionId=${versionB}&precheckId=${last.id}`,
+    )
+    expect(await screen.findByText('异常port')).toBeTruthy()
+    expect(screen.getByText('已选 3 个服务')).toBeTruthy()
+    expect(screen.getByText('来自同版本的其他工程')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '豁免' })).toBeNull()
+  })
+
+  it.each([
+    { passed: false, inspect: false, visible: false },
+    { passed: true, inspect: false, visible: true },
+    { passed: false, inspect: true, visible: true },
+  ])('复用其他工程预检 $passed，按原记录查看 $inspect', async ({ passed, inspect, visible }) => {
+    const last = { ...run(versionA), projectId: 'p0' }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(last))
+    mount(
+      project({
+        scenario: 'deploy',
+        scenarioLabel: '版本部署',
+        targetVersionId: versionA,
+        targetVersion: '1.0',
+        selectedServices: ['web'],
+        planItems: [planItem(1, versionA, { action: 'install' })],
+        precheckPassed: { [versionA]: passed },
+      }),
+      inspect ? `precheck?versionId=${versionA}&precheckId=${last.id}` : 'precheck',
+    )
+    expect(
+      await screen.findByRole('button', { name: visible ? '重新检查' : '执行检查' }),
+    ).toBeTruthy()
+    expect(screen.getByText('版本部署')).toBeTruthy()
+    expect(screen.getByText('已选 web')).toBeTruthy()
+    expect(!!screen.queryByText('来自同版本的其他工程')).toBe(visible)
+    expect(!!screen.queryByText('上次结果未满足当前执行条件')).toBe(visible && !passed)
+    expect(!!screen.queryByRole('img', { name: /通过 1/ })).toBe(visible)
+  })
+})
+
 describe('预检的独立状态和豁免', () => {
   it('等待第一版时第二版可操作，读取失败保留原因，仅重读失败版本', async () => {
     let failed!: (res: Response) => void

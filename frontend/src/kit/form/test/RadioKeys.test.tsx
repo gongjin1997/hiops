@@ -23,7 +23,7 @@ it('轻触方向键，选中和焦点同步，跳过禁用项并首尾循环', (
           set(next)
         }}
         options={[
-          { title: '全量部署', value: 'deploy' },
+          { title: '版本部署', value: 'deploy' },
           { title: '补丁升级', value: 'upgrade', disabled: true },
           { title: '规格扩容', value: 'scaleOut' },
         ]}

@@ -367,6 +367,9 @@ function ProjectWorkspace({
                     msg.common.empty
                   ),
                 },
+                ...(project.selectedServices?.length
+                  ? [{ label: DT.facts.scope, value: DT.facts.selected(project.selectedServices) }]
+                  : []),
                 ...(project.paramSnapshotId
                   ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }]
                   : []),

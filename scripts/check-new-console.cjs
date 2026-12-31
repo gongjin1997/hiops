@@ -328,7 +328,7 @@ async function checkProduction(page, environments, home) {
   await assertPage(page, environments);
 }
 
-// verify 提供一个新建的交付源目录。空环境没有现网台账，从产品版本页引入样例后新建全量部署工程。
+// verify 提供一个新建的交付源目录。空环境没有现网台账，从产品版本页引入样例后新建版本部署工程。
 async function prepareSample(page, versions, env) {
   const product = "sample-erp";
   const available = await getJSON(page, `/environments/${encodeURIComponent(env.id)}/product-versions?limit=200`);
@@ -381,7 +381,7 @@ async function checkDelivery(page, projects, versions, env) {
   const name=formText(main,"工程名称");
   await page.waitForFunction(([target])=>document.querySelector('[data-form-field="name"] input')?.value?.startsWith(target),[product+" · "+version]);
   await name.fill(projName);
-  assert.ok(await named(main, "radiogroup", "场景").getByRole("radio", { name: /^全量部署/ }).isChecked());
+  assert.ok(await named(main, "radiogroup", "场景").getByRole("radio", { name: /^版本部署/ }).isChecked());
 
   const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
   const res = await submit(page, named(main, "button", "创建工程"), api, 201);

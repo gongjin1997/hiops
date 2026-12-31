@@ -63,17 +63,17 @@ export function VersionPrecheck({
 }: VersionPrecheckProps) {
   const client = useQueryClient()
   const precheck = useLatestPrecheck(env, projectId, versionId)
-  const run = precheck.data
   const [params] = useSearchParams()
   const inspect = params.has('precheckId') && params.get('versionId') === versionId
-  const exact =
-    inspect &&
-    !precheck.isFetching &&
-    !precheck.error &&
-    !!run &&
-    params.getAll('precheckId').length === 1 &&
-    params.getAll('versionId').length === 1 &&
-    run.id === params.get('precheckId')
+  const requestedId =
+    inspect && params.getAll('precheckId').length === 1 && params.getAll('versionId').length === 1
+      ? params.get('precheckId')
+      : null
+  // 同版本的预检允许跨工程复用。已不适用的其他工程记录只按明确指向它的链接显示。
+  const result = precheck.data
+  const otherProject = !!result?.projectId && result.projectId !== projectId
+  const run = otherProject && blocked && result.id !== requestedId ? null : result
+  const exact = !!run && run.id === requestedId && !precheck.isFetching && !precheck.error
   const marker = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (exact) {
@@ -151,6 +151,7 @@ export function VersionPrecheck({
   const waivable = (item: PrecheckItem) =>
     canExec &&
     !!run &&
+    !otherProject &&
     item.runId === run.id &&
     !!item.id &&
     !precheck.error &&
@@ -217,6 +218,7 @@ export function VersionPrecheck({
               <span>
                 {D.precheck.lastRun} <Time value={run.createdAt} />
               </span>
+              {otherProject && <span>{D.precheck.otherProject}</span>}
               {blocked && run.gateSatisfied && (
                 <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
               )}

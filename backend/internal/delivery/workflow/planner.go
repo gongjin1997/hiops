@@ -316,7 +316,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 						item.Reason = fmt.Sprintf("覆盖安装（当前 %s → 目标 %s）", live.Version, targetPV.Version)
 					}
 				} else {
-					item.Reason = "全量部署安装服务实例"
+					item.Reason = "安装新服务实例"
 				}
 			case ScenarioUpgrade:
 				cats, known := upgradeChanges(live.VersionID, svc.Name, tgt.kind)
@@ -474,7 +474,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 				item.useRunningSettings(le)
 				if proj.Scenario == ScenarioScaleOut {
 					item.Warning = true
-					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey))
+					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用版本部署或单独下线", svc.Name, le.TargetKey))
 				} else {
 					removals = append(removals, len(items))
 					item.Action = ActionRemove
@@ -521,7 +521,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		return nil, nil, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
 	}
 
-	// 全量部署只在主机移出规划时读取其现网卸载脚本。
+	// 版本部署只在主机移出规划时读取其现网卸载脚本。
 	if proj.Scenario == ScenarioDeploy && len(removals) > 0 {
 		var oldIDs []string
 		for _, n := range removals {

@@ -14,7 +14,7 @@ const ready: DeliveryProject = {
   envId: 'lab',
   name: '候选工程',
   scenario: 'deploy',
-  scenarioLabel: '全量部署',
+  scenarioLabel: '版本部署',
   product: 'demo',
   targetVersionId: 'release',
   targetVersion: '1.0',

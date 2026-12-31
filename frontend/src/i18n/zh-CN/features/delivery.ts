@@ -4,7 +4,7 @@ import type { CheckSpec, ParamDefinition, ServiceSpec, PendingPrerequisite } fro
 export const delivery = {
   sections: { projects: '工程列表', planning: '现场规划', ledger: '交付台账' },
   scenario: {
-    deploy: '全量部署',
+    deploy: '版本部署',
     upgrade: '补丁升级',
     scaleOut: '规格扩容',
     dialingTest: '服务调测',
@@ -98,7 +98,7 @@ export const delivery = {
       version: '版本',
       signature: '签名',
       importedAt: '引入时间',
-      services: '服务',
+      services: '版本服务',
       artifacts: '制品',
       params: '参数',
     },
@@ -118,6 +118,9 @@ export const delivery = {
       creator: '创建人',
       createdAt: '创建时间',
       product: '产品',
+      scope: '服务范围',
+      selected: (names: string[]) =>
+        names.length > 2 ? `已选 ${names.length} 个服务` : `已选 ${names.join('、')}`,
       paramSnapshot: '参数快照',
     },
     paramSnapshotFrozen: '已冻结',
@@ -317,6 +320,7 @@ export const delivery = {
     /** 检查明细的两种看法：先看要处理的 */
     onlyIssues: (n: number) => `需要处理 ${n}`,
     allChecks: (n: number) => `全部 ${n}`,
+    otherProject: '来自同版本的其他工程',
     historyOnly: '上次结果未满足当前执行条件',
     noItems: '本次检查没有明细',
     noTargets: '当前计划没有待检查的回滚目标。',

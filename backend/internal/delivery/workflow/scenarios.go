@@ -76,8 +76,8 @@ var scenarioRegistry = []ScenarioDefinition{
 	{
 		Code:            ScenarioDeploy,
 		RequiresVersion: true,
-		Label:           "全量部署",
-		Description:     "在当前环境部署所选版本的全部或部分服务",
+		Label:           "版本部署",
+		Description:     "安装或重装所选版本的全部或部分服务",
 		Steps: []StepTemplate{
 			scenarioStep("site_plan_params", "部署规划", "确认服务范围、部署目标和参数，生成部署计划"),
 			scenarioStep("precheck", "计划与预检", "核对服务顺序与目标，检查节点、端口、数据库连接与证书"),
