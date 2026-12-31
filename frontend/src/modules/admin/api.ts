@@ -433,9 +433,6 @@ export function useUpgradeDetail(id: string | null) {
 export const deliveryFileDownloadUrl = (envId: string, key: string) =>
   apiUrl(`/system/environments/${enc(envId)}/delivery-files/content`, { key })
 
-const integrationOptions = (signal?: AbortSignal) =>
-  signal ? { signal, expectedStatus: 200, skipAuthRedirect: true } : undefined
-
 export const adminApi = {
   /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
   deleteEnvironment: (env: Pick<SystemEnvironment, 'id' | 'revision'>) =>
@@ -470,32 +467,6 @@ export const adminApi = {
     api.put<Application>(`/environments/${enc(envId)}/applications/${enc(slug)}`, body),
   saveEnvRegistry: (envId: string, body: EnvRegistrySettingsRequest) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
-  saveEnvIntegration: (
-    envId: string,
-    kind: string,
-    body: {
-      enabled: boolean
-      config: Record<string, unknown>
-      credentials?: Record<string, unknown>
-    },
-    signal?: AbortSignal,
-  ) =>
-    api.put<IntegrationView>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}`,
-      body,
-      integrationOptions(signal),
-    ),
-  deleteEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
-    api.delete<{ deleted: boolean; scope: string; kind: string }>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}`,
-      integrationOptions(signal),
-    ),
-  testEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
-    api.post<IntegrationTestResult>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}/test`,
-      {},
-      integrationOptions(signal),
-    ),
   createApiCallRule: (envId: string, body: APICallRuleInput) =>
     api.post<APICallRule>(`/environments/${enc(envId)}/api-call-rules`, body),
   updateApiCallRule: (envId: string, ruleId: string, body: APICallRuleInput) =>

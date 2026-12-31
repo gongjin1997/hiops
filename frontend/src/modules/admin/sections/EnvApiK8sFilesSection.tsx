@@ -391,8 +391,14 @@ export function EnvK8sSection({
         </Button>
       </div>
     )
-  if (action.uncertain)
-    return <ErrorState error={null} title={KC.unconfirmed} onRetry={action.retry} />
+  if (action.conflict || action.uncertain)
+    return (
+      <ErrorState
+        error={null}
+        title={action.conflict ? KC.exists : KC.unconfirmed}
+        onRetry={action.retry}
+      />
+    )
   if (!status || !data || query.error) return <ErrorState error={null} onRetry={action.retry} />
   const canWrite = access.write
 
@@ -423,7 +429,9 @@ export function EnvK8sSection({
       ) : (
         !canWrite && <Notice>{KC.missing}</Notice>
       )}
-      {canWrite && <ClusterForm key={data.updatedAt ?? data.source} data={data} action={action} />}
+      {canWrite && (
+        <ClusterForm key={`${data.source}:${data.updatedAt}`} data={data} action={action} />
+      )}
     </div>
   )
 }

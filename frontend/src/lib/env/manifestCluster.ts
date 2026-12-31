@@ -9,6 +9,7 @@ type ClusterSummary = Pick<
   'scope' | 'kind' | 'source' | 'enabled' | 'configured' | 'status'
 >
 
+export const clusterUrl = (env: string) => envApi(env, '/integrations/k8s_cluster')
 export const clusterKey = (env: string) =>
   ['platform', 'environments', env, 'integrations', 'k8s_cluster'] as const
 
@@ -16,8 +17,7 @@ export const clusterKey = (env: string) =>
 export function useClusterSummary(env: string, enabled = true) {
   return useQuery({
     queryKey: clusterKey(env),
-    queryFn: ({ signal }) =>
-      api.get<IntegrationView>(envApi(env, '/integrations/k8s_cluster'), { signal }),
+    queryFn: ({ signal }) => api.get<IntegrationView>(clusterUrl(env), { signal }),
     enabled: enabled && !!env,
   })
 }

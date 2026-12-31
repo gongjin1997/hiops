@@ -1,9 +1,9 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authKeys, useMe, type Me, type Navigation } from '@/lib/auth'
-import { envApi, envKeys, useEnvironments, type Environment } from '@/lib/env'
+import { envKeys, useEnvironments, type Environment } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import type { IntegrationView } from '@/api/schema'
-import { clusterKey } from '@/lib/env/manifestCluster'
+import { clusterKey, clusterUrl } from '@/lib/env/manifestCluster'
 
 const kind = 'k8s_cluster'
 const usable = (id: string) =>
@@ -118,7 +118,7 @@ export function useClusterQuery(access: ClusterAccess) {
     queryKey: [...clusterKey(id), key],
     queryFn: async ({ signal }) => {
       if (!current()) throw new Error()
-      const data = await api.get<IntegrationView>(envApi(id, '/integrations/k8s_cluster'), {
+      const data = await api.get<IntegrationView>(clusterUrl(id), {
         signal,
         expectedStatus: 200,
         headers: { 'Cache-Control': 'no-store' },

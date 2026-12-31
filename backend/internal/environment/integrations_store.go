@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/recordformat"
 	"io"
 	"log"
 	"net"
@@ -17,14 +16,13 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-
-	"hiops/internal/httpx"
-
 	"hiops/internal/environment/filestore"
 	"hiops/internal/environment/ociregistry"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
+	"hiops/internal/recordformat"
 )
 
 const (
@@ -539,6 +537,13 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 		httpx.InternalError(w, err)
 		return
 	}
+	// 首次登记不能复用上一份凭据，也不能覆盖另一位成员在检查后提交的登记。
+	createOnly := strings.TrimSpace(r.Header.Get("If-None-Match")) == "*"
+	const taken = "本环境已登记该连接，请重新读取"
+	if createOnly && hasExisting {
+		httpx.Fail(w, http.StatusPreconditionFailed, taken)
+		return
+	}
 	cleanConfigJSON, sealedSecret, err := validateAndSealIntegration(ctx, scope, kind, enabled, in.Config, in.Credentials, existing.configRaw, existing.secretEnc, hasExisting, credKey)
 	if err != nil {
 		var ve *envValidationError
@@ -565,10 +570,15 @@ ON CONFLICT (scope, kind) DO UPDATE SET
  last_tested_at=NULL,
  updated_by=excluded.updated_by,
  updated_at=now()
+WHERE NOT $7
 RETURNING scope, kind, enabled, config, secret_enc, last_test_status, last_test_message, last_tested_at, updated_by, updated_at`,
-		scope, kind, enabled, string(cleanConfigJSON), nullableRegistryCiphertext(sealedSecret), actor.ID,
+		scope, kind, enabled, string(cleanConfigJSON), nullableRegistryCiphertext(sealedSecret), actor.ID, createOnly,
 	).Scan(&saved.scope, &saved.kind, &saved.enabled, &saved.configRaw, &saved.secretEnc,
 		&saved.lastTestStatus, &saved.lastTestMessage, &saved.lastTestedAt, &saved.updatedBy, &saved.updatedAt)
+	if createOnly && errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusPreconditionFailed, taken)
+		return
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

@@ -262,7 +262,7 @@ export const admin = {
     },
     k8s: {
       title: '容器集群',
-      desc: '按环境登记 Kubernetes 集群，由平台服务端直连集群（受平台出站白名单约束）。未登记时该环境不展示容器部署能力。',
+      desc: '集群只用于本环境。可先规划和预览容器清单，部署前需启用集群，并允许平台服务端访问集群地址。',
       inputMode: '配置方式',
       modeKubeconfig: '粘贴或上传 kubeconfig',
       modeManual: '手动填写连接参数',

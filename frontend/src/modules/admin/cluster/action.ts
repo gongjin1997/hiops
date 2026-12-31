@@ -3,9 +3,13 @@ import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
-import { adminApi } from '../api'
-import type { IntegrationTestResult, IntegrationView } from '@/api/schema'
-import { clusterKey } from '@/lib/env/manifestCluster'
+import { api } from '@/lib/request/client'
+import type {
+  EnvIntegrationWriteRequest,
+  IntegrationTestResult,
+  IntegrationView,
+} from '@/api/schema'
+import { clusterKey, clusterUrl } from '@/lib/env/manifestCluster'
 import { belongs, type ClusterAccess, type useClusterQuery } from './access'
 
 type Action = 'save' | 'remove' | 'test'
@@ -13,10 +17,10 @@ type State = {
   pending?: Action
   failed?: boolean
   denied?: boolean
+  conflict?: boolean
   uncertain?: boolean
   test?: IntegrationTestResult
 }
-type Body = Parameters<typeof adminApi.saveEnvIntegration>[2]
 
 export const denied = (e: unknown) => isApiError(e) && [401, 403, 404].includes(e.status)
 
@@ -55,7 +59,7 @@ export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof
     }
   }, [])
 
-  async function run(input: Body | 'remove' | 'test') {
+  async function run(input: EnvIntegrationWriteRequest | 'remove' | 'test') {
     const action: Action = typeof input === 'string' ? input : 'save'
     if (
       !mounted.current ||
@@ -73,12 +77,17 @@ export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof
     const current = () => !signal.aborted && access.current()
     setState({ pending: action })
     try {
+      const path = clusterUrl(id)
+      const options = { signal, expectedStatus: 200, skipAuthRedirect: true }
       const result =
         typeof input !== 'string'
-          ? await adminApi.saveEnvIntegration(id, 'k8s_cluster', input, signal)
+          ? await api.put<IntegrationView>(path, input, {
+              ...options,
+              headers: query.data.source === 'unconfigured' ? { 'If-None-Match': '*' } : undefined,
+            })
           : action === 'remove'
-            ? await adminApi.deleteEnvIntegration(id, 'k8s_cluster', signal)
-            : await adminApi.testEnvIntegration(id, 'k8s_cluster', signal)
+            ? await api.delete<{ deleted: boolean; scope: string; kind: string }>(path, options)
+            : await api.post<IntegrationTestResult>(path + '/test', {}, options)
       if (!current()) return
       if (!belongs(result, id)) return setState({ uncertain: true })
 
@@ -110,7 +119,9 @@ export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof
         setState({ uncertain: true })
       }
     } catch (e) {
-      if (current()) setState(denied(e) ? { denied: true } : { failed: true })
+      if (!current()) return
+      if (isApiError(e) && e.status === 412) return setState({ conflict: true })
+      setState(denied(e) ? { denied: true } : { failed: true })
     } finally {
       if (active.current === controller) active.current = null
     }

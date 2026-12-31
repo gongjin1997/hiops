@@ -6,16 +6,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/environment/dbconn"
-	"hiops/internal/httpx"
-	"hiops/internal/openapi"
-
-	auditpkg "hiops/internal/audit"
-	"hiops/internal/iam/perm"
-	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/environment/dbconn"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 const (
@@ -62,6 +62,10 @@ func init() {
 			"DELETE /system/environments/{environment}":             {QueryParameters: []map[string]any{openapi.StringParameter("query", "revision", "原环境修订号", false)}},
 			"GET /system/environments/{environment}/members/lookup": {QueryParameters: []map[string]any{openapi.StringParameter("query", "username", "待授权账号的登录名", true)}},
 			"POST /system/environments":                             {SuccessStatus: "201"},
+			"PUT /environments/{environment}/integrations/{kind}": {
+				QueryParameters: []map[string]any{openapi.StringParameter("header", "If-None-Match", "首次登记使用 *，已有登记时不覆盖", false)},
+				ErrorStatuses:   map[string]string{"412": "本环境已登记该连接，请重新读取。"},
+			},
 			"GET /environments/{environment}/applications": {
 				Summary:         "查询本环境应用候选列表",
 				QueryParameters: openapi.CandidateParameters("按标识、名称或说明关键字筛选（不区分大小写）", httpx.DefaultPageSize),
