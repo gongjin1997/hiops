@@ -20,6 +20,7 @@ import { type PlanRow } from '../util'
 import L from '../planMessages.json'
 import { ServiceManifest } from './ServiceManifest'
 import { planItemExpansion } from './PlanItemDetails'
+import { useResultPage } from './ResultView'
 import { ServiceTarget } from './ServiceTarget'
 const D = msg.delivery
 /** 单元格单行（DESIGN.md「表格」）：放不下省略，悬停看全文。 */
@@ -92,6 +93,7 @@ export function PlanPreview({
   rows: PlanRow[]
   blocked?: boolean
 }) {
+  const table = useResultPage(rows, project.planDigest)
   const readOnly = projectReadOnly(project) || project.planFrozen
   const unchanged = rows.filter((r) => r.status === 'unchanged').length
   const skipped = rows.filter((r) => r.status === 'skipped').length
@@ -195,8 +197,7 @@ export function PlanPreview({
             ),
           },
         ]}
-        data={rows}
-        rowKey={(r) => r.id}
+        {...table}
         query={LOADED}
         empty={{
           title: D.precheck.planEmpty,

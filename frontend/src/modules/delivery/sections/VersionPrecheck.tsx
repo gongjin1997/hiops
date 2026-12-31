@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 
+import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
 import { msg } from '@/i18n'
 import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from '@/domain/Hex/HexGrid'
@@ -86,7 +87,8 @@ export function VersionPrecheck({
       marker.current?.scrollIntoView?.({ block: 'center' })
     }
   }, [exact, run?.id])
-  const [view, setView] = useState<'table' | 'hex'>('table')
+  const [view, setView] = useState<ResultView>('table')
+  const [focused, focus] = useState<string>()
   const [hidden, setHidden] = useState<string[]>([])
   const [requested, setRequested] = useState<PrecheckItem | null>(null)
   const key = deliveryKeys.precheck(env, projectId, versionId)
@@ -131,6 +133,11 @@ export function VersionPrecheck({
   // 有要处理的时候先只列要处理的，几十条“通过”不盖住两条“不通过”
   const partial = issues.length > 0 && issues.length < items.length
   const shown = partial && !everything ? issues : items
+  const table = useResultPage(
+    shown,
+    JSON.stringify([run?.id, shown === items]),
+    view === 'table' ? focused : undefined,
+  )
   const maintenance = useMemo(
     () => [
       ...new Set(
@@ -205,17 +212,7 @@ export function VersionPrecheck({
       <SectionTitle
         extra={
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {run && !precheck.error && (
-              <Segmented
-                size="sm"
-                value={view}
-                onChange={(v) => setView(v as 'table' | 'hex')}
-                options={[
-                  { value: 'table', label: D.precheck.viewTable },
-                  { value: 'hex', label: D.precheck.viewHex },
-                ]}
-              />
-            )}
+            {run && !precheck.error && <ResultSwitch view={view} change={setView} />}
             {canExec && !precheck.isPending && (!precheck.error || expired) && (
               <Button
                 variant="outline"
@@ -297,6 +294,11 @@ export function VersionPrecheck({
             labels={checkLabels}
             ariaLabel={label}
             size={hexSizeFor(items.length)}
+            onOpen={({ id }) => {
+              if (!shown.some((it) => it.id === id)) setEverything(true)
+              focus(id)
+              setView('table')
+            }}
           />
         </div>
       ) : (
@@ -362,12 +364,10 @@ export function VersionPrecheck({
                 ),
             },
           ]}
-          data={shown}
-          rowKey={(r) => r.id}
+          {...table}
           query={precheck}
           ariaLabel={label}
           variant="inset"
-          noFoot
           empty={{ title: D.precheck.noItems }}
         />
       )}

@@ -9,6 +9,7 @@ import { planRows, type PlanRow, acceptanceVersion } from '../util'
 import { Link } from '@/lib/router'
 import { planServices, usePlanLog } from '../planLinks'
 import { planItemExpansion } from './PlanItemDetails'
+import { useResultPage } from './ResultView'
 import { planColumns } from './PlanPreview'
 import {
   ActionMenu,
@@ -89,6 +90,7 @@ export function AcceptanceReportView({
   const { envId: env, projectId } = report
   const logFor = usePlanLog(env)
   const items = planRows({ id: projectId, envId: env, planItems: report.snapshot?.items })
+  const table = useResultPage(items, report.id)
   const waivers = report.snapshot?.waivers ?? []
   const links = (
     <div className="flex flex-wrap items-center gap-3">
@@ -165,8 +167,7 @@ export function AcceptanceReportView({
             variant="inset"
             expansion={expansion}
             columns={itemCols}
-            data={items}
-            rowKey={(r) => r.id}
+            {...table}
             query={LOADED}
             empty={{ title: msg.common.empty }}
           />
@@ -186,6 +187,7 @@ export function WaiverTable({
   scenario: string
   rows: StepWaiver[]
 }) {
+  const table = useResultPage(rows)
   const scenarios = useScenarios(env, rows.length > 0)
   if (!rows.length) return null
   const steps = scenarios.data?.find((item) => item.code === scenario)?.steps ?? []
@@ -228,8 +230,7 @@ export function WaiverTable({
       <DataTable<StepWaiver>
         variant="inset"
         columns={waiverCols}
-        data={rows}
-        rowKey={(r) => r.id}
+        {...table}
         query={LOADED}
         empty={{ title: msg.common.empty }}
       />

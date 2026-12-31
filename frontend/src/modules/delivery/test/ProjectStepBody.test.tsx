@@ -461,6 +461,40 @@ describe('交付工程计划项', () => {
     )
     expect(href(/node-unknown/)).toBeUndefined()
   })
+  it('没有执行日志时，跨层的失败提示可以重复返回目标页', () => {
+    const result = project([
+      ...Array.from({ length: 22 }, (_, i) =>
+        item('svc-' + i, { tier: 'M3', executionStatus: 'succeeded' }),
+      ),
+      item('retry', { tier: 'M1', executionStatus: 'failed', lastError: '检查服务端口' }),
+    ])
+    renderProject(result)
+    fireEvent.click(screen.getByText('M3 外围'))
+    const reveal = () =>
+      fireEvent.click(screen.getByRole('button', { name: /查看 retry node-retry/ }))
+    reveal()
+    expect(document.activeElement).toBe(row(/node-retry/))
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+    expect(screen.queryByRole('row', { name: /node-retry/ })).toBeNull()
+    reveal()
+    expect(document.activeElement).toBe(row(/node-retry/))
+  })
+
+  it('执行蜂窝点击目标回到明细对应页，同一层不重复显示分层选项', async () => {
+    renderProject(
+      project(
+        Array.from({ length: 27 }, (_, i) => item('svc-' + i, { executionStatus: 'succeeded' })),
+      ),
+    )
+    expect(screen.queryByText('M2 核心')).toBeNull()
+    expect(screen.queryByText('node-svc-25')).toBeNull()
+    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('gridcell', { name: /node-svc-25/ }))
+    expect(row(/node-svc-25/).getAttribute('aria-current')).toBe('true')
+    expect(document.activeElement).toBe(row(/node-svc-25/))
+    expect(screen.queryByText('node-svc-0')).toBeNull()
+  })
+
   it('手机先展示当前步骤与各行耗时，展开后可以选择其他步骤', () => {
     stubPhone()
     renderProject(
@@ -1249,6 +1283,12 @@ describe('交付工程调测豁免', () => {
     fireEvent.click(screen.getByText('M3 外围'))
     expect(screen.queryByText('node-api')).toBeNull()
     expect(row(/node-worker/).textContent).toContain('通过')
+    fireEvent.click(screen.getByRole('button', { name: /查看 api node-api/ }))
+    const failedDetail = within(await screen.findByRole('dialog'))
+    expect(failedDetail.getByText('node-api')).toBeTruthy()
+    fireEvent.click(failedDetail.getByText('关闭'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('row', { name: /node-api/ })).toBeNull()
     expect(descValue('通过率')).toBe('50%')
     fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull())
@@ -1479,7 +1519,14 @@ describe('首页人工下线定位', () => {
   }
 
   it('直接按本工程的下线资格定位，不翻查待办、打开确认框或提交命令', async () => {
-    open(project([item('other', { ...remove, executionStatus: 'pending_manual_confirm' }), manual]))
+    open(
+      project([
+        ...Array.from({ length: 23 }, (_, i) =>
+          item('other' + i, { ...remove, executionStatus: 'pending_manual_confirm' }),
+        ),
+        manual,
+      ]),
+    )
     await waitFor(() => expect(current()?.textContent).toContain('node-manual'))
     expect(document.activeElement).toBe(current())
     expect(calls().some(([path]) => String(path).includes('/overview/attention'))).toBe(false)

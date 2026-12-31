@@ -1,7 +1,7 @@
 import { PlanPreview, OneLine, checkResult, planColumns, planNote, remarkText } from './PlanPreview'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染服务范围、现场规划、部署前检查、分层部署、服务调测和验收报告。
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
 import { useAction } from '@/lib/query/action'
@@ -14,6 +14,7 @@ import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
+import { useResultPage, ResultSwitch, type ResultView } from './ResultView'
 import { ServiceScope } from './ServiceScope'
 import { type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
@@ -357,23 +358,27 @@ function PrecheckStep({
 
 // 分层只筛选明细。调测总数和通过率始终来自整个工程。
 function usePlanTier(items: PlanRow[]) {
-  const [tier, setTier] = useState('ALL')
+  const [selection, setTier] = useState('ALL')
+  const tiers = [...new Set(items.map((it) => it.tier).filter(Boolean))].sort(
+    (a, b) => tierOrder(a) - tierOrder(b),
+  )
+  const tier = tiers.length > 1 && tiers.includes(selection) ? selection : 'ALL'
   const filtered = useMemo(
     () => (tier === 'ALL' ? items : items.filter((i) => i.tier === tier)),
     [items, tier],
   )
-  const tierControl = (
+  const tierControl = tiers.length > 1 && (
     <Segmented
       size="sm"
       value={tier}
       onChange={(v) => setTier(String(v))}
       options={[
         { value: 'ALL', label: D.run.allTiers },
-        ...['M1', 'M2', 'M3'].map((value) => ({ value, label: D.run.tierShort[value] })),
+        ...tiers.map((value) => ({ value, label: D.run.tierShort[value] || value })),
       ]}
     />
   )
-  return { tier, filtered, tierControl }
+  return { tier, setTier, filtered, tierControl }
 }
 
 function DeployRunStep({
@@ -383,16 +388,16 @@ function DeployRunStep({
   requestedItem,
 }: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem'>) {
   const [, setParams] = useSearchParams()
-  const marker = useId()
+  const [focused, focus] = useState<{ id: string; request: number }>()
   const logFor = usePlanLog(env)
   const navigate = useNavigate()
-  const [view, setView] = useState<'table' | 'hex'>('table')
+  const [view, setView] = useState<ResultView>('table')
   const [hidden, setHidden] = useState<string[]>([])
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null)
   const [state, setState] = useState<string>()
 
   const items = useMemo(() => planRows(project), [project])
-  const { tier, filtered, tierControl } = usePlanTier(items)
+  const { tier, setTier, filtered, tierControl } = usePlanTier(items)
   const progress = useMemo(() => planProgress(filtered), [filtered])
   // 点图例只看一种状态；那种状态已经没有了就回到全部
   const only = progress.some((p) => p.state === state) ? state : undefined
@@ -404,13 +409,17 @@ function DeployRunStep({
   const selected = requestedItem
     ? items.find((r) => r.id === requestedItem && allowed(r, 'confirm-removed'))
     : undefined
-  const visible = selected && view === 'table' && (tier === 'ALL' || selected.tier === tier)
-  useEffect(() => {
-    if (!visible) return
-    const target = document.getElementById(marker)
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
-  }, [visible, marker, requestedItem])
+  const table = useResultPage(
+    rows,
+    JSON.stringify([tier, only, focused?.request]),
+    view === 'table' ? (focused?.id ?? selected?.id) : undefined,
+  )
+  function locate(id: string) {
+    if (!filtered.some((r) => r.id === id)) setTier('ALL')
+    if (!rows.some((r) => r.id === id)) setState(undefined)
+    focus((last) => ({ id, request: (last?.request ?? 0) + 1 }))
+    setView('table')
+  }
 
   const hexGroups = useMemo<HexGroup[]>(() => {
     const map = new Map<string, HexGroup>()
@@ -507,7 +516,7 @@ function DeployRunStep({
           const to = item && logFor(item)
           if (to) navigate(to)
           else if (item?.attempts?.length) setAttemptsItem(item)
-          else setState('err')
+          else locate(id)
         }}
       />
       <PlanWarnings project={project} />
@@ -522,15 +531,7 @@ function DeployRunStep({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         {tierControl}
-        <Segmented
-          size="sm"
-          value={view}
-          onChange={(v) => setView(v as 'table' | 'hex')}
-          options={[
-            { value: 'table', label: D.precheck.viewTable },
-            { value: 'hex', label: D.precheck.viewHex },
-          ]}
-        />
+        <ResultSwitch view={view} change={setView} />
       </div>
 
       {!manualOnly && !projectReadOnly(project) && tier !== 'ALL' && D.run.intro[tier] && (
@@ -567,6 +568,7 @@ function DeployRunStep({
               ))}
           </div>
           <HexGrid
+            onOpen={({ id }) => locate(id)}
             mode="run"
             groups={hexGroups}
             hidden={hidden}
@@ -602,12 +604,7 @@ function DeployRunStep({
                 ]
               : []),
           ]}
-          data={rows}
-          rowKey={(r) => r.id}
-          rowClassName={(r) => (r.id === selected?.id ? s.locatedItem : '')}
-          onRow={(r) =>
-            r.id === selected?.id ? { id: marker, tabIndex: -1, 'aria-current': true } : {}
-          }
+          {...table}
           query={LOADED}
           empty={{ title: D.run.empty, description: D.run.emptyDesc }}
         />
@@ -803,28 +800,21 @@ function CheckDetail({
 }
 
 // 调测场景使用 execute，其他交付场景使用 verify。只消费详情返回的本工程计划项。
-function useCheckView(items: PlanRow[], env: string, versionId: string) {
+function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
   const [params, setParams] = useSearchParams()
   const [marked, setMarked] = useState<Set<string>>(new Set())
   const [detail, open] = useState('')
-  const [pager, setPager] = useState({ page: 1, pageSize: 20 })
-  const page = Math.min(pager.page, Math.max(1, Math.ceil(items.length / pager.pageSize)))
-  const visible = items.slice((page - 1) * pager.pageSize, page * pager.pageSize)
+  const [focused, focus] = useState<string>()
   const selected = useMemo(
     () => new Set(items.filter((it) => marked.has(it.id)).map((it) => it.id)),
     [items, marked],
   )
-  const current = items.find((it) => it.id === detail)
+  const current = all.find((it) => it.id === detail)
   const hex = items.length >= 20 && params.get('view') === 'hex'
   const hidden = (params.get('hide') ?? '').split(',').filter(Boolean)
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
-    if (key === 'view' && !value && selected.size) {
-      setPager({
-        ...pager,
-        page: Math.floor(items.findIndex((it) => selected.has(it.id)) / pager.pageSize) + 1,
-      })
-    }
+    if (key === 'view') focus(value ? undefined : items.find((it) => selected.has(it.id))?.id)
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next, { replace: true })
@@ -849,22 +839,13 @@ function useCheckView(items: PlanRow[], env: string, versionId: string) {
   }, [items])
 
   const switcher = items.length >= 20 && (
-    <Segmented
-      size="sm"
-      value={hex ? 'hex' : 'table'}
-      onChange={(v) => change('view', v === 'hex' ? 'hex' : '')}
-      options={[
-        { value: 'table', label: D.precheck.viewTable },
-        { value: 'hex', label: D.precheck.viewHex },
-      ]}
+    <ResultSwitch
+      view={hex ? 'hex' : 'table'}
+      change={(v) => change('view', v === 'hex' ? 'hex' : '')}
     />
   )
   const table = {
-    data: visible,
-    total: items.length,
-    page,
-    pageSize: pager.pageSize,
-    onPageChange: (page: number, pageSize: number) => setPager({ page, pageSize }),
+    ...useResultPage(items, tier, focused),
     selection: {
       selected: [...selected],
       actions: [],
@@ -915,15 +896,15 @@ function useCheckView(items: PlanRow[], env: string, versionId: string) {
     table,
     switcher,
     open,
-    drawer: <CheckDetail env={env} versionId={versionId} item={current} close={() => open('')} />,
+    current,
   }
 }
 
 function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'project' | 'canExec'>) {
   const dialing = project.scenario === 'dialingTest'
   const items = useMemo(() => planRows(project), [project])
-  const { filtered, tierControl } = usePlanTier(items)
-  const checks = useCheckView(dialing ? filtered : items, env, project.targetVersionId)
+  const { tier, filtered, tierControl } = usePlanTier(items)
+  const checks = useCheckView(dialing ? filtered : items, tier, items)
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const rate = verifyPassRate(project.summary) ?? msg.common.empty
 
@@ -973,7 +954,12 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
       </SectionTitle>
       <Hint>{D.verify.intro}</Hint>
       {dialing && <div>{tierControl}</div>}
-      {checks.drawer}
+      <CheckDetail
+        env={env}
+        versionId={project.targetVersionId}
+        item={checks.current}
+        close={() => checks.open('')}
+      />
       {dialog}
       {checks.grid || (
         <DataTable<PlanRow>
@@ -1002,7 +988,6 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
             },
           ]}
           {...checks.table}
-          rowKey={(r) => r.id}
           query={LOADED}
           empty={{ title: D.run.empty }}
         />

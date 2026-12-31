@@ -463,6 +463,30 @@ describe('预检的独立状态和豁免', () => {
     ).toBeNull()
   })
 
+  it('预检点击蜂窝里的成功项，离开仅异常筛选并定位到该记录所在页', async () => {
+    const passed = Array.from({ length: 22 }, (_, i) =>
+      failure('port_check', {
+        id: 'pass-' + i,
+        status: 'passed',
+        message: '通过记录' + i,
+        targetHost: 'probe-' + i,
+      }),
+    )
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, [failure('port_check'), ...passed])))
+    mount(project())
+    const b = panel(/1\.1/)
+    await b.findByText('异常port_check')
+    expect(b.queryByText('通过记录21')).toBeNull()
+    fireEvent.click(b.getByText('蜂窝'))
+    fireEvent.click(b.getByRole('gridcell', { name: /probe-21，/ }))
+    const active = (await b.findByText('通过记录21')).closest('tr')
+    expect(active?.getAttribute('aria-current')).toBe('true')
+    expect(document.activeElement).toBe(active)
+    expect(b.queryByText('通过记录0')).toBeNull()
+  })
+
   it('维护提醒只出现在对应版本，显示目标主机并保留重新检查入口，不要求豁免', async () => {
     const data = project()
     const warning = failure('node_maintenance', {
@@ -930,8 +954,22 @@ describe('已验收回滚和封存报告', () => {
   })
 
   it('已验收工程切到部署层级和场景确认时不提示重试或查询当前台账', async () => {
-    mount(sealed, 'deploy_run')
+    mount(
+      {
+        ...sealed,
+        planItems: [
+          ...sealed.planItems!,
+          planItem(2, versionB, {
+            tier: 'M1',
+            executionStatus: 'succeeded',
+            checkStatus: 'passed',
+          }),
+        ],
+      },
+      'deploy_run',
+    )
     fireEvent.click(screen.getByText('M2 核心'))
+    expect(screen.queryByRole('row', { name: /host-2/ })).toBeNull()
     expect(document.body.textContent).not.toContain('重试')
     fireEvent.click(screen.getByRole('link', { name: /scene_confirm/ }))
     await screen.findByRole('columnheader', { name: '回滚到' })
