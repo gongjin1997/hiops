@@ -15,7 +15,13 @@ import (
 // OpsScriptRevokeRequest is the optional request payload for POST
 // /environments/{environment}/ops/scripts/{scriptId}/actions/revoke (P5-24 G01).
 type OpsScriptRevokeRequest struct {
-	Comment string `json:"comment,omitempty" label:"撤销说明" desc:"撤销脚本登记的原因说明"`
+	Revision int64  `json:"revision" label:"所选脚本修订号" required:"true" min:"1"`
+	Comment  string `json:"comment,omitempty" label:"撤销说明" desc:"撤销脚本登记的原因说明"`
+}
+
+type OpsScriptUpdateRequest struct {
+	OpsScriptMutationRequest
+	Revision int64 `json:"revision" label:"编辑时的脚本修订号" required:"true" min:"1"`
 }
 
 type OpsScriptPrecheckRequest struct {
@@ -52,8 +58,8 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	scriptread.Register(reg, a.ProjectAuth, a.Ops.DB)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}, RequestOptional: true}, a.revokeOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptUpdateRequest{}}, a.saveOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/precheck", Response: ScriptPrecheckResult{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
 	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
 }
@@ -107,11 +113,19 @@ func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	var in OpsScriptMutationRequest
-	if !httpx.DecodeLimit(w, r, &in, 1<<20) {
+	var in OpsScriptUpdateRequest
+	if r.Method == http.MethodPut {
+		if !httpx.DecodeLimit(w, r, &in, 1<<20) {
+			return
+		}
+	} else if !httpx.DecodeLimit(w, r, &in.OpsScriptMutationRequest, 1<<20) {
 		return
 	}
-	if fe := in.Normalize(); fe.Any() {
+	fe := in.Normalize()
+	if r.Method == http.MethodPut && in.Revision < 1 {
+		fe.Add("revision", "请刷新后再编辑脚本")
+	}
+	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
@@ -142,7 +156,11 @@ func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	body.Only("comment")
+	body.Only("comment", "revision")
+	revision, _ := httpx.JSONField[int64](body, "revision", "修订号须为正整数")
+	if revision < 1 && !body.Bad("revision") {
+		body.Reject("revision", "请刷新后重新选择要停用的脚本")
+	}
 	comment, valid := body.Text("comment", "撤销说明须为字符串")
 	if body.Has("comment") && !valid && !body.Bad("comment") {
 		body.Reject("comment", "撤销说明须为字符串")
@@ -155,7 +173,7 @@ func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer tx.Rollback()
-	rec, err := revokeScriptTx(r.Context(), tx, r.PathValue("environment"), strings.TrimSpace(r.PathValue("scriptId")), actor.ID, comment)
+	rec, err := revokeScriptTx(r.Context(), tx, r.PathValue("environment"), strings.TrimSpace(r.PathValue("scriptId")), actor.ID, OpsScriptRevokeRequest{Revision: revision, Comment: comment})
 	writeScriptResult(w, r, tx, actor.ID, "ops.script.revoke", http.StatusOK, rec, err)
 }
 

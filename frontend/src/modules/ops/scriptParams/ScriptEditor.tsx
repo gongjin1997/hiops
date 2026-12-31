@@ -98,14 +98,16 @@ function Editor({
     original.content !== content
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => pending.current?.abort(), [])
 
   const title = initial ? S.editTitle(initial.scriptName) : S.addTitle
   const changed =
-    !!initial &&
-    JSON.stringify(latest?.find((s) => s.id === initial.id)) !== JSON.stringify(initial)
+    conflict ||
+    (!!initial &&
+      JSON.stringify(latest?.find((s) => s.id === initial.id)) !== JSON.stringify(initial))
   const allowed = () => {
     const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
     return (
@@ -127,15 +129,16 @@ function Editor({
     try {
       const result = await submitScript(
         env,
-        initial?.id,
+        initial,
         {
           scriptName: name.trim(),
           scriptDesc: desc,
-          type,
+          type: scriptCodeLanguage(type),
           content,
           executeUser: account?.id ?? '',
           paramRules,
-          grade: initial?.grade ?? 'ordinary',
+          grade:
+            initial?.grade === 'danger' || initial?.grade === 'update' ? initial.grade : 'ordinary',
         },
         signal,
       )
@@ -156,6 +159,9 @@ function Editor({
       if (signal.aborted || !allowed()) return
       if (isApiError(e) && e.status === 401) {
         void navigate(loginUrl(location.pathname + location.search), { replace: true })
+      } else if (isApiError(e) && initial && e.status === 409) {
+        setConflict(true)
+        void client.invalidateQueries({ queryKey: opsKeys.scripts(env) })
       } else if (isApiError(e) && [403, 404].includes(e.status)) {
         setError(L.denied)
         void client.invalidateQueries({ queryKey: authKeys.navigation(env) })

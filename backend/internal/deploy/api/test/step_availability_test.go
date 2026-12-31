@@ -281,7 +281,10 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
 	db := h.DB
-	var script struct{ ID string }
+	var script struct {
+		ID       string
+		Revision int64
+	}
 	h.API(http.MethodPost, env+"/ops/scripts", map[string]string{
 		"scriptName": "ready", "type": "shell", "content": "echo ready",
 	}, http.StatusCreated, &script)
@@ -328,7 +331,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	stepLibrary(t, h, h.EnvID, false, true, false)
 	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now()+interval '10 minutes' WHERE environment_id=$1`, h.EnvID)
 	writeFixture(t, h.DB, `UPDATE env_integrations SET enabled=true WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID)
-	h.API(http.MethodPost, env+"/ops/scripts/"+script.ID+"/actions/revoke", nil, http.StatusOK, nil)
+	h.API(http.MethodPost, env+"/ops/scripts/"+script.ID+"/actions/revoke", map[string]int64{"revision": script.Revision}, http.StatusOK, nil)
 	d = stepLibrary(t, h, h.EnvID, true, false, true)
 	rejectDeployment(t, h, db, actions+"retry", nil, stepIssue{"steps[3].type", 3, d["script"]})
 	h.API(http.MethodPost, env+"/ops/scripts", map[string]string{

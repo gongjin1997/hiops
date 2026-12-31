@@ -288,7 +288,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	}
 	var revoked ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
-		"comment": "发现变更，撤销登记",
+		"revision": created.Revision, "comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
 	if revoked.Status != scriptread.Revoked || revoked.RevokeComment != "发现变更，撤销登记" {
 		t.Fatalf("expected revoked status, got %+v", revoked)
@@ -460,9 +460,18 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	var updated ops.ScriptRecord
 	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/ops/scripts/"+created.ID, map[string]any{
+		"revision":   created.Revision,
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho operator-updated-registered-script\n",
 		"executeUser": currentUser.Username, "grade": "ordinary",
 	}, opCookie, http.StatusOK, &updated)
+	scriptPath := "/api/v1/environments/main/ops/scripts/" + created.ID
+	identityRequest(t, h, http.MethodPut, scriptPath, map[string]any{"revision": created.Revision, "scriptName": "guard-demo", "type": "shell", "content": "echo stale"}, opCookie, http.StatusConflict, nil)
+	identityRequest(t, h, http.MethodPost, scriptPath+"/actions/revoke", map[string]any{"revision": created.Revision}, opCookie, http.StatusConflict, nil)
+	var current ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, scriptPath, nil, admin, http.StatusOK, &current)
+	if current.Revision != updated.Revision || current.Content != updated.Content || current.Status != scriptread.Approved {
+		t.Fatal("stale registration changed the stored script")
+	}
 	if updated.Status != scriptread.Approved || updated.Revision <= created.Revision {
 		t.Fatalf("Z5: expected the saved script registered with a new revision, got %+v", updated)
 	}
@@ -507,11 +516,12 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	// Re-saving a revoked script registers the edit and clears the previous revocation.
 	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
 	var revoked, restored ops.ScriptRecord
-	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
+	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"revision": updated.Revision, "comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
 	if revoked.RevokeComment != "更正内容" {
 		t.Fatalf("missing revoke reason: %+v", revoked)
 	}
 	identityRequest(t, h, http.MethodPut, scriptURL, map[string]any{
+		"revision":   revoked.Revision,
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho registered-again\n",
 		"executeUser": currentUser.Username, "grade": "ordinary"}, opCookie, http.StatusOK, &restored)
 	if restored.Status != scriptread.Approved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {

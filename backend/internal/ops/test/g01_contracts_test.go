@@ -48,8 +48,8 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}/node-status")
-	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
-	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", false)
+	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptUpdateRequest", true, "scriptName", "type", "content", "revision")
+	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", true, "revision")
 	props := doc.Request("POST /environments/{environment}/ops/scripts/precheck", "OpsScriptPrecheckRequest", true, "scriptId", "targetHosts")
 	if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
 		t.Fatalf("unexpected script precheck fields: %+v", props)
@@ -83,7 +83,11 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 	}{
 		{http.MethodPost, revoke, `{"comment":`, 400},
 		{http.MethodPost, revoke, `{} {}`, 400},
-		{http.MethodPost, revoke, `{"comment":false}`, 422},
+		{http.MethodPost, revoke, `{"revision":1,"comment":false}`, 422},
+		{http.MethodPost, revoke, `{"comment":"reload"}`, 422},
+		{http.MethodPost, revoke, `{"revision":1,"revision":2}`, 422},
+		{http.MethodPost, revoke, `{"revision":-1}`, 422},
+		{http.MethodPut, base + "/script-1", `{"scriptName":"demo","type":"shell","content":"echo ok"}`, 422},
 		{http.MethodPost, revoke, `{"comment":null}`, 422},
 		{http.MethodPost, revoke, `{"comment":"first","comment":"second"}`, 422},
 		{http.MethodPost, revoke, `{"reason":"other"}`, 422},

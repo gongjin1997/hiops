@@ -36,7 +36,14 @@ const draft = {
   paramRules: { role: '[ab]' },
   executeUser: 'bound',
 }
-const row = { id: 'id + 1', envId: 'main', sha256: 'a'.repeat(64), status: 'approved', ...draft }
+const row = {
+  id: 'id + 1',
+  revision: 7,
+  envId: 'main',
+  sha256: 'a'.repeat(64),
+  status: 'approved',
+  ...draft,
+}
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name)
 const fill = (name: string, v: string) => fireEvent.change(field(name), { target: { value: v } })
@@ -65,6 +72,10 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
       if (p === path || p === lab)
         return Response.json({ items: [{ ...entry, content: undefined }] })
       if (p === (p.startsWith(lab) ? lab : path) + '/id%20%2B%201') return Response.json(entry)
+    }
+    if (init.method === 'POST' && p === path + '/id%20%2B%201/actions/revoke') {
+      writes.push({ method: init.method, path: p, body: JSON.parse(String(init.body)) })
+      return Response.json({ ...current, status: 'revoked' })
     }
     if (
       (init.method === 'POST' && p === path) ||
@@ -168,7 +179,7 @@ it.each(['ordinary', 'danger', 'update'])(
       {
         method: 'PUT',
         path: path + '/id%20%2B%201',
-        body: { ...draft, grade, scriptDesc: 'changed' },
+        body: { ...draft, revision: 7, grade, scriptDesc: 'changed' },
       },
     ])
   },
@@ -329,4 +340,31 @@ it('登记刷新时保留草稿但禁止覆盖其他人的修改', async () => {
   )
   save()
   expect(writes).toEqual([])
+})
+
+it('保存时收到登记冲突，草稿仍可核对且不能重复覆盖', async () => {
+  const { writes } = mount({}, rights, async () =>
+    Response.json({ message: 'update' }, { status: 409 }),
+  )
+  await edit()
+  fill(S.content, '# unsaved')
+  save()
+  await screen.findByText(L.changed)
+  expect(field(S.content).value).toBe('# unsaved')
+  save()
+  expect(writes).toHaveLength(1)
+})
+
+it('停用时提交列表中的登记修订号', async () => {
+  const { writes } = mount()
+  await screen.findByText(row.scriptName)
+  await click(msg.common.more)
+  fireEvent.click(await screen.findByText(S.revoke))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: S.revoke }))
+  await waitFor(() =>
+    expect(writes).toEqual([
+      { method: 'POST', path: path + '/id%20%2B%201/actions/revoke', body: { revision: 7 } },
+    ]),
+  )
 })

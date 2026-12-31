@@ -53,8 +53,7 @@ type ScriptSummary struct {
 	UpdatedAt      string            `json:"updatedAt,omitempty"`
 }
 
-// OpsScriptMutationRequest is the request payload for POST /ops/scripts and
-// PUT /ops/scripts/{scriptId} (P5-24 G01/G05).
+// OpsScriptMutationRequest holds editable registration fields.
 type OpsScriptMutationRequest struct {
 	Name        string            `json:"scriptName" label:"脚本名称" desc:"1 至 32 位中文、字母、数字或 . _ -" required:"true" minLength:"1" maxLength:"32"`
 	Description string            `json:"scriptDesc" label:"脚本说明" desc:"脚本用途与备注说明"`
@@ -240,15 +239,38 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in Ops
 	if fe := in.Normalize(); fe.Any() {
 		return ScriptRecord{}, BasicInvalid(fe.Error())
 	}
-	return saveScriptTx(ctx, tx, envID, "", actor, in)
+	return saveScriptTx(ctx, tx, envID, "", actor, OpsScriptUpdateRequest{OpsScriptMutationRequest: in})
+}
+
+// The lock serializes edits with product registrations. Read the specific
+// script revision after taking it: changes to other scripts don't invalidate a draft.
+func lockScriptRevision(ctx context.Context, tx *sql.Tx, env, id string, revision int64) (string, error) {
+	if err := store.LockScripts(ctx, tx, env, false); err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", nil
+	}
+	var status string
+	var current int64
+	err := tx.QueryRowContext(ctx, `SELECT script_status,registry_revision FROM ops_scripts WHERE environment_id=$1 AND id=$2 FOR UPDATE`, env, id).Scan(&status, &current)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
+	case err != nil:
+		return "", err
+	case current != revision:
+		return "", &httpx.ReleaseError{Status: 409, Message: "脚本登记已被修改，请刷新后重新核对"}
+	}
+	return status, nil
 }
 
 // saveScriptTx registers normalized input on both create and update.
-func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
+func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptUpdateRequest) (ScriptRecord, error) {
 	if err := CheckBasicScriptRules(ctx, tx, envID, in.Content); err != nil {
 		return ScriptRecord{}, err
 	}
-	if err := store.LockScripts(ctx, tx, envID, false); err != nil {
+	if _, err := lockScriptRevision(ctx, tx, envID, id, in.Revision); err != nil {
 		return ScriptRecord{}, err
 	}
 	var duplicate bool
@@ -282,16 +304,13 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	return scriptRow(envID, row)
 }
 
-func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment string) (ScriptRecord, error) {
-	if err := store.LockScripts(ctx, tx, envID, false); err != nil {
-		return ScriptRecord{}, err
-	}
-	rec, err := GetScriptTx(ctx, tx, envID, id)
+func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptRevokeRequest) (ScriptRecord, error) {
+	status, err := lockScriptRevision(ctx, tx, envID, id, in.Revision)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
-	if rec.Status != scriptread.Approved {
-		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + rec.StatusLabel + "）")
+	if status != scriptread.Approved {
+		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + scriptread.StatusLabel(status) + "）")
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
@@ -300,7 +319,7 @@ func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment s
 	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
  SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
      registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
- WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, scriptread.Revoked, actor, strings.TrimSpace(comment), rev)
+ WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, scriptread.Revoked, actor, strings.TrimSpace(in.Comment), rev)
 	return scriptRow(envID, row)
 }
 

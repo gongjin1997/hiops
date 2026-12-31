@@ -93,7 +93,7 @@ function Registry({
   const [viewing, setViewing] = useState<string>()
   const viewed = query.isError ? undefined : query.data?.find((r) => r.id === viewing)
 
-  const revoke = useAction((id: string) => revokeOpsScript(env, id), {
+  const revoke = useAction((script: OpsScript) => revokeOpsScript(env, script), {
     invalidate: [opsKeys.scripts(env)],
     success: S.revoked,
   })
@@ -176,7 +176,7 @@ function Registry({
                       content: S.revokeBody,
                       okText: S.revoke,
                       danger: true,
-                      onOk: () => revoke.mutateAsync(r.id),
+                      onOk: () => revoke.mutateAsync(r),
                     }),
                 }
               : false,

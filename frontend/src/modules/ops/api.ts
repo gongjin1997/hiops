@@ -12,6 +12,9 @@ import type {
   FileDispatchRequest,
   OpsCommandRequest,
   OpsScriptPrecheckRequest,
+  OpsScriptMutationRequest,
+  OpsScriptUpdateRequest,
+  OpsScriptRevokeRequest,
   Run as KernelRun,
   ScriptPrecheckResult,
   ScriptRecord,
@@ -167,34 +170,32 @@ export const executeKernelAction = (
 
 export type { OpsScript }
 
-export interface OpsScriptInput {
-  scriptName: string
-  scriptDesc: string
-  type: string
-  content: string
-  executeUser: string
-  grade: string
-  paramRules: Record<string, string>
-}
+export type OpsScriptInput = Required<OpsScriptMutationRequest>
 
 export function submitScript(
   env: string,
-  id: string | undefined,
+  initial: OpsScript | undefined,
   input: OpsScriptInput,
   signal: AbortSignal,
 ) {
   const path = envApi(env, '/ops/scripts')
-  return id
-    ? api.put<ScriptRecord>(path + '/' + enc(id), input, {
-        signal,
-        expectedStatus: 200,
-        skipAuthRedirect: true,
-      })
+  return initial
+    ? api.put<ScriptRecord>(
+        path + '/' + enc(initial.id),
+        { ...input, revision: initial.revision } satisfies OpsScriptUpdateRequest,
+        {
+          signal,
+          expectedStatus: 200,
+          skipAuthRedirect: true,
+        },
+      )
     : api.post<ScriptRecord>(path, input, { signal, expectedStatus: 201, skipAuthRedirect: true })
 }
 
-export const revokeOpsScript = (env: string, id: string, comment = '') =>
-  api.post<ScriptRecord>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment })
+export const revokeOpsScript = (env: string, { id, revision }: OpsScript) =>
+  api.post<ScriptRecord>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), {
+    revision,
+  } satisfies OpsScriptRevokeRequest)
 
 export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =>
   api.post<ScriptPrecheckResult>(envApi(env, '/ops/scripts/precheck'), body)

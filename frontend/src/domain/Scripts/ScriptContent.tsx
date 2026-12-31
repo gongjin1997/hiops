@@ -1,13 +1,13 @@
 import type { ScriptSummary } from '@/api/schema'
 import { useState } from 'react'
-import { CodeViewer, type CodeLanguage } from '@/domain/Code/Code'
+import { CodeViewer } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import { Button, Drawer, Hint, Notice } from '@/kit'
 import { useScriptContent } from './registry'
 import L from './messages.json'
 
 /** 将后端脚本类型映射为 CodeEditor 语言标识（仅限 shell / python）。 */
-export function scriptCodeLanguage(type?: string): CodeLanguage {
+export function scriptCodeLanguage(type?: string): 'shell' | 'python' {
   const t = (type ?? '').toLowerCase()
   if (t.includes('py')) return 'python'
   return 'shell'

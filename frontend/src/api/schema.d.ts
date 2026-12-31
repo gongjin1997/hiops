@@ -2613,6 +2613,18 @@ export interface OpsScriptPrecheckRequest {
 
 export interface OpsScriptRevokeRequest {
   comment?: string;
+  revision: number;
+}
+
+export interface OpsScriptUpdateRequest {
+  content: string;
+  executeUser?: string;
+  grade?: "ordinary" | "danger" | "update";
+  paramRules?: Record<string, string>;
+  revision: number;
+  scriptDesc?: string;
+  scriptName: string;
+  type: "shell" | "python";
 }
 
 export interface OutsideDependency {
