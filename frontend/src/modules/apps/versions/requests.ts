@@ -31,16 +31,15 @@ export const versionHref = (env: string, id: string, version: string, revision?:
       enc(version) +
       (revision === undefined ? '' : '/revisions/' + enc(revision)),
   )
-export const deployHref = (env: string, id: string, version: string, templateKind?: 'group') =>
-  envHref(
-    env,
-    'apps/records/new?' +
-      new URLSearchParams({
-        templateId: id,
-        templateVersion: version,
-        ...(templateKind ? { templateKind } : {}),
-      }),
-  )
+export type TemplateChoice = { id: string; version: string; kind?: 'group'; revision?: string }
+export const deploymentQuery = ({ id, version, kind, revision }: TemplateChoice) => ({
+  templateId: id,
+  templateVersion: version,
+  ...(kind ? { templateKind: kind } : {}),
+  ...(revision ? { sourceRevision: revision } : {}),
+})
+export const deployHref = (env: string, choice: TemplateChoice) =>
+  envHref(env, 'apps/records/new?' + new URLSearchParams(deploymentQuery(choice)))
 
 export function validVersion(value: string) {
   return (

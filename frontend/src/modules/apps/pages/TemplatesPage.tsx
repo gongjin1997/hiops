@@ -158,7 +158,7 @@ function Templates({ env }: { env: string }) {
               r.runnable && {
                 key: 'dep',
                 label: T.deploy,
-                onClick: () => navigate(deployHref(env, r.id, r.version)),
+                onClick: () => navigate(deployHref(env, r)),
               },
             canWrite && { key: 'saveAs', label: T.saveAs, onClick: () => openSaveAs(r) },
             { key: 'exp', label: T.export, onClick: () => setExportTarget(r) },

@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import type { DeployTemplateListItem, RunGroupSummary } from '@/api/schema'
+import type { TemplateChoice } from '../versions/requests'
 import { useDeployPage } from '../api'
 import M from './messages.json'
 import {
@@ -19,8 +20,6 @@ import {
 } from '@/kit'
 
 const T = msg.apps.templates
-
-export type TemplateChoice = { id: string; version: string; kind?: 'group' }
 
 export function TemplatePicker({
   env,
@@ -80,7 +79,7 @@ export function TemplatePicker({
           size="sm"
           disabled={t.id === active}
           aria-label={M.select + ' ' + t.name}
-          onClick={() => apply({ id: t.id, version: t.version, kind })}
+          onClick={() => apply({ id: t.id, version: t.version, kind, revision: t.revision })}
         >
           {t.id === active ? M.selected : M.select}
         </Button>

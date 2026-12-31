@@ -76,7 +76,7 @@ it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板�
   expect(at()).toBe('apps/records/new')
   await pick('网关')
   await screen.findByText('b-v2')
-  expect(at()).toBe('apps/records/new?templateId=b&templateVersion=v2')
+  expect(at()).toBe('apps/records/new?templateId=b&templateVersion=v2&sourceRevision=bv2')
 })
 
 it('组合模板：两个成员可以用同一个模板的不同版本，只保存模板和版本号', async () => {
@@ -163,5 +163,40 @@ it('在新建部署直接选择组合模板，同编号的单模板不会被误�
   fireEvent.click(await box.findByRole('button', { name: M.select + ' ' + g.name }))
   expect(await screen.findByRole('img', { name: /组合模板编排图/ })).toBeTruthy()
   expect(screen.queryByText('a-v2')).toBeNull()
-  expect(at()).toBe('apps/records/new?templateId=a&templateVersion=v2&templateKind=group')
+  expect(at()).toBe(
+    'apps/records/new?templateId=a&templateVersion=v2&templateKind=group&sourceRevision=r',
+  )
+})
+
+it('组合定义的修订不同于成员解析后的部署修订，重新核对后使用最新定义', async () => {
+  const g = { id: 'g', name: '准备阶段', version: 'v2', revision: 'group-new', memberCount: 1 }
+  const { at } = mount(
+    'apps/records/new?templateId=g&templateVersion=v2&templateKind=group&sourceRevision=group-old',
+    {
+      '/deploy/run-groups/g/versions': { ...versions('g'), revision: g.revision },
+      '/deploy/run-groups/g': {
+        ...g,
+        members: [{ key: 'm', templateId: 'b', templateVersion: 'v1' }],
+        deployment: {
+          revision: 'resolved-members',
+          members: [
+            {
+              key: 'm',
+              templateId: 'b',
+              templateName: '网关',
+              templateVersion: 'v1',
+              templateRevision: 'b1',
+            },
+          ],
+          steps: [{ key: 'm:start', type: 'startStep', name: '准备数据库' }],
+          parameters: [],
+          parameterMembers: {},
+        },
+      },
+    },
+  )
+  await screen.findByText(M.changed)
+  fireEvent.click(await screen.findByRole('button', { name: M.loadRevision }))
+  expect(await screen.findByRole('img', { name: /组合模板编排图/ })).toBeTruthy()
+  expect(at()).toContain('sourceRevision=group-new')
 })

@@ -29,7 +29,7 @@ import {
 
 type Versions = ReturnType<typeof useVersions>
 export type VersionChoices = Pick<Versions, 'isFetching' | 'isError'> & {
-  data?: { items: { version: string; current: boolean }[] }
+  data?: { revision?: string; items: { version: string; current: boolean; revision?: string }[] }
 }
 const T = msg.apps.templates
 /** 模板版本下拉。放在卡片头、页签栏里时按内容定宽（block 不写）；放在表单字段里写 block，和别的输入框一样撑满所在的列。 */

@@ -24,12 +24,11 @@ import { useStackSources } from '../stackSources/useStackSources'
 import { displayRows, sourceName } from '../stackSources/model'
 import S from '../stackSources/messages.json'
 import { StackTemplateCard } from '../templatePicker/StackTemplateCard'
-import type { TemplateChoice } from '../templatePicker/TemplatePicker'
 import M from '../templatePicker/messages.json'
 import { useStackChoice, useStackDefinition } from '../stackSources/choice'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { deploymentGraph } from '../groupGraph'
-import { runnable, versionHref, validVersion } from '../versions/requests'
+import { runnable, versionHref, validVersion, type TemplateChoice } from '../versions/requests'
 import L from '../versions/messages.json'
 import { fixPath, hostAction, stepType } from '../hostOperations/declarations'
 import { stepBlocked } from '../hostOperations/validate'
@@ -92,7 +91,9 @@ type StackProps = { env: string; permissions: string[] }
 function StackForm(props: StackProps) {
   const choice = useStackChoice(props.env)
   return (
-    <ConfirmProvider key={JSON.stringify([choice.kind, choice.templateId, choice.version])}>
+    <ConfirmProvider
+      key={JSON.stringify([choice.kind, choice.templateId, choice.version, choice.revision])}
+    >
       <StackRequest {...props} choice={choice} />
     </ConfirmProvider>
   )
@@ -107,6 +108,7 @@ function StackRequest({
     kind,
     templateId,
     version,
+    revision,
     list,
     select,
     name: [name, setName],
@@ -124,7 +126,7 @@ function StackRequest({
   const [dropped, setDropped] = useState(false)
   const [tried, setTried] = useState(false)
 
-  const { detail, template, deployment, invalid } = useStackDefinition(env, choice)
+  const { detail, template, deployment, invalid, replacement } = useStackDefinition(env, choice)
   const columns = useMemo(
     () => deployment && template && deploymentGraph(deployment),
     [deployment, template],
@@ -223,7 +225,13 @@ function StackRequest({
   }, [env, navigate, savedId])
 
   const changeTemplate = async (choice: TemplateChoice) => {
-    if (kind === choice.kind && templateId === choice.id && version === choice.version) return
+    if (
+      kind === choice.kind &&
+      templateId === choice.id &&
+      version === choice.version &&
+      revision === choice.revision
+    )
+      return
     if (
       dirty &&
       !(await confirm({
@@ -397,7 +405,24 @@ function StackRequest({
               change={(choice) => void changeTemplate(choice)}
             />
           </Field>
-          {invalid && <Notice type="error">{invalid}</Notice>}
+          {invalid && (
+            <Notice
+              type="error"
+              action={
+                replacement && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void changeTemplate(replacement)}
+                  >
+                    {M.loadRevision}
+                  </Button>
+                )
+              }
+            >
+              {invalid}
+            </Notice>
+          )}
           {deployment?.issues?.length ? (
             <Notice type="error">{deployment.issues.join(msg.common.listSep)}</Notice>
           ) : null}

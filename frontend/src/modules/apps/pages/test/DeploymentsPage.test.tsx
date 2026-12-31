@@ -115,7 +115,11 @@ it('生产环境重试要输入环境名', async () => {
 it('再次部署带着原来的模板和版本去新建页', async () => {
   const { at } = mount()
   fireEvent.click((await row('成功的')).getByRole('button', { name: S.deployAgain }))
-  await waitFor(() => expect(at()).toBe('apps/records/new?templateId=tpl-1&templateVersion=1.0.0'))
+  await waitFor(() =>
+    expect(at()).toBe(
+      'apps/records/new?templateId=tpl-1&templateVersion=1.0.0&sourceRevision=' + 'a'.repeat(32),
+    ),
+  )
 })
 it('再次部署组合时预选原组合及版本，交给新建部署重新核对', async () => {
   const { at } = mount({

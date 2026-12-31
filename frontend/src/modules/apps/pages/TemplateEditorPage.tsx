@@ -29,7 +29,13 @@ import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import { ParameterFields } from '../sections/ParameterFields'
 import { parameterError } from '../parameters'
 import P from '../parameterMessages.json'
-import { createVersion, deleteVersion, versionHref } from '../versions/requests'
+import {
+  createVersion,
+  deleteVersion,
+  deployHref,
+  runnable,
+  versionHref,
+} from '../versions/requests'
 import { downloadTemplate, previewTemplate } from '../exportFile'
 import { useTemplate } from '../versions/editor'
 import I from '../exportFileMessages.json'
@@ -373,6 +379,16 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       ? save.error.fieldErrors.find((f) => f.field === key)?.message
       : undefined
   // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md「按钮」，D45）
+  const selected = query.data
+  const ready =
+    selected &&
+    !dirty &&
+    !query.frozen &&
+    !query.stale &&
+    query.expectedRevision &&
+    !query.list.error &&
+    perms.has('deploy.stack:execute') &&
+    runnable(selected.steps)
   const opsFooter = tab === 'ops' && !isNew
   return (
     <Panel
@@ -420,6 +436,15 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <Button variant="outline" onClick={() => navigate(envHref(env, 'apps/templates'))}>
             {E.back}
           </Button>
+          {ready && !opsFooter && (
+            <Button
+              variant="outline"
+              disabled={busy || query.list.isFetching}
+              onClick={() => navigate(deployHref(env, selected))}
+            >
+              {L.deploy}
+            </Button>
+          )}
           {opsFooter
             ? (!opsLocked || ops.dirty) &&
               ops.query.isSuccess && (

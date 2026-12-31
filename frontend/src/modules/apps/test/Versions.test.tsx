@@ -10,6 +10,8 @@ import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { appsKeys } from '../api'
 import L from '../versions/messages.json'
+import Picker from '../templatePicker/messages.json'
+import Param from '../parameterMessages.json'
 import { FormNavigation } from '@/kit'
 
 const root = '/console/env/a/apps/'
@@ -433,6 +435,9 @@ it('建栈按所选版本读取参数，防连点，网络不明时同意图复�
 })
 it.each([
   'templateVersion=',
+  'sourceRevision=r',
+  'templateVersion=v1&sourceRevision=',
+  'templateVersion=v1&sourceRevision=r&sourceRevision=r2',
   'templateVersion=v1&templateVersion=v2',
   'templateId=t&templateVersion=v1',
 ])('建栈版本选择有歧义时拒绝自动套用 %s', async (search) => {
@@ -843,4 +848,52 @@ it('没有模板写权限时版本行只有查看和导出', async () => {
   expect(row.getByRole('button', { name: '查看' })).toBeTruthy()
   expect(row.getByRole('button', { name: '导出' })).toBeTruthy()
   expect(row.queryByRole('button', { name: /更多/ })).toBeNull()
+})
+
+it('从保存过的模板直接进入部署，保留所选修订，只在表单确认后执行', async () => {
+  const { router } = mount()
+  await click(L.deploy)
+  await field(current.version)
+  expect(router.state.location.search).toBe(
+    '?templateId=t&templateVersion=v2&sourceRevision=rev-read',
+  )
+  expect(writes()).toEqual([])
+})
+it('修改未保存的步骤不能跳过保存直接部署', async () => {
+  mount()
+  change(await field(current.name), '未保存')
+  expect(screen.queryByRole('button', { name: L.deploy })).toBeNull()
+})
+it('所选版本被别人改过时必须先读取新修订，不能按有变化的内容直接执行', async () => {
+  const { router } = mount('records/new?templateId=t&templateVersion=v2&sourceRevision=before')
+  await screen.findByText(Picker.changed)
+  expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByText(current.steps[0].name)).toBeNull()
+  await click(Picker.loadRevision)
+  await field(current.version)
+  expect(router.state.location.search).toContain('sourceRevision=rev-read')
+  expect(writes()).toEqual([])
+})
+
+it('刷新时所选修订已变化，先确认再清除手填值和切换修订', async () => {
+  let modified = false
+  const { router } = mount(
+    'records/new?templateId=t&templateVersion=v2&sourceRevision=rev-read',
+    (r) =>
+      modified && r.path === tpl + '/versions/v2'
+        ? json({ ...current, revision: 'rev-changed' })
+        : undefined,
+  )
+  change(await field('v2'), '手工设置')
+  modified = true
+  await click(Param.refresh)
+  await screen.findByText(Picker.changed)
+  await click(Picker.loadRevision)
+  const d = within(await screen.findByRole('dialog'))
+  expect(d.getByText(Param.replace)).toBeTruthy()
+  expect(router.state.location.search).toContain('sourceRevision=rev-read')
+  fireEvent.click(d.getByRole('button', { name: Param.switchTemplate }))
+  await field('v2')
+  expect(router.state.location.search).toContain('sourceRevision=rev-changed')
+  expect(writes()).toEqual([])
 })

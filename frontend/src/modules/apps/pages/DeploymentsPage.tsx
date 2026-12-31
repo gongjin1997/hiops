@@ -103,12 +103,12 @@ function DeploymentList({ s }: { s: Access }) {
                   label: S.deployAgain,
                   onClick: () =>
                     navigate(
-                      deployHref(
-                        env,
-                        r.sourceId,
-                        r.sourceVersion,
-                        r.kind === 'run-group' ? 'group' : undefined,
-                      ),
+                      deployHref(env, {
+                        id: r.sourceId,
+                        version: r.sourceVersion,
+                        revision: r.kind === 'template' ? r.sourceRevision : undefined,
+                        kind: r.kind === 'run-group' ? 'group' : undefined,
+                      }),
                     ),
                 }
               : false,

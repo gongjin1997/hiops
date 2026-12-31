@@ -106,7 +106,7 @@ function RunGroups({ env }: { env: string }) {
             canExec && {
               key: 'exec',
               label: T.deploy,
-              onClick: () => navigate(deployHref(env, group.id, group.version, 'group')),
+              onClick: () => navigate(deployHref(env, { ...group, kind: 'group' })),
             },
             canWrite && {
               key: 'edit',
