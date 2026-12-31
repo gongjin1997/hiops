@@ -595,7 +595,7 @@ async function checkAccount(page, userPage, users) {
   passwords.add(issued.temporaryPassword);
   assert.equal(issued.account.username, username);
   assert.equal(issued.account.isAdmin, false);
-  const dialog = named(page, "dialog", "前端验收用户 的临时密码");
+  const dialog = named(page, "dialog", "临时密码 · 前端验收用户");
   const secret = dialog.getByLabel("一次性凭证", { exact: true });
   const temporary = (await secret.inputValue()).trim();
   passwords.add(temporary);
