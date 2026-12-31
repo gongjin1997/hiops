@@ -209,7 +209,15 @@ function Overlays() {
         />
       </Drawer>
       <EditorSample />
-      <Button variant="outline" onClick={() => void toast.success(O.saved)}>
+      <Button
+        variant="outline"
+        onClick={() =>
+          toast.success({
+            content: O.saved,
+            action: { label: T.buttons.ghost, onClick: () => setOpen('modal') },
+          })
+        }
+      >
         {O.toast}
       </Button>
       <Modal

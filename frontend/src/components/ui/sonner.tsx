@@ -12,7 +12,7 @@ export function Toaster() {
       toastOptions={{
         classNames: {
           toast:
-            'group !rounded-lg !border !border-border !bg-popover !text-foreground !shadow-pop !text-sm !font-sans',
+            'group !rounded-lg !border !border-border !bg-popover !text-foreground !shadow-pop !text-sm !font-sans data-[removed=true]:pointer-events-none',
           description: '!text-muted-foreground',
           actionButton: '!bg-primary !text-primary-foreground hover:!bg-primary-hover',
           cancelButton: '!bg-fill !text-foreground hover:!bg-fill-hover',

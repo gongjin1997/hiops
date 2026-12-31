@@ -176,6 +176,36 @@ async function assertLayoutInvariants(page, label, width = 240) {
   );
 }
 
+async function checkToastExit(page) {
+  await named(page, "button", "提示条").click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "已保存" });
+  const view = named(toast, "button", "查看");
+  await view.waitFor();
+  // 退出动画很短，在状态改变的同一帧核对提示和透明伪元素，不依赖固定延时。
+  const observed = await toast.evaluateHandle((el) => {
+    const state = { active: getComputedStyle(el).pointerEvents };
+    const observer = new MutationObserver(() => {
+      if (el.dataset.removed !== "true") return;
+      state.exiting = getComputedStyle(el).pointerEvents;
+      state.overlay = getComputedStyle(el, "::before").pointerEvents;
+      observer.disconnect();
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ["data-removed"] });
+    return state;
+  });
+  try {
+    await view.click();
+    const dialog = named(page, "dialog", "对话框");
+    await dialog.waitFor();
+    await toast.waitFor({ state: "detached" });
+    assert.deepEqual(await observed.jsonValue(), { active: "auto", exiting: "none", overlay: "none" });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  } finally {
+    await observed.dispose();
+  }
+}
+
 async function assertPage(page, entry, environment) {
   const { href, crumbs, role, marker, altRole, altMarker, section } = entry;
   await page.waitForURL((u) => u.pathname === href);
@@ -753,6 +783,7 @@ async function main() {
       if (entry.shot && entry !== home && entry !== byKey["assets.hosts"]) await maybeShot(page, entry.shot);
       await page.setViewportSize(compact);
       await assertLayoutInvariants(page, `${entry.href} 1280x720`);
+      if (entry.href === "/console/components") await checkToastExit(page);
       await page.setViewportSize(desktop);
     }
     await page.setViewportSize(compact);

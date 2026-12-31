@@ -1,1 +1,0 @@
-import{a as t,g as p,aB as a}from"./index-fb53bd2c.js";const y=e=>[e,"apps","step-types"],o=e=>t({queryKey:y(e),queryFn:({signal:s})=>p.get(a(e,"/deploy/step-types"),{signal:s}),select:s=>s.items,staleTime:0,gcTime:0,retry:!1,refetchOnWindowFocus:!1});export{y as s,o as u};
