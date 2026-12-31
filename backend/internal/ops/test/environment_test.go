@@ -25,8 +25,12 @@ func TestSharedSchemaJobLifecyclePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		testkit.ExecEnv(t, db, env,
+			`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,script_status,registry_revision)
+ VALUES ($1,'script','install','shell',$1,encode(sha256(convert_to($1::text,'UTF8')),'hex'),$1,'approved',1)`,
 			`INSERT INTO ops_jobs(environment_id,id,name,kind,requester,request_key,fingerprint,parameters,deadline)
-   VALUES($1,'job','install','runscript','operator','same','fp',jsonb_build_object('user',$1::text),now()+interval '10 minutes')`,
+   SELECT $1,'job','install','runscript','operator','same','fp',
+ jsonb_build_object('user',execute_user,'scriptId',id,'scriptType',type,'scriptRevision',registry_revision,'scriptDigest',sha256),now()+interval '10 minutes'
+ FROM ops_scripts WHERE environment_id=$1 AND id='script'`,
 			`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
    SELECT environment_id,'target','job',id,name,address,token_hash,'queued' FROM node_agents WHERE environment_id=$1`,
 			`INSERT INTO ops_job_logs(environment_id,id,job,running_log) VALUES($1,'log','job','[]')`)
@@ -57,7 +61,7 @@ func TestSharedSchemaJobLifecyclePostgres(t *testing.T) {
 		}
 	}
 	var claim struct{ Work agentproto.OperationWork }
-	if json.Unmarshal(post("east", "claim", "", ""), &claim) != nil || claim.Work.Environment != "east" || claim.Work.ID != "target" || claim.Work.User != "east" || claim.Work.Lease == "" {
+	if json.Unmarshal(post("east", "claim", "", ""), &claim) != nil || claim.Work.Environment != "east" || claim.Work.ID != "target" || claim.Work.User != "east" || claim.Work.ScriptDigest != agentproto.ScriptContentDigest("east") || claim.Work.Lease == "" {
 		t.Fatal("job not claimed in its environment")
 	}
 	check("east", "running", "running", "")
