@@ -14,8 +14,8 @@ import (
 // P6-04：服务目录 › 现网实例按需读集群里的运行规格。没登记集群 422，类型、名称、命名空间不合规则 422，
 // 集群里没有这个工作负载 404，Deployment 和 StatefulSet 都能读回副本数、镜像和第一个容器的资源规格。
 func TestLiveWorkloadSpecValidationNotFoundAndReadPostgres(t *testing.T) {
-	fake := newFakeK8sServer("live-spec-token")
-	defer fake.close()
+	fake := sampleproduct.NewKubernetes("live-spec-token")
+	defer fake.Close()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	url := func(name, query string) string {
@@ -54,7 +54,7 @@ users:
   - name: reader
     user:
       token: live-spec-token
-`, fake.srv.URL)
+`, fake.URL())
 	resp, body := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true, "config": map[string]any{"rolloutTimeoutSeconds": 30},
 		"credentials": map[string]any{"kubeconfig": kubeconfig},
@@ -88,10 +88,8 @@ users:
 			"status": map[string]any{"readyReplicas": ready},
 		}
 	}
-	fake.mu.Lock()
-	fake.objects["Deployment/sample-erp/api"] = workload("Deployment", "sample-erp", "api", 3, 2)
-	fake.objects["StatefulSet/data/db.main"] = workload("StatefulSet", "data", "db.main", 2, 2)
-	fake.mu.Unlock()
+	fake.SetObject("Deployment/sample-erp/api", workload("Deployment", "sample-erp", "api", 3, 2))
+	fake.SetObject("StatefulSet/data/db.main", workload("StatefulSet", "data", "db.main", 2, 2))
 
 	var live k8s.LiveWorkloadSpec
 	if err := json.Unmarshal(expect(url("api", ""), http.StatusOK), &live); err != nil {

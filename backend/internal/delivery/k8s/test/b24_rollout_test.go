@@ -72,9 +72,9 @@ func newRolloutHarness(t *testing.T, serverURL string) *sampleproduct.ClusterHar
 // timer after the last PATCH. Advance each deadline separately, without sleeps.
 func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("test-only")
-	defer fake.close()
-	h := newRolloutHarness(t, fake.srv.URL)
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
+	h := newRolloutHarness(t, fake.URL())
 	svc := h.Server.Execution
 	executor, ok := svc.Registry.Get("containerDeploy")
 	if !ok {
@@ -96,7 +96,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 
 	probe := &observedRollout{StepExecutor: executor}
 	svc.Registry.MustRegister(probe)
-	fake.setStallName("web-a", true)
+	fake.SetStallName("web-a", true)
 	v2 := strings.Replace(manifestV1, "ver: v1", "ver: v2", 1) + "---\napiVersion: v1\nkind: Secret\nmetadata: {name: web-a-extra-v2}\n"
 	run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindDeliveryPlan, SourceRef: "proj",
 		Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: rolloutInput(t, h, v2), Policy: execution.StepPolicy{TimeoutSeconds: 3}}},
@@ -133,11 +133,11 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	}
 	checkObjects := func(version string, extra bool) {
 		t.Helper()
-		cm, ok := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+		cm, ok := fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
 		if !ok || cm["data"].(map[string]any)["ver"] != version {
 			t.Errorf("expected config %s", version)
 		}
-		if _, ok := fake.currentObject("Secret", "b24-ns", "web-a-extra-v2"); ok != extra {
+		if _, ok := fake.Object("Secret", "b24-ns", "web-a-extra-v2"); ok != extra {
 			t.Errorf("expected extra secret present=%v", extra)
 		}
 		snap, ok, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "rollout", "web-a")
@@ -272,12 +272,12 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 	for _, kind := range []string{execution.KindTemplate, execution.KindDeliveryPlan} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
-			fake := newFakeK8sServer("test-only")
-			defer fake.close()
-			h := newRolloutHarness(t, fake.srv.URL)
+			fake := sampleproduct.NewKubernetes("test-only")
+			defer fake.Close()
+			h := newRolloutHarness(t, fake.URL())
 			svc := h.Server.Execution
 			cfg, _, _ := strings.Cut(manifestV1, "---")
-			patches := fake.patches
+			patches := fake.Writes
 			managed := kind == execution.KindDeliveryPlan
 			var in map[string]any
 			if err := json.Unmarshal(rolloutInput(t, h, cfg), &in); err != nil {

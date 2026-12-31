@@ -58,8 +58,8 @@ spec:
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}
-	cluster := newFakeK8sServer("test-orders")
-	defer cluster.close()
+	cluster := sampleproduct.NewKubernetes("test-orders")
+	defer cluster.Close()
 	deliver := func(binding site.ServiceBinding, services []string) {
 		t.Helper()
 		var p workflow.Project
@@ -109,10 +109,10 @@ spec:
 		t.Fatalf("database: %d %v", value, err)
 	}
 	h.API("PUT", env+"/integrations/k8s_cluster", obj{"enabled": true, "config": obj{
-		"apiServer": cluster.srv.URL, "namespace": "orders", "rolloutTimeoutSeconds": 10,
+		"apiServer": cluster.URL(), "namespace": "orders", "rolloutTimeoutSeconds": 10,
 	}, "credentials": obj{"bearerToken": "test-orders"}}, 200, nil)
 	deliver(site.ServiceBinding{ServiceName: "api", TargetKind: "container", Replicas: 2}, []string{"api"})
-	if _, ok := cluster.currentObject("Deployment", "orders", "orders"); !ok {
+	if _, ok := cluster.Object("Deployment", "orders", "orders"); !ok {
 		t.Fatal("missing Deployment")
 	}
 	var kinds string

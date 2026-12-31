@@ -28,11 +28,11 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	h.AllowLocalOutbound()
 	envID := h.EnvID
 
-	fakeK8s := newFakeK8sServer("item4a-token")
-	defer fakeK8s.close()
+	fakeK8s := sampleproduct.NewKubernetes("item4a-token")
+	defer fakeK8s.Close()
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled":     true,
-		"config":      map[string]any{"apiServer": fakeK8s.srv.URL, "namespace": "ns-4a"},
+		"config":      map[string]any{"apiServer": fakeK8s.URL(), "namespace": "ns-4a"},
 		"credentials": map[string]any{"bearerToken": "item4a-token"},
 	}, http.StatusOK, nil)
 
@@ -144,8 +144,8 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 // PersistentVolumeClaim, ServiceAccount, HorizontalPodAutoscaler.
 func TestP520Item4bAll12AllowedKindsAndClusterScopedRejectionPostgres(t *testing.T) {
 	ctx := t.Context()
-	fakeK8s := newFakeK8sServer("all12-token")
-	defer fakeK8s.close()
+	fakeK8s := sampleproduct.NewKubernetes("all12-token")
+	defer fakeK8s.Close()
 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -154,7 +154,7 @@ func TestP520Item4bAll12AllowedKindsAndClusterScopedRejectionPostgres(t *testing
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true,
 		"config": map[string]any{
-			"apiServer":             fakeK8s.srv.URL,
+			"apiServer":             fakeK8s.URL(),
 			"namespace":             "all12-ns",
 			"imageRegistryHost":     "harbor.p520.local/apps",
 			"rolloutTimeoutSeconds": 10,
@@ -349,7 +349,7 @@ spec:
 		{"HorizontalPodAutoscaler", "all12-hpa"},
 	}
 	for _, pair := range expectedObjects {
-		obj, ok := fakeK8s.currentObject(pair[0], "all12-ns", pair[1])
+		obj, ok := fakeK8s.Object(pair[0], "all12-ns", pair[1])
 		if !ok {
 			t.Fatalf("P5-20 #4b: missing applied object %s/%s", pair[0], pair[1])
 		}
@@ -358,9 +358,7 @@ spec:
 			t.Fatalf("P5-20 #4e: %s/%s missing ownership labels: %+v", pair[0], pair[1], lbls)
 		}
 	}
-	fakeK8s.mu.Lock()
-	managers := append([]string(nil), fakeK8s.lastManagers...)
-	fakeK8s.mu.Unlock()
+	managers := fakeK8s.FieldManagers()
 	if len(managers) < 12 {
 		t.Fatalf("expected >=12 SSA PATCH calls, got %d", len(managers))
 	}
@@ -372,7 +370,7 @@ spec:
 
 	// Verify image rewrite includes env registry + version tag + @sha256 digest, replicas=3 & spec from site planning,
 	// and delivery_live_inventory.artifact_digest equals plan renderDigest.
-	dep, _ := fakeK8s.currentObject("Deployment", "all12-ns", "all12-deploy")
+	dep, _ := fakeK8s.Object("Deployment", "all12-ns", "all12-deploy")
 	rawDep, _ := json.Marshal(dep)
 	wantImg := "harbor.p520.local/apps/all12:2.0.0@sha256:" + imgDigest
 	if !strings.Contains(string(rawDep), wantImg) || !strings.Contains(string(rawDep), `"replicas":3`) || !strings.Contains(string(rawDep), `"requests":{"cpu":"600m","memory":"768Mi"}`) ||
@@ -409,7 +407,7 @@ spec:
 `
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"content": v2Manifest, "baseRevisionId": original.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
-	fakeK8s.setStallName("all12-ds", true)
+	fakeK8s.SetStallName("all12-ds", true)
 
 	projTO := reinstallProject(t, h, &pv, "p520-all12-rb", "all12")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, projTO.ID), map[string]any{}, http.StatusAccepted, nil)
@@ -417,11 +415,11 @@ spec:
 	if settledTO["status"] != workflow.StatusFailed {
 		t.Fatalf("expected failed after DaemonSet timeout, got %+v", settledTO)
 	}
-	cmRB, _ := fakeK8s.currentObject("ConfigMap", "all12-ns", "all12-cm")
+	cmRB, _ := fakeK8s.Object("ConfigMap", "all12-ns", "all12-cm")
 	if fmt.Sprint(cmRB["data"].(map[string]any)["rev"]) != "v1" {
 		t.Fatalf("expected ConfigMap rolled back to v1, got %+v", cmRB)
 	}
-	if _, still := fakeK8s.currentObject("HorizontalPodAutoscaler", "all12-ns", "all12-hpa-v2-extra"); still {
+	if _, still := fakeK8s.Object("HorizontalPodAutoscaler", "all12-ns", "all12-hpa-v2-extra"); still {
 		t.Fatalf("expected v2 extra HPA deleted on full-service rollback")
 	}
 }
@@ -432,8 +430,8 @@ spec:
 //   - 4f: Platform restart mid-rollout settles on real K8s failure/timeout with full-service rollback.
 func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("test-only")
-	defer fake.close()
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
 
 	var rejectDeploy atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -441,7 +439,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 			http.Error(w, "simulated transient apply error", http.StatusServiceUnavailable)
 			return
 		}
-		fake.serve(w, r)
+		fake.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
 
@@ -457,11 +455,11 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 		"manifestRevisionId":   revTamper.ID,
 		"expectedRenderDigest": strings.Repeat("0", 64),
 	})
-	patchBefore := fake.patches()
+	patchBefore := fake.Writes()
 	if _, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "tamper-run", StepInput: tamperIn}); err == nil || !strings.Contains(err.Error(), "不一致") {
 		t.Fatalf("P5-20 #4c: expected Dispatch to reject mismatched expectedRenderDigest, got err=%v", err)
 	}
-	patchAfter := fake.patches()
+	patchAfter := fake.Writes()
 	if patchAfter != patchBefore {
 		t.Fatalf("P5-20 #4c: Dispatch must not apply any K8s object on renderDigest mismatch (patches %d->%d)", patchBefore, patchAfter)
 	}
@@ -473,7 +471,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	if err != nil || !resFail.Done || resFail.Status != execution.StatusFailed {
 		t.Fatalf("P5-20 #4e: expected failed first install, got res=%+v err=%v", resFail, err)
 	}
-	if _, preserved := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg"); !preserved {
+	if _, preserved := fake.Object("ConfigMap", "b24-ns", "web-a-cfg"); !preserved {
 		t.Fatalf("P5-20 #4e: initial install failure must preserve submitted ConfigMap for inspection/retry")
 	}
 	rejectDeploy.Store(false)
@@ -487,7 +485,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	}
 
 	// 3. (4f) Platform restart mid-rollout settles on real K8s timeout FAILURE + full-service rollback.
-	fake.setStallName("web-a", true)
+	fake.SetStallName("web-a", true)
 	v2 := strings.Replace(manifestV1, "ver: v1", "ver: v2", 1) + "---\napiVersion: v1\nkind: Secret\nmetadata: {name: web-a-restart-extra}\n"
 	run, err := svc.CreateRun(ctx, execution.CreateRunRequest{
 		EnvID: h.EnvID, Kind: execution.KindDeliveryPlan, SourceRef: "restart-fail-proj",
@@ -505,7 +503,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := fake.currentObject("Secret", "b24-ns", "web-a-restart-extra"); !exists {
+	if _, exists := fake.Object("Secret", "b24-ns", "web-a-restart-extra"); !exists {
 		t.Fatal("expected v2 Secret applied before simulated restart")
 	}
 
@@ -535,11 +533,11 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	if gotRun.Status != execution.StatusFailed {
 		t.Fatalf("P5-20 #4f: restarted service expected failed after real K8s rollout timeout, got %s", gotRun.Status)
 	}
-	cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cm, _ := fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if fmt.Sprint(cm["data"].(map[string]any)["ver"]) != "v1" {
 		t.Fatalf("P5-20 #4f: restarted rollback did not restore ConfigMap v1: %+v", cm)
 	}
-	if _, still := fake.currentObject("Secret", "b24-ns", "web-a-restart-extra"); still {
+	if _, still := fake.Object("Secret", "b24-ns", "web-a-restart-extra"); still {
 		t.Fatalf("P5-20 #4f: restarted rollback did not delete newly added v2 Secret")
 	}
 }
@@ -550,13 +548,13 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 //     WITHOUT leaking either expected or tampered secret values into HTTP response or delivery_live_inventory_events.
 func TestP520Item4gSecretDriftRedactedAndBase64LivePostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("drift-token")
-	defer fake.close()
+	fake := sampleproduct.NewKubernetes("drift-token")
+	defer fake.Close()
 
-	h := newRolloutHarness(t, fake.srv.URL)
+	h := newRolloutHarness(t, fake.URL())
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", h.EnvID), map[string]any{
 		"enabled":     true,
-		"config":      map[string]any{"apiServer": fake.srv.URL, "namespace": "b24-ns"},
+		"config":      map[string]any{"apiServer": fake.URL(), "namespace": "b24-ns"},
 		"credentials": map[string]any{"bearerToken": "drift-token"},
 	}, http.StatusOK, nil)
 
@@ -582,7 +580,7 @@ stringData:
 	}
 
 	// Simulate real Kubernetes API server converting write-only stringData into base64 data.
-	fake.mutateObject("Secret", "b24-ns", "web-a-secret", func(doc map[string]any) {
+	fake.MutateObject("Secret", "b24-ns", "web-a-secret", func(doc map[string]any) {
 		delete(doc, "stringData")
 		doc["data"] = map[string]any{
 			"rawKey": rawSecretB64,
@@ -596,7 +594,7 @@ stringData:
 	}
 
 	// Tamper live Secret value in cluster -> drift MUST be reported with secret values redacted!
-	fake.mutateObject("Secret", "b24-ns", "web-a-secret", func(doc map[string]any) {
+	fake.MutateObject("Secret", "b24-ns", "web-a-secret", func(doc map[string]any) {
 		doc["data"].(map[string]any)["dbPass"] = base64.StdEncoding.EncodeToString([]byte(tamperedSecret))
 	})
 	rDrift, bDrift := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", h.EnvID), map[string]any{"product": "rollout", "serviceName": "web-a"})

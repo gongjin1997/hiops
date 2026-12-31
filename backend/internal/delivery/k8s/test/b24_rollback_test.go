@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"encoding/json"
+	"hiops/internal/testkit/sampleproduct"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,15 +19,15 @@ import (
 // both leave evidence that rollback is incomplete.
 func TestB24P520FailureRollbackPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("test-only")
-	defer fake.close()
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
 	var mode atomic.Value
 	mode.Store("")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _, name, _ := parseK8sResourceURL(r.URL.Path)
+		_, _, name, _ := sampleproduct.ParseK8sResourceURL(r.URL.Path)
 		fault := mode.Load().(string)
 		if r.Method == http.MethodPatch && name == "reject" {
-			fake.mutateObject("Secret", "b24-ns", "extra", func(doc map[string]any) {
+			fake.MutateObject("Secret", "b24-ns", "extra", func(doc map[string]any) {
 				m := doc["metadata"].(map[string]any)
 				m["uid"], m["resourceVersion"] = "test-id", "42"
 				if fault == k8s.LabelService || fault == k8s.LabelEnv {
@@ -53,7 +54,7 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 				t.Error("DELETE missing ownership read preconditions")
 			}
 		}
-		fake.serve(w, r)
+		fake.ServeHTTP(w, r)
 	}))
 	defer server.Close()
 	h := newRolloutHarness(t, server.URL)
@@ -77,14 +78,14 @@ kind: Service
 metadata: {name: reject}
 `
 	first := dispatch(rolloutInput(t, h, broken))
-	if _, exists := fake.currentObject("Secret", "b24-ns", "extra"); !exists || !first.Done || first.Status != execution.StatusFailed || !strings.Contains(first.Message, "apply rejected") || strings.Contains(first.Message, "已自动") {
+	if _, exists := fake.Object("Secret", "b24-ns", "extra"); !exists || !first.Done || first.Status != execution.StatusFailed || !strings.Contains(first.Message, "apply rejected") || strings.Contains(first.Message, "已自动") {
 		t.Fatalf("first installation did not preserve submitted objects: %s", first.Message)
 	}
-	fake.deleteObjectDirect("Secret", "b24-ns", "extra")
+	fake.DeleteObject("Secret", "b24-ns", "extra")
 	if res := dispatch(rolloutInput(t, h, cfg)); !res.Done || res.Status != execution.StatusSucceeded {
 		t.Fatal("cannot seed v1")
 	}
-	fake.mutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
+	fake.MutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
 		d["metadata"].(map[string]any)["annotations"] = map[string]any{"third-party": "keep"}
 	})
 	input := rolloutInput(t, h, broken)
@@ -99,14 +100,14 @@ metadata: {name: reject}
 			!strings.Contains(res.Message, "apply rejected") || !strings.Contains(res.Message, tc.detail) || strings.Contains(res.Message, "已自动") != wantRollback {
 			t.Errorf("fault=%q rolledBack=%t message=%s", tc.fault, out.RolledBack, res.Message)
 		}
-		cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+		cm, _ := fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
 		if cm["data"].(map[string]any)["ver"] != "v1" || cm["metadata"].(map[string]any)["annotations"].(map[string]any)["third-party"] != "keep" {
 			t.Errorf("fault=%q lost v1 or third-party annotation", tc.fault)
 		}
-		if _, exists := fake.currentObject("Secret", "b24-ns", "extra"); exists == wantRollback {
+		if _, exists := fake.Object("Secret", "b24-ns", "extra"); exists == wantRollback {
 			t.Errorf("fault=%q extra exists=%t", tc.fault, exists)
 		}
-		fake.deleteObjectDirect("Secret", "b24-ns", "extra")
+		fake.DeleteObject("Secret", "b24-ns", "extra")
 	}
 }
 
@@ -114,10 +115,10 @@ metadata: {name: reject}
 // snapshot is a rollback error, including when stopping an in-flight rollout.
 func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("test-only")
-	defer fake.close()
-	fake.setStall(true)
-	h := newRolloutHarness(t, fake.srv.URL)
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
+	fake.SetStall(true)
+	h := newRolloutHarness(t, fake.URL())
 	svc := h.Server.Execution
 	exec, _ := svc.Registry.Get("containerDeploy")
 	input := rolloutInput(t, h, manifestV1)
@@ -151,7 +152,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 		return got.Steps[0].Targets[0]
 	}
 	first := finish(start(), false)
-	if _, ok := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg"); !ok || first.Status != execution.StatusFailed || !strings.Contains(first.ErrorMessage, "首次安装") {
+	if _, ok := fake.Object("ConfigMap", "b24-ns", "web-a-cfg"); !ok || first.Status != execution.StatusFailed || !strings.Contains(first.ErrorMessage, "首次安装") {
 		t.Fatal("initial timeout lost the live object or the no-snapshot reason")
 	}
 	cfg, _, _ := strings.Cut(manifestV1, "---")
@@ -169,18 +170,18 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	if err := exec.Cancel(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
-	cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cm, _ := fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if cm["data"].(map[string]any)["ver"] != "v1" {
 		t.Error("unrelated cancellation rolled back the current service")
 	}
 	canceled := finish(active, true)
 	// 旧消息与最初的运行、尝试和目标均一致，但该目标已经完成。
 	stale.RunID = active.ID
-	patches := fake.patches()
-	if err := exec.Cancel(ctx, stale); err != nil || fake.patches() != patches {
+	patches := fake.Writes()
+	if err := exec.Cancel(ctx, stale); err != nil || fake.Writes() != patches {
 		t.Fatalf("repeated cancellation applied another rollback: %v", err)
 	}
-	cm, _ = fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cm, _ = fake.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	var restored k8s.ApplyResult
 	if canceled.Status != execution.StatusCancelled || json.Unmarshal(canceled.Output, &restored) != nil || !restored.RolledBack || cm["data"].(map[string]any)["ver"] != "old" {
 		t.Fatal("stop did not settle as cancelled with the previous ConfigMap")
@@ -209,7 +210,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 		}
 	}
 	// Reject snapshot persistence after readiness. It cannot be reported as success.
-	fake.setStall(false)
+	fake.SetStall(false)
 	res, q, err := dispatchRollout(t, exec, h.EnvID, "no-write", input)
 	if err != nil || res.Done {
 		t.Fatalf("dispatch: %v", err)
@@ -232,9 +233,9 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 // inventory together. The workflow has a separate inventory callback.
 func TestContainerAppliedInventoryPostgres(t *testing.T) {
 	ctx := t.Context()
-	fake := newFakeK8sServer("test-only")
-	defer fake.close()
-	h := newRolloutHarness(t, fake.srv.URL)
+	fake := sampleproduct.NewKubernetes("test-only")
+	defer fake.Close()
+	h := newRolloutHarness(t, fake.URL())
 	executor, _ := h.Server.Execution.Registry.Get("containerDeploy")
 	cfg, _, _ := strings.Cut(manifestV1, "---")
 	input := func(content, version string, managed bool) json.RawMessage {

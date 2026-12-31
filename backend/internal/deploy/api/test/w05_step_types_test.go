@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os/user"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -72,95 +70,6 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		if d.UnavailableReason == "" || d.FixPath == "" {
 			t.Fatalf("expected %q to include non-empty unavailableReason and fixPath, got %+v", wantUnavail, d)
 		}
-	}
-}
-
-type w05FakeK8s struct {
-	mu           sync.Mutex
-	token        string
-	objects      map[string]map[string]any
-	patchCount   int
-	fieldManager string
-	srv          *httptest.Server
-}
-
-func newW05FakeK8s(token string) *w05FakeK8s {
-	f := &w05FakeK8s{token: token, objects: map[string]map[string]any{}}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
-	return f
-}
-
-func (f *w05FakeK8s) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer "+f.token {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if r.URL.Path == "/version" {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"major":"1","minor":"30","gitVersion":"v1.30.4"}`))
-		return
-	}
-	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	nsIdx := slices.Index(parts, "namespaces")
-	if nsIdx < 0 || nsIdx+3 >= len(parts) {
-		http.NotFound(w, r)
-		return
-	}
-	ns, res, name := parts[nsIdx+1], parts[nsIdx+2], parts[nsIdx+3]
-	kindMap := map[string]string{"deployments": "Deployment", "configmaps": "ConfigMap", "services": "Service"}
-	kind, ok := kindMap[res]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	key := kind + "/" + ns + "/" + name
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	switch r.Method {
-	case http.MethodGet:
-		doc, exists := f.objects[key]
-		if !exists {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(doc)
-	case http.MethodPatch:
-		var incoming map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		meta, _ := incoming["metadata"].(map[string]any)
-		if meta == nil {
-			meta = map[string]any{}
-			incoming["metadata"] = meta
-		}
-		meta["name"] = name
-		meta["namespace"] = ns
-		meta["generation"] = float64(1)
-		incoming["kind"] = kind
-		if kind == "Deployment" {
-			desired := 1
-			if sp, ok := incoming["spec"].(map[string]any); ok {
-				if rep, ok := sp["replicas"].(float64); ok && rep > 0 {
-					desired = int(rep)
-				}
-			}
-			incoming["status"] = map[string]any{
-				"observedGeneration": float64(1),
-				"replicas":           desired,
-				"updatedReplicas":    desired,
-				"readyReplicas":      desired,
-			}
-		}
-		f.objects[key] = incoming
-		f.patchCount++
-		f.fieldManager = r.URL.Query().Get("fieldManager")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(incoming)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
@@ -261,8 +170,8 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	execUser := curUser.Username
 
 	const k8sToken = "w05-k8s-bearer-secret-9988"
-	fakeK8s := newW05FakeK8s(k8sToken)
-	defer fakeK8s.srv.Close()
+	fakeK8s := sampleproduct.NewKubernetes(k8sToken)
+	defer fakeK8s.Close()
 
 	// =========================================================================
 	// PART 1: Complete 18-type step library matrix & backend<->frontend contract
@@ -287,7 +196,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	h.API(http.MethodPut, envBase+"/integrations/k8s_cluster", stepMap{
 		"enabled":     true,
-		"config":      stepMap{"apiServer": fakeK8s.srv.URL, "namespace": "w05-ns", "rolloutTimeoutSeconds": 15},
+		"config":      stepMap{"apiServer": fakeK8s.URL(), "namespace": "w05-ns", "rolloutTimeoutSeconds": 15},
 		"credentials": stepMap{"bearerToken": k8sToken},
 	}, http.StatusOK, nil)
 
@@ -440,15 +349,13 @@ spec:
 	if cDetail.Status != execution.StatusSucceeded || cDetail.ExecutionRunID != cStack.ExecutionRunID {
 		t.Fatalf("containerDeploy stack failed or runId mismatch: %+v", cDetail)
 	}
-	// Verify fake K8s server actually received Server-Side Apply PATCH with replicas=2!
-	fakeK8s.mu.Lock()
-	patchCount := fakeK8s.patchCount
-	fm := fakeK8s.fieldManager
-	depDoc := fakeK8s.objects["Deployment/w05-ns/w05-web"]
-	cmDoc := fakeK8s.objects["ConfigMap/w05-ns/w05-web-cfg"]
-	fakeK8s.mu.Unlock()
-	if patchCount < 2 || fm == "" || depDoc == nil || cmDoc == nil {
-		t.Fatalf("fake K8s did not receive expected SSA patches: patches=%d fm=%q dep=%v cm=%v", patchCount, fm, depDoc != nil, cmDoc != nil)
+	// 核对模板步骤写入的实际对象。
+	writes := fakeK8s.Writes()
+	managers := fakeK8s.FieldManagers()
+	depDoc, exists := fakeK8s.Object("Deployment", "w05-ns", "w05-web")
+	_, config := fakeK8s.Object("ConfigMap", "w05-ns", "w05-web-cfg")
+	if writes != 2 || len(managers) != writes || managers[0] != "hiops" || !exists || !config {
+		t.Fatalf("containerDeploy writes=%d managers=%v deployment=%t config=%t", writes, managers, exists, config)
 	}
 	if sp, _ := depDoc["spec"].(map[string]any); sp["replicas"] != float64(2) {
 		t.Fatalf("containerDeploy applied replicas=%v, want 2", sp["replicas"])
@@ -483,7 +390,7 @@ spec:
 	if strings.Contains(string(rawDetail), k8sToken) || strings.Contains(string(rawLogs), k8sToken) {
 		t.Fatal("K8s bearer token leaked in stack detail or logs")
 	}
-	t.Logf("W05 Part 2 passed: containerDeploy SSA applied %d objects (fieldManager=%s, replicas=2) and closed same-run-ID readback (runId=%s events=%d)", patchCount, fm, cStack.ExecutionRunID, len(cLogs.Events))
+	t.Logf("W05 Part 2 passed: containerDeploy applied %d objects (fieldManager=%s, replicas=2) and closed same-run-ID readback (runId=%s events=%d)", writes, managers[0], cStack.ExecutionRunID, len(cLogs.Events))
 
 	// =========================================================================
 	// PART 3A: an environment without hiops-agent

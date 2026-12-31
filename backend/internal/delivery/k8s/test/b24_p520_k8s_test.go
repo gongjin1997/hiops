@@ -33,8 +33,8 @@ import (
 // 10. Environment without k8s_cluster cannot deploy even if a stale platform row exists in DB.
 func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres(t *testing.T) {
 	ctx := context.Background()
-	fakeK8s := newFakeK8sServer("b24-secret-token")
-	defer fakeK8s.close()
+	fakeK8s := sampleproduct.NewKubernetes("b24-secret-token")
+	defer fakeK8s.Close()
 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -44,7 +44,7 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 	r, b := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true,
 		"config": map[string]any{
-			"apiServer":             fakeK8s.srv.URL,
+			"apiServer":             fakeK8s.URL(),
 			"namespace":             "b24-ns",
 			"imageRegistryHost":     "registry.site.local/apps",
 			"rolloutTimeoutSeconds": 10,
@@ -174,8 +174,8 @@ spec:
 
 	// 8. Parallel M3 container rollout + 2. Ingress/Secret/SSA + 3. ${PARAM} snapshot substitution!
 	// Stall BOTH web-a and web-b initially so we prove BOTH enter running simultaneously in ONE advance!
-	fakeK8s.setStallName("web-a", true)
-	fakeK8s.setStallName("web-b", true)
+	fakeK8s.SetStallName("web-a", true)
+	fakeK8s.SetStallName("web-b", true)
 
 	var pPar workflow.Project
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
@@ -188,24 +188,24 @@ spec:
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 	var diagProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &diagProj)
-	if _, okA := fakeK8s.currentObject("Deployment", "b24-ns", "web-a"); !okA {
+	if _, okA := fakeK8s.Object("Deployment", "b24-ns", "web-a"); !okA {
 		rawP, _ := json.Marshal(diagProj.PlanItems)
 		t.Fatalf("B24 #8: expected web-a dispatched immediately (proj=%s items=%s)", diagProj.Status, string(rawP))
 	}
-	if _, okB := fakeK8s.currentObject("Deployment", "b24-ns", "web-b"); !okB {
+	if _, okB := fakeK8s.Object("Deployment", "b24-ns", "web-b"); !okB {
 		rawP, _ := json.Marshal(diagProj.PlanItems)
 		t.Fatalf("B24 #8: expected web-b dispatched concurrently in parallel with stalled web-a! (proj=%s items=%s)", diagProj.Status, string(rawP))
 	}
 	// Verify third-party annotation preservation via SSA + ${PARAM} substitution + Secret NOT in exec_steps!
-	cmA, okCM := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmA, okCM := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if !okCM || fmt.Sprint(cmA["data"].(map[string]any)["banner"]) != "hello-hiops-b24" {
 		t.Fatalf("B24 #3: expected ${APP_BANNER} substituted in ConfigMap, got %+v", cmA)
 	}
-	secA, okSec := fakeK8s.currentObject("Secret", "b24-ns", "web-a-sec")
+	secA, okSec := fakeK8s.Object("Secret", "b24-ns", "web-a-sec")
 	if !okSec || fmt.Sprint(secA["stringData"].(map[string]any)["apiKey"]) != "top-secret-k8s-key" {
 		t.Fatalf("B24 #2/#3: expected Secret deployed with substituted ${API_SECRET}, got %+v", secA)
 	}
-	if _, okIng := fakeK8s.currentObject("Ingress", "b24-ns", "web-a-ing"); !okIng {
+	if _, okIng := fakeK8s.Object("Ingress", "b24-ns", "web-a-ing"); !okIng {
 		t.Fatalf("B24 #2: expected Ingress deployed cleanly")
 	}
 	var leakedCnt int
@@ -244,8 +244,8 @@ spec:
 	}
 
 	// Unstall both -> freshExecSvc settles project to pending_acceptance!
-	fakeK8s.setStallName("web-a", false)
-	fakeK8s.setStallName("web-b", false)
+	fakeK8s.SetStallName("web-a", false)
+	fakeK8s.SetStallName("web-b", false)
 	_, _ = freshExecSvc.AdvanceWithBurst(ctx, envID)
 	var doneProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &doneProj)
@@ -272,7 +272,7 @@ spec:
 	t.Logf("revision=%s project=%s digest preview=plan=applied=frozenPreview=%s", activeA.ID, pPar.ID, planned)
 
 	// Add a third-party annotation to web-a Deployment to verify SSA preserves it on subsequent apply!
-	fakeK8s.mutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {
+	fakeK8s.MutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {
 		m := d["metadata"].(map[string]any)
 		m["annotations"] = map[string]any{"third-party.io/keep-me": "yes"}
 	})
@@ -307,7 +307,7 @@ stringData:
 
 	// 5. Rollout timeout rolls back the ENTIRE service (ConfigMap reverts v2->v1 AND newly added web-a-extra-v2 Secret is DELETED)!
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
-	fakeK8s.setStallName("web-a", true)
+	fakeK8s.SetStallName("web-a", true)
 	pTimeout := reinstallProject(t, h, &v100, "b24-timeout-full-rb", "web-a")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pTimeout.ID), map[string]any{}, http.StatusAccepted, nil)
 
@@ -315,15 +315,15 @@ stringData:
 	if settledTO["status"] != "failed" {
 		t.Fatalf("B24 #5: expected project failed after 3s rollout timeout, got %v", settledTO["status"])
 	}
-	cmAfterRB, _ := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmAfterRB, _ := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if fmt.Sprint(cmAfterRB["data"].(map[string]any)["ver"]) != "v1" {
 		t.Fatalf("B24 #5: expected ConfigMap rolled back from v2 to v1, got %+v", cmAfterRB)
 	}
-	if _, stillExists := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
+	if _, stillExists := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
 		t.Fatalf("B24 #5: expected newly added Secret web-a-extra-v2 to be DELETED during full-service rollback!")
 	}
 	// Verify SSA preserved third-party annotation across v2 apply AND rollback!
-	depAfterRB := fakeK8s.currentDeployment("b24-ns", "web-a")
+	depAfterRB := fakeK8s.Deployment("b24-ns", "web-a")
 	anns, _ := depAfterRB["metadata"].(map[string]any)["annotations"].(map[string]any)
 	if fmt.Sprint(anns["third-party.io/keep-me"]) != "yes" {
 		t.Fatalf("B24 #2: SSA must preserve third-party annotations, got %+v", anns)
@@ -335,25 +335,25 @@ stringData:
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
 	// Confirm v2 objects were applied, then stop execution!
-	if _, existsV2 := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); !existsV2 {
+	if _, existsV2 := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); !existsV2 {
 		t.Fatalf("B24 #6: expected v2 Secret applied before cancel")
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/stop", envID, pCancel.ID), map[string]any{"reason": "测试终止并整服务回滚"}, http.StatusOK, nil)
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
-	if _, stillExists := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
+	if _, stillExists := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
 		t.Fatalf("B24 #6: expected Cancel to delete newly added v2 Secret and roll back entire service!")
 	}
-	cmAfterCancel, _ := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmAfterCancel, _ := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if fmt.Sprint(cmAfterCancel["data"].(map[string]any)["ver"]) != "v1" {
 		t.Fatalf("B24 #6: expected ConfigMap rolled back to v1 on Cancel, got %+v", cmAfterCancel)
 	}
 
 	// 9. K8s drift check detects manual cluster tampering & deleted Service and flags live inventory!
-	fakeK8s.mutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
+	fakeK8s.MutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
 		d["data"].(map[string]any)["banner"] = "tampered-manually"
 	})
-	fakeK8s.deleteObjectDirect("Service", "b24-ns", "web-a-svc")
+	fakeK8s.DeleteObject("Service", "b24-ns", "web-a-svc")
 
 	var driftRep k8s.K8sDriftReport
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"product": "b24-prod", "serviceName": "web-a"}, http.StatusOK, &driftRep)
@@ -379,7 +379,7 @@ stringData:
 
 	// 10. Deleting env k8s_cluster makes container service unavailable even if a legacy platform row exists in DB!
 	h.API(http.MethodDelete, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), nil, http.StatusOK, nil)
-	_, _ = h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('platform','k8s_cluster',true,$1::jsonb) ON CONFLICT(scope,kind) DO UPDATE SET enabled=true`, fmt.Sprintf(`{"apiServer":%q}`, fakeK8s.srv.URL))
+	_, _ = h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('platform','k8s_cluster',true,$1::jsonb) ON CONFLICT(scope,kind) DO UPDATE SET enabled=true`, fmt.Sprintf(`{"apiServer":%q}`, fakeK8s.URL()))
 	rNoCluster, bNoCluster := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID})
 	if rNoCluster.StatusCode != http.StatusCreated || !strings.Contains(string(bNoCluster), `"gateSatisfied":false`) || !strings.Contains(string(bNoCluster), "当前环境尚未配置") {
 		t.Fatalf("B24 #10: expected env without k8s_cluster to fail precheck (no platform fallback), got (%d): %s", rNoCluster.StatusCode, bNoCluster)

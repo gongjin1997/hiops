@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -25,298 +24,6 @@ import (
 
 	_ "github.com/lib/pq"
 )
-
-type fakeK8sServer struct {
-	mu           sync.Mutex
-	token        string
-	stallRollout bool
-	stallNames   map[string]bool           // name -> stalled
-	objects      map[string]map[string]any // kind/ns/name -> doc
-	versionHits  int
-	patchHits    int
-	deleteHits   int
-	lastManagers []string
-	srv          *httptest.Server
-}
-
-func newFakeK8sServer(token string) *fakeK8sServer {
-	f := &fakeK8sServer{
-		token:      token,
-		stallNames: map[string]bool{},
-		objects:    map[string]map[string]any{},
-	}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
-	return f
-}
-
-func (f *fakeK8sServer) close() { f.srv.Close() }
-
-func (f *fakeK8sServer) patches() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.patchHits
-}
-
-func (f *fakeK8sServer) setStall(v bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stallRollout = v
-	// Refresh status of existing workloads so live GET reflects current stall setting.
-	for k, doc := range f.objects {
-		if strings.HasPrefix(k, "Deployment/") || strings.HasPrefix(k, "StatefulSet/") ||
-			strings.HasPrefix(k, "DaemonSet/") || strings.HasPrefix(k, "Job/") {
-			f.refreshWorkloadStatusLocked(doc, "")
-		}
-	}
-}
-
-func (f *fakeK8sServer) setStallName(name string, stalled bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stallNames[name] = stalled
-	for k, doc := range f.objects {
-		if strings.HasSuffix(k, "/"+name) {
-			f.refreshWorkloadStatusLocked(doc, name)
-		}
-	}
-}
-
-func (f *fakeK8sServer) currentObject(kind, ns, name string) (map[string]any, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	doc, ok := f.objects[kind+"/"+ns+"/"+name]
-	if !ok {
-		return nil, false
-	}
-	raw, _ := json.Marshal(doc)
-	var out map[string]any
-	_ = json.Unmarshal(raw, &out)
-	return out, true
-}
-
-func (f *fakeK8sServer) currentDeployment(ns, name string) map[string]any {
-	doc, _ := f.currentObject("Deployment", ns, name)
-	return doc
-}
-
-func (f *fakeK8sServer) mutateObject(kind, ns, name string, fn func(map[string]any)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	key := kind + "/" + ns + "/" + name
-	if doc, ok := f.objects[key]; ok {
-		fn(doc)
-	}
-}
-
-func (f *fakeK8sServer) deleteObjectDirect(kind, ns, name string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.objects, kind+"/"+ns+"/"+name)
-}
-
-func (f *fakeK8sServer) refreshWorkloadStatusLocked(doc map[string]any, name string) {
-	meta, _ := doc["metadata"].(map[string]any)
-	if name == "" && meta != nil {
-		name, _ = meta["name"].(string)
-	}
-	gen := float64(1)
-	if meta != nil {
-		if g, ok := meta["generation"].(float64); ok && g > 0 {
-			gen = g
-		}
-	}
-	desired := 1
-	if sp, ok := doc["spec"].(map[string]any); ok {
-		if rep, ok := sp["replicas"].(float64); ok && rep > 0 {
-			desired = int(rep)
-		}
-	}
-	stalled := f.stallRollout || f.stallNames[name]
-	kind, _ := doc["kind"].(string)
-	switch kind {
-	case "DaemonSet":
-		ready := desired
-		updated := desired
-		if stalled {
-			ready = 0
-			updated = 0
-		}
-		doc["status"] = map[string]any{
-			"observedGeneration":     gen,
-			"desiredNumberScheduled": desired,
-			"updatedNumberScheduled": updated,
-			"numberReady":            ready,
-		}
-	case "Job":
-		if stalled {
-			doc["status"] = map[string]any{
-				"active":    1,
-				"succeeded": 0,
-				"failed":    0,
-			}
-		} else {
-			doc["status"] = map[string]any{
-				"active":    0,
-				"succeeded": 1,
-				"failed":    0,
-			}
-		}
-	default:
-		ready := desired
-		updated := desired
-		if stalled {
-			ready = 0
-			updated = 0
-		}
-		doc["status"] = map[string]any{
-			"observedGeneration": gen,
-			"replicas":           desired,
-			"updatedReplicas":    updated,
-			"readyReplicas":      ready,
-		}
-	}
-}
-
-var pluralToKind = map[string]string{
-	"deployments":              "Deployment",
-	"statefulsets":             "StatefulSet",
-	"daemonsets":               "DaemonSet",
-	"jobs":                     "Job",
-	"cronjobs":                 "CronJob",
-	"services":                 "Service",
-	"configmaps":               "ConfigMap",
-	"secrets":                  "Secret",
-	"ingresses":                "Ingress",
-	"persistentvolumeclaims":   "PersistentVolumeClaim",
-	"serviceaccounts":          "ServiceAccount",
-	"horizontalpodautoscalers": "HorizontalPodAutoscaler",
-}
-
-func parseK8sResourceURL(path string) (kind, ns, name string, ok bool) {
-	// /api/v1/namespaces/{ns}/{resource}[/{name}]
-	// /apis/{group}/{version}/namespaces/{ns}/{resource}[/{name}]
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	nsIdx := -1
-	for i, p := range parts {
-		if p == "namespaces" {
-			nsIdx = i
-			break
-		}
-	}
-	if nsIdx < 0 || nsIdx+2 >= len(parts) {
-		return "", "", "", false
-	}
-	ns = parts[nsIdx+1]
-	res := parts[nsIdx+2]
-	kind, ok = pluralToKind[res]
-	if !ok {
-		return "", "", "", false
-	}
-	if nsIdx+3 < len(parts) {
-		name = parts[nsIdx+3]
-	}
-	return kind, ns, name, true
-}
-
-func (f *fakeK8sServer) serve(w http.ResponseWriter, r *http.Request) {
-	if f.token != "" && r.Header.Get("Authorization") != "Bearer "+f.token {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if r.URL.Path == "/version" {
-		f.mu.Lock()
-		f.versionHits++
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"major":"1","minor":"30","gitVersion":"v1.30.4"}`))
-		return
-	}
-	kind, ns, name, ok := parseK8sResourceURL(r.URL.Path)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	key := kind + "/" + ns + "/" + name
-
-	switch r.Method {
-	case http.MethodGet:
-		doc, exists := f.objects[key]
-		if !exists {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(doc)
-
-	case http.MethodPatch:
-		// Server-Side Apply: verify fieldManager and preserve third-party annotations!
-		if fm := r.URL.Query().Get("fieldManager"); fm != "" {
-			f.lastManagers = append(f.lastManagers, fm)
-		}
-		var incoming map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		incoming["kind"] = kind
-		meta, _ := incoming["metadata"].(map[string]any)
-		if meta == nil {
-			meta = map[string]any{}
-			incoming["metadata"] = meta
-		}
-		if name == "" {
-			name, _ = meta["name"].(string)
-			key = kind + "/" + ns + "/" + name
-		}
-		var gen float64 = 1
-		if prev, exists := f.objects[key]; exists {
-			if pm, ok := prev["metadata"].(map[string]any); ok {
-				if g, ok := pm["generation"].(float64); ok {
-					gen = g + 1
-				}
-				// SSA behavior: preserve third-party annotations not owned by fieldManager!
-				if prevAnns, ok := pm["annotations"].(map[string]any); ok && len(prevAnns) > 0 {
-					curAnns, _ := meta["annotations"].(map[string]any)
-					if curAnns == nil {
-						curAnns = map[string]any{}
-						meta["annotations"] = curAnns
-					}
-					for ak, av := range prevAnns {
-						if _, overridden := curAnns[ak]; !overridden {
-							curAnns[ak] = av
-						}
-					}
-				}
-			}
-		}
-		meta["name"] = name
-		meta["namespace"] = ns
-		meta["generation"] = gen
-		if kind == "Deployment" || kind == "StatefulSet" || kind == "DaemonSet" || kind == "Job" {
-			f.refreshWorkloadStatusLocked(incoming, name)
-		}
-		f.objects[key] = incoming
-		f.patchHits++
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(incoming)
-
-	case http.MethodDelete:
-		if _, exists := f.objects[key]; !exists {
-			http.NotFound(w, r)
-			return
-		}
-		delete(f.objects, key)
-		f.deleteHits++
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"Success"}`))
-
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
-}
 
 func doJSON(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, body any) (*http.Response, []byte) {
 	t.Helper()
@@ -442,8 +149,8 @@ func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarnes
 }
 
 func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
-	fakeK8s := newFakeK8sServer("k8s-super-secret-token-2026")
-	defer fakeK8s.close()
+	fakeK8s := sampleproduct.NewKubernetes("k8s-super-secret-token-2026")
+	defer fakeK8s.Close()
 
 	// Spin up cluster harness with 0 node agents (proving D1: platform calls K8s API directly without any node agent!)
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -452,7 +159,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	// 合成健康端点只在实际下发给模拟集群的清单中带有现场连接地址时返回成功。
 	encodedAddress, _ := json.Marshal(jdbcURL)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, err := json.Marshal(fakeK8s.currentDeployment("sample-erp", "gateway-k8s"))
+		raw, err := json.Marshal(fakeK8s.Deployment("sample-erp", "gateway-k8s"))
 		if err != nil || !bytes.Contains(raw, encodedAddress) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -512,7 +219,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	// P5-20 #4: Platform-level k8s_cluster MUST be rejected (env-only!).
 	resp, body = doJSON(t, h, http.MethodPut, "/api/v1/system/integrations/k8s_cluster", map[string]any{
 		"enabled": true,
-		"config":  map[string]any{"apiServer": fakeK8s.srv.URL},
+		"config":  map[string]any{"apiServer": fakeK8s.URL()},
 	})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("P5-20 #4: expected 422 for platform-level k8s_cluster, got %d: %s", resp.StatusCode, body)
@@ -537,7 +244,7 @@ users:
   - name: deployer
     user:
       token: k8s-super-secret-token-2026
-`, fakeK8s.srv.URL)
+`, fakeK8s.URL())
 
 	resp, body = doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true,
@@ -566,7 +273,7 @@ users:
 	resp, body = doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true,
 		"config": map[string]any{
-			"apiServer":         fakeK8s.srv.URL + "/other",
+			"apiServer":         fakeK8s.URL() + "/other",
 			"imageRegistryHost": "harbor.site.local/prod",
 		},
 	})
@@ -759,7 +466,7 @@ users:
 	// 4. Scenario ① Deploy gateway-k8s 1.0.0 directly via Server-Side Apply (ZERO node agents!).
 	runContainerWorkflow("k8s-deploy-1.0.0", "deploy", v100ID)
 
-	dep100 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
+	dep100 := fakeK8s.Deployment("sample-erp", "gateway-k8s")
 	rawDep100, _ := json.Marshal(dep100)
 	if !bytes.Contains(rawDep100, []byte("harbor.site.local/prod/gateway-k8s:1.0.0")) {
 		t.Fatalf("expected rewritten image harbor.site.local/prod/gateway-k8s:1.0.0 in K8s Deployment, got: %s", rawDep100)
@@ -805,14 +512,14 @@ users:
 	}
 
 	// 6. Scenario ② Upgrade (1.0.0 -> 1.1.0): planning for 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
-	fakeK8s.setStall(false)
+	fakeK8s.SetStall(false)
 	v110ID := importVersion("1.1.0")
 	if rev := readPlanRevision(t, h, envID, "sample-erp", "gateway-k8s"); rev.Pending != 0 || rev.ID != rev100.ID {
 		t.Fatal("import changed the active site")
 	}
 	runContainerWorkflow("k8s-upgrade-1.1.0", "upgrade", v110ID)
 
-	dep110 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
+	dep110 := fakeK8s.Deployment("sample-erp", "gateway-k8s")
 	rawDep110, _ := json.Marshal(dep110)
 	if !bytes.Contains(rawDep110, []byte("harbor.site.local/prod/gateway-k8s:1.1.0")) {
 		t.Fatalf("expected upgraded image 1.1.0 in K8s Deployment, got: %s", rawDep110)
@@ -831,7 +538,7 @@ users:
 	if activeAfter := readPlanRevision(t, h, envID, "sample-erp", "gateway-k8s"); activeAfter.ID != activeBefore.ID {
 		t.Fatal("rollback changed adopted manifest for future deployments")
 	}
-	depBack100 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
+	depBack100 := fakeK8s.Deployment("sample-erp", "gateway-k8s")
 	rawBack100, _ := json.Marshal(depBack100)
 	if !bytes.Contains(rawBack100, []byte("harbor.site.local/prod/gateway-k8s:1.0.0")) {
 		t.Fatalf("expected rolled-back image 1.0.0 in K8s Deployment, got: %s", rawBack100)
