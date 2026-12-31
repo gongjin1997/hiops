@@ -1,7 +1,9 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { it, expect, vi } from 'vitest'
 import { mountEnv } from '@/testing/env'
-import { ServiceManifest } from '../sections/ServiceManifest'
+import { useState } from 'react'
+import { Button } from '@/kit'
+import { useServiceManifest } from '../sections/ServiceManifest'
 import L from '../planMessages.json'
 import { msg } from '@/i18n'
 
@@ -41,9 +43,26 @@ const other = {
 }
 const mount = (items: unknown[], perms = permission, frozen = false) =>
   mountEnv({
-    page: () => (
-      <ServiceManifest product="erp" env="lab" version="v2" service="orders" readOnly={frozen} />
-    ),
+    page: function Page() {
+      const [card, setCard] = useState(false)
+      const [version, change] = useState('v2')
+      const row = { service: 'orders', version }
+      const manifest = useServiceManifest({
+        env: 'lab',
+        product: 'erp',
+        rows: [row],
+        target: (r) => r,
+        readOnly: frozen,
+      })
+      return (
+        <>
+          <Button onClick={() => setCard(!card)}>换排</Button>
+          <Button onClick={() => change(version === 'v2' ? 'v3' : 'v2')}>切换版本</Button>
+          <div key={String(card)}>{manifest.button(row)}</div>
+          {manifest.dialog}
+        </>
+      )
+    },
     at: 'delivery/projects/one/precheck',
     perms,
     routes: {
@@ -92,4 +111,32 @@ it('缺少清单权限时不加载集群和清单', () => {
   const { reads } = mount([], [])
   expect(screen.queryByRole('button', { name: L.reviewManifest })).toBeNull()
   expect(reads(cluster) + reads(revisions)).toBe(0)
+})
+
+it('入口随表格换排重建后保留清单，切换产品版本后关闭且不重新出现', async () => {
+  const view = mount([target, other])
+  const relayout = screen.getByRole('button', { name: '换排' })
+  const next = screen.getByRole('button', { name: '切换版本' })
+  await review()
+  const body = await screen.findByText('orders-v2')
+  fireEvent.click(relayout)
+  expect(screen.getByText('orders-v2')).toBe(body)
+  expect(view.reads(revisions)).toBe(1)
+  fireEvent.click(next)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(next)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(view.writes()).toHaveLength(0)
+})
+
+it('失去清单访问权后关闭窗口，恢复授权须重新选择', async () => {
+  const view = mount([target])
+  await review()
+  await screen.findByText('orders-v2')
+  view.grant([])
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  view.grant(permission)
+  expect(await screen.findByRole('button', { name: L.reviewManifest })).toBeTruthy()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(view.writes()).toHaveLength(0)
 })

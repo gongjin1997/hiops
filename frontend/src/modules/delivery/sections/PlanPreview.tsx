@@ -18,7 +18,7 @@ import {
 import { type DeliveryProject, type PlanItem } from '../api'
 import { type PlanRow } from '../util'
 import L from '../planMessages.json'
-import { ServiceManifest } from './ServiceManifest'
+import { useServiceManifest } from './ServiceManifest'
 import { planItemExpansion } from './PlanItemDetails'
 import { useResultPage } from './ResultView'
 import { ServiceTarget } from './ServiceTarget'
@@ -95,6 +95,17 @@ export function PlanPreview({
 }) {
   const table = useResultPage(rows, project.planDigest)
   const readOnly = projectReadOnly(project) || project.planFrozen
+  const manifest = useServiceManifest({
+    env,
+    product: project.product,
+    projectId: project.id,
+    rows: readOnly ? undefined : table.data,
+    target: (r: PlanRow) =>
+      !readOnly && r.targetKind === 'container' && r.action !== 'remove' && r.action !== 'skip'
+        ? { service: r.serviceName, version: r.toVersionId }
+        : undefined,
+    readOnly: blocked,
+  })
   const unchanged = rows.filter((r) => r.status === 'unchanged').length
   const skipped = rows.filter((r) => r.status === 'skipped').length
   const issues = rows.filter(openIssue)
@@ -170,18 +181,7 @@ export function PlanPreview({
             title: D.precheck.planCols.reason,
             render: (_, r) => (
               <div className="flex min-w-0 items-center gap-2">
-                {!readOnly &&
-                  r.targetKind === 'container' &&
-                  r.action !== 'remove' &&
-                  r.action !== 'skip' && (
-                    <ServiceManifest
-                      product={project.product}
-                      env={env}
-                      service={r.serviceName}
-                      version={r.toVersionId}
-                      readOnly={blocked}
-                    />
-                  )}
+                {manifest.button(r)}
                 {openIssue(r) ? (
                   <span className="min-w-0 text-destructive">
                     <OneLine value={D.precheck.planIssue(r.planIssue ?? '')} />
@@ -204,6 +204,7 @@ export function PlanPreview({
           description: readOnly ? undefined : D.precheck.planEmptyDesc,
         }}
       />
+      {manifest.dialog}
     </>
   )
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from '@/lib/router'
 import { Button, ErrorState, FormModal, Notice, PageLoading } from '@/kit'
 import { useAdoptManifest, useManifestRevisions } from '@/domain/Manifests/requests'
@@ -9,34 +9,57 @@ import { msg } from '@/i18n'
 import L from '../planMessages.json'
 
 const M = msg.config.files.manifests
-type Target = {
+type Selection = { service: string; version?: string }
+type Scope<T> = {
   env: string
   product: string
-  service: string
-  version?: string
+  projectId?: string
+  rows?: readonly T[]
+  target: (row: T) => Selection | undefined
   readOnly?: boolean
 }
 
-/** 只在需要时读取单个服务的修订。切换目标或失去权限时丢弃已打开的内容。 */
-export function ServiceManifest(target: Target) {
-  const access = usePermissions(target.env)
-  const [open, setOpen] = useState(false)
-  if (access.error || !access.has('config.file:read')) return null
-  return (
-    <>
-      <Button variant="link" onClick={() => setOpen(true)}>
-        {L.reviewManifest}
-      </Button>
-      {open && (
-        <Review
-          key={JSON.stringify([target.env, target.product, target.service, target.version])}
-          {...target}
-          readOnly={target.readOnly || !access.has('config.file:write')}
-          close={() => setOpen(false)}
-        />
-      )}
-    </>
+/** 只在需要时读取单个服务的修订。表格换排不影响窗口，目标或访问权限改变时关闭。 */
+export function useServiceManifest<T>({
+  env,
+  product,
+  projectId,
+  rows,
+  target,
+  readOnly,
+}: Scope<T>) {
+  const access = usePermissions(env)
+  const readable = !access.error && access.has('config.file:read')
+  const writable = !readOnly && access.has('config.file:write')
+  const [requested, select] = useState<string>()
+  const key = ({ service, version }: Selection) =>
+    JSON.stringify([env, product, projectId, service, version, writable])
+  const button = (row: T) => {
+    const item = readable && target(row)
+    return (
+      item && (
+        <Button variant="link" onClick={() => select(key(item))}>
+          {L.reviewManifest}
+        </Button>
+      )
+    )
+  }
+  const current =
+    requested && readable && rows?.map(target).find((item) => item && key(item) === requested)
+  useEffect(() => {
+    if (requested && !current) select(undefined)
+  }, [requested, current])
+  const dialog = current && (
+    <Review
+      key={requested}
+      env={env}
+      product={product}
+      {...current}
+      readOnly={!writable}
+      close={() => select(undefined)}
+    />
   )
+  return { button, dialog }
 }
 
 function Review({
@@ -46,7 +69,7 @@ function Review({
   version,
   readOnly,
   close,
-}: Target & { close: () => void }) {
+}: Selection & { env: string; product: string; readOnly: boolean; close: () => void }) {
   const scope = { product, serviceName: service }
   const query = useManifestRevisions(env, scope)
   const adopt = useAdoptManifest(env, scope, close)

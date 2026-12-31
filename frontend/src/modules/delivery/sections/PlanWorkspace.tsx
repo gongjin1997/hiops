@@ -1,7 +1,7 @@
 import { ServiceScope, type ScopeProps } from './ServiceScope'
 import { ClusterNotice } from '@/domain/Manifests/ClusterNotice'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
-import { ServiceManifest } from './ServiceManifest'
+import { useServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
@@ -294,6 +294,15 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   )
 
   const services = useMemo(() => plan.data?.services ?? [], [plan.data])
+  const manifest = useServiceManifest({
+    env,
+    product,
+    projectId,
+    rows: tab === 'plan' && planReady ? services : undefined,
+    target: (r) =>
+      r.targetKind === 'container' ? { service: r.name, version: activeVersionId } : undefined,
+    readOnly: !!project && !projectAllows(project, 'plan'),
+  })
   const cluster = useManifestCluster(
     env,
     tab === 'plan' && planReady && services.some((s) => s.targetKind === 'container'),
@@ -574,13 +583,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                         <span className="min-w-0 truncate">
                           <OneLine value={r.containerManifest || P.containerTarget} mono />
                         </span>
-                        <ServiceManifest
-                          product={product}
-                          env={env}
-                          service={r.name}
-                          version={activeVersionId}
-                          readOnly={!!project && !projectAllows(project, 'plan')}
-                        />
+                        {manifest.button(r)}
                       </div>
                     )
                   case 'external':
@@ -696,6 +699,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           empty={{ title: P.empty }}
         />
       )}
+      {manifest.dialog}
       <FormDrawer
         open={!!editParam}
         error={stale ? R.stale : undefined}
