@@ -102,6 +102,7 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 
 func TestStackPageRefillsAfterRejectedRowsPostgres(t *testing.T) {
 	f := newAPIFixture(t)
+	testkit.AddEnvironment(t, f.platform.DB, "other")
 	env := f.db
 	env.SetMaxOpenConns(1)
 	mux, _ := f.routes()

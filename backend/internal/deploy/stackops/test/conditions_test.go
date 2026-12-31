@@ -49,7 +49,7 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		{"wrong-channel", `UPDATE exec_targets SET external_ref='other:main:t-1' WHERE id='target-1'; UPDATE exec_attempts SET external_ref='other:main:t-1' WHERE target_id='target-1'`, 409},
 		{"receipt-failed", `UPDATE ops_job_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
 		{"receipt-other-step", `UPDATE ops_jobs SET fingerprint='other' WHERE id='job-2'`, 409},
-		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
+		{"wrong-env", `INSERT INTO env_environments(id,name) VALUES ('outside','outside'); UPDATE exec_runs SET environment_id='outside'`, 404},
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
 		{"group", `UPDATE deploy_stacks SET run_group_id='bad',template_id=''`, 404},

@@ -98,7 +98,7 @@ func TestRecentDeploymentsVerifiedRowsPostgres(t *testing.T) {
 SELECT 'other', 'foreign-'||n,'foreign','f-'||n,'tpl','op',now() FROM generate_series(1,66)n`)
 	check(false)
 	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,started_at)
- VALUES ('pending','lab','template','tpl',NULL),('other','elsewhere','template','tpl',now()),
+ VALUES ('pending','lab','template','tpl',NULL),('other','other','template','tpl',now()),
  ('job','lab','job','tpl',now()), ('wrong','lab','template','elsewhere',now()),
  ('wrong-actor','lab','template','tpl',now()),('reserved','lab','template','tpl',now()),
  ('zero','lab','template','tpl','0001-01-01'),('wrong-input','lab','template','tpl',now());
