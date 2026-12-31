@@ -41,6 +41,9 @@ describe('apps/util', () => {
     const lines = eventsToLogLines([
       { ...run, seq: 1, eventType: 'run.started', status: 'running', message: 'started' },
       { ...run, seq: 2, eventType: 'step.failed', status: 'failed', message: 'boom' },
+      { ...run, seq: 3, eventType: 'target.dispatched', status: 'running' },
+      { ...run, seq: 4, eventType: 'target.cancel_requested', status: 'unconfirmed' },
+      { ...run, seq: 5, eventType: 'target.manual_intervention', status: 'manual_intervention' },
     ])
     expect(lines[0]).toEqual({
       at,
@@ -48,6 +51,10 @@ describe('apps/util', () => {
       text: `[${msg.apps.stacks.eventTypes['run.started']} · ${statusOf('execution', 'running').label}] started`,
     })
     expect(lines[1]?.level).toBe('error')
+    expect(lines.slice(2).map((x) => x.level)).toEqual(['info', 'warn', 'warn'])
+    expect(lines[2].text).toContain('已下发到目标')
+    expect(lines[3].text).toContain('请求取消目标任务')
+    expect(lines[4].text).toContain('目标等待人工处理')
     expect(statusOf('execution', 'succeeded').tone).toBe('success')
     expect(statusOf('execution', 'manual_intervention').tone).toBe('warning')
   })

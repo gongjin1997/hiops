@@ -23,20 +23,14 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
 
 export function eventsToLogLines(events: StackLogs['events']): LogLine[] {
   return events.map((ev) => {
-    const level: LogLine['level'] =
-      ev.status === 'failed' || ev.eventType.includes('fail')
-        ? 'error'
-        : ev.status === 'succeeded_with_warnings' ||
-            ev.status === 'unconfirmed' ||
-            ev.status === 'manual_intervention'
-          ? 'warn'
-          : ev.eventType.startsWith('run.')
-            ? 'system'
-            : 'info'
+    const status = statusOf('execution', ev.status)
+    let level: LogLine['level'] = ev.eventType.startsWith('run.') ? 'system' : 'info'
+    if (status.tone === 'error') level = 'error'
+    if (status.tone === 'warning') level = 'warn'
     const event = labelOf(msg.apps.stacks.eventTypes, ev.eventType, 'apps.stackEvent')
     return {
       at: ev.createdAt,
-      text: `[${event} · ${statusOf('execution', ev.status).label}] ${ev.message ?? ''}`.trim(),
+      text: `[${event} · ${status.label}] ${ev.message ?? ''}`.trim(),
       level,
     }
   })
