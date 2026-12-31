@@ -7,7 +7,6 @@ import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
 import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
-import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
@@ -81,10 +80,7 @@ export function ContainerManifestsPane(access: ManifestAccess) {
     return all.filter((item) => !kw || manifestLabel(item).toLowerCase().includes(kw))
   }, [all, q])
   const active = all.find((x) => x.product === product && x.serviceName === service)
-  usePageCrumbs([
-    { label: M.listLabel, to: active ? envHref(env, 'config/manifests') : undefined },
-    active && { label: manifestLabel(active) },
-  ])
+  usePageCrumbs([active && { label: manifestLabel(active) }])
   const open = (key: string) => {
     const ref = all.find((item) => manifestKey(item) === key)
     if (ref) navigate(manifestHref(env, ref))

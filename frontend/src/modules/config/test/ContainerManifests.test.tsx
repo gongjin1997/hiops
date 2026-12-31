@@ -7,6 +7,7 @@ import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
+import { PageMetaProvider, usePageMeta } from '@/lib/page/meta'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { ContainerManifestsPage } from '../pages/ContainerManifestsPage'
@@ -55,6 +56,12 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+// 外壳已提供分组和菜单名，只检查页面补充的对象路径。
+function ObjectPath() {
+  const { extra } = usePageMeta()
+  return <span data-testid="object-path">{extra.map((item) => item.label).join(' › ')}</span>
+}
 
 function mount(
   initial = '/console/env/main/config/manifests',
@@ -109,7 +116,10 @@ function mount(
   render(
     <TestShell>
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <PageMetaProvider>
+          <ObjectPath />
+          <RouterProvider router={router} />
+        </PageMetaProvider>
       </QueryClientProvider>
     </TestShell>,
   )
@@ -122,6 +132,7 @@ it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满�
     expect(router.state.location.pathname).toBe('/console/env/main/config/manifests/erp/billing'),
   )
   const content = await screen.findByLabelText('billing', { selector: 'pre' })
+  expect(screen.getByTestId('object-path').textContent).toBe('erp / billing')
   expect(content.textContent).toBe('kind: Deployment\n')
   expect(content.parentElement!.className).toMatch(/(^| )flex-1/)
   // 分栏卡片是唯一的卡片：右栏里没有再套一层 Panel
@@ -191,6 +202,7 @@ it('没有生效修订时优先查看最新待确认提议', async () => {
 it.each([true, false])('清单从部署规划带入，规划可见 %s', async (canPlan) => {
   mount(undefined, [], canPlan)
   expect(await screen.findByText('还没有容器清单')).toBeTruthy()
+  expect(screen.getByTestId('object-path').textContent).toBe('')
   expect(screen.getByText(/在部署规划中选择产品版本/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '新建容器清单' })).toBeNull()
   const button = screen.queryByRole('button', { name: '前往部署规划' })
