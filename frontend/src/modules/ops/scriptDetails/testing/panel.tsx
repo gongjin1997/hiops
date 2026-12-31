@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
-import { opsKeys } from '../../api'
+import { scriptRegistryKey } from '@/domain/Scripts/registry'
 import { ScriptsPage } from '../../pages/ScriptsPage'
 import type { DetailLabels } from '../page'
 const env = 'main'
@@ -215,17 +215,15 @@ export function testScriptDetails({
       if (change === '环境') await act(() => router.navigate('/console/env/other/ops/scripts'))
       if (change === '修订')
         act(() => {
-          client.setQueryData(
-            [...opsKeys.scripts(env), 'registry', 'member', 'user'],
-            [{ ...row, revision: 8 }],
-          )
+          client.setQueryData(scriptRegistryKey({ env, actor: 'member', subject: 'user' }), [
+            { ...row, revision: 8 },
+          ])
         })
       if (change === '状态')
         act(() => {
-          client.setQueryData(
-            [...opsKeys.scripts(env), 'registry', 'member', 'user'],
-            [{ ...row, status: 'revoked' }],
-          )
+          client.setQueryData(scriptRegistryKey({ env, actor: 'member', subject: 'user' }), [
+            { ...row, status: 'revoked' },
+          ])
         })
       if (change === '搜索') search('name')
       if (change === '关闭')

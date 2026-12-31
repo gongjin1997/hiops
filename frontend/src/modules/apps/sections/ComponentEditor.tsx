@@ -1,3 +1,4 @@
+import { useStepTypes } from '@/lib/query/steps'
 import { hostIssues } from '../hostOperations/validate'
 import { useEffect, useRef, useState } from 'react'
 
@@ -11,7 +12,6 @@ import {
   appsKeys,
   saveComponent,
   useComponent,
-  useStepTypes,
   type ComponentTemplate,
   type TemplateStep,
 } from '../api'

@@ -1,5 +1,6 @@
 // 部署模板编辑器（页面设计「部署模板」，编排器模式）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
+import { useStepTypes } from '@/lib/query/steps'
 import { useIntent } from '../intent'
 import type { TemplateParam, TemplateVersionRow } from '@/api/schema'
 import { useEffect, useRef, useState } from 'react'
@@ -19,7 +20,7 @@ import { changes, forWrite } from '../hostOperations/accounts'
 import { remainingIssues } from '../stepInputs'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
-import { appsKeys, useStepTypes, type TemplateStep } from '../api'
+import { appsKeys, type TemplateStep } from '../api'
 import { OpsEditor } from '../stackOps/OpsEditor'
 import { useOpsDraft } from '../stackOps/useOpsDraft'
 import O from '../stackOps/messages.json'

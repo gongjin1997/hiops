@@ -10,7 +10,7 @@ import type { ScriptSummary } from '@/api/schema'
 import type { Choice } from '@/domain/AccountSelect/candidates'
 import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
 import { scriptCodeLanguage } from './ScriptContent'
-import { useScriptContent, scriptsKey, submitScript } from './registry'
+import { useScriptContent, scriptQueries, submitScript } from './registry'
 import { readRows, rulesForSave, type Row } from './declarations'
 import { Rules } from './Rules'
 import L from './messages.json'
@@ -117,6 +117,9 @@ function Editor({
       ['ops.record:read', 'ops.script:write'].every((p) => nav.data?.permissions.includes(p))
     )
   }
+  const refreshRegistry = () => {
+    for (const queryKey of scriptQueries(env)) void client.invalidateQueries({ queryKey })
+  }
   const save = async () => {
     if (changed || pending.current || !allowed() || accountInvalid) return
     setTried(true)
@@ -157,14 +160,14 @@ function Editor({
       onSaved?.(summary)
       close()
       void toast.success(S.saved)
-      void client.invalidateQueries({ queryKey: scriptsKey(env) })
+      refreshRegistry()
     } catch (e) {
       if (signal.aborted || !allowed()) return
       if (isApiError(e) && e.status === 401) {
         void navigate(loginUrl(location.pathname + location.search), { replace: true })
       } else if (isApiError(e) && initial && e.status === 409) {
         setConflict(true)
-        void client.invalidateQueries({ queryKey: scriptsKey(env) })
+        refreshRegistry()
       } else if (isApiError(e) && [403, 404].includes(e.status)) {
         setError(L.denied)
         void client.invalidateQueries({ queryKey: authKeys.navigation(env) })

@@ -1,3 +1,4 @@
+import { useStepTypes } from '@/lib/query/steps'
 import { publishedParameters } from '../stepInputs'
 import stepText from '../stepMessages.json'
 // 新建部署堆栈（页面设计「部署堆栈」，整页表单模式）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
@@ -14,7 +15,7 @@ import { deploymentRecordHref } from '@/lib/executions/links'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import { appsKeys, createStack, useStepTypes, type TemplateStep } from '../api'
+import { appsKeys, createStack, type TemplateStep } from '../api'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { Connection } from '../sources/Connection'
 import { parameterError, stackValues, type Override } from '../parameters'

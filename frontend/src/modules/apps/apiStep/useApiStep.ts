@@ -4,7 +4,8 @@ import { authKeys, useNavigation, type Me } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError, type FieldError } from '@/lib/request/errors'
-import { appsKeys, type TemplateStep } from '../api'
+import { stepTypesKey } from '@/lib/query/steps'
+import type { TemplateStep } from '../api'
 import { stepType } from '../hostOperations/declarations'
 import { scopedRules, SEND, type RuleRow } from './rules'
 import { protectedRequest, requestData, validateRequest } from './input'
@@ -90,7 +91,7 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
     })
   const retry = () => {
     if (!canWrite || !canRead || loading) return
-    if (!registered) void client.invalidateQueries({ queryKey: appsKeys.stepTypes(env) })
+    if (!registered) void client.invalidateQueries({ queryKey: stepTypesKey(env) })
     else void candidates.refetch()
   }
   const rejected = (error: unknown) => {

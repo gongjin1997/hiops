@@ -8,7 +8,8 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
-import { opsKeys, type OpsScript } from '../../api'
+import { scriptRegistryKey } from '@/domain/Scripts/registry'
+import type { OpsScript } from '../../api'
 import { declaration } from '@/domain/Scripts/binding'
 import { parameters, textIssue } from '../model'
 import D from '@/domain/Scripts/messages.json'
@@ -266,10 +267,9 @@ it.each(['换登记', '撤权', '换主体', '登记变化', '移除环境'])(
       })
     if (kind === '登记变化')
       act(() => {
-        client.setQueryData(
-          [...opsKeys.scripts('main'), 'registry', 'member', 'user'],
-          [{ ...original, sha256: 'b'.repeat(64) }],
-        )
+        client.setQueryData(scriptRegistryKey({ env: 'main', actor: 'member', subject: 'user' }), [
+          { ...original, sha256: 'b'.repeat(64) },
+        ])
       })
     await waitFor(() => expect(requests[0].signal.aborted).toBe(true))
     await act(async () => {

@@ -11,7 +11,8 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
-import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
+import { scriptQueries } from '@/domain/Scripts/registry'
+import { revokeOpsScript, type OpsScript } from '../api'
 import { ScriptDetail } from '../scriptParams/ScriptDetail'
 import { ScriptEditor } from '@/domain/Scripts/ScriptEditor'
 import { useRegistry, type ScriptScope } from '@/domain/Scripts/registry'
@@ -92,7 +93,7 @@ function Registry({
   const viewed = query.isError ? undefined : query.data?.find((r) => r.id === viewing)
 
   const revoke = useAction((script: OpsScript) => revokeOpsScript(env, script), {
-    invalidate: [opsKeys.scripts(env)],
+    invalidate: scriptQueries(env),
     success: S.revoked,
   })
 

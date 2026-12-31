@@ -1,6 +1,7 @@
 // 共享步骤编排器（DESIGN.md「步骤编排器」、页面设计「部署模板」、R1）：供部署模板与步骤组件共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
 // 本环境暂不满足条件的步骤类型（没有在线执行节点、没有已登记脚本、没有容器集群）照样可以加：
 // 模板先于节点上线编排是常态。步骤卡片和属性面板标出缺的条件和“去配置”，部署时由预检和执行器拦下。
+import { useStepTypes } from '@/lib/query/steps'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@/lib/router'
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from 'lucide-react'
@@ -33,7 +34,7 @@ import {
 } from '../stepInputs'
 import M from '../stepMessages.json'
 import { ComponentPicker } from './ComponentPicker'
-import { useStepTypes, type TemplateStep } from '../api'
+import { type TemplateStep } from '../api'
 import { moveItem } from '../util'
 import s from '../apps.module.css'
 import {

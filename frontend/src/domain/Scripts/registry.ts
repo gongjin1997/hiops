@@ -1,3 +1,4 @@
+import { stepTypesKey } from '@/lib/query/steps'
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { authKeys, useNavigation, type Me, type Navigation } from '@/lib/auth'
@@ -12,11 +13,13 @@ import type {
 import { identity } from './binding'
 import L from './messages.json'
 
-export const scriptsKey = (env: string) => [env, 'ops', 'scripts'] as const
+const scriptsKey = (env: string) => [env, 'ops', 'scripts'] as const
+
+export const scriptQueries = (env: string) => [scriptsKey(env), stepTypesKey(env)]
 
 export type ScriptScope = { env: string; actor: string; subject?: string }
 
-function registryKey({ env, actor, subject }: ScriptScope) {
+export function scriptRegistryKey({ env, actor, subject }: ScriptScope) {
   return [...scriptsKey(env), 'registry', actor, subject] as const
 }
 
@@ -31,7 +34,7 @@ export function currentScript(
   const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
   const me = client.getQueryState<Me>(authKeys.me)
   const envs = client.getQueryState<Environment[]>(envKeys.list)
-  const scripts = client.getQueryState<ScriptSummary[]>(registryKey(scope))
+  const scripts = client.getQueryState<ScriptSummary[]>(scriptRegistryKey(scope))
   if (
     nav?.error ||
     nav?.data?.environmentId !== env ||
@@ -51,7 +54,7 @@ export function currentScript(
 export function useRegistry(scope: ScriptScope, enabled = true) {
   const { env } = scope
   return useQuery({
-    queryKey: registryKey(scope),
+    queryKey: scriptRegistryKey(scope),
     enabled,
     // 逐键合并嵌套对象会丢掉合法参数名 __proto__。直接使用本次回读。
     structuralSharing: false,

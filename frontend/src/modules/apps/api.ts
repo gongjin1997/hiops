@@ -7,7 +7,6 @@ import type {
   ComponentVersion,
   DeployRunGroupList,
   DeployStackCreateRequest,
-  DeployStepTypeList,
   DeployTemplateList,
   DeployTemplateSaveAsRequest,
   ResolutionInput,
@@ -25,7 +24,6 @@ import { detailInterval } from '@/lib/executions/state'
 import type { Draft } from './versions/requests'
 
 export const appsKeys = {
-  stepTypes: (env: string) => [env, 'apps', 'step-types'] as const,
   templates: (env: string) => [env, 'apps', 'templates'] as const,
   template: (env: string, id: string) => [env, 'apps', 'template', id] as const,
   components: (env: string) => [env, 'apps', 'components'] as const,
@@ -43,20 +41,6 @@ export type DeployTemplate = Omit<TemplateRecord, 'steps'> & { steps: TemplateSt
 export type ComponentTemplate = Omit<ComponentRecord, 'steps'> & { steps: TemplateStep[] }
 export type RunGroupMember = WireMember & { key: string }
 export type RunGroup = Omit<RunGroupRecord, 'members'> & { members: RunGroupMember[] }
-
-export const readStepTypes = (env: string, signal: AbortSignal) =>
-  api.get<DeployStepTypeList>(envApi(env, '/deploy/step-types'), { signal })
-
-export const useStepTypes = (env: string) =>
-  useQuery({
-    queryKey: appsKeys.stepTypes(env),
-    queryFn: ({ signal }) => readStepTypes(env, signal),
-    select: (d) => d.items,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
 
 export type ListQuery = { page: number; pageSize: number; q?: string; sort?: string }
 

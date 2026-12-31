@@ -48,33 +48,43 @@ const permissions = [
   'config.item:read',
   'config.item:write',
 ]
-function page(scripts = [install, check], perms = permissions) {
+function page(
+  scripts: Omit<ScriptRecord, 'content'>[] = [install, check],
+  perms = permissions,
+  online = true,
+) {
   return mountEnv({
     page: Component,
     at: 'apps/templates/new',
     perms,
     routes: {
-      '/deploy/step-types': list([
-        {
-          type: 'script',
-          displayName: '执行脚本',
-          available: true,
-          category: 'host',
-          targetsHosts: true,
-          inputFields: [
-            { key: 'scriptId', type: 'string' },
-            { key: 'execUser', type: 'string' },
-          ],
-        },
-        {
-          type: 'updateConfig',
-          displayName: '更新配置',
-          category: 'config',
-          available: true,
-          inputFields: [{ key: 'configs', type: 'configUpdates' }],
-        },
-      ]),
-      '/ops/scripts': list(scripts),
+      '/deploy/step-types': () =>
+        list([
+          {
+            type: 'script',
+            displayName: '执行脚本',
+            available: online && scripts.length > 0,
+            unavailableReason: !online
+              ? '缺少在线节点'
+              : scripts.length
+                ? undefined
+                : '尚未登记脚本',
+            category: 'host',
+            targetsHosts: true,
+            inputFields: [
+              { key: 'scriptId', type: 'string' },
+              { key: 'execUser', type: 'string' },
+            ],
+          },
+          {
+            type: 'updateConfig',
+            displayName: '更新配置',
+            category: 'config',
+            available: true,
+            inputFields: [{ key: 'configs', type: 'configUpdates' }],
+          },
+        ]),
+      '/ops/scripts': () => list([...scripts]),
       'POST /deploy/templates': () => refuse(422, '校验失败', { name: '名称已被占用' }),
     },
   })
@@ -177,56 +187,59 @@ it('空环境明确指向脚本仓库，不虚构安装步骤', async () => {
   expect(view.writes()).toEqual([])
 })
 
-it('空环境在原草稿登记安装和检查脚本，保留准备对象和第一项选择，模板只保存引用', async () => {
-  const view = page([], [...permissions, 'ops.script:write'])
-  const items: Omit<ScriptRecord, 'content'>[] = []
-  view.answer('/ops/scripts', () => list([...items]))
-  view.answer('/ops/accounts/candidates', list([{ id: 'svc', name: 'svc', disabled: false }]))
-  view.answer('POST /ops/scripts', ({ body }: Call) => {
-    const { content, ...summary } = {
-      ...install,
-      ...body,
-      id: 'script-' + items.length,
-      sha256: String(items.length + 1).repeat(64),
-      platformParams: [],
+it.each([true, false])(
+  '空环境在原草稿登记脚本后按当前环境核对执行条件，只保存引用，节点在线 %s',
+  async (online) => {
+    const items: Omit<ScriptRecord, 'content'>[] = []
+    const view = page(items, [...permissions, 'ops.script:write'], online)
+    view.answer('/ops/accounts/candidates', list([{ id: 'svc', name: 'svc', disabled: false }]))
+    view.answer('POST /ops/scripts', ({ body }: Call) => {
+      const { content, ...summary } = {
+        ...install,
+        ...body,
+        id: 'script-' + items.length,
+        sha256: String(items.length + 1).repeat(64),
+        platformParams: [],
+      }
+      items.push(summary)
+      return Response.json({ ...summary, content }, { status: 201 })
+    })
+    await click(L.start)
+    await select(L.kind, L.mq)
+    for (const [label, name] of [
+      [L.install, '安装消息'],
+      [L.check, '验证消息'],
+    ]) {
+      await click('新建脚本 · ' + label)
+      fireEvent.change(await screen.findByLabelText(msg.ops.scripts.name), {
+        target: { value: name },
+      })
+      fireEvent.change(await screen.findByLabelText(msg.ops.scripts.content), {
+        target: { value: 'echo ' + name },
+      })
+      await click(msg.common.create)
+      await screen.findByText(name + ' (shell)')
     }
-    items.push(summary)
-    return Response.json({ ...summary, content }, { status: 201 })
-  })
-  await click(L.start)
-  await select(L.kind, L.mq)
-  for (const [label, name] of [
-    [L.install, '安装消息'],
-    [L.check, '验证消息'],
-  ]) {
-    await click('新建脚本 · ' + label)
-    fireEvent.change(await screen.findByLabelText(msg.ops.scripts.name), {
-      target: { value: name },
-    })
-    fireEvent.change(await screen.findByLabelText(msg.ops.scripts.content), {
-      target: { value: 'echo ' + name },
-    })
-    await click(msg.common.create)
-    await screen.findByText(name + ' (shell)')
-  }
-  await select(L.account, 'svc')
-  await waitFor(() =>
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(false),
-  )
-  await click(L.apply)
-  await waitFor(() => expect(screen.queryByText(L.start)).toBeNull())
-  expect(view.writes().map(({ path }) => path)).toEqual(['/ops/scripts', '/ops/scripts'])
-  await click('保存模板')
-  await screen.findByText('名称已被占用')
-  const { parameters, steps } = view.writes()[2].body
-  expect(parameters[0].key).toBe('mq.hosts')
-  expect(steps).toMatchObject(
-    items.map(({ id, sha256 }) => ({
-      config: { scriptId: id, scriptDigest: sha256, execUser: 'svc' },
-    })),
-  )
-  expect(JSON.stringify(steps)).not.toContain('echo')
-})
+    await select(L.account, 'svc')
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(false),
+    )
+    await click(L.apply)
+    await waitFor(() => expect(screen.queryByText(L.start)).toBeNull())
+    expect(view.writes().map(({ path }) => path)).toEqual(['/ops/scripts', '/ops/scripts'])
+    await waitFor(() => expect(!!screen.queryByText(/2 个步骤缺执行条件/)).toBe(!online))
+    await click('保存模板')
+    await screen.findByText('名称已被占用')
+    const { parameters, steps } = view.writes()[2].body
+    expect(parameters[0].key).toBe('mq.hosts')
+    expect(steps).toMatchObject(
+      items.map(({ id, sha256 }) => ({
+        config: { scriptId: id, scriptDigest: sha256, execUser: 'svc' },
+      })),
+    )
+    expect(JSON.stringify(steps)).not.toContain('echo')
+  },
+)
 
 it('登记草稿不会随权限恢复重新出现', async () => {
   const rights = [...permissions, 'ops.script:write']

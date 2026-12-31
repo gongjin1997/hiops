@@ -20,7 +20,6 @@ import type {
   Step as KernelRunStep,
   Target as KernelRunTarget,
 } from '@/api/schema'
-import { scriptsKey } from '@/domain/Scripts/registry'
 import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
 import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
@@ -33,7 +32,6 @@ import { detailInterval, listInterval } from '@/lib/executions/state'
 export const opsKeys = {
   executions: (env: string) => [env, 'ops', 'executions'] as const,
   execution: (env: string, id: string) => [env, 'ops', 'execution', id] as const,
-  scripts: scriptsKey,
   accounts: (env: string) => [env, 'ops', 'accounts'] as const,
 }
 
