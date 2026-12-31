@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,7 +201,7 @@ spec:
 	load := func(release, apiJar string) version.ProductVersion {
 		source := "orders/" + release
 		sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
-			"parameters.json": `[{"key":"IMAGE_TAG","scope":"service","service":"web","targetKind":"container","type":"string","required":true}]`,
+			"parameters.json": `[{"key":"IMAGE_TAG","scope":"service","service":"web","targetKind":"container","type":"string","required":true},{"key":"OTHER","scope":"environment","type":"string"}]`,
 			"api/api.jar":     apiJar, "api/install.sh": install,
 			"api/deployment.yaml": fmt.Sprintf(manifest, "api", release),
 			"api/checks.json":     fmt.Sprintf(`[{"name":"检查 %s","kind":"workload"}]`, release),
@@ -220,13 +221,15 @@ spec:
 		}, 200, nil)
 	}
 	seq := 0
+	var projectPath string
 	plan := func(v version.ProductVersion, force ...string) map[string]workflow.PlanItem {
 		t.Helper()
 		var p workflow.Project
 		seq++
 		h.API("POST", env+"/delivery/projects", obj{"name": fmt.Sprintf("升级 %s-%d", v.Version, seq), "product": v.Product, "scenario": workflow.ScenarioUpgrade, "targetVersionId": v.ID, "forceReinstallServices": append([]string{}, force...)}, 201, &p)
 		var result workflow.DeliveryPlan
-		h.API("POST", env+"/delivery/projects/"+p.ID+"/plan", obj{}, 200, &result)
+		projectPath = env + "/delivery/projects/" + p.ID
+		h.API("POST", projectPath+"/plan", obj{}, 200, &result)
 		out := map[string]workflow.PlanItem{}
 		for _, it := range result.Items {
 			if it.PlanIssue != "" {
@@ -255,6 +258,33 @@ spec:
 			}
 		}
 	}
+	// 未执行的跳过项仍是本次决策的一部分。改动实际影响渲染的值才要求重算。
+	review := func(want bool) {
+		t.Helper()
+		var p workflow.Project
+		h.API("GET", projectPath, nil, 200, &p)
+		if p.NeedsReplan != want {
+			t.Errorf("needsReplan=%t, want %t", p.NeedsReplan, want)
+		}
+	}
+	review(false)
+	h.API("PUT", env+"/site/plan", site.SavePlanRequest{Product: v2.Product, VersionID: v2.ID, Parameters: []site.ParamValueInput{{Scope: "environment", Key: "OTHER", Value: "unused"}}}, 200, nil)
+	review(false)
+	bind(v2, 1, "other")
+	review(true)
+	var report site.PrecheckRun
+	h.API("POST", env+"/site/prechecks", obj{"projectId": strings.TrimPrefix(projectPath, env+"/delivery/projects/"), "versionId": v2.ID}, 201, &report)
+	if !report.GateSatisfied {
+		t.Fatalf("precheck: %+v", report.Items)
+	}
+	resp := h.DoRaw("POST", projectPath+"/actions/start", obj{}, nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 422 || !strings.Contains(string(body), "plan_stale") {
+		t.Errorf("stale skip: %d %s", resp.StatusCode, body)
+	}
+	bind(v2, 1, "first")
+	review(false)
 	for _, it := range plan(v2, "api", "web") {
 		if it.Action != workflow.ActionUpgrade || !it.Reinstall {
 			t.Errorf("%s not forced: %s", it.ServiceName, it.Action)

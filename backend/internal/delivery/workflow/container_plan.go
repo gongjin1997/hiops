@@ -30,7 +30,20 @@ func (s *Service) containerInputs(ctx context.Context, p Project, c containerPla
 		return in, planWriteError()
 	}
 	defer tx.Rollback()
-	in.revisions, err = p.containerRevisions(ctx, tx, c.items, false)
+	in, err = s.containerInputsTx(ctx, tx, p, c, false)
+	if err != nil {
+		return in, err
+	}
+	if err := tx.Commit(); err != nil {
+		return in, planWriteError()
+	}
+	return in, nil
+}
+
+func (s *Service) containerInputsTx(ctx context.Context, tx *sql.Tx, p Project, c containerPlan, lock bool) (containerPlanInputs, error) {
+	var in containerPlanInputs
+	var err error
+	in.revisions, err = p.containerRevisions(ctx, tx, c.items, lock)
 	if err != nil {
 		return in, err
 	}
@@ -52,10 +65,18 @@ func (s *Service) containerInputs(ctx context.Context, p Project, c containerPla
 		}
 		break
 	}
-	if err := tx.Commit(); err != nil {
-		return in, planWriteError()
-	}
 	return in, nil
+}
+
+// 计划、跳过判断和提交使用同一组输入。冻结参数按版本读取，实时参数使用现场值加声明默认值。
+func (in containerPlanInputs) render(p Project, it *PlanItem, pv version.ProductVersion, values map[string]string) (string, error) {
+	rev := in.revisions[it.ServiceName]
+	bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
+		EnvID: p.EnvID, Product: p.Product, ServiceName: it.ServiceName, RevisionID: rev.ID,
+		Namespace: in.namespace, RegistryHost: in.registry, Replicas: it.Replicas, Spec: it.Spec,
+		Params: site.ParamsForService(values, it.ToVersionID, it.ServiceName, "container"), VersionArtifacts: pv.Artifacts,
+	})
+	return bundle.RenderDigest, err
 }
 
 // 预览从一个快照绑定执行输入，写计划时只补充待确认数量。提议不参与渲染和执行摘要。
@@ -117,18 +138,12 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 			values = site.ResolveParamDefaults(in.params, pv.Parameters, "container")
 			byVersion[pv.ID] = values
 		}
-		bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
-			EnvID: p.EnvID, Product: p.Product, ServiceName: name, RevisionID: rev.ID,
-			Namespace: in.namespace, RegistryHost: in.registry,
-			Replicas: it.Replicas, Spec: it.Spec,
-			Params: site.ParamsForService(values, "", name, "container"), VersionArtifacts: pv.Artifacts,
-		})
+		digest, err := in.render(p, it, pv, values)
 		if err != nil {
 			it.PlanIssue = fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", name, err)
 			continue
 		}
-		it.RenderDigest = bundle.RenderDigest
-		it.ArtifactDigest = bundle.RenderDigest
+		it.RenderDigest, it.ArtifactDigest = digest, digest
 		if it.priorRenderDigest != "" {
 			if it.priorRenderDigest == it.RenderDigest {
 				it.skip("当前部署方式使用的内容和容器渲染结果均无变化，跳过升级")
@@ -139,6 +154,43 @@ func (s *Service) planContainers(ctx context.Context, p Project, fresh []PlanIte
 		}
 	}
 	return c, nil
+}
+
+// 未启动的升级工程可能只因渲染结果与现网相同而跳过某个容器。该项不会进入待执行列表，
+// 在详情和受理时仍要复核。保留旧部署方式、已成功或人工豁免的项目不重新判断。
+func (s *Service) changedSkippedContainers(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, lock bool) (bool, error) {
+	var c containerPlan
+	for i := range items {
+		it := &items[i]
+		if it.Action == ActionSkip && it.TargetKind == "container" && it.ManifestRevisionID != "" && !it.Waived {
+			c.items = append(c.items, it)
+			c.names = append(c.names, it.ServiceName)
+		}
+	}
+	if len(c.items) == 0 {
+		return false, nil
+	}
+	in, err := s.containerInputsTx(ctx, tx, p, c, lock)
+	if err != nil {
+		return false, err
+	}
+	if !in.configured {
+		return true, nil
+	}
+	pv, err := version.RenderInputsTx(ctx, tx, p.TargetVersionID)
+	if err != nil {
+		return false, err
+	}
+	values := site.ResolveParamDefaults(in.params, pv.Parameters, "container")
+	for _, it := range c.items {
+		if it.ToVersionID != p.TargetVersionID || in.revisions[it.ServiceName].ID != it.ManifestRevisionID {
+			return true, nil
+		}
+		if digest, err := in.render(p, it, pv, values); err != nil || digest != it.RenderDigest {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (c containerPlan) proposeTx(ctx context.Context, tx *sql.Tx, p Project, actor string) error {

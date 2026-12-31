@@ -9,7 +9,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
@@ -141,6 +140,7 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 			}},
 		}
 	}
+	in := containerPlanInputs{revisions: chosen, namespace: cluster.Namespace, registry: cluster.ImageRegistryHost}
 	for _, it := range selected {
 		rev := chosen[it.ServiceName]
 		if rev.ID != it.ManifestRevisionID {
@@ -152,13 +152,8 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 		if !ok {
 			return planChanged()
 		}
-		bundle, err := k8s.RenderManifests([]byte(rev.Content), k8s.RenderOptions{
-			EnvID: p.EnvID, Product: p.Product, ServiceName: it.ServiceName, RevisionID: rev.ID,
-			Namespace: cluster.Namespace, RegistryHost: cluster.ImageRegistryHost,
-			Replicas: it.Replicas, Spec: it.Spec,
-			Params: site.ParamsForService(plain, it.ToVersionID, it.ServiceName, "container"), VersionArtifacts: pv.Artifacts,
-		})
-		if err != nil || !strings.EqualFold(bundle.RenderDigest, it.RenderDigest) {
+		digest, err := in.render(p, it, pv, plain)
+		if err != nil || !strings.EqualFold(digest, it.RenderDigest) {
 			return manifestConflict(it.ServiceName, "K8S_RENDER_DIGEST_MISMATCH",
 				fmt.Sprintf("容器服务 %s 的容器清单重新渲染摘要与冻结计划不一致，请重新规划后再执行", it.ServiceName),
 				"容器清单或参数在计划生成后已变更，拒绝执行")

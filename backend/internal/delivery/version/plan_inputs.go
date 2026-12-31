@@ -69,6 +69,19 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	return plan, nil
 }
 
+// RenderInputsTx 复核已计划版本的渲染结果时只需要参数声明和制品元数据。
+func RenderInputsTx(ctx context.Context, tx *sql.Tx, id string) (ProductVersion, error) {
+	pv := ProductVersion{ID: id}
+	b := singleVersion(id, &pv)
+	if err := b.parameters(ctx, tx); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := b.artifacts(ctx, tx); err != nil {
+		return ProductVersion{}, err
+	}
+	return pv, nil
+}
+
 // Report only a match in the current environment and product. Empty upgradeFrom
 // means the version puts no restrictions on its source.
 func upgradeAllowedSQL(env string) string {
