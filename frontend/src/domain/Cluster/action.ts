@@ -106,6 +106,8 @@ export function useClusterAction(access: ClusterAccess, query: ReturnType<typeof
         setState({ test: result })
       } else if (action === 'save' && 'source' in result && confirmed(result, actual)) {
         setState({})
+        // 仅在同一环境的登记回执和重读结果一致时更新规划页使用的状态。
+        client.setQueryData(clusterKey(id), actual)
         void toast.success(msg.admin.env.k8s.saved)
       } else if (
         action === 'remove' &&

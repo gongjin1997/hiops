@@ -47,6 +47,10 @@ export function useManifestCluster(env: string, enabled = true) {
     state,
     ready,
     env,
+    canRegister:
+      state === 'missing' &&
+      (permissions.all('env.settings:read', 'env.settings:write') ||
+        permissions.all('system.environment:read', 'system.environment:write')),
     failedTest: ready && query.data?.status === 'test_failed',
     namespace: ready && typeof namespace === 'string' ? namespace : '',
   }

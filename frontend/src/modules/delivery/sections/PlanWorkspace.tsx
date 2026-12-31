@@ -493,7 +493,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   return (
     <>
       {project && canWrite && <div className="text-13 text-muted-foreground">{D.shared}</div>}
-      <ClusterNotice cluster={cluster} />
+      <ClusterNotice cluster={cluster} canPlan={canWrite} />
       {tab === 'plan' ? (
         <DataTable
           variant={variant}

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
 import { stubPhone } from '@/testing/phone'
+import Cluster from '@/domain/Cluster/messages.json'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -336,6 +337,113 @@ describe('交付工程现场规划', () => {
         expect(screen.getByText(m.clusterMissing)).toBeTruthy()
       } else expect(screen.queryByText(m.clusterMissing)).toBeNull()
       expect(requests).toBe(count)
+    },
+  )
+
+  it.each(['registered', 'revoked', 'success'])(
+    '容器目标原地登记，核对实际环境与权限 %s',
+    async (outcome) => {
+      const p = project([], { currentStep: key, allowedActions: ['plan'] })
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+      )
+      const rights = [
+        'delivery.project:read',
+        'delivery.param:read',
+        'delivery.param:write',
+        'env.settings:read',
+        'env.settings:write',
+      ]
+      const nav = {
+        environmentId: 'lab',
+        permissions: rights,
+        envPermissions: rights,
+        platformPermissions: [],
+      }
+      const writes: RequestInit[] = []
+      const endpoint = '/api/v1/environments/lab/integrations/k8s_cluster'
+      let reads = 0
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const u = new URL(String(input), 'http://localhost')
+        if (u.pathname.endsWith('/me/navigation') && u.searchParams.get('environment') === 'lab')
+          return Response.json(nav)
+        if (u.pathname.endsWith('/site/plan'))
+          return Response.json({
+            envId: 'lab',
+            versionId: 'target',
+            product: 'sample',
+            projectId: 'p1',
+            services: [
+              {
+                name: 'gateway',
+                targetKind: 'container',
+                containerManifest: 'plan.yaml',
+                tier: 'M2',
+              },
+            ],
+          })
+        if (u.pathname === endpoint) {
+          if (init?.method === 'PUT') writes.push(init)
+          else reads++
+          const configured = (outcome === 'registered' && reads > 1) || !!writes.length
+          return Response.json({
+            scope: 'lab',
+            kind: 'k8s_cluster',
+            source: configured ? 'environment' : 'unconfigured',
+            status: configured ? 'configured_untested' : 'unconfigured',
+            configured,
+            hasCredentials: configured,
+            enabled: configured,
+            config: { namespace: 'team' },
+            updatedAt: configured ? '2026-12-16T09:00:00Z' : undefined,
+          })
+        }
+        return Response.json(u.pathname.endsWith('/projects/p1') ? p : { items: [] })
+      })
+      const client = renderProject(p, key)
+      act(() => {
+        client.setQueryData(authKeys.me, { user: { id: 'current', isAdmin: false } })
+        client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区' }])
+        client.setQueryData(authKeys.navigation('lab'), nav)
+      })
+      fireEvent.click(await screen.findByRole('button', { name: Cluster.register }))
+      const label = msg.admin.env.k8s.kubeconfigLabel
+      if (outcome === 'registered') {
+        await screen.findByText(Cluster.registered)
+        expect(screen.queryByLabelText(label)).toBeNull()
+        expect(writes).toHaveLength(0)
+        return
+      }
+      fireEvent.change(await screen.findByLabelText(label), {
+        target: { value: 'synthetic-config' },
+      })
+      if (outcome === 'revoked') {
+        act(() => {
+          client.setQueryData(authKeys.navigation('lab'), {
+            ...nav,
+            permissions: rights.slice(0, -1),
+            envPermissions: rights.slice(0, -1),
+          })
+        })
+        await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull())
+        expect(writes).toHaveLength(0)
+        return
+      }
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: Cluster.register }),
+      )
+      await screen.findByText(msg.admin.env.k8s.saved)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(screen.queryByText(msg.config.files.manifests.clusterMissing)).toBeNull()
+      expect(screen.getByText('plan.yaml')).toBeTruthy()
+      expect(writes).toHaveLength(1)
+      expect(new Headers(writes[0].headers).get('If-None-Match')).toBe('*')
+      expect(JSON.parse(String(writes[0].body))).toMatchObject({
+        enabled: true,
+        config: { namespace: 'team' },
+        credentials: { kubeconfig: 'synthetic-config' },
+      })
+      expect(reads).toBe(3)
     },
   )
 
