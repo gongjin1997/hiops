@@ -194,6 +194,8 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 		{"无法识别", map[string]string{"api/deployment.yaml": directoryYAML, "api/other": "x"}},
 		{"install.sh", map[string]string{"api/app.jar": "x"}},
 		{"没有对应", map[string]string{"template.json": "{}", "api/deployment.yaml": directoryYAML}},
+		{"没有对应", map[string]string{"install.sh": directoryScript, "worker/deployment.yaml": directoryYAML, "db/init.sql": "SELECT 1;", "api/api.jar": "x", "api/install.sh": directoryScript}},
+		{"二选一", map[string]string{"install.sh": directoryScript, "template.json": "{}", "api/app.jar": "x"}},
 		{"模板制品", map[string]string{"template.json": "{}", "api/app.jar": "x"}},
 		{"检查项数组", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": `[{"typo":""}]`}},
 		{"检查项数组", map[string]string{"api/deployment.yaml": directoryYAML, "api/checks.json": "null"}},
@@ -287,5 +289,47 @@ func TestDirectoryTemplateSelectionPostgres(t *testing.T) {
 	h.API("POST", n06System+"/import", version.ImportRequest{SourcePath: rel}, 201, &v)
 	if len(v.Artifacts) != 1 || len(v.Scripts) != 2 || v.Templates["api"].Name != "通用安装" || v.Templates["worker"].Name != "通用安装" || v.Scripts[0].Name == v.Scripts[1].Name {
 		t.Fatalf("shared template: %v, scripts=%d", v.Templates, len(v.Scripts))
+	}
+}
+
+func TestSharedInstallationSourcePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const custom = "#!/bin/sh\necho custom\n"
+	sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{
+		"install.sh": directoryScript, "api/order.jar": "api",
+		"local/order.jar": "local", "local/install.sh": custom,
+		"templated/order.jar": "x", "templated/template.json": `{"name":"专用","steps":[{"type":"script","config":{"scriptContent":"echo dedicated"}}]}`,
+		"worker/deployment.yaml": directoryYAML, "db/init.sql": "SELECT 1;",
+	})
+	var pv version.ProductVersion
+	h.API("POST", n06System+"/import", version.ImportRequest{SourcePath: directoryPath}, 201, &pv)
+	if len(pv.Scripts) != 3 || len(pv.Templates) != 1 || pv.Templates["templated"].Name != "专用" {
+		t.Fatalf("shared script applied to wrong services: scripts=%d templates=%v", len(pv.Scripts), pv.Templates)
+	}
+	got := map[string]string{}
+	for _, sc := range pv.Scripts {
+		got[sc.Service] = sc.SHA256
+	}
+	if got["api"] != sampleproduct.Checksum(directoryScript) || got["local"] != sampleproduct.Checksum(custom) {
+		t.Fatal("local installation must take precedence")
+	}
+
+	// 一个源文件对应两项声明。复用文件读取结果不能跳过后一个声明的摘要校验。
+	for _, valid := range []bool{false, true} {
+		var scripts, services []map[string]any
+		for _, name := range []string{"a", "b"} {
+			sum := sampleproduct.Checksum(custom)
+			if name == "b" && !valid {
+				sum = sampleproduct.Checksum("different")
+			}
+			services = append(services, map[string]any{"name": name, "app": "shared", "deployMode": "host"})
+			scripts = append(scripts, map[string]any{"name": name + "-install", "service": name, "action": "install", "type": "shell", "path": "install.sh", "sha256": sum})
+		}
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "shared-explicit", map[string]any{"formatVersion": 2, "product": "shared", "name": "共用脚本", "version": "1.0", "services": services, "scripts": scripts, "artifactory": []any{}}, map[string]string{"install.sh": custom})
+		status := http.StatusUnprocessableEntity
+		if valid {
+			status = http.StatusCreated
+		}
+		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{SourcePath: rel}, status, nil)
 	}
 }

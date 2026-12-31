@@ -471,8 +471,13 @@ func TestProjectPlanningRevisionPostgres(t *testing.T) {
 	review(true)
 }
 
-// Same template, file name and host. Only the script registration is shared.
+// 同名 JAR 在同一台主机下发。脚本可以共用，服务目录和参数必须独立。
 func TestProductTemplateSharedJarPostgres(t *testing.T) {
+	t.Run("template", func(t *testing.T) { checkSharedJar(t, true) })
+	t.Run("script", func(t *testing.T) { checkSharedJar(t, false) })
+}
+
+func checkSharedJar(t *testing.T, bundled bool) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	marker := t.TempDir()
 	base := "/api/v1/environments/" + h.EnvID
@@ -491,12 +496,23 @@ printf '%%s' "$PROFILE" >%q/"$HIOPS_SERVICE"
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
-		"template.json": string(template), "gateway/app.jar": "gateway", "iam/app.jar": "iam",
-	})
+	files := map[string]string{"gateway/app.jar": "gateway", "iam/app.jar": "iam"}
+	wantFiles, wantTemplates := 2, 0
+	var ref, rev string
+	if bundled {
+		files["template.json"] = string(template)
+		wantFiles, wantTemplates, ref, rev = 3, 2, "template.json", "1.0"
+	} else {
+		files["install.sh"] = script
+		files["parameters.json"] = `[
+			{"key":"PROFILE","type":"string","scope":"service","service":"iam","required":true},
+			{"key":"PROFILE","type":"string","scope":"service","service":"gateway","required":true}
+		]`
+	}
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, source, files)
 	var pv version.ProductVersion
 	h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &pv)
-	if len(pv.Artifacts) != 3 || len(pv.Scripts) != 2 || len(pv.Parameters) != 2 || len(pv.Templates) != 2 {
+	if len(pv.Artifacts) != wantFiles || len(pv.Scripts) != 2 || len(pv.Parameters) != 2 || len(pv.Templates) != wantTemplates {
 		t.Fatalf("files=%d scripts=%d parameters=%d templates=%d", len(pv.Artifacts), len(pv.Scripts), len(pv.Parameters), len(pv.Templates))
 	}
 	if err = os.RemoveAll(root); err != nil {
@@ -505,7 +521,7 @@ printf '%%s' "$PROFILE" >%q/"$HIOPS_SERVICE"
 	req := site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID}
 	names := []string{"gateway", "iam"}
 	for _, name := range names {
-		if pv.Templates[name].Name != "Java 服务" {
+		if bundled && pv.Templates[name].Name != "Java 服务" {
 			t.Fatalf("missing %s template", name)
 		}
 		req.Bindings = append(req.Bindings, site.ServiceBinding{ServiceName: name, Hosts: h.AgentNames(), TargetKind: "host", Replicas: 1})
@@ -525,7 +541,7 @@ printf '%%s' "$PROFILE" >%q/"$HIOPS_SERVICE"
 			t.Errorf("wrong parameters for %s: %s %v", name, data, err)
 		}
 		it := findPlanItem(t, result.PlanItems, name, h.AgentNames()[0])
-		if it.ExecutionStatus != "succeeded" || it.TemplateRef != "template.json" || it.TemplateVersion != "1.0" {
+		if it.ExecutionStatus != "succeeded" || it.TemplateRef != ref || it.TemplateVersion != rev {
 			t.Errorf("%s: %s %s %s", name, it.ExecutionStatus, it.TemplateRef, it.TemplateVersion)
 		}
 	}

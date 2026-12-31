@@ -55,16 +55,24 @@ func readKitText(root *os.Root, key string, limit int64) ([]byte, error) {
 }
 
 func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
+	// 同一相对路径只读取一次。每个服务声明的摘要仍要与实际文件逐一核对。
+	type scriptFile struct{ content, digest string }
+	scripts := make(map[string]scriptFile, len(m.Scripts))
 	for i := range m.Scripts {
 		sc := &m.Scripts[i]
-		data, err := readKitText(root, sc.Path, ops.MaxScriptBytes)
-		if err != nil {
-			return nil, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, err)
+		file, ok := scripts[sc.Path]
+		if !ok {
+			data, err := readKitText(root, sc.Path, ops.MaxScriptBytes)
+			if err != nil {
+				return nil, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, err)
+			}
+			file = scriptFile{string(data), store.SHA256Hex(data)}
+			scripts[sc.Path] = file
 		}
-		if got := store.SHA256Hex(data); got != sc.SHA256 {
-			return nil, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, got)
+		if file.digest != sc.SHA256 {
+			return nil, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, file.digest)
 		}
-		sc.Content = string(data)
+		sc.Content = file.content
 	}
 	var files []VersionFile
 	for i := range m.Services {
