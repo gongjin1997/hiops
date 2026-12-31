@@ -34,6 +34,8 @@ func TestSharedEnvironmentRowsPostgres(t *testing.T) {
 		exec("INSERT INTO config_items(environment_id,id,label_id,key,value) VALUES ($1,'1','red','db',$1)", env)
 		exec("INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by) VALUES ($1,'x.sql','a','b','a')", env)
 	}
+	fails("23503", "INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('p','missing','orders','orders','deploy','draft')")
+	fails("23503", "INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product) VALUES('missing','api','host','orders')")
 	exec("INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('p','left','orders','orders','deploy','draft')")
 	fails("23503", "INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,service_name,target_key,action) VALUES ('i','right','p','api','host','install')")
 	fails("23503", "INSERT INTO delivery_v2_events(project_id,environment_id,event_type) VALUES ('p','right','started')")

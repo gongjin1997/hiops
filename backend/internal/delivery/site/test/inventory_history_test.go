@@ -14,6 +14,8 @@ import (
 func inventoryWithHistory(t testing.TB, entries int) *site.Service {
 	t.Helper()
 	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "env")
+	testkit.AddEnvironment(t, db, "other")
 	if _, err := db.ExecContext(t.Context(), `
  INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product)
  VALUES('env','app','host-1','sample'),('env','db','host-1','sample'),
@@ -161,7 +163,7 @@ func TestInventoryProductScopePostgres(t *testing.T) {
 		t.Fatalf("ledger: %+v", all)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,running_spec)
- VALUES($1,'alpha','worker','host','{"unused":1}'),('other','outside','app','host','{}')`, h.EnvID); err != nil {
+ VALUES($1,'alpha','worker','host','{"unused":1}'),('main','outside','app','host','{}')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key) VALUES($1,'','unset','host')`, h.EnvID); err == nil {

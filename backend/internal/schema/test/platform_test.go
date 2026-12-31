@@ -53,6 +53,7 @@ func TestDeliveryProjectStatusPostgres(t *testing.T) {
 	if err := create(t, db); err != nil {
 		t.Fatal(err)
 	}
+	testkit.AddEnvironment(t, db, "e")
 	const insert = `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES($1,'e',$1,'sample','deploy',$1)`
 	for _, status := range []string{"draft", "planned", "running", "stopped", "pending_verification", "verifying", "verify_failed", "pending_acceptance", "accepted", "failed", "abandoned"} {
 		if _, err := db.ExecContext(t.Context(), insert, status); err != nil {
@@ -67,6 +68,7 @@ func TestPlanRollbackTimeoutPostgres(t *testing.T) {
 	if err := create(t, db); err != nil {
 		t.Fatal(err)
 	}
+	testkit.AddEnvironment(t, db, "e")
 	_, err := db.ExecContext(t.Context(), `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
  VALUES ('p','e','one','sample','rollback','planned');
  INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action) VALUES('i','p','e','db','db-1','rollback')`)

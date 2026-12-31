@@ -11,6 +11,8 @@ import (
 
 func TestManifestSummaryPostgres(t *testing.T) {
 	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "prod")
+	testkit.AddEnvironment(t, db, "other")
 	ctx := t.Context()
 	if _, err := db.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture');
  INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
@@ -60,6 +62,7 @@ func TestManifestSummaryPostgres(t *testing.T) {
 
 func BenchmarkManifestSummaryPostgres(b *testing.B) {
 	db := testkit.Platform(b)
+	testkit.AddEnvironment(b, db, "prod")
 	if _, err := db.ExecContext(b.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture');
  INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
  SELECT 'erp','v','manual','id-'||i,'prod','api',i,CASE i WHEN 2 THEN 'active' WHEN 1000 THEN 'pending' ELSE 'superseded' END,repeat('a',8192),'digest' FROM generate_series(1,1000) i`); err != nil {

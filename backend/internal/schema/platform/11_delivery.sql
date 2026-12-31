@@ -119,7 +119,7 @@ CREATE INDEX ON delivery_version_files (version_id, service_name);
 
 -- 版本脚本在环境里的登记关联。可用状态以该环境的脚本库为准。
 CREATE TABLE delivery_version_script_links (
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  version_id text NOT NULL,
  script_name text NOT NULL,
  sha256 text NOT NULL,
@@ -133,7 +133,7 @@ CREATE TABLE delivery_version_script_links (
 -- 现场每个服务装在哪、装几份。
 CREATE TABLE delivery_site_service_bindings (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  product text NOT NULL DEFAULT '',
  service_name text NOT NULL,
  target_kind text NOT NULL DEFAULT '' CHECK (target_kind IN ('','host','container')),
@@ -164,7 +164,7 @@ CREATE TABLE delivery_site_databases (
 -- 现场填的参数值，敏感值加密。
 CREATE TABLE delivery_site_param_values (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  product text NOT NULL DEFAULT '',
  scope text NOT NULL DEFAULT 'environment' CHECK (scope IN ('environment','service')),
  service_name text NOT NULL DEFAULT '',
@@ -180,7 +180,7 @@ CREATE INDEX ON delivery_site_param_values (environment_id, product);
 -- 参数的修改经过。
 CREATE TABLE delivery_param_history (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  category text NOT NULL CHECK (category IN ('spec','site_plan')),
  scope text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
@@ -199,7 +199,7 @@ CREATE INDEX ON delivery_param_history (environment_id, created_at DESC, id);
 -- 一次预检。
 CREATE TABLE delivery_precheck_runs (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  product text NOT NULL DEFAULT '',
  version_id text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT 'failed' CHECK (status IN ('passed','failed','waived')),
@@ -237,7 +237,7 @@ CREATE INDEX ON delivery_precheck_items (run_id, category, target_host);
 -- 交付工程。
 CREATE TABLE delivery_v2_projects (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
  product text NOT NULL,
  scenario text NOT NULL CHECK (scenario IN ('deploy','upgrade','scaleOut','dialingTest','rollback')),
@@ -425,7 +425,7 @@ CREATE INDEX ON delivery_v2_events (project_id, seq);
 
 -- 现网台账：每个目标上跑的是哪个版本。
 CREATE TABLE delivery_live_inventory (
- environment_id text,
+ environment_id text REFERENCES env_environments,
  service_name text,
  target_key text,
  target_kind text NOT NULL DEFAULT 'host' CHECK (target_kind IN ('host','container','database')),
@@ -470,7 +470,7 @@ CREATE VIEW delivery_pending_removals AS
 -- 台账外的变化，要人确认。
 CREATE TABLE delivery_live_inventory_events (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  target_key text NOT NULL,
  -- 空服务名表示整台主机都需要知晓的操作，同一事件只核对一次。
  service_name text NOT NULL DEFAULT '',
@@ -489,7 +489,7 @@ CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, (ack
 -- 容器服务的清单版本。
 CREATE TABLE delivery_k8s_manifest_revisions (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  product text NOT NULL,
  service_name text NOT NULL,
  revision integer NOT NULL,
@@ -510,7 +510,7 @@ CREATE UNIQUE INDEX ON delivery_k8s_manifest_revisions (environment_id, product,
 
 -- 集群里最后一次应用的清单。
 CREATE TABLE delivery_k8s_applied_snapshots (
- environment_id text,
+ environment_id text REFERENCES env_environments,
  product text,
  service_name text,
  revision_id text NOT NULL DEFAULT '',
