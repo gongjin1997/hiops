@@ -116,7 +116,7 @@ CREATE INDEX ON system_settings (category, key);
 -- 现场证书的到期时间。
 CREATE TABLE config_certificates (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
  service_name text NOT NULL DEFAULT '',
  subject text NOT NULL DEFAULT '',
