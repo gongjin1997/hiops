@@ -285,7 +285,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	// D-19: a finished release on a host tracked in the delivery inventory is
 	// recorded through the inventory's single entry point, once per report.
-	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key) VALUES('main','demo','node one')`)
+	exec(`INSERT INTO delivery_live_inventory(product,environment_id,service_name,target_key) VALUES('example','main','demo','node one')`)
 	requireReport(a, "succeeded", 100)
 	requireReport(a, "succeeded", 100)
 	var recorded int

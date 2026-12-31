@@ -83,7 +83,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 		return nil, nil, sql.ErrNoRows
 	}
 	if scriptID != "" && !all[target].waived {
-		if err := requireResolvedPrerequisites(ctx, tx, envID, projectID, scriptID, host); err != nil {
+		if err := requireResolvedPrerequisites(ctx, tx, envID, projectID, scriptID, host, all[target].service); err != nil {
 			return nil, nil, err
 		}
 	}

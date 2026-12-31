@@ -49,15 +49,15 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 	// Standalone manifests have no version. They must not create a fictitious
 	// rollback target, nor carry an old product's version into a new one.
 	for _, tc := range []struct{ product, version, id, previous, previousID string }{
-		{"sample", "v1", "a", "", ""}, {"", "", "", "v1", "a"}, {"", "", "", "v1", "a"},
-		{"sample", "v2", "b", "v1", "a"}, {"other", "v3", "c", "", ""},
+		{"sample", "v1", "a", "", ""}, {"sample", "", "", "v1", "a"}, {"sample", "", "", "v1", "a"},
+		{"sample", "v2", "b", "v1", "a"},
 	} {
-		entry := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKind: "container", TargetKey: "container:api",
+		entry := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKind: "container", TargetKey: "container:sample/api",
 			Product: tc.product, Version: tc.version, VersionID: tc.id, PreviousVersion: "forged", PreviousVersionID: "bogus",
 		}
 		h.SeedInventory(t, entry)
 		var previous, id string
-		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key='container:api'`, h.EnvID).Scan(&previous, &id); err != nil || previous != tc.previous || id != tc.previousID {
+		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key='container:sample/api'`, h.EnvID).Scan(&previous, &id); err != nil || previous != tc.previous || id != tc.previousID {
 			t.Fatalf("%+v got %q/%q err=%v", tc, previous, id, err)
 		}
 	}
@@ -151,8 +151,8 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 			Product: "checkout", Version: "v3", VersionID: "third", RunningReplicas: 3, RunningSpec: map[string]string{"code": "值,一"}},
 	}
 	next := []site.LiveInventoryEntry{
-		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Version: "v2", VersionID: "second", LastExecutionID: "r2"},
-		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container", Version: "v3", VersionID: "third", LastExecutionID: "r3", RunningReplicas: 4},
+		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Product: "checkout", Version: "v2", VersionID: "second", LastExecutionID: "r2"},
+		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container", Product: "checkout", Version: "v3", VersionID: "third", LastExecutionID: "r3", RunningReplicas: 4},
 	}
 	read := func() string {
 		t.Helper()
@@ -200,7 +200,7 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_live_inventory SET last_check_status='passed',last_check_at=$2 WHERE environment_id=$1 AND target_key='node'`, h.EnvID, checked); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"replay", "new release", "same label", "reinstall", "different product", "stale result", "batch"} {
+	for _, name := range []string{"replay", "new release", "same label", "reinstall", "different product", "different kind", "empty product", "batch conflict", "stale result", "batch"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -220,21 +220,29 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 				next.VersionID = "two"
 			case "reinstall", "batch":
 				next.LastExecutionID = "r2"
-			case "different product":
+			case "different product", "batch conflict":
 				next.Product = "other"
+			case "different kind":
+				next.TargetKind = "container"
+			case "empty product":
+				next.Product = ""
 			case "stale result":
 				next.LastCheckStatus = "failed"
 				wantStatus, wantAt = first.LastCheckStatus, first.LastCheckAt
 			}
-			if name == "batch" {
+			if name == "batch" || name == "batch conflict" {
 				other := first
 				other.TargetKey = "other"
 				err = svc.RecordExecutionSuccessBatchTx(ctx, tx, []site.LiveInventoryEntry{next, other})
 			} else {
 				err = svc.RecordExecutionSuccessTx(ctx, tx, next)
 			}
-			if err != nil {
-				t.Fatal(err)
+			wantReject := next.Product != first.Product || name == "different kind"
+			if (err != nil) != wantReject {
+				t.Fatalf("receipt rejected=%v want=%v err=%v", err != nil, wantReject, err)
+			}
+			if wantReject {
+				wantStatus, wantAt = first.LastCheckStatus, first.LastCheckAt
 			}
 			var status string
 			var at *time.Time

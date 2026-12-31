@@ -15,6 +15,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
@@ -175,6 +176,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return execution.Run{}, 0, err
 	}
 
+	if err := proj.checkHostOwnersTx(ctx, tx, run.ID); err != nil {
+		return execution.Run{}, 0, err
+	}
+
 	// Bind execution run & step IDs onto project and ALL plan items in each merged group inside the SAME tx (B06 / B11).
 	stepIDByKey := make(map[string]string, len(run.Steps))
 	for _, st := range run.Steps {
@@ -198,6 +203,15 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return execution.Run{}, 0, err
 	}
 	return run, overallTimeout, nil
+}
+
+// 取得实例锁后再读一次，才能看见等待期间刚完成的其他交付。
+func (p Project) checkHostOwnersTx(ctx context.Context, tx *sql.Tx, runID string) error {
+	msg, err := site.LockedHostConflict(ctx, tx, p.EnvID, p.Product, runID)
+	if msg != "" {
+		return &GateError{Status: http.StatusConflict, Message: msg}
+	}
+	return err
 }
 
 // 首次下发、重试原任务、重建任务都从锁定的服务定义开始新的一次执行。

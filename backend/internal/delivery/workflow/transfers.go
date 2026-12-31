@@ -40,12 +40,12 @@ type PendingPrerequisite struct {
 // decision targets one direct prerequisite, never that unsent script. Use
 // the same order for the detail, the preflight and the locked command.
 const pendingPrerequisiteTargets = `
- SELECT DISTINCT ON (s.id,t.target_kind,t.target_key)
-   s.id AS script_id,s.run_id,t.target_kind,t.target_key,stage.id AS stage_id,
+ SELECT DISTINCT ON (s.id,t.target_kind,t.target_key,t.service_name)
+   s.id AS script_id,s.run_id,t.target_kind,t.target_key,t.service_name,stage.id AS stage_id,
    t.id,t.attempt_count,stage.executor_type,stage.name,coalesce(stage.input_json->>'artifactId','') AS artifact_id,
    coalesce(stage.input_json->>'filename','') AS filename,t.status,
    coalesce(nullif(t.error_message,''),stage.error_message,'') AS message,
-   count(*) OVER (PARTITION BY s.id,t.target_kind,t.target_key) AS total
+   count(*) OVER (PARTITION BY s.id,t.target_kind,t.target_key,t.service_name) AS total
  FROM exec_steps s
  JOIN exec_runs r ON r.id=s.run_id
  JOIN exec_steps stage ON stage.run_id=s.run_id AND ` + hostPrerequisiteSQL + `
@@ -54,14 +54,14 @@ const pendingPrerequisiteTargets = `
  WHERE s.id=ANY($1::text[]) AND s.executor_type='script' AND r.environment_id=$2
    AND r.kind='delivery_plan' AND r.source_ref=$3 AND t.target_kind='host'
    AND t.status IN ('unconfirmed','manual_intervention')
- ORDER BY s.id,t.target_kind,t.target_key,stage.position,stage.id,t.id`
+ ORDER BY s.id,t.target_kind,t.target_key,t.service_name,stage.position,stage.id,t.id`
 
 // A sibling file may already have failed. Locking the plan item alone
 // cannot distinguish that failure from a fully settled transfer group.
-func requireResolvedPrerequisites(ctx context.Context, q queryRunner, envID, projectID, scriptID, host string) error {
+func requireResolvedPrerequisites(ctx context.Context, q queryRunner, envID, projectID, scriptID, host, service string) error {
 	var unresolved bool
 	if err := q.QueryRowContext(ctx, `WITH pending AS (`+pendingPrerequisiteTargets+`)
- SELECT EXISTS(SELECT 1 FROM pending WHERE target_key=$4)`, pq.StringArray{scriptID}, envID, projectID, host).Scan(&unresolved); err != nil {
+ SELECT EXISTS(SELECT 1 FROM pending WHERE target_key=$4 AND service_name=$5)`, pq.StringArray{scriptID}, envID, projectID, host, service).Scan(&unresolved); err != nil {
 		return err
 	}
 	if unresolved {
@@ -89,7 +89,7 @@ func populatePendingPrerequisites(ctx context.Context, q queryRunner, envID, pro
 		var key planBinding
 		var status, message string
 		var pending PendingPrerequisite
-		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &pending.TargetID, &pending.AttemptCount, &pending.Kind, &pending.Name, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &key.service, &pending.TargetID, &pending.AttemptCount, &pending.Kind, &pending.Name, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
 			return err
 		}
 		if it := targets[key]; it != nil {
@@ -98,5 +98,5 @@ func populatePendingPrerequisites(ctx context.Context, q queryRunner, envID, pro
 		}
 		return nil
 	}, `WITH pending AS (`+pendingPrerequisiteTargets+`)
- SELECT run_id,script_id,target_kind,target_key,id,attempt_count,executor_type,name,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
+ SELECT run_id,script_id,target_kind,target_key,service_name,id,attempt_count,executor_type,name,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
 }

@@ -3,6 +3,7 @@ package site
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +14,31 @@ import (
 
 	"github.com/lib/pq"
 )
+
+type hostConflict struct{ Host, Service, Product string }
+
+func (c hostConflict) Message() string {
+	return fmt.Sprintf("主机 %s 的服务 %s 已由产品 %s 使用，请改选主机或调整服务名", c.Host, c.Service, c.Product)
+}
+
+// 预检与执行都按主机、服务配对核对本批次的归属。
+const hostConflictSQL = `SELECT target_key,service_name,product FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product<>$2 AND target_kind='host'
+ AND (target_key,service_name) IN `
+
+// LockedHostConflict 用内核实际取得的锁核对目标，复用原执行时只检查本次要重试的实例。
+func LockedHostConflict(ctx context.Context, tx *sql.Tx, envID, product, runID string) (string, error) {
+	var c hostConflict
+	err := tx.QueryRowContext(ctx, hostConflictSQL+`(SELECT target_key,service_name FROM exec_target_locks
+ WHERE environment_id=$1 AND run_id=$3) ORDER BY target_key,service_name LIMIT 1`, envID, product, runID).Scan(&c.Host, &c.Service, &c.Product)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return c.Message(), nil
+}
 
 type precheckNode struct {
 	id, address                   string
@@ -70,12 +96,16 @@ type precheckHosts struct {
 	services    map[string][]string
 	nodes       map[string][]precheckNode
 	maintenance map[string]bool
+	conflicts   []hostConflict
 }
 
-func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, targets map[string]DeploymentTarget) (precheckHosts, error) {
+func readPrecheckHosts(ctx context.Context, q siteQueryer, envID, product string, targets map[string]DeploymentTarget) (precheckHosts, error) {
 	h := precheckHosts{services: map[string][]string{}, nodes: map[string][]precheckNode{}}
+	var hosts, names pq.StringArray
 	for _, name := range slices.Sorted(maps.Keys(targets)) {
 		for _, host := range targets[name].Hosts {
+			hosts = append(hosts, host)
+			names = append(names, name)
 			h.services[host] = append(h.services[host], name)
 		}
 	}
@@ -94,13 +124,25 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, targets
 	}, `SELECT n.name,n.id,coalesce(n.address,''),
  n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
  FROM node_agents n WHERE n.environment_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
+	if err != nil {
+		return h, err
+	}
+	err = store.EachRow(ctx, q, func(row *sql.Rows) error {
+		var c hostConflict
+		if err := row.Scan(&c.Host, &c.Service, &c.Product); err != nil {
+			return err
+		}
+		h.conflicts = append(h.conflicts, c)
+		return nil
+	}, hostConflictSQL+`(SELECT * FROM unnest($3::text[],$4::text[]))
+ ORDER BY target_key,service_name`, envID, product, hosts, names)
 	return h, err
 }
 
 // Only a report needs lifecycle advisories. Read them and the identities
 // together, without invalidating gates when maintenance starts or ends.
-func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID string, targets map[string]DeploymentTarget) (precheckHosts, error) {
-	h, err := readPrecheckHosts(ctx, tx, envID, targets)
+func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID, product string, targets map[string]DeploymentTarget) (precheckHosts, error) {
+	h, err := readPrecheckHosts(ctx, tx, envID, product, targets)
 	if err != nil {
 		return h, err
 	}
@@ -127,6 +169,9 @@ func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID string, targets 
 }
 
 func (h precheckHosts) check(addItem func(category, host, service, name, status, message string, details any)) {
+	for _, c := range h.conflicts {
+		addItem("planning_hosts", c.Host, c.Service, "主机服务归属检查", PrecheckFailed, c.Message(), nil)
+	}
 	for _, host := range h.names {
 		services := h.services[host]
 		label := strings.Join(services, ",")

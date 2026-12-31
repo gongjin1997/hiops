@@ -117,13 +117,13 @@ func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []
  JOIN exec_runs r ON r.id=i.execution_id AND r.environment_id=i.environment_id AND r.source_ref=i.project_id
  JOIN exec_steps s ON s.id=i.execution_step_id AND s.run_id=r.id AND s.step_key=planned.step_key
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id
-   AND t.target_key=i.target_key AND t.target_kind=i.target_kind
+   AND t.target_key=i.target_key AND t.target_kind=i.target_kind AND t.service_name=i.service_name
  WHERE r.kind=$5 AND r.service_name=$6 AND i.action='rollback'
  AND r.status IN ('succeeded','succeeded_with_warnings','failed','cancelled')
  AND t.status IN ('succeeded','succeeded_with_warnings')
  AND s.input_json->>'serviceName'=i.service_name
  AND CASE i.target_kind
-   WHEN 'database' THEN t.service_name=i.service_name AND s.executor_type='sqlTool' AND s.input_json->>'targetKey'=i.target_key
+   WHEN 'database' THEN s.executor_type='sqlTool' AND s.input_json->>'targetKey'=i.target_key
      AND s.input_json->>'envId'=r.environment_id AND s.input_json->'isRollback'='true'::jsonb
      AND s.input_json#>>'{rollbackChain,-1,toVersionId}'=i.to_version_id
    WHEN 'host' THEN s.executor_type='script'

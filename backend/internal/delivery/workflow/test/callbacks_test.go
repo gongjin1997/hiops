@@ -221,9 +221,11 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending';
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t2','r','s','host','host:also-other','succeeded')`)
 	check("pending", 0)
-	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running' WHERE id='t2';
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running',service_name='wrong' WHERE id='t2';
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','artsvc:svc:svc:install:two:bundle','sendArtifact','failed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
+	check("pending", 0)
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='svc' WHERE id='t2'`)
 	check("running", 0)
 	h.BindReceiptSnapshot("p")
 	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='t2'`)
@@ -695,11 +697,11 @@ func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
     ('a','r','artsvc:svc:svc:install:two:one','sendArtifact','running','[]'),
     ('b','r','artsvc:svc:svc:install:two:two','sendArtifact','running','[]'),
     ('s','r','svc:svc:install:two','script','pending','["artsvc:svc:svc:install:two:one","artsvc:svc:svc:install:two:two"]');
-    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,started_at) VALUES
-    ('other','r','a','host','host:other','running','2026-01-02 09:00Z'),
-    ('one','r','a','host','host:h','running','2026-01-02 10:01Z'),
-    ('two','r','b','host','host:h','running','2026-01-02 10:00Z'),
-    ('install','r','s','host','host:h','pending',NULL)`)
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,started_at,service_name) VALUES
+    ('other','r','a','host','host:other','running','2026-01-02 09:00Z','svc'),
+    ('one','r','a','host','host:h','running','2026-01-02 10:01Z','svc'),
+    ('two','r','b','host','host:h','running','2026-01-02 10:00Z','svc'),
+    ('install','r','s','host','host:h','pending',NULL,'svc')`)
 	check := func(minute int) {
 		t.Helper()
 		if err := svc.SyncExecution(t.Context(), h.EnvID, "p"); err != nil {

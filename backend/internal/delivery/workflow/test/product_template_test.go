@@ -129,7 +129,7 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	url := env + "/delivery/projects/" + project.ID
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
-	auth := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "auth", TargetKind: "container", TargetKey: "k8s:auth", Product: product, VersionID: v.ID, Version: v.Version}
+	auth := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "auth", TargetKind: "container", TargetKey: "container:" + product + "/auth", Product: product, VersionID: v.ID, Version: v.Version}
 	assertScope := func(action string, canRun bool) {
 		t.Helper()
 		var p workflow.Project
@@ -150,8 +150,10 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	}
 	other := auth
 	other.Product = "another-product"
+	other.TargetKey = "container:" + other.Product + "/auth"
 	h.SeedInventory(t, other)
 	assertScope("start", false)
+	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE product=$1 AND environment_id=$2`, other.Product, h.EnvID)
 	h.SeedInventory(t, auth)
 	assertScope("start", true)
 	var planned workflow.Project
@@ -529,4 +531,83 @@ printf '%%s' "$PROFILE" >%q/"$HIOPS_SERVICE"
 		t.Fatalf("registrations=%d links=%d: %v", distinct, links, err)
 	}
 	h.API("POST", base+"/delivery/projects/"+plan.ProjectID+"/actions/accept", map[string]any{}, 200, nil)
+}
+
+// 已通过的预检和原执行的重试都不能把另一个产品的 api 当成本次目标。
+func TestDeliveryHostOwnerPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	host := h.AgentNames()[0]
+	const source = "tenant/1.0"
+	sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
+		"api/install.sh": "#!/bin/sh\nset -eu\ncd \"$HIOPS_ARTIFACT_DIR\"\nif ! test -f tried; then touch tried; exit 3; fi\n",
+		"api/app.jar":    "host scope sample",
+	})
+	base := "/api/v1/environments/" + h.EnvID
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &pv)
+	h.API("PUT", base+"/site/plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{
+		{ServiceName: "api", Hosts: []string{host}, TargetKind: "host", Replicas: 1},
+	}}, 200, nil)
+	plan := makeRegressionPlan(t, h, pv, "主机归属", workflow.ScenarioDeploy)
+	url := base + "/delivery/projects/" + plan.ProjectID + "/actions/"
+	check := func(pass bool) {
+		t.Helper()
+		var pre site.PrecheckRun
+		h.API("POST", base+"/site/prechecks", site.RunPrecheckRequest{ProjectID: plan.ProjectID, VersionID: pv.ID}, 201, &pre)
+		n := 0
+		for _, it := range pre.Items {
+			if it.Category == "planning_hosts" && it.ServiceName == "api" && it.TargetHost == host && !it.Waivable && strings.Contains(it.Message, "another") {
+				n++
+			}
+		}
+		if pre.GateSatisfied != pass || pass && n != 0 || !pass && n != 1 {
+			t.Fatalf("预检 pass=%t want %t, conflicts=%d: %+v", pre.GateSatisfied, pass, n, pre.Items)
+		}
+	}
+	other := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", Product: "another", TargetKey: "other-host"}
+	h.SeedInventory(t, other)
+	other.ServiceName, other.TargetKey = "another-service", host
+	h.SeedInventory(t, other)
+	check(true)
+	other.ServiceName = "api"
+	h.SeedInventory(t, other)
+	h.API("POST", url+"start", map[string]any{}, 422, nil)
+	check(false)
+	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key=$2`, h.EnvID, host)
+	check(true)
+
+	// 在内核取得实例锁后制造冲突。事务撤销也必须清除新执行、快照和锁。
+	conflict := func(action string) {
+		t.Helper()
+		planExec(t, h.DB, `CREATE OR REPLACE FUNCTION claim_host_service() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key)
+ VALUES(NEW.environment_id,'another',NEW.service_name,NEW.target_key);
+ RETURN NEW;
+ END $$;
+ CREATE TRIGGER late_host_owner AFTER INSERT ON exec_target_locks FOR EACH ROW EXECUTE FUNCTION claim_host_service()`)
+		before := planState(t, h)
+		h.API("POST", url+action, map[string]any{}, 409, nil)
+		if after := planState(t, h); after != before {
+			t.Fatal(action + ": conflicting request left state behind")
+		}
+		planExec(t, h.DB, `DROP TRIGGER late_host_owner ON exec_target_locks`)
+	}
+	conflict("start")
+	start := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	var valid bool
+	if err := h.DB.QueryRow(`SELECT
+  (SELECT count(*)=1 AND bool_and(service_name='api' AND target_key=$2) FROM exec_target_locks WHERE run_id=$1)
+  AND (SELECT count(*)=2 AND bool_and(service_name='api' AND target_key=$2) FROM exec_targets WHERE run_id=$1)`, start.ExecutionRunID, host).Scan(&valid); err != nil || !valid {
+		t.Fatalf("artifact and script targets: %t %v", valid, err)
+	}
+	if first := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second); first.Status != workflow.StatusFailed {
+		t.Fatalf("status=%s", first.Status)
+	}
+	conflict("retry")
+	runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{})
+	done := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second)
+	if done.Status != workflow.StatusPendingAcceptance || done.ExecutionRunID != start.ExecutionRunID {
+		t.Fatalf("retry: %s %s", done.Status, done.ExecutionRunID)
+	}
 }

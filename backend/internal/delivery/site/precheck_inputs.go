@@ -128,7 +128,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.targets)
+	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, pv.Product, in.plan.targets)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
@@ -253,7 +253,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.targets)
+	hosts, err := readPrecheckHosts(ctx, tx, envID, v.Product, plan.targets)
 	if err != nil {
 		return "", "", err
 	}
@@ -286,7 +286,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 		}
 	}
 
-	if err := enc.Encode([]any{plan.targets, plan.conflicts, plan.params}); err != nil {
+	if err := enc.Encode([]any{plan.targets, plan.conflicts, plan.params, targets.conflicts}); err != nil {
 		return "", nil, err
 	}
 

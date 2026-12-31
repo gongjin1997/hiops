@@ -296,6 +296,9 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 		if err != nil {
 			return Project{}, fmt.Errorf("创建验证内核执行失败: %w", err)
 		}
+		if err := proj.checkHostOwnersTx(ctx, tx, run.ID); err != nil {
+			return Project{}, err
+		}
 		runID, status, next = run.ID, StatusVerifying, proj.verificationStep()
 		event = "verify.started"
 		message = fmt.Sprintf("已启动内核异步服务验证（%d 个检查步骤）", len(verifySteps))

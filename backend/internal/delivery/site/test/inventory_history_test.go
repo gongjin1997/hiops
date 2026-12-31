@@ -161,8 +161,11 @@ func TestInventoryProductScopePostgres(t *testing.T) {
 		t.Fatalf("ledger: %+v", all)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,running_spec)
- VALUES($1,'alpha','worker','host','{"unused":1}'),($1,'','unset','host','{}'),('other','outside','app','host','{}')`, h.EnvID); err != nil {
+ VALUES($1,'alpha','worker','host','{"unused":1}'),('other','outside','app','host','{}')`, h.EnvID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key) VALUES($1,'','unset','host')`, h.EnvID); err == nil {
+		t.Fatal("台账允许缺少产品")
 	}
 	var products struct {
 		Items []string

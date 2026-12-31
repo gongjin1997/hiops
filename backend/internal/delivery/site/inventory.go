@@ -25,19 +25,14 @@ const inventoryInsert = `INSERT INTO delivery_live_inventory(
 
 // A standalone manifest has no version. Keep the last known rollback pair
 // within this product, even across repeated unversioned deployments.
-const inventorySourceChanged = `(EXCLUDED.target_kind<>delivery_live_inventory.target_kind
- OR (EXCLUDED.product<>'' AND EXCLUDED.product<>delivery_live_inventory.product))`
 const inventoryVersionChanged = `(delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>delivery_live_inventory.version_id)`
-const replaceInventoryCheck = `(` + inventorySourceChanged + `
- OR EXCLUDED.version_id<>delivery_live_inventory.version_id
+const replaceInventoryCheck = `(EXCLUDED.version_id<>delivery_live_inventory.version_id
  OR EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)`
 
 const inventoryConflict = `
 ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
- target_kind=EXCLUDED.target_kind,
- product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
- previous_version=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
- previous_version_id=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
+ previous_version=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
+ previous_version_id=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
  version=EXCLUDED.version,
  version_id=EXCLUDED.version_id,
  template_ref=EXCLUDED.template_ref,
@@ -49,11 +44,12 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  last_execution_id=EXCLUDED.last_execution_id,
  last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN '' ELSE delivery_live_inventory.last_check_status END,
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN NULL ELSE delivery_live_inventory.last_check_at END,
- updated_at=now()`
+ updated_at=now()
+WHERE delivery_live_inventory.product=EXCLUDED.product AND delivery_live_inventory.target_kind=EXCLUDED.target_kind`
 
 func prepareInventoryEntry(entry *LiveInventoryEntry) error {
-	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
-		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
+	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.Product) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
+		return errors.New("现网台账记录缺少 envId / product / serviceName / targetKey")
 	}
 	if (entry.Version != "" || entry.VersionID != "") && (strings.TrimSpace(entry.Version) == "" || strings.TrimSpace(entry.VersionID) == "") {
 		return errors.New("现网台账的版本与版本编号必须同时填写")

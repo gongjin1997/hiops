@@ -1069,6 +1069,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, acto
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
+		if err := proj.checkHostOwnersTx(ctx, tx, run.ID); err != nil {
+			return Project{}, err
+		}
 		// Keep the run, its instance locks, the exact item bindings and
 		// both audit records in this transaction. Never fall back on error.
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
@@ -1162,7 +1165,7 @@ func checkUnconfirmedItems(items []PlanItem) error {
 }
 
 // 同一工程内，一次重试可能沿用主机和步骤。先按完整绑定索引，避免陈旧计划项覆盖当前回执。
-type planBinding struct{ run, step, kind, key string }
+type planBinding struct{ run, step, kind, key, service string }
 
 func indexPlanItems(items []PlanItem, include func(*PlanItem) bool) (pq.StringArray, map[planBinding]*PlanItem) {
 	steps := make(map[string]bool)
@@ -1173,7 +1176,7 @@ func indexPlanItems(items []PlanItem, include func(*PlanItem) bool) (pq.StringAr
 			continue
 		}
 		steps[it.ExecutionStepID] = true
-		targets[planBinding{it.ExecutionID, it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
+		targets[planBinding{it.ExecutionID, it.ExecutionStepID, it.TargetKind, it.TargetKey, it.ServiceName}] = it
 	}
 	return slices.Collect(maps.Keys(steps)), targets
 }
@@ -1185,12 +1188,11 @@ func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, project
 	}
 	return store.EachRow(ctx, q, func(row *sql.Rows) error {
 		var key planBinding
-		var svc string
 		var att PlanItemAttempt
-		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &svc, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &key.service, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
 			return err
 		}
-		if it := targets[key]; it != nil && (it.TargetKind != execution.TargetDatabase || it.ServiceName == svc) {
+		if it := targets[key]; it != nil {
 			it.Attempts = append(it.Attempts, att)
 		}
 		return nil

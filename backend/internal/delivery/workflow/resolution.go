@@ -30,9 +30,9 @@ func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool)
  SELECT coalesce(x.id,t.id),coalesce(x.stage_id,t.step_id),i.attempt_count,coalesce(x.attempt_count,t.attempt_count)
  FROM delivery_v2_plan_items i
  JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
-    AND t.target_kind=i.target_kind AND t.target_key=i.target_key AND (t.target_kind<>'database' OR t.service_name=i.service_name)
+    AND t.target_kind=i.target_kind AND t.target_key=i.target_key AND t.service_name=i.service_name
  LEFT JOIN pending x ON x.script_id=t.step_id AND x.run_id=t.run_id
-    AND x.target_kind=t.target_kind AND x.target_key=t.target_key
+    AND x.target_kind=t.target_kind AND x.target_key=t.target_key AND x.service_name=t.service_name
  JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id AND p.execution_run_id=i.execution_id
  WHERE i.id=$4 AND i.environment_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND i.target_kind=$8 AND p.status NOT IN ('accepted','abandoned','verifying')`

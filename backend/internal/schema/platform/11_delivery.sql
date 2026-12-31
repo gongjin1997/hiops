@@ -418,7 +418,7 @@ CREATE TABLE delivery_live_inventory (
  service_name text,
  target_key text,
  target_kind text NOT NULL DEFAULT 'host' CHECK (target_kind IN ('host','container','database')),
- product text NOT NULL DEFAULT '',
+ product text NOT NULL CHECK (btrim(product) <> ''),
  version text NOT NULL DEFAULT '',
  version_id text NOT NULL DEFAULT '',
  previous_version text NOT NULL DEFAULT '',

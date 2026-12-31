@@ -106,7 +106,7 @@ func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
  UPDATE delivery_live_inventory SET version_id='',version='v2' WHERE target_key='checks-90-4';
  UPDATE delivery_live_inventory SET version_id='' WHERE target_key='checks-90-5';
  UPDATE delivery_live_inventory SET version='v2' WHERE target_key='checks-90-6';
- UPDATE delivery_live_inventory SET product='' WHERE target_key='checks-90-7'`)
+ UPDATE delivery_live_inventory SET target_kind='container' WHERE target_key='checks-90-7'`)
 	trackReceiptWrites(t, h.DB)
 	slices.Reverse(items)
 	items[0].Target.Status, items[0].Target.ErrorMessage = execution.StatusFailed, "端口异常，\"重试\""

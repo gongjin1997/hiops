@@ -102,7 +102,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	siteList(s, m, "/inventory/products", perm.PermDeliveryProjectRead, "列出当前环境现网台账中的产品标识",
 		func(ctx context.Context, env string, _ url.Values) ([]string, error) {
 			return store.Rows(ctx, s.DB, func(row *sql.Rows, product *string) error { return row.Scan(product) },
-				`SELECT DISTINCT product FROM delivery_live_inventory WHERE environment_id=$1 AND product<>'' ORDER BY product`, env)
+				`SELECT DISTINCT product FROM delivery_live_inventory WHERE environment_id=$1 ORDER BY product`, env)
 		})
 	siteList(s, m, "/inventory/running-specs", perm.PermDeliveryProjectRead, "从现网台账读取各服务运行中的副本数与资源规格",
 		func(ctx context.Context, env string, q url.Values) ([]RunningSpecItem, error) {

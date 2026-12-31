@@ -23,8 +23,8 @@ func seedSyncBatch(t testing.TB, h *sampleproduct.ClusterHarness, n int) string 
            VALUES ($1,$2,$1,'sample','deploy','running','deploy_run',$1)`, id, h.EnvID)
 	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,execution_id,execution_step_id)
            SELECT $1||'-'||n,$1,$2,n,'svc','node-'||n,'install',$1,$1 FROM generate_series(1,$3::int)n`, id, h.EnvID, n)
-	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count,started_at)
-           SELECT id,$1,$1,'host',target_key,'running',1,'2026-02-01T12:00:00.123456Z' FROM delivery_v2_plan_items WHERE project_id=$1`, id)
+	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,attempt_count,started_at)
+           SELECT id,$1,$1,'host',target_key,service_name,'running',1,'2026-02-01T12:00:00.123456Z' FROM delivery_v2_plan_items WHERE project_id=$1`, id)
 	exec(`INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
            SELECT id,$1,$1,id,1,'running' FROM exec_targets WHERE run_id=$1`, id)
 	return id

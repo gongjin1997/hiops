@@ -15,8 +15,7 @@ import (
 	"hiops/internal/store"
 )
 
-// One receipt belongs to one run, step and concrete target. The execution
-// kernel's service name may be the product, not the plan item's service.
+// One receipt belongs to one run, step and concrete target.
 func ownsTarget(run *execution.Run, st *execution.Step, target *execution.Target) bool {
 	return st != nil && target != nil && run.ID != "" && run.EnvID != "" && st.ID != "" && st.RunID == run.ID &&
 		target.RunID == run.ID && target.StepID == st.ID && target.TargetKey != ""
@@ -39,7 +38,7 @@ func planTarget(st *execution.Step, target *execution.Target) (kind, key string)
 }
 
 func (r planReceipt) matchesService(it *PlanItem) bool {
-	return it.TargetKind != execution.TargetDatabase || it.ServiceName == r.target.ServiceName
+	return it.ServiceName == r.target.ServiceName
 }
 
 type receiptKey struct{ owner, kind, key string }
@@ -93,7 +92,7 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 		var staging planReceipt
 		for _, dep := range r.step.DependsOn {
 			art := x.prerequisites[receiptKey{dep, it.TargetKind, it.TargetKey}]
-			if art.target == nil {
+			if art.target == nil || !art.matchesService(it) {
 				continue
 			}
 			// Match the callback precedence: first failure, otherwise the

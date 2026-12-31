@@ -308,56 +308,60 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return out, nil
 	}
-	if e.desc.Type == "sqlTool" && req.RunKind == KindDeliveryPlan {
+	// 产品版本中的脚本、制品、数据库和检查都绑定具体服务。运行记录保留产品名。
+	service := req.ServiceName
+	check := e.desc.Type == "serviceCheck"
+	var keys []string
+	if req.RunKind == KindDeliveryPlan || check {
 		var in struct {
-			ServiceName string `json:"serviceName"`
-			TargetKey   string `json:"targetKey"`
+			ServiceName string   `json:"serviceName"`
+			TargetKey   string   `json:"targetKey"`
+			Hosts       []string `json:"hosts"`
+			Targets     []string `json:"targets"`
 		}
-		if json.Unmarshal(req.StepInput, &in) != nil || in.ServiceName == "" || !strings.HasPrefix(in.TargetKey, "database:") {
-			return nil, errors.New("产品 SQL 缺少服务或数据库目标")
+		if json.Unmarshal(req.StepInput, &in) != nil || strings.TrimSpace(in.ServiceName) == "" {
+			return nil, errors.New("交付步骤缺少服务名")
 		}
-		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: in.ServiceName}}, nil
-	}
-	if e.desc.Type == "serviceCheck" {
-		targets := extractHostsFromInput(req.StepInput)
-		svcName := req.ServiceName
-		var obj map[string]any
-		if json.Unmarshal(req.StepInput, &obj) == nil {
-			if s, ok := obj["serviceName"].(string); ok && strings.TrimSpace(s) != "" {
-				svcName = strings.TrimSpace(s)
+		service = in.ServiceName
+		if e.desc.Type == "sqlTool" {
+			if !strings.HasPrefix(in.TargetKey, "database:") {
+				return nil, errors.New("产品 SQL 缺少数据库目标")
 			}
+			return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
 		}
-		if len(targets) > 0 {
-			out := make([]TargetSpec, 0, len(targets))
-			seen := make(map[string]struct{}, len(targets))
-			for _, t := range targets {
-				if _, ok := seen[t]; ok {
-					continue
-				}
-				seen[t] = struct{}{}
-				kind := TargetHost
-				if strings.HasPrefix(t, "container:") {
-					kind = TargetContainer
-				} else if strings.HasPrefix(t, "database:") {
-					kind = TargetDatabase
-				} else if strings.HasPrefix(t, "none:") {
-					kind = TargetExternal
-				}
-				out = append(out, TargetSpec{Kind: kind, Key: t, ServiceName: svcName})
-			}
-			return out, nil
+		keys = in.Hosts
+		if check {
+			keys = in.Targets
 		}
+		if len(keys) == 0 {
+			return nil, errors.New("交付步骤缺少实例")
+		}
+	} else if e.desc.TargetsHosts {
+		keys = extractHostsFromInput(req.StepInput)
 	}
-	hosts := extractHostsFromInput(req.StepInput)
-	if e.desc.TargetsHosts && len(hosts) > 0 {
-		out := make([]TargetSpec, 0, len(hosts))
-		seen := make(map[string]struct{}, len(hosts))
-		for _, h := range hosts {
-			if _, ok := seen[h]; ok {
+	if len(keys) > 0 {
+		out := make([]TargetSpec, 0, len(keys))
+		seen := make(map[string]bool, len(keys))
+		for _, key := range keys {
+			if strings.TrimSpace(key) == "" {
+				return nil, errors.New("步骤目标不能为空")
+			}
+			if seen[key] {
 				continue
 			}
-			seen[h] = struct{}{}
-			out = append(out, TargetSpec{Kind: TargetHost, Key: h, ServiceName: req.ServiceName})
+			seen[key] = true
+			kind := TargetHost
+			if check {
+				switch {
+				case strings.HasPrefix(key, "container:"):
+					kind = TargetContainer
+				case strings.HasPrefix(key, "database:"):
+					kind = TargetDatabase
+				case strings.HasPrefix(key, "none:"):
+					kind = TargetExternal
+				}
+			}
+			out = append(out, TargetSpec{Kind: kind, Key: key, ServiceName: service})
 		}
 		return out, nil
 	}
