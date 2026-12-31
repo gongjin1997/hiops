@@ -299,14 +299,29 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	const body = "echo ok"
 	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,param_rules,script_status) VALUES
  ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, body, agentproto.ScriptContentDigest(body))
-	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1, StepInput: json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"health","kind":"script","execution":"node","target":"${__HIOPS_NAME}"}}`)}
+	input := func(env, name, kind, target string) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"envId": env, "serviceName": "api", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1}
+	for _, wrong := range []string{"", "main"} {
+		req.StepInput = input(wrong, "health", "script", "${__HIOPS_NAME}")
+		if _, err := check.Dispatch(ctx, req); err == nil || !strings.Contains(err.Error(), "环境不一致") {
+			t.Fatalf("accepted check for %q: %v", wrong, err)
+		}
+	}
+	req.StepInput = input(h.EnvID, "health", "script", "${__HIOPS_NAME}")
 	result, err := check.Dispatch(ctx, req)
 	if err != nil || result.Done || result.ExternalRef == "" {
 		t.Fatalf("expected a queued check: %+v %v", result, err)
 	}
 	var raw []byte
 	var work agentproto.OperationWork
-	if err = env.QueryRowContext(ctx, `SELECT parameters FROM ops_jobs WHERE run_id=$1`, req.RunID).Scan(&raw); err != nil {
+	if err = env.QueryRowContext(ctx, `SELECT parameters FROM ops_jobs WHERE environment_id=$1 AND run_id=$2`, h.EnvID, req.RunID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if err = json.Unmarshal(raw, &work); err != nil || work.ServiceCheck == nil {
@@ -316,21 +331,21 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if len(args) != 3 || args["HIOPS_ACTION"] != "check" || args["HIOPS_HOST"] != req.TargetKey || args["REGION"] != "west" {
 		t.Errorf("expected check action with declared values only: %v", args)
 	}
-	planExec(t, env, `UPDATE ops_scripts SET param_rules='{"HIOPS_ACTION":"install"}' WHERE id='health'`)
+	planExec(t, env, `UPDATE ops_scripts SET param_rules='{"HIOPS_ACTION":"install"}' WHERE environment_id=$1 AND id='health'`, h.EnvID)
 	req.AttemptNo++
 	result, err = check.Dispatch(ctx, req)
 	if err == nil && (!result.Done || result.Status != execution.StatusFailed) {
 		t.Errorf("install-only registration was dispatched as a check: %+v", result)
 	}
 	req.AttemptNo++
-	req.StepInput = json.RawMessage(`{"serviceName":"api","paramSnapshotId":"frozen","check":{"name":"process","kind":"process","execution":"node","target":"svc-${UNSET}-${BLANK}-${UNSET}"}}`)
+	req.StepInput = input(h.EnvID, "process", "process", "svc-${UNSET}-${BLANK}-${UNSET}")
 	result, err = check.Dispatch(ctx, req)
 	var outcome workflow.CheckOutcome
 	if err != nil || !result.Done || result.Status != execution.StatusFailed || json.Unmarshal(result.Output, &outcome) != nil || outcome.Passed || !strings.Contains(outcome.Message, "BLANK、UNSET") {
 		t.Errorf("missing check parameters did not stop dispatch: %+v %v", result, err)
 	}
 	var count int
-	if err = env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE run_id=$1`, req.RunID).Scan(&count); err != nil || count != 1 {
+	if err = env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE environment_id=$1 AND run_id=$2`, h.EnvID, req.RunID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("invalid check wrote a job: %d %v", count, err)
 	}
 }
