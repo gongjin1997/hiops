@@ -41,6 +41,7 @@ import {
   PageLoading,
   PaneFill,
   PaneSection,
+  Panel,
   RowActions,
   SectionTitle,
   Select,
@@ -89,20 +90,24 @@ export function ContainerManifestsPane(access: ManifestAccess) {
   const first = !q && !service ? filtered[0] : undefined
   if (first) return <Navigate replace to={manifestHref(env, first)} />
 
-  if (list.error && !active)
-    return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
   if (list.isLoading) return <PageLoading />
-  if (!all.length)
+  if (!all.length || (list.error && !active))
     return (
-      <EmptyState
-        title={M.emptyTitle}
-        description={M.emptyDesc}
-        action={
-          canReadCatalog && canReadParams ? (
-            <Button onClick={() => navigate(planHref(env))}>{M.plan}</Button>
-          ) : undefined
-        }
-      />
+      <Panel>
+        {list.error ? (
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        ) : (
+          <EmptyState
+            title={M.emptyTitle}
+            description={M.emptyDesc}
+            action={
+              canReadCatalog && canReadParams ? (
+                <Button onClick={() => navigate(planHref(env))}>{M.plan}</Button>
+              ) : undefined
+            }
+          />
+        )}
+      </Panel>
     )
   const right = !active ? (
     <BlockState

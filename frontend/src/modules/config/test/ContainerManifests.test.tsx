@@ -1,8 +1,9 @@
 // 容器清单的右栏结构（DESIGN.md「内容区与卡片」、页面设计「容器清单」）：没选服务时打开第一个；页签在右栏顶部，
 // 内容直接铺满右栏（PaneFill），不再套一层卡片；修订历史是一张表，待确认的提议可以采用或忽略。
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import { manifestKeys } from '@/domain/Manifests/requests'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -199,9 +200,26 @@ it('没有生效修订时优先查看最新待确认提议', async () => {
   expect(screen.getByRole('button', { name: M.adopt })).toBeTruthy()
 })
 
+it('空列表刷新失败时保留卡片，在卡片内重试后回到部署规划入口', async () => {
+  const { client } = mount(undefined, [])
+  await screen.findByText(M.emptyTitle)
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ error: { message: '读取失败' } }, { status: 500 }),
+  )
+  await act(() => client.refetchQueries({ queryKey: manifestKeys.list('main') }))
+  const retry = await screen.findByRole('button', { name: msg.common.retry })
+  expect(retry.closest('[data-panel=card]')).toBeTruthy()
+  expect(screen.queryByText(M.emptyTitle)).toBeNull()
+  fireEvent.click(retry)
+  expect(await screen.findByRole('button', { name: M.plan })).toBeTruthy()
+  expect(document.querySelectorAll('[data-panel=card]')).toHaveLength(1)
+})
+
 it.each([true, false])('清单从部署规划带入，规划可见 %s', async (canPlan) => {
   mount(undefined, [], canPlan)
-  expect(await screen.findByText('还没有容器清单')).toBeTruthy()
+  const title = await screen.findByText('还没有容器清单')
+  expect(title.closest('[data-panel=card]')).toBeTruthy()
+  expect(document.querySelectorAll('[data-panel=card]')).toHaveLength(1)
   expect(screen.getByTestId('object-path').textContent).toBe('')
   expect(screen.getByText(/在部署规划中选择产品版本/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '新建容器清单' })).toBeNull()
