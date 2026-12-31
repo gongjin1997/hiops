@@ -186,3 +186,29 @@ func TestPeerProbeChecksQueueLimitAndPermissionsPG16(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestPeerProbeSameAddressPG16(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/nodes/source/"
+	seedSyntheticNode(t, h.DB, h.EnvID, "source", "10.62.4.10", false)
+	for _, dst := range []string{"dst-a", "dst-b"} {
+		seedSyntheticNode(t, h.DB, h.EnvID, dst, "10.62.4.11", false)
+		doPermitJSON(t, h, http.MethodPut, base+"peer-permits", map[string]any{"targetNode": dst, "port": 443}, http.StatusOK, nil)
+	}
+	var started peerprobe.PeerProbeStatusView
+	doPermitJSON(t, h, http.MethodPost, base+"peer-probes", map[string]any{"targetNode": "dst-b", "port": 443}, http.StatusAccepted, &started)
+	var list peerprobe.PeerProbePermitList
+	doPermitJSON(t, h, http.MethodGet, base+"peer-permits", nil, http.StatusOK, &list)
+	if len(list.Items) != 2 || list.Items[0].LastProbeID != "" || list.Items[1].TargetNode != "dst-b" || list.Items[1].LastProbeID != started.ID || started.ID == "" {
+		t.Fatalf("expected one probe for dst-b, got %+v", list.Items)
+	}
+	// 目标换地址后，不能借用仍指向旧地址的另一台节点的许可。
+	if _, err := h.DB.Exec(`UPDATE node_agents SET address='10.62.4.12' WHERE environment_id=$1 AND id='dst-b'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	doPermitJSON(t, h, http.MethodPost, base+"peer-probes", map[string]any{"targetNode": "dst-b", "port": 443}, http.StatusConflict, nil)
+	var count int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("probes = %d, err = %v", count, err)
+	}
+}
