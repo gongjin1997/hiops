@@ -16,7 +16,7 @@ CREATE TABLE release_records (
  config_sha256 text NOT NULL CHECK (config_sha256 ~ '^[0-9a-f]{64}$'),
  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
  operation text NOT NULL DEFAULT 'deploy' CHECK (operation IN ('deploy','retry','rollback')),
- source_release_id text REFERENCES release_records,
+ source_release_id text,
  requested_by text NOT NULL,
  idempotency_key text,
  request_hash text NOT NULL DEFAULT '',
@@ -27,19 +27,21 @@ CREATE TABLE release_records (
  package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar','generic-tar')),
  max_concurrent_downloads integer NOT NULL DEFAULT 0 CHECK (max_concurrent_downloads >= 0),
  max_concurrent_installs integer NOT NULL DEFAULT 0 CHECK (max_concurrent_installs >= 0),
- flow_run_id text
+ flow_run_id text,
+ UNIQUE (environment_id, id),
+ FOREIGN KEY (environment_id, source_release_id) REFERENCES release_records (environment_id, id)
 );
 CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
 CREATE INDEX ON release_records (environment_id, started_at DESC, id DESC) WHERE started_at IS NOT NULL;
 CREATE INDEX ON release_records (environment_id, application, updated_at DESC, id DESC) WHERE status='succeeded';
 CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
-CREATE UNIQUE INDEX ON release_records (environment_id, id);
 
 -- 发布在每台节点上的任务。
 CREATE TABLE release_tasks (
  id text PRIMARY KEY,
- release_id text NOT NULL REFERENCES release_records,
- node_id text NOT NULL REFERENCES node_agents,
+ environment_id text NOT NULL,
+ release_id text NOT NULL,
+ node_id text NOT NULL,
  node_name text NOT NULL,
  queue_seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
@@ -51,11 +53,16 @@ CREATE TABLE release_tasks (
  attempt_deadline timestamptz,
  expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '45 minutes',
  available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- previous_release_id text REFERENCES release_records,
- expected_task_id text REFERENCES release_tasks,
+ previous_release_id text,
+ expected_task_id text,
  result_uncertain boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (release_id, node_id)
+ UNIQUE (release_id, node_id),
+ UNIQUE (node_id, id),
+ FOREIGN KEY (environment_id, release_id) REFERENCES release_records (environment_id, id),
+ FOREIGN KEY (environment_id, node_id) REFERENCES node_agents (environment_id, id),
+ FOREIGN KEY (previous_release_id, node_id) REFERENCES release_tasks (release_id, node_id),
+ FOREIGN KEY (node_id, expected_task_id) REFERENCES release_tasks (node_id, id)
 );
 CREATE INDEX ON release_tasks (lease_until) WHERE status = 'running';
 CREATE INDEX ON release_tasks (node_id, queue_seq) WHERE status IN ('queued','running');
@@ -101,12 +108,12 @@ CREATE INDEX ON release_events (release_id, seq DESC);
 
 -- 每台节点上现在装的是哪次发布。
 CREATE TABLE release_installations (
- node_id text REFERENCES node_agents,
+ node_id text,
  application text,
- release_id text NOT NULL REFERENCES release_records,
- task_id text NOT NULL REFERENCES release_tasks,
+ task_id text NOT NULL,
  queue_seq bigint NOT NULL,
- PRIMARY KEY (node_id, application)
+ PRIMARY KEY (node_id, application),
+ FOREIGN KEY (node_id, task_id) REFERENCES release_tasks (node_id, id)
 );
 
 -- 新建、重试和回滚共用接入状态。主机维护信息由当前环境补充，维护期间仍允许执行。
@@ -119,16 +126,15 @@ CREATE VIEW release_nodes AS
 
 -- 台账指针和成功任务必须一致。后续明确失败不改变已装版本，成功或结果不明则不能再认旧登记。
 CREATE VIEW release_current_installations AS
- SELECT i.node_id,i.application,i.release_id,i.task_id,i.queue_seq,t.updated_at AS installed_at,
+ SELECT i.node_id,i.application,t.release_id,i.task_id,i.queue_seq,t.updated_at AS installed_at,
         r.environment_id,r.operation,r.package_format,r.artifact_id,r.artifact_name,r.artifact_version,
         r.artifact_sha256,r.config_version_id,r.config_sha256,
         prev.id AS previous_release_id,prev.artifact_id AS previous_artifact_id,
         prev.artifact_version AS previous_artifact_version
  FROM release_installations i
- JOIN release_records r ON r.id=i.release_id AND r.application=i.application
- JOIN node_agents n ON n.id=i.node_id AND n.environment_id=r.environment_id
- JOIN release_tasks t ON t.id=i.task_id AND t.release_id=i.release_id AND t.node_id=i.node_id
+ JOIN release_tasks t ON t.id=i.task_id AND t.node_id=i.node_id
    AND t.queue_seq=i.queue_seq AND t.status='succeeded' AND NOT t.result_uncertain
+ JOIN release_records r ON r.id=t.release_id AND r.environment_id=t.environment_id AND r.application=i.application
  LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=r.environment_id
     AND prev.application=i.application AND EXISTS (
       SELECT FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=i.node_id
@@ -171,8 +177,9 @@ CREATE VIEW release_task_options AS
 -- 对节点上已装服务的启动、停止、重载和状态查询。
 CREATE TABLE node_service_operations (
  id text PRIMARY KEY,
- environment_id text NOT NULL REFERENCES env_environments,
- node_id text NOT NULL REFERENCES node_agents,
+ environment_id text NOT NULL,
+ node_id text NOT NULL,
+ FOREIGN KEY (environment_id, node_id) REFERENCES node_agents (environment_id, id),
  application text NOT NULL,
  target_name text NOT NULL,
  target_address text NOT NULL,
@@ -185,8 +192,10 @@ CREATE TABLE node_service_operations (
  observed_state text,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  finished_at timestamptz,
- installed_task_id text REFERENCES release_tasks,
- installed_release_id text REFERENCES release_records,
+ installed_task_id text,
+ installed_release_id text,
+ FOREIGN KEY (node_id, installed_task_id) REFERENCES release_tasks (node_id, id),
+ FOREIGN KEY (installed_release_id, node_id) REFERENCES release_tasks (release_id, node_id),
  installed_artifact_sha256 text CHECK (installed_artifact_sha256 ~ '^[0-9a-f]{64}$'),
  installed_config_sha256 text CHECK (installed_config_sha256 ~ '^[0-9a-f]{64}$'),
  installed_package_format text CHECK (installed_package_format IN ('executable','elasticsearch-tar')),

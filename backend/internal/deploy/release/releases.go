@@ -456,10 +456,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,NULLIF($16
 			maintenance = append(maintenance, target.Name)
 		}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id)
- SELECT task_id,$1,node_id,node_name,NULLIF(expected,'') FROM unnest($2::text[],$3::text[],$4::text[],$5::text[])
+	result, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,expected_task_id)
+ SELECT $1,task_id,$2,node_id,node_name,NULLIF(expected,'') FROM unnest($3::text[],$4::text[],$5::text[],$6::text[])
  WITH ORDINALITY AS batch(task_id,node_id,node_name,expected,ord) ORDER BY ord`,
-		id, pq.Array(taskIDs), pq.Array(nodeIDs), pq.Array(names), pq.Array(expected))
+		project, id, pq.Array(taskIDs), pq.Array(nodeIDs), pq.Array(names), pq.Array(expected))
 	if err := store.RequireRows(result, err, len(targets)); err != nil {
 		return "", err
 	}

@@ -897,7 +897,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	// Model a head change outside the normal release queue, which honors the service lease.
 	setHead := func(task string) {
 		t.Helper()
-		exec(`UPDATE release_installations i SET release_id=t.release_id,task_id=t.id,queue_seq=t.queue_seq
+		exec(`UPDATE release_installations i SET task_id=t.id,queue_seq=t.queue_seq
  FROM release_tasks t WHERE i.node_id=$1 AND i.application='search' AND t.id=$2`, host, task)
 	}
 	setHead(v2.Nodes[0].ID)

@@ -40,8 +40,8 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
  VALUES ('rel','main','rel','app','pkg-1','pkg','1','file',repeat('a',64),1,'cfg',encode(sha256('x=1'),'hex'),'queued','deploy','initial-admin');
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
- ('t-busy','rel','busy','busy','queued',0,now()+interval '10 minutes')`); err != nil {
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('main','t-busy','rel','busy','busy','queued',0,now()+interval '10 minutes')`); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler(nil))
@@ -220,16 +220,16 @@ func TestNodeClaimSkipsTaskNotReadyYetPostgres(t *testing.T) {
 		}
 	}
 	// rel-a1 waits for its retry time; rel-a2 is the same application behind it.
-	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at,available_at) VALUES
- ('t-a1','rel-a1','n1','n1','queued',1,now()+interval '10 minutes',now()+interval '5 minutes')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,attempt,expires_at,available_at) VALUES
+ ('main','t-a1','rel-a1','n1','n1','queued',1,now()+interval '10 minutes',now()+interval '5 minutes')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
- ('t-a2','rel-a2','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('main','t-a2','rel-a2','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
- ('t-b','rel-b','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('main','t-b','rel-b','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler(nil))

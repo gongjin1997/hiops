@@ -54,7 +54,7 @@ CREATE TABLE flow_steps (
  key text,
  kind text NOT NULL CHECK (kind IN ('deploy','wait_acceptance','checkpoint')),
  state text NOT NULL CHECK (state IN ('pending','waiting','running','succeeded','failed','skipped')),
- release_id text UNIQUE REFERENCES release_records,
+ release_id text UNIQUE,
  delivery_project_id text CHECK (delivery_project_id <> ''),
  CHECK ((kind = 'wait_acceptance') = (delivery_project_id IS NOT NULL)),
  started_at timestamptz,

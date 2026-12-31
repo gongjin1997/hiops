@@ -32,8 +32,8 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
   artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
  SELECT 'release-'||k,'main',k,k,'pkg','app','1','file',repeat('a',64),1,'cfg',repeat('b',64),'succeeded','deploy','initial-admin'
  FROM unnest(ARRAY['old','new','alone']) k;
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
- SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ SELECT 'main','rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
 	seed(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,deadline,run_id)
  SELECT 'main', job,job,'runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
  FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','job-alone','release-old']) job;

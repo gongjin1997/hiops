@@ -266,8 +266,8 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 		newer, _ := b.enqueue(t)
 		tx := b.begin(t)
 		defer tx.Rollback()
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
-        SELECT node_id,'test',release_id,id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+        SELECT node_id,'test',id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
@@ -275,7 +275,7 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 			t.Fatal("late receipt was rejected", err)
 		}
 		var got string
-		if err := tx.QueryRowContext(ctx, `SELECT release_id FROM release_installations WHERE node_id=$1 AND application='test'`, node.ID).Scan(&got); err != nil || got != newer {
+		if err := tx.QueryRowContext(ctx, `SELECT t.release_id FROM release_installations i JOIN release_tasks t ON t.id=i.task_id WHERE i.node_id=$1 AND i.application='test'`, node.ID).Scan(&got); err != nil || got != newer {
 			t.Fatal("late report overwrote newer installation", err)
 		}
 	})

@@ -220,9 +220,9 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('n',$1,'app-01','192.0.2.1','n-hash')`, h.EnvID)
 	exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by,status)
  VALUES('release',$1,'hotfix','store','art','billing','1.7','pkg',repeat('a',64),2,'cfg-42',repeat('b',64),'admin','failed')`, h.EnvID)
-	exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES ('task','release','n','app-01','succeeded');
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'store',release_id,id,queue_seq FROM release_tasks WHERE id='task'`)
+	exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status) VALUES ($1,'task','release','n','app-01','succeeded')`, h.EnvID)
+	exec(`INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'store',id,queue_seq FROM release_tasks WHERE id='task'`)
 	record := func(source site.ExternalSource) {
 		t.Helper()
 		tx, err := h.DB.BeginTx(t.Context(), nil)
@@ -253,7 +253,7 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	}
 	exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by,status)
  VALUES('newer',$1,'hotfix','store','art','billing','2','pkg',repeat('a',64),2,'cfg-43',repeat('b',64),'admin','failed')`, h.EnvID)
-	exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,result_uncertain) VALUES ('newer','newer','n','app-01','failed',true)`)
+	exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,result_uncertain) VALUES ($1,'newer','newer','n','app-01','failed',true)`, h.EnvID)
 	if api = row("api"); api.Installation != nil || api.Project == nil {
 		t.Errorf("uncertain newer task confused acceptance with installation: %+v", api)
 	}

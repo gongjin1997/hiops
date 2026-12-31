@@ -713,7 +713,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-10','main','web-10','10.9.0.10','example-10',$1)`, host10)
 	execSQL(`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status) VALUES('main','exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
-	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
+	execSQL(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name) VALUES('main','exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
 		onHost := readRecords("?host=" + host)
 		if onHost.Total != 1 || onHost.Items[0].ID != want {

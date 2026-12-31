@@ -739,8 +739,8 @@ func TestReleaseDeploymentFiltersPostgres(t *testing.T) {
  SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i;
  INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'list-n'||i,'main','host-'||i,'fixture',lpad(i::text,64,'0') FROM generate_series(1,2)i;
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,message)
- SELECT 'list-t'||i,'r-4','list-n'||i,'host-'||i,'failed','节点详情只在单条发布中读取' FROM generate_series(1,2)i`)
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,message)
+ SELECT 'main','list-t'||i,'r-4','list-n'||i,'host-'||i,'failed','节点详情只在单条发布中读取' FROM generate_series(1,2)i`)
 	if err != nil {
 		t.Fatal(err)
 	}

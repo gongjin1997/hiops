@@ -19,7 +19,7 @@ func TestReleaseReceiptAcrossViewsPostgres(t *testing.T) {
 	u01SeedRelease(t, h.DB, env, id, "running", "", time.Now().UTC())
 	u01Exec(t, h.DB, "UPDATE release_records SET started_at=created_at WHERE id=$1", id)
 	u01Exec(t, h.DB, "INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('review-node',$1,'node-1','192.0.2.123','synthetic')", env)
-	u01Exec(t, h.DB, "INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,result_uncertain,lease_until) VALUES ('test-task',$1,'review-node','node-1','running',1,false,now()+interval '10 minutes')", id)
+	u01Exec(t, h.DB, "INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,attempt,result_uncertain,lease_until) VALUES ($2,'test-task',$1,'review-node','node-1','running',1,false,now()+interval '10 minutes')", id, env)
 	check := func(path, want string) {
 		t.Helper()
 		var page struct{ Items []struct{ ID, Status string } }
@@ -101,12 +101,12 @@ func TestReleaseOptionsAcrossViewsPostgres(t *testing.T) {
 	}
 	u01Exec(t, db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT n,$1,n,'192.0.2.100','hash' FROM unnest(ARRAY['success','failed','first']) n`, env)
-	u01Exec(t, db, `INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
- VALUES ('old','prior','success','app1','succeeded')`)
-	u01Exec(t, db, `INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
- VALUES ('installed','part','success','app1','succeeded','prior'),('failure','part','failed','app2','failed',NULL),('first','part','first','app3','succeeded',NULL)`)
-	u01Exec(t, db, `INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'u01-app',release_id,id,queue_seq FROM release_tasks WHERE release_id='part' AND status='succeeded'`)
+	u01Exec(t, db, `INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ VALUES ($1,'old','prior','success','app1','succeeded')`, env)
+	u01Exec(t, db, `INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id)
+ VALUES ($1,'installed','part','success','app1','succeeded','prior'),($1,'failure','part','failed','app2','failed',NULL),($1,'first','part','first','app3','succeeded',NULL)`, env)
+	u01Exec(t, db, `INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'u01-app',id,queue_seq FROM release_tasks WHERE release_id='part' AND status='succeeded'`)
 	type option struct {
 		ID                    string
 		NodeCount             int
@@ -152,8 +152,8 @@ func TestReleaseOptionsAcrossViewsPostgres(t *testing.T) {
 	check(false, false, "缺少可回滚的上一版本")
 	u01Exec(t, db, `UPDATE release_tasks SET result_uncertain=false WHERE id='old'`)
 	u01Exec(t, db, `UPDATE node_agents SET disabled_at=NULL WHERE id='failed'`)
-	u01Exec(t, db, `INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
- VALUES ('recent','newer','success','app1','queued'),('other','newer','failed','app2','failed')`)
+	u01Exec(t, db, `INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ VALUES ($1,'recent','newer','success','app1','queued'),($1,'other','newer','failed','app2','failed')`, env)
 	check(true, false, "节点已有更新的同应用发布")
 	u01Exec(t, db, `UPDATE release_tasks SET result_uncertain=true WHERE id='other'`)
 	check(false, false, "节点已有更新的同应用发布")

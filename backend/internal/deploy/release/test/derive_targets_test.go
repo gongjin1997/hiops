@@ -35,13 +35,13 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by,max_concurrent_downloads,max_concurrent_installs)
  SELECT id,'main',id,app,'pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg',encode(sha256('x=1'),'hex'),state,'deploy','initial-admin',3,1
  FROM (VALUES ('previous','service','1','succeeded'),('current','service','2','succeeded'),('failed','other','2','failed')) r(id,app,v,state);
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
- SELECT r.id||'-'||n,r.id,n,n,r.state,r.prior
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id)
+ SELECT 'main',r.id||'-'||n,r.id,n,n,r.state,r.prior
  FROM (VALUES (1,'previous','succeeded',NULL),(2,'current','succeeded','previous'),(3,'failed','failed',NULL)) r(seq,id,state,prior)
  CROSS JOIN unnest(ARRAY['ready-z','disabled','retired','pending','maint-a','maint-b','ready-a']) WITH ORDINALITY AS a(n,ord)
  ORDER BY r.seq,ord;
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'service',id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = env.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
@@ -168,12 +168,12 @@ func TestRollbackGroupsByPreviousReleasePostgres(t *testing.T) {
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
  SELECT id,'main',id,'service','pkg-'||v,'pkg',v,'file',repeat('a',64),1,cfg,encode(sha256(c::bytea),'hex'),'succeeded','deploy','initial-admin'
  FROM (VALUES ('prior-a','1','cfg','x=1'),('prior-b','1','other','x=2'),('current','2','cfg','x=1')) r(id,v,cfg,c);
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
- SELECT 'old-'||n,CASE WHEN n='b' THEN 'prior-b' ELSE 'prior-a' END,n,n,'succeeded' FROM unnest(ARRAY['a','b','c']) n;
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
- SELECT 'current-'||node_id,'current',node_id,node_id,'succeeded',release_id FROM release_tasks;
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ SELECT 'main','old-'||n,CASE WHEN n='b' THEN 'prior-b' ELSE 'prior-a' END,n,n,'succeeded' FROM unnest(ARRAY['a','b','c']) n;
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id)
+ SELECT 'main','current-'||node_id,'current',node_id,node_id,'succeeded',release_id FROM release_tasks;
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'service',id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
 	service := s.ReleaseService()

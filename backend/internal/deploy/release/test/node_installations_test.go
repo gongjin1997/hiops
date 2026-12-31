@@ -3,6 +3,7 @@ package release_test
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
@@ -48,19 +51,19 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,package_format,requested_by)
  SELECT id,'main',id,app,'pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg',repeat('b',64),state,op,'generic-tar','initial-admin'
  FROM (VALUES ('first','app','2','succeeded','deploy'),('back','app','1','failed','rollback'),('else','other','3','succeeded','deploy')) r(id,app,v,state,op);
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id,result_uncertain) VALUES
- ('before','first','restored','restored','succeeded',NULL,false),
- ('restored','back','restored','restored','succeeded','first',false),
- ('base','first','unconfirmed','unconfirmed','succeeded',NULL,false),
- ('uncertain','back','unconfirmed','unconfirmed','failed',NULL,true),
- ('wrong','else','wrong','wrong','succeeded',NULL,false),
- ('disabled','first','disabled','disabled','succeeded',NULL,false),
- ('old','first','old','old','succeeded',NULL,false),
- ('attempt','back','old','old','failed',NULL,false),
- ('failed','back','failed','failed','failed',NULL,false),
- ('stale','first','stale','stale','succeeded',NULL,false);
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'app',release_id,id,queue_seq+CASE WHEN id='stale' THEN 1 ELSE 0 END
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id,result_uncertain) VALUES
+ ('main','before','first','restored','restored','succeeded',NULL,false),
+ ('main','restored','back','restored','restored','succeeded','first',false),
+ ('main','base','first','unconfirmed','unconfirmed','succeeded',NULL,false),
+ ('main','uncertain','back','unconfirmed','unconfirmed','failed',NULL,true),
+ ('main','wrong','else','wrong','wrong','succeeded',NULL,false),
+ ('main','disabled','first','disabled','disabled','succeeded',NULL,false),
+ ('main','old','first','old','old','succeeded',NULL,false),
+ ('main','attempt','back','old','old','failed',NULL,false),
+ ('main','failed','back','failed','failed','failed',NULL,false),
+ ('main','stale','first','stale','stale','succeeded',NULL,false);
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'app',id,queue_seq+CASE WHEN id='stale' THEN 1 ELSE 0 END
  FROM release_tasks WHERE id IN ('restored','base','wrong','disabled','old','stale')`)
 	if err != nil {
 		t.Fatal(err)
@@ -143,5 +146,47 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	}
 	for _, q := range []string{"nodeId=", "nodeId=a&nodeId=b", "application=app&nodeId=restored", "nodeId=%zz", "application=%zz", "nodeId=+++", "application=app&environment=staging", "projectId=main"} {
 		get("nodes?"+q, 400, &failure)
+	}
+}
+
+func TestReleaseEnvironmentLinksPostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	testkit.AddEnvironment(t, db, "west")
+	_, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ SELECT id,id,'orders','192.0.2.1',id FROM env_environments;
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
+ artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by)
+ SELECT id,id,'deploy','orders','pkg','orders','1','file',repeat('a',64),1,'cfg',repeat('b',64),'admin'
+ FROM env_environments;
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ SELECT id,id,id,id,'orders','succeeded' FROM env_environments;
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'orders',id,queue_seq FROM release_tasks`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, q := range map[string]string{
+		"source":       "UPDATE release_records SET source_release_id='west' WHERE id='main'",
+		"node":         "UPDATE release_tasks SET node_id='west' WHERE id='main'",
+		"release":      "UPDATE release_tasks SET release_id='west' WHERE id='main'",
+		"previous":     "UPDATE release_tasks SET previous_release_id='west' WHERE id='main'",
+		"rollback":     "UPDATE release_tasks SET expected_task_id='west' WHERE id='main'",
+		"installation": "UPDATE release_installations SET task_id='west' WHERE node_id='main'",
+		"service": `INSERT INTO node_service_operations(id,environment_id,node_id,application,
+          target_name,target_address,target_token_hash,actor,action,status)
+          VALUES('op','main','west','orders','orders','192.0.2.1','test','admin','status','queued')`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := db.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			_, err = tx.ExecContext(t.Context(), q)
+			var pg *pq.Error
+			if !errors.As(err, &pg) || pg.Code != "23503" {
+				t.Fatalf("expected same-environment reference constraint, got %v", err)
+			}
+		})
 	}
 }

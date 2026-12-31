@@ -30,10 +30,10 @@ func TestUncertainQueuedTaskExpiresWhenNodeGonePostgres(t *testing.T) {
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,package_format,requested_by,cancel_requested)
  VALUES ('rel','main','rel','app','pkg-1','pkg','1','file',repeat('a',64),1,'cfg',repeat('b',64),'running','deploy','generic-tar','initial-admin',true);
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,result_uncertain,attempt,expires_at) VALUES
- ('t-gone','rel','gone','gone','queued',true,1,now()-interval '1 minute'),
- ('t-never','rel','never','never','queued',true,1,now()-interval '1 minute'),
- ('t-polling','rel','polling','polling','queued',true,1,now()-interval '1 minute')`); err != nil {
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,result_uncertain,attempt,expires_at) VALUES
+ ('main','t-gone','rel','gone','gone','queued',true,1,now()-interval '1 minute'),
+ ('main','t-never','rel','never','never','queued',true,1,now()-interval '1 minute'),
+ ('main','t-polling','rel','polling','polling','queued',true,1,now()-interval '1 minute')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.ReleaseService().SweepReleaseProject(t.Context(), "main"); err != nil {

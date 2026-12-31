@@ -19,8 +19,8 @@ func TestReleaseSweepBusyPrefixPostgres(t *testing.T) {
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by)
  SELECT id,id,id,'app','bundle','pkg','1','file',repeat('a',64),1,'cfg',repeat('b',64),'owner' FROM env_environments;
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,expires_at,lease_until,result_uncertain)
- SELECT id,id,id,'node',CASE WHEN id='lab-102' THEN 'running' ELSE 'queued' END,
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,expires_at,lease_until,result_uncertain)
+ SELECT id,id,id,id,'node',CASE WHEN id='lab-102' THEN 'running' ELSE 'queued' END,
  now()+CASE WHEN id='lab-103' THEN interval '1 day' ELSE interval '-1 minute' END,now()-interval '1 minute',id='lab-104' FROM env_environments;
  INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,run_after)
  SELECT 'release.sweep',id,'release-sweep:'||id,now()+interval '1 hour' FROM env_environments WHERE id<'lab-101'`); err != nil {

@@ -490,10 +490,10 @@ result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, re
 		// installation row must be present before accepting the report.
 		var recorded bool
 		err = tx.QueryRowContext(ctx, `WITH saved AS (
-INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5)
-ON CONFLICT (node_id,application) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
+INSERT INTO release_installations(node_id,application,task_id,queue_seq) VALUES($1,$2,$3,$4)
+ON CONFLICT (node_id,application) DO UPDATE SET task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
 WHERE release_installations.queue_seq <= EXCLUDED.queue_seq RETURNING 1)
-SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations WHERE node_id=$1 AND application=$2 AND queue_seq>$5)`, agent.ID, application, release, task, queue).Scan(&recorded)
+SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations WHERE node_id=$1 AND application=$2 AND queue_seq>$4)`, agent.ID, application, task, queue).Scan(&recorded)
 		if err != nil {
 			return result, err
 		}

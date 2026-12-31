@@ -218,7 +218,7 @@ func TestDeploymentRecordSourcesAndScopePostgres(t *testing.T) {
  ('same','lab','2026-01-01'::timestamptz),('z','lab','2026-01-01'),('newest','lab','2026-01-02'),('hidden','other','2026-01-03')
  ) t(id,env,created);
  INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('failed-node','lab','app1','192.0.2.1','init');
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES ('retry','same','failed-node','app1','failed')`)
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status) VALUES ('lab','retry','same','failed-node','app1','failed')`)
 	// 同页同号时只有发布有节点，空发布仍可列出。
 	mixed := listStackPage(t, mux, "", "newest", "same", "z", "same")
 	for i, count := range []int{0, 0, 0, 1} {
