@@ -81,6 +81,8 @@ export default {
           DEFAULT: color('success'),
           soft: color('success-soft'),
           dot: color('success-dot'),
+          /** 图和进度条里正常的那部分 */
+          quiet: color('success-quiet'),
         },
         warning: {
           DEFAULT: color('warning'),

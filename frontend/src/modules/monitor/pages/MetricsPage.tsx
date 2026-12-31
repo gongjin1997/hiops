@@ -241,7 +241,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           to={jobs && failed.to ? failed.to + '&type=ops_job' : failed.to}
           sub={
             delta !== undefined ? (
-              <Trend bad={delta > 0}>{msg.home.stats.failedCompare(delta)}</Trend>
+              <Trend delta={delta}>{msg.home.stats.failedCompare(delta)}</Trend>
             ) : (
               missing
             )
@@ -282,25 +282,13 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           value={bm ? formatNumber(attentionTotal) : msg.common.empty}
           unit={K.unitCount}
           sub={
-            bm ? (
-              attentionTotal > 0 ? (
-                <Trend bad>
-                  {K.attentionSub(
-                    bm.unconfirmedCount,
-                    bm.manualInterventionCount,
-                    bm.failedPrecheckCount,
-                  )}
-                </Trend>
-              ) : (
-                K.attentionSub(
+            bm
+              ? K.attentionSub(
                   bm.unconfirmedCount,
                   bm.manualInterventionCount,
                   bm.failedPrecheckCount,
                 )
-              )
-            ) : (
-              missing
-            )
+              : missing
           }
         />
         <StatTile
@@ -367,7 +355,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 <TimeSeries
                   x={apiChart.x}
                   series={apiChart.series}
-                  unit={chart === 'online' ? '%' : chart === 'latency' ? T.ms : K.unitCall}
+                  unit={chart === 'online' ? '%' : chart === 'latency' ? T.ms : undefined}
                   ariaLabel={apiTitle}
                   kind={apiChart.x.length === 1 ? 'bar' : 'line'}
                   asTable={view === 'table'}

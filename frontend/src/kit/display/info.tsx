@@ -132,9 +132,13 @@ export function ObjectSummary({
   )
 }
 
-/** 补充行里变坏和变好的数字。 */
-export function Trend({ bad, children }: { bad?: boolean; children: React.ReactNode }) {
-  return <span className={bad ? 'text-destructive' : 'text-success'}>{children}</span>
+/** 补充行里变坏和变好的数字；持平是普通的灰字。 */
+export function Trend({ delta, children }: { delta: number; children: React.ReactNode }) {
+  return (
+    <span className={delta > 0 ? 'text-destructive' : delta < 0 ? 'text-success' : undefined}>
+      {children}
+    </span>
+  )
 }
 
 /** 整块是链接时空格也能打开。 */
@@ -262,10 +266,12 @@ export function StatRow({
         // 用 1px 的间隙露出底色当分隔线：换行以后横线竖线都还在
         'grid shrink-0 gap-px overflow-hidden',
         area
-          ? 'rounded-xl bg-selected-border [&>*]:bg-area [&>a:active]:bg-fill-active [&>a:hover]:bg-selected [&>button:hover]:bg-selected'
+          ? 'rounded-xl bg-selected [&>*]:bg-area [&>a:active]:bg-fill-active [&>a:hover]:bg-selected [&>button:hover]:bg-selected'
           : cn(
               'bg-border [&>*]:bg-card',
-              bare ? '-mx-5 border-y max-md:-mx-4' : 'rounded-xl border',
+              bare
+                ? '-mx-5 border-y first:-mt-5 first:border-t-0 max-md:-mx-4 max-md:first:-mt-4'
+                : 'rounded-xl border',
             ),
         // 空出来的格子会露出分隔线的底色，所以列数要除得尽；五项排两列时最后一项占一整行
         n <= 3
@@ -283,7 +289,7 @@ export function StatRow({
 }
 
 /**
- * 阶段条：段数等于阶段数。做完的是墨色，停在哪段失败就是红色，全部成功时是绿色。
+ * 阶段条：段数等于阶段数。做完的是墨色，停在哪段失败就是红色，全部成功时是安静的浅绿。
  * 条后面写当前阶段的名称，没有名称时写“2/4”。总宽固定，同一列各行的文字从同一处开始。
  */
 export function StageBar({
@@ -314,9 +320,9 @@ export function StageBar({
             className={cn(
               'h-1 flex-1 rounded-full',
               allOk
-                ? 'bg-success-dot'
+                ? 'bg-success-quiet'
                 : i < done
-                  ? 'bg-foreground/70'
+                  ? 'bg-foreground/55'
                   : i === done && failed
                     ? 'bg-destructive'
                     : 'bg-foreground/10',
@@ -339,8 +345,9 @@ export interface SegmentPart {
   key?: string
 }
 
+// 正常的一段安静，出问题的才有重色：八成都成功时，先看到的是那一小段失败
 const seg: Record<Tone, string> = {
-  success: 'bg-success-dot',
+  success: 'bg-success-quiet',
   processing: 'bg-info-dot',
   warning: 'bg-warning-dot',
   error: 'bg-destructive',
@@ -384,7 +391,7 @@ export function UsageBar({
           data-tone={percent >= 90 ? 'error' : percent >= 80 ? 'warning' : undefined}
           className={cn(
             'block h-full rounded-full',
-            percent >= 90 ? seg.error : percent >= 80 ? seg.warning : 'bg-chart-1',
+            percent >= 90 ? seg.error : percent >= 80 ? seg.warning : seg.success,
           )}
           style={{ width: `${percent}%` }}
         />

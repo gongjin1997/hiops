@@ -17,6 +17,7 @@ import s from '../monitor.module.css'
 echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 const grid = { top: 44, left: 40, right: 12, bottom: 24 }
 const K = msg.monitor.metrics
+const CAP = [3, 3, 0, 0]
 
 /** 当天既没成功也没失败的：还在执行或已取消 */
 const others = (d: OverviewDay) => Math.max(0, d.total - (d.done ?? 0) - (d.failed ?? 0))
@@ -48,6 +49,14 @@ export default function ExecutionBars({
   const color = useColors()
   const instance = useRef<echarts.EChartsType | null>(null)
   useEffect(() => {
+    const stack = [
+      // 从下往上叠：失败贴着横轴，哪天多哪天少最好比；成功的安静
+      { name: K.chartFailed, hue: 'destructive', data: days.map((d) => d.failed ?? null) },
+      { name: K.chartDone, hue: 'success-quiet', data: days.map((d) => d.done ?? null) },
+      { name: K.chartOthers, hue: 'chart-muted', data: days.map(others) },
+    ]
+    /** 每天最上面那一段收成圆角 */
+    const cap = days.map((_, i) => stack.reduce((top, sr, k) => (sr.data[i] ? k : top), -1))
     const chart = echarts.init(node.current!, undefined, { renderer: 'svg' })
     instance.current = chart
     const axisLabel = { color: color('muted-foreground'), fontSize: 12, fontFamily: FONT }
@@ -89,16 +98,18 @@ export default function ExecutionBars({
         minInterval: 1,
         max: rates ? 100 : undefined,
         axisLabel: { ...axisLabel, formatter: (v: number) => formatNumber(v) },
-        ...axisUnit(rates ? '%' : K.unitCall, axisLabel),
+        // 次数写在标题和图例里，轴上只标百分号
+        ...axisUnit(rates ? '%' : undefined, axisLabel),
         splitLine: { lineStyle: { color: color('border') } },
       },
       series: (rates
         ? [{ name: T.jobsPercent, hue: 'chart-1', data: days.map(jobBar), label: axisLabel }]
-        : [
-            { name: K.chartFailed, hue: 'destructive', data: days.map((d) => d.failed ?? null) },
-            { name: K.chartDone, hue: 'success-dot', data: days.map((d) => d.done ?? null) },
-            { name: K.chartOthers, hue: 'chart-muted', data: days.map(others) },
-          ]
+        : stack.map((sr, k) => ({
+            ...sr,
+            data: sr.data.map((value, i) =>
+              cap[i] === k ? { value, itemStyle: { borderRadius: CAP } } : value,
+            ),
+          }))
       ).map(({ hue, ...series }) => ({
         ...series,
         type: 'bar',

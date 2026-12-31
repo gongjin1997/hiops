@@ -84,7 +84,6 @@ export const monitor = {
       countParts(['核对', u], ['人工', m], ['预检', f]) || '没有要处理的',
     unitCount: '项',
     unitNode: '台',
-    unitCall: '次',
     chartCalls: '调用次数',
     chartReleaseTitle: '近 14 天发布与执行趋势',
     chartTotal: '总次数',

@@ -176,7 +176,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
           {...failedTile(env, trend, canExecRead)}
           sub={
             trend.delta !== undefined ? (
-              <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
+              <Trend delta={trend.delta}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
             ) : canObserve && overview.error ? (
               msg.common.errors.readFailed
             ) : (
@@ -196,7 +196,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 <>
                   {abnormal > 0 && (
                     <>
-                      <Trend bad>{H.stats.hostsBad(counts.err, counts.warn)}</Trend>
+                      <Trend delta={1}>{H.stats.hostsBad(counts.err, counts.warn)}</Trend>
                       {msg.common.titleSep}
                     </>
                   )}

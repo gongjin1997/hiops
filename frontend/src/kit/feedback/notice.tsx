@@ -8,11 +8,17 @@ import { renderErrorText } from './request-error'
 export type NoticeType = 'info' | 'success' | 'warning' | 'error'
 
 const look: Record<NoticeType, { box: string; icon: React.ReactNode }> = {
-  info: { box: 'bg-info-soft', icon: <Info className="text-info" aria-hidden /> },
-  success: { box: 'bg-success-soft', icon: <CircleCheck className="text-success" aria-hidden /> },
-  warning: { box: 'bg-warning-soft', icon: <TriangleAlert className="text-warning" aria-hidden /> },
+  info: { box: 'bg-info-soft/70', icon: <Info className="text-info" aria-hidden /> },
+  success: {
+    box: 'bg-success-soft/70',
+    icon: <CircleCheck className="text-success" aria-hidden />,
+  },
+  warning: {
+    box: 'bg-warning-soft/70',
+    icon: <TriangleAlert className="text-warning" aria-hidden />,
+  },
   error: {
-    box: 'bg-destructive-soft',
+    box: 'bg-destructive-soft/70',
     icon: <CircleAlert className="text-destructive" aria-hidden />,
   },
 }
@@ -34,7 +40,7 @@ export function Notice({ type = 'info', title, children, action }: NoticeProps) 
       role={type === 'error' ? 'alert' : 'status'}
       data-notice={type}
       className={cn(
-        'flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 text-sm',
+        'flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3.5 py-2.5 text-sm',
         look[type].box,
       )}
     >
@@ -44,7 +50,11 @@ export function Notice({ type = 'info', title, children, action }: NoticeProps) 
       >
         <span className="mt-[3px] shrink-0 [&_svg]:size-4">{look[type].icon}</span>
         <div className="min-w-0 flex-1 break-words">
-          {title && <span className="font-medium">{title}</span>}
+          {title && (
+            <span className={cn('font-medium', type === 'error' && 'text-destructive')}>
+              {title}
+            </span>
+          )}
           {title && body !== undefined && body !== null && body !== '' && ' '}
           {body}
         </div>

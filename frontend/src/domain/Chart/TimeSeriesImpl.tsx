@@ -20,6 +20,8 @@ export interface Series {
   color?: string
   /** 量级差很多的序列（调用和错误）画在下半张，有自己的刻度，和上半张共用横轴 */
   lower?: boolean
+  /** 是前一个序列的一部分（失败是调用的一部分）：柱图里画在同一根柱的底部 */
+  inside?: boolean
 }
 
 /** 前后都没有值的点连不成线，只画线就看不见：标出这些点的位置，给它们单独画圆点。 */
@@ -144,8 +146,12 @@ export default function TimeSeriesImpl({
           // 一根线独占一张图时垫一层浅底，量的起落更好认
           areaStyle: kind === 'line' && alone ? { opacity: 0.1 } : undefined,
           ...(sr.lower ? { xAxisIndex: 1, yAxisIndex: 1 } : {}),
-          barMaxWidth: 16,
-          itemStyle: sr.color ? { color: color(sr.color) } : undefined,
+          barMaxWidth: 24,
+          barGap: shown.some((other) => other.inside) ? '-100%' : undefined,
+          itemStyle: {
+            ...(sr.color && { color: color(sr.color) }),
+            ...(kind === 'bar' && !sr.inside && { borderRadius: [3, 3, 0, 0] }),
+          },
         }
       }),
     })

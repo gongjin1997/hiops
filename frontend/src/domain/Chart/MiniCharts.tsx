@@ -1,9 +1,7 @@
 // 卡片里的小图（DESIGN.md「图表」）：不画坐标轴，但要有 aria-label、图例和一句文字汇总。
-import { cssVar } from '@/lib/palette'
-
 const HEIGHT = 72
 
-/** 按天的小柱图：失败的一截用危险色叠在底部，其余是 chart-1；今天的颜色最重。 */
+/** 按天的小柱图：失败的一截用危险色叠在底部，其余是安静的浅绿，一眼先看到失败在哪天。 */
 export function MiniBars({
   values,
   label,
@@ -19,39 +17,32 @@ export function MiniBars({
   endLabel?: string
 }) {
   const max = Math.max(1, ...values.map((v) => v.total))
-  const n = values.length
-  const bw = 100 / n
-  const tall = (v: number) => Math.max(v > 0 ? 2 : 0, (v / max) * (HEIGHT - 2))
+  const tall = (v: number) => Math.max(v > 0 ? 3 : 0, (v / max) * HEIGHT)
   return (
     <div>
-      <svg
-        className="block w-full"
-        style={{ height: HEIGHT }}
-        viewBox={`0 0 100 ${HEIGHT}`}
-        preserveAspectRatio="none"
+      <div
+        className="flex items-end gap-[3px] border-b px-1"
+        style={{ height: HEIGHT + 1 }}
         role="img"
         aria-label={label}
       >
         {values.map((v, i) => {
           const h = tall(v.total)
-          const bad = Math.min(h, tall(v.failed ?? 0))
-          const box = { x: i * bw + bw * 0.12, width: bw * 0.76 }
           return (
-            <g key={i}>
-              <rect
-                {...box}
-                y={HEIGHT - h}
-                height={h - bad}
-                fill={i === n - 1 ? cssVar('chart-1') : cssVar('chart-1', 0.4)}
+            <span
+              key={i}
+              className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[3px] bg-success-quiet"
+              style={{ height: h }}
+            >
+              <span
+                className="mt-auto bg-destructive"
+                style={{ height: Math.min(h, tall(v.failed ?? 0)) }}
               />
-              {bad > 0 && (
-                <rect {...box} y={HEIGHT - bad} height={bad} fill={cssVar('destructive')} />
-              )}
-            </g>
+            </span>
           )
         })}
-      </svg>
-      <div className="mt-1.5 flex items-center justify-between gap-2 px-2 text-13 tabular-nums text-muted-foreground">
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-2 px-1 text-13 tabular-nums text-muted-foreground">
         <span>{startLabel}</span>
         <span aria-hidden className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
@@ -59,7 +50,7 @@ export function MiniBars({
             {failedText}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-[2px] bg-chart-1" />
+            <span className="size-2 rounded-[2px] bg-success-quiet" />
             {othersText}
           </span>
         </span>

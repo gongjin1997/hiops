@@ -377,7 +377,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
     <div
       key="side"
       data-split-pane="side"
-      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto bg-well/70 dark:bg-background/40"
+      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto"
       style={{ width: size }}
     >
       {side}

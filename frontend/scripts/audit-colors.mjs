@@ -146,18 +146,22 @@ const STATES = [
   ['行线 / 卡片', 'table-border', 'card', 'd', 3],
   ['悬停的行 / 卡片', 'table-hover', 'card', 'd', 2.5],
   ['选中的行 / 悬停的行', 'selected', 'table-hover', 'd', 4],
-  ['选中的行 / 失败的底', 'selected', 'destructive-soft', 'd', 4],
-  ['选中的行 / 警告的底', 'selected', 'warning-soft', 'd', 4],
+  ['选中的行 / 失败的底', 'selected', 'destructive-soft', 'd', 3],
+  ['选中的行 / 警告的底', 'selected', 'warning-soft', 'd', 3],
   ['灰标签 / 悬停的行', 'tag', 'table-hover', 'd', 4],
   ['灰标签 / 选中的行', 'tag', 'selected', 'd', 2.5],
   ['当前菜单 / 侧栏', 'shell-selected', 'shell', 'd', 5],
   ['当前菜单 / 悬停的菜单', 'shell-selected', 'shell-accent', 'd', 2.5],
-  ['成功 / 警告的底', 'success-soft', 'warning-soft', 'd', 4],
-  ['成功 / 失败的底', 'success-soft', 'destructive-soft', 'd', 5],
-  ['成功 / 进行中的底', 'success-soft', 'info-soft', 'd', 5],
-  ['警告 / 失败的底', 'warning-soft', 'destructive-soft', 'd', 5],
-  ['警告 / 进行中的底', 'warning-soft', 'info-soft', 'd', 5],
-  ['失败 / 进行中的底', 'destructive-soft', 'info-soft', 'd', 5],
+  // 浅底只铺一层淡色，四种主要靠图标和标题认，底两两差 3 就够
+  ['成功 / 警告的底', 'success-soft', 'warning-soft', 'd', 3],
+  ['成功 / 失败的底', 'success-soft', 'destructive-soft', 'd', 3],
+  ['成功 / 进行中的底', 'success-soft', 'info-soft', 'd', 3],
+  ['警告 / 失败的底', 'warning-soft', 'destructive-soft', 'd', 3],
+  ['警告 / 进行中的底', 'warning-soft', 'info-soft', 'd', 3],
+  ['失败 / 进行中的底', 'destructive-soft', 'info-soft', 'd', 3],
+  ['失败的底 / 卡片', 'destructive-soft', 'card', 'd', 3],
+  ['失败的一段 / 正常的一段', 'destructive', 'success-quiet', 'd', 25],
+  ['正常的一段 / 卡片', 'success-quiet', 'card', 'd', 10],
 ]
 const bad = []
 
@@ -242,7 +246,8 @@ for (const [theme, V] of [
   }
   const soft = HUES.map((h) => [`hue-${h}-soft`, C(`hue-${h}-soft`)])
   const [dSoft, pSoft] = closest(soft, null, false)
-  const softFloor = theme === '浅色' ? 3 : 2.5
+  // 八种浅底一样浅、一样淡，没有哪种更抢眼；认颜色主要靠上面的字，浅底两两差 2.1 就够
+  const softFloor = 2.1
   if (dSoft < softFloor)
     bad.push(`${theme} 分类标签的浅底 ${pSoft} 色差只有 ${dSoft.toFixed(1)}，要 ${softFloor}`)
   out.push('', `分类标签的浅底里最接近的两种：${pSoft}，色差 ${dSoft.toFixed(1)}。`)

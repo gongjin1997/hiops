@@ -363,8 +363,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const body = firstLoad ? (
     <tbody aria-hidden>
       {showSkeleton &&
+        // 越往下越淡：不知道有几行，不在一半的地方齐齐断掉
         Array.from({ length: 6 }, (_, i) => (
-          <tr key={i}>
+          <tr key={i} style={{ opacity: 1 - i * 0.15 }}>
             {visible.map((c, j) => (
               <td
                 key={c.key}
@@ -460,6 +461,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                       align(c),
                       // 上下各 6 加行内按钮 28，正好是标准行高，有没有操作的行一样高
                       cut ? 'truncate' : 'py-1.5',
+                      // 时间是陪着看的，退到灰字；排在第一列时就是这一行的主角
+                      i > 0 && '[&_time]:text-muted-foreground',
                       p.className,
                     )}
                     style={p.style}

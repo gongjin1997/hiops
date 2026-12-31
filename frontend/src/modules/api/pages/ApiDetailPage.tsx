@@ -534,15 +534,19 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
             <TimeSeries
               x={x}
               series={[
-                { name: D.monitor.callCount, data: days.map((d) => d.callCount) },
+                {
+                  name: D.monitor.callCount,
+                  data: days.map((d) => d.callCount),
+                  color: 'success-quiet',
+                },
                 {
                   name: D.monitor.failureCount,
                   data: days.map((d) => d.failureCount),
                   color: 'destructive',
+                  inside: true,
                 },
               ]}
               kind="bar"
-              unit={D.monitor.unit}
               ariaLabel={D.monitor.daily}
               asTable={asTable}
             />

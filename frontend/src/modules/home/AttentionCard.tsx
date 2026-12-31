@@ -26,7 +26,6 @@ import {
   StatTile,
   TextLink,
   Time,
-  Trend,
 } from '@/kit'
 
 const LEAD: Record<AttentionRow['tone'], string> = {
@@ -117,23 +116,19 @@ export function AttentionTile({ model: m }: { model: Model }) {
       value={m.available ? formatNumber(m.total) : msg.common.empty}
       unit={msg.home.stats.unitItem}
       sub={
-        m.available ? (
-          <Trend bad={m.total > 0}>
-            {m.checkpoints || m.expired
-              ? msg.home.stats.checkpointSub(
-                  m.checkpoints,
-                  m.expired,
-                  m.total - m.checkpoints - m.expired,
-                )
-              : m.manifests || m.removals
-                ? msg.home.stats.attentionSub(m.manifests, m.removals, m.other)
-                : msg.home.stats.focusSub(m.executions, m.prechecks, m.incidents)}
-          </Trend>
-        ) : m.error ? (
-          msg.common.errors.readFailed
-        ) : (
-          msg.common.empty
-        )
+        m.available
+          ? m.checkpoints || m.expired
+            ? msg.home.stats.checkpointSub(
+                m.checkpoints,
+                m.expired,
+                m.total - m.checkpoints - m.expired,
+              )
+            : m.manifests || m.removals
+              ? msg.home.stats.attentionSub(m.manifests, m.removals, m.other)
+              : msg.home.stats.focusSub(m.executions, m.prechecks, m.incidents)
+          : m.error
+            ? msg.common.errors.readFailed
+            : msg.common.empty
       }
       to={m.all}
     />
@@ -303,8 +298,9 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 </div>
                 {(row.to || row.check) && (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
+                    className="-mr-2.5"
                     loading={pending === row.key}
                     disabled={!!pending && pending !== row.key}
                     onClick={() => void open(row)}

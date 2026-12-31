@@ -52,28 +52,31 @@
     /* 卡片里的摘要块、展开的明细：带一点奶油色 */
     --well: 45 38% 96%;
     /* 大色面：总览的统计、空状态的图标圆、登录页一侧。一页最多一两块，列表和表单不用 */
-    --area: 46 42% 90%;
+    --area: 41 35.5% 92%;
     /* 不可用的按钮不上底色，只留浅边框和这个字色 */
     --disabled-foreground: 38 6% 58%;
 
     /*
-     * 状态色只说好坏，只出现在文字、圆点和浅底上。危险色偏玫红，和主按钮的橙拉开（色差 9 以上）。
-     * -soft 是浅底，四种两两差 5 以上；-dot 是圆点、色条，比文字亮一档；-strong 是实心的危险按钮。
+     * 状态色只说好坏。危险色的文字和圆点偏玫红，和主按钮的橙拉开（色差 9 以上）。
+     * -soft 是提示的浅底，只铺一层淡淡的暖色：提示占一整行，底一重就盖过正文，要看的是图标和字。
+     * -dot 是圆点、色条，比文字亮一档；-strong 是实心的危险按钮。
+     * success-quiet 是图和进度条里正常的那部分：正常的安静，出问题的才有重色。
      */
     --destructive: 350 60% 36%;
-    --destructive-soft: 348.7 96% 93.5%;
+    --destructive-soft: 7.3 64.5% 93.5%;
     --destructive-strong: 350 60% 36%;
     --destructive-strong-foreground: 0 0% 100%;
     --destructive-strong-hover: 350 62% 31%;
     --destructive-strong-active: 350 64% 26%;
     --success: 145 36% 30%;
-    --success-soft: 137.7 40.9% 89.1%;
+    --success-soft: 134.4 44.4% 91.2%;
     --success-dot: 145 34% 44%;
+    --success-quiet: 146 19% 76%;
     --warning: 36 85% 28%;
-    --warning-soft: 42.3 98.6% 91.8%;
+    --warning-soft: 41.6 87.2% 91.6%;
     --warning-dot: 32 82% 44%;
     --info: 210 42% 40%;
-    --info-soft: 217 95.7% 96.4%;
+    --info-soft: 207.9 50% 93.5%;
     --info-dot: 210 45% 55%;
 
     --border: 50 21% 88.6%;
@@ -92,7 +95,7 @@
     --selected: 40 28% 87.5%;
     --selected-border: 36 28% 76%;
     /* 灰标签：在普通、悬停、选中的行上都看得见 */
-    --tag: 45 9% 82.5%;
+    --tag: 45 8% 85.3%;
 
     /*
      * 图表和分类共用八个自然色，不借状态色和主色。
@@ -111,25 +114,24 @@
     /* 陪衬：上一周期、没有数据的部分 */
     --chart-muted: 40 8% 56%;
 
-    --hue-blue: 207.2 60.4% 35.1%;
-    --hue-blue-soft: 206.2 100% 93%;
-    --hue-teal: 163.5 75.1% 23.9%;
-    --hue-teal-soft: 155.9 37.1% 85.2%;
-    --hue-plum: 324.5 31.4% 38.2%;
-    --hue-plum-soft: 331.8 93.4% 94.2%;
-    --hue-olive: 52.7 87.1% 21.6%;
-    --hue-olive-soft: 56 55.9% 89.9%;
-    --hue-violet: 264 28.8% 41.9%;
-    --hue-violet-soft: 268.7 98% 91.9%;
-    --hue-ochre: 27.2 56.2% 31.9%;
-    --hue-ochre-soft: 25.6 55.6% 87%;
-    --hue-moss: 86.7 48.7% 26.8%;
-    --hue-moss-soft: 89.8 52.8% 85.7%;
-    --hue-slate: 217.8 25.3% 38.3%;
-    --hue-slate-soft: 218 80.2% 90.1%;
+    --hue-blue: 196.9 58.5% 26.3%;
+    --hue-blue-soft: 199.4 55.7% 90.4%;
+    --hue-teal: 166.6 55.6% 22.4%;
+    --hue-teal-soft: 161.1 44.9% 91.1%;
+    --hue-plum: 325.6 25.5% 32.3%;
+    --hue-plum-soft: 329.1 61.6% 94.3%;
+    --hue-olive: 45.8 52.3% 23.3%;
+    --hue-olive-soft: 45.3 47.1% 90.7%;
+    --hue-violet: 261.5 22.9% 34.7%;
+    --hue-violet-soft: 258.5 46.5% 93%;
+    --hue-ochre: 20.7 42.8% 29.4%;
+    --hue-ochre-soft: 19.8 58.8% 91.1%;
+    --hue-moss: 98.3 29.4% 25.9%;
+    --hue-moss-soft: 100.1 28.2% 89.4%;
+    --hue-slate: 220 20.6% 32.5%;
+    --hue-slate-soft: 219.7 68.6% 94.7%;
 
-    /* 蜂窝图：正常的是一片安静的浅绿，异常的才有重色 */
-    --hex-ok: 146 19% 76%;
+    /* 蜂窝图：正常的用 success-quiet，异常的才有重色 */
     --hex-run: 207.6 64.9% 42.5%;
     --hex-warn: 32 82% 44%;
     --hex-err: 350 60% 36%;
@@ -200,19 +202,20 @@
     --disabled-foreground: 38 5% 46%;
 
     --destructive: 2 80% 75%;
-    --destructive-soft: 352 30% 21.5%;
+    --destructive-soft: 0.9 20.3% 19.4%;
     --destructive-strong: 0 55% 45%;
     --destructive-strong-foreground: 0 0% 98%;
     --destructive-strong-hover: 0 58% 51%;
     --destructive-strong-active: 0 55% 39%;
     --success: 140 32% 60%;
-    --success-soft: 135 30% 16%;
+    --success-soft: 134.7 17.2% 16.7%;
     --success-dot: 140 38% 50%;
+    --success-quiet: 146 14% 33%;
     --warning: 38 75% 62%;
-    --warning-soft: 41 46% 16.9%;
+    --warning-soft: 38.7 28.9% 17.2%;
     --warning-dot: 36 85% 55%;
     --info: 210 60% 70%;
-    --info-soft: 208 22.7% 16.8%;
+    --info-soft: 208.1 18.1% 17.2%;
     --info-dot: 203.4 60.1% 52.7%;
 
     --border: 45 4% 22%;
@@ -227,7 +230,7 @@
     --table-border: 40 3% 22%;
     --selected: 36 9% 23.5%;
     --selected-border: 32 14% 32%;
-    --tag: 45 3% 29.5%;
+    --tag: 45 3% 27.5%;
 
     --chart-1: 198.7 50.6% 62%;
     --chart-2: 164.5 25% 42.6%;
@@ -239,24 +242,23 @@
     --chart-8: 217.7 47.7% 79.4%;
     --chart-muted: 40 5% 48%;
 
-    --hue-blue: 198.9 77% 76.8%;
-    --hue-blue-soft: 198.1 22.1% 21.1%;
-    --hue-teal: 163.4 45% 73.2%;
-    --hue-teal-soft: 163.7 16.4% 23.1%;
-    --hue-plum: 303.4 47.1% 81.5%;
-    --hue-plum-soft: 304.6 11.3% 20.4%;
-    --hue-olive: 42.2 54.7% 72.4%;
-    --hue-olive-soft: 41.8 22.8% 17.2%;
-    --hue-violet: 274.6 61.4% 84%;
-    --hue-violet-soft: 271.9 10.2% 26.3%;
-    --hue-ochre: 28.2 46.1% 77.8%;
-    --hue-ochre-soft: 28.2 19.1% 23.8%;
-    --hue-moss: 126.4 34.5% 76.2%;
-    --hue-moss-soft: 126.5 12% 19.9%;
-    --hue-slate: 211.9 47% 81%;
-    --hue-slate-soft: 210.7 22% 19.5%;
+    --hue-blue: 198.6 77.1% 75.2%;
+    --hue-blue-soft: 198.4 36.5% 16.4%;
+    --hue-teal: 163.5 49.4% 70.4%;
+    --hue-teal-soft: 163.7 27.3% 16.9%;
+    --hue-plum: 327.2 63.5% 81.7%;
+    --hue-plum-soft: 327 17.7% 20.5%;
+    --hue-olive: 45.2 51.5% 70%;
+    --hue-olive-soft: 45.2 29% 16.8%;
+    --hue-violet: 260.1 72.4% 84.8%;
+    --hue-violet-soft: 260.4 17.5% 19.5%;
+    --hue-ochre: 20.1 79.3% 78%;
+    --hue-ochre-soft: 20.2 31.1% 17.4%;
+    --hue-moss: 99.4 37.6% 72.7%;
+    --hue-moss-soft: 99.2 20.2% 15.7%;
+    --hue-slate: 219.8 50.4% 81.4%;
+    --hue-slate-soft: 219.9 16% 21.1%;
 
-    --hex-ok: 146 14% 33%;
     --hex-run: 198.7 50.6% 62%;
     --hex-warn: 36 85% 55%;
     --hex-err: 0 62% 58%;

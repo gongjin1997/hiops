@@ -108,7 +108,7 @@ it('组名相同仍按键区分，悬停列出真实合计、各状态和未知�
   render(<HexGrid {...normal} groups={groups} unit="个" hidden={['err']} onlyBad badFirst />)
   const cell = cells()[0]
   expect(fill(cell)).toBe('hsl(var(--hex-err))')
-  expect(fill(cells()[1])).toBe('hsl(var(--hex-ok))')
+  expect(fill(cells()[1])).toBe('hsl(var(--success-quiet))')
   expect(cell.getAttribute('aria-label')).toContain('未知 1 个')
   fireEvent.mouseEnter(cell)
   const tip = screen.getByRole('tooltip')

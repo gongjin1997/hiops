@@ -184,7 +184,11 @@ export function PhoneCards<T>(props: PhoneCardsProps<T>) {
     return (
       <ul aria-busy="true" aria-label={ariaLabel}>
         {[0, 1, 2].map((i) => (
-          <li key={i} className={cn('space-y-2.5 border-b py-4', edge)}>
+          <li
+            key={i}
+            className={cn('space-y-2.5 border-b py-4', edge)}
+            style={{ opacity: 1 - i * 0.3 }}
+          >
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-3.5 w-4/5" />
             <Skeleton className="h-3.5 w-2/5" />

@@ -51,7 +51,7 @@ const MODES: Record<HexMode, [string, Kind, Tone][]> = {
   ],
 }
 const FILL: Record<Kind, string> = {
-  ok: cssVar('hex-ok'),
+  ok: cssVar('success-quiet'),
   run: cssVar('hex-run'),
   warn: cssVar('hex-warn'),
   err: cssVar('hex-err'),
