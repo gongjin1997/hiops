@@ -262,6 +262,13 @@ function planItemStatus(status: string): { label: string; tone: Tone } {
   return statusOf('execution', status)
 }
 
+// 端口随实例展示。台账定位、执行跳转和回滚匹配仍使用原始主机名。
+export function instanceTarget({ targetKey, port }: Pick<PlanItem, 'targetKey' | 'port'>) {
+  if (!port) return targetKey
+  const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey
+  return `${host}:${port}`
+}
+
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
 export function planRows(project: DeliveryProject) {
   const items = (project.planItems ?? []).filter((item) => inProject(item, project))
@@ -287,7 +294,7 @@ export function planRows(project: DeliveryProject) {
             status === 'pending' || status === 'pending_manual_confirm',
           )
         : ''
-    const target = missingService ? undefined : item.targetKey
+    const target = missingService ? undefined : instanceTarget(item)
     const targetVersion = item.action === 'remove' || missingService ? undefined : item.toVersion
     const hexState = executionHexStates.get(status) ?? status
     return {

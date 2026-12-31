@@ -299,13 +299,13 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  FROM unnest($4::text[],$5::text[],$6::jsonb[]) AS q(id,state,details)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id
  RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,i.to_version_id AS version_id,i.to_version AS version,
- i.target_kind
+ i.target_kind,i.port
  ), tracked AS MATERIALIZED (
  SELECT l.environment_id,l.service_name,l.target_key,c.check_status FROM changed c
  JOIN delivery_live_inventory l USING (environment_id,service_name,target_key,target_kind)
  WHERE c.check_status IN ('passed','failed') AND l.product=$3
  AND (c.execution_id='' OR c.execution_id=l.last_execution_id)
- AND l.version_id=c.version_id AND l.version=c.version
+ AND l.version_id=c.version_id AND l.version=c.version AND l.port=c.port
  ORDER BY l.service_name,l.target_key FOR UPDATE OF l
  ), stamped AS (
  UPDATE delivery_live_inventory l SET last_check_status=t.check_status,last_check_at=now(),updated_at=now()

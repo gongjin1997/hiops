@@ -1250,7 +1250,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 			t.Errorf("two instances of one service require distinct script version bindings, got %d, err=%v", count, err)
 		}
 		planExec(t, f.h.DB, `CREATE TABLE retry_script_inputs AS SELECT id,input_json FROM exec_steps WHERE run_id=$1 AND executor_type='script'`, id)
-		for _, field := range []string{"versionId", "version", "action", "scriptName", "scriptType", "scriptDigest", "serviceName", "fromVersion", "paramSnapshotId"} {
+		for _, field := range []string{"versionId", "version", "action", "scriptName", "scriptType", "scriptDigest", "serviceName", "product", "sources", "paramSnapshotId"} {
 			for _, change := range []string{"remove", "replace"} {
 				planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=CASE WHEN $2='remove' THEN original.input_json-$1::text
  ELSE jsonb_set(original.input_json,ARRAY[$1::text],'"different"') END FROM retry_script_inputs original WHERE original.id=s.id`, field, change)

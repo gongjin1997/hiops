@@ -13,6 +13,7 @@ import {
   type PlanItem,
   type StepWaiver,
 } from '../api'
+import { instanceTarget } from '../util'
 import { PlanItemDetails } from './PlanItemDetails'
 import M from './planItemMessages.json'
 import {
@@ -140,7 +141,7 @@ export function AcceptanceReportSnapshot({
       rowExpansion<PlanItem>({
         show: M.show,
         hide: M.hide,
-        name: (r) => [r.seq, r.serviceName, r.targetKey].filter(Boolean).join(' · '),
+        name: (r) => [r.seq, r.serviceName, instanceTarget(r)].filter(Boolean).join(' · '),
         render: (r) => itemDetail(env, r),
       }),
     [env],
@@ -152,12 +153,12 @@ export function AcceptanceReportSnapshot({
       key: 'svc',
       title: D.run.cols.serviceTarget,
       render: (_, r) => (
-        <span title={r.targetKey ? `${r.serviceName} ${r.targetKey}` : r.serviceName}>
+        <span title={r.targetKey ? `${r.serviceName} ${instanceTarget(r)}` : r.serviceName}>
           {r.serviceName}
           {r.targetKey && (
             <>
               {' '}
-              <Hint>{r.targetKey}</Hint>
+              <Hint>{instanceTarget(r)}</Hint>
             </>
           )}
         </span>

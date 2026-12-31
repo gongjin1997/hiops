@@ -146,7 +146,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 	// a rolling upgrade. Only identical check inputs can share a step.
 	type groupKey struct {
 		version.CheckRef
-		replicas int
+		replicas, port int
 	}
 	type verifyGroup struct {
 		groupKey
@@ -173,7 +173,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 			continue
 		}
 		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName}
-		key := groupKey{ref, it.Replicas}
+		key := groupKey{ref, it.Replicas, it.Port}
 		g := groupIdx[key]
 		if g == nil {
 			g = &verifyGroup{groupKey: key}
@@ -235,6 +235,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 				"checkIndex":       ckIdx,
 				"totalChecks":      len(def.Checks),
 				"expectedReplicas": g.replicas,
+				"port":             g.port,
 			}
 			if def.Connection.Name != "" {
 				inputObj["connection"] = def.Connection

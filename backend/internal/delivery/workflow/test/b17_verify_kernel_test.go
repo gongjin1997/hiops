@@ -307,7 +307,7 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		}
 		return raw
 	}
-	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1}
+	req := execution.DispatchRequest{EnvID: h.EnvID, RunID: "checks-run", TargetKind: execution.TargetHost, StepID: "step", TargetID: "target", TargetKey: h.Agents[0].Name, AttemptNo: 1}
 	for _, wrong := range []string{"", "main"} {
 		req.StepInput = input(wrong, "health", "script", "${__HIOPS_NAME}")
 		if _, err := check.Dispatch(ctx, req); err == nil || !strings.Contains(err.Error(), "环境不一致") {

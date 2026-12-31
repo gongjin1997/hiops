@@ -117,6 +117,7 @@ func (c planChange) inventoryEntryTx(ctx context.Context, tx *sql.Tx, proj Proje
 		TemplateVersion:     it.TemplateVersion,
 		ArtifactDigest:      artifactDigest,
 		ParamSnapshotDigest: paramHash,
+		Port:                it.Port,
 		RunningReplicas:     runningReplicas,
 		RunningSpec:         runningSpec,
 		LastExecutionID:     proj.ExecutionRunID,

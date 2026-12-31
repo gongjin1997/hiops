@@ -23,7 +23,7 @@ import {
 import { InventoryDrawer } from '../sections/InventoryDrawer'
 import { LiveSpecModal } from '../sections/LiveSpecModal'
 import { labelOf } from '@/lib/status'
-import { tierOrder } from '../util'
+import { instanceTarget, tierOrder } from '../util'
 import {
   Button,
   type Column,
@@ -325,7 +325,7 @@ function Instances({
       render: (_, r) => (
         <div>
           <NameLink pressed={selected === r} onClick={() => setDetail(r)}>
-            <Mono>{r.targetKey}</Mono>
+            <Mono>{instanceTarget(r)}</Mono>
           </NameLink>
           {!filter.value && (
             <div className="truncate text-13 text-muted-foreground" title={r.serviceName}>

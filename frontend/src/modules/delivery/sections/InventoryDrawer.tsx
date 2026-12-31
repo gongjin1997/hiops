@@ -30,6 +30,7 @@ import {
   type LiveInventoryEntry,
   useInventoryChanges,
 } from '../api'
+import { instanceTarget } from '../util'
 
 const C = msg.delivery.catalog
 const blank = msg.common.empty
@@ -231,7 +232,7 @@ export function InventoryDrawer({
       open
       readOnly
       size={960}
-      title={C.instanceTitle(entry.serviceName, entry.targetKey)}
+      title={C.instanceTitle(entry.serviceName, instanceTarget(entry))}
       onClose={close}
       onSubmit={close}
     >

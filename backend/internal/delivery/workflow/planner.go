@@ -278,7 +278,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
 
 		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier),
-			Replicas: replicas, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
+			Replicas: replicas, Port: deployment.Port, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
 		for _, tgt := range targets {
 			live, hasLive := liveByKey[instanceKey{svc.Name, tgt.key}]
 			item := nextItem(base)
@@ -291,7 +291,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			if hasLive {
 				item.FromVersion = live.Version
 				if !planned {
-					item.useRunningCapacity(live)
+					item.useRunningSettings(live)
 				}
 			}
 
@@ -322,6 +322,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					item.Action, item.Reason = ActionInstall, "现网台账中尚无该实例，按新增安装"
 				case forceSet[svc.Name]:
 					item.Action, item.Reinstall, item.Reason = ActionUpgrade, true, "已勾选强制重装"
+				case tgt.kind == "host" && live.Port != item.Port:
+					item.Action, item.Reason = ActionUpgrade, "主机服务端口变更，按新端口重新部署"
 				case known && len(cats) == 0, live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
 					item.skip("版本制品、脚本、SQL 及清单内容均无变化，跳过升级")
 				case len(cats) > 0:
@@ -343,6 +345,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					item.Reason = "扩容新增主机实例"
 				} else {
 					item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+					item.Port = live.Port
 					item.skip("扩容跳过已有主机和规格未变的实例")
 				}
 				if item.Action == ActionScaleOut {
@@ -437,7 +440,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			item := nextItem(base)
 			item.TargetKey, item.TargetKind = le.TargetKey, le.TargetKind
 			item.FromVersion, item.ToVersion, item.ToVersionID = le.Version, le.Version, le.VersionID
-			item.useRunningCapacity(le)
+			item.useRunningSettings(le)
 			item.Warning = true
 			if databaseMoved {
 				item.skip("数据库连接已变更，本次保留原库，不会迁移或删除原库数据")
@@ -457,6 +460,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 				}
 				item := nextItem(base)
 				item.TargetKey, item.TargetKind, item.FromVersion = le.TargetKey, "host", le.Version
+				item.useRunningSettings(le)
 				if proj.Scenario == ScenarioScaleOut {
 					item.Warning = true
 					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey))
@@ -464,7 +468,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 					removals = append(removals, len(items))
 					item.Action = ActionRemove
 					item.ToVersion, item.ToVersionID = le.Version, le.VersionID
-					item.useRunningCapacity(le)
 				}
 				items = append(items, item)
 			}
@@ -611,8 +614,9 @@ func planTemplateVersion(raw json.RawMessage) string {
 	return doc.Version
 }
 
-// 回滚与调测按实例保留运行容量。台账还包含当前镜像，不能用来覆盖目标版本。
-func (it *PlanItem) useRunningCapacity(live site.LiveInventoryEntry) {
+// 回滚与调测按实例保留端口和运行容量。台账还包含当前镜像，不能用来覆盖目标版本。
+func (it *PlanItem) useRunningSettings(live site.LiveInventoryEntry) {
+	it.Port = live.Port
 	it.Replicas = max(1, live.RunningReplicas)
 	it.Spec = maps.Clone(live.RunningSpec)
 	delete(it.Spec, "image")

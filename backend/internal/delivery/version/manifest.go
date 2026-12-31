@@ -69,6 +69,8 @@ func ExpandParams(raw string, params map[string]string) (string, []string) {
 
 var platformScriptRules = map[string]string{
 	"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,
+	"HIOPS_PRODUCT":      `[^\x00]*`,
+	"HIOPS_PORT":         `[0-9]{0,5}`,
 	"HIOPS_SERVICE":      `[^\x00]*`,
 	"HIOPS_VERSION":      `[^\x00]*`,
 	"HIOPS_FROM_VERSION": `[^\x00]*`,
@@ -176,7 +178,7 @@ func isParamIdentChar(b byte) bool {
 //   - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service,
 //     keeping required=true for keys referenced by sc.Content and making unreferenced keys optional so
 //     standalone template deployment neither fabricates nor leaks unrelated credentials;
-//   - Always adds the 6 platform fixed environment variables (B01).
+//   - Always adds the platform environment variables.
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
 	rules := maps.Clone(platformScriptRules)
 	visible := serviceParameters(params, sc.Service, "host")
@@ -208,15 +210,6 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 		rules[k] = def.scriptRule(required)
 	}
 	return rules
-}
-
-// BuiltinPlanningParams are auto-generated from site planning / runtime context
-// and therefore do not require manual parameter declarations in Manifest v2.
-var BuiltinPlanningParams = map[string]bool{
-	"limit":       true,
-	"targetHosts": true,
-	"hosts":       true,
-	"env":         true,
 }
 
 // ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor

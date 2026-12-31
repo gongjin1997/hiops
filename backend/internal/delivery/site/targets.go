@@ -18,7 +18,16 @@ type DeploymentTarget struct {
 	Hosts          []string
 	Databases      []string `json:"databases,omitempty"`
 	Port, Replicas int
+	HostPorts      map[string]int    `json:"hostPorts,omitempty"`
 	Spec           map[string]string `json:"spec,omitempty"`
+}
+
+// 部署规划按服务填端口，回滚按实际主机保留各自的端口。
+func (t DeploymentTarget) portFor(host string) int {
+	if t.HostPorts != nil {
+		return t.HostPorts[host]
+	}
+	return t.Port
 }
 
 func (b ServiceBinding) Resolve(svc version.ServiceSpec) DeploymentTarget {

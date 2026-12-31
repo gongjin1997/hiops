@@ -2256,6 +2256,7 @@ export interface LiveInventoryEntry {
   lastCheckStatus?: string;
   lastExecutionId?: string;
   paramSnapshotDigest?: string;
+  port?: number;
   previousVersion?: string;
   previousVersionId?: string;
   product: string;
@@ -2808,6 +2809,7 @@ export interface PlanItem {
   manualRollback?: boolean;
   pendingPrerequisite?: PendingPrerequisite;
   planIssue?: string;
+  port?: number;
   projectId: string;
   reason?: string;
   reinstall?: boolean;

@@ -635,7 +635,7 @@ export const delivery = {
     databasePlan: (n: number) => (n ? `数据库连接（待选择 ${n}）` : '数据库连接'),
     databasePending: (names: string[]) => `请为${names.join('、')}选择本环境的数据库连接`,
     databaseTarget: (name: string, file: string) => [name, file].filter(Boolean).join(' · '),
-    portHint: '用于检查同一主机上各服务的端口冲突，留空表示不预留。',
+    portHint: '部署脚本和检查可直接使用这个端口。预检会核对同机占用，不需要端口时可留空。',
     spec: '规格',
     saved: '已保存',
     validation: (problems: string) => `可分次保存，请在部署前补齐或修正参数（${problems}）`,

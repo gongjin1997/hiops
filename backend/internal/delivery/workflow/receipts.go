@@ -300,14 +300,14 @@ func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []
 // Callbacks use this same projection for their inventory writes.
 const receiptItemColumns = `id,project_id,environment_id,service_name,target_key,target_kind,action,
  from_version,to_version,to_version_id,template_ref,coalesce(template_version,''),coalesce(render_digest,''),
- artifact_digest,replicas,spec,execution_status,last_error,execution_id,execution_step_id,duration_ms,started_at,finished_at`
+ artifact_digest,port,replicas,spec,execution_status,last_error,execution_id,execution_step_id,duration_ms,started_at,finished_at`
 
 func scanReceiptItem(row rowScanner, extra ...any) (PlanItem, error) {
 	var it PlanItem
 	var spec []byte
 	dest := []any{&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest,
-		&it.ArtifactDigest, &it.Replicas, &spec, &it.ExecutionStatus, &it.LastError, &it.ExecutionID, &it.ExecutionStepID,
+		&it.ArtifactDigest, &it.Port, &it.Replicas, &spec, &it.ExecutionStatus, &it.LastError, &it.ExecutionID, &it.ExecutionStepID,
 		&it.DurationMS, &it.StartedAt, &it.FinishedAt}
 	err := row.Scan(append(dest, extra...)...)
 	if err != nil {

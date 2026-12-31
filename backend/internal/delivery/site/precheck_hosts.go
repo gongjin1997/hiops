@@ -53,29 +53,34 @@ type portConflict struct {
 
 // 只索引本次部署会占用的端口。其他服务只在同机同端口时影响预检，
 // 冲突归到本次范围内的服务，方便从预检回到规划页修改。
-func portConflicts(targets map[string]DeploymentTarget, bindings []ServiceBinding) []portConflict {
+func portConflicts(ctx context.Context, tx *sql.Tx, env, product string, targets map[string]DeploymentTarget, bindings []ServiceBinding) ([]portConflict, error) {
 	type socket struct {
 		host string
 		port int
 	}
 	owners := map[socket]string{}
 	var clashes []portConflict
+	var hosts pq.StringArray
+	var ports pq.Int64Array
 	for _, name := range slices.Sorted(maps.Keys(targets)) {
 		t := targets[name]
-		if t.Port == 0 {
-			continue
-		}
 		for _, host := range t.Hosts {
-			addr := socket{host, t.Port}
+			port := t.portFor(host)
+			if port == 0 {
+				continue
+			}
+			addr := socket{host, port}
 			if prev := owners[addr]; prev != "" {
-				clashes = append(clashes, portConflict{host, name, prev, t.Port})
+				clashes = append(clashes, portConflict{host, name, prev, port})
 			} else {
 				owners[addr] = name
+				hosts = append(hosts, host)
+				ports = append(ports, int64(port))
 			}
 		}
 	}
 	if len(owners) == 0 {
-		return nil
+		return nil, nil
 	}
 	for _, b := range bindings {
 		if _, included := targets[b.ServiceName]; included || b.Port == 0 || b.TargetKind == "container" {
@@ -87,7 +92,33 @@ func portConflicts(targets map[string]DeploymentTarget, bindings []ServiceBindin
 			}
 		}
 	}
-	return clashes
+	// 台账与本产品的规划可能指向同一实例，每个冲突只报一次。
+	seen := make(map[portConflict]bool)
+	for _, c := range clashes {
+		seen[c] = true
+	}
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var host, service, running string
+		var port int
+		if err := row.Scan(&host, &port, &running, &service); err != nil {
+			return err
+		}
+		owner := owners[socket{host, port}]
+		if running == product && owner == service {
+			return nil
+		}
+		if running != product {
+			service = running + "/" + service
+		}
+		c := portConflict{host, owner, service, port}
+		if !seen[c] {
+			clashes = append(clashes, c)
+		}
+		return nil
+	}, `SELECT target_key,port,product,service_name FROM delivery_live_inventory
+ WHERE environment_id=$1 AND target_kind='host' AND (target_key,port) IN (SELECT * FROM unnest($2::text[],$3::integer[]))
+ ORDER BY target_key,port,product,service_name`, env, hosts, ports)
+	return clashes, err
 }
 
 // Keep all candidates in the same order for the check and its input digest.

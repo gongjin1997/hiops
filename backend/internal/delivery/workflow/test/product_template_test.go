@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -609,5 +610,101 @@ func TestDeliveryHostOwnerPostgres(t *testing.T) {
 	done := waitProjectSettled(t, h, plan.ProjectID, 25*time.Second)
 	if done.Status != workflow.StatusPendingAcceptance || done.ExecutionRunID != start.ExecutionRunID {
 		t.Fatalf("retry: %s %s", done.Status, done.ExecutionRunID)
+	}
+}
+
+func TestDeliveryHostPortPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/shop/api" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	}))
+	t.Cleanup(srv.Close)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	base := "/api/v1/environments/" + h.EnvID
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+test "$HIOPS_PORT" = "%d"
+test "$HIOPS_PRODUCT" = "shop"
+test "$HIOPS_SERVICE" = "api"
+test "$ENDPOINT" = "%s/shop/api"
+`, port, srv.URL)
+	type obj = map[string]any
+	template, err := json.Marshal(obj{"name": "Java", "version": "1.0", "steps": []obj{
+		{"type": "script", "key": "prepare", "config": obj{"scriptContent": `test "$HIOPS_ACTION" != "rollback"`}},
+		{"type": "script", "key": "start", "dependsOn": []string{"prepare"}, "config": obj{"scriptContent": script, "params": obj{"ENDPOINT": "http://127.0.0.1:${HIOPS_PORT}/${HIOPS_PRODUCT}/${HIOPS_SERVICE}"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeVersion := func(label string) version.ProductVersion {
+		t.Helper()
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "shop/"+label, obj{
+			"formatVersion": 2, "product": "shop", "version": label, "name": "商品",
+			"services": []obj{{"name": "api", "app": "shop", "templateRef": "boot", "deployTimeoutSeconds": 20, "checks": []version.CheckSpec{
+				{Name: "实例健康", Kind: "http", Execution: "platform", Target: "http://127.0.0.1:${HIOPS_PORT}/${HIOPS_PRODUCT}/${HIOPS_SERVICE}", ExpectedCode: 200, ExpectedContent: "ready", TimeoutSeconds: 4},
+			}}},
+			"artifactory": []obj{{"id": "art-boot", "type": "file", "name": "boot.json", "version": label, "service_name": "api", "path": "boot.json", "size": len(template), "checksum_sha256": sampleproduct.Checksum(string(template))}},
+		}, map[string]string{"boot.json": string(template)})
+		var pv version.ProductVersion
+		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: rel}, 201, &pv)
+		return pv
+	}
+	save := func(pv version.ProductVersion, n int) {
+		t.Helper()
+		h.API("PUT", base+"/site/plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{
+			{ServiceName: "api", Hosts: h.AgentNames(), Port: n, TargetKind: "host", Replicas: 1},
+		}}, 200, nil)
+	}
+	run := func(pv version.ProductVersion, scenario string) {
+		t.Helper()
+		if scenario == workflow.ScenarioDeploy {
+			save(pv, port)
+		}
+		plan := makeRegressionPlan(t, h, pv, scenario+" port "+pv.Version, scenario)
+		if len(plan.Items) != 1 || plan.Items[0].Port != port {
+			t.Fatalf("plan %s %+v", scenario, plan.Items)
+		}
+		var pre site.PrecheckRun
+		h.API("POST", base+"/site/prechecks", site.RunPrecheckRequest{ProjectID: plan.ProjectID, VersionID: pv.ID}, 201, &pre)
+		if !pre.GateSatisfied {
+			t.Fatalf("precheck %s: %+v", scenario, pre.Items)
+		}
+		runRegressionAction(t, h, plan.ProjectID, "start", obj{})
+		// 下个工程改动规划，不得改变本批次的启动参数或验证地址。
+		save(pv, 1)
+		done := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second)
+		if done.Status != workflow.StatusPendingVerification {
+			t.Fatalf("deployment %s: %s %+v", scenario, done.Status, done.PlanItems)
+		}
+		verified := verifyAndWaitSettled(t, h, plan.ProjectID, 20*time.Second)
+		if verified.Status != workflow.StatusPendingAcceptance {
+			t.Fatalf("verification %s: %s %+v", scenario, verified.Status, verified.PlanItems)
+		}
+		live, err := h.Server.Sites.ListLiveInventory(t.Context(), h.EnvID, pv.Product, "api")
+		if err != nil || len(live) != 1 || live[0].Port != port || live[0].VersionID != pv.ID || live[0].LastCheckStatus != "passed" {
+			t.Fatalf("live=%+v err=%v", live, err)
+		}
+		h.API("POST", base+"/delivery/projects/"+plan.ProjectID+"/actions/accept", obj{}, 200, nil)
+	}
+	first := makeVersion("1.0")
+	save(first, 0)
+	var missing site.PrecheckRun
+	h.API("POST", base+"/site/prechecks", site.RunPrecheckRequest{VersionID: first.ID}, 201, &missing)
+	if missing.GateSatisfied || !slices.ContainsFunc(missing.Items, func(i site.PrecheckItem) bool {
+		return i.Category == "planning_hosts" && strings.Contains(i.Message, "HIOPS_PORT")
+	}) {
+		t.Fatalf("missing service port: %+v", missing.Items)
+	}
+	run(first, workflow.ScenarioDeploy)
+	run(makeVersion("2.0"), workflow.ScenarioDeploy)
+	run(first, workflow.ScenarioRollback)
+	changed := makeRegressionPlan(t, h, first, "port-only", workflow.ScenarioUpgrade)
+	if len(changed.Items) != 1 || changed.Items[0].Action != workflow.ActionUpgrade || changed.Items[0].Port != 1 {
+		t.Fatalf("port-only upgrade skipped: %+v", changed.Items)
 	}
 }

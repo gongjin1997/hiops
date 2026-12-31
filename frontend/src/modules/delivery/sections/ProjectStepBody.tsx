@@ -41,6 +41,7 @@ import {
   type PlanItem,
 } from '../api'
 import {
+  instanceTarget,
   acceptanceVersion,
   executionPlan,
   projectAllows,
@@ -213,7 +214,7 @@ function RollbackScope({ env, project }: Pick<StepBodyProps, 'env' | 'project'>)
           {
             key: 'tgt',
             title: D.run.cols.target,
-            render: (_, r) => <OneLine mono value={r.targetKey} />,
+            render: (_, r) => <OneLine mono value={instanceTarget(r)} />,
           },
           {
             key: 'cur',
@@ -491,7 +492,7 @@ function DeployRunStep({
           {!canExec
             ? D.run.itemDenied
             : selected
-              ? D.run.located(selected.serviceName, selected.targetKey)
+              ? D.run.located(selected.serviceName, instanceTarget(selected))
               : D.run.itemGone}
           <Button
             variant="link"
@@ -655,7 +656,7 @@ function DeployRunStep({
         open={attemptsItem !== null}
         title={
           attemptsItem
-            ? D.detail.attemptsTitle(attemptsItem.serviceName, attemptsItem.targetKey)
+            ? D.detail.attemptsTitle(attemptsItem.serviceName, instanceTarget(attemptsItem))
             : ''
         }
         onClose={() => setAttemptsItem(null)}

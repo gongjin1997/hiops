@@ -1,6 +1,6 @@
 import { msg } from '@/i18n'
 import type { PlanItem } from '../api'
-import type { PlanRow } from '../util'
+import { instanceTarget, type PlanRow } from '../util'
 import M from './planItemMessages.json'
 import L from '../planMessages.json'
 import { resourceSummary } from '../specFields'
@@ -12,7 +12,7 @@ const missing = (applicable = true) => (
 )
 type Snapshot = PlanItem & { target?: string }
 const identity = (row: Snapshot) =>
-  [row.seq, row.serviceName, row.target ?? row.targetKey].filter(Boolean).join(' · ')
+  [row.seq, row.serviceName, row.target ?? instanceTarget(row)].filter(Boolean).join(' · ')
 
 // 只取当前计划行的快照。历史计划不能用当前模板、产品版本或总计划摘要补值。
 export function PlanItemDetails({ row, extra = [] }: { row: Snapshot; extra?: DescItem[] }) {

@@ -75,7 +75,6 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 	for _, target := range p.targets {
 		slices.Sort(target.Hosts)
 	}
-	p.conflicts = portConflicts(p.targets, p.bindings.Services)
 	selectedDB := make(map[string][]string)
 	for _, svc := range v.Services {
 		if !names.includes(svc.Name) {
@@ -185,7 +184,8 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 		}
 	}
 	plan.selectInputs(v, scope)
-	return plan, nil
+	plan.conflicts, err = portConflicts(ctx, tx, envID, product, plan.targets, plan.bindings.Services)
+	return plan, err
 }
 
 // 回滚按目标版本检查计划里的实例。现场可能已为下一次部署改选其他方式。
@@ -195,9 +195,9 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 	actual := map[string]DeploymentTarget{}
 	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
 		var name, key, kind, revision string
-		var replicas int
+		var replicas, port int
 		var spec []byte
-		if err := row.Scan(&name, &kind, &key, &replicas, &spec, &revision); err != nil {
+		if err := row.Scan(&name, &kind, &key, &replicas, &spec, &revision, &port); err != nil {
 			return err
 		}
 		t, ok := actual[name]
@@ -211,6 +211,10 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 		}
 		if kind == "host" {
 			t.Hosts = append(t.Hosts, key)
+			if t.HostPorts == nil {
+				t.HostPorts = map[string]int{}
+			}
+			t.HostPorts[key] = port
 		} else if kind == "database" {
 			conn, err := DatabaseName(product, key)
 			if err != nil {
@@ -222,7 +226,7 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 		}
 		actual[name] = t
 		return nil
-	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id FROM delivery_v2_plan_items
+	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id,port FROM delivery_v2_plan_items
  WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container','database')
  ORDER BY seq`, env, project, versionID)
 	if err != nil {

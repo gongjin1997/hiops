@@ -105,7 +105,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				}
 			}
 			inputObj["hosts"] = groupHosts
-			bindScriptSources(inputObj, g.Items)
+			sources := make(map[string]HostSource, len(g.Items))
+			for _, it := range g.Items {
+				sources[it.TargetKey] = it.hostSource()
+			}
+			inputObj["sources"] = sources
 			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
 			inputObj["artifactDir"] = artifactDir
 
@@ -282,7 +286,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"serviceName":     it.ServiceName,
 			"versionId":       pv.ID,
 			"version":         it.ToVersion,
-			"fromVersion":     it.FromVersion,
+			"product":         proj.Product,
 			"action":          version.PlanScriptAction(it.Action),
 			"scriptName":      matchedScript.Name,
 			"scriptType":      matchedScript.Type,

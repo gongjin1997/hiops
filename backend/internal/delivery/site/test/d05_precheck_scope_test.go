@@ -486,6 +486,22 @@ func TestPrecheckIgnoresUnrelatedTargetsPostgres(t *testing.T) {
 	if next := check(); !next.GateSatisfied || next.InputDigest != first.InputDigest {
 		t.Fatal("clearing a conflict should restore effective inputs")
 	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,port)
+ VALUES($1,'gateway',$2,'another',8123)`, h.EnvID, host); err != nil {
+		t.Fatal(err)
+	}
+	gate(false)
+	if next := check(); next.GateSatisfied || !slices.ContainsFunc(next.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "port_check" && strings.Contains(it.Message, "another/gateway")
+	}) {
+		t.Fatal("active port owner should be visible")
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_live_inventory SET port=8000 WHERE environment_id=$1 AND product='another'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if next := check(); !next.GateSatisfied || next.InputDigest != first.InputDigest {
+		t.Fatal("unrelated live service invalidated precheck")
+	}
 }
 
 func TestPrecheckUsesOnlyProjectInputsPostgres(t *testing.T) {

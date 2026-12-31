@@ -244,14 +244,14 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 	err := store.CopyRows(ctx, tx, "delivery_v2_plan_items", []string{
 		"id", "project_id", "environment_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
 		"from_version", "to_version", "to_version_id", "tier", "depends_on", "template_ref", "template_digest", "script_name",
-		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "replicas", "spec", "execution_status",
+		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "port", "replicas", "spec", "execution_status",
 		"check_status", "reason", "manual_rollback", "plan_warning", "template_version", "plan_issue", "rollback_timeout_seconds",
 	}, items, func(_ int, it PlanItem) ([]any, error) {
 		spec, err := json.Marshal(nonNilMap(it.Spec))
 		return []any{
 			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, store.TextList(it.DiffCategories),
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, store.TextList(it.DependsOn), it.TemplateRef, it.TemplateDigest, it.ScriptName,
-			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, string(spec), it.ExecutionStatus,
+			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Port, it.Replicas, string(spec), it.ExecutionStatus,
 			it.CheckStatus, it.Reason, it.ManualRollback, it.Warning, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds,
 		}, err
 	})

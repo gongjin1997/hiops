@@ -862,16 +862,16 @@ func TestDeliveryMixedScriptSourcesPostgres(t *testing.T) {
 				}
 				var raw string
 				err := h.DB.QueryRowContext(t.Context(), `SELECT input_json FROM exec_steps WHERE id=$1`, p.PlanItems[0].ExecutionStepID).Scan(&raw)
-				var input workflow.ScriptSourceVersions
+				var input workflow.ScriptTargets
 				if err != nil || json.Unmarshal([]byte(raw), &input) != nil {
 					t.Fatal("script input missing", err)
 				}
 				for host, want := range map[string]string{"lab-a": "2.0", "lab-b": "1.1"} {
-					if got, ok := input.VersionForHost(host); !ok || got != want {
-						t.Fatalf("source on %s: %q, want %q", host, got, want)
+					if got, ok := input.Sources[host]; !ok || got.FromVersion != want {
+						t.Fatalf("source on %s: %+v, want %q", host, got, want)
 					}
 				}
-				if _, ok := input.VersionForHost("other"); ok {
+				if _, ok := input.Sources["other"]; ok {
 					t.Fatal("unrelated host received a source")
 				}
 				return raw
@@ -881,9 +881,9 @@ func TestDeliveryMixedScriptSourcesPostgres(t *testing.T) {
 			step := start.PlanItems[0].ExecutionStepID
 			body := map[string]any{"useLatestParams": latest}
 			for _, mutation := range []string{
-				`input_json #- '{fromVersionByHost,lab-b}'`,
-				`jsonb_set(input_json,'{fromVersionByHost,lab-b}','"2.0"')`,
-				`input_json || '{"fromVersion":"2.0"}'`,
+				`input_json #- '{sources,lab-b}'`,
+				`jsonb_set(input_json,'{sources,lab-b,fromVersion}','"2.0"')`,
+				`jsonb_set(input_json,'{sources,lab-b,port}','9876')`,
 			} {
 				planExec(t, h.DB, "UPDATE exec_steps SET input_json="+mutation+" WHERE id=$1", step)
 				before := planState(t, h)

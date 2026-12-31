@@ -204,7 +204,7 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
 	for _, key := range keys {
-		if !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
+		if visible[key].Key == "" && !IsPlatformScriptParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}
 	}

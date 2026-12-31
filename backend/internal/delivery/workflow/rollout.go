@@ -107,7 +107,9 @@ func (b rolloutBudget) plan(scenario string, it *PlanItem, count int, in version
 	r := serviceRollout{timeout: in.DeployTimeoutSeconds}
 	fp := in.FailurePolicy
 	start, extra := 0, 0
-	if len(in.Steps) > 0 && it.TargetKind != "container" && it.Action != ActionRollback && it.Action != ActionRemove {
+	if it.Action == ActionRollback && it.TargetKind == "host" {
+		r.steps = in.RollbackSteps(it.ScriptName)
+	} else if len(in.Steps) > 0 && it.TargetKind != "container" && it.Action != ActionRollback && it.Action != ActionRemove {
 		r.steps = in.Steps
 		end := len(in.Steps) - 1
 		for i, st := range in.Steps {

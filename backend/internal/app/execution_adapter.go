@@ -113,7 +113,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		ServiceName string `json:"serviceName"`
 		VersionID   string `json:"versionId"`
 		Version     string `json:"version"`
-		workflow.ScriptSourceVersions
+		workflow.ScriptTargets
 		Action          string            `json:"action"`
 		ArtifactDir     string            `json:"artifactDir"`
 		ParamSnapshotID string            `json:"paramSnapshotId"`
@@ -139,9 +139,9 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, errors.New("script 步骤缺少已登记脚本摘要（scriptDigest）")
 	}
 
-	fromVersion, bound := in.VersionForHost(host)
-	if !bound && (in.ByHost != nil || in.VersionID != "" && in.ParamSnapshotID != "") {
-		return execution.DispatchResult{}, errors.New("交付脚本缺少当前主机的来源版本，请重新核对计划")
+	source, bound := in.Sources[host]
+	if (in.Sources != nil || in.VersionID != "" && in.ParamSnapshotID != "") && (!bound || in.Product == "") {
+		return execution.DispatchResult{}, errors.New("交付脚本缺少当前主机的来源信息，请重新核对计划")
 	}
 	if in.Action == "uninstall" {
 		if err := s.Workflows.CheckRemovalDispatch(ctx, req); err != nil {
@@ -157,10 +157,21 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 			return execution.DispatchResult{}, serr
 		}
 	}
+	env := scriptEnvironment{
+		action: in.Action, product: in.Product, service: in.ServiceName, version: in.Version,
+		host: host, artifactDir: in.ArtifactDir, source: source,
+	}
+	if env.action == "" {
+		env.action = "install"
+	}
+	env.apply(flatParams)
 	if len(in.TemplateParams) > 0 {
 		// 映射只读冻结快照。所有引用一次展开，不受 map 遍历顺序影响。
 		values := maps.Clone(flatParams)
 		for _, k := range slices.Sorted(maps.Keys(in.TemplateParams)) {
+			if version.IsPlatformScriptParam(k) {
+				return execution.DispatchResult{}, errors.New("脚本映射不能覆盖平台参数")
+			}
 			raw := in.TemplateParams[k]
 			if raw == "${"+k+"}" {
 				continue
@@ -231,14 +242,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 		timeout = 300
 	}
 
-	action := in.Action
-	if action == "" {
-		action = "install"
-	}
-	workParams, err := (scriptEnvironment{
-		action: action, service: strings.TrimSpace(in.ServiceName), version: strings.TrimSpace(in.Version),
-		fromVersion: strings.TrimSpace(fromVersion), host: agentTarget.HostName, artifactDir: strings.TrimSpace(in.ArtifactDir),
-	}).parameters(rawParamRules, flatParams)
+	workParams, err := scriptParameters(rawParamRules, flatParams)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -260,19 +264,31 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 }
 
 type scriptEnvironment struct {
-	action, service, version, fromVersion, host, artifactDir string
+	action, product, service, version, host, artifactDir string
+	source                                               workflow.HostSource
+}
+
+// 先注入已冻结的目标值。模板映射、检查地址和节点脚本在同一次执行中看到相同的值。
+func (env scriptEnvironment) apply(values map[string]string) {
+	values["HIOPS_ACTION"] = env.action
+	values["HIOPS_PRODUCT"] = env.product
+	values["HIOPS_SERVICE"] = env.service
+	values["HIOPS_VERSION"] = env.version
+	values["HIOPS_FROM_VERSION"] = env.source.FromVersion
+	values["HIOPS_HOST"] = env.host
+	values["HIOPS_ARTIFACT_DIR"] = env.artifactDir
+	values["HIOPS_PORT"] = ""
+	if env.source.Port > 0 {
+		values["HIOPS_PORT"] = strconv.Itoa(env.source.Port)
+	}
 }
 
 // Only declared values go to the node. An incompatible registration must
 // fail before queueing. Never substitute a different operation to match it.
-func (env scriptEnvironment) parameters(raw []byte, values map[string]string) (map[string]string, error) {
+func scriptParameters(raw []byte, values map[string]string) (map[string]string, error) {
 	var rules map[string]string
 	if json.Unmarshal(raw, &rules) != nil || rules == nil || len(rules) > agentproto.MaxScriptParams {
 		return nil, errors.New("脚本登记的参数规则无效")
-	}
-	fixed := map[string]string{
-		"HIOPS_ACTION": env.action, "HIOPS_SERVICE": env.service, "HIOPS_VERSION": env.version,
-		"HIOPS_FROM_VERSION": env.fromVersion, "HIOPS_HOST": env.host, "HIOPS_ARTIFACT_DIR": env.artifactDir,
 	}
 	params := make(map[string]string, len(rules))
 	for _, key := range slices.Sorted(maps.Keys(rules)) {
@@ -280,10 +296,7 @@ func (env scriptEnvironment) parameters(raw []byte, values map[string]string) (m
 		if err != nil {
 			return nil, err
 		}
-		v, ok := fixed[key]
-		if !ok {
-			v = values[key]
-		}
+		v := values[key]
 		if len(v) > agentproto.MaxScriptValueBytes {
 			return nil, fmt.Errorf("参数 %s 长度（%d 字节）超过环境变量 %d 字节上限，请改用文件交付", key, len(v), agentproto.MaxScriptValueBytes)
 		}
@@ -550,6 +563,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		Version          string                 `json:"version"`
 		ParamSnapshotID  string                 `json:"paramSnapshotId"`
 		ExpectedReplicas int                    `json:"expectedReplicas"`
+		Port             int                    `json:"port"`
 		Namespace        string                 `json:"namespace"`
 		Connection       version.ConnectionSpec `json:"connection"`
 		Check            version.CheckSpec      `json:"check"`
@@ -567,6 +581,9 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	params, err := s.snapshotParams(ctx, req.EnvID, in.ParamSnapshotID, in.VersionID, in.ServiceName, targetKind)
 	if err != nil {
 		return execution.DispatchResult{}, err
+	}
+	if targetKind == execution.TargetHost {
+		scriptEnvironment{action: "check", product: in.Product, service: in.ServiceName, version: in.Version, host: req.TargetKey, source: workflow.HostSource{Port: in.Port}}.apply(params)
 	}
 	target, missing := version.ExpandParams(in.Check.Target, params)
 	kind := strings.ToLower(strings.TrimSpace(in.Check.Kind))
@@ -638,7 +655,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		if kind != "http" && kind != "tcp" && kind != "process" && kind != "script" {
 			return failOutcome(fmt.Sprintf("不支持的节点检查种类：%s", in.Check.Kind))
 		}
-		return s.dispatchKernelNodeServiceCheck(ctx, req, in.ServiceName, in.VersionID, in.Version, in.Check, kind, target, params)
+		return s.dispatchKernelNodeServiceCheck(ctx, req, in.VersionID, in.Check, kind, target, params)
 	}
 
 	// Platform-side http / tcp checks.
@@ -707,7 +724,7 @@ func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, servi
 func (s *Server) dispatchKernelNodeServiceCheck(
 	ctx context.Context,
 	req execution.DispatchRequest,
-	serviceName, versionID, versionStr string,
+	versionID string,
 	spec version.CheckSpec,
 	kind, target string,
 	params map[string]string,
@@ -793,9 +810,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, req.EnvID,
 		workSpec.ScriptDigest = scriptSHA
 		workSpec.ScriptUser = execUser
 		var err error
-		workSpec.ScriptArgs, err = (scriptEnvironment{
-			action: "check", service: serviceName, version: versionStr, host: host,
-		}).parameters(rulesRaw, params)
+		workSpec.ScriptArgs, err = scriptParameters(rulesRaw, params)
 		if err != nil {
 			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 		}

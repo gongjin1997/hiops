@@ -20,13 +20,14 @@ import (
 const inventoryInsert = `INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  template_ref, template_version, artifact_digest, param_snapshot_digest,
- running_replicas, running_spec, last_execution_id, updated_at
+ running_replicas, running_spec, last_execution_id, port, updated_at
 ) `
 
 // A standalone manifest has no version. Keep the last known rollback pair
 // within this product, even across repeated unversioned deployments.
 const inventoryVersionChanged = `(delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>delivery_live_inventory.version_id)`
 const replaceInventoryCheck = `(EXCLUDED.version_id<>delivery_live_inventory.version_id
+ OR EXCLUDED.port<>delivery_live_inventory.port
  OR EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)`
 
 const inventoryConflict = `
@@ -39,6 +40,7 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  template_version=EXCLUDED.template_version,
  artifact_digest=EXCLUDED.artifact_digest,
  param_snapshot_digest=EXCLUDED.param_snapshot_digest,
+ port=EXCLUDED.port,
  running_replicas=EXCLUDED.running_replicas,
  running_spec=EXCLUDED.running_spec,
  last_execution_id=EXCLUDED.last_execution_id,
@@ -75,11 +77,11 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 	}
 	// Avoid encoding one-element PostgreSQL arrays for a single receipt.
 	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
- $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,now())`+inventoryConflict,
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,now())`+inventoryConflict,
 		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
 		entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec),
-		entry.LastExecutionID)
+		entry.LastExecutionID, entry.Port)
 	return store.RequireOne(result, err)
 }
 
@@ -98,6 +100,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	products, versions, versionIDs := column(), column(), column()
 	templates, templateVersions := column(), column()
 	artifacts, params, specs, runs := column(), column(), column(), column()
+	ports := make(pq.Int64Array, len(entries))
 	replicas := make(pq.Int64Array, len(entries))
 	for i, entry := range entries {
 		if err := prepareInventoryEntry(&entry); err != nil {
@@ -107,16 +110,17 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		products[i], versions[i], versionIDs[i] = entry.Product, entry.Version, entry.VersionID
 		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
 		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
+		ports[i] = int64(entry.Port)
 		replicas[i] = int64(entry.RunningReplicas)
 		specs[i], runs[i] = inventoryMapJSON(entry.RunningSpec), entry.LastExecutionID
 	}
 
 	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
  $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
- $8::text[],$9::text[],$10::text[],$11::text[],$12::int[],$13::jsonb[],$14::text[]
+ $8::text[],$9::text[],$10::text[],$11::text[],$12::int[],$13::jsonb[],$14::text[],$15::int[]
 ) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
-		templates, templateVersions, artifacts, params, replicas, specs, runs)
+		templates, templateVersions, artifacts, params, replicas, specs, runs, ports)
 	return store.RequireRows(result, err, len(entries))
 }
 
@@ -136,7 +140,7 @@ func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
 		if err := rows.Scan(
 			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
 			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
-			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw,
+			&e.ParamSnapshotDigest, &e.Port, &e.RunningReplicas, &specRaw,
 			&e.LastExecutionID, &e.LastCheckStatus, &e.LastCheckAt, &e.UpdatedAt,
 		); err != nil {
 			return err
@@ -145,7 +149,7 @@ func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
 	}, `SELECT
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec,
+ param_snapshot_digest, port,running_replicas, running_spec,
  last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
 WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)

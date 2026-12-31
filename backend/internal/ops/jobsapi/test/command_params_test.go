@@ -268,7 +268,7 @@ func TestCommandParamsValidationPostgres(t *testing.T) {
 	}
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":"east",`, "", 1), 422, "params.zone")
 	f.expect(t, commandURL, "", sampleCommand, 400, "")
-	for _, key := range []string{"HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"} {
+	for _, key := range []string{"HIOPS_ACTION", "HIOPS_PRODUCT", "HIOPS_PORT", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"} {
 		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":`, `"`+key+`":"PRIVATE_MARK","zone":`, 1), 422, "params")
 	}
 	for _, expr := range []string{`{}`, `{"HIOPS_HOST":".*"}`, `{"zone":"("}`, `{"zone":null}`, `{"zone":34}`, `{"zone":"[a-z]+","enabled":"true|false","PATH":".*"}`} {
@@ -286,7 +286,7 @@ func TestCommandParamsValidationPostgres(t *testing.T) {
 	jobSQL(t, f.db, "UPDATE ops_scripts SET param_rules=$1", sampleRules)
 	f.expect(t, commandURL, "key", sampleCommand, 202, "")
 	f.counts(t, 1)
-	t.Log("evidence malformed and duplicate fields, hidden input, non-string, undeclared, reserved and all six fixed key overrides rejected, zero admission until corrected")
+	t.Log("evidence malformed and duplicate fields, hidden input, non-string, undeclared, reserved and all eight fixed key overrides rejected, zero admission until corrected")
 }
 
 func TestCommandParamsLimitsPostgres(t *testing.T) {

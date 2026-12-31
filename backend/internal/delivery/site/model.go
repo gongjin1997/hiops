@@ -233,6 +233,7 @@ type LiveInventoryEntry struct {
 	TemplateVersion     string                 `json:"templateVersion,omitempty"`
 	ArtifactDigest      string                 `json:"artifactDigest,omitempty"`
 	ParamSnapshotDigest string                 `json:"paramSnapshotDigest,omitempty"`
+	Port                int                    `json:"port,omitempty" label:"实例端口"`
 	RunningReplicas     int                    `json:"runningReplicas"`
 	RunningSpec         map[string]string      `json:"runningSpec,omitempty"`
 	LastExecutionID     string                 `json:"lastExecutionId,omitempty"`

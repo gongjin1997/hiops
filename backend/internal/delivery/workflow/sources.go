@@ -68,10 +68,10 @@ func isDatabaseRollback(it PlanItem) bool {
 
 func (s *Service) readLiveSource(ctx context.Context, proj Project, it PlanItem) (site.LiveInventoryEntry, error) {
 	live := site.LiveInventoryEntry{EnvID: proj.EnvID, Product: proj.Product, ServiceName: it.ServiceName, TargetKey: it.TargetKey}
-	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id
+	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id,port
  FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).
-		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "") {
+		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID, &live.Port)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "" || live.Port != it.Port) {
 		return live, staleSource(it, "现网实例版本已改变")
 	}
 	return live, err
@@ -118,12 +118,13 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 // must both match: labels can be shared by platform and environment versions.
 func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id, digest string) error {
 	var currentID, ver, kind, art string
-	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest FROM delivery_live_inventory
- WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art)
+	var port int
+	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest,port FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art, &port)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if id == "" || currentID != id || ver != it.FromVersion || art != "" && art != digest ||
+	if id == "" || currentID != id || ver != it.FromVersion || port != it.Port || art != "" && art != digest ||
 		it.Action == ActionRemove && (kind != "host" || ver != it.ToVersion) {
 		return staleSource(it, "现网实例已变更")
 	}
@@ -332,7 +333,7 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	type source struct {
 		kind              string
 		current, previous planVersionRef
-		replicas          int
+		replicas, port    int
 		spec              map[string]string
 	}
 	locked := make(map[instanceKey]source, len(items))
@@ -340,7 +341,7 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 		var k instanceKey
 		var v source
 		var raw []byte
-		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label, &v.replicas, &raw); err != nil {
+		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label, &v.port, &v.replicas, &raw); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(raw, &v.spec); err != nil {
@@ -349,7 +350,7 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 		delete(v.spec, "image")
 		locked[k] = v
 		return nil
-	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,running_replicas,running_spec
+	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,port,running_replicas,running_spec
  FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
  AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
  ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
@@ -362,7 +363,7 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
 			return staleSource(*it, "回滚来源已改变")
 		}
-		if max(1, v.replicas) != it.Replicas || len(v.spec) != len(it.Spec) || !version.ResourceSpecMatches(v.spec, it.Spec) {
+		if v.port != it.Port || max(1, v.replicas) != it.Replicas || len(v.spec) != len(it.Spec) || !version.ResourceSpecMatches(v.spec, it.Spec) {
 			return staleSource(*it, "回滚前现网副本数或资源规格已变化")
 		}
 		sources.Add(v.current.id, v.current.label)
@@ -386,8 +387,8 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 // automatic kernel retries. It runs before either staging or sending a script.
 func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.DispatchRequest) error {
 	var in struct {
-		ScriptSourceVersions
-		ServiceName, Version, VersionID, Product, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
+		ScriptTargets
+		ServiceName, Version, VersionID, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return err
@@ -395,10 +396,10 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	var product string
 	var snapshotID string
 	it := PlanItem{PlanInput: PlanInput{ServiceName: in.ServiceName, TargetKey: req.TargetKey, Action: ActionRemove}}
-	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
+	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.port,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id`,
-		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
+		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.Port, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
 	if err != nil {
 		return fmt.Errorf("找不到已绑定的下线计划项：%w", err)
 	}
@@ -422,8 +423,8 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	}
 	if req.StepID == it.ExecutionStepID {
 		sc := pv.ScriptForPlan(in.ServiceName, ActionRemove)
-		source, ok := in.VersionForHost(req.TargetKey)
-		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != live.Version || in.ParamSnapshotID != snapshotID {
+		source, ok := in.Sources[req.TargetKey]
+		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != it.hostSource() || in.Product != product || in.ParamSnapshotID != snapshotID {
 			return staleSource(it, "卸载脚本与现网版本不符")
 		}
 	} else {
@@ -459,36 +460,17 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 	return versions, err
 }
 
-// ScriptSourceVersions is part of the frozen script input. Uniform groups
-// carry a single value, including an explicit empty value for fresh installs.
-// A mixed rolling group must select the old version by its exact target key.
-type ScriptSourceVersions struct {
-	FromVersion *string           `json:"fromVersion"`
-	ByHost      map[string]string `json:"fromVersionByHost"`
+// HostSource 将一个滚动批次中每台主机的来源和端口绑定在一起。
+type HostSource struct {
+	FromVersion string `json:"fromVersion"`
+	Port        int    `json:"port"`
 }
 
-func (s ScriptSourceVersions) VersionForHost(host string) (string, bool) {
-	if s.ByHost != nil {
-		version, ok := s.ByHost[host]
-		return version, ok && s.FromVersion == nil
-	}
-	if s.FromVersion == nil {
-		return "", false
-	}
-	return *s.FromVersion, true
+type ScriptTargets struct {
+	Product string                `json:"product"`
+	Sources map[string]HostSource `json:"sources"`
 }
 
-func bindScriptSources(input map[string]any, items []*PlanItem) {
-	for i := 1; i < len(items); i++ {
-		if items[i].FromVersion == items[0].FromVersion {
-			continue
-		}
-		sources := make(map[string]string, len(items))
-		for j := range items {
-			sources[items[j].TargetKey] = items[j].FromVersion
-		}
-		delete(input, "fromVersion")
-		input["fromVersionByHost"] = sources
-		return
-	}
+func (it PlanItem) hostSource() HostSource {
+	return HostSource{FromVersion: it.FromVersion, Port: it.Port}
 }

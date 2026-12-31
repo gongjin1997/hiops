@@ -6,7 +6,7 @@ import { msg } from '@/i18n'
 import { Notice, ReasonModal, type RowActionDef } from '@/kit'
 import { deliveryKeys, executeProjectAction, type DeliveryProject, type PlanItem } from '../api'
 import { useProjectAction } from '../projectActions'
-import { findDownstreamServices } from '../util'
+import { instanceTarget, findDownstreamServices } from '../util'
 
 const D = msg.delivery.detail
 type ItemAction =
@@ -20,7 +20,8 @@ interface Selection {
 }
 
 function title({ action, item }: Selection) {
-  const { serviceName: name, targetKey: target } = item
+  const name = item.serviceName
+  const target = instanceTarget(item)
   if (item.pendingPrerequisite) return D.prerequisiteTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':

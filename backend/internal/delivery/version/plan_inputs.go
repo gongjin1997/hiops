@@ -142,6 +142,19 @@ type RolloutInput struct {
 	Steps                []ProductStep
 }
 
+// RollbackSteps 只在复用安装脚本时保留末步的参数和执行用户，不重做准备动作。
+func (r RolloutInput) RollbackSteps(script string) []ProductStep {
+	if len(r.Steps) == 0 || script == "" {
+		return nil
+	}
+	last := r.Steps[len(r.Steps)-1]
+	if last.Config.String("scriptName") != script {
+		return nil
+	}
+	last.DependsOn = nil
+	return []ProductStep{last}
+}
+
 func (s *ServiceSpec) Rollout() (RolloutInput, error) {
 	tpl, err := s.deploymentTemplate()
 	return RolloutInput{DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: tpl.Steps}, err

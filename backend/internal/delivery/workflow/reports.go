@@ -172,9 +172,9 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	add("签收时间", r.signoffTime())
 
 	start("服务部署与检查明细")
-	add("序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要")
+	add("序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要", "实例端口")
 	for _, it := range r.Snapshot.Items {
-		add(it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest)
+		add(it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest, it.reportPort())
 	}
 	start("参数与制品快照")
 	add("类别", "作用域/服务", "名称/键", "值/版本", "密文/摘要")
@@ -247,7 +247,7 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 		lines = append(lines, fmt.Sprintf("  [%02d] %s  %s  动作 %s  执行 %s  检查 %s（%s -> %s）",
 			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
 		for _, field := range []struct{ name, value string }{
-			{"模板版本", it.TemplateVersion}, {"执行编号", it.ExecutionID},
+			{"实例端口", it.reportPort()}, {"模板版本", it.TemplateVersion}, {"执行编号", it.ExecutionID},
 			{"制品摘要", it.ArtifactDigest}, {"渲染摘要", it.RenderDigest},
 		} {
 			if field.value != "" {
@@ -413,4 +413,11 @@ func wrapPDFLine(line string, limit int) []string {
 		w += rw
 	}
 	return append(out, cur.String())
+}
+
+func (it PlanItem) reportPort() string {
+	if it.Port == 0 {
+		return ""
+	}
+	return strconv.Itoa(it.Port)
 }

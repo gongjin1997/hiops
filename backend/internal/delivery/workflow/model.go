@@ -200,6 +200,7 @@ type PlanInput struct {
 	RenderDigest       string            `json:"renderDigest,omitempty" label:"容器渲染摘要"`
 	ArtifactRef        string            `json:"artifactRef,omitempty" label:"制品引用"`
 	ArtifactDigest     string            `json:"artifactDigest,omitempty" label:"制品摘要"`
+	Port               int               `json:"port,omitempty" label:"实例端口"`
 	Replicas           int               `json:"replicas" label:"期望副本数"`
 	Spec               map[string]string `json:"spec,omitempty" label:"资源规格"`
 }

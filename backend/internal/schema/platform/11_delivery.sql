@@ -293,6 +293,7 @@ CREATE TABLE delivery_v2_plan_items (
  template_ref text NOT NULL DEFAULT '',
  artifact_ref text NOT NULL DEFAULT '',
  artifact_digest text NOT NULL DEFAULT '',
+ port integer NOT NULL DEFAULT 0 CHECK (port = 0 OR (target_kind='host' AND port BETWEEN 1 AND 65535)),
  replicas integer NOT NULL DEFAULT 1,
  spec jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(spec)='object' AND NOT jsonb_path_exists(spec, '$.* ? (@.type() != "string")')),
  execution_status text NOT NULL DEFAULT 'pending',
@@ -427,6 +428,7 @@ CREATE TABLE delivery_live_inventory (
  template_version text NOT NULL DEFAULT '',
  artifact_digest text NOT NULL DEFAULT '',
  param_snapshot_digest text NOT NULL DEFAULT '',
+ port integer NOT NULL DEFAULT 0 CHECK (port = 0 OR (target_kind='host' AND port BETWEEN 1 AND 65535)),
  running_replicas integer NOT NULL DEFAULT 1,
  running_spec jsonb NOT NULL DEFAULT '{}',
  last_execution_id text NOT NULL DEFAULT '',
@@ -450,7 +452,7 @@ CREATE VIEW delivery_pending_removals AS
  WHERE p.status NOT IN ('accepted','abandoned')
    AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
    AND i.execution_status='pending_manual_confirm' AND i.script_name=''
-   AND live.target_kind='host'
+   AND live.target_kind='host' AND live.port=i.port
    AND i.to_version_id<>'' AND live.version_id=i.to_version_id
    AND live.version=i.from_version AND live.version=i.to_version
    AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest);

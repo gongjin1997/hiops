@@ -93,8 +93,20 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	deployModeFailed := 0
 	for _, sv := range plan.services {
-		if problem := plan.targets[sv.Name].Problem; problem != "" {
+		target := plan.targets[sv.Name]
+		if problem := target.Problem; problem != "" {
 			addItem("planning_hosts", "", sv.Name, "部署规划主机检查", PrecheckFailed, problem, nil)
+		}
+		if len(target.Hosts) > 0 && target.Port == 0 && pv.RequiresHostPort(sv, target.HostPorts != nil) {
+			for _, host := range target.Hosts {
+				if target.portFor(host) == 0 {
+					msg := fmt.Sprintf("服务 %s 的模板或检查地址引用了 HIOPS_PORT，请在部署规划中填写服务端口", sv.Name)
+					if target.HostPorts != nil {
+						msg = fmt.Sprintf("主机 %s 的 %s 实例没有端口记录，请核对现网实例或选择无需端口的回滚版本", host, sv.Name)
+					}
+					addItem("planning_hosts", host, sv.Name, "服务端口检查", PrecheckFailed, msg, nil)
+				}
+			}
 		}
 		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
 			deployModeFailed++
@@ -148,7 +160,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	for _, c := range plan.conflicts {
-		addItem("port_check", c.Host, c.Service, "端口冲突检查", PrecheckFailed, fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", c.Host, c.Port, c.Service, c.Other), nil)
+		addItem("port_check", c.Host, c.Service, "端口冲突检查", PrecheckFailed, fmt.Sprintf("主机 %s 的端口 %d 存在冲突，请核对 %s 与 %s 的规划和现网实例", c.Host, c.Port, c.Service, c.Other), nil)
 	}
 	targets.check(addItem)
 

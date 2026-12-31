@@ -2137,9 +2137,9 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	item := workflow.PlanItem{
 		PlanInput: workflow.PlanInput{
-			Seq:            1,
-			ServiceName:    "sample-orders",
-			TargetKey:      strings.Repeat("node", 12),
+			Seq:         1,
+			ServiceName: "sample-orders",
+			TargetKey:   strings.Repeat("node", 12), Port: 8211,
 			ArtifactDigest: strings.Repeat("c", 64),
 			RenderDigest:   strings.Repeat("e", 64),
 		},
@@ -2176,7 +2176,7 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	}
 	const utc = "2026-12-22T07:41:09Z"
 	for _, val := range []string{
-		"执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest,
+		"实例端口 8211", "执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest,
 		"客户签收人：" + r.SignedBy, "签收时间：" + utc, "签收备注：" + strings.ReplaceAll(r.SignoffNote, "\n", ""),
 	} {
 		if !strings.Contains(text.String(), val) {
@@ -2206,7 +2206,7 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	if err != nil || len(rows) < 2 {
 		t.Fatalf("detail sheet: %v", err)
 	}
-	for name, want := range map[string]string{"制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
+	for name, want := range map[string]string{"实例端口": "8211", "制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
 		i := slices.Index(rows[0], name)
 		if i < 0 || i >= len(rows[1]) || rows[1][i] != want {
 			t.Errorf("%s missing or mismatched", name)

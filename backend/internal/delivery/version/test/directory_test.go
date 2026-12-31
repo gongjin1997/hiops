@@ -117,6 +117,11 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 			reject(t, version.ImportRequest{SourcePath: dir}, tc.want)
 		})
 	}
+	for _, key := range []string{"env", "limit", "hosts", "targetHosts"} {
+		dir := "orders/bad-" + key
+		sampleproduct.WriteKitFiles(t, h.KitRoot, dir, map[string]string{"api/app.jar": "x", "template.json": fmt.Sprintf(`{"steps":[{"type":"script","config":{"scriptContent":"echo ${%s}"}}]}`, key)})
+		reject(t, version.ImportRequest{SourcePath: dir}, "未定义的参数 "+key)
+	}
 	const dir = "orders/2.0.0"
 	root := sampleproduct.WriteKitFiles(t, h.KitRoot, dir, map[string]string{"api/deployment.yaml": directoryYAML})
 	reject(t, version.ImportRequest{SourcePath: dir, RequireSignature: true}, "签名")

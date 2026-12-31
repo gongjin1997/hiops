@@ -71,7 +71,7 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, pv *version.SitePla
 			fe.Add(prefix+"hosts", "只有主机部署需要分配主机、分组或端口")
 		}
 		if b.Port < 0 || b.Port > 65535 {
-			fe.Add(prefix+"port", "预留端口应为 1 到 65535，留空表示不预留")
+			fe.Add(prefix+"port", "服务端口应为 1 到 65535，不需要端口时可留空")
 		}
 	}
 

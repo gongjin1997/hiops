@@ -1191,8 +1191,9 @@ func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string
 	seen := map[string]int{}
 	for _, step := range r.Steps {
 		var in struct {
-			ServiceName, Action, ScriptName, ScriptDigest, VersionID, Version, FromVersion, ArtifactID, ArtifactDir string
-			Hosts                                                                                                   []string
+			workflow.ScriptTargets
+			ServiceName, Action, ScriptName, ScriptDigest, VersionID, Version, ArtifactID, ArtifactDir string
+			Hosts                                                                                      []string
 		}
 		if err := json.Unmarshal(step.Input, &in); err != nil {
 			t.Fatal(err)
@@ -1217,7 +1218,7 @@ func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string
 			}
 		case "script":
 			sc := removalScript(t, v)
-			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
+			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.Product != "b13-up" || in.Sources[host].FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
 				t.Errorf("%s wrong uninstall %s version %s", host, in.ScriptName, in.Version)
 			}
 		default:

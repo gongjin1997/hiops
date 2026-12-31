@@ -89,7 +89,7 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			continue
 		}
 		r := receipts.steps[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}]
-		if it.ExecutionID != run.ID || r.target == nil || r.target.ID == "" || targets[r.target.ID] {
+		if it.ExecutionID != run.ID || r.target == nil || !r.matchesService(it) || r.target.ID == "" || targets[r.target.ID] {
 			return nil, retryUncertain(p.ExecutionRunID)
 		}
 		targets[r.target.ID] = true
@@ -117,7 +117,7 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 				continue
 			}
 			art := receipts.prerequisites[receiptKey{key, it.TargetKind, it.TargetKey}]
-			if art.target == nil || art.target.ID == "" {
+			if art.target == nil || !art.matchesService(it) || art.target.ID == "" {
 				return nil, retryUncertain(p.ExecutionRunID)
 			}
 			if !execution.IsSuccessLikeStatus(art.target.Status) {
@@ -159,7 +159,7 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 // version for each requested host. A version label cannot replace the ID
 // used for frozen parameters and script registration.
 type scriptBinding struct {
-	ScriptSourceVersions
+	ScriptTargets
 	EnvID        string `json:"envId"`
 	ScriptName   string `json:"scriptName"`
 	ScriptType   string `json:"scriptType"`
@@ -176,13 +176,13 @@ func (b *scriptBinding) read(step *execution.Step, p Project, it *PlanItem, pv v
 	sc := pv.ScriptForPlan(it.ServiceName, it.Action)
 	return sc != nil && step.ExecutorType == "script" && json.Unmarshal(step.Input, b) == nil &&
 		b.ScriptName == sc.Name && b.ScriptType == sc.Type && b.ScriptDigest == sc.SHA256 &&
-		b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
+		b.Product == p.Product && b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
 		b.VersionID != "" && b.VersionID == pv.ID && b.Version == pv.Version
 }
 
 func (b scriptBinding) matches(it *PlanItem) bool {
-	from, ok := b.VersionForHost(it.TargetKey)
-	return ok && from == it.FromVersion && b.ServiceName == it.ServiceName && b.Action == version.PlanScriptAction(it.Action) &&
+	source, ok := b.Sources[it.TargetKey]
+	return ok && source == it.hostSource() && b.ServiceName == it.ServiceName && b.Action == version.PlanScriptAction(it.Action) &&
 		b.VersionID == it.ToVersionID && b.Version == it.ToVersion
 }
 
@@ -193,7 +193,7 @@ func sameStepInput(a, b json.RawMessage) bool {
 
 // 再按版本展开一次模板。核对原步骤依赖、参数映射和准备脚本，不能靠服务名猜测哪些失败目标一起重试。
 func matchTemplateRetry(p Project, it *PlanItem, final *execution.Step, pv version.ProductVersion, steps map[string]*execution.Step, targets map[string]bool) bool {
-	if it.TemplateRef == "" || it.Action == ActionRollback || it.Action == ActionRemove || it.TargetKind == "container" {
+	if it.TemplateRef == "" || isDatabaseRollback(*it) || it.Action == ActionRemove || it.TargetKind == "container" {
 		return !slices.ContainsFunc(final.DependsOn, func(k string) bool { return strings.HasPrefix(k, preparationPrefix) })
 	}
 	svc, ok := serviceSpec(pv, it.ServiceName)
@@ -211,7 +211,11 @@ func matchTemplateRetry(p Project, it *PlanItem, final *execution.Step, pv versi
 	delete(input, "templateParams")
 	delete(input, "expectedUser")
 	base := final.DependsOn
-	for i, st := range in.Steps[:len(in.Steps)-1] {
+	roll := rolloutBudget{}.plan(p.Scenario, it, len(final.Targets), in, ExecutionOverrides{})
+	for i, st := range roll.steps {
+		if i == len(roll.steps)-1 {
+			break
+		}
 		if st.Disable {
 			continue
 		}
@@ -222,7 +226,6 @@ func matchTemplateRetry(p Project, it *PlanItem, final *execution.Step, pv versi
 		base = first.DependsOn
 		break
 	}
-	roll := rolloutBudget{}.plan(p.Scenario, it, len(final.Targets), in, ExecutionOverrides{})
 	specs, err := roll.compile(final.StepKey, "", final.ExecutorType, base, input, pv, &svc)
 	if err != nil {
 		return false

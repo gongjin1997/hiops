@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
@@ -108,6 +109,9 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 	rules := ComputeScriptParamRules(*sc, m.Parameters)
 	extra := false
 	declare := func(k string) (string, string) {
+		if IsPlatformScriptParam(k) {
+			return "", ""
+		}
 		p, ok := visible[k]
 		if !ok || p.IsSensitive() {
 			return "", "脚本映射只能引用本服务可用的非敏感参数"
@@ -159,4 +163,41 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in contract.ScriptI
 		sc.Params = keys
 	}
 	return nil
+}
+
+// RequiresHostPort 只检查会展开的表达式。脚本可以自行处理未设置的端口。
+func (pv ProductVersion) RequiresHostPort(svc ServiceSpec, rollback bool) bool {
+	const ref = "${HIOPS_PORT}"
+	for _, check := range svc.Checks {
+		if strings.Contains(check.Target, ref) {
+			return true
+		}
+	}
+	if !strings.Contains(string(svc.TemplateDoc), ref) {
+		return false
+	}
+	in, err := svc.Rollout()
+	if err != nil {
+		return false
+	}
+	steps := in.Steps
+	if rollback {
+		sc := pv.ScriptForPlan(svc.Name, "rollback")
+		if sc == nil {
+			return false
+		}
+		steps = in.RollbackSteps(sc.Name)
+	}
+	for _, st := range steps {
+		if st.Disable {
+			continue
+		}
+		params, _ := st.Config["params"].(map[string]any)
+		for _, value := range params {
+			if s, ok := value.(string); ok && strings.Contains(s, ref) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -549,7 +549,13 @@ describe('交付工程计划项', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json({
         items: [
-          { serviceName: 'web', targetKey: 'host-a', version: '1.2', previousVersion: '1.1' },
+          {
+            serviceName: 'web',
+            targetKey: 'host-a',
+            port: 8011,
+            version: '1.2',
+            previousVersion: '1.1',
+          },
           { serviceName: 'web', targetKey: 'host-b', version: '1.3', previousVersion: '1.2' },
           { serviceName: 'web', targetKey: 'host-c', version: '1.4' },
         ],
@@ -563,7 +569,7 @@ describe('交付工程计划项', () => {
       }),
       'scene_confirm',
     )
-    await screen.findByText('host-a')
+    await screen.findByText('host-a:8011')
     expect(fetch).toHaveBeenCalledWith(
       '/api/v1/environments/lab/site/inventory?product=sample',
       expect.objectContaining({ method: 'GET' }),
