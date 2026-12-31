@@ -40,12 +40,12 @@ func (a *Manager) prepareSoftwareCache(ctx context.Context, w *agentproto.Releas
 		return errSoftwareCache
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK || res.ContentLength == 0 || res.ContentLength > maxSoftwareArchive {
+	if res.StatusCode != http.StatusOK || res.ContentLength == 0 || res.ContentLength > agentproto.MaxSoftwareArchive {
 		return errSoftwareCache
 	}
 	digest := sha512.New()
-	n, err := io.Copy(io.MultiWriter(tmp, digest), io.LimitReader(res.Body, maxSoftwareArchive+1))
-	if err != nil || n == 0 || n > maxSoftwareArchive || res.ContentLength >= 0 && n != res.ContentLength ||
+	n, err := io.Copy(io.MultiWriter(tmp, digest), io.LimitReader(res.Body, agentproto.MaxSoftwareArchive+1))
+	if err != nil || n == 0 || n > agentproto.MaxSoftwareArchive || res.ContentLength >= 0 && n != res.ContentLength ||
 		hex.EncodeToString(digest.Sum(nil)) != pkg.SHA512 {
 		return errSoftwareCache
 	}

@@ -1,8 +1,7 @@
 package version
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/library"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
@@ -100,7 +100,7 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 }
 
 // 从同一文件流计算摘要。标准目录先生成清单，入库时一边搬运一边核对。
-func (a ArtifactEntry) transfer(src *os.Root, dst io.Writer, buf []byte) (int64, string, error) {
+func (a ArtifactEntry) transfer(ctx context.Context, src *os.Root, dst io.Writer, buf []byte) (int64, string, error) {
 	key := filepath.FromSlash(a.Path)
 	info, err := src.Stat(key)
 	if err != nil || !info.Mode().IsRegular() {
@@ -109,7 +109,7 @@ func (a ArtifactEntry) transfer(src *os.Root, dst io.Writer, buf []byte) (int64,
 	if info.Size() == 0 && strings.HasSuffix(a.Path, ".jar") {
 		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 是空文件，请提供可用的 JAR", a.Path))
 	}
-	if info.Size() > 10<<30 {
+	if info.Size() > agentproto.MaxArtifactBytes {
 		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
 	}
 	file, err := src.Open(key)
@@ -117,24 +117,23 @@ func (a ArtifactEntry) transfer(src *os.Root, dst io.Writer, buf []byte) (int64,
 		return 0, "", fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
 	}
 	defer file.Close()
-	hash := sha256.New()
-	n, err := io.CopyBuffer(io.MultiWriter(dst, hash), io.LimitReader(file, info.Size()+1), buf)
+	n, digest, err := agentproto.CopyPayload(ctx, dst, file, info.Size(), buf)
 	if err != nil {
 		return 0, "", err
 	}
 	if n != info.Size() {
 		return 0, "", fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
 	}
-	return n, hex.EncodeToString(hash.Sum(nil)), nil
+	return n, digest, nil
 }
 
 // 暂存文件只有在整版校验完成时才能发布，失败后版本锁持有者回收暂存目录。
-func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
+func (a *ArtifactEntry) copyVerified(ctx context.Context, src, stage *os.Root, name string, buf []byte) error {
 	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	n, digest, err := a.transfer(src, out, buf)
+	n, digest, err := a.transfer(ctx, src, out, buf)
 	closeErr := out.Close()
 	if err != nil {
 		return err

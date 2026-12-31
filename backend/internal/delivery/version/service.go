@@ -343,7 +343,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 				return err
 			}
 		}
-		if err := a.copyVerified(src, stage, artifactFile(i), buf); err != nil {
+		if err := a.copyVerified(ctx, src, stage, artifactFile(i), buf); err != nil {
 			return err
 		}
 		consumers := templates[a.ID]

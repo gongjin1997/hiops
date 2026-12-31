@@ -44,7 +44,6 @@ type Service struct {
 
 const (
 	MaxReleaseNodes    = 1000
-	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
 	maxReleaseAttempts = 3
 )
 
@@ -319,7 +318,7 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 	} else if err != nil {
 		return x, err
 	} else {
-		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > maxReleasePayload {
+		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > agentproto.MaxArtifactBytes {
 			fe.Add("artifactId", "制品大小或 SHA-256 无效")
 		} else if input.PackageFormat != "" {
 			if input.PackageFormat == "elasticsearch-tar" {

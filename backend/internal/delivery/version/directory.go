@@ -103,7 +103,7 @@ func directoryManifest(ctx context.Context, root *os.Root, dir string) ([]byte, 
 			return nil, err
 		}
 		a := &m.Artifactory[i]
-		a.Size, a.ChecksumSHA256, err = a.transfer(root, io.Discard, buf)
+		a.Size, a.ChecksumSHA256, err = a.transfer(ctx, root, io.Discard, buf)
 		if err != nil {
 			return nil, err
 		}
