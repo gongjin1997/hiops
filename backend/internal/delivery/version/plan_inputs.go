@@ -146,7 +146,7 @@ func (s *Service) SitePlanManifests(ctx context.Context, tx *sql.Tx, product, ve
 	out := make([]ManifestBaseline, 0, len(files))
 	for _, f := range files {
 		file, err := artifact.Open(ctx, tx, s.CredentialKey, "", f.fileID)
-		if err != nil || file.Size <= 0 || file.Size > maxDocumentBytes {
+		if err != nil || file.Size <= 0 || !file.UTF8Text {
 			return nil, fmt.Errorf("服务 %s 的产品清单校验失败", f.ServiceName)
 		}
 		data, err := io.ReadAll(file)

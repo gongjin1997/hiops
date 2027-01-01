@@ -209,7 +209,7 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 		{"普通文件", map[string]string{"api/nested/install.sh": directoryScript}},
 		{"", map[string]string{"manifest-v2.json": "{", "api/deployment.yaml": directoryYAML}},
 		{"空文件", map[string]string{"api/app.jar": "", "api/install.sh": directoryScript}},
-		{"空文件", map[string]string{"db/init.sql": "\n "}},
+		{"SQL 脚本内容为空", map[string]string{"db/init.sql": "\n "}},
 		{"内容不能为空", map[string]string{"api/app.jar": "x", "api/install.sh": ""}},
 		{"声明参数", map[string]string{"api/deployment.yaml": directoryYAML + "data: {host: '${DB_HOST}'}\n"}},
 	} {

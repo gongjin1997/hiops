@@ -1,7 +1,6 @@
 package version
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/transform"
+
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
@@ -39,14 +41,14 @@ func kitSource(root *os.Root, key string) (dir, file string, err error) {
 	return key, "", nil
 }
 
-// 标准目录只是清单的另一种输入方式。参数和检查共用整版读取预算，直接交给清单校验。
-func directoryArray[T any](root *os.Root, key, label string, remaining *int64, dest *[]T) error {
-	data, err := readKitText(root, key, *remaining)
+// 标准目录中的参数和检查与清单共用同一套校验。
+func directoryArray[T any](files *directoryFiles, key, label string, dest *[]T) error {
+	f, _, err := (ArtifactEntry{Path: key}).openSource(files.root)
 	if err != nil {
 		return err
 	}
-	*remaining -= int64(len(data))
-	if httpx.StrictJSON(bytes.NewReader(data), dest) != nil || *dest == nil {
+	defer f.Close()
+	if httpx.StrictJSON(transform.NewReader(agentproto.PayloadReader(files.ctx, f), encoding.UTF8Validator), dest) != nil || *dest == nil {
 		return httpx.Rejection(fmt.Sprintf("%s 需要填写与清单一致的%s数组", key, label))
 	}
 	return nil
@@ -72,7 +74,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 		return nil, httpx.Rejection("版本目录为空或不可读，请按服务创建子目录")
 	}
 	m := ManifestV2{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
-	files := directoryFiles{root: root, remaining: maxDocumentBytes, scripts: map[string]string{}}
+	files := directoryFiles{ctx: ctx, root: root, scripts: map[string]string{}}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && (entry.Name() == directoryTemplate || entry.Name() == "install.sh") {
 			if files.shared != "" {
@@ -84,7 +86,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == directoryParameters && entry.Type().IsRegular() {
-			if err := directoryArray(root, name, "参数", &files.remaining, &m.Parameters); err != nil {
+			if err := directoryArray(&files, name, "参数", &m.Parameters); err != nil {
 				return nil, err
 			}
 			continue
@@ -127,16 +129,16 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 
 // 共用安装定义只是源文件。生成清单时仍为每个主机服务独立声明动作和参数范围。
 type directoryFiles struct {
-	root      *os.Root
-	shared    string
-	used      bool
-	remaining int64
-	scripts   map[string]string
+	root    *os.Root
+	shared  string
+	used    bool
+	ctx     context.Context
+	scripts map[string]string
 }
 
 func (m *ManifestV2) addDirectoryScript(files *directoryFiles, name, key string) error {
 	if _, seen := files.scripts[key]; !seen {
-		data, err := readKitText(files.root, key, ops.MaxScriptBytes)
+		data, err := readKitText(files.ctx, files.root, key, true)
 		if err != nil {
 			return err
 		}
@@ -162,7 +164,7 @@ func (m *ManifestV2) addServiceFiles(files *directoryFiles, name string, items [
 		}
 		switch file {
 		case "checks.json":
-			if err := directoryArray(files.root, key, "检查项", &files.remaining, &service.Checks); err != nil {
+			if err := directoryArray(files, key, "检查项", &service.Checks); err != nil {
 				return err
 			}
 		case "init.sql":

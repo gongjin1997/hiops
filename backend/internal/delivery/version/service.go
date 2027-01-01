@@ -118,7 +118,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer prodRoot.Close()
 	var rawManifest []byte
 	if file != "" {
-		rawManifest, err = readKitText(prodRoot, file, maxDocumentBytes)
+		rawManifest, err = readKitText(ctx, prodRoot, file, false)
 	} else {
 		if req.RequireSignature || len(parsedKey) > 0 {
 			return ProductVersion{}, httpx.Rejection("校验签名需要已签名的 manifest-v2.json 或具体的清单文件路径")

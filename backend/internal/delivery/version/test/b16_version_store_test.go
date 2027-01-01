@@ -340,7 +340,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 	} {
 		importDoc(doc, http.StatusUnprocessableEntity)
 	}
-	importDoc(`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
+	importDoc(strings.Repeat(" ", 8<<20)+`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
 	var good bool
 	err := h.DB.QueryRow(`SELECT NOT (template_doc ? 'parameters') AND NOT (template_doc#>'{steps,0,config}' ? 'hosts')
 	AND template_doc->>'version'='1.2' AND NOT (template_doc#>'{steps,0,config}' ? 'scriptContent')

@@ -21,7 +21,6 @@ import (
 	"hiops/internal/store"
 )
 
-const maxDocumentBytes = 8 << 20
 const artifactBufferSize = 256 << 10
 
 // 与环境交付库共用相对路径规则。包内引用不能是外部地址。
@@ -29,32 +28,29 @@ func kitPath(key string) bool {
 	return library.ValidKey(key) && !strings.ContainsRune(key, ':')
 }
 
-// 先检查文件类型和长度，读取时仍应用上限。整个过程受打开的目录约束。
-func readKitText(root *os.Root, key string, limit int64) ([]byte, error) {
-	name := filepath.FromSlash(key)
-	info, err := root.Stat(name)
+// Only structured documents and registered script text are parsed in memory.
+// Files sent to hosts and database scripts use the block stream directly.
+func readKitText(ctx context.Context, root *os.Root, key string, script bool) ([]byte, error) {
+	f, size, err := (ArtifactEntry{Path: key}).openSource(root)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, httpx.Rejection(fmt.Sprintf("请检查 %s，需要 %d KiB 以内的常规文件", key, limit>>10))
+	defer f.Close()
+	if script && size > ops.MaxScriptBytes {
+		return nil, httpx.Rejection(fmt.Sprintf("脚本 %s 需要 %d KiB 以内的登记文本", key, ops.MaxScriptBytes>>10))
 	}
-	file, err := root.Open(name)
+	var buf bytes.Buffer
+	n, _, err := agentproto.CopyPayload(ctx, &buf, f, size, make([]byte, artifactBufferSize))
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) != info.Size() {
+	if n != size {
 		return nil, httpx.Rejection(fmt.Sprintf("文件 %s 在读取中发生变化", key))
 	}
-	if !utf8.Valid(data) {
-		return nil, httpx.Rejection(fmt.Sprintf("文件 %s 必须是 UTF-8 文本", key))
+	if !utf8.Valid(buf.Bytes()) || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
+		return nil, httpx.Rejection(fmt.Sprintf("文件 %s 必须是不含空字节的 UTF-8 文本", key))
 	}
-	return data, nil
+	return buf.Bytes(), nil
 }
 
 // The caller discards the returned file IDs on every unsuccessful import.
@@ -66,7 +62,7 @@ func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, storage arti
 		sc := &m.Scripts[i]
 		file, ok := scripts[sc.Path]
 		if !ok {
-			data, err := readKitText(root, sc.Path, ops.MaxScriptBytes)
+			data, err := readKitText(ctx, root, sc.Path, true)
 			if err != nil {
 				return nil, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, err)
 			}
@@ -103,7 +99,7 @@ func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, storage arti
 }
 
 func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, service, rel string) (artifact.File, error) {
-	data, err := readKitText(root, rel, maxDocumentBytes)
+	data, err := readKitText(ctx, root, rel, false)
 	if err != nil {
 		return artifact.File{}, err
 	}
@@ -214,33 +210,35 @@ func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, storage art
 	return m.validateScriptRules()
 }
 
-// Only the parsed template is captured in memory. The parser sees exactly the
-// bytes being signed off, even if a source is replaced while importing.
+// Parse only templates that are actually used. Check the hash of the
+// decoded stream against the same manifest as the persisted bytes.
 func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, m *ManifestV2, consumers []*ServiceSpec) (artifact.File, error) {
 	f, size, err := a.openSource(root)
 	if err != nil {
 		return artifact.File{}, err
 	}
 	defer f.Close()
-	var src io.Reader = f
-	var raw bytes.Buffer
 	if len(consumers) > 0 {
-		if size > maxDocumentBytes {
-			return artifact.File{}, httpx.Rejection(fmt.Sprintf("模板制品 %s 超过 8 MiB", a.ID))
+		h := sha256.New()
+		if err := prepareBundle(ctx, io.TeeReader(agentproto.PayloadReader(ctx, f), h), m, consumers); err != nil {
+			return artifact.File{}, httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
 		}
-		src = io.TeeReader(io.LimitReader(f, size+1), &raw)
+		if hex.EncodeToString(h.Sum(nil)) != a.ChecksumSHA256 {
+			return artifact.File{}, httpx.Rejection(fmt.Sprintf("模板制品 %s 摘要与清单不一致", a.ID))
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return artifact.File{}, err
+		}
 	}
-	file, err := storage.Stage(ctx, owner, src)
+	file, err := storage.Stage(ctx, owner, f)
 	if err != nil {
 		return file, err
 	}
 	if file.Size != size || file.SHA256 != a.ChecksumSHA256 {
 		return file, httpx.Rejection(fmt.Sprintf("制品 %s 摘要与清单不一致，请核对交付源文件", a.Path))
 	}
-	if len(consumers) > 0 {
-		if err := prepareBundle(ctx, raw.Bytes(), m, consumers); err != nil {
-			return file, httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
-		}
+	if len(consumers) > 0 && !file.UTF8Text {
+		return file, httpx.Rejection(fmt.Sprintf("模板制品 %s 必须是 UTF-8 文本", a.ID))
 	}
 	return file, nil
 }

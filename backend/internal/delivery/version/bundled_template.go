@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -100,14 +101,18 @@ func (s *ServiceSpec) deploymentTemplate() (bundledTemplate, error) {
 }
 
 // 引入时定下步骤、参数、安装动作与脚本登记的唯一对应关系。工程按绑定传入已确认的现场值。
-func prepareBundle(ctx context.Context, raw []byte, m *ManifestV2, services []*ServiceSpec) error {
+func prepareBundle(ctx context.Context, src io.Reader, m *ManifestV2, services []*ServiceSpec) error {
 	var tpl bundledTemplate
-	if httpx.StrictJSON(bytes.NewReader(raw), &tpl) != nil || len(tpl.Steps) == 0 {
+	if httpx.StrictJSON(src, &tpl) != nil || len(tpl.Steps) == 0 {
 		return errors.New("请提供模板对象和非空 steps，步骤使用 type 与 config")
 	}
 	tpl.Name = strings.TrimSpace(tpl.Name)
 	if tpl.Version != "" && !contract.ValidVersion(tpl.Version) {
 		return errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
+	}
+	raw, err := json.Marshal(tpl)
+	if err != nil {
+		return err
 	}
 	keys := slices.Collect(parameterKeys(raw))
 	for _, svc := range services {

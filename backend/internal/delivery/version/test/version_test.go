@@ -370,38 +370,39 @@ func TestServiceOrderMergedVersions(t *testing.T) {
 	}
 }
 
-func TestVersionSourceLimitsPostgres(t *testing.T) {
+func TestVersionSourceDocumentsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	yaml := "#" + strings.Repeat("a", 8<<20) + "\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n"
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "demo", map[string]any{
 		"formatVersion": 2, "product": "demo", "version": "v1",
 		"services": []map[string]any{{"name": "web", "containerManifest": "web.yaml"}},
 		"scripts":  []map[string]string{{"name": "install", "service": "web", "type": "shell", "path": "start.sh", "sha256": sampleproduct.Checksum("exit 0")}},
-	}, map[string]string{"web.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n", "start.sh": "exit 0"})
-	for _, tc := range []struct {
-		name, limit string
-		size        int64
-	}{
-		{"manifest-v2.json", "8192 KiB", 8<<20 + 1},
-		{"web.yaml", "8192 KiB", 8<<20 + 1},
-		{"start.sh", "64 KiB", 64<<10 + 1},
-	} {
-		path := filepath.Join(h.KitRoot, "demo", tc.name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Truncate(path, tc.size); err != nil {
-			t.Fatal(err)
-		}
-		resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, nil)
-		msg, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), tc.limit) || !strings.Contains(string(msg), tc.name) {
-			t.Fatalf("missing file limit for %q: HTTP %d, %s", tc.name, resp.StatusCode, msg)
-		}
-		if err = os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+	}, map[string]string{"web.yaml": yaml, "start.sh": "exit 0"})
+	path := filepath.Join(h.KitRoot, rel)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	h.API(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, 201, nil)
+	raw := strings.Repeat(" ", 8<<20) + string(data)
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(h.KitRoot, "demo", "start.sh")
+	if err := os.Truncate(script, 64<<10+1); err != nil {
+		t.Fatal(err)
+	}
+	resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, nil)
+	msg, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), "64 KiB") || !strings.Contains(string(msg), "start.sh") {
+		t.Fatalf("invalid registry text accepted: HTTP %d %s", resp.StatusCode, msg)
+	}
+	if err := os.WriteFile(script, []byte("exit 0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var pv version.ProductVersion
+	h.API(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, 201, &pv)
+	if pv.ManifestSHA256 != sampleproduct.Checksum(raw) || len(pv.Files) != 1 || pv.Files[0].SizeBytes != int64(len(yaml)) || pv.Files[0].SHA256 != sampleproduct.Checksum(yaml) {
+		t.Fatal("large manifest or YAML changed during import")
+	}
 }
