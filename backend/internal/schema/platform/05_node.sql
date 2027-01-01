@@ -34,6 +34,7 @@ CREATE TABLE node_reports (
  observed_at timestamptz NOT NULL,
  digest text NOT NULL,
  os text NOT NULL,
+ distribution jsonb,
  arch text NOT NULL,
  cpu_count integer NOT NULL,
  memory_bytes bigint NOT NULL,

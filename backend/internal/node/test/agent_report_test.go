@@ -30,6 +30,9 @@ func TestAgentReportPostgres(t *testing.T) {
 	good := agentproto.InventorySnapshot{OS: "linux", Arch: "arm64", CPUCount: 4, MemoryBytes: 1 << 20}
 	assettest.Report(t, h, id, "wrong", good, http.StatusUnauthorized)
 	assettest.Report(t, h, id, token, agentproto.InventorySnapshot{OS: "linux", Arch: "arm64"}, http.StatusBadRequest)
+	bad := good
+	bad.Distribution = &agentproto.LinuxRelease{ID: "../invalid", Version: "22.04"}
+	assettest.Report(t, h, id, token, bad, http.StatusBadRequest)
 	exec(`UPDATE node_agents SET disabled_at=now()`)
 	assettest.Report(t, h, id, token, good, http.StatusUnauthorized)
 	exec(`UPDATE node_agents SET disabled_at=NULL`)
@@ -42,15 +45,17 @@ func TestAgentReportPostgres(t *testing.T) {
 	}
 
 	var host struct {
-		ID, NodeID, Arch string
-		CPU              int
+		ID, NodeID, Arch, OSInfo string
+		Distribution             *agentproto.LinuxRelease
+		CPU                      int
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/hosts", map[string]any{"hostName": "a", "address": "192.0.2.1", "lifecycleStatus": "active"}, http.StatusCreated, &host)
 	exec(`UPDATE node_agents SET name='b',address='192.0.2.2'`)
 	good.CPUCount = 8
+	good.Distribution = &agentproto.LinuxRelease{ID: "ubuntu", Version: "24.04", Variant: "server"}
 	assettest.Report(t, h, id, token, good, http.StatusOK)
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/hosts/"+host.ID, nil, http.StatusOK, &host)
-	if host.NodeID != id || host.CPU != 8 || host.Arch != "arm64" {
+	if host.NodeID != id || host.CPU != 8 || host.Arch != "arm64" || host.OSInfo != "ubuntu 24.04 server" || host.Distribution == nil || *host.Distribution != *good.Distribution {
 		t.Fatalf("节点改名后主机 %+v", host)
 	}
 }

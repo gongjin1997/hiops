@@ -26,6 +26,7 @@ type HostInterface struct {
 
 type InventorySnapshot struct {
 	OS           string          `json:"os"`
+	Distribution *LinuxRelease   `json:"distribution,omitempty"`
 	Arch         string          `json:"arch"`
 	CPUCount     int             `json:"cpuCount"`
 	MemoryBytes  int64           `json:"memoryBytes,omitempty"`
@@ -49,6 +50,7 @@ const MaxInventoryEntries = 4096
 func CollectLocalInventory() InventorySnapshot {
 	out := InventorySnapshot{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCount: runtime.NumCPU()}
 	if runtime.GOOS == "linux" {
+		out.Distribution = LocalLinuxRelease(os.DirFS("/"))
 		out.MemoryBytes = LocalMemory(os.DirFS("/proc"))
 		out.Disks, out.DiskBytes = localDisks(os.DirFS("/proc"))
 		out.Processes = LocalProcesses(os.DirFS("/proc"))

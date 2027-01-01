@@ -1917,6 +1917,7 @@ export interface HostAssetView {
   description?: string;
   diskBytes?: number;
   disks?: HostDisk[];
+  distribution?: LinuxRelease;
   hostName: string;
   id: string;
   interfaces?: HostInterface[];
@@ -2336,6 +2337,13 @@ export interface LedgerEntry {
   signedAt?: string;
   signedBy?: string;
   status: string;
+  version: string;
+}
+
+export interface LinuxRelease {
+  build?: string;
+  id: string;
+  variant?: string;
   version: string;
 }
 

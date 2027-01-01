@@ -83,11 +83,11 @@ func Report(ctx context.Context, tx *sql.Tx, env, node string, in agentproto.Inv
 	}
 	if !same {
 		// 直接用计算摘要时的 JSON 读取数组。未上报的列表存为空数组。
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files,distribution)
  SELECT $1,clock_timestamp(),$2,$3,$4,$5,$6,$7,coalesce(doc->'disks','[]'),coalesce(doc->'interfaces','[]'),
- coalesce(doc->'processes','[]'),coalesce(doc->'managedFiles','[]') FROM (SELECT $8::jsonb AS doc) snapshot
+ coalesce(doc->'processes','[]'),coalesce(doc->'managedFiles','[]'),doc->'distribution' FROM (SELECT $8::jsonb AS doc) snapshot
  ON CONFLICT (node_id) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,
- os=excluded.os,arch=excluded.arch,cpu_count=excluded.cpu_count,memory_bytes=excluded.memory_bytes,disk_bytes=excluded.disk_bytes,
+ os=excluded.os,distribution=excluded.distribution,arch=excluded.arch,cpu_count=excluded.cpu_count,memory_bytes=excluded.memory_bytes,disk_bytes=excluded.disk_bytes,
  disks=excluded.disks,interfaces=excluded.interfaces,processes=excluded.processes,managed_files=excluded.managed_files`,
 			node, digest, in.OS, in.Arch, in.CPUCount, in.MemoryBytes, in.DiskBytes, raw)); err != nil {
 			return err
@@ -102,6 +102,9 @@ func Report(ctx context.Context, tx *sql.Tx, env, node string, in agentproto.Inv
 func validReport(in agentproto.InventorySnapshot) bool {
 	text := func(value string, limit int) bool {
 		return strings.TrimSpace(value) != "" && len(value) <= limit && utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n")
+	}
+	if in.Distribution != nil && (in.OS != "linux" || !in.Distribution.Valid()) {
+		return false
 	}
 	if !text(in.OS, 32) || !text(in.Arch, 32) || in.CPUCount < 1 || in.CPUCount > 65536 || in.MemoryBytes < 0 || in.DiskBytes < 0 ||
 		len(in.Disks) > 256 || len(in.Interfaces) > 128 || len(in.Processes) > agentproto.MaxInventoryEntries || len(in.ManagedFiles) > 128 {
