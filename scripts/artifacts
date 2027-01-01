@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Prepare this local instance's MinIO, or resume a file through its regular HTTP API."""
+import argparse
+import hashlib
+import http.client
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+STORES = "/system/integrations/object-stores"
+BUCKET = "hiops-artifacts"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Client:
+    def __init__(self, state):
+        env = dict(line.split("=", 1) for line in (state / "hiops.env").read_text().splitlines() if "=" in line)
+        self.origin = "http://127.0.0.1:" + str(int(env["HIOPS_PORT"]))
+        self.cookies = http.cookiejar.CookieJar()
+        self.http = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), NoRedirect()
+        )
+        password = os.getenv("HIOPS_LOCAL_PASSWORD_FILE")
+        self.call("POST", "/login", {"username": "admin", "password":
+                  Path(password).read_text().rstrip("\r\n") if password else env["HIOPS_ADMIN_PASSWORD"]})
+
+    def call(self, method, path, body=None, headers=None, verify=None):
+        h = {"Origin": self.origin, **(headers or {})}
+        if method != "GET":
+            for cookie in self.cookies:
+                if cookie.name == "hiops_csrf":
+                    h["X-CSRF-Token"] = cookie.value
+        if isinstance(body, bytes):
+            h["Content-Type"] = "application/octet-stream"
+        elif body is not None:
+            h["Content-Type"] = "application/json"
+            body = json.dumps(body).encode()
+        req = urllib.request.Request(self.origin + "/api/v1" + path, body, h, method=method)
+        try:
+            with self.http.open(req, timeout=180) as response:
+                if verify:
+                    if response.status != 200 or checksum(response) != verify:
+                        raise ValueError("下载的文件与本地文件不一致")
+                    return
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            with exc:
+                try:
+                    message = json.loads(exc.read(16384))["error"]["message"]
+                except (ValueError, KeyError, TypeError):
+                    message = "请求失败"
+            if path == "/login":
+                message = "无法登录本地实例。修改过管理员密码时请用 HIOPS_LOCAL_PASSWORD_FILE 指向口令文件"
+            raise ValueError(f"HTTP {exc.code} {message}") from None
+
+
+def prepare_bucket(endpoint, access, secret):
+    # curl signs the request. Neither the process arguments nor the logs contain keys.
+    if not re.fullmatch(r"[a-f0-9]{20}", access) or not re.fullmatch(r"[a-f0-9]{48}", secret):
+        raise ValueError("请核对本地 MinIO 凭据文件")
+
+    def request(method, query="", data=""):
+        args = ["curl", "-q", "--noproxy", "*", "-sS", "--max-time", "15", "--config", "-",
+                "--aws-sigv4", "aws:amz:us-east-1:s3", "-o", os.devnull, "-w", "%{http_code}"]
+        if method == "HEAD":
+            args.append("--head")
+        else:
+            args.extend(["-X", "PUT", "-H", "Content-Type: application/xml", "--data-binary", data,
+                         "-H", "x-amz-content-sha256: " + hashlib.sha256(data.encode()).hexdigest()])
+        args.append(endpoint + "/" + BUCKET + query)
+        result = subprocess.run(args, input=f'user = "{access}:{secret}"\n', text=True,
+                                stdout=subprocess.PIPE, check=True)
+        return result.stdout
+
+    status = request("HEAD")
+    if status == "404":
+        status = request("PUT")
+    if status != "200":
+        raise ValueError(f"无法初始化本地 MinIO 桶，HTTP {status}")
+    xml = ('<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+           '<Status>Enabled</Status></VersioningConfiguration>')
+    if request("PUT", "?versioning=", xml) != "200":
+        raise ValueError("本地 MinIO 不能启用桶版本控制")
+
+
+def bind(client, directory):
+    port = int((directory / "port").read_text())
+    endpoint = f"http://127.0.0.1:{port}"
+    config = {"endpoint": endpoint, "bucket": BUCKET, "region": "us-east-1"}
+    registry = client.call("GET", STORES)
+    active = registry["artifacts"]
+    match = next((item for item in registry["items"] if not item["envId"] and item["config"] == config), None)
+    if active["storeId"] and (not match or active["storeId"] != match["id"]):
+        raise ValueError("已选用其他制品桶。请到系统对象存储页核对，未更改现有选择")
+    access = (directory / "secrets/access").read_text().strip()
+    secret = (directory / "secrets/secret").read_text().strip()
+    prepare_bucket(endpoint, access, secret)
+    if not match:
+        match = client.call("POST", STORES, {
+            "envId": "", "forArtifacts": True, "name": "本地 MinIO", "config": config,
+            "credentials": {"accessKey": access, "secretKey": secret},
+        })
+    if active["storeId"]:
+        result = client.call("POST", STORES + "/" + match["id"] + "/test", {"revision": match["revision"]})
+        if not result["passed"]:
+            raise ValueError("制品桶读写测试失败，请在系统对象存储页核对访问凭据")
+    else:
+        client.call("PUT", "/system/integrations/artifact-storage", {
+            "revision": active["revision"], "storeId": match["id"], "storeRevision": match["revision"],
+        })
+    print(f"新制品使用本地 MinIO 桶 {BUCKET}，已验证版本读写")
+
+
+def checksum(stream):
+    digest = hashlib.sha256()
+    size = 0
+    while True:
+        block = stream.read(1024 * 1024)
+        if not block:
+            return size, digest.hexdigest()
+        digest.update(block)
+        size += len(block)
+
+
+def upload(client, url, stream, size, digest):
+    progress = client.call("POST", url, {"sizeBytes": str(size), "sha256": digest})
+    upload_id = progress["id"]
+    chunk = progress["chunkBytes"]
+    offset = int(progress["receivedBytes"])
+    if offset:
+        print(f"从已确认的第 {offset} 字节后继续", file=sys.stderr)
+    while not progress["ready"]:
+        if not (0 <= offset < size and chunk > 0):
+            raise ValueError("服务端返回了无效的续传位置")
+        stream.seek(offset)
+        data = stream.read(min(chunk, size - offset))
+        if not data:
+            raise ValueError("本地文件在上传期间发生了变化")
+        part = hashlib.sha256(data).hexdigest()
+        progress = client.call("PUT", f"{url}/{upload_id}/parts/{offset}/{part}", data)
+        end = int(progress["receivedBytes"])
+        if progress["id"] != upload_id or end < offset + len(data) or end > size:
+            raise ValueError("分块回执与文件不符")
+        offset = end
+    if offset != size:
+        raise ValueError("文件没有完整传输")
+    return upload_id
+
+
+def put(client, args):
+    env = urllib.parse.quote(args.env, safe="")
+    package = bool(args.name)
+    base = f"/environments/{env}/artifacts" if package else f"/system/environments/{env}/delivery-files"
+    with args.path.open("rb") as src:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("请选择常规文件")
+        size, digest = checksum(src)
+        if args.sha256 and args.sha256.lower() != digest:
+            raise ValueError("本地文件与指定的 SHA-256 不一致，未上传")
+        upload_id = upload(client, base + "/uploads", src, size, digest)
+        now = os.fstat(src.fileno())
+        if info.st_size != size or info.st_mtime_ns != now.st_mtime_ns or now.st_size != size:
+            raise ValueError("上传时本地文件发生了变化，未登记")
+    if package:
+        item = client.call("POST", base + "/register", {
+            "name": args.name, "version": args.version, "filename": args.path.name, "uploadId": upload_id,
+        })
+        target = item["id"]
+        path = base + "/" + target + "/download"
+    else:
+        target = args.key or args.path.name
+        path = base + "/content?" + urllib.parse.urlencode({"key": target})
+        client.call("POST", path, {"uploadId": upload_id}, {"If-None-Match": "*"})
+    result = {"env": args.env, "id" if package else "key": target, "sizeBytes": str(size), "sha256": digest}
+    if args.verify:
+        client.call("GET", path, verify=(size, digest))
+        result["verified"] = True
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="通过本地 HiOps 管理制品")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("minio", help="接入本地制品桶，由 scripts/local minio 调用")
+    send = commands.add_parser("put", help="上传到交付文件库或登记软件包。中断后可重跑续传")
+    send.add_argument("path", type=Path)
+    send.add_argument("--env", default="main", help="目标环境编号，默认 main")
+    dest = send.add_mutually_exclusive_group()
+    dest.add_argument("--key", help="交付文件库路径，默认使用原文件名")
+    dest.add_argument("--name", help="登记为软件包时的软件名称")
+    send.add_argument("--version", help="软件版本，与 --name 一起使用")
+    send.add_argument("--sha256", help="上传前核对供应方提供的文件摘要")
+    send.add_argument("--verify", action="store_true", help="写入后重新下载并校验")
+    args = parser.parse_args()
+    if args.command == "put":
+        if bool(args.name) != bool(args.version):
+            parser.error("--name 和 --version 需要一起使用")
+        if not args.path.is_file() or not args.env or args.env in {".", ".."}:
+            parser.error("请指定本地常规文件和有效的目标环境")
+    state = Path(os.getenv("HIOPS_STATE_DIR", ROOT / ".local"))
+    client = Client(state)
+    try:
+        if args.command == "minio":
+            bind(client, state / "minio")
+        else:
+            put(client, args)
+    finally:
+        client.call("POST", "/logout")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, http.client.HTTPException, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"操作失败，{error}") from None

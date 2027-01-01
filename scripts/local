@@ -7,8 +7,13 @@ mkdir -p "$state";state="$(cd "$state" && pwd)";cd "$root"
 stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
 db="hiops-db-$stamp";api="hiops-web-$stamp";agent="hiops-node-$stamp";image=postgres:16
 action="${1:-start}";envfile="$state/hiops.env"
+minio="hiops-minio-$stamp"
+bind_minio=0
+if [[ "$action" == minio ]];then
+ action=start;bind_minio=1
+fi
 exec 9>"$state/control.lock";flock -w 120 9
-case "$action" in start|database|stop|status|logs|lan) ;; *) echo '用法：scripts/local start|database|stop|status|logs 或 scripts/local lan <本机IPv4地址|off>' >&2; exit 2;; esac
+case "$action" in start|database|stop|status|logs|lan) ;; *) echo '用法：scripts/local start|minio|database|stop|status|logs 或 scripts/local lan <本机IPv4地址|off>' >&2; exit 2;; esac
 if [[ -f "$state/.restore-pending" && ( "$action" == start || "$action" == lan ) ]];then
  echo '数据库恢复尚未完成，请使用原备份、凭据和端口重新运行 scripts/restore' >&2;exit 1
 fi
@@ -43,10 +48,15 @@ lan_ready(){
 }
 exists(){ docker inspect "$1" >/dev/null 2>&1; }
 running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || :)" == true ]]; }
-for name in "$db" "$api" "$agent";do if exists "$name" && [[ "$(docker inspect --format '{{index .Config.Labels "hiops.instance"}}' "$name")" != "$stamp" ]];then echo "容器名已被占用: $name" >&2;exit 1;fi;done
-if [[ "$action" == status ]];then for p in "api:$api" "agent:$agent" "postgres:$db";do if running "${p#*:}";then echo "${p%%:*} running";else echo "${p%%:*} stopped";fi;done;show_urls;exit 0;fi
+for name in "$db" "$api" "$agent" "$minio";do if exists "$name" && [[ "$(docker inspect --format '{{index .Config.Labels "hiops.instance"}}' "$name")" != "$stamp" ]];then echo "容器名已被占用: $name" >&2;exit 1;fi;done
+if [[ "$action" == status ]];then
+ services=("api:$api" "agent:$agent" "postgres:$db")
+ if [[ -s "$state/minio/port" ]];then services+=("minio:$minio");fi
+ for p in "${services[@]}";do if running "${p#*:}";then echo "${p%%:*} running";else echo "${p%%:*} stopped";fi;done
+ show_urls;exit 0
+fi
 if [[ "$action" == logs ]];then for name in "$api" "$agent";do if exists "$name";then docker logs --tail 45 "$name";fi;done;exit 0;fi
-if [[ "$action" == stop ]];then for name in "$agent" "$api" "$db";do if running "$name";then docker stop -t 8 "$name" >/dev/null;fi;done;exit 0;fi
+if [[ "$action" == stop ]];then for name in "$agent" "$api" "$minio" "$db";do if running "$name";then docker stop -t 8 "$name" >/dev/null;fi;done;exit 0;fi
 if [[ "$action" != database ]];then
  if [[ -n "${HIOPS_DELIVERY_KIT_ROOT:-}" ]];then
   if [[ ! -d "$HIOPS_DELIVERY_KIT_ROOT" ]];then echo '交付源目录不存在，请检查 HIOPS_DELIVERY_KIT_ROOT' >&2;exit 2;fi
@@ -97,6 +107,12 @@ write_secret_file(){
  chmod 600 "$state/secrets/$name.new"
  mv -f "$state/secrets/$name.new" "$state/secrets/$name"
 }
+
+if [[ "$bind_minio" == 1 || -s "$state/minio/port" ]];then
+ # The local bucket starts with the instance. Only an explicit minio action
+ # selects it for future uploads. Never change an administrator's selection on restart.
+ source "$root/scripts/local-minio"
+fi
 
 write_secret_file db.url "postgres://hiops:$HIOPS_DB_PASSWORD@127.0.0.1:$HIOPS_DB_PORT/hiops?sslmode=disable"
 write_secret_file admin.password "$HIOPS_ADMIN_PASSWORD"
@@ -218,5 +234,8 @@ if [[ -n "${HIOPS_AGENT_NODE_ID:-}" && -n "${HIOPS_AGENT_TOKEN_FILE:-}" ]];then
   "${node_env[@]}"
 fi
 if [[ -n "$lan_ip" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $lan_ip 和端口 $HIOPS_PORT。" >&2;exit 1;fi
+if [[ "$bind_minio" == 1 ]];then
+ HIOPS_STATE_DIR="$state" "$root/scripts/artifacts" minio
+fi
 show_urls
 echo "管理员 admin 的密码保存在 $envfile 的 HIOPS_ADMIN_PASSWORD。"

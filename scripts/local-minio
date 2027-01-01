@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Sourced under the instance control lock by scripts/local. The supplied
+# MinIO executable runs on loopback in the same network as the local API.
+local_storage="$state/minio"
+if [[ -L "$local_storage" ]];then echo '本地 MinIO 目录不能是符号链接' >&2;exit 1;fi
+mkdir -p "$local_storage"
+if [[ ! -O "$local_storage" || "$(stat -c %a "$local_storage")" != 700 ]];then
+ echo '本地 MinIO 目录须由当前账号所有且权限为 0700' >&2;exit 1
+fi
+if [[ ! -s "$local_storage/port" ]];then
+ minio_port="${HIOPS_MINIO_PORT:-19000}"
+ if [[ ! "$minio_port" =~ ^[1-9][0-9]{0,4}$ || "$minio_port" -gt 65535 || "$minio_port" == "$HIOPS_PORT" || "$minio_port" == "$HIOPS_DB_PORT" ]];then
+  echo '请使用独立的本地 MinIO 端口' >&2;exit 2
+ fi
+ if exists "$minio" || [[ -e "$local_storage/data/.minio.sys" ]];then
+  echo '发现已有 MinIO，缺少端口文件，不能重新初始化' >&2;exit 1
+ fi
+ executable="${HIOPS_MINIO_BIN:-$root/bin/minio}"
+ if [[ -z "${HIOPS_MINIO_BIN:-}" && ! -x "$executable" ]];then executable="$(command -v minio || :)";fi
+ if [[ ! -f "$executable" || ! -x "$executable" ]];then
+  echo '请将本机架构的 MinIO 程序放在 bin/minio 或 PATH，或用 HIOPS_MINIO_BIN 指定' >&2;exit 2
+ fi
+ if ! curl --help all |grep -- '--aws-sigv4' >/dev/null;then
+  echo '初始化本地 MinIO 需使用支持 --aws-sigv4 的 curl（7.75 或更高）' >&2;exit 2
+ fi
+ install -m700 "$executable" "$local_storage/server"
+ mkdir -p "$local_storage/data" "$local_storage/secrets"
+ openssl rand -hex 10 > "$local_storage/secrets/access"
+ openssl rand -hex 24 > "$local_storage/secrets/secret"
+ printf '%s\n' "$minio_port" > "$local_storage/port.new"
+ mv "$local_storage/port.new" "$local_storage/port"
+fi
+read -r minio_port < "$local_storage/port"
+[[ "$minio_port" =~ ^[1-9][0-9]{0,4}$ && "$minio_port" -le 65535 ]]
+for item in secrets/access secrets/secret server;do
+ if [[ ! -s "$local_storage/$item" ]];then echo "本地 MinIO 缺少文件 $item" >&2;exit 1;fi
+done
+if ! exists "$minio";then
+ docker run -d --name "$minio" --restart unless-stopped --label "hiops.instance=$stamp" --network host \
+  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --tmpfs /tmp:nosuid,nodev,size=64m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m \
+  --mount "type=bind,src=$local_storage/server,dst=/minio,readonly" \
+  --mount "type=bind,src=$local_storage/secrets,dst=/run/secrets,readonly" \
+  --mount "type=bind,src=$local_storage/data,dst=/data" \
+  -e MINIO_ROOT_USER_FILE=/run/secrets/access -e MINIO_ROOT_PASSWORD_FILE=/run/secrets/secret \
+  -e MINIO_BROWSER=off -e MINIO_UPDATE=off -e MINIO_CALLHOME_ENABLE=off -e HOME=/tmp \
+  --entrypoint /minio "$image" server --quiet --address "127.0.0.1:$minio_port" /data >/dev/null
+elif ! running "$minio";then
+ docker start "$minio" >/dev/null
+fi
+minio_url="http://127.0.0.1:$minio_port"
+minio_ready=0
+for _ in {1..90};do
+ if running "$minio" && curl -q --noproxy '*' -fs --max-time 2 "$minio_url/minio/health/ready" >/dev/null;then
+  minio_ready=1;break
+ fi
+ sleep .4
+done
+if [[ "$minio_ready" != 1 ]];then echo "本地 MinIO 未就绪，请检查 $minio_port 端口与容器 $minio" >&2;exit 1;fi
+echo "本地 MinIO $minio_url"

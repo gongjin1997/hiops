@@ -4,6 +4,10 @@ Run: python3 -B scripts/test_ci_e2e.py
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import hashlib
+import contextlib
+import io
+import runpy
+from unittest import mock
 import json
 import os
 import re
@@ -23,9 +27,69 @@ if str(SCRIPTS_DIR) not in sys.path:
 import verify_restore_versions as vrv  # noqa: E402
 
 
+class LocalArtifactsTest(unittest.TestCase):
+    def setUp(self):
+        self.tools = runpy.run_path(str(SCRIPTS_DIR / "artifacts"))
+
+    def test_resume_verifies_bytes_and_does_not_resend_prefix(self):
+        body = b"\xff\xff\x00H\x00I!" + b"end"
+        digest = hashlib.sha256(body).hexdigest()
+        offsets = []
+
+        def accept(method, path, data):
+            if method == "POST":
+                self.assertEqual(path, "/uploads")
+                self.assertEqual(data, {"sizeBytes": "10", "sha256": digest})
+                return {"id": "fresh", "receivedBytes": "4", "ready": False, "chunkBytes": 4}
+            self.assertEqual(method, "PUT")
+            offset = int(path.split("/")[-2])
+            offsets.append(offset)
+            self.assertEqual(data, body[offset:offset+4])
+            self.assertEqual(path, f"/uploads/fresh/parts/{offset}/" + hashlib.sha256(data).hexdigest())
+            return {"id": "fresh", "receivedBytes": str(offset + len(data)), "ready": offset == 8}
+
+        client = mock.Mock()
+        client.call.side_effect = accept
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            uid = self.tools["upload"](client, "/uploads", io.BytesIO(body), len(body), digest)
+        self.assertEqual(uid, "fresh")
+        self.assertEqual(offsets, [4, 8])
+        self.assertIn("4", stderr.getvalue())
+
+    def test_empty_upload_and_invalid_receipt(self):
+        client = mock.Mock()
+        client.call.return_value = {"id": "empty", "receivedBytes": "0", "ready": True, "chunkBytes": 4}
+        self.assertEqual(self.tools["upload"](client, "/uploads", io.BytesIO(), 0, hashlib.sha256().hexdigest()), "empty")
+        client.call.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "没有完整"):
+            self.tools["upload"](client, "/uploads", io.BytesIO(b"x"), 1, hashlib.sha256(b"x").hexdigest())
+
+    def test_existing_store_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "port").write_text("19002")
+            client = mock.Mock()
+            client.call.return_value = {"artifacts": {"storeId": "production"}, "items": []}
+            with self.assertRaisesRegex(ValueError, "未更改现有选择"):
+                self.tools["bind"](client, folder)
+            client.call.assert_called_once_with("GET", "/system/integrations/object-stores")
+
+    def test_local_minio_account_never_in_command_arguments(self):
+        with mock.patch.object(subprocess, "run") as command:
+            command.return_value.stdout = "200"
+            self.tools["prepare_bucket"]("http://127.0.0.1:19002", "a" * 20, "b" * 48)
+            self.assertEqual(command.call_count, 2)
+            for args, options in command.call_args_list:
+                self.assertNotIn("a" * 20, repr(args))
+                self.assertNotIn("b" * 48, repr(args))
+                self.assertIn("b" * 48, options["input"])
+                self.assertIn("--noproxy", args[0])
+
+
 class CiE2EScriptTest(unittest.TestCase):
     def test_bash_syntax_valid(self):
-        for name in ("ci-e2e", "verify", "local", "package", "check-platform-upgrade"):
+        for name in ("ci-e2e", "verify", "local", "local-minio", "package", "check-platform-upgrade"):
             proc = subprocess.run(
                 ["bash", "-n", str(SCRIPTS_DIR / name)],
                 capture_output=True,
@@ -87,7 +151,7 @@ class CiE2EScriptTest(unittest.TestCase):
                 return path
 
             write("scripts/package", (SCRIPTS_DIR / "package").read_text()).chmod(0o700)
-            for name in ("local", "backup", "restore", "restore-host-content", "artifact-transfer"):
+            for name in ("local", "backup", "restore", "restore-host-content", "artifact-transfer", "local-minio", "artifacts"):
                 write("scripts/" + name, name)
             for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
                 write("docs/" + name + ".md", name)
