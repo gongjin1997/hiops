@@ -1,3 +1,6 @@
+import { UseFoundation } from './UseFoundation'
+import F from './foundationMessages.json'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { ServiceScope, type ScopeProps } from './ServiceScope'
 import { ClusterNotice } from '@/domain/Manifests/ClusterNotice'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
@@ -34,6 +37,7 @@ import { OneLine, PlanPreview } from './PlanPreview'
 
 import {
   Button,
+  NameLink,
   type Column,
   DataTable,
   DescriptionList,
@@ -65,6 +69,10 @@ import {
 const P = msg.delivery.params
 const V = msg.delivery.versions
 type PlanEdit =
+  | (Pick<DatabaseDraft, 'env' | 'product' | 'versionId' | 'projectId'> & {
+      tab: string
+      foundation: true
+    })
   | (DatabaseDraft & { tab: 'plan' })
   | (SpecDraft & { tab: 'plan' })
   | (Pick<SpecDraft, 'product' | 'versionId'> & { tab: ParameterRow['scope']; row: ParameterRow })
@@ -337,14 +345,16 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     (!planReady ||
       draft.product !== product ||
       draft.versionId !== activeVersionId ||
-      ('row' in draft
-        ? !planned?.some((r) => r.id === draft.row.id && r.updatedAt === draft.row.updatedAt)
-        : 'databases' in draft
-          ? draft.env !== env ||
-            draft.projectId !== projectId ||
-            JSON.stringify(databases) !== JSON.stringify(draft.databases)
-          : !services.some((s) => s.name === draft.serviceName) ||
-            draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
+      ('foundation' in draft
+        ? draft.env !== env || draft.projectId !== projectId
+        : 'row' in draft
+          ? !planned?.some((r) => r.id === draft.row.id && r.updatedAt === draft.row.updatedAt)
+          : 'databases' in draft
+            ? draft.env !== env ||
+              draft.projectId !== projectId ||
+              JSON.stringify(databases) !== JSON.stringify(draft.databases)
+            : !services.some((s) => s.name === draft.serviceName) ||
+              draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
 
   const paramCols: Column<ParameterRow>[] = [
     {
@@ -386,7 +396,13 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       width: TIME_WIDTH,
       render: (_, r) => (
         <div className="flex flex-col items-start gap-1">
-          {r.source || msg.common.empty}
+          {r.foundationStackId && perms.has('deploy.record:read') ? (
+            <NameLink to={deploymentRecordHref(env, 'stack', r.foundationStackId)}>
+              {r.source}
+            </NameLink>
+          ) : (
+            r.source || msg.common.empty
+          )}
           {r.updatedAt && (
             <Hint>
               <Time value={r.updatedAt} />
@@ -492,6 +508,14 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
   }
   const showDatabases = tab === 'plan' && databases.length > 0
   const showSuggestions = canWrite && !!suggested?.length
+  const foundations = plan.data?.foundations?.filter(
+    (f) =>
+      !isParam ||
+      mergedParams?.some(
+        (r) => r.service === (f.service ?? '') && Object.keys(f.values).includes(r.key),
+      ),
+  )
+  const showFoundations = canWrite && !!foundations?.length
   const deploy =
     selected &&
     !selected.disabledAt &&
@@ -499,7 +523,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     projectLink(env, perms, { versionId: selected.id, services: names })
   const sharedToolbar: ToolbarProps = {
     actions:
-      planReady && (showDatabases || showSuggestions || deploy) ? (
+      planReady && (showDatabases || showSuggestions || showFoundations || deploy) ? (
         <>
           {showDatabases && (
             <Button
@@ -515,6 +539,15 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             perms.all('env.settings:read', 'env.settings:write') && (
               <RegisterConnection key={JSON.stringify(target)} env={env} names={missing} />
             )}
+          {showFoundations && (
+            <Button
+              variant="outline"
+              disabled={saveParam.isPending || plan.isFetching}
+              onClick={() => setEditor({ ...target, tab, foundation: true })}
+            >
+              {F.choose}
+            </Button>
+          )}
           {showSuggestions && (
             <Button variant="outline" disabled={saveParam.isPending} onClick={adopt}>
               {P.adoptCount(suggested.length)}
@@ -772,15 +805,25 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             extra={
               editParam?.sensitive
                 ? P.sensitiveHelp
-                : editParam?.configSource
-                  ? P.fromConfig(editParam.configSource.revision, editParam.configSource.service)
-                  : undefined
+                : editParam?.foundationStackId
+                  ? F.edit
+                  : editParam?.configSource
+                    ? P.fromConfig(editParam.configSource.revision, editParam.configSource.service)
+                    : undefined
             }
           >
             {editParam?.sensitive ? <PasswordInput /> : <Input />}
           </Form.Item>
         </Form>
       </FormDrawer>
+      {draft && 'foundation' in draft && (
+        <UseFoundation
+          {...draft}
+          options={stale ? [] : (foundations ?? [])}
+          close={closeEditor}
+          disabled={stale || saveParam.isPending || plan.isFetching}
+        />
+      )}
       {editDatabase && (
         <DatabaseBindings
           draft={editDatabase}

@@ -1,0 +1,190 @@
+import { useState } from 'react'
+import type { FoundationInstance, FoundationPlan, FoundationStart } from '@/api/schema'
+import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
+import { indexHosts, maintainingHosts } from '@/domain/HostPicker/hosts'
+import { msg } from '@/i18n'
+import { DescriptionList, Field, FormModal, Hint, Input, Notice, Select, useConfirm } from '@/kit'
+import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { useAction } from '@/lib/query/action'
+import { useHosts } from '@/lib/query/hosts'
+import { useIntent } from '../intent'
+import { launch, refresh, problem } from './api'
+import T from './messages.json'
+
+export type Start = { plan: FoundationPlan } & (
+  { action: 'install' | 'existing' } | { action: 'recheck'; instance: FoundationInstance }
+)
+type Props = {
+  env: string
+  target: Start
+  onStarted: () => void
+  close: () => void
+  changed: boolean
+}
+
+export function Launch({ env, target, onStarted, close, changed }: Props) {
+  const { action, plan } = target
+  const previous = target.action === 'recheck' ? target.instance : undefined
+  const install = action === 'install'
+  const fields = install ? plan.installInputs : plan.checkInputs
+  const [name, setName] = useState(previous?.name ?? '')
+  const [host, setHost] = useState(previous?.host ?? '')
+  const [values, setValues] = useState<Record<string, string>>({})
+  const params = Object.fromEntries(
+    fields.map((f) => [f.key, values[f.key] ?? f.defaultValue ?? '']),
+  )
+  const redis = plan.preset === 'redis-local-7.4'
+  const port = params.REDIS_PORT ?? ''
+  const invalidPort =
+    redis && !!port && (!/^[1-9]\d{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535)
+  const hosts = useHosts(env)
+  const index = indexHosts(hosts.data ?? [], 'hostName')
+  const options = (hosts.data ?? [])
+    .filter((h) => h.nodeId && !h.nodeDisabled && index.get(h.hostName)?.id === h.id)
+    .map((h) => ({
+      label: [h.hostName, h.address, h.nodeOnline ? '' : T.offline]
+        .filter(Boolean)
+        .join(msg.common.titleSep),
+      value: h.hostName,
+    }))
+  const ready =
+    !changed &&
+    !!name.trim() &&
+    !!host &&
+    (previous ||
+      (hosts.isSuccess &&
+        options.some((o) => o.value === host) &&
+        !invalidPort &&
+        fields.every((f) => !f.required || !!params[f.key]?.trim())))
+  const verb = T[action]
+  const title = (previous ? T.recheckTitle : install ? T.installTitle : T.existingTitle).replace(
+    '{name}',
+    previous?.name ?? plan.name + ' ' + plan.version,
+  )
+  const hint = previous ? T.recheckHint : install ? T.installHint : T.existingHint
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
+  const confirm = useConfirm()
+  const intent = useIntent()
+  const act = useAction((body: FoundationStart) => launch(env, body, intent.key(env, body)), {
+    invalidate: refresh(env),
+    errorToast: false,
+    onSuccess: onStarted,
+  })
+  const submit = async () => {
+    if (!ready || act.isPending) return
+    if (
+      prod.isProd &&
+      !(await confirm({ title, content: hint, okText: verb, ...prod.confirmProps }))
+    )
+      return
+    act.mutate({
+      planId: plan.id,
+      action,
+      confirmEnvironment: prod.confirmEnvironment,
+      ...(previous
+        ? { previousStackId: previous.stackId }
+        : { name: name.trim(), host, parameters: params }),
+    })
+  }
+  return (
+    <FormModal
+      open
+      width={previous ? 520 : 800}
+      title={title}
+      onClose={close}
+      onSubmit={() => void submit()}
+      submitDisabled={!ready}
+      submitting={act.isPending}
+      error={changed ? T.old : problem(act.error)}
+      submitText={verb}
+      dirty={!previous && !!(name || host || Object.keys(values).length)}
+    >
+      <div className="flex flex-col gap-4">
+        <Notice>{hint}</Notice>
+        {plan.description && <Hint>{plan.description}</Hint>}
+        {previous ? (
+          <DescriptionList
+            columns={2}
+            items={[
+              { label: T.host, value: host },
+              ...Object.entries(previous.values).map(([label, value]) => ({ label, value })),
+            ]}
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label={T.instanceName} required>
+              <Input
+                aria-label={T.instanceName}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={80}
+              />
+            </Field>
+            <Field
+              label={T.host}
+              required
+              error={problem(hosts.error)}
+              help={hosts.isSuccess && options.length === 0 ? T.noNode : undefined}
+            >
+              <Select
+                aria-label={T.host}
+                value={host || undefined}
+                onChange={setHost}
+                searchable
+                options={options}
+                placeholder={T.hostPrompt}
+                emptyText={T.noNode}
+                loading={hosts.isLoading}
+              />
+            </Field>
+          </div>
+        )}
+        <MaintenanceNotice names={maintainingHosts(index, [host])} />
+        <DescriptionList
+          columns={2}
+          items={
+            install && plan.installUser !== plan.checkUser
+              ? [
+                  { label: T.accountInstall, value: plan.installUser },
+                  { label: T.accountCheck, value: plan.checkUser },
+                ]
+              : [{ label: T.account, value: plan.checkUser }]
+          }
+        />
+        {!previous && fields.length > 0 && (
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              {fields.map((f) => {
+                if (redis && f.key === 'REDIS_HOST')
+                  return (
+                    <Field key={f.key} label={T.redisHost} help={T.sameHost}>
+                      <div className="py-2">{params[f.key]}</div>
+                    </Field>
+                  )
+                const port = redis && f.key === 'REDIS_PORT'
+                const label = port ? T.redisPort : f.key
+                return (
+                  <Field
+                    key={f.key}
+                    label={label}
+                    required={!!f.required}
+                    error={port && invalidPort ? T.portError : undefined}
+                  >
+                    <Input
+                      aria-label={label}
+                      maxLength={port ? 5 : 2000}
+                      inputMode={port ? 'numeric' : undefined}
+                      value={params[f.key]}
+                      onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                    />
+                  </Field>
+                )
+              })}
+            </div>
+            <Hint>{T.submitTip}</Hint>
+          </>
+        )}
+      </div>
+    </FormModal>
+  )
+}

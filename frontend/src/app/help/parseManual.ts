@@ -246,11 +246,14 @@ function parseBlocks(lines: string[]): ManualBlock[] {
 }
 
 function stripMarkdown(raw: string): string {
-  return raw
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[`*_>#|]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return (
+    raw
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      // 下划线也是部署参数和文件名的一部分。
+      .replace(/[`*>#|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 export function parseManualMarkdown(source: string): ManualDoc {

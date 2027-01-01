@@ -97,7 +97,13 @@ function DeploymentList({ s }: { s: Access }) {
         <RowActions
           max={2}
           actions={[
-            again ? { key: 'again', label: S.deployAgain, onClick: () => navigate(again) } : false,
+            again
+              ? {
+                  key: 'again',
+                  label: r.foundationState ? msg.apps.sections.software : S.deployAgain,
+                  onClick: () => navigate(again),
+                }
+              : false,
             canExec && r.canRetry
               ? {
                   key: 'retry',

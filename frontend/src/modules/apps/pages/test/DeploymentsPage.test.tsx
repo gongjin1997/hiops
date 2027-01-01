@@ -112,6 +112,16 @@ it('生产环境重试要输入环境名', async () => {
   )
 })
 
+it('基础软件记录返回实例列表，不能直接套用普通模板重装', async () => {
+  const { at } = mount({
+    rows: [stack('old', '上次检查', 'succeeded', { foundationState: 'history' })],
+  })
+  const old = await row('上次检查')
+  expect(old.queryByRole('button', { name: S.deployAgain })).toBeNull()
+  fireEvent.click(old.getByRole('button', { name: msg.apps.sections.software }))
+  await waitFor(() => expect(at()).toBe('apps/templates/software?view=instances'))
+})
+
 it('再次部署带着原来的模板和版本去新建页', async () => {
   const { at } = mount()
   fireEvent.click((await row('成功的')).getByRole('button', { name: S.deployAgain }))

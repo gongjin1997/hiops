@@ -397,7 +397,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       tabs={{
         active: tab,
         onChange: setTab,
-        extra: id && !versionFile && (
+        extra: id && !query.data?.foundation && !versionFile && (
           <>
             {readOnly && canWrite && (
               <Button loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
@@ -426,8 +426,10 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           { key: 'basic', label: E.tabs.basic },
           { key: 'steps', label: E.tabs.steps, count: steps.length },
           { key: 'params', label: E.tabs.params, count: params.length },
-          ...(!versionFile ? [{ key: 'ops', label: E.tabs.ops, count: ops.count }] : []),
-          ...(id && !versionFile
+          ...(!versionFile && !query.data?.foundation
+            ? [{ key: 'ops', label: E.tabs.ops, count: ops.count }]
+            : []),
+          ...(id && !query.data?.foundation && !versionFile
             ? [{ key: 'versions', label: L.title, count: query.list.data?.items.length }]
             : []),
         ],

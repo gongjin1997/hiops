@@ -12,6 +12,7 @@ import { envKeys } from '@/lib/env'
 import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../../api'
 import R from '../../planMessages.json'
+import F from '../../sections/foundationMessages.json'
 import DB from '@/domain/DatabaseSelect/messages.json'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
@@ -877,6 +878,54 @@ describe('工程参数的部署规划与服务候选', () => {
       product: 'erp',
       versionId: 'pv-1',
       parameters: [{ ...row, sensitive: true, value: '' }],
+    })
+  })
+
+  it('整组采用基础软件参数，先看同机范围和检查时间，保存只提交堆栈与服务', async () => {
+    const { qc, writes } = mount({ tab: 'service' })
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        parameters: [],
+        services: [{ name: 'order-api', tier: 'M2', targetKind: 'host', defaultReplicas: 1 }],
+        bindings: [{ serviceName: 'order-api', hosts: ['node-a'], replicas: 1 }],
+        definitions: ['REDIS_HOST', 'REDIS_PORT'].map((key) => ({
+          key,
+          scope: 'service',
+          service: 'order-api',
+          type: 'string',
+        })),
+        foundations: [
+          {
+            name: 'cache',
+            host: 'node-a',
+            software: 'Redis',
+            version: '7.4.12',
+            stackId: 's1',
+            service: 'order-api',
+            source: 'existing',
+            localOnly: true,
+            checkedAt: '2026-02-03T00:00:00Z',
+            values: { REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379' },
+          },
+        ],
+      })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: F.choose }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/node-a.*仅限同一主机/)).toBeTruthy()
+    expect(dialog.getByText('6379')).toBeTruthy()
+    expect(dialog.getByText('127.0.0.1')).toBeTruthy()
+    expect(dialog.getByText(F.verified)).toBeTruthy()
+    expect(writes).toHaveLength(0)
+    fireEvent.click(dialog.getByRole('button', { name: F.approve }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.body).toEqual({
+      product: 'erp',
+      versionId: 'pv-1',
+      foundation: { stackId: 's1', service: 'order-api' },
     })
   })
 

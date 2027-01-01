@@ -256,7 +256,13 @@ export function findNav(pathname: string): { group: NavGroup; item: NavLeaf | nu
 }
 
 // 页签依附于可见菜单，创建动作还要具备打开实际表单所需的权限。
-export const shortcuts = [
+export const shortcuts: {
+  parent: string
+  label: string
+  path: string
+  required: readonly string[]
+  keywords?: string[]
+}[] = [
   {
     parent: 'apps.templates',
     label: msg.apps.templates.add,
@@ -287,6 +293,7 @@ export const shortcuts = [
       label: t.label,
       path: t.path,
       required: sectionPermissions(t),
+      keywords: t.key === 'software' ? msg.apps.softwareSearch : [],
     })),
   ),
 ]

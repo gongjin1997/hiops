@@ -38,7 +38,7 @@ export function projectEntry(env: string, access: Access) {
     description: prepare && create ? L.firstProject : L.emptyDesc,
     prepare: prepare && (
       <Button variant="outline" asChild>
-        <Link to={envHref(env, 'apps/templates')}>{L.prepare}</Link>
+        <Link to={envHref(env, 'apps/templates/software')}>{L.prepare}</Link>
       </Button>
     ),
     create,

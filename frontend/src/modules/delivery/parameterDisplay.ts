@@ -1,6 +1,7 @@
 import type { ParamSuggestion, ParamValueInput } from '@/api/schema'
 import type { ParamDefinition, ParamValueView, SitePlanView } from './api'
 import { msg } from '@/i18n'
+import F from './sections/foundationMessages.json'
 
 const P = msg.delivery.params
 
@@ -30,7 +31,10 @@ export function parameterDisplay(
       sensitive,
       hasValue: true,
       value: current.value,
-      source: msg.delivery.sections.planning,
+      source: current.foundationName
+        ? F.from.replace('{name}', current.foundationName)
+        : msg.delivery.sections.planning,
+      foundationStackId: current.foundationStackId,
     }
   if (!current && suggestion?.value?.trim())
     return {
@@ -55,6 +59,7 @@ export interface ParameterRow {
   /** 必填又还没有值 */
   missing: boolean
   source?: string
+  foundationStackId?: string
   configSource?: ParamSuggestion['configSource']
   updatedAt?: string
 }

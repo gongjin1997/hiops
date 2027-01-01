@@ -17,8 +17,11 @@ type Snapshot = {
 // 编辑器按环境、模板、版本和修订重新挂载。只在初次读取或自身写入成功后接纳并发凭据。
 export function useTemplate(env: string, id?: string) {
   const { version, revision } = useParams()
-  const list = useVersions(env, id)
   const detail = useDetail(env, id, { version, revision })
+  const list = useVersions(
+    env,
+    revision && (!detail.data || detail.data.foundation) ? undefined : id,
+  )
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const intent = useIntent()
   const source = snapshot?.source

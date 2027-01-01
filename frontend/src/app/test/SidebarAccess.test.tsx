@@ -246,6 +246,8 @@ it.each([
   ['新建工程', 'delivery/projects/new'],
   ['新建部署', 'apps/records/new'],
   ['组合模板', 'apps/templates/groups'],
+  ['基础软件', 'apps/templates/software'],
+  ['Redis', 'apps/templates/software'],
   ['步骤组件', 'apps/templates/components'],
   ['定时任务', 'apps/workflows/schedules'],
   ['快速发布', 'apps/records?publish=1'],

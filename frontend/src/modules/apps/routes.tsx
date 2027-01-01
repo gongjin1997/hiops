@@ -14,6 +14,7 @@ import { WorkflowRunDetailPage } from './publish/pages/WorkflowRunDetailPage'
 import { SchedulesPage } from './publish/pages/SchedulesPage'
 import { NotFound, pageGuard } from '@/kit'
 
+import { FoundationsPage } from './foundation/FoundationsPage'
 const readTemplate = pageGuard('deploy.template:read')
 const writeTemplate = pageGuard('deploy.template:write')
 const writeComponent = pageGuard('deploy.component:write')
@@ -25,6 +26,7 @@ export function Component() {
   return (
     <Routes>
       <Route path="templates" element={readTemplate(<TemplatesPage />)} />
+      <Route path="templates/software" element={readTemplate(<FoundationsPage />)} />
       <Route path="templates/groups" element={readTemplate(<RunGroupsPage />)} />
       <Route path="templates/new" element={writeTemplate(<TemplateEditorPage />)} />
       <Route path="templates/:id/edit" element={readTemplate(<TemplateEditorPage />)} />

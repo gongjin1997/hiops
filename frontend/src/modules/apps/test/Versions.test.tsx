@@ -630,6 +630,16 @@ it.each([edit + '?version=v1', history + '?revision=rev-first'])(
     expect(calls.some((r) => r.path.startsWith(tpl))).toBe(false)
   },
 )
+it('基础软件的执行修订只读，不显示复制、切换版本或运维维护入口', async () => {
+  mount('templates/t/versions/v2/revisions/rev-old', (r) =>
+    r.path === tpl + '/versions/v2' ? json({ ...frozen, foundation: true }) : undefined,
+  )
+  expect((await field(frozen.name)).disabled).toBe(true)
+  expect(read(tpl + '/versions')).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: /另存|前往部署|保存模板/ })).toBeNull()
+  expect(screen.queryByRole('tab', { name: /堆栈运维|版本/ })).toBeNull()
+})
+
 it('冻结修订可另存环境副本，保留原始版本与修订', async () => {
   const { router } = mount('templates/t/versions/v2/revisions/rev-old', (r) => {
     if (r.path === tpl + '/save-as') return json({ ...frozen, id: 'new', name: '独立模板' }, 201)

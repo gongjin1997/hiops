@@ -48,6 +48,7 @@ export function deployHref(env: string, choice: TemplateChoice, serviceName?: st
 
 /** 只复用来源和关联服务。新建时按当前权限重新解析参数。 */
 export function redeployHref(env: string, row: DeploymentRecord | StackRecord) {
+  if (row.foundationState) return envHref(env, 'apps/templates/software?view=instances')
   const group = 'kind' in row ? row.kind === 'run-group' : !!row.runGroupId
   const id = 'sourceId' in row ? row.sourceId : group ? row.runGroupId : row.templateId
   const version =
