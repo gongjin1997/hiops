@@ -3,11 +3,9 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
+	"strings"
 
 	"hiops/internal/cmdb/definition"
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -27,12 +25,8 @@ import (
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 	"hiops/internal/upgrade"
-	"log/slog"
-	"strings"
 )
 
 func (s *Server) NodeService() *node.Service {
@@ -47,10 +41,9 @@ func (s *Server) NodeService() *node.Service {
 
 func (s *Server) OpsService() *ops.Service {
 	return &ops.Service{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		OpenEnvDB:         s.Envs.Open,
-		SendStageArtifact: s.sendKernelStageArtifact,
+		DB:            s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		StageLocation: version.StageLocation,
 	}
 }
 
@@ -60,22 +53,15 @@ func (s *Server) EnvironmentService() *environment.Service {
 		IAM:           s.IAM,
 		Routes:        s.Routes,
 		CredentialKey: s.options.Delivery.CredentialKey,
-		OpenEnvDB:     s.Envs.Open,
-		OnCreated:     syncReadyVersionTemplatesTx,
 	}
-}
-
-func (s *Server) EngineeringService() *engineering.Service {
-	return &engineering.Service{OpenEnvDB: s.Envs.Open, ObserveService: s.ObserveService}
 }
 
 func (s *Server) StackOpsService() *stackops.Service {
 	return &stackops.Service{
 		DB:                     s.DB,
-		OpenEnvDB:              s.Envs.Open,
 		Routes:                 s.Routes,
 		ProjectAuth:            s.IAM.Project,
-		RunNodeServiceCheck:    s.EngineeringService().RunNodeServiceCheck,
+		RunNodeCheck:           s.ObserveService().RunNodeCheck,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
@@ -96,7 +82,6 @@ func (s *Server) ReleaseService() *release.Service {
 
 		Routes:              s.Routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
-		OpenEnvDB:           s.Envs.Open,
 		CredentialKey:       s.options.Delivery.CredentialKey,
 		ProjectAuth:         s.IAM.Project,
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
@@ -130,10 +115,9 @@ func (s *Server) newExecutionService() *execution.Service {
 	execution.RegisterBuiltins(reg, s.buildExecutionAdapter())
 	reg.MustRegister(&apicall.Platform{DB: s.DB, Key: s.options.Delivery.CredentialKey, Send: apicall.SendHTTPS})
 	reg.MustRegister(&k8s.ContainerDeployExecutor{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		SiteService:       s.Sites,
-		LoadParamSnapshot: s.snapshotParams,
+		DB:            s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		SiteService:   s.Sites,
 	})
 	return execution.NewService(execution.Options{
 		DB:                s.DB,
@@ -193,51 +177,21 @@ func (s *Server) newVersionService() *version.Service {
 		AccountAdmin: s.IAM.AccountAdmin,
 		ActorAuth:    s.IAM.Actor,
 		ProjectAuth:  s.IAM.Project,
-		OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-			return errors.Join(k8s.ProposeManifestsOnVersionImport(ctx, s.DB, pv, actorID), s.syncVersionTemplatesOnImport(ctx, pv, actorID))
-		},
-		OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-			return errors.Join(k8s.ProposeManifestsForEnv(ctx, s.DB, envID, pv, actorID), s.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID))
-		},
 	})
 }
 
 func (s *Server) newSiteService() *site.Service {
-	sites := site.NewService(site.Options{
-		DB:             s.DB,
-		CredentialKey:  s.options.Delivery.CredentialKey,
-		VersionService: s.Versions,
-		PrecheckMaxAge: s.options.Delivery.PrecheckMaxAge,
-		Routes:         s.Routes,
-		ProjectAuth:    s.IAM.Project,
-		OpenEnvDB:      s.Envs.Open,
-		GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
-			var hosts map[string][]string
-			err := store.InEnvironment(ctx, tx, envID, func() error {
-				var err error
-				hosts, err = definition.GroupHosts(ctx, tx, envID, ids, protect)
-				return err
-			})
-			return hosts, err
-		},
+	return site.NewService(site.Options{
+		ProposeManifests: k8s.ProposeBaselinesTx,
+		ProjectScope:     workflow.PlanningScopeTx,
+		DB:               s.DB,
+		CredentialKey:    s.options.Delivery.CredentialKey,
+		VersionService:   s.Versions,
+		PrecheckMaxAge:   s.options.Delivery.PrecheckMaxAge,
+		Routes:           s.Routes,
+		ProjectAuth:      s.IAM.Project,
+		GroupHosts:       definition.GroupHosts,
 	})
-	sites.OnSitePlanSaved = s.proposeBoundManifests
-	return sites
-}
-
-// proposeBoundManifests proposes the container manifests that come with a
-// product version for the services that a saved site plan binds.
-func (s *Server) proposeBoundManifests(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
-	if len(bindings) == 0 {
-		return
-	}
-	services := make([]string, len(bindings))
-	for i, b := range bindings {
-		services[i] = strings.TrimSpace(b.ServiceName)
-	}
-	if err := k8s.ProposeInitialManifests(ctx, s.DB, envID, product, versionID, services, actorID); err != nil {
-		slog.WarnContext(ctx, "could not propose initial container manifests", "environment", envID, "product", product, "errorType", fmt.Sprintf("%T", err))
-	}
 }
 
 func (s *Server) newWorkflowService() *workflow.Service {
@@ -251,11 +205,7 @@ func (s *Server) newWorkflowService() *workflow.Service {
 		ProjectAuth:      s.IAM.Project,
 		ActorAuth:        s.IAM.Actor,
 		VerifyHosts: func(ctx context.Context, envID string, hosts []string) error {
-			db, err := s.Envs.Open(ctx, envID)
-			if err != nil {
-				return err
-			}
-			return node.RequireHostsInEnvironment(ctx, db, envID, hosts)
+			return node.RequireHostsInEnvironment(ctx, s.DB, envID, hosts)
 		},
 	})
 }
@@ -276,18 +226,10 @@ func (s *Server) NotificationService() *notification.Service {
 func (s *Server) ObserveService() *observe.Service {
 	return &observe.Service{
 		PrecheckMaxAge: s.Sites.EffectivePrecheckMaxAge,
-		Trends: executions.TrendService{
-			InEnvironment:  store.InEnvironment,
-			CheckJobPrefix: ops.ServiceCheckFingerprintPrefix,
-		},
-		DB:          s.DB,
-		OpenEnvDB:   s.Envs.Open,
-		Routes:      s.Routes,
-		ProjectAuth: s.IAM.Project,
-		ActorAuth:   s.IAM.Actor,
-		NodeCheckRunner: func(ctx context.Context, env, actor string, def observe.CheckDefinition, hosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
-			return s.EngineeringService().RunNodeServiceCheck(ctx, env, actor, def, hosts, triggerType, triggerRef)
-		},
+		DB:             s.DB,
+		Routes:         s.Routes,
+		ProjectAuth:    s.IAM.Project,
+		ActorAuth:      s.IAM.Actor,
 	}
 }
 

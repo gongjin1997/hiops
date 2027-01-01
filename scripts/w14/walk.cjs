@@ -141,11 +141,22 @@ function monitor(page, initial, env, config = cfg) {
     // their original owners, including requests from earlier rows or bootstrap.
     async close(timeoutMs = 2000) {
       const deadline = Date.now() + timeoutMs
+      let timersPaused = false
       stamp = Date.now()
       for (;;) {
         const pending = [...active.values()].filter((e) => e.track || e.record.status === null)
         const now = Date.now()
-        if (!pending.length && now - stamp >= 160) break
+        if (!pending.length && now - stamp >= 160) {
+          if (timersPaused) break
+          // Once all measurements and outstanding requests have settled, stop
+          // periodic refreshes racing page.close(). Drain requests that began
+          // while pausing. Network events and the timeout use the Node clock.
+          const cdp = await page.context().newCDPSession(page)
+          await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pause' })
+          timersPaused = true
+          stamp = Date.now()
+          continue
+        }
         if (now >= deadline) {
           // Closing the page can turn a timeout into ERR_ABORTED. Preserve
           // the failure even if that event arrives during teardown.

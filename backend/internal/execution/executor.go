@@ -14,13 +14,14 @@ import (
 
 // TargetSpec describes a single target produced by StepExecutor.ExpandTargets.
 type TargetSpec struct {
-	Kind        string // TargetHost, TargetContainer, TargetExternal
+	Kind        string // TargetHost, TargetContainer, TargetDatabase, TargetExternal
 	Key         string // Hostname / workload key / external object key
 	ServiceName string // Service name used for exec_target_locks
 }
 
 // ExpandRequest supplies run/step context when expanding a step into concrete targets.
 type ExpandRequest struct {
+	RunKind     string
 	EnvID       string
 	StepKey     string
 	ServiceName string
@@ -31,6 +32,7 @@ type ExpandRequest struct {
 // Step executors MUST NOT acquire database/advisory locks directly (lock order is owned
 // exclusively by the kernel in lockorder.go).
 type DispatchRequest struct {
+	RunKind        string
 	EnvID          string
 	RunID          string
 	StepID         string

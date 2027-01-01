@@ -38,7 +38,7 @@ func versionInput(key string) stepMap {
 func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var digest string
-	err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
+	err := h.DB.QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_templates d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY template_id,revision) FROM deploy_template_versions d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_run_groups d),
@@ -50,7 +50,7 @@ func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return digest + deploymentState(t, h.EnvDB())
+	return digest + deploymentState(t, h.DB)
 }
 
 func unchangedVersions(t *testing.T, h *sampleproduct.ClusterHarness, before string) {
@@ -145,15 +145,16 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 	}
 	key := map[string]string{httpx.IdempotencyKeyHeader: "version-replay-pair-01"}
 	var pair versionStack
-	url := base + "/run-groups/" + group.ID + "/execute"
-	first := configHTTP(t, h, "POST", url, stepMap{}, 202, &pair, key)
-	if !bytes.Equal(first, configHTTP(t, h, "POST", url, stepMap{}, 202, nil, key)) || len(pair.Members) != 2 || pair.Members[1].TemplateRevision != a.Revision || pair.Run.Steps[1].StepKey != "b:first" {
+	url := base + "/stacks"
+	pairRequest := stepMap{"templateKind": "group", "templateId": group.ID}
+	first := configHTTP(t, h, "POST", url, pairRequest, 202, &pair, key)
+	if !bytes.Equal(first, configHTTP(t, h, "POST", url, pairRequest, 202, nil, key)) || len(pair.Members) != 2 || pair.Members[1].TemplateRevision != a.Revision || pair.Run.Steps[1].StepKey != "b:first" {
 		t.Fatal("replay or group binding mismatch")
 	}
 	// A lost HTTP replay entry must leave the committed deployment intact.
-	writeFixture(t, h.EnvDB(), `DELETE FROM api_idempotency_keys WHERE idem_key=$1`, key[httpx.IdempotencyKeyHeader])
+	writeFixture(t, h.DB, `DELETE FROM api_idempotency_keys WHERE idem_key=$1`, key[httpx.IdempotencyKeyHeader])
 	state := versionState(t, h)
-	configHTTP(t, h, "POST", url, stepMap{}, 409, nil, key)
+	configHTTP(t, h, "POST", url, pairRequest, 409, nil, key)
 	unchangedVersions(t, h, state)
 	var read versionStack
 	configHTTP(t, h, "GET", base+"/stacks/"+pair.ID, nil, 200, &read, nil)
@@ -166,7 +167,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 	}
 	var exported struct{ Template versionView }
 	configHTTP(t, h, "GET", path+"/export?version=one", nil, 200, &exported, nil)
-	if exported.Template.Revision != a.Revision {
+	if exported.Template.Revision != "" || exported.Template.ID != "" || exported.Template.CreatedBy != "" || exported.Template.Version != "one" || len(exported.Template.Steps) != 1 || exported.Template.Steps[0].Key != "first" {
 		t.Fatal("wrong export")
 	}
 	var next versionView
@@ -189,9 +190,7 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	var b versionView
 	configHTTP(t, h, "POST", otherBase+"/templates", versionInput("other"), 201, &b, nil)
 	a := configSave(t, h, versionInput("local"))
-	p := configSave(t, h, versionInput("product"))
-	fromProduct(t, h, p)
-	path := base + "/templates/" + p
+	path := base + "/templates/" + a
 	var group struct{ ID string }
 	configHTTP(t, h, "POST", otherBase+"/run-groups", stepMap{"name": "hidden", "members": []stepMap{{"templateId": b.ID}}}, 201, &group, nil)
 	var stack versionStack
@@ -205,21 +204,14 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 			t.Fatal("foreign record leak")
 		}
 	}
-	configHTTP(t, h, "POST", base+"/run-groups/"+group.ID+"/execute", stepMap{}, 404, nil, nil)
+	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID}, 404, nil, nil)
 	for _, tail := range []string{"", "/versions", "/versions/one", "/export"} {
 		configHTTP(t, h, "GET", base+"/templates/"+b.ID+tail, nil, 404, nil, nil)
 	}
 	configHTTP(t, h, "POST", base+"/templates/"+b.ID+"/versions", stepMap{"version": "new"}, 404, nil, nil)
 	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": b.ID, "templateVersion": "one"}, 404, nil, nil)
 	configHTTP(t, h, "GET", otherBase+"/templates/"+a+"/versions", nil, 404, nil, nil)
-	configHTTP(t, h, "PUT", path, stepMap{"readOnly": false}, 409, nil, nil)
-	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "new"}, 409, nil, nil)
 	unchangedVersions(t, h, before)
-	var cp versionView
-	configHTTP(t, h, "POST", path+"/save-as", stepMap{"name": "editable"}, 201, &cp, nil)
-	if cp.ID == p || cp.ReadOnly || cp.SourceVersionID != "" || !versionsOf(t, h, path, "one")["one"].ReadOnly {
-		t.Fatal("product ownership lost")
-	}
 	user, member := configUser(t, h)
 	configHTTP(t, h, "PUT", member, stepMap{"level": "read"}, 200, nil, nil)
 	before = versionState(t, h)
@@ -229,19 +221,13 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 }
 
-// fromProduct marks a template as one that came with a product version.
-func fromProduct(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
-	t.Helper()
-	writeFixture(t, h.EnvDB(), `UPDATE deploy_template_versions SET source_version_id='product-source' WHERE template_id=$1`, id)
-}
-
 func TestTemplateVersionsRollbackPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	id := configSave(t, h, versionInput("first"))
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "group", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
-	db := h.EnvDB()
+	db := h.DB
 	writeFixture(t, db, `CREATE FUNCTION reject_version_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private-fault-marker'; END $$`)
 	for _, tc := range []struct {
 		table, path string
@@ -251,8 +237,8 @@ func TestTemplateVersionsRollbackPostgres(t *testing.T) {
 		{"deploy_template_versions", "/templates/" + id + "/versions", stepMap{"version": "failure"}},
 		{"audit_env_events", "/templates/" + id + "/versions", stepMap{"version": "failure"}},
 		{"deploy_stacks", "/stacks", stepMap{"templateId": id}},
-		{"deploy_stacks", "/run-groups/" + g.ID + "/execute", stepMap{}},
-		{"audit_env_events", "/run-groups/" + g.ID + "/execute", stepMap{}},
+		{"deploy_stacks", "/stacks", stepMap{"templateKind": "group", "templateId": g.ID}},
+		{"audit_env_events", "/stacks", stepMap{"templateKind": "group", "templateId": g.ID}},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			before := versionState(t, h)
@@ -272,7 +258,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 	base := configURL(h)
 	id := configSave(t, h, versionInput("first"))
 	path := base + "/templates/" + id
-	db := h.EnvDB()
+	db := h.DB
 	user, member := configUser(t, h)
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "waiting", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
@@ -300,8 +286,8 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 				body = stepMap{"templateId": id}
 			case "group", "pinned":
 				n = 1
-				url = base + "/run-groups/" + g.ID + "/execute"
-				body = stepMap{}
+				url = base + "/stacks"
+				body = stepMap{"templateKind": "group", "templateId": g.ID}
 			case "old_branch":
 				n = 1
 				body = stepMap{"version": "three", "baseVersion": "one", "baseRevision": current["one"].Revision, "expectedRevision": current["two"].Revision}
@@ -314,7 +300,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+			if err = contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			statuses := make(chan int, n)
@@ -324,7 +310,8 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 			deadline := time.Now().Add(8 * time.Second)
 			for {
 				var waiting int
-				if err := db.QueryRow(`SELECT count(*) FROM pg_locks l JOIN pg_locks b USING(locktype,database,classid,objid,objsubid) WHERE l.locktype='advisory' AND NOT l.granted AND b.granted AND b.pid IN (SELECT pid FROM pg_stat_activity WHERE query LIKE '%:hiops-appmodel%' AND state='idle in transaction')`).Scan(&waiting); err != nil {
+				if err := tx.QueryRow(`SELECT count(*) FROM pg_locks
+ WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`).Scan(&waiting); err != nil {
 					t.Fatal(err)
 				}
 				if waiting >= n {
@@ -391,7 +378,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	path := base + "/templates/" + id
-	db := h.EnvDB()
+	db := h.DB
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two", "steps": versionInput("b")["steps"]}, 201, nil, nil)
 	before := versionState(t, h)
 	for _, value := range []any{nil, "", " ", 1} {
@@ -419,7 +406,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "mixed", "members": []stepMap{
 		{"key": "old", "templateId": id, "templateVersion": "one"}, {"key": "new", "templateId": id, "templateVersion": "two"},
 		{"key": "again", "templateId": id}, {"key": "oldagain", "templateId": id, "templateVersion": "one"}}}, 201, &g, nil)
-	configHTTP(t, h, "POST", base+"/run-groups/"+g.ID+"/execute", stepMap{}, 202, &st, nil)
+	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": g.ID}, 202, &st, nil)
 	if len(st.Members) != 4 || len(st.Run.Steps) != 4 || st.Members[0].TemplateRevision == st.Members[1].TemplateRevision ||
 		st.Members[1].TemplateRevision != st.Members[2].TemplateRevision || st.Members[0].TemplateRevision != st.Members[3].TemplateRevision {
 		t.Fatal("mixed version group resolved the wrong revisions")
@@ -443,7 +430,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 
 func TestTemplateVersionsSkippedWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	writeFixture(t, db, `CREATE FUNCTION skip_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
@@ -473,12 +460,12 @@ func TestTemplateVersionsConfigPostgres(t *testing.T) {
 	path := base + "/templates/" + id
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "modified", "steps": versionInput("b")["steps"]}, 201, nil, nil)
 	configStack(t, h, id)
-	assertConfigRow(t, h.EnvDB(), "first", "initial", 0)
+	assertConfigRow(t, h, "first", "initial", 0)
 	raw := configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "templateVersion": "1.0.0"}, 202, nil, nil)
 	if bytes.Contains(raw, []byte("old-input")) || bytes.Contains(raw, []byte("sealed")) {
 		t.Fatal("configuration material exposed")
 	}
-	assertConfigRow(t, h.EnvDB(), "first", "old-input", 1)
+	assertConfigRow(t, h, "first", "old-input", 1)
 }
 
 func TestTemplateVersionsControlledAPI(t *testing.T) {
@@ -505,7 +492,7 @@ func TestTemplateVersionsControlledAPI(t *testing.T) {
 }
 
 // A cache miss must preserve the actor and environment scope of a deployment key.
-func TestDeploymentReplayAcrossEntryPoints(t *testing.T) {
+func TestDeploymentReplayAcrossTemplateKinds(t *testing.T) {
 	f := newAPIFixture(t)
 	mux, _ := f.routes()
 	id := saveAPI(t, mux, versionInput("local"))
@@ -526,11 +513,11 @@ func TestDeploymentReplayAcrossEntryPoints(t *testing.T) {
 		}
 	}
 	post("stacks", "intent-1", stepMap{"templateId": id}, 202)
-	post("run-groups/"+group.ID+"/execute", "intent-1", stepMap{}, 409)
+	post("stacks", "intent-1", stepMap{"templateKind": "group", "templateId": group.ID}, 409)
 	if f.runs() != 1 || f.count(`SELECT count(*) FROM deploy_stacks`) != 1 {
 		t.Fatal("duplicate deployment after cache loss")
 	}
-	post("run-groups/"+group.ID+"/execute", "intent-2", stepMap{}, 202)
+	post("stacks", "intent-2", stepMap{"templateKind": "group", "templateId": group.ID}, 202)
 	if f.runs() != 2 || f.count(`SELECT count(*) FROM deploy_stacks`) != 2 {
 		t.Fatal("distinct intent rejected")
 	}
@@ -568,8 +555,7 @@ func TestTemplateVersionsReplayAfterStepChange(t *testing.T) {
 					if json.Unmarshal(raw, &saved) != nil || saved.ID == "" {
 						t.Fatal("missing group")
 					}
-					path = "deploy/run-groups/" + saved.ID + "/execute"
-					in = stepMap{}
+					in = stepMap{"templateKind": "group", "templateId": saved.ID}
 				}
 				route := "/api/v1/environments/" + apiEnv + "/" + path
 				const key = "test-version-replay"
@@ -649,7 +635,8 @@ func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
 	}
 	file := versionInput("from-file")
 	file["updatedBy"], file["lastUpdateBy"], file["updatedByName"] = "untrusted", "untrusted", "input-marker"
-	configHTTP(t, operator, "POST", base+"/import", stepMap{"formatVersion": 1, "template": file}, 201, &imported, nil)
+	configHTTP(t, operator, "POST", base+"/preview", stepMap{"formatVersion": 1, "template": file}, 400, nil, nil)
+	configHTTP(t, operator, "POST", base, previewTemplate(t, operator, stepMap{"formatVersion": 1, "template": versionInput("from-file")}), 201, &imported, nil)
 	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
 	before := versionState(t, h)
 	verify := func(reader *sampleproduct.ClusterHarness, visible bool) {
@@ -761,7 +748,7 @@ func TestTemplateVersionDeletePostgres(t *testing.T) {
 	configHTTP(t, h, "DELETE", base+"/run-groups/"+group.ID, nil, 200, nil, nil)
 	configHTTP(t, h, "DELETE", path+"/versions/two?revision="+two.Revision, nil, 200, nil, nil)
 	var audits int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.version.delete' AND resource_id=$1 AND outcome='success'`, one.ID).Scan(&audits); err != nil || audits != 2 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.version.delete' AND resource_id=$1 AND outcome='success'`, one.ID).Scan(&audits); err != nil || audits != 2 {
 		t.Fatalf("audits=%d err=%v", audits, err)
 	}
 }

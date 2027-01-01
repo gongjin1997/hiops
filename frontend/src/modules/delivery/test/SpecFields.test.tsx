@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import {
   readSpec,
@@ -12,7 +13,7 @@ import {
   writeSpec,
   type SpecValues,
 } from '../specFields'
-import { SpecEditor } from '../sections/SpecEditor'
+import { ServicePlanEditor } from '../sections/ServicePlanEditor'
 import { specParts } from '../util'
 import L from '../planMessages.json'
 import { ConfirmProvider } from '@/kit'
@@ -40,7 +41,8 @@ it('规格修订只带入本环境、本产品和本服务的公开资源记录'
     id: 'abc',
     envId: 'lab',
     category: 'spec',
-    scope: 'erp',
+    scope: 'service',
+    product: 'erp',
     serviceName: 'web',
     paramKey: L.resourceKey,
     action: 'update',
@@ -54,7 +56,8 @@ it('规格修订只带入本环境、本产品和本服务的公开资源记录'
       row,
       { ...row, envId: 'different' },
       { ...row, serviceName: 'api' },
-      { ...row, scope: 'etc' },
+      { ...row, product: 'etc' },
+      { ...row, scope: 'environment' },
       { ...row, sensitive: true },
       { ...row, newValue: 'old format' },
       { ...row, newValue: '{"replicas":1,"spec":{"custom":"ignore"}}' },
@@ -70,7 +73,13 @@ it('规格修订只带入本环境、本产品和本服务的公开资源记录'
 })
 
 const cols = ['cpu', 'cpuLimit', 'memory', 'memoryLimit']
-const draft = { env: 'lab', product: 'qa', serviceName: 'a-view', versionId: 'v2' }
+const draft = {
+  targetKind: 'host' as const,
+  env: 'lab',
+  product: 'qa',
+  serviceName: 'a-view',
+  versionId: 'v2',
+}
 const binding = {
   serviceName: draft.serviceName,
   product: draft.product,
@@ -106,7 +115,8 @@ function open(spec: Record<string, string>, fields?: string[], defaults?: Record
     <TestShell>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
-          <SpecEditor
+          <ServicePlanEditor
+            unplanned={[]}
             draft={{ ...draft, current: { ...binding, spec }, defaults }}
             close={close}
             stale={false}
@@ -115,6 +125,7 @@ function open(spec: Record<string, string>, fields?: string[], defaults?: Record
       </QueryClientProvider>
     </TestShell>,
   )
+  fireEvent.click(screen.getByRole('button', { name: msg.delivery.params.spec }))
   return close
 }
 const field = (label: string) => screen.getByRole<HTMLInputElement>('textbox', { name: label })
@@ -204,7 +215,7 @@ it('零值不发请求，真正清空移除限制，保留原申请和主机', a
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
   const expected: Record<string, string> = { ...original }
   delete expected.cpuLimit
-  expect(sent[0]).toEqual({ ...binding, spec: expected })
+  expect(sent[0]).toEqual({ ...binding, targetKind: 'host', dynamicGroupId: '', spec: expected })
 })
 
 it('创建规格的请求可直接用于容器资源渲染', async () => {

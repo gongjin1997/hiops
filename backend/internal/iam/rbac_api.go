@@ -73,6 +73,15 @@ func (s *Service) myAccess(w http.ResponseWriter, r *http.Request) (httpx.Actor,
 }
 
 func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	// ServeMux 把 HEAD 交给同一个 GET 路由。授权中间件已写入版本头，
+	// 不再查询权限明细、密码状态或生成用户资料正文。
+	if r.Method == http.MethodHead {
+		w.Header().Set("Cache-Control", "no-store")
+		if _, ok := s.Actor(w, r); ok {
+			httpx.WriteJSON(w, http.StatusOK, nil)
+		}
+		return
+	}
 	actor, permissions, ok := s.myAccess(w, r)
 	if !ok {
 		return

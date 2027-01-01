@@ -25,7 +25,6 @@ type ManifestPreviewVersions struct {
 // The environment, exact service and deploy mode are the same as in
 // previewInputs. The source product is derived from the saved revision only.
 const selectableVersions = containerCatalog + ` AND ` + previewVersionScope + `
- AND ($3='' OR v.product=$3)
  AND v.id NOT IN ('','.','..') AND v.id=btrim(v.id) AND v.id !~ '[[:cntrl:]/]'
  AND v.version<>'' AND v.version=btrim(v.version) AND v.version !~ '[[:cntrl:]]'`
 

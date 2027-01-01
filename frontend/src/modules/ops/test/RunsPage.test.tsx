@@ -1,3 +1,4 @@
+import { NARROW_TABLE, stubTableWidth } from '@/testing/table'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -26,7 +27,7 @@ const flow = {
   id: 'f1',
   type: 'workflow_run',
   name: '编排一',
-  detailPath: base + '/executions/workflow_run/f1',
+  detailPath: base + '/workflows/runs/f1',
 }
 const calls: URL[] = []
 function mount(
@@ -68,26 +69,16 @@ function mount(
           results: [{ checkName: '检查一', verdict: 'failed' }],
         })
       }
-      if (url.pathname === base + '/executions/ops_job/r1') {
+      if (url.pathname === base + '/ops/jobs/r1') {
         return Response.json({
           type: 'ops_job',
           id: 'r1',
+          envId: 'lab',
+          ...detail,
           name: '更新清单',
           actor: 'batch-runner',
           status: 'running',
           startedAt: '2026-03-13T12:00:00Z',
-        })
-      }
-      if (url.pathname === flow.detailPath) {
-        return Response.json({
-          type: flow.type,
-          id: 'f1',
-          status: 'failed',
-          actor: 'night-shift',
-          name: flow.name,
-          revision: 2,
-          startedAt: '2026-03-13T12:00:00Z',
-          steps: [{ key: 'wave', status: 'failed', reason: '步骤失败' }],
         })
       }
       return Response.json({
@@ -161,22 +152,34 @@ it('同为运维作业时采用中文来源，检查详情允许刷新且没有�
   expect(calls.at(-1)?.pathname).toBe(check.detailPath)
 })
 
-it('编排记录跳入统一详情', async () => {
+it('编排记录直接打开可继续操作的运行详情', async () => {
+  mount('', [flow], [read, 'flow.workflow:read'])
+  const link = await screen.findByRole('link', { name: flow.name })
+  expect(link.getAttribute('href')).toBe('/console/env/lab/apps/workflows/runs/f1')
+})
+it('无编排权限或详情路径不匹配时只展示名称', async () => {
   mount('', [flow])
-  await userEvent.click(await screen.findByRole('link', { name: flow.name }))
-  await screen.findByText('步骤失败')
-  expect(screen.getByText('night-shift')).toBeTruthy()
-  expect(calls.at(-1)?.pathname).toBe(flow.detailPath)
+  expect((await screen.findByText(flow.name)).closest('a')).toBeNull()
+  cleanup()
+  mount('', [{ ...flow, detailPath: base + '/executions/f1' }], [read, 'flow.workflow:read'])
+  expect((await screen.findByText(flow.name)).closest('a')).toBeNull()
+})
+it('编排没有第二个作业详情入口', async () => {
+  mount('/f1?source=workflow_run')
+  await screen.findByText('页面不存在')
+  expect(calls).toHaveLength(0)
 })
 
 it('独立作业使用统一的执行人和时间，未结束时不显示零时间', async () => {
   mount('/r1?source=ops_job')
   await screen.findByText('batch-runner')
   expect(screen.queryByText(/0001-/)).toBeNull()
-  expect(calls.at(-1)?.pathname).toBe(base + '/executions/ops_job/r1')
+  expect(calls.at(-1)?.pathname).toBe(base + '/ops/jobs/r1')
 })
 
 it.each([
+  ['/r1?source=ops_job', { envId: 'other' }],
+  ['/r1?source=ops_job', { id: 'r2' }],
   ['/r1?source=check', { envId: 'other' }],
   ['/r1?source=check', { id: 'r2' }],
   ['/k1', { envId: 'other' }],
@@ -258,13 +261,53 @@ it('未知详情来源不回退到内核', async () => {
   expect(calls).toHaveLength(0)
 })
 
+const stack = {
+  ...check,
+  name: '部署',
+  type: 'deploy_stack',
+  stackId: 's1',
+  detailPath: base + '/deploy/stacks/s1',
+}
+it('同一模板部署按堆栈编号打开，独立执行仍显示运行回执', async () => {
+  mount(
+    '',
+    [
+      stack,
+      {
+        ...check,
+        id: 'r2',
+        type: 'deploy_stack',
+        name: '独立执行',
+        detailPath: base + '/executions/r2',
+      },
+    ],
+    [read, 'deploy.record:read'],
+  )
+  expect((await screen.findByRole('link', { name: '部署' })).getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/stacks/s1',
+  )
+  expect(screen.getByRole('link', { name: '独立执行' }).getAttribute('href')).toBe(page + '/r2')
+})
+it.each([
+  [stack, [read]],
+  [{ ...stack, stackId: 's2' }, [read, 'deploy.record:read']],
+  [{ ...stack, detailPath: base + '/executions/r1' }, [read, 'deploy.record:read']],
+  [
+    { ...stack, detailPath: base.replace('lab', 'other') + '/deploy/stacks/s1' },
+    [read, 'deploy.record:read'],
+  ],
+  [{ ...stack, type: 'ops_job' }, [read, 'deploy.record:read']],
+])('不从无权限或不一致的堆栈记录跳转 %#', async (row, access) => {
+  mount('', [row], access)
+  expect((await screen.findByText('部署')).closest('a')).toBeNull()
+})
 it('相同标识的内核、检查和原生作业具有不同详情，发布原链接保留', async () => {
   mount(
     '',
     [
       check,
       { ...check, name: '内核', detailPath: base + '/executions/r1' },
-      { ...check, name: '历史', detailPath: base + '/executions/ops_job/r1' },
+      { ...check, name: '历史', detailPath: base + '/ops/jobs/r1' },
       { ...check, name: '发布', type: 'release', detailPath: base + '/releases/r1' },
     ],
     [read, observe, 'deploy.record:read'],
@@ -436,11 +479,14 @@ it('完整时刻按同一现场时间展示，结束时刻为空仍显示空值'
 
 it('筛出失败的执行时，每一行直接写出原因；不筛时停在状态上看', async () => {
   const failed = { ...flow, reason: 'Error: port 8080 already in use' }
+  stubTableWidth(NARROW_TABLE)
   mount('?status=failed', [failed, check])
   expect(await screen.findByRole('columnheader', { name: '失败原因' })).toBeTruthy()
   expect(await screen.findByText(failed.reason)).toBeTruthy()
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(NARROW_TABLE)
   cleanup()
   mount('', [failed])
   expect(await screen.findByTitle(failed.reason)).toBeTruthy()
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(NARROW_TABLE)
   expect(screen.queryByRole('columnheader', { name: '失败原因' })).toBeNull()
 })

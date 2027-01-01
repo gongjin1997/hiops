@@ -115,7 +115,7 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
 	return report, errors.Join(partitionErr, err)
 }
 
-// PurgeEnvironment 通过环境登记选择表，清理记录和平台审计在同一事务提交。
+// PurgeEnvironment 按环境编号筛选记录，清理记录和平台审计在同一事务提交。
 func PurgeEnvironment(ctx context.Context, db *sql.DB, envID string, policy Policy, now time.Time, batchSize int) ([]PurgeRecord, error) {
 	if err := Validate(policy); err != nil {
 		return nil, err
@@ -124,16 +124,19 @@ func PurgeEnvironment(ctx context.Context, db *sql.DB, envID string, policy Poli
 		return nil, errors.New("缺少环境或数据库连接")
 	}
 	now, batchSize = purgeSettings(now, batchSize)
+	if err := db.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1", envID).Scan(&envID); err != nil {
+		return nil, err
+	}
 	return purgeTables(ctx, db, envID, batchSize, []purgeTarget{
-		{"作业执行日志清理", "ops_job_logs", now.AddDate(0, 0, -policy.ExecutionLogDays), `DELETE FROM ops_job_logs t WHERE ctid IN (
+		{"作业执行日志清理", "ops_job_logs", now.AddDate(0, 0, -policy.ExecutionLogDays), `DELETE FROM ops_job_logs t WHERE t.environment_id=$3 AND ctid IN (
   SELECT ctid FROM ops_job_logs
-  WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
+  WHERE environment_id=$3 AND created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
   ORDER BY created_date ASC, id ASC
   LIMIT $2 FOR UPDATE SKIP LOCKED
 ) RETURNING row_to_json(t)::text`},
-		{"接口调用记录清理", "gateway_calls", now.AddDate(0, 0, -policy.GatewayCallDays), `DELETE FROM gateway_calls t WHERE ctid IN (
+		{"接口调用记录清理", "gateway_calls", now.AddDate(0, 0, -policy.GatewayCallDays), `DELETE FROM gateway_calls t WHERE t.environment_id=$3 AND ctid IN (
   SELECT ctid FROM gateway_calls
-  WHERE created_at < $1
+  WHERE environment_id=$3 AND created_at < $1
   ORDER BY created_at ASC, id ASC
   LIMIT $2 FOR UPDATE SKIP LOCKED
 ) RETURNING row_to_json(t)::text`},
@@ -192,18 +195,11 @@ func (r PurgeRecord) purgeBatch(ctx context.Context, db *sql.DB, query string, b
 		return 0, "", err
 	}
 	defer tx.Rollback()
-	var n int64
-	var digest string
-	remove := func() error {
-		var err error
-		n, digest, err = streamDeleteDigest(ctx, tx, query, r.Cutoff, batch)
-		return err
+	args := []any{r.Cutoff, batch}
+	if r.Env != "" {
+		args = append(args, r.Env)
 	}
-	if r.Env == "" {
-		err = remove()
-	} else {
-		err = store.InEnvironment(ctx, tx, r.Env, remove)
-	}
+	n, digest, err := streamDeleteDigest(ctx, tx, query, args...)
 	if err != nil || n == 0 {
 		return 0, "", err
 	}
@@ -221,7 +217,7 @@ func (r PurgeRecord) purgeBatch(ctx context.Context, db *sql.DB, query string, b
 	return n, digest, tx.Commit()
 }
 
-func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, cutoff time.Time, batch int) (int64, string, error) {
+func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, args ...any) (int64, string, error) {
 	h := sha256.New()
 	var n int64
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
@@ -233,7 +229,7 @@ func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, cutoff ti
 		h.Write([]byte{'\n'})
 		n++
 		return nil
-	}, query, cutoff, batch)
+	}, query, args...)
 	if err != nil || n == 0 {
 		return 0, "", err
 	}

@@ -29,7 +29,7 @@ func init() {
 			Description:     "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
 			QueryParameters: openapi.CandidateParameters("按文件名、软件名称、版本或编号检索，按字面匹配", httpx.DefaultPageSize),
 		},
-		"POST " + dispatchBase: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
+		"POST " + dispatchBase: {SuccessStatus: "202", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
 	}})
 }
 
@@ -37,7 +37,7 @@ func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) 
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
 		Response: software.SoftwareFileCandidates{}}, s.listRepositoryFiles)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: dispatchBase, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsFile",
-		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
+		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}, Response: execution.Run{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
 }
 
 func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +46,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := src.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -67,8 +67,8 @@ func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {
 	if strings.TrimSpace(req.Group) != req.Group || strings.ContainsAny(req.Group, "/\\") || strings.IndexFunc(req.Group, unicode.IsControl) >= 0 {
 		fe.Add("group", "请填写有效的目标属组")
 	}
-	if req.Mode < 0 || req.Mode > 0777 {
-		fe.Add("mode", "文件权限模式须在 0 至 511 之间")
+	if _, err := execution.FileMode(req.Mode); err != nil {
+		fe.Add("mode", err.Error())
 	}
 	switch {
 	case req.Content != nil:
@@ -143,7 +143,7 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 		}
 		content = string(body)
 	}
-	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": content, "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode, "backup": req.Backup})
+	input, err := json.Marshal(execution.FileInput{Hosts: req.Hosts, Path: req.Path, Content: content, User: req.ExecuteUser, Group: req.Group, Mode: req.Mode, Backup: req.Backup})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

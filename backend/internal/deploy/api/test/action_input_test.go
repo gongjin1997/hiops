@@ -56,5 +56,5 @@ func TestStackActionInputScope(t *testing.T) {
 func (f *apiFixture) seedStack(id, run string) {
 	f.t.Helper()
 	f.exec(`UPDATE exec_runs SET source_ref='tpl',inputs_json=`+stackInput+` WHERE id=$1`, run)
-	f.exec(`INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES($1,'stack','tpl','one','revision',$2,$3,now())`, id, run, apiActor)
+	f.exec(`INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES('lab',$1,'stack','tpl','one','revision',$2,$3,now())`, id, run, apiActor)
 }

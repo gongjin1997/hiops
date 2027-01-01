@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="t d">
 <title id="t">数据放在哪</title>
-<desc id="d">PostgreSQL 的 public 保存平台数据。每个环境使用独立的 schema，保存交付文件、软件制品登记和文本检查结果。小制品存在环境库，大制品放在软件仓库目录。节点文件收集使用独立的对象存储。</desc>
+<desc id="d">PostgreSQL 在同一个 schema 内保存现场共享数据和各环境的业务记录。环境业务表按 environment_id 区分。主机使用记录、执行回执和工程结果可在同一个事务内核对。</desc>
 <style>
   text{font-family:Figtree,'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#2a2722}
   .h{font-size:15px;font-weight:600}
@@ -21,8 +21,8 @@
 <defs><marker id="g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker><marker id="gs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="hs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker></defs>
 <rect width="1200" height="560" fill="#faf8f4"/>
 <rect class="core" x="32" y="40" width="560" height="400" rx="14"/>
-<text class="h" x="50" y="67">public</text>
-<text class="s" x="574" y="67" text-anchor="end">全平台共享</text>
+<text class="h" x="50" y="67">PostgreSQL 16  ·  同一 schema</text>
+<text class="s" x="574" y="67" text-anchor="end">现场共享和运行状态</text>
 <rect class="box" x="50" y="84" width="257" height="100" rx="10"/>
 <text class="t" x="66" y="120.0">账号与权限</text>
 <text class="s" x="66" y="140.0">账号、级别、会话</text>
@@ -30,7 +30,7 @@
 <rect class="box" x="317" y="84" width="257" height="100" rx="10"/>
 <text class="t" x="333" y="120.0">环境与设置</text>
 <text class="s" x="333" y="140.0">环境登记、集成</text>
-<text class="s" x="333" y="159.0">系统设置、主机使用登记</text>
+<text class="s" x="333" y="159.0">系统设置、访问凭据</text>
 <rect class="box" x="50" y="197" width="257" height="100" rx="10"/>
 <text class="t" x="66" y="233.0">交付</text>
 <text class="s" x="66" y="253.0">产品版本、工程</text>
@@ -47,40 +47,25 @@
 <text class="t" x="333" y="346.0">审计</text>
 <text class="s" x="333" y="366.0">平台和环境两份</text>
 <text class="s" x="333" y="385.0">按月分区、带签名</text>
-<rect class="grp" x="658" y="40" width="250" height="400" rx="14"/>
-<text class="h" x="676" y="67">环境甲</text>
-<text class="s" x="890" y="67" text-anchor="end">按环境隔离</text>
-<rect class="box" x="674" y="84.0" width="218" height="72" rx="10"/>
+<rect class="grp" x="658" y="40" width="510" height="400" rx="14"/>
+<text class="h" x="676" y="67">按环境归属的业务表</text>
+<text class="s" x="1148" y="67" text-anchor="end">environment_id</text>
+<rect class="box" x="674" y="84.0" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="115.5">资产</text>
-<text class="s" x="690" y="135.5">主机、拓扑、分组、进程、模型、区域</text>
-<rect class="box" x="674" y="168.5" width="218" height="72" rx="10"/>
+<text class="s" x="690" y="135.5">主机、拓扑、分组、进程、模型、区域、主机使用登记</text>
+<rect class="box" x="674" y="168.5" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="200.0">部署</text>
 <text class="s" x="690" y="220.0">模板修订、组件、堆栈、运行组</text>
-<rect class="box" x="674" y="253.0" width="218" height="72" rx="10"/>
+<rect class="box" x="674" y="253.0" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="284.5">配置</text>
 <text class="s" x="690" y="304.5">参数、文件、清单、字典、修订</text>
-<rect class="box" x="674" y="337.5" width="218" height="72" rx="10"/>
+<rect class="box" x="674" y="337.5" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="369.0">工具</text>
 <text class="s" x="690" y="389.0">交付文件、软件、脚本、网关规则</text>
-<rect class="grp" x="918" y="40" width="250" height="400" rx="14"/>
-<text class="h" x="936" y="67">环境乙</text>
-<text class="s" x="1150" y="67" text-anchor="end">按环境隔离</text>
-<rect class="box" x="934" y="84.0" width="218" height="72" rx="10"/>
-<text class="t" x="950" y="115.5">资产</text>
-<text class="s" x="950" y="135.5">主机、拓扑、分组、进程、模型、区域</text>
-<rect class="box" x="934" y="168.5" width="218" height="72" rx="10"/>
-<text class="t" x="950" y="200.0">部署</text>
-<text class="s" x="950" y="220.0">模板修订、组件、堆栈、运行组</text>
-<rect class="box" x="934" y="253.0" width="218" height="72" rx="10"/>
-<text class="t" x="950" y="284.5">配置</text>
-<text class="s" x="950" y="304.5">参数、文件、清单、字典、修订</text>
-<rect class="box" x="934" y="337.5" width="218" height="72" rx="10"/>
-<text class="t" x="950" y="369.0">工具</text>
-<text class="s" x="950" y="389.0">交付文件、软件、脚本、网关规则</text>
 <path class="lh" d="M592 240 L658 240" marker-end="url(#h)"/>
 <rect class="core" x="32" y="468" width="560" height="64" rx="10"/>
-<text class="t" x="48" y="495.5">env_storages</text>
-<text class="s" x="48" y="515.5">在 public 里，记着每个环境对应哪个 schema（env_ 加摘要）</text>
+<text class="t" x="48" y="495.5">env_environments.id  →  environment_id</text>
+<text class="s" x="48" y="515.5">新建环境只登记编号。读写、业务唯一键和关联在环境内生效。</text>
 <rect class="box" x="658" y="468" width="510" height="64" rx="10"/>
 <text class="t" x="674" y="495.5">不在数据库里的</text>
 <text class="s" x="674" y="515.5">密钥文件、节点数据目录、软件仓库目录、外部对象存储</text>

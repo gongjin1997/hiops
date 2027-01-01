@@ -2,14 +2,15 @@ import { useState } from 'react'
 import { Button } from '@/kit'
 import { formatTime } from '@/lib/format'
 import type { DeployTemplate } from '../api'
-import { VersionSelect } from '../versions/VersionControls'
-import type { useVersions } from '../versions/requests'
-import { TemplatePicker, type TemplateChoice } from './TemplatePicker'
+import { VersionSelect, type VersionChoices } from '../versions/VersionControls'
+import { TemplatePicker } from './TemplatePicker'
+import type { TemplateChoice } from '../versions/requests'
 import M from './messages.json'
 
 export function StackTemplateCard({
   env,
   id,
+  kind,
   version,
   template,
   versions,
@@ -19,9 +20,10 @@ export function StackTemplateCard({
 }: {
   env: string
   id: string
+  kind?: TemplateChoice['kind']
   version?: string
   template?: DeployTemplate
-  versions: ReturnType<typeof useVersions>
+  versions: VersionChoices
   busy: boolean
   loading: boolean
   change: (choice: TemplateChoice) => void
@@ -47,7 +49,16 @@ export function StackTemplateCard({
               list={versions}
               version={version}
               disabled={busy || versions.isFetching}
-              onChange={(value) => change({ id, version: value })}
+              onChange={(value) =>
+                change({
+                  id,
+                  version: value,
+                  kind,
+                  revision: kind
+                    ? versions.data?.revision
+                    : versions.data?.items.find((v) => v.version === value)?.revision,
+                })
+              }
             />
           )}
           <Button
@@ -63,7 +74,8 @@ export function StackTemplateCard({
       {open && !busy && (
         <TemplatePicker
           env={env}
-          selected={{ id }}
+          groups
+          selected={{ id, kind }}
           close={() => setOpen(false)}
           apply={(choice) => {
             setOpen(false)

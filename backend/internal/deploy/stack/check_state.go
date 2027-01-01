@@ -45,7 +45,7 @@ func (b *OpsBinding) save(ctx context.Context, tx *sql.Tx, prior string) error {
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET ops_check=$2 WHERE id=$1 AND coalesce(ops_check->>'token','')=$3`, b.ID, string(raw), prior)
+	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET ops_check=$3 WHERE environment_id=$1 AND id=$2 AND coalesce(ops_check->>'token','')=$4`, b.Env, b.ID, string(raw), prior)
 	if err != nil {
 		return err
 	}

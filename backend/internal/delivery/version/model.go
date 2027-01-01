@@ -16,6 +16,7 @@ type ParamDefinition struct {
 	Key          string `json:"key"`
 	Scope        string `json:"scope" enum:"environment,service"`
 	Service      string `json:"service,omitempty"`
+	TargetKind   string `json:"targetKind,omitempty" enum:"host,container" label:"仅该部署目标使用"`
 	Type         string `json:"type" enum:"string,int,bool,port,host_list,secret,jdbc"`
 	Required     bool   `json:"required"`
 	DefaultValue string `json:"defaultValue,omitempty"`
@@ -32,8 +33,9 @@ func (p ParamDefinition) IsSensitive() bool {
 // CheckSpec defines a service health check shipped with a product version.
 type CheckSpec struct {
 	Name            string `json:"name"`
-	Kind            string `json:"kind"`      // "http", "tcp", "process", "script"
-	Execution       string `json:"execution"` // "platform" or "node"
+	Kind            string `json:"kind" enum:"http,tcp,process,script,workload,connection"`
+	Execution       string `json:"execution" enum:"platform,node"`
+	TargetKind      string `json:"targetKind,omitempty" enum:"host,container" label:"适用部署方式"`
 	Target          string `json:"target"`
 	ExpectedCode    int    `json:"expectedCode,omitempty"`
 	ExpectedContent string `json:"expectedContent,omitempty"`
@@ -67,7 +69,7 @@ func (p FailurePolicySpec) StepPolicy() execution.StepPolicy {
 type ScriptEntry struct {
 	Name    string   `json:"name"`
 	Service string   `json:"service"`
-	Action  string   `json:"action,omitempty"` // "install" (default), "upgrade", "rollback", "uninstall"
+	Action  string   `json:"action,omitempty"` // prepare 只由版本模板的准备步骤生成。
 	Type    string   `json:"type"`             // "shell", "sh", "python", "sql"
 	Path    string   `json:"path"`
 	Content string   `json:"-"`
@@ -83,23 +85,14 @@ type ArtifactEntry struct {
 	ServiceName    string `json:"service_name"`
 	Version        string `json:"version"`
 	Path           string `json:"path"`
-	Pathname       string `json:"pathname,omitempty"`
-	TagInfo        string `json:"tag_info,omitempty"`
 	ChecksumSHA256 string `json:"checksum_sha256"`
-	Size           int64  `json:"size,omitempty"`
-
-	Transferred bool `json:"transferred,omitempty"`
+	Size           int64  `json:"size"`
 }
 
-// ConnectionSpec declares a named external/database connection in Manifest v2 (B15).
-// Services reference it by name via ServiceSpec.Connection so precheck, sqlTool, and
-// service checks resolve parameter keys dynamically instead of hardcoding DB_*.
+// ConnectionSpec identifies the named database needed by the product.
 type ConnectionSpec struct {
-	Name          string `json:"name"`
-	Type          string `json:"type"` // e.g. "postgres"
-	URLParam      string `json:"urlParam"`
-	UserParam     string `json:"userParam,omitempty"`
-	PasswordParam string `json:"passwordParam,omitempty"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // ServiceSpec describes one service in a product version.
@@ -108,7 +101,7 @@ type ServiceSpec struct {
 	App                  string            `json:"app"`
 	Tier                 string            `json:"tier"` // M1, M2, M3
 	DependsOn            []string          `json:"dependsOn,omitempty"`
-	DeployMode           string            `json:"deployMode" enum:"template,release,container,none"`
+	DeployMode           string            `json:"deployMode" enum:"host,database,container,dual,none"`
 	TemplateRef          string            `json:"templateRef"`
 	TemplateDoc          json.RawMessage   `json:"-"`
 	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`
@@ -182,11 +175,11 @@ type ProductVersionListItem struct {
 	Deployment     *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
 }
 
-// VersionDeployment contains only positive evidence for this environment.
-// A missing ledger entry or run is not an assertion of non-deployment.
+// VersionDeployment reports the visible running services. A missing flag
+// means the caller could not inspect the in-progress executions.
 type VersionDeployment struct {
-	DeployedServiceCount int64 `json:"deployedServiceCount,omitempty" label:"现网已部署服务数" minimum:"1" desc:"按本版本现网服务去重，证据缺失时省略"`
-	Deploying            bool  `json:"deploying,omitempty" label:"部署中" desc:"仅有权且有在途交付执行时返回 true"`
+	DeployedServiceCount int64 `json:"deployedServiceCount" required:"true" label:"现网运行服务数" minimum:"0" desc:"按本环境运行副本数大于零的本版本服务去重"`
+	Deploying            *bool `json:"deploying,omitempty" label:"部署中" desc:"有执行记录读权限时返回是否有正在部署的计划项"`
 }
 
 type ProductVersionList struct {
@@ -207,32 +200,25 @@ type ProductVersion struct {
 	SignedVerified bool     `json:"signedVerified"`
 	SignatureAlg   string   `json:"signatureAlgorithm,omitempty"`
 
-	CreatedBy   string            `json:"createdBy"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	DisabledAt  *time.Time        `json:"disabledAt,omitempty"`
-	DisabledBy  string            `json:"disabledBy,omitempty"`
-	Connections []ConnectionSpec  `json:"connections,omitempty"`
-	Services    []ServiceSpec     `json:"services,omitempty"`
-	Parameters  []ParamDefinition `json:"parameters,omitempty"`
-	Scripts     []ScriptEntry     `json:"scripts,omitempty"`
-	Artifacts   []ArtifactEntry   `json:"artifacts,omitempty"`
-	Files       []VersionFile     `json:"files,omitempty"`
-	Notice      string            `json:"notice,omitempty"`
+	CreatedBy   string                     `json:"createdBy"`
+	CreatedAt   time.Time                  `json:"createdAt"`
+	DisabledAt  *time.Time                 `json:"disabledAt,omitempty"`
+	DisabledBy  string                     `json:"disabledBy,omitempty"`
+	Connections []ConnectionSpec           `json:"connections,omitempty"`
+	Services    []ServiceSpec              `json:"services,omitempty"`
+	Templates   map[string]TemplateSummary `json:"templates,omitempty" label:"按服务名列出产品模板与启用步骤"`
+	Parameters  []ParamDefinition          `json:"parameters,omitempty"`
+	Scripts     []ScriptEntry              `json:"scripts,omitempty"`
+	Artifacts   []ArtifactEntry            `json:"artifacts,omitempty"`
+	Files       []VersionFile              `json:"files,omitempty"`
+	Notice      string                     `json:"notice,omitempty"`
 }
 
-// ImportScriptRegistration binds first registration to one authorized environment.
-// The identity is supplied by the operator, never by the shared manifest.
-type ImportScriptRegistration struct {
-	EnvironmentID string `json:"environmentId" label:"登记环境" required:"true"`
-	ExecuteUser   string `json:"executeUser" label:"执行账号" required:"true" maxLength:"32"`
-}
-
-// ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.
+// ImportRequest 引入清单文件或按服务组织的产品版本目录。
 type ImportRequest struct {
-	ScriptRegistration *ImportScriptRegistration `json:"scriptRegistration,omitempty" label:"指定单环境首次登记"`
-	ManifestRelPath    string                    `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
-	PublicKeyBase64    string                    `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
-	RequireSignature   bool                      `json:"requireSignature,omitempty" label:"强制校验签名"`
+	SourcePath       string `json:"sourcePath" label:"交付目录或清单" desc:"相对于交付源目录，例如 orders/1.0.0 或 orders/1.0.0/manifest-v2.json" required:"true" maxLength:"512"`
+	PublicKeyBase64  string `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"` // Optional Ed25519 public key (Decision D3)
+	RequireSignature bool   `json:"requireSignature,omitempty" label:"强制校验签名"`
 }
 
 // VersionScriptStatus describes environment script registration state for one script in a version.
@@ -262,15 +248,13 @@ type VersionScriptsView struct {
 	Items         []VersionScriptStatus `json:"items" required:"true"`
 }
 
-// RegisterVersionScriptsRequest registers version scripts (Z5). SyncOnly
-// retries bundled templates and manifests without changing registration.
+// RegisterVersionScriptsRequest 在所选环境登记本版本的脚本。
 type RegisterVersionScriptsRequest struct {
-	SyncOnly    bool   `json:"syncOnly,omitempty" label:"仅重试模板和清单同步"`
 	Comment     string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 	ExecuteUser string `json:"executeUser,omitempty" label:"执行账号" maxLength:"32"`
 }
 
-// RegisterArtifactsRequest registers a product version's transferred artifacts into an environment's software repository.
+// RegisterArtifactsRequest registers a ready product version's packages into an environment's software repository.
 type RegisterArtifactsRequest struct {
 	Comment string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 }
@@ -313,17 +297,18 @@ type ServiceFieldDiff struct {
 
 // ServiceComponentDigests holds per-component SHA-256 digests of one service within a product version (B14).
 type ServiceComponentDigests struct {
-	DeployMode              string
-	TemplateDigest          string
-	SQLVersion              string
-	SQLDigest               string
-	SQLRollbackDigest       string
-	ContainerManifestDigest string
-	ArtifactsDigest         string
-	ScriptsDigest           string
-	ChecksDigest            string
-	DefaultSpecDigest       string
-	Combined                string
+	DeployMode                  string
+	TemplateDigest              string
+	SQLVersion                  string
+	SQLDigest                   string
+	SQLRollbackDigest           string
+	ContainerManifestDigest     string
+	ArtifactsDigest             string
+	ScriptsDigest               string
+	ChecksDigest                string
+	DefaultSpecDigest           string
+	Combined                    string
+	hostChecks, containerChecks string
 }
 
 // ServiceDiffItem describes how one service differs between two versions.

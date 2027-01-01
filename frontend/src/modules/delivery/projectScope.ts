@@ -1,33 +1,46 @@
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { useState } from 'react'
 import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
-import {
-  deliveryKeys,
-  generateProjectPlan,
-  updateProjectConfig,
-  type DeliveryProject,
-  type PlanItem,
-} from './api'
+import { deliveryKeys, generateProjectPlan, updateProjectConfig, type DeliveryProject } from './api'
 import { useProjectAction } from './projectActions'
 import L from './planMessages.json'
 
-type Edge = Pick<PlanItem, 'serviceName' | 'dependsOn'>
+type Candidate = { name: string; dependsOn?: string[] }
+export type Dependency = NonNullable<DeliveryProject['outsideDependencies']>[number]
 
-// 同一服务可能有多个目标。以本次工程的完整计划核对依赖，不使用当前页、搜索结果或展示层级。
-export function outsideDependencies(rows: Edge[]) {
-  const names = new Set(rows.map((row) => row.serviceName))
-  const missing = new Map<string, Set<string>>()
-  for (const row of rows) {
-    for (const dep of row.dependsOn ?? []) {
-      if (!dep || names.has(dep)) continue
-      const group = missing.get(row.serviceName) ?? new Set<string>()
-      group.add(dep)
-      missing.set(row.serviceName, group)
+// 未保存的范围只预览直接依赖，补齐时才沿清单逐层展开，遇到台账已有的服务就停止。
+export function draftDependencies(
+  services: Candidate[],
+  selected: Set<string>,
+  existing: Set<string>,
+) {
+  const edges = new Map(services.map((s) => [s.name, s.dependsOn]))
+  const required = new Map<string, Required<Dependency>>()
+  for (const name of selected) {
+    for (const dep of edges.get(name) ?? []) {
+      if (selected.has(dep)) continue
+      const item = required.get(dep) ?? {
+        serviceName: dep,
+        inInventory: existing.has(dep),
+        requiredBy: [] as string[],
+      }
+      if (!item.requiredBy.includes(name)) item.requiredBy.push(name)
+      required.set(dep, item)
     }
   }
-  return Array.from(missing, ([name, deps]) => ({ name, deps: [...deps] }))
+  function include() {
+    const names = new Set(selected)
+    for (const name of names) {
+      for (const dep of edges.get(name) ?? []) {
+        if (!existing.has(dep) && edges.has(dep)) names.add(dep)
+      }
+    }
+    return names
+  }
+  return { checks: [...required.values()], include }
 }
 
 type ScopeChoice = {
@@ -58,12 +71,16 @@ function matchesScope(choice: ScopeChoice, project: DeliveryProject) {
 }
 
 // 未指定范围默认全选。明确取消全部时保留空草稿，不能提交或生成计划。
-// 服务范围和强制重装共用一份草稿，切换步骤时两处生成计划入口都要检查。
+// 服务范围和强制重装共用一份草稿，切换步骤时保留未提交的选择。
 export function useProjectScope(env: string, id: string, updatedAt?: string, item?: string) {
   const client = useQueryClient()
   const [draft, setDraft] = useState<ScopeChoice | null>(null)
   const [issue, setIssue] = useState('')
-  const invalidate = [deliveryKeys.prechecks(env, id), deliveryKeys.projects(env)]
+  const invalidate = [
+    deliveryKeys.prechecks(env, id),
+    deliveryKeys.projects(env),
+    ...manifestInvalidations(env),
+  ]
   const save = useProjectAction(
     env,
     id,
@@ -73,7 +90,8 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
   const generate = useProjectAction(
     env,
     id,
-    () => generateProjectPlan(env, id, { expectedProjectUpdatedAt: updatedAt || undefined }),
+    (expectedProjectUpdatedAt: string | undefined) =>
+      generateProjectPlan(env, id, { expectedProjectUpdatedAt }),
     {
       invalidate,
       success: msg.delivery.detail.actionDone.plan,
@@ -139,8 +157,10 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
             ? L.saveFirst
             : L.emptySelection),
     error: stale || !!issue || draft?.selectedServices.length === 0,
-    plan: () => {
-      if (!blocked) generate.mutate()
+    plan: (onSuccess: () => void, waitForResult = false) => {
+      if (blocked) return
+      if (waitForResult) return generate.mutateAsync(revision, { onSuccess })
+      generate.mutate(revision, { onSuccess })
     },
   }
 }

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { configChangeKeys } from '@/lib/query/config'
 import type { ResolutionInput, StackRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useConfirm } from '@/kit'
@@ -21,7 +22,8 @@ export function useStackActions(env: string, rows: readonly Row[] | undefined) {
   const act = useAction(
     ({ id, action, body }: Request) => executeStackAction(env, id, action, body),
     {
-      invalidate: (_, { id }) => [
+      invalidate: (result, { id }) => [
+        ...(result.configChanges?.changed ? configChangeKeys(env) : []),
         appsKeys.records(env),
         appsKeys.stack(env, id),
         appsKeys.stackLogs(env, id),

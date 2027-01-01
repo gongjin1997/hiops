@@ -67,7 +67,7 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
 			{
-				ScriptID:    "scr-approved",
+				ScriptRevision: 1, ScriptID: "scr-approved",
 				ScriptName:  "hello-script",
 				Environment: "prod",
 				ExecuteUser: currentUser.Username,
@@ -156,13 +156,12 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	mu.Unlock()
 
 	work := &agentproto.OperationWork{
-		Kind:         "runscript",
-		Environment:  "prod",
-		User:         currentUser.Username,
-		ScriptType:   "shell",
-		ScriptDigest: digest,
-		Parameters:   map[string]string{"TARGET": "web-01"},
-		Timeout:      10,
+		Kind:          "runscript",
+		Environment:   "prod",
+		User:          currentUser.Username,
+		ScriptBinding: agentproto.BindScript("scr-approved", 1, "shell", digest),
+		Parameters:    map[string]string{"TARGET": "web-01"},
+		Timeout:       10,
 	}
 	out, err := a.RunRegisteredOperationForTest(context.Background(), work)
 	if err != nil {
@@ -225,12 +224,11 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	}
 
 	work := &agentproto.OperationWork{
-		Kind:         "runscript",
-		Environment:  "prod",
-		User:         currentUser.Username,
-		ScriptType:   "shell",
-		ScriptDigest: digest,
-		Timeout:      10,
+		Kind:          "runscript",
+		Environment:   "prod",
+		User:          currentUser.Username,
+		ScriptBinding: agentproto.BindScript("s1", 1, "shell", digest),
+		Timeout:       10,
 	}
 
 	// 1. Unsigned local cache file must be rejected.
@@ -242,7 +240,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		Revision:   1,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptID: "s1", ScriptName: "ok", ScriptType: "shell", Digest: digest, Content: scriptBody},
+			{ScriptRevision: 1, ScriptID: "s1", ScriptName: "ok", ScriptType: "shell", Digest: digest, Content: scriptBody},
 		},
 		Signature: "",
 	}
@@ -330,12 +328,11 @@ func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 	digest := agentproto.ScriptContentDigest(scriptBody)
 
 	work := &agentproto.OperationWork{
-		Kind:         "runscript",
-		Environment:  "prod",
-		User:         currentUser.Username,
-		ScriptType:   "shell",
-		ScriptDigest: digest,
-		Timeout:      10,
+		Kind:          "runscript",
+		Environment:   "prod",
+		User:          currentUser.Username,
+		ScriptBinding: agentproto.BindScript("removed", 1, "shell", digest),
+		Timeout:       10,
 	}
 
 	// The platform revoked the script. The node refuses it and says so.
@@ -416,9 +413,7 @@ func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 	}
 }
 
-// The same content may be registered for one account and for any account.
-// The node runs the row for exactly the requested account and refuses only
-// when two rows fit equally well. The parameter rules tell the rows apart.
+// 账号、参数规则不同的脚本内容可以相同。只执行作业选中的登记。
 func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	currentUser, err := user.Current()
 	if err != nil {
@@ -431,7 +426,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	other := "#!/bin/sh\necho two-accounts\n"
 	otherDigest := agentproto.ScriptContentDigest(other)
 	row := func(id, account, content string, params map[string]string) agentproto.SignedScriptEntry {
-		return agentproto.SignedScriptEntry{ScriptID: id, ScriptName: id, Environment: "prod",
+		return agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: id, ScriptName: id, Environment: "prod",
 			ExecuteUser: account, ScriptType: "shell", Digest: agentproto.ScriptContentDigest(content), Content: content, Parameters: params}
 	}
 	bundle := agentproto.SignedScriptRegistry{
@@ -467,18 +462,28 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	if err := a.SyncScriptRegistry(context.Background()); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
-	run := func(account, digest string, params map[string]string) (string, error) {
-		return a.RunRegisteredOperationForTest(context.Background(), &agentproto.OperationWork{Kind: "runscript", Environment: "prod",
-			User: account, ScriptType: "shell", ScriptDigest: digest, Parameters: params, Timeout: 10})
+	run := func(id, account, digest string, rev int64, params map[string]string) (string, error) {
+		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Environment: "prod",
+			User: account, ScriptBinding: agentproto.BindScript(id, rev, "shell", digest), Parameters: params, Timeout: 10})
 	}
-	if out, err := run(currentUser.Username, digest, map[string]string{"MODE": "named"}); err != nil || out != "same:named" {
-		t.Fatalf("row for the requested account not chosen: %q %v", out, err)
+	if out, err := run("for-account", currentUser.Username, digest, 1, map[string]string{"MODE": "named"}); err != nil || out != "same:named" {
+		t.Fatalf("named registration: %q %v", out, err)
 	}
-	if out, err := run("", digest, nil); err != nil || out != "same:none" {
-		t.Fatalf("row for any account not chosen: %q %v", out, err)
+	for _, user := range []string{"", currentUser.Username} {
+		if out, err := run("for-any", user, digest, 1, nil); err != nil || out != "same:none" {
+			t.Fatalf("unbound registration for %q: %q %v", user, out, err)
+		}
 	}
-	if _, err := run("", otherDigest, nil); err == nil || !strings.Contains(err.Error(), "多个执行账号") {
-		t.Fatalf("two equally fitting accounts not refused: %v", err)
+	for _, tc := range []struct {
+		id, user, digest string
+		revision         int64
+	}{
+		{"", currentUser.Username, digest, 1}, {"missing", currentUser.Username, digest, 1},
+		{"for-any", currentUser.Username, digest, 2}, {"for-account", "other", digest, 1},
+		{"for-any", "", otherDigest, 1}, {"first-account", "", otherDigest, 1},
+	} {
+		if _, err := run(tc.id, tc.user, tc.digest, tc.revision, nil); err == nil {
+			t.Fatalf("ran a different registration for %q", tc.id)
+		}
 	}
-	t.Log("same content for one account and any account: each request runs its own row; two named accounts with no account requested refused")
 }

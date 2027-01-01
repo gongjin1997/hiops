@@ -5,15 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"hiops/internal/agent"
-	"hiops/internal/agent/transport"
-	"hiops/internal/testkit"
-	"sync/atomic"
-
-	"hiops/internal/deploy/apicall"
-	"hiops/internal/observe"
-
-	delivwire "hiops/internal/delivery/wire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +12,16 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
+	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/observe"
+	"hiops/internal/testkit"
 )
 
 // A release-mode service whose bound release cannot be registered fails with the release's own
@@ -69,8 +68,7 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -90,8 +88,8 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	sum := sha256.Sum256([]byte(scriptContent))
 	scriptDigest := hex.EncodeToString(sum[:])
 
-	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,grade,created_by,created_date,approved_by,approved_at)
- VALUES('chk-script-1','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,grade,created_by,created_date,approved_by,approved_at)
+ VALUES('main','chk-script-1','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
 
@@ -202,8 +200,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -220,7 +217,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
  VALUES($1,'main',$2,'127.0.0.1',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
-	testkit.SeedHost(t, mainEnvDB(t, s), bareHost, "10.33.0.20")
+	testkit.SeedHost(t, s.DB, "main", bareHost, "10.33.0.20")
 
 	agentRoot := t.TempDir()
 	if err := os.Chmod(agentRoot, 0700); err != nil {
@@ -329,11 +326,11 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	// 3. An approved script check queues the host with an agent and fails the other one at once.
 	scriptBody := "#!/bin/sh\necho mix-script-ok\n"
 	scriptDigest := releaseHash([]byte(scriptBody))
-	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
- VALUES('mix-chk-script','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, scriptBody, scriptDigest); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
+ VALUES('main','mix-chk-script','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, scriptBody, scriptDigest); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,15 +340,15 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		ID: "chk-mix-script", Name: "混合脚本检查", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode, TimeoutSeconds: 15,
 		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, bareHost}},
 	}
-	targets, err := s.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts)
+	targets, err := s.ObserveService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts)
 	if err != nil {
 		t.Fatalf("resolveNodeCheckTargets failed: %v", err)
 	}
-	spec, err := s.EngineeringService().BuildServiceCheckWork(ctx, tx, scriptDef)
+	spec, err := s.ObserveService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
 	if err != nil {
 		t.Fatalf("buildServiceCheckWork failed: %v", err)
 	}
-	dispatched, immediate, err := s.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
+	dispatched, immediate, err := s.ObserveService().DispatchNodeServiceCheckTx(ctx, tx, "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
 	if err != nil {
 		t.Fatalf("dispatchNodeServiceCheckTx failed: %v", err)
 	}
@@ -359,7 +356,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		t.Fatalf("expected 1 queued job and 1 immediate failure, got dispatched=%+v immediate=%+v", dispatched, immediate)
 	}
 	var queued string
-	if err := tx.QueryRow(`SELECT string_agg(node_name,',') FROM ops_job_targets WHERE job=$1`, dispatched[0].JobID).Scan(&queued); err != nil {
+	if err := tx.QueryRow(`SELECT node_name FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job WHERE t.id=$1 AND t.environment_id='main' AND j.kind='check'`, dispatched[0].ID).Scan(&queued); err != nil {
 		t.Fatal(err)
 	}
 	if queued != agentHost {

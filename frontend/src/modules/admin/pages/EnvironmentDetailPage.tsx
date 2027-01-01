@@ -2,24 +2,26 @@
 import { useState } from 'react'
 import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'
-import { useMe, useNavigation, usePermissions } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from '@/lib/env'
 import { labelOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
-import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from '../api'
+import { useClusterSummary } from '@/lib/env/manifestCluster'
+import { useSystemEnvironment, type SystemEnvironment } from '../api'
 import {
   EnvApiCallSection,
   EnvDeliveryFilesSection,
   EnvK8sSection,
   clusterStatus,
 } from '../sections/EnvApiK8sFilesSection'
-import { useFilesAccess, type FilesAccess } from '../deliveryFiles/access'
+import { useSettingsAccess, type SettingsAccess, type SettingsArea } from '@/lib/env/settingsAccess'
 import Files from '../deliveryFiles/messages.json'
-import { useClusterAccess, useClusterQuery, type ClusterAccess } from '../cluster/access'
-import { cluster as KC } from '../integrationMessages.json'
-import { EnvDatabaseSection, type DatabaseAccess } from '../sections/EnvDatabaseSection'
-import D from '../databaseMessages.json'
+import { useClusterQuery } from '@/domain/Cluster/access'
+import KC from '@/domain/Cluster/messages.json'
+import { useDatabaseAccess, type DatabaseAccess } from '@/domain/DatabaseSelect/access'
+import { EnvDatabaseSection } from '../sections/EnvDatabaseSection'
+import D from '@/domain/DatabaseSelect/databaseMessages.json'
 import { CollectionDirectories } from '../fileStores/CollectionDirectories'
 import { CollectionStorage } from '../fileStores/CollectionStorage'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
@@ -63,85 +65,59 @@ const SECTIONS = [
 
 type EnvSection = (typeof SECTIONS)[number]
 
-export function EnvironmentFilesPage() {
+export function EnvironmentSettingsPage({ area }: { area: SettingsArea }) {
   const { id = '' } = useParams()
-  const { access, loading, failure } = useFilesAccess(id)
+  const { access, loading, failure } = useSettingsAccess(id, area)
   if (loading) return <PageLoading split />
-  if (failure)
-    return (
-      <Panel padding="none">
-        <ErrorState error={null} onRetry={() => void failure.refetch()} />
-      </Panel>
-    )
   if (!access)
     return (
       <Panel padding="none">
-        <ForbiddenState description={Files.denied} />
+        {failure ? (
+          <ErrorState error={null} onRetry={() => void failure.refetch()} />
+        ) : (
+          <ForbiddenState description={area === 'k8s' ? KC.denied : Files.denied} />
+        )}
       </Panel>
     )
-  return access.platform ? (
-    <EnvironmentDetailPage key={access.key} files={access} />
-  ) : (
-    <MemberFiles key={access.key} access={access} />
-  )
-}
-
-function MemberFiles({ access }: { access: FilesAccess }) {
-  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.files }])
+  if (area === 'k8s') return <ClusterPage key={access.key} access={access} />
+  if (access.platform) return <EnvironmentDetailPage key={access.key} files={access} />
   return (
-    <Panel padding="none">
+    <MemberPanel key={access.key} access={access} area={area}>
       <EnvDeliveryFilesSection access={access} />
-    </Panel>
+    </MemberPanel>
   )
 }
 
-export function EnvironmentClusterPage() {
-  const { id = '' } = useParams()
-  const { loading, failure, access } = useClusterAccess(id)
-  if (loading) return <PageLoading split />
-  if (failure)
-    return (
-      <Panel padding="none">
-        <ErrorState error={null} onRetry={() => void failure.refetch()} />
-      </Panel>
-    )
-  if (!access)
-    return (
-      <Panel padding="none">
-        <ForbiddenState description={KC.denied} />
-      </Panel>
-    )
-  return <ClusterPage key={access.key} access={access} />
-}
-
-function ClusterPage({ access }: { access: ClusterAccess }) {
+function ClusterPage({ access }: { access: SettingsAccess }) {
   const query = useClusterQuery(access)
   if (access.platform) return <EnvironmentDetailPage clusterPage={{ access, query }} />
-  return <MemberCluster access={access} query={query} />
+  return (
+    <MemberPanel area="k8s" access={access}>
+      <EnvK8sSection access={access} query={query} />
+    </MemberPanel>
+  )
 }
 
-type ClusterProps = { access: ClusterAccess; query: ReturnType<typeof useClusterQuery> }
+type ClusterProps = { access: SettingsAccess; query: ReturnType<typeof useClusterQuery> }
 
-function MemberCluster({ access, query }: ClusterProps) {
-  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.k8s }])
-  return (
-    <Panel padding="none">
-      <EnvK8sSection access={access} query={query} />
-    </Panel>
-  )
+function MemberPanel({
+  access,
+  area,
+  children,
+}: {
+  access: SettingsAccess
+  area: SettingsArea
+  children: React.ReactNode
+}) {
+  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections[area] }])
+  return <Panel padding="none">{children}</Panel>
 }
 
 // 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
 export function EnvironmentDatabasePage() {
   const { id = '' } = useParams()
-  const nav = useNavigation(id)
-  const me = useMe()
-  const envs = useEnvironments()
-  const perms = nav.data?.permissions ?? []
-  const actor = me.data?.user.id
-  const env = envs.data?.find((item) => item.id === id)
-  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageLoading split />
-  const failure = [nav, me, envs].find((q) => q.error)
+  const { loading, failure, access, platform, env } = useDatabaseAccess(id)
+  if (loading) return <PageLoading split />
   if (failure)
     return (
       <Panel padding="none">
@@ -152,17 +128,15 @@ export function EnvironmentDatabasePage() {
         />
       </Panel>
     )
-  if (!actor || !id || nav.data?.environmentId !== id || !perms.includes('env.settings:read')) {
+  if (!access) {
     return (
       <Panel padding="none">
         <ForbiddenState description={D.noPermission} />
       </Panel>
     )
   }
-  const access = { actor, write: perms.includes('env.settings:write') }
-  const key = JSON.stringify([actor, id, access.write])
-  if (perms.includes('system.environment:read'))
-    return <EnvironmentDetailPage key={key} database={access} />
+  const key = JSON.stringify([access.actor, id, access.write])
+  if (platform) return <EnvironmentDetailPage key={key} database={access} />
   if (!env)
     return (
       <Panel padding="none">
@@ -214,7 +188,7 @@ export function EnvironmentDetailPage({
   files,
   section: fixed,
 }: {
-  files?: FilesAccess
+  files?: SettingsAccess
   clusterPage?: ClusterProps
   database?: DatabaseAccess
   section?: EnvSection
@@ -222,10 +196,7 @@ export function EnvironmentDetailPage({
   const { id = '', section = fixed ?? 'basic' } = useParams()
   const envQuery = useSystemEnvironment(id)
   const env = envQuery.data
-  const overview = useEnvIntegration(
-    !clusterPage && env && !envQuery.error ? env.id : '',
-    'k8s_cluster',
-  )
+  const overview = useClusterSummary(!clusterPage && env && !envQuery.error ? env.id : '')
   const cluster = clusterPage?.query ?? overview
   const settings = usePermissions(id)
   const known = SECTIONS.includes(section as EnvSection)

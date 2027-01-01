@@ -20,7 +20,7 @@ func readSavedValues(t *testing.T, h *sampleproduct.ClusterHarness, product stri
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	return h.Server.Sites.LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product)
+	return h.Server.Sites.LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product, nil)
 }
 
 func sitePlanInput(product string) site.SavePlanRequest {
@@ -44,8 +44,6 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(part.name, func(t *testing.T) {
 			svc := *h.Server.Sites
-			calls := 0
-			svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 			req := sitePlanInput(part.name)
 			if part.table != "" {
 				defer testkit.SkipWrite(t, h.DB, "INSERT", part.table, part.condition)()
@@ -60,13 +58,13 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 			if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2)+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2)+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2))+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product=$2)+
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`,
 				h.EnvID, req.Product).Scan(&remaining); err != nil {
 				t.Fatal(err)
 			}
-			if saveErr == nil || got.EnvID != "" || remaining != 0 || calls != 0 {
-				t.Fatalf("incomplete save: err=%v remaining=%d callbacks=%d", saveErr, remaining, calls)
+			if saveErr == nil || got.EnvID != "" || remaining != 0 {
+				t.Fatalf("incomplete save: err=%v remaining=%d", saveErr, remaining)
 			}
 		})
 	}
@@ -99,19 +97,17 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	}
 	// Model another edit immediately after commit and a different one
 	// between the reader's bindings and parameters queries.
-	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) {
-		write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE environment_id=$1 AND product=$2")
-	}
 	saved, err := svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user")
 	if err != nil || len(saved.Bindings) != 1 || saved.Bindings[0].Replicas != 2 || len(saved.Bindings[0].TargetHosts()) != 2 {
 		t.Errorf("save returned another writer's binding: err=%v bindings=%v", err, saved.Bindings)
 	}
+	write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE environment_id=$1 AND product=$2")
 	saving = false
-	view, err := svc.GetSitePlan(ctx, h.EnvID, req.Product, "")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: req.Product, VersionID: ""})
 	if err != nil || len(view.Bindings) != 1 || view.Bindings[0].Replicas != 9 || len(view.Parameters) != 1 || view.Parameters[0].Value != "8080" {
 		t.Errorf("mixed read: err=%v bindings=%v params=%v", err, view.Bindings, view.Parameters)
 	}
-	latest, err := svc.GetSitePlan(ctx, h.EnvID, req.Product, "")
+	latest, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: req.Product, VersionID: ""})
 	if err != nil || len(latest.Parameters) != 1 || latest.Parameters[0].Value != "9090" {
 		t.Fatalf("latest committed update missing: %v", err)
 	}
@@ -150,7 +146,7 @@ func TestSitePlanProductScopePostgres(t *testing.T) {
 			t.Errorf("unscoped or ambiguous query %q returned %d", query, resp.StatusCode)
 		}
 	}
-	if _, err := h.Server.Sites.GetSitePlan(t.Context(), h.EnvID, "", ""); err == nil {
+	if _, err := h.Server.Sites.GetSitePlan(t.Context(), h.EnvID, site.PlanSelection{Product: "", VersionID: ""}); err == nil {
 		t.Error("read mixed products")
 	}
 	for _, query := range []string{"?product=app", "?versionId=next", "?product=app&versionId=next"} {
@@ -171,7 +167,7 @@ func TestSitePlanProductScopePostgres(t *testing.T) {
 	if _, err = lock.ExecContext(ctx, "LOCK TABLE config_certificates IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.Server.Sites.GetSitePlan(ctx, h.EnvID, "app", "next"); err != nil {
+	if _, err = h.Server.Sites.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "app", VersionID: "next"}); err != nil {
 		t.Errorf("site plan read certificates: %v", err)
 	}
 	if err := lock.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
@@ -238,7 +234,7 @@ func TestSitePlanVersionInputsPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	view, err := svc.GetSitePlan(ctx, h.EnvID, "", "next")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "", VersionID: "next"})
 	if err != nil || view.Product != "app" || len(view.ValidationErrors) != 1 {
 		t.Fatalf("planning projection lost version requirements: product=%q validation=%d err=%v", view.Product, len(view.ValidationErrors), err)
 	}
@@ -336,7 +332,7 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 		}
 		t.Error("missing protected entry")
 	}
-	view, err := svc.GetSitePlan(ctx, h.EnvID, "app", "next")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "app", VersionID: "next"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +376,7 @@ func TestSitePlanProtectedInputPostgres(t *testing.T) {
  VALUES('p',$1,'example','environment','LOGIN',true,'unsealed-input')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
-	view, err := svc.GetSitePlan(ctx, h.EnvID, product, "")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: product, VersionID: ""})
 	if err != nil || len(view.Parameters) != 1 || view.Parameters[0].Value != "" || !view.Parameters[0].Sensitive || len(view.ValidationErrors) != 1 {
 		t.Errorf("invalid protected value must be masked with a repair notice (err=%v)", err)
 	}
@@ -392,7 +388,7 @@ func TestSitePlanProtectedInputPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, product, nil); err == nil {
+	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, product, nil, nil); err == nil {
 		t.Error("snapshot accepted an invalid protected value")
 	}
 	req := site.SavePlanRequest{Product: product, Parameters: []site.ParamValueInput{{Key: "LOGIN", Value: "fresh-input"}}}
@@ -401,5 +397,84 @@ func TestSitePlanProtectedInputPostgres(t *testing.T) {
 	}
 	if values, err := readSavedValues(t, h, product); err != nil || values["environment||LOGIN"] != "fresh-input" {
 		t.Error("replacing an invalid value did not restore normal reads")
+	}
+}
+
+func TestSitePlanWithinProjectPostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	ctx := t.Context()
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest,default_replicas,default_spec)
+ VALUES('s-api','next','api','dual','api.yaml',3,'{"cpu":"200m"}'),('s-sql','next','sql','database','',1,'{}');
+ INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ SELECT 'api-file','next','api','container_manifest','api.yaml',encode(sha256(convert_to(content,'UTF8')),'hex'),content
+ FROM (VALUES (E'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n')) f(content);
+ INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,required,default_value)
+ VALUES('prod','next','service','api','PROD_USER','secret',true,'hidden-default'),
+ ('excluded','next','service','sql','DB_ONLY','string',true,'')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status,selected_services)
+ VALUES('demo',$1,'demo','app','deploy','next','2','draft',ARRAY['api'])`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	url := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	var v site.SitePlanView
+	h.API("GET", url+"?versionId=next&projectId=demo", nil, 200, &v)
+	if len(v.Services) != 1 || v.Services[0].Name != "api" || v.Services[0].TargetKind != "host" || !v.Services[0].Selectable || v.Services[0].DefaultSpec["cpu"] != "200m" ||
+		len(v.ValidationErrors) != 1 || len(v.Definitions) != 2 || !v.Definitions[1].HasDefault || v.Definitions[1].DefaultValue != "" || v.ProjectID != "demo" {
+		t.Fatal("wrong services, validation or default protection in project view")
+	}
+	for _, query := range []string{"versionId=next&projectId=unknown", "versionId=shared&projectId=demo", "versionId=next&projectId=demo&product=other-product"} {
+		h.API("GET", url+"?"+query, nil, 404, nil)
+	}
+	req := site.SavePlanRequest{ProjectID: "demo", Product: "app", VersionID: "next", Bindings: []site.ServiceBinding{{ServiceName: "api", TargetKind: "container", Replicas: 4}}, Parameters: []site.ParamValueInput{{Key: "PORT", Value: "8090"}}}
+	v = site.SitePlanView{}
+	h.API("PUT", url, req, 200, &v)
+	if len(v.ValidationErrors) != 0 || len(v.Services) != 1 || v.Services[0].TargetKind != "container" || v.Services[0].ContainerManifest != "api.yaml" || v.Bindings[0].Replicas != 4 {
+		t.Fatalf("save lost project scope services=%+v issues=%v bindings=%d", v.Services, v.ValidationErrors, len(v.Bindings))
+	}
+	req.Parameters = []site.ParamValueInput{{Key: "DB_ONLY", Scope: "service", Service: "sql", Value: "never"}}
+	h.API("PUT", url, req, 422, nil)
+	req.Parameters = nil
+	req.Bindings[0].ServiceName = "sql"
+	h.API("PUT", url, req, 422, nil)
+	if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id='demo'"); err != nil {
+		t.Fatal(err)
+	}
+	req.Bindings[0].ServiceName = "api"
+	h.API("PUT", url, req, 409, nil)
+	read := func() site.ParameterSnapshotView {
+		t.Helper()
+		var frozen site.SitePlanView
+		h.API("GET", url+"?versionId=next&projectId=demo", nil, 200, &frozen)
+		if frozen.ProjectID != "demo" || frozen.Product != "app" || frozen.Snapshot == nil || len(frozen.Bindings)+len(frozen.Services)+len(frozen.Definitions)+len(frozen.Parameters)+len(frozen.Suggestions) != 0 {
+			t.Fatal("project snapshot mixed with current planning")
+		}
+		return *frozen.Snapshot
+	}
+	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {
+		t.Fatal("no execution must not use current parameters")
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+      VALUES ('saved','demo','digest','sealed','[{"scope":"environment","key":"PORT","value":"8030"},
+      {"scope":"service","serviceName":"api","key":"PROD_USER","value":"hide-me"},
+      {"scope":"service","serviceName":"sql","key":"DB_ONLY","value":"not-in-plan"}]');
+      UPDATE delivery_v2_projects SET param_snapshot_id='saved' WHERE id='demo';
+      UPDATE delivery_product_versions SET disabled_at=now() WHERE id='next'`); err != nil {
+		t.Fatal(err)
+	}
+	saved := read()
+	if saved.ID != "saved" || len(saved.Entries) != 2 || saved.Entries[0].Value != "8030" || saved.Entries[1].Value != "已设置" || !saved.Entries[1].Sensitive {
+		t.Fatal("missing saved values or incorrect masking and scope")
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET param_snapshot_id='gone' WHERE id='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	h.API("GET", url+"?versionId=next&projectId=demo", nil, 422, nil)
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='abandoned',plan_frozen=false,param_snapshot_id='' WHERE id='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {
+		t.Fatal("abandoned plans must not show current values")
 	}
 }

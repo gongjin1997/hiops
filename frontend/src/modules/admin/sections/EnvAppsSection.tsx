@@ -5,7 +5,9 @@ import type { Application } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
-import { adminApi, adminKeys, useEnvSettings } from '../api'
+import { applicationKey } from '@/domain/ApplicationSelect/api'
+import { useListState, useCursorPager } from '@/lib/list'
+import { adminApi, useApplicationsPage } from '../api'
 import {
   type Column,
   DataTable,
@@ -25,18 +27,16 @@ import {
 const AP = msg.admin.env.apps
 const C = msg.admin.common
 
-// 配置文件和应用选择器各自缓存了当前环境的应用。
-const settingsKeys = (env: string) => [
-  adminKeys.envSettings(env),
-  [env, 'config', 'settings'],
-  [env, 'candidates', 'application'],
-]
+// 应用名和归档状态变更后，刷新配置文件分组及发布候选。
+const settingsKeys = (env: string) => [[env, 'config', 'files'], applicationKey(env)]
 
 export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string }) {
   const perms = usePermissions(envId)
   const confirm = useConfirm()
   const canWrite = perms.has('env.settings:write') || perms.has('system.environment:write')
-  const settings = useEnvSettings(envId, scope)
+  const list = useListState()
+  const apps = useApplicationsPage(envId, list.q, list.before, scope)
+  const pager = useCursorPager(list, apps.data?.nextCursor)
   const [drawer, setDrawer] = useState<{ open: boolean; editing: Application | null }>({
     open: false,
     editing: null,
@@ -113,16 +113,18 @@ export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string
     },
   ]
 
-  if (settings.error)
-    return <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
+  if (apps.error) return <ErrorState error={apps.error} onRetry={() => void apps.refetch()} />
   return (
     <>
       <DataTable<Application>
         id="admin.envApps"
         toolbar={{
-          updatedAt: settings.dataUpdatedAt || undefined,
-          onRefresh: () => void settings.refetch(),
-          refreshing: settings.isFetching,
+          search: { value: list.q, onChange: list.setQ, placeholder: AP.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: apps.dataUpdatedAt || undefined,
+          onRefresh: () => void apps.refetch(),
+          refreshing: apps.isFetching,
           create: canWrite && {
             label: AP.add,
             onClick: () => setDrawer({ open: true, editing: null }),
@@ -131,9 +133,11 @@ export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string
         variant="bare"
         rowKey={(r) => r.slug}
         columns={columns}
-        data={settings.data?.applications ?? []}
-        query={settings}
-        empty={{ title: AP.emptyTitle }}
+        data={apps.data?.items}
+        cursor={pager}
+        noFoot={!apps.isSuccess}
+        query={apps}
+        empty={{ title: list.filtered ? msg.common.noMatch : AP.emptyTitle }}
       />
       {drawer.open && (
         <AppDrawer

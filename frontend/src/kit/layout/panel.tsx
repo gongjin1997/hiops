@@ -352,82 +352,59 @@ export interface SplitPanelProps extends Omit<PanelProps, 'padding' | 'children'
 export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPanelProps) {
   const phone = usePhone()
   const { size, handle } = usePaneSize({ initial: 272, min: 200, max: 560 })
-  if (phone) {
-    const box = phoneSideLabel ? (
-      <CollapsedSide key="side" label={phoneSideLabel}>
-        {side}
-      </CollapsedSide>
-    ) : (
-      <div key="side" data-split-pane="side" className="min-w-0 border-b">
-        {side}
-      </div>
-    )
-    const main = (
-      <div key="main" data-split-pane="main" className="flex min-w-0 flex-col">
-        {children}
-      </div>
-    )
-    return (
-      <Panel {...panel} padding="none">
-        {[box, main]}
-      </Panel>
-    )
-  }
-  const sidePane = (
-    <div
-      key="side"
-      data-split-pane="side"
-      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto"
-      style={{ width: size }}
-    >
-      {side}
-    </div>
-  )
-  const mainPane = (
-    <div
-      key="main"
-      data-split-pane="main"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
-    >
-      {children}
-    </div>
-  )
-  const bar = (
-    <div
-      key="bar"
-      {...handle}
-      className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none transition-colors before:absolute before:inset-y-0 before:-left-1.5 before:w-3 hover:bg-control focus-visible:bg-ring"
-    />
-  )
-  return (
-    <Panel {...panel} padding="none">
-      <div className="flex min-h-0 flex-1">{[sidePane, bar, mainPane]}</div>
-    </Panel>
-  )
-}
-
-function CollapsedSide({ label, children }: { label: string; children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false)
   const id = React.useId()
+  const fold = phone && !!phoneSideLabel
+
+  // 两栏始终留在同一层。切换宽度时不重建编辑表单和抽屉。
   return (
-    <div data-split-pane="side" className="border-b">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        className="flex h-12 w-full items-center justify-between px-4 text-sm font-medium"
-        onClick={() => setOpen(!open)}
-      >
-        {label}
-        <ChevronDown
-          aria-hidden
-          className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')}
-        />
-      </button>
-      <div id={id} hidden={!open} className="max-h-[50vh] overflow-auto border-t">
-        {children}
+    <Panel {...panel} padding="none">
+      <div className={phone ? 'flex min-w-0 flex-col' : 'flex min-h-0 flex-1'}>
+        {fold && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={id}
+            className="flex h-12 w-full items-center justify-between border-b px-4 text-sm font-medium"
+            onClick={() => setOpen(!open)}
+          >
+            {phoneSideLabel}
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                'size-4 text-muted-foreground transition-transform',
+                open && 'rotate-180',
+              )}
+            />
+          </button>
+        )}
+        <div
+          data-split-pane="side"
+          id={id}
+          hidden={fold && !open}
+          className={
+            phone
+              ? cn('min-w-0 border-b', fold && 'max-h-[50vh] overflow-auto')
+              : 'flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto'
+          }
+          style={phone ? undefined : { width: size }}
+        >
+          {side}
+        </div>
+        {!phone && (
+          <div
+            {...handle}
+            className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none transition-colors before:absolute before:inset-y-0 before:-left-1.5 before:w-3 hover:bg-control focus-visible:bg-ring"
+          />
+        )}
+        <div
+          data-split-pane="main"
+          className={cn('flex min-w-0 flex-col', !phone && 'min-h-0 flex-1 overflow-auto')}
+        >
+          {children}
+        </div>
       </div>
-    </div>
+    </Panel>
   )
 }
 

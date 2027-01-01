@@ -196,8 +196,8 @@ export function CopyText({
 
 /** 人：姓名；有登录名时跟在后面，字小一号。 */
 export function Person({ name, username }: { name?: string | null; username?: string | null }) {
-  const n = (name ?? '').trim()
   const u = (username ?? '').trim()
+  const n = u ? name?.trim() : formatActorName(name)
   if (!n && !u) return <span>{EMPTY}</span>
   return (
     <span>
@@ -213,7 +213,7 @@ export function ActorTime({ actor, at }: { actor?: string | null; at: TimeInput 
   return (
     <span className="flex min-w-0 flex-col gap-1">
       <span className="truncate" title={name || undefined}>
-        <Person name={name} />
+        {name || EMPTY}
       </span>
       <span className="text-13 text-muted-foreground">
         <Time value={at} />

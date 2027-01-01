@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"hiops/internal/delivery/precheck"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -114,7 +113,8 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 }
 
 // Jump directly only when one unsealed project matches. Sealed projects remain visible in the picker.
-const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END` + precheck.CoveredProjects + ` AND p.status NOT IN ('accepted','abandoned'))`
+const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.project_id) END
+ FROM delivery_precheck_projects p WHERE p.precheck_id=latest.id AND p.status NOT IN ('accepted','abandoned'))`
 
 // Resolve the business version label only from a trusted, ready product version
 // belonging to the same product. Mismatched, importing or missing records yield
@@ -128,52 +128,19 @@ const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
    AND btrim(v.version)<>''
    AND v.version !~ '[[:cntrl:]]'), '')`
 
-// Align with site.latestCoveringPrecheck (D-05): a newer run supersedes an older
-// run for the same (environment_id, version_id) only when the newer run covers all
-// services checked by the older run (empty services = whole version).
-const precheckNotSuperseded = `NOT EXISTS (
-  SELECT 1 FROM precheck_runs n
-  WHERE n.environment_id=r.environment_id
-    AND n.version_id=r.version_id
-    AND (r.version_id<>'' OR n.product=r.product)
-    AND (n.created_at,n.id)>(r.created_at,r.id)
-    AND (
-     jsonb_array_length(n.services)=0
-     OR (jsonb_array_length(r.services)>0 AND n.services @> r.services)
-    )
- )`
-
-const attentionSQL = `WITH precheck_runs AS (
- SELECT id,environment_id,product,version_id,created_at,gate_satisfied,
-        CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
- FROM delivery_precheck_runs WHERE $3 AND environment_id=$1 AND version_id<>''
-), latest AS (
- SELECT r.id,r.environment_id,r.product,r.version_id,r.created_at,r.gate_satisfied,r.services
- FROM precheck_runs r
- WHERE ` + precheckNotSuperseded + `
-), tasks AS MATERIALIZED (
+const attentionSQL = `WITH tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
- ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id,''::text AS version_label
+ ''::text AS run_id,''::text AS step_key,m.product,''::text AS version_id,''::text AS version_label
  FROM delivery_k8s_manifest_revisions m
  WHERE $2 AND m.environment_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
  UNION ALL
- SELECT 'manual_removal', i.id, i.service_name, COALESCE(i.started_at, snap.created_at, p.updated_at),
-        0, p.id, p.name, i.target_key,'','','','',''
- FROM delivery_v2_projects p
- JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
- LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=p.param_snapshot_id AND snap.project_id=p.id
- JOIN delivery_live_inventory live ON live.environment_id=p.environment_id AND live.product=p.product
-   AND live.service_name=i.service_name AND live.target_key=i.target_key
- WHERE $3 AND p.environment_id=$1 AND p.status NOT IN ('accepted','abandoned')
-   AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
-   AND i.execution_status='pending_manual_confirm' AND i.script_name=''
-   -- Match workflow.ConfirmItemRemoved and lockSourceTx without taking locks.
-   AND live.target_kind='host'
-   AND i.to_version_id<>'' AND live.version_id=i.to_version_id
-   AND live.version=i.from_version AND live.version=i.to_version
-   AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest)
+ SELECT 'manual_removal', i.item_id, i.service_name, COALESCE(i.started_at, snap.created_at, i.updated_at),
+        0, i.project_id, i.project_name, i.target_key,'','','','',''
+ FROM delivery_pending_removals i
+ LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=i.param_snapshot_id AND snap.project_id=i.project_id
+ WHERE $3 AND i.environment_id=$1
  UNION ALL
  SELECT 'workflow_checkpoint',r.id||':'||s.key,'',
         coalesce((SELECT at FROM flow_events e WHERE e.environment_id=r.environment_id
@@ -184,7 +151,8 @@ const attentionSQL = `WITH precheck_runs AS (
  UNION ALL
  SELECT 'precheck_expired',latest.id,'',latest.created_at+($9 * interval '1 microsecond'),
         0,` + precheckProjectSQL + `,'','','','',latest.product,latest.version_id,` + precheckVersionLabelSQL + `
- FROM latest WHERE gate_satisfied AND latest.created_at+($9 * interval '1 microsecond')<statement_timestamp()
+ FROM delivery_current_prechecks latest WHERE $3 AND latest.environment_id=$1 AND latest.version_id<>''
+ AND gate_satisfied AND latest.created_at+($9 * interval '1 microsecond')<statement_timestamp()
 ), totals AS (
  SELECT count(*) FILTER (WHERE kind='manifest_revision') AS manifests,
         count(*) FILTER (WHERE kind='manual_removal') AS removals,
@@ -279,7 +247,7 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 			x.RevisionID = id
 			x.SourceLabel = "容器清单"
 			x.StatusLabel = "待确认修订"
-			x.Title = fmt.Sprintf("请确认服务「%s」的第 %d 版容器清单", x.ServiceName, x.Revision)
+			x.Title = fmt.Sprintf("请确认「%s / %s」的第 %d 版容器清单", x.Product, x.ServiceName, x.Revision)
 		case removalAttention:
 			x.PlanItemID = id
 			x.Step = "deploy_run"

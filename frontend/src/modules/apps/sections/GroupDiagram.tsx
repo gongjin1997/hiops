@@ -168,14 +168,7 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
           </div>
         )}
       </div>
-      {columns.map(
-        (c, i) =>
-          c.error && (
-            <div className="my-1 text-destructive" role="alert" key={i}>
-              {c.label} · {c.error}
-            </div>
-          ),
-      )}
+
       {list ? (
         <div className={s.viewport}>
           <DataTable<(typeof points)[number]>
@@ -312,9 +305,8 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
                   <div
                     key={i}
                     className={s.header}
-                    data-invalid={!!c.error}
                     style={{ left: i * pitch + gutter, top: headerY, width }}
-                    title={c.error || c.source}
+                    title={c.source}
                   >
                     <strong>{c.label}</strong>
                     <small>{c.source}</small>
@@ -331,7 +323,7 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
                         tabIndex={-1}
                         className={s.node}
                         data-active={p === focus}
-                        data-status={columns[p.col].error ? 'failed' : st.status}
+                        data-status={st.status}
                         style={{ left: p.x, top: p.y, width, height }}
                         onClick={() => show(p)}
                       >

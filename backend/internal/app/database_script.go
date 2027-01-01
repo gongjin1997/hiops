@@ -2,15 +2,16 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
+	"path"
+	"time"
 
+	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/api/sqlfiles"
-	"hiops/internal/deploy/stack"
+	"hiops/internal/deploy/binding"
+	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -19,161 +20,26 @@ import (
 
 // Database names are resolved from the trusted execution environment, never
 // from a step-supplied environment, session default or platform connection.
-func (s *Server) registeredDatabase(ctx context.Context, env, name string) (dbconn.Connection, error) {
-	if !dbconn.ValidName(name) || env == "" {
-		return dbconn.Connection{}, dbconn.ErrUnavailable
-	}
-	c, err := dbconn.Lookup(ctx, s.DB, s.options.Delivery.CredentialKey, env, "", name)
+func (s *Server) registeredDatabase(ctx context.Context, req execution.DispatchRequest, name string) (dbconn.Connection, error) {
+	c, err := dbconn.LookupForRun(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID, req.RunID, name)
 	if err != nil {
-		return dbconn.Connection{}, errors.New("本环境数据库连接已失效，请核对登记名称和配置")
+		return dbconn.Connection{}, errors.New("数据库登记已变化或不可用，请重新预检或从模板再次部署")
 	}
 	return c, nil
 }
 
-type databaseScriptSource struct {
-	versionID      string
-	expectedSHA256 string
-}
-
-func validSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
-func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
-	runID = strings.TrimSpace(runID)
-	stepKey = strings.TrimSpace(stepKey)
-	if envDB == nil || runID == "" || stepKey == "" {
-		return databaseScriptSource{}, errors.New("无法确认数据库脚本的执行来源记录，拒绝执行")
-	}
-	var sourceVersionID string
-	var members, raw []byte
-	err := envDB.QueryRowContext(ctx, `SELECT d.source_version_id,CASE WHEN d.run_group_id<>'' THEN d.members END,d.version_sql->$3::text
- FROM deploy_stacks d JOIN exec_runs r ON `+stack.RunJoin+`
- WHERE d.execution_run_id=$1 AND r.environment_id=$2`, runID, envID, stepKey).Scan(&sourceVersionID, &members, &raw)
-	if err != nil {
-		return databaseScriptSource{}, errors.New("无法确认数据库脚本的堆栈和执行来源，拒绝执行")
-	}
-	if len(members) > 0 {
-		var items []struct {
-			Key             string `json:"key"`
-			TemplateID      string `json:"templateId"`
-			SourceVersionID string `json:"sourceVersionId"`
-		}
-		key, _, ok := strings.Cut(stepKey, ":")
-		if !ok || key == "" || json.Unmarshal(members, &items) != nil {
-			return databaseScriptSource{}, errors.New("无法读取运行组成员来源，拒绝执行数据库脚本")
-		}
-		matches := 0
-		for _, m := range items {
-			if m.Key == key {
-				if m.TemplateID == "" {
-					return databaseScriptSource{}, errors.New("运行组成员缺少模板来源记录，拒绝执行数据库脚本")
-				}
-				sourceVersionID = m.SourceVersionID
-				matches++
-			}
-		}
-		if matches != 1 {
-			return databaseScriptSource{}, errors.New("无法唯一匹配运行组成员来源，拒绝执行数据库脚本")
-		}
-	}
-	hasBound := len(raw) > 0
-	var bound struct {
-		VersionID string `json:"versionId"`
-		SQLFile   string `json:"sqlFile"`
-		SHA256    string `json:"sha256"`
-	}
-	if hasBound && json.Unmarshal(raw, &bound) != nil {
-		return databaseScriptSource{}, errors.New("数据库脚本文件绑定无效，拒绝执行")
-	}
-	if sourceVersionID == "" {
-		if hasBound {
-			return databaseScriptSource{}, errors.New("普通堆栈存在冲突的产品版本 SQL 绑定，拒绝执行")
-		}
-		return databaseScriptSource{}, nil
-	}
-	if !hasBound {
-		return databaseScriptSource{}, errors.New("缺少受理时冻结的产品版本 SQL 文件绑定，拒绝执行")
-	}
-	wantVer := strings.TrimSpace(bound.VersionID)
-	wantFile := strings.TrimLeft(strings.TrimSpace(bound.SQLFile), "/")
-	gotFile := strings.TrimLeft(strings.TrimSpace(sqlFile), "/")
-	wantSHA := strings.ToLower(strings.TrimSpace(bound.SHA256))
-	if wantVer != sourceVersionID || wantFile != gotFile || !validSHA256Hex(wantSHA) {
-		return databaseScriptSource{}, errors.New("产品版本 SQL 来源绑定不匹配或已被篡改，拒绝执行")
-	}
-	return databaseScriptSource{versionID: sourceVersionID, expectedSHA256: wantSHA}, nil
-}
-
-func (s *Server) loadVerifiedVersionSQL(ctx context.Context, versionID, sqlFile, expectedSHA string) (string, error) {
-	expectedSHA = strings.ToLower(strings.TrimSpace(expectedSHA))
-	if !validSHA256Hex(expectedSHA) {
-		return "", errors.New("缺少受理时冻结的产品版本 SQL 摘要绑定，拒绝执行")
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
-FROM delivery_version_files f
-JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready'
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($2, '/')
-LIMIT 2`, versionID, sqlFile)
-	if err != nil {
-		return "", errors.New("无法读取来源产品版本中已登记的 SQL 文件，请核对来源版本和文件路径")
-	}
-	defer rows.Close()
-	var storedSHA, content string
-	count := 0
-	for rows.Next() {
-		count++
-		if count > 1 {
-			return "", errors.New("来源产品版本中存在多个同名 SQL 文件，拒绝执行")
-		}
-		if err := rows.Scan(&storedSHA, &content); err != nil {
-			return "", errors.New("无法读取来源产品版本中已登记的 SQL 文件，请核对来源版本和文件路径")
-		}
-	}
-	if err := rows.Err(); err != nil || count != 1 {
-		return "", errors.New("无法读取来源产品版本中已登记的 SQL 文件，请核对来源版本和文件路径")
-	}
-	sum := sha256.Sum256([]byte(content))
-	actual := hex.EncodeToString(sum[:])
-	if actual != storedSHA {
-		return "", errors.New("产品版本 SQL 文件摘要校验失败，拒绝执行")
-	}
-	if actual != expectedSHA {
-		return "", errors.New("产品版本 SQL 文件已变化或被替换，拒绝执行")
-	}
-	return content, nil
-}
-
 func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchRequest, cfg step.DatabaseScript) (string, error) {
-	if cfg.SQLFile == "" && cfg.KittingFile == "" {
+	if cfg.SQLFile == "" {
 		return cfg.SQLContent, nil
 	}
-	db, err := s.Envs.Open(ctx, req.EnvID)
-	if err != nil {
-		return "", sqlfiles.ErrUnavailable
+	// 环境文件只供已经受理的部署步骤使用。
+	var known bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+`
+ JOIN exec_steps step ON step.run_id=r.id AND step.step_key=$3
+ WHERE d.execution_run_id=$1 AND r.environment_id=$2 AND step.executor_type='sqlTool'`, req.RunID, req.EnvID, req.StepKey).Scan(&known); err != nil {
+		return "", errors.New("无法核对数据库脚本的部署记录和步骤")
 	}
-	if cfg.KittingFile != "" {
-		data, err := sqlfiles.LoadKitting(s.options.Delivery.VersionSourceDir, cfg.KittingFile)
-		return string(data), err
-	}
-	source, err := s.resolveDatabaseScriptSource(ctx, db, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
-	if err != nil {
-		return "", err
-	}
-	if source.versionID != "" {
-		return s.loadVerifiedVersionSQL(ctx, source.versionID, cfg.SQLFile, source.expectedSHA256)
-	}
-	library := sqlfiles.Source{Env: req.EnvID, DB: db}
+	library := sqlfiles.Source{Env: req.EnvID, DB: s.DB}
 	return library.Load(ctx, cfg.SQLFile)
 }
 
@@ -183,7 +49,10 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if f.Any() {
 		return execution.DispatchResult{}, f.Err()
 	}
-	c, err := s.registeredDatabase(ctx, req.EnvID, cfg.ConnectionRef)
+	if req.TargetKey != dbconn.TargetKey("", cfg.ConnectionRef) {
+		return execution.DispatchResult{}, errors.New("数据库目标与模板选择的连接不符")
+	}
+	c, err := s.registeredDatabase(ctx, req, cfg.ConnectionRef)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -196,10 +65,71 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		return execution.DispatchResult{}, err
 	}
 	defer db.Close()
-	result, skipped, err := step.ExecuteDatabaseScript(ctx, db, cfg, script)
+	result, skipped, err := step.ExecuteDatabaseScript(ctx, db, req.EnvID, cfg, script)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	out, _ := json.Marshal(map[string]any{"summary": result, "skippedIdempotent": skipped})
 	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: result}, nil
+}
+
+func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	if req.TargetKind != execution.TargetDatabase {
+		return execution.DispatchResult{}, errors.New("数据库脚本缺少数据库目标")
+	}
+	switch req.RunKind {
+	case execution.KindTemplate:
+		return s.dispatchDatabaseScript(ctx, req)
+	case execution.KindDeliveryPlan:
+	default:
+		return execution.DispatchResult{}, errors.New("数据库脚本请从部署模板或交付工程提交")
+	}
+	var in workflow.DatabaseStep
+	if err := json.Unmarshal(req.StepInput, &in); err != nil {
+		return execution.DispatchResult{}, errors.New("数据库脚本输入解析失败")
+	}
+	if err := s.Workflows.LoadDatabaseStep(ctx, req, &in); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	c, err := s.registeredDatabase(ctx, req, in.RegisteredName)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	db, err := c.Open(ctx)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	defer db.Close()
+
+	timeout := in.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 300
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(min(timeout, 86400))*time.Second)
+	defer cancel()
+	owner := sqlstep.Scope{Environment: req.EnvID, Product: in.Product, Service: in.ServiceName}
+	var result sqlstep.Result
+	if in.IsRollback {
+		undo := make([]sqlstep.Undo, len(in.RollbackChain))
+		for i, r := range in.RollbackChain {
+			undo[i] = sqlstep.Undo{From: sqlstep.AppliedVersion{Version: r.RollbackFromSQLVersion, Digest: r.ForwardDigest}, Script: r.Content, Timeout: time.Duration(r.TimeoutSeconds) * time.Second}
+		}
+		last := in.RollbackChain[len(in.RollbackChain)-1]
+		result, err = sqlstep.Rollback(runCtx, db, owner, undo, sqlstep.AppliedVersion{Version: last.SQLVersion, Digest: last.TargetSQLDigest})
+		result.Digest = in.RollbackChain[0].RollbackDigest
+	} else {
+		result, err = sqlstep.Apply(runCtx, db, owner, sqlstep.Step{Version: in.SQLVersion, File: path.Base(in.SQLFile), Script: in.SQLContent, StatementTimeout: time.Duration(timeout) * time.Second})
+	}
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	action := "SQL 脚本执行成功"
+	if result.Skipped {
+		action = "SQL 版本已执行且摘要一致，跳过重复执行"
+	} else if in.IsRollback {
+		action = fmt.Sprintf("已在单事务内执行 %d 个 SQL 回退脚本", len(in.RollbackChain))
+	}
+	summary := fmt.Sprintf("%s（耗时 %d ms，影响 %d 行）", action, result.DurationMS, result.RowsAffected)
+	out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": result.Digest, "isRollback": in.IsRollback, "skippedIdempotent": result.Skipped, "durationMs": result.DurationMS, "rowsAffected": result.RowsAffected, "summary": summary})
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 }

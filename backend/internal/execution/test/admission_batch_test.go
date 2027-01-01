@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,14 +147,17 @@ CREATE TRIGGER count_insert AFTER INSERT ON exec_target_locks
 	}
 	defer tx.Rollback()
 	lock := func(host string) execution.TargetLockKey {
-		return execution.TargetLockKey{EnvID: "main", ServiceName: "cart", TargetKey: host}
+		return execution.TargetLockKey{ServiceName: "cart", TargetKey: host}
 	}
 	keys := []execution.TargetLockKey{
 		lock("z"), lock(" first  "), lock("first"), lock(""), lock("节点,\"\\{}"),
-		{EnvID: "east", ServiceName: "cart", TargetKey: "first"},
-		{EnvID: "main", ServiceName: "billing", TargetKey: "first"},
+		lock("other-host"),
+		{ServiceName: "billing", TargetKey: "first"},
 	}
-	if err := execution.AcquireTargetLocksTx(ctx, tx, "existing", "delivery", keys); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO exec_runs(id,environment_id,kind) VALUES('existing','main','delivery_plan')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", "existing", keys); err != nil {
 		t.Fatal(err)
 	}
 	var statements, inserted int
@@ -164,13 +168,13 @@ CREATE TRIGGER count_insert AFTER INSERT ON exec_target_locks
 		t.Errorf("expected one insert for five distinct instances, got statements=%d inserted=%d", statements, inserted)
 	}
 	// A retry may already own some of the requested keys. The original owner kind must survive.
-	if err := execution.AcquireTargetLocksTx(ctx, tx, "existing", "", []execution.TargetLockKey{lock("first"), lock("next")}); err != nil {
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", "existing", []execution.TargetLockKey{lock("first"), lock("next")}); err != nil {
 		t.Fatal(err)
 	}
-	err = execution.AcquireTargetLocksTx(ctx, tx, "other", "", []execution.TargetLockKey{lock("z"), lock("first"), lock("a")})
+	err = execution.AcquireTargetLocksTx(ctx, tx, "main", "other", []execution.TargetLockKey{lock("z"), lock("first"), lock("a")})
 	var conflict execution.TargetLockConflict
 	if !errors.As(err, &conflict) || !errors.Is(err, execution.ErrTargetLocked) ||
-		conflict.ServiceName != "cart" || conflict.TargetKey != "first" || conflict.HolderRunID != "existing" || conflict.OwnerKind != "delivery" {
+		conflict.ServiceName != "cart" || conflict.TargetKey != "first" || conflict.HolderRunID != "existing" || conflict.OwnerKind != execution.KindDeliveryPlan {
 		t.Fatalf("expected first conflict in canonical order with original owner, got %+v", err)
 	}
 	// The caller can continue the transaction after handling a business conflict.
@@ -184,10 +188,10 @@ CREATE TRIGGER count_insert AFTER INSERT ON exec_target_locks
 	if err := execution.ReleaseTargetLocksTx(ctx, tx, "existing"); err != nil {
 		t.Fatal(err)
 	}
-	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); err != nil {
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", "other", keys); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id='other' AND owner_kind='kernel'`).Scan(&count); err != nil || count != 5 {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id='other'`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("unexpected retry after release: count=%d err=%v", count, err)
 	}
 }
@@ -208,8 +212,10 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = waiter.Rollback() })
-			key := execution.TargetLockKey{EnvID: t.Name(), ServiceName: "cart", TargetKey: "second"}
-			if err := execution.AcquireTargetLocksTx(ctx, holder, "other", "template", []execution.TargetLockKey{key}); err != nil {
+			envID := t.Name()
+			testkit.AddEnvironment(t, db, envID)
+			key := execution.TargetLockKey{ServiceName: "cart", TargetKey: "second"}
+			if err := execution.AcquireTargetLocksTx(ctx, holder, envID, "other", []execution.TargetLockKey{key}); err != nil {
 				t.Fatal(err)
 			}
 			var ownerPID, waiterPID int
@@ -223,7 +229,7 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 			first.TargetKey = "first"
 			done := make(chan error, 1)
 			go func() {
-				done <- execution.AcquireTargetLocksTx(ctx, waiter, "new", "delivery", []execution.TargetLockKey{key, first})
+				done <- execution.AcquireTargetLocksTx(ctx, waiter, envID, "new", []execution.TargetLockKey{key, first})
 			}()
 			for {
 				var blocked bool
@@ -242,6 +248,9 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 				}
 			}
 			if commit {
+				if _, err := holder.ExecContext(ctx, "INSERT INTO exec_runs(id,environment_id,kind) VALUES ('other',$1,'template')", envID); err != nil {
+					t.Fatal(err)
+				}
 				if err := holder.Commit(); err != nil {
 					t.Fatal(err)
 				}
@@ -258,7 +267,7 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 				}
 			}
 			var owned int
-			if err := waiter.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE environment_id=$1 AND run_id='new'`, key.EnvID).Scan(&owned); err != nil {
+			if err := waiter.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE environment_id=$1 AND run_id='new'`, envID).Scan(&owned); err != nil {
 				t.Fatal(err)
 			}
 			if commit && owned != 0 || !commit && owned != 2 {
@@ -377,18 +386,18 @@ func TestSingleTargetAdmissionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	keys := []execution.TargetLockKey{{EnvID: req.EnvID, ServiceName: req.ServiceName, TargetKey: target.TargetKey}}
-	if err := execution.AcquireTargetLocksTx(ctx, tx, run.ID, "", keys); err != nil {
+	keys := []execution.TargetLockKey{{ServiceName: req.ServiceName, TargetKey: target.TargetKey}}
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", run.ID, keys); err != nil {
 		t.Fatal(err)
 	}
 	var conflict execution.TargetLockConflict
-	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); !errors.As(err, &conflict) || conflict.HolderRunID != run.ID || conflict.OwnerKind != req.Kind {
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", "other", keys); !errors.As(err, &conflict) || conflict.HolderRunID != run.ID || conflict.OwnerKind != req.Kind {
 		t.Fatalf("incorrect single instance owner: %v", err)
 	}
 	if err := execution.ReleaseTargetLocksTx(ctx, tx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); err != nil {
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "main", "other", keys); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -427,5 +436,23 @@ CREATE TRIGGER omit_row BEFORE INSERT ON `+tc.table+` FOR EACH ROW EXECUTE FUNCT
 				t.Fatalf("failed admission left %d records", count)
 			}
 		})
+	}
+}
+
+func TestTargetLockEnvironmentsPostgres(t *testing.T) {
+	s := admissionService(t)
+	testkit.AddEnvironment(t, s.DB, "east")
+	req := admissionRequest(t, []string{"web-1", "web-2"})
+	for _, envID := range []string{"main", "east"} {
+		req.EnvID = envID
+		run, err := s.CreateRun(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.CreateRun(t.Context(), req)
+		var conflict execution.TargetLockConflict
+		if !errors.As(err, &conflict) || conflict.HolderRunID != run.ID || conflict.OwnerKind != req.Kind || !strings.Contains(conflict.Error(), "模板部署") {
+			t.Fatalf("%s conflict for %s: %v", envID, run.ID, err)
+		}
 	}
 }

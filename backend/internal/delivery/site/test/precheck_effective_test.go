@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -34,7 +35,7 @@ func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, "fallback", []string{"v1", "v2"})
+	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, "fallback", []string{"v1", "v2"}, nil)
 	source := frozen.SourceDigest
 	tx.Rollback()
 	if err != nil || source == "" {
@@ -56,7 +57,7 @@ func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		got, issues := svc.ApprovedPrecheckParams(ctx, tx, h.EnvID, id, nil)
+		got, issues := svc.ApprovedPrecheckParams(ctx, tx, h.EnvID, id, site.PrecheckScope{})
 		if stale {
 			if got != "" || len(issues) != 1 || issues[0].Code != "precheck_stale" {
 				t.Errorf("changed fallback for %s remained covered", id)

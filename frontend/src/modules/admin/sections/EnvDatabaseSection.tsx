@@ -13,9 +13,10 @@ import {
   sslOptions,
   type Receipt,
   type Summary,
-} from '../databaseConnections'
-import D from '../databaseMessages.json'
-import { DatabaseEditor } from './DatabaseEditor'
+} from '@/domain/DatabaseSelect/databaseConnections'
+import D from '@/domain/DatabaseSelect/databaseMessages.json'
+import type { DatabaseAccess, DatabaseEnvironment } from '@/domain/DatabaseSelect/access'
+import { DatabaseEditor } from '@/domain/DatabaseSelect/DatabaseEditor'
 import {
   Button,
   type Column,
@@ -35,15 +36,6 @@ import {
   toast,
 } from '@/kit'
 
-export interface DatabaseAccess {
-  actor: string
-  write: boolean
-}
-export interface DatabaseEnvironment {
-  id: string
-  name: string
-  class: string
-}
 interface Props {
   env: DatabaseEnvironment
   access: DatabaseAccess
@@ -283,7 +275,6 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
             onDenied={denied}
             onSaved={(item) => {
               reset('')
-              void refresh()
               void toast.success(D.saved)
               setPanel({ mode: 'view', item })
             }}

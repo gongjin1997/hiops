@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
 import type { FlowTemplateRow, ReleaseInput, ScheduleRecord } from '../api'
-import type { Session } from '../flowProjects/lookup'
+import type { Session } from '../workflowSession'
 import { fresh } from '../catalog/data'
 import { message, sources, validRelease } from './catalog'
 import { effective, fields, formats, receipt, type Binding } from './model'

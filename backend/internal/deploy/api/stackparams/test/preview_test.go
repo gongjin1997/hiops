@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
@@ -74,18 +75,18 @@ func ordinary(t *testing.T, h *sampleproduct.ClusterHarness) selection {
 }
 func label(t *testing.T, h *sampleproduct.ClusterHarness, id, name string) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO config_labels(id,name) VALUES($1,$2)`, id, name)
+	exec(t, h.DB, `INSERT INTO config_labels(environment_id,id,name) VALUES($1,$2,$3)`, h.EnvID, id, name)
 }
 func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, value string) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO config_items(id,label_id,key,value) VALUES($1,$2,$3,$4)
- ON CONFLICT(id) DO UPDATE SET value=excluded.value,sensitive=false,secret=NULL`, id, l, key, value)
+	exec(t, h.DB, `INSERT INTO config_items(environment_id,id,label_id,key,value) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(environment_id,id) DO UPDATE SET value=excluded.value,sensitive=false,secret=NULL`, h.EnvID, id, l, key, value)
 }
 func envValue(t *testing.T, h *sampleproduct.ClusterHarness, key, value string, sensitive bool) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO config_items(id,key,value,sensitive,secret)
- VALUES($1,$1,CASE WHEN $3 THEN '' ELSE $2 END,$3,CASE WHEN $3 THEN 'x'::bytea END)
- ON CONFLICT(id) DO UPDATE SET value=excluded.value,secret=excluded.secret,sensitive=excluded.sensitive,revision=config_items.revision+1`, key, value, sensitive)
+	exec(t, h.DB, `INSERT INTO config_items(environment_id,id,key,value,sensitive,secret)
+ VALUES($1,$2,$2,CASE WHEN $4 THEN '' ELSE $3 END,$4,CASE WHEN $4 THEN 'x'::bytea END)
+ ON CONFLICT(environment_id,id) DO UPDATE SET value=excluded.value,secret=excluded.secret,sensitive=excluded.sensitive,revision=config_items.revision+1`, h.EnvID, key, value, sensitive)
 }
 func read(t *testing.T, h *sampleproduct.ClusterHarness, in selection) preview {
 	t.Helper()
@@ -99,13 +100,17 @@ func read(t *testing.T, h *sampleproduct.ClusterHarness, in selection) preview {
 	return p
 }
 func submit(in selection, p preview, values obj) obj {
-	return obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": in.TemplateRevision,
+	out := obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": in.TemplateRevision,
 		"serviceName": in.ServiceName, "parameterSourceRevision": p.ParameterSourceRevision, "configLabelIds": in.ConfigLabelIDs, "name": "example", "parameters": values}
+	if in.TemplateKind != "" {
+		out["templateKind"] = in.TemplateKind
+	}
+	return out
 }
 func count(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var s string
-	err := h.EnvDB().QueryRow(`SELECT jsonb_build_array((SELECT count(*) FROM deploy_stacks),(SELECT count(*) FROM exec_runs),
+	err := h.DB.QueryRow(`SELECT jsonb_build_array((SELECT count(*) FROM deploy_stacks),(SELECT count(*) FROM exec_runs),
  (SELECT count(*) FROM audit_env_events WHERE action='deploy.stack.create' AND outcome='success'),
  (SELECT count(*) FROM ops_jobs),(SELECT count(*) FROM api_idempotency_keys))::text`).Scan(&s)
 	if err != nil {
@@ -150,7 +155,7 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	expect(t, g, "region", "environment", "global")
 	expect(t, g, "nodes", "environment", "a,b,c")
 	expect(t, g, "local_cfg", "missing", "")
-	exec(t, h.EnvDB(), `INSERT INTO config_items(id,service_name,key,value) VALUES('s-region','orders','region','near'), ('s-port','orders','port','8010'),('t-port','other','port','9090')`)
+	exec(t, h.DB, `INSERT INTO config_items(environment_id,id,service_name,key,value) VALUES($1,'s-region','orders','region','near'), ($1,'s-port','orders','port','8010'),($1,'t-port','other','port','9090')`, h.EnvID)
 	in.ServiceName = "orders"
 	svc := read(t, h, in)
 	expect(t, svc, "port", "service", "8010")
@@ -193,7 +198,7 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	in.ConfigLabelIDs = []string{"L1"}
 	before := count(t, h)
 	item(t, h, "p", "L1", "region", "private-marker")
-	exec(t, h.EnvDB(), `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='p'`)
+	exec(t, h.DB, `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='p'`)
 	expect(t, read(t, h, in), "region", "conflict", "")
 	item(t, h, "p", "L1", "region", "AESGCM:private-marker")
 	expect(t, read(t, h, in), "region", "conflict", "")
@@ -227,12 +232,15 @@ func TestStackSourcesSnapshotPostgres(t *testing.T) {
 	label(t, h, "one", "one")
 	in.ConfigLabelIDs = []string{"one"}
 	p := read(t, h, in)
-	tx, err := h.EnvDB().BeginTx(t.Context(), nil)
+	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO config_items(id,key,value) VALUES('pending','pending','x')`); err != nil {
+	if err := configcenter.LockChanges(t.Context(), tx, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(`INSERT INTO config_items(environment_id,id,key,value) VALUES($1,'pending','pending','x')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	// A read-only preview may still see the previous committed snapshot.

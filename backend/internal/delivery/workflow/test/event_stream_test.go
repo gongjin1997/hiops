@@ -36,8 +36,9 @@ func TestDeliveryEventCatchupPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `INSERT INTO delivery_v2_events(seq,project_id,environment_id,event_type)
  SELECT $1::bigint+2*i,$2,$3,'item.updated' FROM generate_series(1,205) i`, initial, p.ID, h.EnvID)
+	addOtherProject(t, h)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_events(seq,project_id,environment_id,event_type)
- VALUES($1,$2,'other','foreign')`, initial+411, p.ID)
+ VALUES($1,'other-p','other','foreign')`, initial+411)
 	at := func(i int) string { return strconv.FormatInt(initial+int64(2*i), 10) }
 	for _, tc := range []struct {
 		name, status, query, last string

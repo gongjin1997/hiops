@@ -29,7 +29,6 @@ func MemberNames(ctx context.Context, tx *sql.Tx, env, viewer string, ids []stri
 	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.name
  FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.environment_id=$1 AND m.user_id=ANY($2::text[])
- AND EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())
  AND u.account_status='active' AND u.name IS NOT NULL
  AND lower(btrim(u.name))<>lower(btrim(u.username))`, env, pq.Array(ids))
 	if err != nil {

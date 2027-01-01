@@ -11,7 +11,7 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { labelOf, statusOf, statusOptions } from '@/lib/status'
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from '../api'
-import { CatalogChecks } from '../checks/CatalogChecks'
+import { serviceHref } from '@/lib/env/product'
 import { CheckDetail } from '../checks/CheckDetail'
 import { checkSelection, indexChecks, useCheckLink } from '../checks/checkLink'
 import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
@@ -324,7 +324,9 @@ function EnvironmentChecks({
             notifications.refresh()
           },
           refreshing: checks.isFetching,
-          actions: catalog && <CatalogChecks env={env} />,
+          actions: catalog && (
+            <NameLink to={serviceHref(env, undefined, 'checks')}>{T.delivery}</NameLink>
+          ),
           create: editable && { label: C.create, onClick: () => setDrawer({}) },
         }}
         notice={notifications.feedback}
@@ -580,7 +582,7 @@ function CheckDrawer({
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Form.Item name="executeUser" label={C.form.executeUser}>
-                <CheckAccountField env={env} canReadOps={canReadOps} disabled={panel.pending} />
+                <CheckAccountField env={env} disabled={panel.pending} />
               </Form.Item>
             </div>
           </div>

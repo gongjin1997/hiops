@@ -1,3 +1,4 @@
+import { quickReleasePermissions } from '@/lib/env/sections'
 import { useMemo } from 'react'
 import { useEnvironmentAccess } from '@/lib/env/access'
 
@@ -15,12 +16,7 @@ export function useAccess(env: string) {
       artifact,
       config,
       upload: artifact && has('ops.software:write'),
-      create:
-        artifact &&
-        config &&
-        has('env.settings:read') &&
-        has('node.agent:read') &&
-        has('release.release:execute'),
+      create: quickReleasePermissions.every(has),
     }
   }, [access, env])
   return { loading, scope }

@@ -162,7 +162,6 @@ func TestEnvironmentApplicationCandidatesG03Postgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
@@ -358,12 +357,22 @@ func TestEnvironmentApplicationCandidatesG03Postgres(t *testing.T) {
 	if len(betaFallback.Items) != 1 || betaFallback.Items[0].ID != "beta-blank-name" || betaFallback.Items[0].Name != "beta-blank-name" {
 		t.Fatalf("blank app name must fall back to slug, got %+v", betaFallback)
 	}
-	// 10. The management list also holds the archived ones.
-	var settings environment.EnvironmentSettings
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/settings", nil, viewerMain, nil, http.StatusOK, &settings)
-	if len(settings.Applications) != 26 {
-		t.Fatalf("settings hold %d applications, want 26", len(settings.Applications))
+	// 管理页沿用同一个游标目录。最后插入的一条和归档应用也要带回可编辑的修订。
+	var full environment.CandidateListResponse
+	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/applications?limit=100", nil, viewerMain, nil, http.StatusOK, &full)
+	if len(full.Items) != 26 {
+		t.Fatalf("got %d applications, want 26", len(full.Items))
 	}
+	for _, item := range full.Items {
+		want := 1
+		if item.ID == "app-00-old" {
+			want = 2
+		}
+		if item.Revision != want {
+			t.Fatalf("revision for %s is %d, want %d", item.ID, item.Revision, want)
+		}
+	}
+
 }
 
 // Saving takes the revision the page has read; a stale one and a duplicate slug are refused.
@@ -380,7 +389,7 @@ func TestApplicationRegistrationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
 	const orders = "/api/v1/environments/main/applications/orders"
@@ -413,4 +422,11 @@ func TestApplicationRegistrationPostgres(t *testing.T) {
 	if archived := put(orders, map[string]any{"name": "订单中心", "revision": 2, "archived": true}, admin, http.StatusOK); !archived.Archived {
 		t.Fatalf("archived %+v", archived)
 	}
+	var page environment.CandidateListResponse
+	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/applications?q=orders", nil, reader, nil, http.StatusOK, &page)
+	if len(page.Items) != 1 || !page.Items[0].Disabled || page.Items[0].Revision != 3 {
+		t.Fatal("directory did not return the archived revision")
+	}
+	put(orders, map[string]any{"name": "订单中心", "revision": page.Items[0].Revision}, admin, http.StatusOK)
+
 }

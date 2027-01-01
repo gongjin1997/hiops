@@ -1,9 +1,10 @@
-// 交付管理（页面设计「交付管理」产品版本、工程参数、服务目录）。
-import type { ParamDefinition, ServiceSpec } from '@/api/schema'
+// 交付管理（页面设计「交付管理」产品版本、工程参数）。
+import type { CheckSpec, ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
 
 export const delivery = {
+  sections: { projects: '工程列表', planning: '现场规划', ledger: '交付台账' },
   scenario: {
-    deploy: '全量部署',
+    deploy: '版本部署',
     upgrade: '补丁升级',
     scaleOut: '规格扩容',
     dialingTest: '服务调测',
@@ -33,7 +34,9 @@ export const delivery = {
     abandoned: '工程已放弃',
     abandonExpired: '工程状态或权限已变更，请重新核对后再放弃。',
     empty: '还没有交付工程',
-    emptyDesc: '交付工程把一个产品版本部署、升级或回滚到本环境，按步骤完成准备、执行和验收。',
+    prepare: '准备基础环境',
+    firstProject: '用模板准备数据库、消息队列、Java 或 Kubernetes。环境已就绪时，直接新建工程。',
+    emptyDesc: '交付工程记录产品部署、升级、扩容、回滚和调测的进度与结果。',
     noMatch: '未找到匹配的工程',
   },
   ledger: {
@@ -56,10 +59,15 @@ export const delivery = {
     empty: '还没有已验收的交付',
   },
   create: {
+    deployVersion: '部署此版本',
+    unavailable: '所选版本未就绪或已停用，请选择其他版本。',
+    suggestedName: (target: string, scenario: string, at: string) =>
+      `${target} · ${scenario} · ${at}`,
+    versionHelp: '只列已引入并校验通过的版本。',
     scope: '部署范围',
     scopeOnly: (names: string[]) => `只部署 ${names.join('、')}`,
     scopeAll: '改成全部服务',
-    versionHelp: '只列已引入并校验通过的版本。没有要的版本时，先',
+    scopeInvalid: '所选服务与当前版本不匹配，请返回现场规划重新选择，或改成全部服务。',
     name: '工程名称',
     nameRequired: '请输入工程名称',
     nameTooLong: '工程名称不能超过 256 个字',
@@ -68,20 +76,18 @@ export const delivery = {
     versionRequired: '请选择目标版本',
     versionPlaceholder: '搜索版本号',
     versionFromLedger: '使用现网台账里的版本',
-    versionRollback:
-      '回滚不选目标版本：回到哪个版本在场景确认里按服务决定，默认是现网台账里的上一个版本。',
+    versionRollback: '回滚默认使用现网台账中的上一版本，可在回滚范围中核对。',
     signed: '已签名',
     unsigned: '未签名',
     importedAt: (t: string) => `引入于 ${t}`,
     cannotUpgrade: '不能从现网版本升级',
-    importVersion: '引入版本',
+    askAdmin: '如需引入其他版本，请联系平台管理员。',
     description: '描述',
     submit: '创建工程',
     created: '工程已创建',
     noVersions: '版本库里还没有可用的版本',
     product: '产品',
     flowTitle: '工程会经过这些步骤',
-    flowNote: '步骤由场景决定；每一步做完、检查通过后才能进入下一步。',
     productRequired: '请选择现网产品',
     noScenarios: '没有可用的交付场景',
     descriptionTooLong: '描述不能超过 500 个字',
@@ -92,7 +98,7 @@ export const delivery = {
       version: '版本',
       signature: '签名',
       importedAt: '引入时间',
-      services: '服务',
+      services: '版本服务',
       artifacts: '制品',
       params: '参数',
     },
@@ -112,6 +118,9 @@ export const delivery = {
       creator: '创建人',
       createdAt: '创建时间',
       product: '产品',
+      scope: '服务范围',
+      selected: (names: string[]) =>
+        names.length > 2 ? `已选 ${names.length} 个服务` : `已选 ${names.join('、')}`,
       paramSnapshot: '参数快照',
     },
     paramSnapshotFrozen: '已冻结',
@@ -120,7 +129,7 @@ export const delivery = {
       replan: '重新规划',
       start: '开始执行',
       verify: '执行调测',
-      retry: '重试失败项',
+      retry: '重试未完成项',
       skip: '跳过',
       waive: '豁免',
       'confirm-removed': '确认已下线',
@@ -131,20 +140,24 @@ export const delivery = {
     } as Record<string, string>,
     actionDone: {
       plan: '计划已生成',
-      verify: '已开始调测',
       accept: '工程已验收',
     } as Record<string, string>,
-    transferTitle: (action: string, svc: string, target: string) =>
-      `${action}“${svc}（${target}）”的制品分发`,
-    transferFile: (filename: string, attempt: number) => `分发 ${filename}（第 ${attempt} 次）`,
-    transferDecision: (count: number, action: string) => {
+    prerequisiteTitle: (action: string, svc: string, target: string) =>
+      `${action}“${svc}（${target}）”的前置步骤`,
+    prerequisiteName: (step: PendingPrerequisite) =>
+      `${step.kind === 'script' ? '准备 ' + step.name : '分发 ' + (step.filename || step.artifactId)}（第 ${step.attemptCount} 次）`,
+    prerequisiteDecision: (count: number, action: string, kind: string) => {
+      const verify =
+        kind === 'script'
+          ? '请先在主机上核实准备脚本的实际结果。'
+          : '请先在主机上核实文件内容与摘要。'
       const detail =
         action === 'confirm-succeeded'
-          ? '请先在主机上核实文件内容与摘要。本次只确认这个文件已送达，部署脚本仍需执行。'
+          ? verify + '本次只确认当前步骤，部署脚本仍需执行。'
           : action === 'abandon-item'
-            ? '仅将这个文件的分发标为失败，操作理由会记入审计。'
-            : '本次只核对此文件的分发回执，后续脚本会按执行结果继续。'
-      return `共 ${count} 个制品待核对。${detail}`
+            ? '仅将当前步骤标为失败，操作理由会记入审计。'
+            : '本次只核对当前步骤的回执，后续脚本会按执行结果继续。'
+      return `共 ${count} 个前置步骤待核对。${detail}`
     },
     reconcileTitle: (svc: string, host: string) => `核对“${svc}（${host}）”节点实际结果？`,
     reconcileBody:
@@ -171,12 +184,14 @@ export const delivery = {
     replanBody:
       '将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。',
     executionChanged: '计划或执行结果已更新，请重新核对本次范围后再确认。',
+    verifyTitle: (name: string) => `确认调测“${name}”？`,
+    verifyBody: '将按当前计划冻结参数，并在选定的现网实例上执行检查。',
     startTitle: (name: string) => `开始执行“${name}”？`,
     startBody: (n?: number) =>
       n === 0
         ? '本次没有需要执行的计划项。确认后将冻结计划，可继续调测或验收。'
         : `将执行${n === undefined ? '尚未完成的' : ` ${n} 个`}计划项。执行开始后计划冻结，同一服务同时只有一次执行。`,
-    startOptions: (seconds?: number, batch?: number, concurrency?: number, tolerance?: number) =>
+    dispatchOptions: (seconds?: number, batch?: number, concurrency?: number, tolerance?: number) =>
       [
         seconds === undefined ? '整体超时自动估算' : `整体超时 ${seconds} 秒`,
         batch !== undefined && `每批 ${batch} 台`,
@@ -190,12 +205,12 @@ export const delivery = {
       `留空自动估算。按当前计划预计为 ${suggested} 秒（约 ${pretty}）。指定上限时请填写 60 至 86400 秒。`,
     autoTimeout: '自动估算',
     batchTimeoutHelp: '留空时按本次分批重新估算。指定上限时请填写 60 至 86400 秒。',
-    strategy: '调整执行策略（不填就按服务自己的策略）',
+    strategy: '调整执行策略',
     byService: '按服务策略',
     batchSizeLabel: '每批主机数',
     maxConcurrencyLabel: '单步最大并发',
     failureToleranceLabel: '失败容错百分比',
-    retryTitle: '重试失败项？',
+    retryTitle: '重试未完成项？',
     retryBody: (n: number, detail: string) => `将重新执行 ${n} 个计划项（${detail}）。`,
     retryParts: {
       failed: (n: number) => `失败 ${n} 项`,
@@ -210,7 +225,10 @@ export const delivery = {
         ? `存在 ${n} 个待核对计划项，请先完成核对、确认成功或放弃后再重试。`
         : '存在待核对计划项，请先完成核对、确认成功或放弃后再重试。',
     retryUseLatestParams: '使用最新现场参数重新生成快照',
-    retryUseLatestParamsHelp: '默认沿用首次执行时冻结的参数快照；仅在已修正现场参数时勾选此项。',
+    retryUseLatestParamsHelp:
+      '默认沿用上一次执行的参数。切换参数或调整策略会为未完成项创建新执行。未指定的策略按服务配置计算。',
+    retryLatest: '使用最新现场参数。',
+    retryFrozen: '沿用上一次冻结的参数。',
     skipTitle: (svc: string, target: string) => `跳过“${svc}（${target}）”？`,
     skipBody: '跳过后该计划项不再执行，理由记入审计记录。',
     skipCheckTitle: (svc: string, target: string) => `跳过“${svc}（${target}）”的调测？`,
@@ -228,7 +246,7 @@ export const delivery = {
       '只豁免本次调测中该实例的检查失败。重新调测后需要按新结果处理。理由记入审计和验收报告。',
   },
   scene: {
-    intro: '确认后按所选服务生成后面的步骤；之后回来修改，已加载的制品和参数需要重新确认。',
+    intro: '缩小范围时请保留前置服务。保存后需要重新核对部署目标和参数。',
     selectAll: '全选',
     selected: (n: number, total: number) => `已选 ${n} / ${total} 个`,
     search: '搜索服务名称',
@@ -259,7 +277,10 @@ export const delivery = {
     changed: '有变化',
     registerAll: '一键登记全部脚本',
     registeredAll: '脚本已批量登记',
-    registerArtifacts: '登记制品到软件仓库',
+  },
+  artifacts: {
+    help: '交付工程会直接使用版本制品。如需单独发布或分发，可将已搬运的软件包登记到当前环境的软件仓库。',
+    registerArtifacts: '登记到软件仓库',
     registeredArtifacts: (total: number, reused: number) =>
       total === 0
         ? '这个版本没有可登记的软件包'
@@ -268,14 +289,10 @@ export const delivery = {
           : `新增 ${total - reused} 个软件包，复用 ${reused} 项`,
   },
   sitePlan: {
-    openParams: '去工程参数修改',
-    errors: '下列问题需要先处理',
-    cols: {
-      service: '服务',
-      hosts: '目标主机',
-      replicas: '实例数',
-      port: '端口',
-    },
+    unavailable: '选择的产品版本已不可用',
+    reselect: '重新选择版本',
+    noRead: '查看部署规划需要工程参数读取权限。',
+    shared: '保存会更新当前环境的产品规划。已开始的交付继续使用原快照。',
     noBinding: '未规划',
     bindingHosts: {
       more: (n: number) => ` 等 ${n} 台`,
@@ -287,11 +304,12 @@ export const delivery = {
         `现在命中 ${n} 台：${names}。和上面选的主机合在一起，每次部署前按条件重新算`,
     },
     allGood: '当前版本的参数校验通过，部署条件请查看预检结果',
-    noVersion: '当前只展示部署规划，尚未指定版本校验参数',
-    emptyPlan: '当前产品还没有部署规划，可在工程参数中添加服务和目标主机',
+    noVersion: '当前工程尚未指定产品版本，无法核对部署参数。',
+    emptyPlan: '当前工程没有可规划的服务',
   },
   precheck: {
-    notCheckedNote: '磁盘、内存和主机上已被占用的端口不在检查范围内，请另行确认。',
+    waivers: '证书有效期、数据库连通性、端口冲突和节点离线问题可按提示逐项豁免。',
+    hostScope: '端口检查只比对部署规划和现网记录。请在主机上核对实际端口占用、磁盘和内存。',
     run: '执行检查',
     rerun: '重新检查',
     planPreview: '计划预览',
@@ -302,6 +320,7 @@ export const delivery = {
     /** 检查明细的两种看法：先看要处理的 */
     onlyIssues: (n: number) => `需要处理 ${n}`,
     allChecks: (n: number) => `全部 ${n}`,
+    otherProject: '来自同版本的其他工程',
     historyOnly: '上次结果未满足当前执行条件',
     noItems: '本次检查没有明细',
     noTargets: '当前计划没有待检查的回滚目标。',
@@ -316,12 +335,6 @@ export const delivery = {
       message: '说明',
       actions: '操作',
     },
-    status: {
-      passed: '通过',
-      warning: '警告',
-      failed: '不通过',
-      pending: '未检查',
-    } as Record<string, string>,
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',
@@ -354,6 +367,7 @@ export const delivery = {
     planIssue: (issue: string) => `不能执行：${issue}`,
     planIssueNotice: (n: number) =>
       `${n} 个计划项不能执行，修好后重新规划，或跳过这些计划项后才能启动。`,
+    templateSteps: '模板步骤',
     rollout: '分批策略',
     planEmpty: '还没有生成计划',
     planEmptyDesc: '执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。',
@@ -366,13 +380,12 @@ export const delivery = {
     itemDenied: '当前仅可查看工程，无法处理该下线事项。',
     backHome: '返回运维总览',
     clearLocation: '取消定位',
-    itemCheckError: '暂时无法核实下线事项，请重试。',
     intro: {
-      M1: '按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。',
-      M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。',
+      M1: '按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
+      M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
       M3: 'M3 层并行部署，每个服务等它依赖的服务成功后开始；一个失败只跳过依赖它的服务，其余照常。',
     } as Record<string, string>,
-    mode: { serial: '逐个执行，失败即停', parallel: '并行执行' },
+    mode: { serial: '逐个执行，失败即停', parallel: '按依赖并行', mixed: '分层执行，M3 可并行' },
     facts: { mode: '执行方式', digest: '计划摘要', items: '计划项', attempts: '执行次数' },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: '全部',
@@ -403,12 +416,12 @@ export const delivery = {
     log: '日志',
     legend: { ok: '成功', fail: '失败', run: '执行中', pending: '未开始' },
     empty: '还没有执行计划',
-    emptyDesc: '先在部署前检查里生成计划。',
+    emptyDesc: '请先核对范围并生成计划。',
     viewChecks: '查看检查项',
   },
   verify: {
-    intro:
-      '检查项来自产品版本清单（HTTP、TCP、进程、登记脚本）；清单里没写检查项的服务显示“待配置”，不判失败。',
+    intro: '按产品版本和部署方式调测。未配置检查的实例不计入通过率。',
+    markHint: '勾选只用于在表格与蜂窝间定位实例，不改变调测范围。',
     passRate: '通过率',
     failedCheck: (name: string, reason?: string) =>
       reason ? `${name}：${reason}` : `没有通过：${name}`,
@@ -425,7 +438,7 @@ export const delivery = {
       checksPending: '待调测',
       checksSkipped: '调测跳过',
       checksWaived: '调测豁免',
-      checksUnconfigured: '检查项待配置',
+      checksUnconfigured: '未配置检查',
     },
     accept: '验收',
     acceptTitle: (name: string) => `验收工程“${name}”？`,
@@ -493,13 +506,15 @@ export const delivery = {
       tier: '层级',
       depends: '层内依赖',
       mode: '部署形态',
-      template: '模板',
+      hostTemplate: '主机模板',
+      databaseTemplate: '数据库模板',
       artifacts: '制品',
     },
     mode: {
-      template: '模板部署',
-      release: '原生发布',
-      container: '容器',
+      host: '主机',
+      database: '数据库',
+      dual: '主机或 Kubernetes',
+      container: 'Kubernetes',
       none: '无需部署',
     } satisfies Record<ServiceSpec['deployMode'], string>,
     paramCols: {
@@ -533,7 +548,6 @@ export const delivery = {
       version: '版本',
       digest: '摘要',
       size: '大小',
-      transferred: '已搬运',
     },
     artifactType: {
       package: '软件包',
@@ -567,12 +581,22 @@ export const delivery = {
     },
     diffHint: '选择另一个版本，按服务、制品、模板、脚本、参数定义列出新增、删除和变化。',
     importTitle: '引入产品版本',
-    manifestPath: '清单路径',
-    manifestPathHelp:
-      '先把清单和文件放到交付源目录，这里填相对它的路径，例如 sample-erp/1.0.0/manifest-v2.json',
-    manifestRequired: '请输入清单路径',
+    sourcePath: '交付目录或清单',
+    sourcePathHelp: '选择目录，或填写相对交付源目录的路径，例如 orders/1.0.0/manifest-v2.json。',
+    sourceEmpty: '暂无建议目录。可填写目录或清单的相对路径，例如 orders/1.0.0/manifest-v2.json。',
+    sourceUnavailable: '未能读取建议目录。可直接填写相对路径，或检查交付源目录设置。',
+    sourceRequired: '请输入交付目录或清单的相对路径',
+    sourceLayout: '如何整理交付目录',
+    sourceExamples: [
+      '按产品编码、版本号、服务名逐层建目录，如 orders/1.0.0/api。上方填写到版本号即可。',
+      '主机部署每个服务放一个 JAR。多个服务可以共用版本目录里的 install.sh 或 template.json，二选一。服务目录有自己的安装脚本或模板时优先使用。',
+      '容器部署放 deployment.yaml。同一服务也提供主机安装文件时，可在工程里选择部署方式。',
+      '数据库单独建目录，如 orders/1.0.0/orders-db。放入 init.sql 和可选的 rollback.sql，默认使用同名 PostgreSQL 连接，也可以在部署规划里选择。',
+      '参数放在版本目录的 parameters.json，检查项放在各服务目录的 checks.json，分别使用清单的 parameters 和 checks 数组。',
+      '需要声明依赖、升级来源或签名时，请在版本目录提供 manifest-v2.json。目录中有清单时只按清单引入。',
+    ],
     publicKey: '签名公钥',
-    publicKeyHelp: 'Ed25519 公钥的 Base64；填写后校验版本签名',
+    publicKeyHelp: '用 Base64 编码的 Ed25519 公钥校验清单签名。',
     requireSignature: '必须带有效签名',
     startImport: '开始引入',
     disabledTag: '已停用',
@@ -587,24 +611,18 @@ export const delivery = {
   },
   params: {
     tabs: {
-      plan: '部署规划',
+      plan: '部署目标',
       environment: '环境参数',
       service: '服务参数',
-      spec: '规格参数',
       history: '参数历史',
     },
     version: '产品版本',
-    noVersionTitle: '这个环境还没有可用的产品版本',
-    noVersionDesc:
-      '部署规划、环境参数和服务参数都按产品版本的服务清单展开。先在“产品版本”里引入一个版本，这里就会列出它的服务。',
-    goVersions: '去引入版本',
+    selectVersion: '先选择要规划的产品版本',
+    noVersionTitle: '还没有可用的产品版本',
+    noVersionDesc: '引入版本后，可按服务清单规划部署目标和参数。',
     planCols: {
       service: '服务',
-      tier: '层级',
-      mode: '部署形态',
-      hosts: '目标主机',
-      replicas: '实例数',
-      port: '端口',
+      hosts: '部署目标',
     },
     editBinding: '编辑规划',
     bindingTitle: (svc: string) => `编辑规划“${svc}”`,
@@ -612,8 +630,12 @@ export const delivery = {
     group: '动态分组',
     replicas: '实例数',
     port: '端口',
-    workPath: '工作目录',
-    editSpecTitle: (service: string) => `编辑规格“${service}”`,
+    targetKind: '部署方式',
+    containerTarget: '环境容器清单',
+    databasePlan: (n: number) => (n ? `数据库连接（待选择 ${n}）` : '数据库连接'),
+    databasePending: (names: string[]) => `请为${names.join('、')}选择本环境的数据库连接`,
+    portHint: '部署脚本和检查可直接使用这个端口。预检会核对同机占用，不需要端口时可留空。',
+    spec: '规格',
     saved: '已保存',
     outdated: (keys: string, services: string) =>
       `改过的 ${keys} 还没部署到 ${services}，现网用的仍是旧值。`,
@@ -629,13 +651,18 @@ export const delivery = {
       key: '参数',
       service: '服务',
       value: '值',
-      source: '来源',
-      updatedAt: '更新时间',
+      source: '来源与更新时间',
       actions: '操作',
     },
-    generated: '来自部署规划',
     versionDefault: '版本默认',
-    suggested: '配置中心预填，未保存',
+    suggested: '建议值，未保存',
+    adoptCount: (count: number) => `采用配置建议（${count}）`,
+    adoptTitle: '确认采用配置建议',
+    adopt: '确认采用',
+    adoptHint: (product: string) =>
+      `以下参数将保存到当前环境的 ${product} 规划中。以后修改配置中心的值，不会自动更新这里。`,
+    fromConfig: (revision: number, service?: string) =>
+      `${service ? '服务 ' + service : '环境配置'} · 修订 ${revision}`,
     sensitive: '已设置',
     notSet: '未设置',
     needed: '还没填',
@@ -645,21 +672,21 @@ export const delivery = {
     sensitiveHelp: '留空会保留已保存的密文。',
     search: '搜索参数',
     services: '服务',
-    specCols: { service: '服务', planned: '本次规格', running: '运行中' },
+    specCols: { planned: '本次规格', running: '运行中' },
     instances: (count: number) => `${count} 个实例`,
     specCpuApply: 'CPU 申请',
     specCpuLimit: 'CPU 限制',
     specMemApply: '内存申请',
     specMemLimit: '内存限制',
-    editSpec: '编辑规格',
     noRunningSpec: '现网无运行记录',
     unitCore: '核',
     unitMilli: '毫核',
     empty: '这个版本没有定义参数',
+    historySearch: '搜索产品、服务、参数或操作人',
     historyCols: {
       at: '变更时间',
       category: '类别',
-      scope: '服务 / 范围',
+      scope: '产品 / 适用范围',
       key: '参数名',
       action: '动作',
       oldValue: '变更前',
@@ -679,28 +706,23 @@ export const delivery = {
       '新增、修改或删除部署规划、环境、服务和规格参数后，变更记录会按时间顺序保存在这里。',
   },
   catalog: {
-    search: '搜索服务名称',
-    listLabel: '服务清单',
-    version: '产品版本',
-    noVersionShort: '还没有产品版本',
-    goVersions: '去引入版本',
+    search: '搜索服务名或应用标识',
     noMatch: '没有匹配的服务',
-    emptyDesc: '服务清单来自产品版本里的交付模型。',
-    cols: {
-      name: '服务名称',
-      depends: '层内依赖',
-    },
+    pickService: '选择服务',
+    missingService: '这个版本不包含指定服务，请重新选择。',
+    versionChanged: '产品版本已变化，请重新选择。',
+    selectVersion: (view: string) => `选择产品版本，查看${view}。`,
+    allServices: '全部服务',
+    show: '展开服务详情',
+    hide: '收起服务详情',
+    inventoryHint: '本环境中这些服务的实际交付版本可能不同。',
     tabs: {
-      basic: '基本',
       checks: '检查项',
       instances: '现网实例',
     },
-    noVersion: '服务目录列的是产品版本里的服务和缺省参数。先引入一个产品版本。',
-    empty: '这个版本没有服务',
     checkCols: {
       name: '名称',
-      kind: '类型',
-      execution: '执行位置',
+      kind: '类型与位置',
       target: '目标',
       expect: '期望',
     },
@@ -710,14 +732,22 @@ export const delivery = {
       process: '进程',
       script: '登记脚本',
       workload: '工作负载',
-    } as Record<string, string>,
-    execution: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
-    checksEmpty: '这个服务还没有检查项',
+      connection: '数据库连接',
+    } satisfies Record<CheckSpec['kind'], string>,
+    databaseBinding: '规划中的连接',
+    appliedWorkload: '已部署的工作负载',
+    execution: { platform: '平台侧', node: '节点侧' } satisfies Record<
+      CheckSpec['execution'],
+      string
+    >,
+    checksEmpty: '还没有配置检查项',
+    noChecks: '未配置',
+    viewChecks: (n: number) => `查看 ${n} 项`,
     instanceCols: {
-      target: '主机或工作负载',
+      target: '部署目标',
       kind: '形态',
       version: '交付版本',
-      installation: '节点安装',
+      installation: '软件发布',
       acceptance: '工程验收',
       previousVersion: '上一版本',
       template: '模板版本',
@@ -733,7 +763,7 @@ export const delivery = {
     externalChangesBadge: (n: number) => `待核对 ${n}`,
     instanceTitle: (service: string, target: string) => `${service} · ${target}`,
     deliveryEvidence: '交付与验收',
-    installEvidence: '节点安装回执',
+    installEvidence: '软件发布回执',
     pending: '待核对',
     reviewed: '已核对',
     hostWide: '整台主机',
@@ -757,8 +787,7 @@ export const delivery = {
     installationTime: '回执时间',
     configRevision: '配置修订',
     configDigest: '配置摘要',
-    emptyInstallation: '没有能唯一对应到此服务的节点安装回执。',
-    installHint: '展示节点最近一次确认安装的软件和配置。交付版本以工程记录为准。',
+    installHint: '这里显示独立软件发布确认安装的版本和配置。产品交付版本以工程记录为准。',
     openChanges: '变更明细',
     externalSource: {
       release: '软件发布',
@@ -777,43 +806,40 @@ export const delivery = {
         : '只标记当前服务的这些变更。',
     k8sDriftCheck: '容器漂移检查',
     k8sDriftResult: (o: number, d: number) => `已比对 ${o} 个集群对象，发现 ${d} 处漂移`,
-    instancesEmpty: '现网台账里还没有这个服务的实例',
+    instancesEmpty: '现网台账里还没有对应的实例',
     live: {
       action: '读集群规格',
       title: (service: string) => `集群里的运行规格 · ${service}`,
-      intro:
-        '直接向本环境登记的容器集群读取这个工作负载，和现网台账记录的副本数、规格对照。只读，不改集群也不改台账。',
-      name: '工作负载名称',
-      nameRequired: '请填写工作负载名称',
-      kind: '类型',
-      namespace: '命名空间',
-      namespaceHint: '留空用集群的默认命名空间',
-      read: '读取',
-      workload: '工作负载',
+      intro: '按最近一次成功部署的清单读取集群，与每个对象下发时的规格比较。',
+      ready: '已就绪',
+      waiting: '未就绪',
+      failed: '任务失败',
+      missing: '对象缺失',
+      count: (n: number) => `共 ${n} 个工作负载`,
+      changed: '服务已有新的部署记录。这里显示最新结果，请刷新现网实例。',
+      empty: '这份部署清单没有可读取的工作负载',
+      completions: '完成数',
       replicas: '副本',
       replicasValue: (ready: number, desired: number) => `就绪 ${ready} / 期望 ${desired}`,
       images: '镜像',
-      cpu: 'CPU 请求 / 上限',
-      memory: '内存请求 / 上限',
+      cpu: 'CPU 请求/上限',
+      memory: '内存请求/上限',
       pair: (request: string, limit: string) => `${request} / ${limit}`,
-      ledger: (value: string) => `台账：${value}`,
-      differs: '与台账不同',
-      same: '与台账一致',
+      applied: (value: string) => `已下发 ${value}`,
+      differs: '与下发不同',
+      same: '与下发一致',
     },
-    kind: {
-      host: '主机',
-      container: '容器',
-      k8s: '容器',
-      database: '数据库',
-      external: '外部',
-    } as Record<string, string>,
-    timing: '启动时控',
-    timingValue: (d: number, i: number, t: number) => `等 ${d} 秒，隔 ${i} 秒，超时 ${t} 秒`,
+    timing: '等待与重试',
+    timingValue: (delay = 0, retries = 0, interval = 0, timeout = 0) =>
+      [
+        delay && `等待 ${delay} 秒`,
+        retries && `每 ${interval} 秒重试，最多 ${retries} 次`,
+        timeout && `超时 ${timeout} 秒`,
+      ]
+        .filter(Boolean)
+        .join('，'),
     facts: {
       app: '应用标识',
-      tier: '层级',
-      mode: '部署形态',
-      template: '模板',
       replicas: '默认实例数',
       timeout: '部署超时',
     },

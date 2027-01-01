@@ -34,7 +34,6 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
 
 	var healthy atomic.Bool
 	var hits atomic.Int32
@@ -158,7 +157,6 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
 
 	h := s.Handler(nil)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
@@ -246,7 +244,6 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
 
 	// Authenticate as admin.
 	h := s.Handler(nil)
@@ -321,30 +318,29 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 	}
 
 	// 4b. Execution logs: 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline)
- VALUES('job-ret-1','ret-job','runscript','success','{}','initial-admin','retention',now())`); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,deadline)
+ VALUES('main','job-ret-1','ret-job','runscript','success','{}','initial-admin','retention',now())`); err != nil {
 		t.Fatalf("seed ops_jobs: %v", err)
 	}
 	for i := 1; i <= 5; i++ {
-		if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job, running_log, created_date, created_by)
-VALUES ($1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_job_logs (environment_id,id, job, running_log, created_date, created_by)
+VALUES ('main',$1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
 			t.Fatalf("seed old ops_job_logs: %v", err)
 		}
 	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job, running_log, created_date, created_by)
-VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_job_logs (environment_id,id, job, running_log, created_date, created_by)
+VALUES ('main','jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
 		t.Fatal(err)
 	}
 
 	// 4c. Gateway calls: 3 expired + 1 fresh.
 	for i := 1; i <= 3; i++ {
-		if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ($1, 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '20 days')`, fmt.Sprintf("gw-old-%d", i)); err != nil {
 			t.Fatalf("seed old gateway_calls: %v", err)
 		}
 	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ('gw-fresh', 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
 	}
@@ -408,8 +404,8 @@ VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1,
 			t.Fatalf("expired audit partition %s should have been dropped: exists=%v err=%v", p, exists, err)
 		}
 	}
-	assertCountDB(envDB, `SELECT count(*) FROM ops_job_logs`, 1)
-	assertCountDB(envDB, `SELECT count(*) FROM gateway_calls`, 1)
+	assertCountDB(s.DB, `SELECT count(*) FROM ops_job_logs`, 1)
+	assertCountDB(s.DB, `SELECT count(*) FROM gateway_calls`, 1)
 	assertCountDB(db, `SELECT count(*) FROM observe_check_runs`, 1)
 	assertCountDB(db, `SELECT count(*) FROM observe_check_results`, 1)
 	assertCountDB(db, `SELECT count(*) FROM observe_check_minute_stats`, 1)
@@ -477,7 +473,6 @@ func TestW12S03AllRegisteredSchedulersOnFreshDBPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer srv.Envs.Close()
 
 	if err := srv.ObserveService().SweepIncidents(ctx); err != nil {
 		t.Fatalf("ObserveService.SweepIncidents failed on fresh DB: %v", err)

@@ -47,6 +47,17 @@ for name in "$db" "$api" "$agent";do if exists "$name" && [[ "$(docker inspect -
 if [[ "$action" == status ]];then for p in "api:$api" "agent:$agent" "postgres:$db";do if running "${p#*:}";then echo "${p%%:*} running";else echo "${p%%:*} stopped";fi;done;show_urls;exit 0;fi
 if [[ "$action" == logs ]];then for name in "$api" "$agent";do if exists "$name";then docker logs --tail 45 "$name";fi;done;exit 0;fi
 if [[ "$action" == stop ]];then for name in "$agent" "$api" "$db";do if running "$name";then docker stop -t 8 "$name" >/dev/null;fi;done;exit 0;fi
+if [[ "$action" != database ]];then
+ if [[ -n "${HIOPS_DELIVERY_KIT_ROOT:-}" ]];then
+  if [[ ! -d "$HIOPS_DELIVERY_KIT_ROOT" ]];then echo '交付源目录不存在，请检查 HIOPS_DELIVERY_KIT_ROOT' >&2;exit 2;fi
+  delivery_root="$(realpath "$HIOPS_DELIVERY_KIT_ROOT")"
+ else
+  delivery_root="$state/delivery-source"
+  if [[ -L "$delivery_root" ]];then echo '默认交付源目录不能是符号链接' >&2;exit 2;fi
+  mkdir -p "$delivery_root"
+ fi
+ export HIOPS_DELIVERY_KIT_ROOT=/delivery-source
+fi
 if [[ "$action" == lan ]];then
  requested_ip="$2"
  if [[ "$requested_ip" == off ]];then
@@ -138,14 +149,6 @@ if [[ -f "$enrollment_binary-linux-arm64" ]];then
  enrollment_arm_mount=(--mount "type=bind,src=$enrollment_binary-linux-arm64,dst=/enrollment/hiops-agent-linux-arm64,readonly")
 fi
 
-delivery_mount=()
-kit_src="${HIOPS_DELIVERY_KIT_ROOT:-}"
-if [[ -n "$kit_src" && -d "$kit_src" ]];then
- delivery_root="$(realpath "$kit_src")"
- delivery_mount=(--mount "type=bind,src=$delivery_root,dst=/delivery-source,readonly")
- export HIOPS_DELIVERY_KIT_ROOT=/delivery-source
-fi
-
 site_mount=()
 if [[ -d "$state/site-ca" ]];then
  site_mount+=(--mount "type=bind,src=$state/site-ca,dst=/etc/hiops/site-ca,readonly")
@@ -199,7 +202,8 @@ launch hiops "$api" ./cmd/hiops \
   "${enrollment_arm_mount[@]}" \
   --mount "type=bind,src=$software_store,dst=/host-software" \
   --mount "type=bind,src=$state/download-stage,dst=/download-stage" \
-  "${delivery_mount[@]}" "${site_mount[@]}" "${api_env[@]}"
+  --mount "type=bind,src=$delivery_root,dst=/delivery-source,readonly" \
+  "${site_mount[@]}" "${api_env[@]}"
 
 ready=0
 for _ in {1..80};do if running "$api" && curl --noproxy '*' -fsS --max-time 1 "$url/readyz" >/dev/null 2>&1;then ready=1;break;fi;sleep .35;done

@@ -183,15 +183,10 @@ func (q queueMetrics) readPrechecks(ctx context.Context, tx *sql.Tx, report *Bus
 	if report.EnvID != "" {
 		project = "coalesce(" + precheckProjectSQL + ",'')"
 	}
-	rows, err := tx.QueryContext(ctx, `WITH precheck_runs AS NOT MATERIALIZED (
- SELECT id, environment_id, product, version_id, gate_satisfied, failed_count, created_at,
-        CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
- FROM delivery_precheck_runs
- WHERE ($1='' OR environment_id=$1)
-), failed AS MATERIALIZED (
- SELECT r.id, r.environment_id, r.product, r.version_id, r.failed_count, r.created_at, r.services
- FROM precheck_runs r
- WHERE NOT r.gate_satisfied`+activeEnvFilter(report.EnvID, "r.environment_id")+` AND `+precheckNotSuperseded+`
+	rows, err := tx.QueryContext(ctx, `WITH failed AS MATERIALIZED (
+ SELECT r.id, r.environment_id, r.product, r.version_id, r.failed_count, r.created_at
+ FROM delivery_current_prechecks r
+ WHERE NOT r.gate_satisfied AND ($1='' OR r.environment_id=$1)`+activeEnvFilter(report.EnvID, "r.environment_id")+`
 ), latest AS (
  SELECT * FROM failed ORDER BY created_at DESC,id DESC LIMIT 100
 )

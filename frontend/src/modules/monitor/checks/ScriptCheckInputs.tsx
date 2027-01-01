@@ -1,9 +1,5 @@
-import type {
-  AccountCandidateItem,
-  AccountCandidateListResponse,
-  ScriptCandidateItem,
-  ScriptCandidateListResponse,
-} from '@/api/schema'
+import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
+import type { ScriptCandidateItem, ScriptCandidateListResponse } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
@@ -18,15 +14,6 @@ function readScriptCandidates(env: string, q: string, cursor: string, signal: Ab
   })
 }
 
-function readAccountCandidates(env: string, q: string, cursor: string, signal: AbortSignal) {
-  return api.get<AccountCandidateListResponse>(envApi(env, '/ops/accounts/candidates'), {
-    query: { q, limit: 20, cursor },
-    signal,
-  })
-}
-
-const A = msg.ops.accountChoice
-
 function scriptLabel({ name, id }: Pick<ScriptCandidateItem, 'id' | 'name'>) {
   return name?.trim() || id
 }
@@ -34,16 +21,6 @@ function scriptLabel({ name, id }: Pick<ScriptCandidateItem, 'id' | 'name'>) {
 function scriptAccessError(error: unknown) {
   if (isApiError(error) && error.status === 403) return L.scriptDenied
   if (isApiError(error) && error.status === 404) return L.scriptMissing
-  return undefined
-}
-
-function accountLabel({ name, id }: Pick<AccountCandidateItem, 'id' | 'name'>) {
-  return name?.trim() && name !== id ? `${name} (${id})` : id
-}
-
-function accountAccessError(error: unknown) {
-  if (isApiError(error) && error.status === 403) return A.denied
-  if (isApiError(error) && error.status === 404) return A.missing
   return undefined
 }
 
@@ -95,23 +72,21 @@ export function CheckScriptField({
   )
 }
 
-export function CheckAccountField({ id, env, canReadOps, disabled, value, onChange }: FieldProps) {
+export function CheckAccountField({
+  id,
+  env,
+  disabled,
+  value,
+  onChange,
+}: Omit<FieldProps, 'canReadOps'>) {
   const saved = value?.trim()
   return (
-    <RemoteSelect<AccountCandidateItem>
-      key={`${env}:${canReadOps ? '1' : '0'}`}
+    <AccountSelect
+      env={env}
       id={id}
-      aria-label={msg.monitor.checks.form.executeUser}
-      queryKey={[env, 'ops', 'accountCandidates']}
-      fetchPage={(q, cursor, signal) => readAccountCandidates(env, q, cursor, signal)}
-      itemLabel={accountLabel}
-      blockedText={!canReadOps ? A.denied : undefined}
-      deniedText={accountAccessError}
-      texts={{ noMatch: A.noMatch, failed: A.failed }}
-      emptyHint={<span>{A.empty}</span>}
+      label={msg.monitor.checks.form.executeUser}
       clearable
       disabled={disabled}
-      placeholder={A.placeholder}
       value={saved || undefined}
       labels={saved ? { [saved]: saved } : undefined}
       onChange={(next, item) => {

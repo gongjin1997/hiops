@@ -13,11 +13,8 @@ import (
 	"hiops/internal/upgrade"
 )
 
-func ConfiguredPlatformForTest(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
-	return configuredPlatform(cfg, sec)
-}
-
-func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
+// ConfiguredPlatform validates the configuration and builds the options used at startup.
+func ConfiguredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
 	if err := keyring.ValidateCredentialKey(sec.CredentialKey); err != nil {
 		return app.Options{}, err
 	}

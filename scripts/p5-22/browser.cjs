@@ -44,7 +44,7 @@ const expected = {
   '06-verify': '调测 3 项全部通过，接收 SSE，数据库有开始和完成事件',
   '07-accept': '验收后重载、重开均只读，报告和台账一致，双次导出相同',
   stop: '运行时停止 cfg-core，后端给出原因，页面显示，节点进程退出且失败项不入账',
-  retry: 'report-worker 失败，页面显示后端原因，解除故障后只重试失败项并成功',
+  retry: 'report-worker 失败，页面显示后端原因，解除故障后只重试未完成项并成功',
   disconnect: '实时切断 sample-node-1 网络后停止，待核对拦重试、断网核对不变，复网后进程退出并原号重试成功',
 }
 const selected = mode === 'seven' ? Object.keys(expected).slice(0, 7) : [mode]
@@ -101,10 +101,11 @@ const save = async (name) => {
   screens.push(name + '.png')
   log('shot', name)
 }
-const go = async (suffix) => {
-  if (!/^(?:params|projects|ledger|versions|service-catalog)(?:\/[a-z0-9_-]+)*$/.test(suffix))
+const go = async (suffix, versionId) => {
+  if (!/^(?:projects|versions)(?:\/[a-z0-9_-]+)*$/.test(suffix))
     throw Error('invalid page')
-  await page.goto(ui + suffix, { waitUntil: 'domcontentloaded' })
+  const params=versionId?'?'+new URLSearchParams({versionId}):''
+  await page.goto(ui + suffix + params, { waitUntil: 'domcontentloaded' })
   await delay(520)
 }
 async function pageAct(verb, regex, action) {
@@ -182,7 +183,7 @@ async function pre() {
     check(
       req?.postDataJSON().versionId === cfg.ids['1.0.0'] &&
         page.url() === current &&
-        current.includes('/' + project + '/prepare') &&
+        current.includes('/' + project + '/precheck') &&
         !!p.gateSatisfied,
       'same rollback page POST for 1.0.0',
     )
@@ -205,7 +206,7 @@ async function settle() {
   await wait(
     () =>
       (latest &&
-        ['pending_acceptance', 'accepted', 'failed', 'stopped'].includes(latest.status) &&
+        ['pending_verification', 'pending_acceptance', 'accepted', 'failed', 'stopped'].includes(latest.status) &&
         (!verifyStart || latest.summary?.canAccept || latest.status === 'failed')) ||
       (latest?.planItems?.some((i) => i.executionStatus === 'pending_manual_confirm') &&
         latest?.planItems?.every((i) => !['running', 'pending'].includes(i.executionStatus))),
@@ -214,6 +215,7 @@ async function settle() {
   if (latest.status === 'failed' || latest.status === 'stopped')
     throw Error('unexpected ' + latest.status + ' in ' + phase)
   check(
+    latest.status === 'pending_verification' ||
     latest.status === 'pending_acceptance' ||
       latest.planItems?.some((i) => i.executionStatus === 'pending_manual_confirm'),
     'execution settled as expected',
@@ -221,8 +223,8 @@ async function settle() {
   await delay(380)
   log('settled', latest.status, 'sse', sse, JSON.stringify(latest.summary))
 }
-async function param() {
-  await go('params/service')
+async function param(versionId) {
+  await go('projects/planning/service', versionId)
   await button('修改', row('ORDER_RATE_LIMIT')).click()
   await dlg().getByRole('textbox').last().fill('250')
   await pageAct('PUT', /\/site\/plan$/, () => button('保存', dlg()).click())
@@ -231,8 +233,8 @@ async function param() {
     'saved parameter displayed on service parameter page',
   )
 }
-async function hosts(add) {
-  await go('params/plan')
+async function hosts(add, versionId) {
+  await go('projects/planning', versionId)
   await button('编辑规划', row('order-api')).click()
   await dlg()
     .locator('[data-form-field="replicas"] input')
@@ -282,7 +284,7 @@ const markers = async () => {
     'actual buttons',
     await page
       .getByRole('button', {
-        name: /^(开始执行|重试失败项|执行调测|验收|确认已下线|停止执行|生成计划|执行检查|重新检查)$/,
+        name: /^(开始执行|重试未完成项|执行调测|验收|确认已下线|停止执行|生成计划|执行检查|重新检查)$/,
       })
       .allTextContents(),
   )
@@ -321,12 +323,12 @@ async function audit(stage) {
         !manual.executionStepId &&
         manual.targetKey === 'sample-node-4' &&
         (await n('确认已下线')) === 1 &&
-        (await n('重试失败项')) === 0 &&
+        (await n('重试未完成项')) === 0 &&
         (await n('验收')) === 0 &&
         !latest.allowedActions?.some((a) => ['retry', 'accept', 'start'].includes(a)),
       stage + ' confirmation only',
     )
-    check(!/0 项失败|重试失败项/.test(txt) && txt.includes('待人工确认'), stage + ' visible state')
+    check(!/0 项失败|重试未完成项/.test(txt) && txt.includes('待人工确认'), stage + ' visible state')
     await button('确认已下线').scrollIntoViewIfNeeded()
   }
   if (stage === 'confirmed') {
@@ -338,7 +340,7 @@ async function audit(stage) {
       stage + ' parent/child and execution status',
     )
     check(
-      (await n('确认已下线')) === 0 && (await n('重试失败项')) === 0 && !txt.includes('待人工确认'),
+      (await n('确认已下线')) === 0 && (await n('重试未完成项')) === 0 && !txt.includes('待人工确认'),
       stage + ' no stale actions',
     )
     await row('sample-node-4').scrollIntoViewIfNeeded()
@@ -362,7 +364,7 @@ async function audit(stage) {
   }
   if (stage === 'after-check') {
     check(
-      t.prepare === 'done' && latest.allowedActions?.includes('start') && (await n('开始执行')) === 1,
+      t.precheck === 'done' && latest.allowedActions?.includes('start') && (await n('开始执行')) === 1,
       'own rollback check satisfied, start allowed',
     )
   }
@@ -386,7 +388,7 @@ async function audit(stage) {
       state === 'accepted' &&
         latest.readOnly &&
         Object.values(t).every((v) => v === 'done') &&
-        t.prepare === 'done' &&
+        t.precheck === 'done' &&
         t.accept === 'done' &&
         t.deploy_run === 'done' &&
         t.verify === 'done' &&
@@ -711,7 +713,7 @@ async function launch(scenario, version, title) {
   await plan()
   if (scenario === '回滚') {
     await save('05-scene')
-    await step('prepare')
+    await step('precheck')
     await audit('before-check')
     await save('05-precheck-before')
     await pre()
@@ -729,7 +731,7 @@ async function launch(scenario, version, title) {
 async function normal(n, before) {
   const specs = [
     null,
-    ['全量部署', '1.0.0', 'A-01-部署'],
+    ['版本部署', '1.0.0', 'A-01-部署'],
     ['补丁升级', '1.1.0', 'A-02-滚动升级'],
     ['规格扩容', '1.1.0', 'A-03-扩容'],
     ['补丁升级', '1.1.0', 'A-04-缩容'],
@@ -738,10 +740,10 @@ async function normal(n, before) {
   const extra = {}
   if (n <= 5) {
     if (n === 2) {
-      await param()
+      await param(cfg.ids[specs[n][1]])
       await save('02-parameter')
     }
-    if (n === 3 || n === 4) await hosts(n === 3)
+    if (n === 3 || n === 4) await hosts(n === 3, cfg.ids[specs[n][1]])
     await launch(...specs[n])
     if (n === 2) await save('02-rolling')
     await settle()
@@ -789,7 +791,7 @@ async function normal(n, before) {
     await checkReport()
     await exportJSON()
     await save('07-reloaded')
-    await go('ledger')
+    await go('projects/ledger')
     await row('A-05-回滚').waitFor()
     check((await row('A-05-回滚').innerText()).includes('1.0.0'), 'UI delivery ledger version')
     await save('07-ledger')
@@ -869,7 +871,7 @@ async function verifyTooltip(id, info) {
 }
 
 async function stopCase() {
-  await launch('全量部署', '1.0.0', 'A-停止')
+  await launch('版本部署', '1.0.0', 'A-停止')
   await wait(
     () => latest?.status === 'running' && observe.attempts().some((x) => x.service === 'cfg-core' && x.running),
     65000,
@@ -958,7 +960,7 @@ async function waitForDetail(pred, ms) {
 }
 
 async function retryCase() {
-  await launch('全量部署', '1.0.0', 'A-失败重试')
+  await launch('版本部署', '1.0.0', 'A-失败重试')
   await waitForDetail((p) => p.status === 'failed', 95000)
   const failed = await observe.frame(project, 'retry-failed')
   const failure = await reason('report-worker')
@@ -992,12 +994,12 @@ async function retryCase() {
   await verifyTooltip(first.id, failure)
   write('failure.json', { failed, failure })
   observe.release()
-  await button('重试失败项').click()
-  await button('重试失败项', dlg()).waitFor()
+  await button('重试未完成项').click()
+  await button('重试未完成项', dlg()).waitFor()
   await delay(380)
   await save('retry-confirm')
-  await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
-  await waitForDetail((p) => p.status === 'pending_acceptance', 95000)
+  await pageAct('POST', /\/actions\/retry$/, () => button('重试未完成项', dlg()).click())
+  await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('retry-after')
   const immediate = await observe.frame(project, 'retry-first-read')
   const firstRows = await rendered(immediate.project, 1)
@@ -1039,7 +1041,7 @@ async function clickRowAction(service, label) {
 }
 
 async function disconnectCase() {
-  await launch('全量部署', '1.0.0', 'A-断网恢复')
+  await launch('版本部署', '1.0.0', 'A-断网恢复')
   await wait(
     () => latest?.status === 'running' && observe.attempts().some((x) => x.service === 'cfg-core' && x.running),
     65000,
@@ -1080,7 +1082,7 @@ async function disconnectCase() {
     'disconnect: after >6s partition cfg-core process still running, stays unconfirmed, retry disallowed',
   )
   check(
-    (await page.getByRole('button', { name: '重试失败项', exact: true }).count()) === 0,
+    (await page.getByRole('button', { name: '重试未完成项', exact: true }).count()) === 0,
     'disconnect: UI hides retry button while unconfirmed item exists',
   )
 
@@ -1153,11 +1155,11 @@ async function disconnectCase() {
 
   // 7. Clear fault switch and retry on the EXACT SAME project & execution run ID!
   observe.release()
-  await button('重试失败项').click()
-  await button('重试失败项', dlg()).waitFor()
+  await button('重试未完成项').click()
+  await button('重试未完成项', dlg()).waitFor()
   await delay(350)
-  await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
-  await waitForDetail((p) => p.status === 'pending_acceptance', 95000)
+  await pageAct('POST', /\/actions\/retry$/, () => button('重试未完成项', dlg()).click())
+  await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('disconnect-recovered')
 
   return {
@@ -1191,7 +1193,7 @@ function negativeChecks(a, extra) {
   } else if (mode === 'disconnect') {
     const cfg = p.plan.find((x) => x.serviceName === 'cfg-core')
     check(
-      p.status === 'pending_acceptance' &&
+      p.status === 'pending_verification' &&
         p.plan.length === 6 &&
         p.plan.every((i) => i.executionStatus === 'succeeded') &&
         a.inventory.length === 6 &&
@@ -1219,7 +1221,7 @@ function negativeChecks(a, extra) {
     const first = fail.project.plan.find(report),
       last = p.plan.find(report)
     check(
-      p.status === 'pending_acceptance' &&
+      p.status === 'pending_verification' &&
         p.plan.length === 6 &&
         p.plan.every((i) => i.executionStatus === 'succeeded') &&
         a.inventory.length === 6 &&
@@ -1260,7 +1262,7 @@ function negativeChecks(a, extra) {
 
 // Capture the rendered table independently of the JSON backing the page.
 async function rendered(p, n) {
-  const labels = { pending_acceptance: '待验收', accepted: '已验收', failed: '失败', stopped: '已停止' }
+  const labels = { pending_verification:'待调测',pending_acceptance: '待验收', accepted: '已验收', failed: '失败', stopped: '已停止' }
   const body = await text()
   const out = { status: labels[p.status], rows: [] }
   check(!!out.status && body.includes(out.status), 'visible project status ' + out.status)

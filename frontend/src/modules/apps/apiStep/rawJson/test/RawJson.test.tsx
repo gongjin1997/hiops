@@ -12,26 +12,7 @@ import L from '../../messages.json'
 import J from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    language,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    language: string
-    ariaLabel: string
-  }) => (
-    <textarea
-      aria-label={ariaLabel}
-      lang={language}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const env = '/api/v1/environments/main'
 const grants = ['deploy.template:read', 'deploy.template:write', 'env.settings:read']
@@ -111,9 +92,8 @@ async function mount(patch: object, options: Options = {}) {
     code: 'demo',
     name: '普通模板',
     version: 'v1',
-    revision: options.component ? 1 : 'rev',
+    revision: options.component ? 1 : options.readOnly ? 'changed' : 'rev',
     parameters: [],
-    readOnly: !!options.readOnly,
     steps: [{ key: 's', type: 'sendAPI', name: '接口示例', config: { ...base, ...patch } }],
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {

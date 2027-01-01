@@ -8,7 +8,7 @@ import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
-import { cluster as KC } from '../integrationMessages.json'
+import KC from '@/domain/Cluster/messages.json'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 import { WithCrumbs } from '@/testing/crumbs'
@@ -43,6 +43,7 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 type Call = {
   path: string
   method: string
+  condition?: string | null
   signal?: AbortSignal | null
   env?: string | null
   body?: unknown
@@ -76,6 +77,7 @@ function mount(
     const call = {
       path: u.pathname,
       method: init.method!,
+      condition: new Headers(init.headers).get('If-None-Match'),
       signal: init.signal,
       env: u.searchParams.get('environment'),
       body: init.body && JSON.parse(String(init.body)),
@@ -122,6 +124,32 @@ afterEach(() => {
   expect(document.body.textContent).not.toContain('private-error')
 })
 
+it('首次登记不能覆盖他人已保存的集群，冲突后重新读取', async () => {
+  mount((c) => {
+    if (c.method === 'PUT') return fail(412)
+    if (c.path === target('b') && !writes().length)
+      return Response.json({
+        ...view('b'),
+        source: 'unconfigured',
+        configured: false,
+        hasCredentials: false,
+        config: {},
+        enabled: false,
+      })
+  })
+  fireEvent.change(await screen.findByLabelText(K.kubeconfigLabel), {
+    target: { value: 'cluster-draft' },
+  })
+  await click(C.save)
+  await screen.findByText(KC.exists)
+  expect(writes()).toHaveLength(1)
+  expect(writes()[0].condition).toBe('*')
+  await click(msg.common.retry)
+  await screen.findByDisplayValue('draft-b')
+  expect(writes()).toHaveLength(1)
+  expect(screen.queryByDisplayValue('cluster-draft')).toBeNull()
+})
+
 it('从第二环境直达，只读目标配置，取消无请求，保存后按原环境重读', async () => {
   mount((c) => {
     if (c.method === 'PUT' || writes().length) return Response.json(view('b', 'next'))
@@ -133,6 +161,12 @@ it('从第二环境直达，只读目标配置，取消无请求，保存后按�
   await click(KC.cancel)
   expect(writes()).toHaveLength(0)
   fireEvent.change(await screen.findByDisplayValue('draft-b'), { target: { value: 'next' } })
+  expect(
+    screen.getByText('从提交清单后开始计时。服务或模板步骤的等待时间更短时，以较短的为准。'),
+  ).toBeTruthy()
+  const limit = screen.getByDisplayValue('600')
+  fireEvent.change(limit, { target: { value: '15' } })
+  fireEvent.blur(limit)
   await click(C.save)
   await screen.findByText(K.saved)
   await screen.findByDisplayValue('next')
@@ -141,8 +175,11 @@ it('从第二环境直达，只读目标配置，取消无请求，保存后按�
     [target('b'), 'PUT'],
     [target('b'), 'GET'],
   ])
-  expect(writes()[0].body).toMatchObject({ config: { namespace: 'next' } })
+  expect(writes()[0].body).toMatchObject({
+    config: { namespace: 'next', rolloutTimeoutSeconds: 15 },
+  })
   expect(writes()[0].body).not.toHaveProperty('credentials')
+  expect(writes()[0].condition).toBeNull()
 })
 
 it.each([nav('a'), nav('b', []), nav('b', [write]), { ...nav('b'), envPermissions: [] }])(

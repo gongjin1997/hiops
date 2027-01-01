@@ -1,8 +1,7 @@
 // 系统管理分组的路由（DESIGN.md「导航」「地址」、页面设计「系统管理」）：/console/admin/…，平台级页面。
 import { Navigate, Route, Routes, useMatch } from '@/lib/router'
 import {
-  EnvironmentClusterPage,
-  EnvironmentFilesPage,
+  EnvironmentSettingsPage,
   EnvironmentDatabasePage,
   EnvironmentDetailPage,
   EnvironmentStoragePage,
@@ -35,8 +34,8 @@ export function Component() {
       <Route path="environments" element={readEnv(<EnvironmentsPage />)} />
       <Route path="environments/:id" element={platform} />
       <Route path="environments/:id/storage" element={<EnvironmentStoragePage />} />
-      <Route path="environments/:id/files" element={<EnvironmentFilesPage />} />
-      <Route path="environments/:id/k8s" element={<EnvironmentClusterPage />} />
+      <Route path="environments/:id/files" element={<EnvironmentSettingsPage area="files" />} />
+      <Route path="environments/:id/k8s" element={<EnvironmentSettingsPage area="k8s" />} />
       <Route path="environments/:id/database-connections" element={<EnvironmentDatabasePage />} />
       <Route
         path="environments/:id/:section"

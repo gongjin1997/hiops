@@ -83,7 +83,7 @@ func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 		c.status(http.MethodGet, "/items?"+q, nil, http.StatusBadRequest)
 	}
 	label := c.label("支付")
-	if _, err := c.h.EnvDB().Exec(`INSERT INTO config_items(id,label_id,key,value) SELECT 'n'||g,CASE WHEN g%2=0 THEN $1 END,'KEY_'||lpad(g::text,4,'0'),'v'||g FROM generate_series(1,450) g`, label.ID); err != nil {
+	if _, err := c.h.DB.Exec(`INSERT INTO config_items(environment_id,id,label_id,key,value) SELECT $1, 'n'||g,CASE WHEN g%2=0 THEN $2 END,'KEY_'||lpad(g::text,4,'0'),'v'||g FROM generate_series(1,450) g`, c.h.EnvID, label.ID); err != nil {
 		t.Fatal(err)
 	}
 	c.create(map[string]any{"key": "TOKEN", "value": "s3cret-value", "sensitive": true, "description": "支付网关口令"})
@@ -149,7 +149,7 @@ func TestItemEditsKeepSecretsAndHistoryPostgres(t *testing.T) {
 		}
 	}
 	var stored []byte
-	if err := c.h.EnvDB().QueryRow(`SELECT secret FROM config_items WHERE id=$1 AND value=''`, item.ID).Scan(&stored); err != nil {
+	if err := c.h.DB.QueryRow(`SELECT secret FROM config_items WHERE environment_id=$1 AND id=$2 AND value=''`, c.h.EnvID, item.ID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if plain, err := keyring.OpenCredential(sampleproduct.CredentialKey, configcenter.ItemSecretOwner(c.h.EnvID, item.ID), stored); err != nil || plain != canary {
@@ -173,7 +173,7 @@ func TestItemEditsKeepSecretsAndHistoryPostgres(t *testing.T) {
 	if history.Total != 4 || len(history.Items) != 3 || history.Items[0].Revision != 4 || !history.Items[1].Sensitive || history.Items[1].Value != "" {
 		t.Fatalf("历史不对：%+v", history)
 	}
-	if _, err := c.h.EnvDB().Exec(`UPDATE config_item_revisions SET value='x' WHERE item_id=$1`, item.ID); err == nil {
+	if _, err := c.h.DB.Exec(`UPDATE config_item_revisions SET value='x' WHERE environment_id=$1 AND item_id=$2`, c.h.EnvID, item.ID); err == nil {
 		t.Fatal("历史不应能改")
 	}
 
@@ -310,7 +310,7 @@ func TestBatchPreviewThenSavePostgres(t *testing.T) {
 		t.Fatalf("敏感项没有更新：%q", secret.Value)
 	}
 	var revisions int
-	if err := c.h.EnvDB().QueryRow(`SELECT count(*) FROM config_item_revisions`).Scan(&revisions); err != nil || revisions != 9 {
+	if err := c.h.DB.QueryRow(`SELECT count(*) FROM config_item_revisions WHERE environment_id=$1`, c.h.EnvID).Scan(&revisions); err != nil || revisions != 9 {
 		t.Fatalf("历史 %d 条，应为 9：%v", revisions, err)
 	}
 
@@ -349,7 +349,7 @@ func TestConfigCenterPermissionsPostgres(t *testing.T) {
 func TestConfigListSnapshotPostgres(t *testing.T) {
 	c := newCenter(t)
 	first := c.create(map[string]any{"key": "FIRST", "value": "1"})
-	tx, err := c.h.EnvDB().BeginTx(t.Context(), nil)
+	tx, err := c.h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestConfigListSnapshotPostgres(t *testing.T) {
 			t.Fatal("列表没有读取标签")
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO config_items(id,key,value) VALUES('two','SECOND','2')`); err != nil {
+	if _, err = tx.Exec(`INSERT INTO config_items(environment_id,id,key,value) VALUES($1,'two','SECOND','2')`, c.h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -436,5 +436,48 @@ func TestScopedConfigItemsAndBatchPostgres(t *testing.T) {
 		if len(hist.Items) != 2 || hist.Items[0].ServiceName != "orders" || hist.Items[1].Value != "8080" {
 			t.Fatal(hist)
 		}
+	}
+}
+
+func TestSharedSchemaParameterIsolationPostgres(t *testing.T) {
+	a := newCenter(t)
+	b := center{t, a.h, "/api/v1/environments/main/config-center"}
+	for env, value := range map[string]string{"main": "other", a.h.EnvID: "here"} {
+		if _, err := a.h.DB.Exec("INSERT INTO config_items(environment_id,id,key,value) VALUES ($1,'same','HOST',$2)", env, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(c center, want string) {
+		t.Helper()
+		page := c.list("")
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Value != want {
+			t.Fatalf("%s: %+v", c.base, page)
+		}
+	}
+	check(a, "here")
+	check(b, "other")
+	a.status(http.MethodPut, "/items/same", map[string]any{"revision": 1, "key": "HOST", "value": "changed"}, http.StatusOK)
+	check(a, "changed")
+	a.status(http.MethodDelete, "/items/same", nil, http.StatusOK)
+	check(b, "other")
+	// 部署确认只和来源环境的配置写入互斥。
+	first, err := a.h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback()
+	if err := configcenter.LockChanges(t.Context(), first, a.h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Rollback()
+	if err := configcenter.LockParameters(t.Context(), second, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configcenter.LockParameters(t.Context(), second, a.h.EnvID); err != configcenter.ErrParametersBusy {
+		t.Fatalf("missing local lock: %v", err)
 	}
 }

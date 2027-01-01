@@ -1,38 +1,32 @@
-// 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
+// 部署模板（页面设计「部署模板」，列表模式）：模板导出、复制与部署。
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useIntent } from '../intent'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
-import { hueOf } from '@/lib/kind'
 
-import { Upload } from 'lucide-react'
 import { msg } from '@/i18n'
-import { formatActorName, formatNumber } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { appsKeys, importTemplate, saveAsTemplate, usePagedTemplates } from '../api'
+import { appsKeys, saveAsTemplate, usePagedTemplates } from '../api'
 import { parameterError } from '../parameters'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
-import { parseTemplateFile } from '../exportFile'
-import { deployHref, product, validVersion } from '../versions/requests'
+import { deployHref, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
-  Button,
   type Column,
   Digits,
-  FileButton,
   Form,
   FormModal,
   Input,
   NameLink,
-  Notice,
   Person,
   RowActions,
-  Tag,
   Textarea,
   Time,
   TIME_WIDTH,
@@ -48,6 +42,7 @@ export function TemplatesPage() {
 }
 
 function Templates({ env }: { env: string }) {
+  const panelHeader = useSectionPanel(env, 'apps.templates', 'templates')
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const copyIntent = useIntent()
@@ -91,11 +86,6 @@ function Templates({ env }: { env: string }) {
     },
   )
 
-  const doImport = useAction(
-    async (file: File) => importTemplate(env, await parseTemplateFile(file)),
-    { invalidate: [appsKeys.templates(env)], success: T.imported, errorToast: false },
-  )
-
   const openSaveAs = (row: DeployTemplateListItem) => {
     doSaveAs.reset()
     saveAsForm.setFieldsValue({
@@ -122,13 +112,6 @@ function Templates({ env }: { env: string }) {
       title: V.current + T.cols.version,
       width: 80,
       render: (_, r) => <Digits>{r.version}</Digits>,
-    },
-    {
-      key: 'src',
-      title: T.cols.source,
-      width: 112,
-      render: (_, r) =>
-        product(r) ? <Tag hue={hueOf('source', 'version')}>{T.sourceVersion}</Tag> : T.sourceLocal,
     },
     {
       key: 'steps',
@@ -160,7 +143,7 @@ function Templates({ env }: { env: string }) {
       width: 96,
       ellipsis: true,
       showFrom: 1120,
-      render: (_, r) => <Person name={formatActorName(r.updatedByName)} />,
+      render: (_, r) => <Person name={r.updatedByName} />,
     },
     {
       key: 'upd',
@@ -180,7 +163,7 @@ function Templates({ env }: { env: string }) {
               r.runnable && {
                 key: 'dep',
                 label: T.deploy,
-                onClick: () => navigate(deployHref(env, r.id, r.version)),
+                onClick: () => navigate(deployHref(env, r)),
               },
             canWrite && { key: 'saveAs', label: T.saveAs, onClick: () => openSaveAs(r) },
             { key: 'exp', label: T.export, onClick: () => setExportTarget(r) },
@@ -195,6 +178,7 @@ function Templates({ env }: { env: string }) {
       <TemplateBatchTable
         env={env}
         id="apps.templates"
+        panel={panelHeader}
         toolbar={{
           search: { value: q, onChange: list.setQ, placeholder: T.search },
           filtered: list.filtered,
@@ -202,37 +186,11 @@ function Templates({ env }: { env: string }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <FileButton
-              icon={<Upload />}
-              loading={doImport.isPending}
-              accept=".json,application/json"
-              onPick={(file) => {
-                if (file && !doImport.isPending) doImport.mutate(file)
-              }}
-            >
-              {T.import}
-            </FileButton>
-          ),
           create: canWrite && {
             label: T.add,
             onClick: () => navigate(envHref(env, 'apps/templates/new')),
           },
         }}
-        notice={
-          !!doImport.error && (
-            <Notice
-              type="error"
-              action={
-                <Button variant="outline" size="sm" onClick={() => doImport.reset()}>
-                  {msg.common.close}
-                </Button>
-              }
-            >
-              {parameterError(doImport.error)}
-            </Notice>
-          )
-        }
         columns={columns}
         data={query.data?.items}
         rowKey={(r) => r.id}

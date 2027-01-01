@@ -65,16 +65,16 @@ func (a API) Register(m *http.ServeMux) {
 // used 数出每个节点被多少台主机、多少条区域规则和多少个动态分组用着。
 const used = `WITH hosts AS (
  SELECT ref,count(*) AS n FROM cmdb_hosts h CROSS JOIN LATERAL (VALUES (h.region_id),(h.zone_id)) v(ref)
- WHERE h.deleted_at IS NULL GROUP BY ref
+ WHERE h.environment_id=$1 AND h.deleted_at IS NULL GROUP BY ref
 ), rules AS (
- SELECT ref,count(*) AS n FROM cmdb_region_rules r CROSS JOIN LATERAL (VALUES (r.region_id),(r.zone_id)) v(ref) GROUP BY ref
+ SELECT ref,count(*) AS n FROM cmdb_region_rules r CROSS JOIN LATERAL (VALUES (r.region_id),(r.zone_id)) v(ref) WHERE r.environment_id=$1 GROUP BY ref
 ), groups AS (
  SELECT c->>'value' AS ref,count(DISTINCT g.id) AS n FROM cmdb_dynamic_groups g CROSS JOIN LATERAL jsonb_array_elements(g.conditions) c
- WHERE c->>'field' IN ('region','securityZone') GROUP BY 1
+ WHERE g.environment_id=$1 AND c->>'field' IN ('region','securityZone') GROUP BY 1
 ) SELECT m.id,coalesce(m.parent_id,''),m.level,m.name,m.code,m.description,
- CASE WHEN m.level='enterprise' THEN (SELECT count(*) FROM cmdb_hosts h JOIN config_master_data r ON r.id=h.region_id WHERE h.deleted_at IS NULL AND r.parent_id=m.id) ELSE coalesce(hosts.n,0) END,
+ CASE WHEN m.level='enterprise' THEN (SELECT count(*) FROM cmdb_hosts h JOIN config_master_data r ON r.environment_id=h.environment_id AND r.id=h.region_id WHERE h.environment_id=$1 AND h.deleted_at IS NULL AND r.parent_id=m.id) ELSE coalesce(hosts.n,0) END,
  coalesce(rules.n,0),coalesce(groups.n,0),m.updated_by,m.updated_at
- FROM config_master_data m LEFT JOIN hosts ON hosts.ref=m.id LEFT JOIN rules ON rules.ref=m.id LEFT JOIN groups ON groups.ref=m.id`
+ FROM config_master_data m LEFT JOIN hosts ON hosts.ref=m.id LEFT JOIN rules ON rules.ref=m.id LEFT JOIN groups ON groups.ref=m.id WHERE m.environment_id=$1`
 
 func (n *MasterDataItem) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&n.ID, &n.ParentID, &n.Level, &n.Name, &n.Code, &n.Description, &n.HostCount, &n.RuleCount, &n.GroupCount, &n.UpdatedBy, &n.UpdatedAt)
@@ -85,7 +85,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`)
+	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`, scope.Env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -131,21 +131,21 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if scope.Creating {
 			parent := strings.TrimSpace(in.ParentID)
-			level, levelErr := levelUnder(ctx, tx, parent)
+			level, levelErr := levelUnder(ctx, tx, scope.Env, parent)
 			if levelErr != nil {
 				return levelErr
 			}
-			result, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,parent_id,level,name,code,description,updated_by)
- VALUES($1,nullif($2,''),$3,$4,$5,$6,$7)`, scope.ID, parent, level, in.Name, in.Code, in.Description, scope.Actor.ID)
+			result, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(environment_id,id,parent_id,level,name,code,description,updated_by)
+ VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8)`, scope.Env, scope.ID, parent, level, in.Name, in.Code, in.Description, scope.Actor.ID)
 		} else {
-			result, err = tx.ExecContext(ctx, `UPDATE config_master_data SET name=$2,code=$3,description=$4,updated_by=$5,updated_at=now() WHERE id=$1`,
+			result, err = tx.ExecContext(ctx, `UPDATE config_master_data SET name=$3,code=$4,description=$5,updated_by=$6,updated_at=now() WHERE environment_id=$1 AND id=$2`, scope.Env,
 				scope.ID, in.Name, in.Code, in.Description, scope.Actor.ID)
 		}
 		if err != nil {
 			return taken(err)
 		}
 		// 更新不存在的记录仍返回 404。能读回旧值不能证明本次写入成功。
-		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, scope.ID)); err != nil {
+		if err := item.scan(tx.QueryRowContext(ctx, used+` AND m.id=$2`, scope.Env, scope.ID)); err != nil {
 			return err
 		}
 		if err := store.RequireOne(result, nil); err != nil {
@@ -156,12 +156,12 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 }
 
 // levelUnder 是挂在 parent 下面的节点属于哪一级。上级加锁，写完之前不会被删。
-func levelUnder(ctx context.Context, tx *sql.Tx, parent string) (string, error) {
+func levelUnder(ctx context.Context, tx *sql.Tx, env, parent string) (string, error) {
 	if parent == "" {
 		return Enterprise, nil
 	}
 	var level string
-	err := tx.QueryRowContext(ctx, `SELECT level FROM config_master_data WHERE id=$1 FOR SHARE`, parent).Scan(&level)
+	err := tx.QueryRowContext(ctx, `SELECT level FROM config_master_data WHERE environment_id=$1 AND id=$2 FOR SHARE`, env, parent).Scan(&level)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", httpx.OneField("parentId", "上级不存在，请刷新后重新选择")
@@ -175,18 +175,18 @@ func levelUnder(ctx context.Context, tx *sql.Tx, parent string) (string, error) 
 	return "", httpx.OneField("parentId", "安全域下面不能再建")
 }
 
-func checkDelete(ctx context.Context, tx *sql.Tx, _, id string, detail map[string]any) error {
+func checkDelete(ctx context.Context, tx *sql.Tx, env, id string, detail map[string]any) error {
 	var item MasterDataItem
 	// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
 	var lockedID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM config_master_data WHERE id=$1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM config_master_data WHERE environment_id=$1 AND id=$2 FOR UPDATE`, env, id).Scan(&lockedID); err != nil {
 		return err
 	}
-	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, id)); err != nil {
+	if err := item.scan(tx.QueryRowContext(ctx, used+` AND m.id=$2`, env, id)); err != nil {
 		return err
 	}
 	var children int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_master_data WHERE parent_id=$1`, id).Scan(&children); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_master_data WHERE environment_id=$1 AND parent_id=$2`, env, id).Scan(&children); err != nil {
 		return err
 	}
 	if err := envapi.InUse("master_data", item.Name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: item.HostCount, Text: "%d 台主机"},

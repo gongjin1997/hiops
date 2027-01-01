@@ -115,89 +115,84 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, env := r.Context(), r.PathValue("environment")
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if err = store.LockActiveEnvironment(ctx, tx, env); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
 	out := RuleBatchResult{Action: in.Action, Items: make([]RuleBatchItem, 0, len(in.Items))}
-	events := make([]audit.Event, 0, len(in.Items))
-	err = store.InEnvironment(ctx, tx, env, func() error {
-		// Acquire all row locks before the final authorization and version check.
-		locked := make(map[string]lockedRule, len(in.Items))
-		ids := make([]string, len(in.Items))
-		for i, item := range in.Items {
-			ids[i] = item.ID
-		}
-		err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
-			var id string
-			var old lockedRule
-			if err := row.Scan(&id, &old.revision, &old.enabled, pq.Array(&old.apps)); err != nil {
-				return err
-			}
-			locked[id] = old
-			return nil
-		}, `SELECT id,revision,need_authorize,auth_app_ids FROM gateway_rules
- WHERE id=ANY($1) AND rule_kind='api' AND (environment_id='' OR environment_id=$2)
- ORDER BY id COLLATE "C" FOR UPDATE`, pq.Array(ids), env)
-		if err != nil {
+	err := store.Write(ctx, s.DB, func(tx *sql.Tx) error {
+		if err := store.LockActiveEnvironment(ctx, tx, env); err != nil {
 			return err
 		}
-		if len(locked) != len(ids) {
-			return sql.ErrNoRows
-		}
-		if err := lockRuleBatchActor(r, tx, env, actor.ID); err != nil {
-			return err
-		}
-		for _, sel := range in.Items {
-			if locked[sel.ID].revision != sel.Revision {
-				return httpx.ReleaseConflict("所选接口修订已变化，请刷新后重新选择")
-			}
-		}
-		changes := make([]ruleWrite, 0, len(in.Items))
-		for _, sel := range in.Items {
-			item := RuleBatchItem{ID: sel.ID, Revision: sel.Revision, Changed: true}
-			change := ruleWrite{RuleSelection: sel}
-			if in.Action == "grant" {
-				prior := locked[sel.ID]
-				change.Apps = appendRuleApps(prior.apps, in.AuthAppIDs)
-				if len(change.Apps) > maxRuleAuthPrincipals {
-					return httpx.ReleaseConflict("追加后授权应用超过 200 个")
-				}
-				item.Changed = !prior.enabled || len(change.Apps) != len(prior.apps)
-				if item.Changed {
-					item.Revision++
-				}
-			}
-			out.Items = append(out.Items, item)
-			if !item.Changed {
-				continue
-			}
-			changes = append(changes, change)
-			events = append(events, audit.Event{
-				ProjectID: env, ActorID: actor.ID, Action: "gateway.rule.batch." + in.Action,
-				ResourceType: "gateway.rule", ResourceID: item.ID,
-				Detail: map[string]any{"previousRevision": sel.Revision, "revision": item.Revision, "changed": true},
-			})
-		}
-		return writeRuleBatch(ctx, tx, in.Action, actor.ID, changes)
+		return applyRuleBatch(r, tx, env, actor.ID, in, &out)
 	})
-	if err == nil {
-		err = audit.RecordEnvBatch(ctx, tx, events)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
+}
+
+func applyRuleBatch(r *http.Request, tx *sql.Tx, env, actor string, in RuleBatchInput, out *RuleBatchResult) error {
+	ctx := r.Context()
+	events := make([]audit.Event, 0, len(in.Items))
+	// Acquire all row locks before the final authorization and version check.
+	locked := make(map[string]lockedRule, len(in.Items))
+	ids := make([]string, len(in.Items))
+	for i, item := range in.Items {
+		ids[i] = item.ID
+	}
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var id string
+		var old lockedRule
+		if err := row.Scan(&id, &old.revision, &old.enabled, pq.Array(&old.apps)); err != nil {
+			return err
+		}
+		locked[id] = old
+		return nil
+	}, `SELECT id,revision,need_authorize,auth_app_ids FROM gateway_rules
+ WHERE id=ANY($1) AND rule_kind='api' AND environment_id=$2
+ ORDER BY id COLLATE "C" FOR UPDATE`, pq.Array(ids), env)
+	if err != nil {
+		return err
+	}
+	if len(locked) != len(ids) {
+		return sql.ErrNoRows
+	}
+	if err := lockRuleBatchActor(r, tx, env, actor); err != nil {
+		return err
+	}
+	for _, sel := range in.Items {
+		if locked[sel.ID].revision != sel.Revision {
+			return httpx.ReleaseConflict("所选接口修订已变化，请刷新后重新选择")
+		}
+	}
+	changes := make([]ruleWrite, 0, len(in.Items))
+	for _, sel := range in.Items {
+		item := RuleBatchItem{ID: sel.ID, Revision: sel.Revision, Changed: true}
+		change := ruleWrite{RuleSelection: sel}
+		if in.Action == "grant" {
+			prior := locked[sel.ID]
+			change.Apps = appendRuleApps(prior.apps, in.AuthAppIDs)
+			if len(change.Apps) > maxRuleAuthPrincipals {
+				return httpx.ReleaseConflict("追加后授权应用超过 200 个")
+			}
+			item.Changed = !prior.enabled || len(change.Apps) != len(prior.apps)
+			if item.Changed {
+				item.Revision++
+			}
+		}
+		out.Items = append(out.Items, item)
+		if !item.Changed {
+			continue
+		}
+		changes = append(changes, change)
+		events = append(events, audit.Event{
+			ProjectID: env, ActorID: actor, Action: "gateway.rule.batch." + in.Action,
+			ResourceType: "gateway.rule", ResourceID: item.ID,
+			Detail: map[string]any{"previousRevision": sel.Revision, "revision": item.Revision, "changed": true},
+		})
+	}
+	if err := writeRuleBatch(ctx, tx, env, in.Action, actor, changes); err != nil {
+		return err
+	}
+	return audit.RecordEnvBatch(ctx, tx, events)
 }
 
 func lockRuleBatchActor(r *http.Request, tx *sql.Tx, env, user string) error {
@@ -249,7 +244,7 @@ type ruleWrite struct {
 	Apps []string `json:"apps,omitempty"`
 }
 
-func writeRuleBatch(ctx context.Context, tx *sql.Tx, action, user string, changes []ruleWrite) error {
+func writeRuleBatch(ctx context.Context, tx *sql.Tx, env string, action, user string, changes []ruleWrite) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -260,13 +255,13 @@ func writeRuleBatch(ctx context.Context, tx *sql.Tx, action, user string, change
 	var result sql.Result
 	if action == "delete" {
 		result, err = tx.ExecContext(ctx, `DELETE FROM gateway_rules g
- USING jsonb_to_recordset($1::jsonb) AS r(id text,revision int)
- WHERE g.id=r.id AND g.rule_kind='api' AND g.revision=r.revision`, string(data))
+ USING jsonb_to_recordset($2::jsonb) AS r(id text,revision int)
+ WHERE g.environment_id=$1 AND g.id=r.id AND g.rule_kind='api' AND g.revision=r.revision`, env, string(data))
 	} else {
 		result, err = tx.ExecContext(ctx, `UPDATE gateway_rules g
- SET need_authorize=true,auth_app_ids=r.apps,updated_by=$2,revision=g.revision+1,updated_at=clock_timestamp()
- FROM jsonb_to_recordset($1::jsonb) AS r(id text,revision int,apps text[])
- WHERE g.id=r.id AND g.rule_kind='api' AND g.revision=r.revision`, string(data), user)
+ SET need_authorize=true,auth_app_ids=r.apps,updated_by=$3,revision=g.revision+1,updated_at=clock_timestamp()
+ FROM jsonb_to_recordset($2::jsonb) AS r(id text,revision int,apps text[])
+ WHERE g.environment_id=$1 AND g.id=r.id AND g.rule_kind='api' AND g.revision=r.revision`, env, string(data), user)
 	}
 	return store.RequireRows(result, err, len(changes))
 }

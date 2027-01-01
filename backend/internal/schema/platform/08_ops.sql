@@ -3,7 +3,7 @@
 -- 执行账号：作业在主机上用哪个系统用户跑。
 CREATE TABLE ops_execution_accounts (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
  username text NOT NULL,
  description text NOT NULL DEFAULT '',

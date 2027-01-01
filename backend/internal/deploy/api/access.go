@@ -21,7 +21,7 @@ import (
 	"hiops/internal/store"
 )
 
-// envScope is one request on one environment: its database and who is asking.
+// envScope binds request queries to one environment and actor.
 type envScope struct {
 	env   string
 	db    *sql.DB
@@ -36,7 +36,6 @@ type reader interface {
 
 var (
 	errRevision = errors.New("版本已变更")
-	errReadOnly = errors.New("产品模板")
 )
 
 func (s *Service) open(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, bool) {
@@ -46,12 +45,7 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, level perm.Level)
 		return envScope{}, false
 	}
 	env := r.PathValue("environment")
-	db, err := s.OpenEnvDB(r.Context(), env)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return envScope{}, false
-	}
-	return envScope{env: env, db: db, actor: actor}, true
+	return envScope{env: env, db: s.DB, actor: actor}, true
 }
 
 // snapshot opens a read transaction in which every query sees the same data.
@@ -64,7 +58,7 @@ func (s envScope) snapshot(ctx context.Context) (*sql.Tx, error) {
 func (s envScope) begin(w http.ResponseWriter, r *http.Request, permission string, confirm *string) *sql.Tx {
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err == nil {
-		err = contract.LockModelWrites(r.Context(), tx)
+		err = contract.LockModelWrites(r.Context(), tx, s.env)
 	}
 	if err != nil {
 		if tx != nil {
@@ -94,7 +88,7 @@ func (s envScope) authorized(r *http.Request, tx *sql.Tx, permission string, con
 		}
 	}
 	var name, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 FOR SHARE`, s.env).Scan(&name, &class) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, s.env).Scan(&name, &class) != nil {
 		return false
 	}
 	if confirm != nil && httpx.CheckProductionConfirm(class, name, *confirm) != nil {
@@ -158,9 +152,7 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "当前环境中找不到指定的部署模板或版本")
 	case errors.Is(err, errRevision):
-		httpx.Fail(w, 409, "模板或运行组已更改，请刷新后重试")
-	case errors.Is(err, errReadOnly):
-		httpx.FailGate(w, 409, "来自产品版本的模板只读，请另存为独立环境模板", []httpx.GateViolation{{Code: "version_template_readonly", Message: "不能修改产品来源模板"}})
+		httpx.Fail(w, 409, "模板或组合模板已更改，请刷新后重试")
 	default:
 		httpx.ReadError(w, r, err)
 	}
@@ -203,17 +195,11 @@ func readBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bo
 		httpx.Fail(w, 400, "请求体 JSON 格式无效")
 		return false
 	}
-	_, executingGroup := dst.(*DeployRunGroupExecuteRequest)
-	if field := invalidSelector(raw, "", r.Method == http.MethodPut || executingGroup); field != "" {
+	if field := invalidSelector(raw, "", r.Method == http.MethodPut); field != "" {
 		httpx.FailField(w, field, "字段重复或版本、修订格式无效")
 		return false
 	}
-	// 导出文件还含有修订和产品来源，导入时只取可编辑字段。
-	if _, importing := dst.(*DeployTemplateImportRequest); importing {
-		err = json.Unmarshal(raw, dst)
-	} else {
-		err = httpx.StrictJSON(bytes.NewReader(raw), dst)
-	}
+	err = httpx.StrictJSON(bytes.NewReader(raw), dst)
 	if err != nil {
 		httpx.Fail(w, 400, "请求体字段格式无效")
 		return false
@@ -251,7 +237,7 @@ func invalidSelector(raw []byte, path string, strictVersion bool) string {
 					return field
 				}
 			}
-		case lower == "templateversion" || lower == "baseversion" || lower == "baserevision" || lower == "expectedrevision" || strictVersion && lower == "version":
+		case lower == "templatekind" || lower == "templaterevision" || lower == "templateversion" || lower == "baseversion" || lower == "baserevision" || lower == "expectedrevision" || strictVersion && lower == "version":
 			var v string
 			if json.Unmarshal(value, &v) != nil || strings.TrimSpace(v) == "" {
 				return path + key

@@ -6,14 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
-
-	"hiops/internal/execution/hoststep"
 )
 
+// ConfigChanges describes committed work. Only keys of environment parameters
+// explicitly published by the template are returned, never their values.
+type ConfigChanges struct {
+	Count          int      `json:"count" label:"已处理配置项" required:"true"`
+	Changed        int      `json:"changed" label:"实际变更数" required:"true"`
+	ParameterNames []string `json:"parameterNames,omitempty" label:"登记或核对的环境参数名"`
+}
+
+func (c ConfigChanges) valid() bool {
+	return c.Count > 0 && c.Changed >= 0 && c.Changed <= c.Count && len(c.ParameterNames) <= c.Count
+}
+
 // ConfigUpdateTx is strictly local PostgreSQL work. It runs under the kernel's
-// execution lock. Implementations return only a count or a public, static error.
-type ConfigUpdateTx func(context.Context, *sql.Tx, DispatchRequest) (int, error)
+// execution lock. Errors must be safe for users to read.
+type ConfigUpdateTx func(context.Context, *sql.Tx, DispatchRequest) (ConfigChanges, error)
 
 type configUpdateExecutor struct{ delegatedStepExecutor }
 
@@ -39,7 +50,44 @@ func (e configUpdateExecutor) Dispatch(context.Context, DispatchRequest) (Dispat
 type configReceipt struct {
 	TargetID string `json:"targetId"`
 	Key      string `json:"batchId"`
-	Count    int    `json:"count"`
+	ConfigChanges
+}
+
+func (r configReceipt) matches(targetID, key string) bool {
+	return targetID != "" && key != "" && r.TargetID == targetID && r.Key == key && r.valid()
+}
+
+// ConfigChanges aggregates successful target receipts, even if a later step
+// failed. A skipped or manually resolved step cannot imply a configuration write.
+func (run *Run) ConfigChanges() *ConfigChanges {
+	if run.Kind != KindTemplate {
+		return nil
+	}
+	var out ConfigChanges
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		if st.RunID != run.ID || st.ExecutorType != "updateConfig" || st.Status != StatusSucceeded || len(st.Targets) != 1 {
+			continue
+		}
+		t := &st.Targets[0]
+		if t.StepID != st.ID || t.RunID != run.ID || t.TargetKind != TargetExternal || t.Status != StatusSucceeded {
+			continue
+		}
+		key := configUpdateExecutor{}.IdempotencyKey(DispatchRequest{EnvID: run.EnvID, RunID: run.ID, StepKey: st.StepKey, TargetKind: t.TargetKind, TargetKey: t.TargetKey})
+		var receipt configReceipt
+		if json.Unmarshal(t.Receipt, &receipt) != nil || !receipt.matches(t.ID, key) {
+			continue
+		}
+		out.Count += receipt.Count
+		out.Changed += receipt.Changed
+		out.ParameterNames = append(out.ParameterNames, receipt.ParameterNames...)
+	}
+	if out.Count == 0 {
+		return nil
+	}
+	slices.Sort(out.ParameterNames)
+	out.ParameterNames = slices.Compact(out.ParameterNames)
+	return &out
 }
 
 // Write the batch, receipt and terminal target in the same first-phase
@@ -57,7 +105,7 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 	state, msg := StatusSucceeded, ""
 	receipt := target.Receipt
 	if prior.TargetID != "" {
-		if prior.TargetID != target.ID || prior.Key != key || prior.Count < 1 {
+		if !prior.matches(target.ID, key) {
 			return errors.New("配置更新回执不匹配")
 		}
 		msg = fmt.Sprintf("已核对原批次，共 %d 项，未重复写入", prior.Count)
@@ -65,14 +113,14 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT config_update"); err != nil {
 			return err
 		}
-		var count int
+		var result ConfigChanges
 		var err error
 		if e.adapter.UpdateConfig == nil {
 			err = errors.New("配置更新执行器未启用")
 		} else {
-			count, err = e.adapter.UpdateConfig(ctx, tx, req)
+			result, err = e.adapter.UpdateConfig(ctx, tx, req)
 		}
-		if err != nil || count < 1 {
+		if err != nil || !result.valid() {
 			if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT config_update"); rollbackErr != nil {
 				return rollbackErr
 			}
@@ -81,8 +129,8 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 				msg = err.Error()
 			}
 		} else {
-			receipt, _ = json.Marshal(configReceipt{TargetID: target.ID, Key: key, Count: count})
-			msg = fmt.Sprintf("已更新 %d 项配置", count)
+			receipt, _ = json.Marshal(configReceipt{TargetID: target.ID, Key: key, ConfigChanges: result})
+			msg = fmt.Sprintf("已处理 %d 项配置，变更 %d 项", result.Count, result.Changed)
 		}
 		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT config_update"); err != nil {
 			return err
@@ -103,22 +151,4 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 		return errors.New("配置更新回执保存失败")
 	}
 	return appendEventTx(ctx, tx, run.ID, run.EnvID, step.ID, target.ID, "target."+state, state, msg, nil)
-}
-
-// StepOpsCommand is set by the registered-command endpoint only.
-const StepOpsCommand = "command-exec"
-
-// StepOpsFile identifies text and repository files admitted by operations.
-const StepOpsFile = "file-dispatch"
-
-// Do not expose the sealed admission envelope through stack detail, live run
-// queries or event snapshots. It is meaningful only inside the worker.
-func (s Step) MarshalJSON() ([]byte, error) {
-	type wire Step
-	if hoststep.Fields(s.ExecutorType) != nil || s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
-		(s.ExecutorType == "script" && s.StepKey == StepOpsCommand) ||
-		(s.ExecutorType == "sendFile" && s.StepKey == StepOpsFile) {
-		s.Input = nil
-	}
-	return json.Marshal(wire(s))
 }

@@ -1,16 +1,14 @@
-import { useState } from 'react'
 import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 // 部署记录（页面设计「部署记录」）。列表和筛选只发一次请求，变更仍由对应的部署动作处理。
 import type { DeploymentRecord } from '@/api/schema'
-import { useNavigate } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
-import { enc } from '@/lib/request/client'
 import { isRunning } from '@/lib/executions/state'
 import { useRecords } from '../records'
 import { useAccess, type Access } from '../publish/catalog/access'
@@ -20,7 +18,7 @@ import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import L from '../publish/catalog/messages.json'
 import { BindingSummary } from '../versions/Bindings'
-import { deployHref } from '../versions/requests'
+import { redeployHref } from '../versions/requests'
 import {
   Button,
   ConfirmProvider,
@@ -62,8 +60,6 @@ function DeploymentList({ s }: { s: Access }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const canExec = perms.has('deploy.stack:execute')
-  const canPublish = perms.has('release.release:execute')
-  const canRollback = perms.has('release.release:rollback') || canPublish
   const list = useListState({ filterKeys: ['kind', 'status', 'application', 'serviceName'] })
   const records = useRecords(s, list)
   const pager = useCursorPager(
@@ -72,61 +68,36 @@ function DeploymentList({ s }: { s: Access }) {
   )
   const rows = records.error ? undefined : records.data?.items
   const releases = useReleaseActions(s)
-  const [publishing, setPublishing] = useState(false)
+  const [query, setQuery] = useSearchParams()
+  const publishing = query.get('publish') === '1'
+  const setPublishing = (open: boolean) =>
+    setQuery(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (open) next.set('publish', '1')
+        else next.delete('publish')
+        return next
+      },
+      { replace: true },
+    )
   const canRead = perms.has('deploy.template:read')
+  const canCreate = canExec && canRead
 
   const act = useStackActions(env, canExec ? rows?.filter((r) => r.kind !== 'release') : undefined)
 
   const opsColumn: Column<DeploymentRecord> = {
     key: 'ops',
     title: S.cols.actions,
-    width: canExec && canRead ? 184 : 110,
-    render: (_, r) =>
-      r.kind === 'release' ? (
-        <RowActions
-          actions={[
-            canPublish && (r.status === 'queued' || r.status === 'running')
-              ? {
-                  key: 'cancel',
-                  label: R.cancel,
-                  danger: true,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.cancel(r),
-                }
-              : false,
-            canPublish && (r.status === 'failed' || r.status === 'cancelled')
-              ? {
-                  key: 'retry',
-                  label: R.retry,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.derive(r.id, 'retry'),
-                }
-              : false,
-            canRollback && r.status === 'succeeded'
-              ? {
-                  key: 'rollback',
-                  label: R.rollback,
-                  danger: true,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.derive(r.id, 'rollback'),
-                }
-              : false,
-          ]}
-        />
-      ) : r.status === 'unavailable' ? null : (
+    width: canCreate ? 184 : 110,
+    render: (_, r) => {
+      if (r.kind === 'release') return <RowActions max={2} actions={releases.choices(r)} />
+      if (r.status === 'unavailable') return null
+      const again = canCreate && redeployHref(env, r)
+      return (
         <RowActions
           max={2}
           actions={[
-            canExec && canRead && r.kind === 'template' && r.sourceId && r.sourceVersion
-              ? {
-                  key: 'again',
-                  label: S.deployAgain,
-                  onClick: () => navigate(deployHref(env, r.sourceId, r.sourceVersion)),
-                }
-              : false,
+            again ? { key: 'again', label: S.deployAgain, onClick: () => navigate(again) } : false,
             canExec && r.canRetry
               ? {
                   key: 'retry',
@@ -148,7 +119,8 @@ function DeploymentList({ s }: { s: Access }) {
               : false,
           ]}
         />
-      ),
+      )
+    },
   }
 
   const cols: Column<DeploymentRecord>[] = [
@@ -159,14 +131,7 @@ function DeploymentList({ s }: { s: Access }) {
         r.status === 'unavailable' ? (
           r.name
         ) : (
-          <NameLink
-            to={envHref(
-              env,
-              `apps/records/${r.kind === 'release' ? 'releases' : 'stacks'}/${enc(r.id)}`,
-            )}
-          >
-            {r.name}
-          </NameLink>
+          <NameLink to={deploymentRecordHref(env, r.kind, r.id)}>{r.name}</NameLink>
         ),
     },
     {
@@ -233,7 +198,7 @@ function DeploymentList({ s }: { s: Access }) {
       title: S.cols.creator,
       width: 120,
       showFrom: 1440,
-      render: (_, r) => <Person name={formatActorName(r.createdBy)} />,
+      render: (_, r) => <Person name={r.createdBy} />,
     },
     {
       key: 'at',
@@ -241,7 +206,7 @@ function DeploymentList({ s }: { s: Access }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    ...(canExec || canRollback ? [opsColumn] : []),
+    ...(canExec || releases.publish || releases.rollback ? [opsColumn] : []),
   ]
 
   const table = (
@@ -253,7 +218,7 @@ function DeploymentList({ s }: { s: Access }) {
       query={records}
       notice={
         <>
-          {canPublish && !s.create && <Notice>{L.access}</Notice>}
+          {releases.publish && !s.create && <Notice>{L.access}</Notice>}
           {list.before && (records.isError || (!records.isFetching && !rows?.length)) && (
             <Button variant="outline" onClick={() => list.setBefore(undefined)}>
               {L.first}
@@ -318,13 +283,13 @@ function DeploymentList({ s }: { s: Access }) {
         updatedAt: records.dataUpdatedAt,
         onRefresh: () => void records.refetch(),
         refreshing: records.isFetching,
-        actions: s.create && canExec && (
+        actions: s.create && canCreate && (
           <Button variant="outline" onClick={() => setPublishing(true)}>
             {R.create}
           </Button>
         ),
         // 不能新建堆栈的人，主按钮就是快速发布
-        create: canExec
+        create: canCreate
           ? { label: S.create, onClick: () => navigate(envHref(env, 'apps/records/new')) }
           : s.create && { label: R.create, onClick: () => setPublishing(true) },
       }}

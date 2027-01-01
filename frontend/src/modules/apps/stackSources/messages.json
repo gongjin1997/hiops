@@ -13,6 +13,7 @@
   "loading": "正在核对参数来源",
   "unknown": "待核对",
   "manual": "手工指定",
+  "emptyManual": "请填写新值或取消覆盖",
   "label": "配置项",
   "default": "模板默认值",
   "missing": "未配置",

@@ -136,8 +136,8 @@ var permissionCatalog = []PermissionDefinition{
 	// 部署
 	{PermDeployTemplateRead, "部署", "查看部署模板与组件", ScopeEnvironment},
 	{PermDeployTemplateWrite, "部署", "维护部署模板", ScopeEnvironment},
-	{PermDeployComponentWrt, "部署", "维护组件模板", ScopeEnvironment},
-	{PermDeployRecordRead, "部署", "查看模板部署、运行组、软件发布与变更", ScopeEnvironment},
+	{PermDeployComponentWrt, "部署", "维护步骤组件", ScopeEnvironment},
+	{PermDeployRecordRead, "部署", "查看模板部署、组合模板、软件发布与变更", ScopeEnvironment},
 	{PermDeployStackExecute, "部署", "创建与执行部署堆栈", ScopeEnvironment},
 	{PermDeployStackOpsExec, "部署", "执行堆栈运维命令与检查", ScopeEnvironment},
 	// 资产

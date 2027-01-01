@@ -64,7 +64,7 @@ func TestB16SharedStorePostgres(t *testing.T) {
 	child := pauseImport(t, importInputs{a.DSN, a.KitRoot, root, req})
 	svc := version.NewService(version.Options{DB: b.DB, KitRoot: a.KitRoot, ArtifactStoreRoot: root})
 	// Independent platform schemas must coordinate on the physical target.
-	if _, err := svc.ImportManifestV2(ctx, req, "test", "test", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
+	if _, err := svc.ImportManifestV2(ctx, req, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
 		t.Fatalf("other platform took the store: %v", err)
 	}
 	seedImport(t, b.DB, "other-import", "shared")
@@ -81,7 +81,7 @@ func TestB16SharedStorePostgres(t *testing.T) {
 	if n, err := svc.CleanupStaleImports(ctx); err == nil || n != 0 {
 		t.Fatalf("expected refusal to clean foreign target: %d %v", n, err)
 	}
-	if _, err := svc.ImportManifestV2(ctx, req, "test", "test", "user"); err == nil {
+	if _, err := svc.ImportManifestV2(ctx, req, "initial-admin", "admin", "user"); err == nil {
 		t.Fatal("replaced another platform's ready target")
 	}
 	// A restored pre-commit snapshot may even contain the same row ID.
@@ -185,7 +185,7 @@ func TestB16N01ImportErrorsPostgres(t *testing.T) {
 }
 
 func TestB16ArtifactIDIsAFileNamePrefix(t *testing.T) {
-	raw := []byte(`{"formatVersion":2,"product":"b16","version":"1","artifactory":[{"id":"a/b","path":"one","checksum_sha256":"` + sha256Hex("one") + `"}],"services":[{"name":"catalog","deployMode":"none"}]}`)
+	raw := []byte(`{"formatVersion":2,"product":"b16","version":"1","artifactory":[{"id":"a/b","path":"one","checksum_sha256":"` + sampleproduct.Checksum("one") + `"}],"services":[{"name":"catalog","deployMode":"none"}]}`)
 	if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); err == nil || !strings.Contains(err.Error(), "id") {
 		t.Fatalf("invalid artifact id: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestB16CleanupScopePostgres(t *testing.T) {
 	for _, path := range []string{target("unmarked"), stage("foreign-stage"), target("link")} {
 		checkFile(t, filepath.Join(path, "evidence"), "keep")
 	}
-	if _, err := svc.ImportManifestV2(ctx, recoveryManifest(t, h.KitRoot, "platform"), "test", "test", "user"); err == nil || !strings.Contains(err.Error(), "无法确认版本引入记录的归属") {
+	if _, err := svc.ImportManifestV2(ctx, recoveryManifest(t, h.KitRoot, "platform"), "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "无法确认版本引入记录的归属") {
 		t.Fatalf("unclaimed reservation: %v", err)
 	}
 	var count int
@@ -279,7 +279,9 @@ func TestB16CleanupRacePostgres(t *testing.T) {
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
-			retry := func() (version.ProductVersion, error) { return svc.ImportManifestV2(ctx, req, "test", "test", "user") }
+			retry := func() (version.ProductVersion, error) {
+				return svc.ImportManifestV2(ctx, req, "initial-admin", "admin", "user")
+			}
 			if _, err := retry(); err == nil || !strings.Contains(err.Error(), "正在引入") {
 				t.Fatalf("retry raced cleanup: %v", err)
 			}

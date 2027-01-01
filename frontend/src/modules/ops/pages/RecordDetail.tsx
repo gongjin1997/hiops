@@ -1,13 +1,8 @@
 // 检查和原生记录为只读回执，不传给执行内核，也不复用其控制命令。
 
-import { usePermissions } from '@/lib/auth'
-import { envHref } from '@/lib/env'
-import { enc } from '@/lib/request/client'
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { useCheckDetail, useRecordDetail } from '../api'
-import type { RecordType } from '@/lib/executions/links'
+import { useCheckDetail, useJobRecord } from '../api'
 import {
   CopyText,
   DescriptionList,
@@ -15,9 +10,7 @@ import {
   PageLoading,
   Panel,
   Person,
-  SectionTitle,
   Status,
-  TextLink,
   Time,
 } from '@/kit'
 
@@ -45,7 +38,7 @@ export function CheckDetail({ env, id }: Props) {
               label: C.runCols.passRate,
               value: run.passRate != null ? run.passRate + '%' : undefined,
             },
-            { label: R.cols.actor, value: <Person name={formatActorName(run.startedBy)} /> },
+            { label: R.cols.actor, value: <Person name={run.startedBy} /> },
             { label: R.cols.startedAt, value: <Time value={run.startedAt} /> },
             { label: R.cols.finishedAt, value: <Time value={run.finishedAt} /> },
             { label: C.runCols.summary, value: run.summary, span: 'all' },
@@ -70,55 +63,26 @@ export function CheckDetail({ env, id }: Props) {
   )
 }
 
-export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
-  const query = useRecordDetail(env, type, id)
-  const { has } = usePermissions(env)
+export function JobDetail({ env, id }: Props) {
+  const query = useJobRecord(env, id)
   const data = query.data
-  usePageCrumbs([data && { label: data.name || msg.ops.execType[type] }])
+  usePageCrumbs([data && { label: data.name || msg.ops.execType.ops_job }])
   if (query.isLoading) return <PageLoading />
   if (query.error || !data)
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-  const steps = type === 'workflow_run' ? (data.steps ?? []) : undefined
   return (
     <Panel>
       <div className="flex flex-col gap-5">
         <DescriptionList
           items={[
             { label: R.cols.status, value: <Status domain="execution" value={data.status} /> },
-            { label: R.cols.type, value: msg.ops.execType[type] },
+            { label: R.cols.type, value: msg.ops.execType.ops_job },
             { label: W.runCols.id, value: <CopyText value={id} /> },
-            { label: R.cols.actor, value: <Person name={formatActorName(data.actor)} /> },
-            data.revision !== undefined && {
-              label: W.detailPage.facts.revision,
-              value: data.revision,
-            },
+            { label: R.cols.actor, value: <Person name={data.actor} /> },
             { label: R.cols.startedAt, value: <Time value={data.startedAt} /> },
             { label: R.cols.finishedAt, value: <Time value={data.endedAt} /> },
           ]}
         />
-        {steps && (
-          <SectionTitle
-            extra={
-              has('flow.workflow:read') && (
-                <TextLink to={envHref(env, `apps/workflows/runs/${enc(id)}`)}>
-                  {msg.shell.nav['apps.workflows']}
-                </TextLink>
-              )
-            }
-          >
-            {W.detailPage.stepsTitle}
-          </SectionTitle>
-        )}
-        {steps?.map((step) => (
-          <DescriptionList
-            key={step.key}
-            items={[
-              { label: W.detailPage.stepCols.key, value: step.key },
-              { label: R.cols.status, value: <Status domain="workflowStep" value={step.status} /> },
-              { label: W.detailPage.stepCols.reason, value: step.reason, span: 2 },
-            ]}
-          />
-        ))}
       </div>
     </Panel>
   )

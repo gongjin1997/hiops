@@ -7,22 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
-import { type OpsScriptInput } from '../../api'
+import { type OpsScriptInput } from '@/domain/Scripts/registry'
 import { ScriptsPage } from '../../pages/ScriptsPage'
-import L from '../messages.json'
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} />
-  ),
-}))
+import D from '@/domain/Scripts/messages.json'
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 const S = msg.ops.scripts
 const rights = ['ops.record:read', 'ops.script:write']
 const path = '/api/v1/environments/main/ops/scripts'
@@ -35,7 +23,14 @@ const draft = {
   paramRules: { role: '[ab]' },
   executeUser: 'bound',
 }
-const row = { id: 'id + 1', envId: 'main', sha256: 'a'.repeat(64), status: 'approved', ...draft }
+const row = {
+  id: 'id + 1',
+  revision: 7,
+  envId: 'main',
+  sha256: 'a'.repeat(64),
+  status: 'approved',
+  ...draft,
+}
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name)
 const fill = (name: string, v: string) => fireEvent.change(field(name), { target: { value: v } })
@@ -59,9 +54,15 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
     calls.push(p)
     if (init.method === 'GET') {
       if (p.endsWith('/accounts')) return Response.json({ items: [] })
-      if (p === path) return Response.json({ items: [current] })
-      if (p === '/api/v1/environments/lab/ops/scripts')
-        return Response.json({ items: [{ ...row, envId: 'lab', scriptName: 'lab' }] })
+      const lab = path.replace('/main/', '/lab/')
+      const entry = p.startsWith(lab) ? { ...row, envId: 'lab', scriptName: 'lab' } : current
+      if (p === path || p === lab)
+        return Response.json({ items: [{ ...entry, content: undefined }] })
+      if (p === (p.startsWith(lab) ? lab : path) + '/id%20%2B%201') return Response.json(entry)
+    }
+    if (init.method === 'POST' && p === path + '/id%20%2B%201/actions/revoke') {
+      writes.push({ method: init.method, path: p, body: JSON.parse(String(init.body)) })
+      return Response.json({ ...current, status: 'revoked' })
     }
     if (
       (init.method === 'POST' && p === path) ||
@@ -86,7 +87,18 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
       </QueryClientProvider>
     </TestShell>,
   )
-  return { writes, calls, nav, router }
+  return {
+    writes,
+    calls,
+    nav,
+    router,
+    refresh: async () => {
+      current = { ...current, scriptDesc: 'changed elsewhere' }
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ['main', 'ops', 'scripts', 'registry'] })
+      })
+    },
+  }
 }
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window)
@@ -121,9 +133,9 @@ it('新建使用 ordinary 和显式空输出，保留表达式', async () => {
   await screen.findByLabelText(S.name)
   fill(S.name, 'demo')
   fill(S.content, '# sample')
-  await click(L.add)
-  fill(L.name + ' 1', '_port')
-  fill(L.rule + ' 1', ' (?i)word ')
+  await click(D.add)
+  fill(D.name + ' 1', '_port')
+  fill(D.rule + ' 1', ' (?i)word ')
   save()
   await closed()
   expect(writes).toEqual([
@@ -154,7 +166,7 @@ it.each(['ordinary', 'danger', 'update'])(
       {
         method: 'PUT',
         path: path + '/id%20%2B%201',
-        body: { ...draft, grade, scriptDesc: 'changed' },
+        body: { ...draft, revision: 7, grade, scriptDesc: 'changed' },
       },
     ])
   },
@@ -162,43 +174,43 @@ it.each(['ordinary', 'danger', 'update'])(
 it('新增特殊名称经刷新仍可见，删除全部再打开为空', async () => {
   const { writes } = mount()
   await edit()
-  await click(L.add)
-  fill(L.name + ' 2', '__proto__')
-  fill(L.rule + ' 2', 'v')
+  await click(D.add)
+  fill(D.name + ' 2', '__proto__')
+  fill(D.rule + ' 2', 'v')
   save()
   await closed()
   await edit()
-  expect(field(L.name + ' 2').value).toBe('__proto__')
-  expect(field(L.rule + ' 2').value).toBe('v')
-  await click(L.remove + ' 1')
-  await click(L.remove + ' 1')
+  expect(field(D.name + ' 2').value).toBe('__proto__')
+  expect(field(D.rule + ' 2').value).toBe('v')
+  await click(D.remove + ' 1')
+  await click(D.remove + ' 1')
   save()
   await closed()
   expect(writes[1].body.paramRules).toEqual({})
   await edit()
-  expect(screen.queryByLabelText(L.name + ' 1')).toBeNull()
+  expect(screen.queryByLabelText(D.name + ' 1')).toBeNull()
 })
 it('空规则、重复和过长均不写，取消后保留原稿', async () => {
   const { writes } = mount()
   await edit()
-  await click(L.add)
-  fill(L.name + ' 2', ' role ')
+  await click(D.add)
+  fill(D.name + ' 2', ' role ')
   save()
-  await screen.findByText(L.empty)
-  expect(screen.getAllByText(L.duplicate)).toHaveLength(2)
-  fill(L.name + ' 2', 'new')
-  fill(L.rule + ' 2', '界'.repeat(86))
+  await screen.findByText(D.empty)
+  expect(screen.getAllByText(D.duplicate)).toHaveLength(2)
+  fill(D.name + ' 2', 'new')
+  fill(D.rule + ' 2', '界'.repeat(86))
   save()
-  await screen.findByText(L.limit)
+  await screen.findByText(D.limit)
   await click(msg.common.cancel)
   await click(msg.common.continueEditing)
   await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
-  expect(field(L.name + ' 2').value).toBe('new')
+  expect(field(D.name + ' 2').value).toBe('new')
   await click(msg.common.cancel)
   await click(msg.common.leave)
   await closed()
   await edit()
-  expect(field(L.name + ' 1').value).toBe('role')
+  expect(field(D.name + ' 1').value).toBe('role')
   expect(writes).toHaveLength(0)
 })
 it.each([{ grade: 'normal' }, { paramRules: null }])(
@@ -206,7 +218,7 @@ it.each([{ grade: 'normal' }, { paramRules: null }])(
   async (patch) => {
     const { writes } = mount(patch)
     await click(S.edit)
-    await screen.findByText(L.missing)
+    await screen.findByText(D.missing)
     expect(screen.queryByRole('button', { name: msg.common.save })).toBeNull()
     expect(writes).toHaveLength(0)
   },
@@ -216,21 +228,21 @@ it('服务端 422 保留原稿且不重试', async () => {
     Response.json({ error: { message: '校验未通过' } }, { status: 422 }),
   )
   await edit()
-  fill(L.rule + ' 1', '[')
+  fill(D.rule + ' 1', '[')
   save()
   await screen.findByText('校验未通过')
-  expect(field(L.rule + ' 1').value).toBe('[')
+  expect(field(D.rule + ' 1').value).toBe('[')
   expect(writes).toHaveLength(1)
 })
 it('无读权不读取列表', async () => {
   const { calls } = mount({}, ['ops.script:write'])
-  await screen.findByText(L.denied)
+  await screen.findByText(D.denied)
   expect(calls).toEqual([])
 })
 it('撤权立即关闭，恢复后不显示原草稿', async () => {
   const { nav, writes } = mount()
   await edit()
-  fill(L.rule + ' 1', 'local')
+  fill(D.rule + ' 1', 'local')
   await act(async () => {
     nav(['ops.record:read'])
   })
@@ -240,7 +252,7 @@ it('撤权立即关闭，恢复后不显示原草稿', async () => {
     nav(rights)
   })
   await edit()
-  expect(field(L.rule + ' 1').value).toBe('[ab]')
+  expect(field(D.rule + ' 1').value).toBe('[ab]')
   expect(writes).toHaveLength(0)
 })
 it('换环境后旧成功不关闭新编辑区', async () => {
@@ -257,15 +269,15 @@ it('换环境后旧成功不关闭新编辑区', async () => {
   })
   await screen.findByText('lab')
   await edit()
-  fill(L.rule + ' 1', 'lab-rule')
+  fill(D.rule + ' 1', 'lab-rule')
   await act(async () => release(Response.json(row)))
-  expect(field(L.rule + ' 1').value).toBe('lab-rule')
+  expect(field(D.rule + ' 1').value).toBe('lab-rule')
   expect(writes).toHaveLength(1)
 })
 
 it('返回其他环境的脚本时显示读取失败，不能打开编辑', async () => {
   const { writes } = mount({ envId: 'other' })
-  await screen.findByText(L.missing)
+  await screen.findByText(D.missing)
   expect(screen.queryByText(S.edit)).toBeNull()
   expect(screen.queryByText(draft.scriptName)).toBeNull()
   expect(writes).toHaveLength(0)
@@ -283,4 +295,63 @@ it('脚本正文改变后继续编辑，原始换行与回填的账号不单独�
   await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
   expect(field(S.content).value).toBe('# unsaved')
   expect(writes).toHaveLength(0)
+})
+
+it('脚本列表不下载正文，编辑只请求选中的登记', async () => {
+  const { calls } = mount()
+  await screen.findByText(row.scriptName)
+  const detail = path + '/id%20%2B%201'
+  expect(calls).not.toContain(detail)
+  await edit()
+  expect(calls.filter((c) => c === detail)).toHaveLength(1)
+  expect(field(S.content).value).toContain('# fixture')
+})
+
+it('编辑时正文为空不能覆盖登记', async () => {
+  const { writes } = mount({ content: '' })
+  await click(S.edit)
+  await screen.findByText(D.loadError)
+  expect(screen.queryByRole('button', { name: msg.common.save })).toBeNull()
+  expect(writes).toEqual([])
+})
+
+it('登记刷新时保留草稿但禁止覆盖其他人的修改', async () => {
+  const { refresh, writes } = mount()
+  await edit()
+  fill(S.content, '# unsaved')
+  await refresh()
+  await screen.findByText(D.changed)
+  expect(field(S.content).value).toBe('# unsaved')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: msg.common.save }).disabled).toBe(
+    true,
+  )
+  save()
+  expect(writes).toEqual([])
+})
+
+it('保存时收到登记冲突，草稿仍可核对且不能重复覆盖', async () => {
+  const { writes } = mount({}, rights, async () =>
+    Response.json({ message: 'update' }, { status: 409 }),
+  )
+  await edit()
+  fill(S.content, '# unsaved')
+  save()
+  await screen.findByText(D.changed)
+  expect(field(S.content).value).toBe('# unsaved')
+  save()
+  expect(writes).toHaveLength(1)
+})
+
+it('停用时提交列表中的登记修订号', async () => {
+  const { writes } = mount()
+  await screen.findByText(row.scriptName)
+  await click(msg.common.more)
+  fireEvent.click(await screen.findByText(S.revoke))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: S.revoke }))
+  await waitFor(() =>
+    expect(writes).toEqual([
+      { method: 'POST', path: path + '/id%20%2B%201/actions/revoke', body: { revision: 7 } },
+    ]),
+  )
 })

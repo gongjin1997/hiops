@@ -1,18 +1,21 @@
+import { useStepTypes } from '@/lib/query/steps'
+import { publishedParameters } from '../stepInputs'
+import stepText from '../stepMessages.json'
 // 新建部署堆栈（页面设计「部署堆栈」，整页表单模式）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
 import { useIntent } from '../intent'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from '@/lib/router'
+import { Link, useNavigate } from '@/lib/router'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import { msg } from '@/i18n'
 import { TargetHostList } from '@/domain/HostPicker/HostPicker'
 import { useNavigation } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { appsKeys, createStack, useStepTypes, type TemplateStep } from '../api'
+import { appsKeys, createStack, type TemplateStep } from '../api'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { Connection } from '../sources/Connection'
 import { parameterError, stackValues, type Override } from '../parameters'
@@ -22,9 +25,11 @@ import { useStackSources } from '../stackSources/useStackSources'
 import { displayRows, sourceName } from '../stackSources/model'
 import S from '../stackSources/messages.json'
 import { StackTemplateCard } from '../templatePicker/StackTemplateCard'
-import type { TemplateChoice } from '../templatePicker/TemplatePicker'
 import M from '../templatePicker/messages.json'
-import { product, runnable, useDetail, useVersions, versionHref } from '../versions/requests'
+import { useStackChoice, useStackDefinition } from '../stackSources/choice'
+import { GroupDiagram } from '../sections/GroupDiagram'
+import { deploymentGraph } from '../groupGraph'
+import { runnable, versionHref, validVersion, type TemplateChoice } from '../versions/requests'
 import L from '../versions/messages.json'
 import { fixPath, hostAction, stepType } from '../hostOperations/declarations'
 import { stepBlocked } from '../hostOperations/validate'
@@ -75,7 +80,7 @@ function connectionParams(steps: TemplateStep[]) {
   return new Set(
     steps.flatMap((st) => {
       const ref = st.type === 'sqlTool' && !st.disable ? st.config?.connectionRef : undefined
-      const match = typeof ref === 'string' && /^\$\{([\w.-]+)\}$/.exec(ref.trim())
+      const match = typeof ref === 'string' && /^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$/.exec(ref)
       return match ? [match[1]] : []
     }),
   )
@@ -83,31 +88,13 @@ function connectionParams(steps: TemplateStep[]) {
 
 type StackProps = { env: string; permissions: string[] }
 
-function useStackChoice(env: string) {
-  // 模板和版本写在地址里；只带模板时用打开那一刻的当前版本，之后不随版本表变化。
-  const [sp, setSp] = useSearchParams()
-  const [templateId = '', otherId] = sp.getAll('templateId')
-  const versions = sp.getAll('templateVersion')
-  const version = otherId !== undefined || versions.length > 1 ? '' : versions[0]
-  const list = useVersions(env, templateId)
-  const currentVersion = list.data?.currentVersion
-  const select = (choice: TemplateChoice) =>
-    setSp({ templateId: choice.id, templateVersion: choice.version }, { replace: true })
-  useEffect(() => {
-    if (version === undefined && currentVersion)
-      setSp({ templateId, templateVersion: currentVersion }, { replace: true })
-  }, [version, templateId, currentVersion, setSp])
-
-  const name = useState(() => generateStackName())
-  const service = useState('')
-  return { templateId, version, list, select, name, service }
-}
-
 // 名称属于本次建栈。参数、标签、预览和确认框只属于当前模板版本。
 function StackForm(props: StackProps) {
   const choice = useStackChoice(props.env)
   return (
-    <ConfirmProvider key={JSON.stringify([choice.templateId, choice.version])}>
+    <ConfirmProvider
+      key={JSON.stringify([choice.kind, choice.templateId, choice.version, choice.revision])}
+    >
       <StackRequest {...props} choice={choice} />
     </ConfirmProvider>
   )
@@ -119,8 +106,10 @@ function StackRequest({
   choice,
 }: StackProps & { choice: ReturnType<typeof useStackChoice> }) {
   const {
+    kind,
     templateId,
     version,
+    revision,
     list,
     select,
     name: [name, setName],
@@ -138,8 +127,11 @@ function StackRequest({
   const [dropped, setDropped] = useState(false)
   const [tried, setTried] = useState(false)
 
-  const detail = useDetail(env, version === undefined ? undefined : templateId, { version })
-  const template = detail.error ? undefined : detail.data
+  const { detail, template, deployment, invalid, replacement } = useStackDefinition(env, choice)
+  const columns = useMemo(
+    () => deployment && template && deploymentGraph(deployment),
+    [deployment, template],
+  )
   const stepTypes = useStepTypes(env)
   const registry = stepTypes.data
   const steps = template?.steps ?? []
@@ -150,19 +142,27 @@ function StackRequest({
   const operations = steps.some((st) => hostAction(st.type) && !st.disable)
   const empty = !runnable(steps)
   const blocked =
-    !template || detail.isFetching || stepTypes.isFetching || !registry || empty || !!unmet.length
+    !template ||
+    detail.isFetching ||
+    stepTypes.isFetching ||
+    !registry ||
+    !!stepTypes.error ||
+    empty ||
+    !!unmet.length ||
+    !!deployment?.issues?.length
 
   const connections = useMemo(() => connectionParams(template?.steps ?? []), [template])
   const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides)
-  const ordinary = template && !product(template) ? template : undefined
   const sources = useStackSources(
     env,
-    blocked ? undefined : ordinary,
+    blocked ? undefined : template,
     permissions,
-    inputs,
+    localRows.flatMap((row) => (row.override === undefined ? [] : [row.param.key])),
     serviceName.trim(),
+    kind,
   )
   const rows = sources.enabled ? displayRows(localRows, sources.preview) : localRows
+  const emptyManual = sources.enabled && rows.some((row) => row.override === '')
   const missing = rows.filter((row) => row.missing)
   const missingRequired = missing.filter((row) => row.param.required)
   // 正在填写的未配置项保留到失焦，避免输入首个字符后行被过滤。
@@ -192,6 +192,7 @@ function StackRequest({
     async (confirmEnvironment?: string) => {
       const body = {
         name: name.trim() || undefined,
+        templateKind: kind,
         templateId,
         templateVersion: version,
         templateRevision: template?.revision,
@@ -203,7 +204,15 @@ function StackRequest({
       return createStack(env, body, intent.key(env, body))
     },
     {
-      invalidate: [appsKeys.records(env), appsKeys.template(env, templateId)],
+      invalidate: [
+        appsKeys.records(env),
+        ...(kind
+          ? [
+              appsKeys.runGroups(env),
+              ...(deployment?.members ?? []).map((m) => appsKeys.template(env, m.templateId)),
+            ]
+          : [appsKeys.template(env, templateId)]),
+      ],
       success: L.accepted,
       errorToast: false,
     },
@@ -214,11 +223,17 @@ function StackRequest({
   // 等提交成功状态解除草稿离开保护后再进入回执页。
   const savedId = submitMutation.data?.id
   useEffect(() => {
-    if (savedId) navigate(envHref(env, `apps/records/stacks/${enc(savedId)}`))
+    if (savedId) navigate(deploymentRecordHref(env, 'stack', savedId))
   }, [env, navigate, savedId])
 
   const changeTemplate = async (choice: TemplateChoice) => {
-    if (templateId === choice.id && version === choice.version) return
+    if (
+      kind === choice.kind &&
+      templateId === choice.id &&
+      version === choice.version &&
+      revision === choice.revision
+    )
+      return
     if (
       dirty &&
       !(await confirm({
@@ -237,7 +252,7 @@ function StackRequest({
     setDropped(false)
     void list.refetch()
     void stepTypes.refetch()
-    if (version !== undefined) void detail.refetch()
+    if (version && validVersion(version)) void detail.refetch()
   }
 
   const errors = isApiError(submitMutation.error) ? submitMutation.error.fieldErrors : []
@@ -250,11 +265,13 @@ function StackRequest({
       ? templateId
         ? P.invalidTemplate
         : C.selectTemplateFirst
-      : sources.blocked
-        ? S.blocked
-        : missingRequired.length
-          ? C.missingParams(missingRequired.length)
-          : rows.some((row) => row.invalid) && P.boolInvalid
+      : emptyManual
+        ? S.emptyManual
+        : sources.blocked
+          ? S.blocked
+          : missingRequired.length
+            ? C.missingParams(missingRequired.length)
+            : rows.some((row) => row.invalid) && P.boolInvalid
     if (problem) return void toast.error(problem)
     if (
       prod.isProd &&
@@ -277,7 +294,7 @@ function StackRequest({
             {msg.common.cancel}
           </Button>
           <Button
-            disabled={sources.blocked || (!!templateId && blocked)}
+            disabled={emptyManual || sources.blocked || (!!templateId && blocked)}
             loading={submitMutation.isPending}
             onClick={() => void handleSubmit()}
           >
@@ -293,19 +310,17 @@ function StackRequest({
         ) : (
           <>
             <AsideSection
-              title={C.asideTemplate}
+              title={kind ? M.group : C.asideTemplate}
               extra={
-                <Link to={versionHref(env, template.id, template.version)}>{C.editTemplate}</Link>
+                !kind && (
+                  <Link to={versionHref(env, template.id, template.version)}>{C.editTemplate}</Link>
+                )
               }
             >
               <DescriptionList
                 columns={2}
                 items={[
                   { label: C.facts.version, value: template.version },
-                  {
-                    label: C.facts.source,
-                    value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal,
-                  },
                   { label: C.facts.params, value: C.countOf(template.parameters.length) },
                   { label: C.facts.updatedAt, value: formatTime(template.updatedAt) },
                 ]}
@@ -341,6 +356,7 @@ function StackRequest({
               ) : (
                 <NumberedSteps
                   items={steps.map((st) => {
+                    const registered = publishedParameters(st)
                     const type = stepType(registry, st.type)
                     const typeLabel = type?.displayName ?? st.type
                     const reason = unmet.find((item) => item.key === st.key)?.reason
@@ -348,7 +364,11 @@ function StackRequest({
                     return {
                       key: st.key,
                       title: st.name,
-                      detail: typeLabel !== st.name ? typeLabel : undefined,
+                      detail: registered.length
+                        ? [stepText.registerResult, ...registered].join(msg.common.titleSep)
+                        : typeLabel !== st.name
+                          ? typeLabel
+                          : undefined,
                       extra: reason && (
                         <span className={s.stepWarn}>
                           <TriangleAlert size={12} aria-hidden />
@@ -372,10 +392,15 @@ function StackRequest({
     >
       <FormLock locked={submitMutation.isPending}>
         <div className="flex flex-col gap-4">
-          <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
+          <Field
+            label={M.title}
+            required
+            help={templateId ? (kind ? M.groupRule : L.stackRule) : undefined}
+          >
             <StackTemplateCard
               env={env}
               id={templateId}
+              kind={kind}
               version={version}
               versions={list}
               template={template}
@@ -384,6 +409,27 @@ function StackRequest({
               change={(choice) => void changeTemplate(choice)}
             />
           </Field>
+          {invalid && (
+            <Notice
+              type="error"
+              action={
+                replacement && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void changeTemplate(replacement)}
+                  >
+                    {M.loadRevision}
+                  </Button>
+                )
+              }
+            >
+              {invalid}
+            </Notice>
+          )}
+          {deployment?.issues?.length ? (
+            <Notice type="error">{deployment.issues.join(msg.common.listSep)}</Notice>
+          ) : null}
           {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-6">
@@ -407,7 +453,7 @@ function StackRequest({
               </Field>
             </div>
           </div>
-          {!!ordinary?.parameters.length && (
+          {!!template?.parameters.length && (
             <SourceFields
               env={env}
               state={sources}
@@ -438,13 +484,14 @@ function StackRequest({
           >
             {C.paramsTitle}
           </SectionTitle>
+          {sources.error && <Notice type="error">{sources.error}</Notice>}
           {dropped && <Notice type="warning">{P.badType}</Notice>}
           {!templateId ? (
             <Hint>{C.selectTemplateFirst}</Hint>
           ) : detail.error ? (
             <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
           ) : !template ? (
-            !list.error && <Loading />
+            !invalid && !list.error && <Loading />
           ) : !rows.length ? (
             <Hint>{C.paramsEmpty}</Hint>
           ) : (
@@ -464,7 +511,9 @@ function StackRequest({
               {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
               {visibleRows.map(({ param, value, override, missing }) => {
                 const source = sources.preview?.items.get(param.key)
+                const members = deployment?.parameterMembers?.[param.key]
                 const error =
+                  (sources.enabled && override === '' ? S.emptyManual : undefined) ||
                   errors.find((e) => e.field === 'parameters.' + param.key)?.message ||
                   (sources.fields.includes('parameters.' + param.key) ? S.field : source?.issue) ||
                   (tried && param.required && missing ? P.missingRequired : undefined)
@@ -472,8 +521,7 @@ function StackRequest({
                   if (submitMutation.isError) submitMutation.reset()
                   setOverrides((prev) => {
                     const updated = new Map(prev)
-                    if (next === undefined || (sources.enabled && next === ''))
-                      updated.delete(param.key)
+                    if (next === undefined) updated.delete(param.key)
                     else updated.set(param.key, { type: param.type, value: next })
                     return updated
                   })
@@ -493,11 +541,16 @@ function StackRequest({
                     onChange={change}
                     onFocusChange={(inside) => setEditingKey(inside ? param.key : undefined)}
                     hints={
-                      sources.enabled ? (
-                        <Hint>{override ? S.manual : sourceName(source)}</Hint>
-                      ) : (
-                        <ValueHint param={param} override={override} missing={missing} />
-                      )
+                      <>
+                        {!!members?.length && (
+                          <Hint>{msg.apps.templates.execParamFrom(members)}</Hint>
+                        )}
+                        {sources.enabled ? (
+                          <Hint>{override !== undefined ? S.manual : sourceName(source)}</Hint>
+                        ) : (
+                          <ValueHint param={param} override={override} missing={missing} />
+                        )}
+                      </>
                     }
                     control={
                       connections.has(param.key) && param.type === 'string' && !param.sensitive ? (
@@ -514,6 +567,7 @@ function StackRequest({
               })}
             </div>
           )}
+          {columns && <GroupDiagram columns={columns} />}
           {!!submitMutation.error && !sources.error && (
             <Notice type="error">{parameterError(submitMutation.error)}</Notice>
           )}

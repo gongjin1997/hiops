@@ -28,7 +28,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Summary:    "授予节点间连通性探测许可",
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
-	}, s.changePeerProbePermit)
+	}, s.changePeerProbe)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "DELETE",
 		Pattern:    PermitPath,
@@ -38,7 +38,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Summary:    "撤销节点间连通性探测许可",
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
-	}, s.changePeerProbePermit)
+	}, s.changePeerProbe)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    PermitPath,
@@ -58,7 +58,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		AsyncAccepted: true,
 		Request:       PeerProbePermitRequest{},
 		Response:      PeerProbeStatusView{},
-	}, s.startPeerProbe)
+	}, s.changePeerProbe)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    StatusPath,
@@ -72,7 +72,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	httpx.HandleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }
 
-func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
+func (s *Service) changePeerProbe(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
@@ -95,6 +95,19 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 		httpx.InternalError(w, err)
+		return
+	}
+	if r.Method == http.MethodPost {
+		id, err := queuePeerProbe(ctx, tx, project, source, actor.ID, input)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			httpx.ChangeHTTP(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusAccepted, PeerProbeStatusView{ID: id, SourceNode: source, TargetNode: input.TargetNode, Port: input.Port, Status: "queued"})
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -242,55 +255,4 @@ func (s *Service) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, httpx.PortalInput{"ok": true})
-}
-
-func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress string, sourceOnline bool, targetIP string, targetPort int) (string, error) {
-	if !sourceOnline || net.ParseIP(sourceAddress) == nil {
-		return "", nil
-	}
-	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	project, actor := r.PathValue("environment"), r.Header.Get("userid")
-	if err = iam.LockProjectSession(r, tx, actor, project, perm.LevelManage); err != nil {
-		return "", err
-	}
-	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
-		return "", err
-	}
-	var pending int
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM node_peer_probes WHERE environment_id=$1 AND source_node=$2
- AND ((status='queued' AND created_at>clock_timestamp()-interval '30 seconds') OR
- (status='leased' AND lease_until>=clock_timestamp()))`, project, sourceID).Scan(&pending)
-	if err != nil {
-		return "", err
-	}
-	if pending >= 12 {
-		return "", &httpx.ReleaseError{Status: 409, Message: "节点连通性任务队列已满"}
-	}
-	id := store.UID()
-	res, err := tx.ExecContext(ctx, `INSERT INTO node_peer_probes
- (id,environment_id,actor,source_node,source_token_hash,source_address,target_node,target_address,target_port,status)
- SELECT $1,src.environment_id,$2,src.id,src.token_hash,src.address::inet,dst.id,p.target_address,p.target_port,'queued'
- FROM node_agents src JOIN node_peer_permits p ON p.environment_id=src.environment_id AND p.source_node=src.id
- JOIN node_agents dst ON dst.id=p.target_node AND dst.environment_id=p.environment_id
- WHERE src.environment_id=$3 AND src.id=$4 AND src.disabled_at IS NULL AND src.retired_at IS NULL AND dst.disabled_at IS NULL AND dst.retired_at IS NULL
- AND src.address=$5 AND dst.address=host(p.target_address) AND p.target_address=$6::inet AND p.target_port=$7`, id, actor, project, sourceID, sourceAddress, targetIP, targetPort)
-	if err != nil {
-		return "", err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if n != 1 {
-		return "", nil
-	}
-	if err = tx.Commit(); err != nil {
-		return "", err
-	}
-	return id, nil
 }

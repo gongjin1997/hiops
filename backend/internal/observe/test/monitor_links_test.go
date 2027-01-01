@@ -1,8 +1,6 @@
 package observe_test
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"slices"
 	"testing"
@@ -15,13 +13,13 @@ import (
 
 func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, db := u01CreateEnv(t, h, "incident-jobs")
+	env := u01CreateEnv(t, h, "incident-jobs")
 	path := "/api/v1/environments/" + env + "/incidents"
-	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline,finished_at)
- VALUES('standalone','巡检前置','runscript','fail','{}','initial-admin','monitor',now(),now())`); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,deadline,finished_at)
+ VALUES($1,'standalone','巡检前置','runscript','fail','{}','initial-admin','monitor',now(),now())`, env); err != nil {
 		t.Fatal(err)
 	}
-	u01SeedKernelOpsSubJob(t, db, "internal-child", "kernel", "fail", time.Now())
+	u01SeedKernelOpsSubJob(t, h.DB, env, "internal-child", "kernel", "fail", time.Now())
 	type incident struct {
 		ID                             int64
 		Revision                       int
@@ -36,13 +34,6 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 		return list[0]
 	}
 	first := load(1)
-	// A missing environment storage registration is not evidence of recovery.
-	partial := h.Server.ObserveService()
-	partial.Trends.InEnvironment = func(context.Context, *sql.Tx, string, func() error) error { return sql.ErrNoRows }
-	if err := partial.SyncIncidents(t.Context(), env); err != nil {
-		t.Fatal(err)
-	}
-
 	if first.State != "open" || first.Handler != "" || load(1).ID != first.ID {
 		t.Fatal("duplicate or invalid initial state")
 	}
@@ -52,7 +43,7 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	if ack.Handler == "" || ack.State != "acknowledged" {
 		t.Fatal("missing handler")
 	}
-	if _, err := db.Exec("UPDATE ops_jobs SET status='success' WHERE id='standalone'"); err != nil {
+	if _, err := h.DB.Exec("UPDATE ops_jobs SET status='success' WHERE id='standalone'"); err != nil {
 		t.Fatal(err)
 	}
 	recovered := load(1)
@@ -67,7 +58,7 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	if len(detail.History) != 2 || detail.History[0].Action != "ack" || detail.History[1].Action != "resolve" || detail.Incident.Handler != ack.Handler {
 		t.Fatal("missing history or operator")
 	}
-	if _, err := db.Exec("UPDATE ops_jobs SET status='fail' WHERE id='standalone'"); err != nil {
+	if _, err := h.DB.Exec("UPDATE ops_jobs SET status='fail' WHERE id='standalone'"); err != nil {
 		t.Fatal(err)
 	}
 	if load(2).ID == first.ID {
@@ -77,7 +68,7 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 
 func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "metrics-scope")
+	env := u01CreateEnv(t, h, "metrics-scope")
 	if _, err := h.DB.Exec(`INSERT INTO observe_api_minute_stats(environment_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
  VALUES($1,date_trunc('hour',now())-interval '2 hours','GET /api/v1/environments/{environment}/checks',4,1,1,60000,40000),
  ($1,date_trunc('hour',now())-interval '119 minutes','GET /api/v1/environments/{environment}/checks',2,0,1,6000,4000),
@@ -111,7 +102,7 @@ func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 
 func TestNodeOnlineSamplePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "node-trend")
+	env := u01CreateEnv(t, h, "node-trend")
 	ctx := t.Context()
 	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,disabled_at,retired_at)
  SELECT k,$1,k,'127.0.0.1','fixture-'||k,CASE WHEN k!='pending' THEN now() END,
@@ -154,13 +145,13 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 
 func TestJobDayBreakdownPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, db := u01CreateEnv(t, h, "metrics-jobs")
+	env := u01CreateEnv(t, h, "metrics-jobs")
 	const zone = "Asia/Shanghai"
 	midnight := u01DBTodayDate(t, h.DB, zone).AddDate(0, 0, -1)
 	u01SeedExecRun(t, h.DB, env, "job-ok", execution.KindOpsJob, "", execution.StatusSucceeded, midnight)
 	u01SeedExecRun(t, h.DB, env, "job-before", execution.KindOpsJob, "", execution.StatusFailed, midnight.Add(-time.Second))
 	u01SeedRelease(t, h.DB, env, "release-not-job", "failed", "", midnight)
-	u01SeedKernelOpsSubJob(t, db, "child", "job-ok", "fail", midnight)
+	u01SeedKernelOpsSubJob(t, h.DB, env, "child", "job-ok", "fail", midnight)
 	u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_by,summary,started_at,finished_at)
  VALUES('independent',$1,'manual','failed','initial-admin','fixture',$2,$2)`, env, midnight)
 	var result struct {
@@ -194,7 +185,7 @@ func TestJobDayBreakdownPostgres(t *testing.T) {
 // incidents still count as active, unlike a closed check awaiting recovery.
 func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "monitor-active")
+	env := u01CreateEnv(t, h, "monitor-active")
 	path := "/api/v1/environments/" + env
 	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures)
  SELECT id,$1,'periodic','相同名称','http','platform',2,2
@@ -254,7 +245,7 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 
 func TestMonitorRefreshKeepsLastCheckOccurrencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, _ := u01CreateEnv(t, h, "monitor-last-failure")
+	env := u01CreateEnv(t, h, "monitor-last-failure")
 	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures,last_verdict,last_run_at)
  VALUES ('local-health',$1,'periodic','回环','http','platform',2,2,'failed',now()-interval '1 minute')`, env)
 	u01Exec(t, h.DB, `INSERT INTO observe_incidents(environment_id,kind,source_id,name,state,first_seen,last_seen)

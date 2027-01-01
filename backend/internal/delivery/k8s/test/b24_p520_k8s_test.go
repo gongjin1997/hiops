@@ -2,55 +2,19 @@ package k8s_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-func shaHex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
-func writeK8sManifestFixture(t *testing.T, kitRoot, relDir string, manifest map[string]any, files map[string]string) string {
-	t.Helper()
-	dir := filepath.Join(kitRoot, filepath.FromSlash(relDir))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range files {
-		p := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mp := filepath.Join(dir, "manifest-v2.json")
-	if err := os.WriteFile(mp, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
-}
 
 // TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres verifies
 // EVERY completion criterion of P5-20 #4 and Taskbook B24 against a Fake K8s API Server + real PostgreSQL:
@@ -68,8 +32,7 @@ func writeK8sManifestFixture(t *testing.T, kitRoot, relDir string, manifest map[
 // 10. Environment without k8s_cluster cannot deploy even if a stale platform row exists in DB.
 func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres(t *testing.T) {
 	ctx := context.Background()
-	fakeK8s := newFakeK8sServer("b24-secret-token")
-	defer fakeK8s.close()
+	fakeK8s := sampleproduct.NewKubernetes(t, "b24-secret-token")
 
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -79,7 +42,7 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 	r, b := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
 		"enabled": true,
 		"config": map[string]any{
-			"apiServer":             fakeK8s.srv.URL,
+			"apiServer":             fakeK8s.URL(),
 			"namespace":             "b24-ns",
 			"imageRegistryHost":     "registry.site.local/apps",
 			"rolloutTimeoutSeconds": 10,
@@ -95,8 +58,8 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 		"apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: bad-cr\n",
 		"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: bad-ns\n",
 	} {
-		rb, bb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/revisions", envID), map[string]any{
-			"content": badYAML,
+		rb, bb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
+			"baseRevisionId": "missing", "content": badYAML,
 		})
 		if rb.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("B24 #2: expected 422 for cluster-scoped YAML, got %d: %s", rb.StatusCode, bb)
@@ -159,27 +122,27 @@ spec:
         - name: web-b
           image: vendor.io/team/web-b:1.0.0
 `
-	rel100 := writeK8sManifestFixture(t, h.KitRoot, "b24/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b24/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b24-prod",
 		"name":          "B24 容器专项",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-a", "type": "image", "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "/web-a.yaml", "checksum_sha256": shaHex(manifestA1), "size": len(manifestA1)},
-			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "/web-b.yaml", "checksum_sha256": shaHex(manifestB1), "size": len(manifestB1)},
+			{"id": "img-a", "type": "image", "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "web-a.yaml", "checksum_sha256": sampleproduct.Checksum(manifestA1), "size": len(manifestA1)},
+			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "web-b.yaml", "checksum_sha256": sampleproduct.Checksum(manifestB1), "size": len(manifestB1)},
 		},
 		"services": []map[string]any{
-			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "/web-a.yaml"},
-			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": "/web-b.yaml"},
+			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "web-a.yaml"},
+			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": "web-b.yaml"},
 		},
 		"parameters": []map[string]any{
 			{"key": "APP_BANNER", "scope": "environment", "type": "string", "required": true},
 			{"key": "API_SECRET", "scope": "service", "service": "web-a", "type": "secret", "required": true},
 		},
-	}, map[string]string{"/web-a.yaml": manifestA1, "/web-b.yaml": manifestB1})
+	}, map[string]string{"web-a.yaml": manifestA1, "web-b.yaml": manifestB1})
 
 	var v100 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
 
 	// Configure site plan + parameters -> auto-seeds pending proposals for web-a and web-b.
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
@@ -195,8 +158,8 @@ spec:
 		},
 	}, http.StatusOK, nil)
 
-	activeA := adoptLatestPendingManifest(t, h, envID, "web-a")
-	previewPath := fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/preview", envID)
+	activeA := adoptLatestPendingManifest(t, h, envID, "b24-prod", "web-a")
+	previewPath := fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/preview", envID)
 	previewRequest := k8s.ManifestPreviewRequest{RevisionID: activeA.ID, VersionID: v100.ID}
 	var initial k8s.ManifestPreview
 	h.API(http.MethodPost, previewPath, previewRequest, http.StatusOK, &initial)
@@ -204,13 +167,13 @@ spec:
 		strings.Contains(initial.RedactedContent, "top-secret-k8s-key") || !strings.Contains(initial.RedactedContent, "已脱敏") {
 		t.Fatal("invalid preview projection before planning")
 	}
-	adoptLatestPendingManifest(t, h, envID, "web-b")
+	adoptLatestPendingManifest(t, h, envID, "b24-prod", "web-b")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
 	// 8. Parallel M3 container rollout + 2. Ingress/Secret/SSA + 3. ${PARAM} snapshot substitution!
 	// Stall BOTH web-a and web-b initially so we prove BOTH enter running simultaneously in ONE advance!
-	fakeK8s.setStallName("web-a", true)
-	fakeK8s.setStallName("web-b", true)
+	fakeK8s.SetStallName("web-a", true)
+	fakeK8s.SetStallName("web-b", true)
 
 	var pPar workflow.Project
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
@@ -223,24 +186,24 @@ spec:
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 	var diagProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &diagProj)
-	if _, okA := fakeK8s.currentObject("Deployment", "b24-ns", "web-a"); !okA {
+	if _, okA := fakeK8s.Object("Deployment", "b24-ns", "web-a"); !okA {
 		rawP, _ := json.Marshal(diagProj.PlanItems)
 		t.Fatalf("B24 #8: expected web-a dispatched immediately (proj=%s items=%s)", diagProj.Status, string(rawP))
 	}
-	if _, okB := fakeK8s.currentObject("Deployment", "b24-ns", "web-b"); !okB {
+	if _, okB := fakeK8s.Object("Deployment", "b24-ns", "web-b"); !okB {
 		rawP, _ := json.Marshal(diagProj.PlanItems)
 		t.Fatalf("B24 #8: expected web-b dispatched concurrently in parallel with stalled web-a! (proj=%s items=%s)", diagProj.Status, string(rawP))
 	}
 	// Verify third-party annotation preservation via SSA + ${PARAM} substitution + Secret NOT in exec_steps!
-	cmA, okCM := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmA, okCM := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if !okCM || fmt.Sprint(cmA["data"].(map[string]any)["banner"]) != "hello-hiops-b24" {
 		t.Fatalf("B24 #3: expected ${APP_BANNER} substituted in ConfigMap, got %+v", cmA)
 	}
-	secA, okSec := fakeK8s.currentObject("Secret", "b24-ns", "web-a-sec")
+	secA, okSec := fakeK8s.Object("Secret", "b24-ns", "web-a-sec")
 	if !okSec || fmt.Sprint(secA["stringData"].(map[string]any)["apiKey"]) != "top-secret-k8s-key" {
 		t.Fatalf("B24 #2/#3: expected Secret deployed with substituted ${API_SECRET}, got %+v", secA)
 	}
-	if _, okIng := fakeK8s.currentObject("Ingress", "b24-ns", "web-a-ing"); !okIng {
+	if _, okIng := fakeK8s.Object("Ingress", "b24-ns", "web-a-ing"); !okIng {
 		t.Fatalf("B24 #2: expected Ingress deployed cleanly")
 	}
 	var leakedCnt int
@@ -256,13 +219,6 @@ spec:
 		DB:            h.DB,
 		CredentialKey: sampleproduct.CredentialKey,
 		SiteService:   h.Server.Sites,
-		LoadParamSnapshot: func(ctx context.Context, snapshotID, versionID, serviceName string) (map[string]string, error) {
-			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, sampleproduct.CredentialKey, snapshotID)
-			if err != nil {
-				return nil, err
-			}
-			return site.ParamsForService(snap.Plain, versionID, serviceName), nil
-		},
 	})
 	freshExecSvc := execution.NewService(execution.Options{
 		DB:                h.DB,
@@ -279,8 +235,8 @@ spec:
 	}
 
 	// Unstall both -> freshExecSvc settles project to pending_acceptance!
-	fakeK8s.setStallName("web-a", false)
-	fakeK8s.setStallName("web-b", false)
+	fakeK8s.SetStallName("web-a", false)
+	fakeK8s.SetStallName("web-b", false)
 	_, _ = freshExecSvc.AdvanceWithBurst(ctx, envID)
 	var doneProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &doneProj)
@@ -294,7 +250,7 @@ spec:
  JOIN delivery_v2_projects p ON p.id=i.project_id WHERE i.project_id=$1 AND i.service_name='web-a'`, pPar.ID).Scan(&planned, &snapshotID); err != nil || snapshotID == "" {
 		t.Fatalf("plan or frozen parameters missing: %v", err)
 	}
-	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "web-a")
+	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "b24-prod", "web-a")
 	if err != nil || !found || applied.RevisionID != activeA.ID || applied.RenderDigest != planned || planned != initial.RenderDigest {
 		t.Fatalf("preview, plan and execution differ: %s %s %s", initial.RenderDigest, planned, applied.RenderDigest)
 	}
@@ -307,17 +263,13 @@ spec:
 	t.Logf("revision=%s project=%s digest preview=plan=applied=frozenPreview=%s", activeA.ID, pPar.ID, planned)
 
 	// Add a third-party annotation to web-a Deployment to verify SSA preserves it on subsequent apply!
-	fakeK8s.mutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {
+	fakeK8s.MutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {
 		m := d["metadata"].(map[string]any)
-		m["annotations"] = map[string]any{"third-party.io/keep-me": "yes"}
+		m["annotations"].(map[string]any)["third-party.io/keep-me"] = "yes"
 	})
 
 	// 4. Plan freeze tamper guard: generate plan, then save a NEW manifest revision -> start MUST return 409!
-	var pTamper workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-tamper", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pTamper)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pTamper.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	pTamper := reinstallProject(t, h, &v100, "b24-tamper", "web-a")
 
 	manifestA2 := strings.ReplaceAll(manifestA1, `ver: "v1"`, `ver: "v2"`) + `---
 apiVersion: v1
@@ -327,9 +279,9 @@ metadata:
 stringData:
   extra: "only-in-v2"
 `
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/revisions", envID), map[string]any{
-		"content": manifestA2,
-		"summary": "升级至 v2 并新增 extra Secret",
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
+		"content":        manifestA2,
+		"baseRevisionId": activeA.ID,
 	}, http.StatusCreated, nil)
 
 	// First: saving new manifest invalidates precheck (422 precheck_stale).
@@ -346,64 +298,56 @@ stringData:
 
 	// 5. Rollout timeout rolls back the ENTIRE service (ConfigMap reverts v2->v1 AND newly added web-a-extra-v2 Secret is DELETED)!
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
-	fakeK8s.setStallName("web-a", true)
-	var pTimeout workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-timeout-full-rb", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pTimeout)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pTimeout.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	fakeK8s.SetStallName("web-a", true)
+	pTimeout := reinstallProject(t, h, &v100, "b24-timeout-full-rb", "web-a")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pTimeout.ID), map[string]any{}, http.StatusAccepted, nil)
 
 	settledTO := advanceUntilProjectSettled(t, h, envID, pTimeout.ID, 12*time.Second)
 	if settledTO["status"] != "failed" {
 		t.Fatalf("B24 #5: expected project failed after 3s rollout timeout, got %v", settledTO["status"])
 	}
-	cmAfterRB, _ := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmAfterRB, _ := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if fmt.Sprint(cmAfterRB["data"].(map[string]any)["ver"]) != "v1" {
 		t.Fatalf("B24 #5: expected ConfigMap rolled back from v2 to v1, got %+v", cmAfterRB)
 	}
-	if _, stillExists := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
+	if _, stillExists := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
 		t.Fatalf("B24 #5: expected newly added Secret web-a-extra-v2 to be DELETED during full-service rollback!")
 	}
 	// Verify SSA preserved third-party annotation across v2 apply AND rollback!
-	depAfterRB := fakeK8s.currentDeployment("b24-ns", "web-a")
+	depAfterRB := fakeK8s.Deployment("b24-ns", "web-a")
 	anns, _ := depAfterRB["metadata"].(map[string]any)["annotations"].(map[string]any)
 	if fmt.Sprint(anns["third-party.io/keep-me"]) != "yes" {
 		t.Fatalf("B24 #2: SSA must preserve third-party annotations, got %+v", anns)
 	}
 
 	// 6. Stop/Cancel mid-rollout triggers full-service rollback & settles target cancelled!
-	var pCancel workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-cancel-rb", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pCancel)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pCancel.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	pCancel := reinstallProject(t, h, &v100, "b24-cancel-rb", "web-a")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pCancel.ID), map[string]any{}, http.StatusAccepted, nil)
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
 	// Confirm v2 objects were applied, then stop execution!
-	if _, existsV2 := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); !existsV2 {
+	if _, existsV2 := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); !existsV2 {
 		t.Fatalf("B24 #6: expected v2 Secret applied before cancel")
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/stop", envID, pCancel.ID), map[string]any{"reason": "测试终止并整服务回滚"}, http.StatusOK, nil)
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
-	if _, stillExists := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
+	if _, stillExists := fakeK8s.Object("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
 		t.Fatalf("B24 #6: expected Cancel to delete newly added v2 Secret and roll back entire service!")
 	}
-	cmAfterCancel, _ := fakeK8s.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	cmAfterCancel, _ := fakeK8s.Object("ConfigMap", "b24-ns", "web-a-cfg")
 	if fmt.Sprint(cmAfterCancel["data"].(map[string]any)["ver"]) != "v1" {
 		t.Fatalf("B24 #6: expected ConfigMap rolled back to v1 on Cancel, got %+v", cmAfterCancel)
 	}
 
 	// 9. K8s drift check detects manual cluster tampering & deleted Service and flags live inventory!
-	fakeK8s.mutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
+	fakeK8s.MutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
 		d["data"].(map[string]any)["banner"] = "tampered-manually"
 	})
-	fakeK8s.deleteObjectDirect("Service", "b24-ns", "web-a-svc")
+	fakeK8s.DeleteObject("Service", "b24-ns", "web-a-svc")
 
 	var driftRep k8s.K8sDriftReport
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"serviceName": "web-a"}, http.StatusOK, &driftRep)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/drift-check", envID), map[string]any{"product": "b24-prod", "serviceName": "web-a"}, http.StatusOK, &driftRep)
 	if !driftRep.Drifted || driftRep.DriftedCount < 2 {
 		t.Fatalf("B24 #9: expected >=2 drift findings (ConfigMap modified + Service missing), got %+v", driftRep)
 	}
@@ -426,7 +370,7 @@ stringData:
 
 	// 10. Deleting env k8s_cluster makes container service unavailable even if a legacy platform row exists in DB!
 	h.API(http.MethodDelete, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), nil, http.StatusOK, nil)
-	_, _ = h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('platform','k8s_cluster',true,$1::jsonb) ON CONFLICT(scope,kind) DO UPDATE SET enabled=true`, fmt.Sprintf(`{"apiServer":%q}`, fakeK8s.srv.URL))
+	_, _ = h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('platform','k8s_cluster',true,$1::jsonb) ON CONFLICT(scope,kind) DO UPDATE SET enabled=true`, fmt.Sprintf(`{"apiServer":%q}`, fakeK8s.URL()))
 	rNoCluster, bNoCluster := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID})
 	if rNoCluster.StatusCode != http.StatusCreated || !strings.Contains(string(bNoCluster), `"gateSatisfied":false`) || !strings.Contains(string(bNoCluster), "当前环境尚未配置") {
 		t.Fatalf("B24 #10: expected env without k8s_cluster to fail precheck (no platform fallback), got (%d): %s", rNoCluster.StatusCode, bNoCluster)
@@ -436,16 +380,16 @@ stringData:
 func TestContainerStepContract(t *testing.T) {
 	ctx := t.Context()
 	e := &k8s.ContainerDeployExecutor{}
-	const input = `"serviceName":"web","manifestRevisionId":"r1"`
+	const input = `"product":"erp","serviceName":"web","manifestRevisionId":"r1"`
 	raw := json.RawMessage("{" + input + "}")
 	if err := e.Validate(ctx, raw); err != nil {
 		t.Fatal(err)
 	}
 	targets, err := e.ExpandTargets(ctx, execution.ExpandRequest{StepInput: raw})
-	if err != nil || len(targets) != 1 || targets[0].ServiceName != "web" || targets[0].Key != "container:web" {
+	if err != nil || len(targets) != 1 || targets[0].ServiceName != "web" || targets[0].Key != "container:erp/web" {
 		t.Fatalf("targets=%v err=%v", targets, err)
 	}
-	for _, bad := range []string{`{}`, `{"serviceName":"web"}`, `{"manifestRevisionId":"r1"}`,
+	for _, bad := range []string{`{}`, `{"serviceName":"web","manifestRevisionId":"r1"}`, `{"product":"bad/name","serviceName":"web","manifestRevisionId":"r1"}`, `{"serviceName":"web"}`, `{"manifestRevisionId":"r1"}`,
 		`{` + input + `,"manifestYaml":"kind: ConfigMap"}`, `{` + input + `,"containerManifest":""}`,
 		`{` + input + `,"params":{"test":"value"}}`, `{` + input + `,"params":{}}`, `{` + input + `,"envId":"lab"}`,
 		`{` + input + `,"replica":3}`, `{` + input + `}{}`} {
@@ -461,4 +405,19 @@ func TestContainerStepContract(t *testing.T) {
 			t.Errorf("dispatched %s", bad)
 		}
 	}
+}
+
+func reinstallProject(t *testing.T, h *sampleproduct.ClusterHarness, pv *version.ProductVersion, name, service string) workflow.Project {
+	t.Helper()
+	var p workflow.Project
+	url := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	h.API(http.MethodPost, url, map[string]any{
+		"name": name, "product": pv.Product, "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID,
+		"selectedServices": []string{service}, "forceReinstallServices": []string{service},
+	}, http.StatusCreated, &p)
+	if len(p.ForceReinstall) != 1 || p.ForceReinstall[0] != service {
+		t.Fatal("missing reinstall selection")
+	}
+	h.API(http.MethodPost, url+"/"+p.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	return p
 }

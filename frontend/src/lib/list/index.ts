@@ -175,18 +175,20 @@ function sortRows<T>(rows: T[] | undefined, sort: string, fields: SortFields<T>)
  * 写了 `fields` 就能按表头排序，先排再切；`initial` 是接口给的顺序，表头上照样标出来。
  */
 export function localPage<T>(
-  list: Pick<ListStateApi, 'page' | 'pageSize' | 'setPage' | 'sorting'>,
+  list: Pick<ListStateApi, 'page' | 'pageSize' | 'setPage'> &
+    Partial<Pick<ListStateApi, 'sorting'>>,
   rows: T[] | undefined,
   fields?: SortFields<T>,
   initial?: string,
 ) {
+  const sorting = fields && list.sorting
   const page = Math.min(list.page, Math.max(1, Math.ceil((rows?.length ?? 0) / list.pageSize)))
   return {
-    data: (fields ? sortRows(rows, list.sorting.value, fields) : rows)?.slice(
+    data: (sorting && fields ? sortRows(rows, sorting.value, fields) : rows)?.slice(
       (page - 1) * list.pageSize,
       page * list.pageSize,
     ),
-    sort: fields && { ...list.sorting, initial },
+    sort: sorting && { ...sorting, initial },
     total: rows?.length,
     page,
     pageSize: list.pageSize,

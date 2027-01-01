@@ -1,4 +1,4 @@
-// Package stackparams resolves optional ordinary-template stack inputs.
+// Package stackparams resolves optional stack inputs.
 // Its preview contains no manual values and does not authorize admission.
 package stackparams
 
@@ -15,7 +15,10 @@ import (
 
 const Route = "/environments/{environment}/deploy/stacks/parameter-preview"
 
+const Group = "group"
+
 type StackParameterPreviewRequest struct {
+	TemplateKind     string   `json:"templateKind,omitempty" enum:"template,group" label:"部署模板或组合模板"`
 	TemplateID       string   `json:"templateId" required:"true" label:"模板编号"`
 	TemplateVersion  string   `json:"templateVersion" required:"true" label:"模板版本"`
 	TemplateRevision string   `json:"templateRevision" required:"true" label:"当前选用的模板修订"`
@@ -42,6 +45,7 @@ type StackParameterItem struct {
 }
 
 type CreateInput struct {
+	TemplateKind            string                     `json:"templateKind,omitempty" enum:"template,group" label:"部署模板或组合模板"`
 	Name                    string                     `json:"name" label:"堆栈名称"`
 	TemplateID              string                     `json:"templateId" required:"true" label:"模板编号"`
 	TemplateVersion         string                     `json:"templateVersion" label:"模板版本"`
@@ -63,7 +67,7 @@ func (in CreateInput) Selection() StackParameterPreviewRequest {
 	for k := range in.Parameters {
 		keys = append(keys, k)
 	}
-	return StackParameterPreviewRequest{TemplateID: in.TemplateID, TemplateVersion: in.TemplateVersion, TemplateRevision: in.TemplateRevision, ServiceName: strings.TrimSpace(in.ServiceName), ConfigLabelIDs: in.ConfigLabelIDs, ManualKeys: keys}
+	return StackParameterPreviewRequest{TemplateKind: in.TemplateKind, TemplateID: in.TemplateID, TemplateVersion: in.TemplateVersion, TemplateRevision: in.TemplateRevision, ServiceName: strings.TrimSpace(in.ServiceName), ConfigLabelIDs: in.ConfigLabelIDs, ManualKeys: keys}
 }
 
 func validList(values []string) bool {
@@ -80,10 +84,23 @@ func validList(values []string) bool {
 	return true
 }
 
-func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
-	switch {
-	case strings.TrimSpace(in.TemplateID) == "" || strings.ContainsRune(in.TemplateID, 0):
+func (in StackParameterPreviewRequest) ValidTemplate(w http.ResponseWriter) bool {
+	if in.TemplateKind != "" && in.TemplateKind != "template" && in.TemplateKind != Group {
+		httpx.FailField(w, "templateKind", "请选择部署模板或组合模板")
+		return false
+	}
+	if strings.TrimSpace(in.TemplateID) == "" || strings.ContainsRune(in.TemplateID, 0) {
 		httpx.FailField(w, "templateId", "请选择模板")
+		return false
+	}
+	return true
+}
+
+func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
+	if !in.ValidTemplate(w) {
+		return false
+	}
+	switch {
 	case strings.TrimSpace(in.TemplateVersion) == "":
 		httpx.FailField(w, "templateVersion", "请选择模板版本")
 	case strings.TrimSpace(in.TemplateRevision) == "":
@@ -104,6 +121,7 @@ func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
 // Keep it open here rather than modeling its RawMessage values as objects.
 func CreateSchema() map[string]any {
 	fields := map[string]any{
+		"templateKind":   map[string]any{"type": "string", "enum": []string{"template", "group"}, "title": "部署模板或组合模板"},
 		"parameters":     map[string]any{"type": "object", "title": "部署参数值", "additionalProperties": true, "description": "参数来源启用时只传手填值"},
 		"configLabelIds": map[string]any{"type": "array", "title": "配置标签编号列表", "items": map[string]any{"type": "string"}, "description": "空数组只使用服务和环境参数，与模板版本、模板修订、来源修订一起传入"},
 	}

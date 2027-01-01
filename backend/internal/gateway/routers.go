@@ -48,7 +48,7 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 		var err error
 		out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, item *UnifiedRouterView) error {
 			return item.scan(row.Scan)
-		}, "SELECT "+routerColumns+" FROM gateway_rules WHERE rule_kind='router' ORDER BY name,id")
+		}, "SELECT "+routerColumns+" FROM gateway_rules WHERE environment_id=$1 AND rule_kind='router' ORDER BY name,id", r.PathValue("environment"))
 		return err
 	}) {
 		return
@@ -59,9 +59,9 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 
 // Rule saves hold a share lock on their selected router. Lock first, then
 // read references in a fresh statement so a concurrent save cannot be missed.
-func checkRouterRemoval(ctx context.Context, tx *sql.Tx, id string, deleting bool) error {
+func checkRouterRemoval(ctx context.Context, tx *sql.Tx, env, id string, deleting bool) error {
 	var current bool
-	if err := tx.QueryRowContext(ctx, "SELECT is_default FROM gateway_rules WHERE rule_kind='router' AND id=$1 FOR UPDATE", id).Scan(&current); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT is_default FROM gateway_rules WHERE environment_id=$1 AND rule_kind='router' AND id=$2 FOR UPDATE", env, id).Scan(&current); err != nil {
 		return err
 	}
 	if !current && !deleting {
@@ -69,8 +69,8 @@ func checkRouterRemoval(ctx context.Context, tx *sql.Tx, id string, deleting boo
 	}
 	var pinned, following bool
 	if err := tx.QueryRowContext(ctx, `
-SELECT $2::boolean AND EXISTS(SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND router_id=$1),
-       $3::boolean AND EXISTS(SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND router_id='default')`, id, deleting, current).Scan(&pinned, &following); err != nil {
+SELECT $3::boolean AND EXISTS(SELECT 1 FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND router_id=$2),
+       $4::boolean AND EXISTS(SELECT 1 FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND router_id='default')`, env, id, deleting, current).Scan(&pinned, &following); err != nil {
 		return err
 	}
 	if pinned {
@@ -109,17 +109,17 @@ func (s *NativeService) writeRouterAPI(w http.ResponseWriter, r *http.Request) {
 			id = store.UID()
 			c.action, status = "gateway.router.create", http.StatusCreated
 		} else if !in.IsDefault {
-			if err := checkRouterRemoval(ctx, tx, id, deleting); err != nil {
+			if err := checkRouterRemoval(ctx, tx, env, id, deleting); err != nil {
 				return err
 			}
 		}
 		if deleting {
 			c.action, c.target = "gateway.router.delete", id
-			return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1", id))
+			return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_rules WHERE environment_id=$1 AND rule_kind='router' AND id=$2", env, id))
 		}
 		if in.IsDefault {
-			if _, err := tx.ExecContext(ctx, `UPDATE gateway_rules SET is_default=false, updated_by=$2, updated_at=clock_timestamp()
-WHERE rule_kind='router' AND is_default AND id<>$1`, id, actor.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE gateway_rules SET is_default=false, updated_by=$3, updated_at=clock_timestamp()
+WHERE environment_id=$1 AND rule_kind='router' AND is_default AND id<>$2`, env, id, actor.ID); err != nil {
 				return err
 			}
 		}
@@ -130,8 +130,8 @@ VALUES ($1,$2,'router',$3,$4,$5,$6,$7,$7)
 RETURNING `+routerColumns, id, env, in.Name, in.URLType, in.DomainName, in.IsDefault, actor.ID).Scan)
 		}
 		return saved.scan(tx.QueryRowContext(ctx, `
-UPDATE gateway_rules SET name=$2, url_type=$3, domain_name=$4, is_default=$5, updated_by=$6, updated_at=clock_timestamp()
-WHERE rule_kind='router' AND id=$1 RETURNING `+routerColumns, id, in.Name, in.URLType, in.DomainName, in.IsDefault, actor.ID).Scan)
+UPDATE gateway_rules SET name=$3, url_type=$4, domain_name=$5, is_default=$6, updated_by=$7, updated_at=clock_timestamp()
+WHERE environment_id=$1 AND rule_kind='router' AND id=$2 RETURNING `+routerColumns, env, id, in.Name, in.URLType, in.DomainName, in.IsDefault, actor.ID).Scan)
 	}) {
 		return
 	}

@@ -3,6 +3,33 @@ import { msg } from '@/i18n'
 import { calendarDay, dateLabel, wallTime, zoneId } from './calendar'
 import { currentSiteTimezone } from './site'
 
+type DisplayTarget = {
+  targetKind: string
+  targetKey: string
+  port?: number
+}
+
+/** 首个斜杠后是完整名称。主机名里的标点和外部标识没有这种含义。 */
+export function namedTarget({ targetKind, targetKey }: DisplayTarget) {
+  if (targetKind !== 'container' && targetKind !== 'database') return
+  const slash = targetKey.indexOf('/')
+  if (targetKey.startsWith(targetKind + ':') && slash >= 0 && slash < targetKey.length - 1)
+    return { kind: msg.common.targetKinds[targetKind], name: targetKey.slice(slash + 1) }
+}
+
+/** 服务名已在旁边时，同名目标只补充类别。定位始终使用原标识。 */
+export function formatTarget(target: DisplayTarget, shownService?: string) {
+  const resource = namedTarget(target)
+  if (resource)
+    return resource.name === shownService
+      ? resource.kind
+      : resource.kind + msg.common.titleSep + resource.name
+  const { targetKind, targetKey, port } = target
+  if (!port || targetKind !== 'host') return targetKey
+  const host = targetKey.includes(':') ? `[${targetKey}]` : targetKey
+  return `${host}:${port}`
+}
+
 /** 将后端保留的内置账号标识（如 initial-admin）转换为可读中文显示名。 */
 export function formatActorName(value?: string | null): string {
   const v = (value ?? '').trim()

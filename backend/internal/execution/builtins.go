@@ -8,11 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution/hoststep"
 )
 
 // TemplateStepAdapter hooks bridge kernel step executors to concrete domain backends
-// (node ops / sqlTool / sendAPI / release / checks) without creating import cycles.
+// (node ops / sqlTool / checks) without creating import cycles.
 type TemplateStepAdapter struct {
 	UpdateConfig ConfigUpdateTx
 	Dispatch     func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
@@ -39,10 +40,9 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按秒数和毫秒数延时等待，合计不超过 24 小时", TargetsHosts: false},
 	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "由 hiops-agent 在目标主机执行已登记脚本", TargetsHosts: true},
 	{Type: "sendFile", DisplayName: "分发文件", Category: "host", Description: "由 hiops-agent 把文件写到目标主机", TargetsHosts: true},
-	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
+	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "批量登记环境参数或修改已有普通配置项，整批一起提交", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
-	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
 	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
 }
@@ -94,49 +94,6 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 			reg.MustRegister(delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter})
 		}
 	}
-}
-
-func extractHostsFromInput(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil
-	}
-	var out []string
-	appendHost := func(v any) {
-		switch t := v.(type) {
-		case string:
-			for _, part := range strings.Split(t, ",") {
-				if s := strings.TrimSpace(part); s != "" {
-					out = append(out, s)
-				}
-			}
-		case map[string]any:
-			for _, k := range []string{"hostName", "hostname", "name", "nodeId", "ip", "address"} {
-				if s, ok := t[k].(string); ok && strings.TrimSpace(s) != "" {
-					out = append(out, strings.TrimSpace(s))
-					return
-				}
-			}
-		}
-	}
-	for _, key := range []string{"hosts", "targetHosts", "nodeIds", "targets"} {
-		if arr, ok := obj[key].([]any); ok {
-			for _, item := range arr {
-				appendHost(item)
-			}
-		}
-	}
-	if len(out) == 0 {
-		for _, key := range []string{"host", "target", "hostName"} {
-			if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
-				appendHost(s)
-			}
-		}
-	}
-	return out
 }
 
 type baseBuiltinExecutor struct {
@@ -308,48 +265,75 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return out, nil
 	}
-	if e.desc.Type == "serviceCheck" {
-		targets := extractHostsFromInput(req.StepInput)
-		svcName := req.ServiceName
-		var obj map[string]any
-		if json.Unmarshal(req.StepInput, &obj) == nil {
-			if s, ok := obj["serviceName"].(string); ok && strings.TrimSpace(s) != "" {
-				svcName = strings.TrimSpace(s)
-			}
+	kind := e.desc.Type
+	check := kind == "serviceCheck"
+	database := kind == "sqlTool"
+	if !e.desc.TargetsHosts && !check && !database {
+		return []TargetSpec{{Kind: TargetExternal, Key: kind + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
+	}
+	// 只接受上游编译后的具体主机。分发、安装和检查共用同一个实例标识。
+	var in struct {
+		ServiceName   string   `json:"serviceName"`
+		TargetKey     string   `json:"targetKey"`
+		ConnectionRef string   `json:"connectionRef"`
+		Hosts         []string `json:"hosts"`
+		Targets       []string `json:"targets"`
+		TargetKind    string   `json:"targetKind"`
+	}
+	if json.Unmarshal(req.StepInput, &in) != nil {
+		return nil, errors.New("步骤目标格式无效")
+	}
+	service := req.ServiceName
+	if req.RunKind == KindDeliveryPlan || check {
+		if strings.TrimSpace(in.ServiceName) == "" {
+			return nil, errors.New("交付步骤缺少服务名")
 		}
-		if len(targets) > 0 {
-			out := make([]TargetSpec, 0, len(targets))
-			seen := make(map[string]struct{}, len(targets))
-			for _, t := range targets {
-				if _, ok := seen[t]; ok {
-					continue
-				}
-				seen[t] = struct{}{}
-				kind := TargetHost
-				if strings.HasPrefix(t, "container:") {
-					kind = TargetContainer
-				} else if strings.HasPrefix(t, "database:") || strings.HasPrefix(t, "none:") {
-					kind = TargetExternal
-				}
-				out = append(out, TargetSpec{Kind: kind, Key: t, ServiceName: svcName})
+		service = in.ServiceName
+	}
+	if database {
+		switch req.RunKind {
+		case KindTemplate:
+			if !dbconn.ValidName(in.ConnectionRef) {
+				return nil, errors.New("模板 SQL 缺少数据库连接")
 			}
-			return out, nil
+			in.TargetKey = dbconn.TargetKey("", in.ConnectionRef)
+		case KindDeliveryPlan:
+			if !strings.HasPrefix(in.TargetKey, "database:") {
+				return nil, errors.New("产品 SQL 缺少数据库目标")
+			}
+		default:
+			return nil, errors.New("数据库脚本请从部署模板或交付工程提交")
+		}
+		return []TargetSpec{{Kind: TargetDatabase, Key: in.TargetKey, ServiceName: service}}, nil
+	}
+	keys, targetKind := in.Hosts, TargetHost
+	if check {
+		if req.RunKind != KindDeliveryVerify {
+			return nil, errors.New("服务检查必须由交付调测发起")
+		}
+		keys, targetKind = in.Targets, in.TargetKind
+		switch targetKind {
+		case TargetHost, TargetContainer, TargetDatabase, TargetExternal:
+		default:
+			return nil, errors.New("调测步骤缺少有效的目标类型")
 		}
 	}
-	hosts := extractHostsFromInput(req.StepInput)
-	if e.desc.TargetsHosts && len(hosts) > 0 {
-		out := make([]TargetSpec, 0, len(hosts))
-		seen := make(map[string]struct{}, len(hosts))
-		for _, h := range hosts {
-			if _, ok := seen[h]; ok {
-				continue
-			}
-			seen[h] = struct{}{}
-			out = append(out, TargetSpec{Kind: TargetHost, Key: h, ServiceName: req.ServiceName})
-		}
-		return out, nil
+	if len(keys) == 0 {
+		return nil, errors.New("步骤缺少目标实例")
 	}
-	return []TargetSpec{{Kind: TargetExternal, Key: e.desc.Type + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
+	out := make([]TargetSpec, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if strings.TrimSpace(key) != key || key == "" {
+			return nil, errors.New("步骤目标不能为空或带首尾空格")
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, TargetSpec{Kind: targetKind, Key: key, ServiceName: service})
+	}
+	return out, nil
 }
 func (e delegatedStepExecutor) Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error) {
 	if e.adapter.Dispatch == nil {

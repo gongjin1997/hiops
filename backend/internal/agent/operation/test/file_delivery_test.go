@@ -2,6 +2,7 @@ package operation_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"hiops/internal/agent/operation"
@@ -122,4 +124,45 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 			t.Fatal("missing safe permission error")
 		}
 	}
+}
+
+// 大小边界只验证开始传输。服务端故意返回小文件，验证不完整的内容不能替换原件。
+func TestProductArtifactDelivery(t *testing.T) {
+	var downloads atomic.Int32
+	data := []byte("jar-content")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { downloads.Add(1); _, _ = w.Write(data) }))
+	defer server.Close()
+	dir := t.TempDir()
+	a := operation.NewRunnerForTest(transport.Options{Root: dir, NodeID: "node", Token: "fixture"}, server.URL, server.Client())
+	sum := sha256.Sum256(data)
+	stage := &agentproto.StageArtifactWork{StageRoot: filepath.Join(dir, "artifacts"), RelPath: "orders/v1/api/app.jar"}
+	work := agentproto.OperationWork{Kind: "sendfile", Environment: "qa", ID: "job", StageArtifact: stage, Lease: strings.Repeat("x", 64), Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	file := filepath.Join(stage.StageRoot, stage.RelPath)
+	check := func(ctx context.Context, success, skip bool, n int32) {
+		t.Helper()
+		r, _ := a.ApplyBasicOperation(ctx, &work)
+		if r.Canceled != (ctx.Err() != nil) || r.Success != success || r.StageArtifactSkipped != skip || downloads.Load() != n || success && r.SHA256 != work.SHA256 {
+			t.Fatalf("size=%d result=%+v requests=%d, want success=%v skipped=%v requests=%d", work.Size, r, downloads.Load(), success, skip, n)
+		}
+		b, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(b, data) {
+			t.Fatalf("target content=%q err=%v", b, err)
+		}
+	}
+	check(t.Context(), true, false, 1)
+	check(t.Context(), true, true, 1)
+	work.Size = 1 << 30
+	check(t.Context(), false, false, 2)
+	work.Size = 10 << 30
+	check(t.Context(), false, false, 3)
+	work.Size++
+	check(t.Context(), false, false, 3)
+	work.Size = int64(len(data))
+	cancelCtx, stop := context.WithCancel(t.Context())
+	stop()
+	check(cancelCtx, false, false, 3)
+	work.SHA256 = strings.Repeat("0", 64)
+	check(t.Context(), false, false, 4)
+	stage.RelPath = "../app.jar"
+	check(t.Context(), false, false, 4)
 }

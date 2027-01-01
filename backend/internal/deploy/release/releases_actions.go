@@ -75,10 +75,10 @@ WITH pending AS (
     SELECT id FROM release_tasks WHERE release_id=$1 AND status='queued' AND NOT result_uncertain
 ), changed AS (
     UPDATE release_tasks t SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
-    FROM pending p WHERE t.id=p.id RETURNING t.id,t.node_id,t.progress,t.message
+    FROM pending p WHERE t.id=p.id RETURNING t.node_id,t.progress,t.message
 ), events AS (
-    INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-    SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed RETURNING 1
+    INSERT INTO release_events(release_id,node_id,kind,status,progress,message)
+    SELECT $1,node_id,'task.cancelled','cancelled',progress,message FROM changed RETURNING 1
 )
 SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&complete); err != nil {
 		return err
@@ -86,7 +86,7 @@ SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&
 	if !complete {
 		return store.ErrWriteCount
 	}
-	if err := addReleaseEvent(ctx, tx, id, "", "", "release.cancel_requested", status, 0, "已登记取消，正在确认在途节点"); err != nil {
+	if err := addReleaseEvent(ctx, tx, id, "", "release.cancel_requested", status, 0, "已登记取消，正在确认在途节点"); err != nil {
 		return err
 	}
 	if err := refreshRelease(ctx, tx, id); err != nil {
@@ -98,7 +98,7 @@ SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&
 // ReleaseActionConfirmRequest 只在省略 nodeIds 时处理全部符合条件的节点。
 type ReleaseActionConfirmRequest struct {
 	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
-	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
+	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。回滚目标须来自同一上一发布。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
 }
 
 func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +234,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 	if err != nil {
 		return "", false, err
 	}
-	if parent.Status == "queued" || parent.Status == "running" {
+	if parent.Status != "succeeded" && parent.Status != "failed" && parent.Status != "cancelled" {
 		return "", false, httpx.ReleaseConflict("请等待原发布结束")
 	}
 	var payloadID = source
@@ -267,7 +267,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		return "", false, err
 	}
 	if len(skipped) > 0 {
-		if err := addReleaseEvent(ctx, tx, id, "", "", "release.targets_skipped", "queued", 0, "已跳过 "+strconv.Itoa(len(skipped))+" 个节点："+describeSkippedTargets(skipped)); err != nil {
+		if err := addReleaseEvent(ctx, tx, id, "", "release.targets_skipped", "queued", 0, "已跳过 "+strconv.Itoa(len(skipped))+" 个节点："+describeSkippedTargets(skipped)); err != nil {
 			return "", false, err
 		}
 	}
@@ -291,102 +291,55 @@ FROM release_records WHERE environment_id=$1 AND id=$2 AND application=$3`, proj
 // skippedTarget records a node that a retry or rollback left out, with the reason shown in release events.
 type skippedTarget struct{ Name, Reason string }
 
-// deriveTargets picks the nodes a retry or rollback can act on. Nodes that cannot take part
-// (taken out of service, a newer release of the same application is pending or installed,
-// the installed version moved on, or a different previous version) are skipped instead of
-// failing the whole action; only when no node is left does the action fail.
+// 节点变为不可用时单独跳过。同一张发布单只能恢复一套制品和配置，不能按节点顺序选一个版本。
 func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
 	subset := picked != nil
 	missing := make(map[string]bool, len(picked))
 	for _, id := range picked {
 		missing[id] = true
 	}
-	rows, err := tx.QueryContext(ctx, `
-SELECT t.node_id,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),
-       EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
-          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.environment_id=$3 AND qr.application=$2
-            AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain))
-FROM release_tasks t JOIN release_records r ON r.id=t.release_id AND r.environment_id=$3
-LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2
-WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.ProjectID)
-	if err != nil {
-		return nil, "", nil, err
-	}
-	defer rows.Close()
-	type candidate struct {
-		node, task, status, prior, installed string
-		newer                                bool
-	}
-	var candidates []candidate
-	var ids []string
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.node, &c.task, &c.status, &c.prior, &c.installed, &c.newer); err != nil {
-			return nil, "", nil, err
-		}
-		if subset && !missing[c.node] {
-			continue
-		}
-		delete(missing, c.node)
-		candidates = append(candidates, c)
-		ids = append(ids, c.node)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", nil, err
-	}
-	if len(missing) > 0 {
-		return nil, "", nil, httpx.ReleaseField("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
-	}
-	states, err := releaseNodeStates(ctx, tx, source.ProjectID, ids)
-	if err != nil {
+	if err := loadReleaseNodes(ctx, tx, &source); err != nil {
 		return nil, "", nil, err
 	}
 	var targets []ReleaseTarget
 	var skipped []skippedTarget
 	previous := ""
-	for _, c := range candidates {
-		st, ok := states[c.node]
-		if !ok {
-			skipped = append(skipped, skippedTarget{Name: c.node, Reason: "节点不存在"})
+	mixed := false
+	for _, n := range source.Nodes {
+		if subset && !missing[n.NodeID] {
 			continue
 		}
-		target := ReleaseTarget{ID: c.node, Name: st.name, Maintenance: st.maintenance}
-		status := c.status
-		if operation == "retry" && status != "failed" && status != "cancelled" || operation == "rollback" && status != "succeeded" {
+		delete(missing, n.NodeID)
+		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: n.currentName, Reason: reason}) }
+		if operation != n.operation {
 			if subset {
-				reason := "该节点没有失败或取消"
 				if operation == "rollback" {
-					reason = "该节点没有安装成功"
+					skip("该节点没有安装成功")
+				} else {
+					skip("该节点没有失败或取消")
 				}
-				skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason})
 			}
 			continue
 		}
-		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason}) }
-		if reason := st.unavailable(); reason != "" {
-			skip(reason)
+		if n.ReleaseBlockedReason != "" {
+			skip(n.ReleaseBlockedReason)
 			continue
 		}
-		if c.newer {
-			skip("节点已有更新的同应用发布")
-			continue
-		}
+		target := ReleaseTarget{ID: n.NodeID, Name: n.currentName, Maintenance: n.Maintenance}
 		if operation == "rollback" {
-			if c.prior == "" {
-				skip("缺少可回滚的上一版本")
+			if previous != "" && previous != n.RollbackReleaseID {
+				mixed = true
 				continue
 			}
-			if c.installed != c.task {
-				skip("节点当前安装已改变")
-				continue
-			}
-			if previous != "" && previous != c.prior {
-				skip("上一版本与其他节点不同，请单独回滚")
-				continue
-			}
-			previous, target.ExpectedTask = c.prior, c.task
+			previous, target.ExpectedTask = n.RollbackReleaseID, n.ID
 		}
 		targets = append(targets, target)
+	}
+	if len(missing) > 0 {
+		return nil, "", nil, httpx.ReleaseField("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
+	}
+	if mixed {
+		return nil, "", nil, httpx.ReleaseConflict("所选节点的上一发布不同，请按上一发布分别选择节点回滚")
 	}
 	if len(targets) == 0 {
 		if len(skipped) > 0 {
@@ -433,7 +386,7 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 		return err
 	}
 	if next != current {
-		return addReleaseEvent(ctx, tx, id, "", "", "release.status", next, 0, "发布状态已更新")
+		return addReleaseEvent(ctx, tx, id, "", "release.status", next, 0, "发布状态已更新")
 	}
 	return nil
 }

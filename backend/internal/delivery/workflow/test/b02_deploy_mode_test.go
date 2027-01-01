@@ -2,13 +2,9 @@ package workflow_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,52 +15,21 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func writeManifestFixture(t *testing.T, rootDir, relDir string, manifest map[string]any, files map[string]string) string {
-	t.Helper()
-	base := filepath.Join(rootDir, filepath.FromSlash(relDir))
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range files {
-		full := filepath.Join(base, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mPath := filepath.Join(base, "manifest-v2.json")
-	if err := os.WriteFile(mPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
-}
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
 // TestB02Step1NoStartStepAndDeployModeNonePostgres verifies B02 Step 1:
 // 1) Importing a release/template host service without a script is rejected;
 // 2) deployMode: "none" is accepted, generates a skipped plan item with reason "版本声明无需部署", and never enters live inventory;
-// 3) Pre-existing version rows with template/release host services lacking a script are blocked by both GeneratePlan and non-waivable deploy_mode precheck.
+// 3) Pre-existing version rows with host services lacking a script are blocked by both GeneratePlan and non-waivable deploy_mode precheck.
 func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
 	artContent := "pkg-payload-v1\n"
-	artSHA := sha256Hex(artContent)
+	artSHA := sampleproduct.Checksum(artContent)
 	scriptContent := "#!/bin/sh\nset -eu\necho ok\n"
-	scriptSHA := sha256Hex(scriptContent)
+	scriptSHA := sampleproduct.Checksum(scriptContent)
 
 	// 1. Release host service without script -> import must fail!
-	relBad := writeManifestFixture(t, h.KitRoot, "bad-release/1.0.0", map[string]any{
+	relBad := sampleproduct.WriteManifest(t, h.KitRoot, "bad-release/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b02-bad-prod",
 		"name":          "缺脚本测试产品",
@@ -72,17 +37,17 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "svc.conf",
 			"service_name": "no-script-svc", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
+			"path": "svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
 		}},
 		"services": []map[string]any{{
 			"name": "no-script-svc", "app": "b02-bad-prod", "tier": "M2",
-			"deployMode": "release", "artifactRefs": []string{"art-1"},
+			"deployMode": "host", "artifactRefs": []string{"art-1"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
-	}, map[string]string{"/svc.conf": artContent})
+	}, map[string]string{"svc.conf": artContent})
 
 	badResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relBad,
+		"sourcePath": relBad,
 	}, nil)
 	_ = badResp.Body.Close()
 	if badResp.StatusCode == http.StatusCreated {
@@ -90,7 +55,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	}
 
 	// 2. deployMode: "none" service -> import succeeds, plan marks skip ("版本声明无需部署"), never enters live inventory!
-	relNone := writeManifestFixture(t, h.KitRoot, "none-mode/1.0.0", map[string]any{
+	relNone := sampleproduct.WriteManifest(t, h.KitRoot, "none-mode/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b02-none-prod",
 		"name":          "无需部署服务产品",
@@ -98,18 +63,18 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "svc.conf",
 			"service_name": "meta-only-svc", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
+			"path": "svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
 		}},
 		"services": []map[string]any{{
 			"name": "meta-only-svc", "app": "b02-none-prod", "tier": "M3",
 			"deployMode": "none", "artifactRefs": []string{"art-1"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
-	}, map[string]string{"/svc.conf": artContent})
+	}, map[string]string{"svc.conf": artContent})
 
 	var noneVer version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relNone,
+		"sourcePath": relNone,
 	}, http.StatusCreated, &noneVer)
 
 	var proj workflow.Project
@@ -149,7 +114,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	// 3. Pre-existing version in DB whose template host service has no script (e.g. legacy v1 or upgraded row):
 	//    - GeneratePlan must reject (no startStep fallback!)
 	//    - Precheck must fail with category "deploy_mode" and WaivePrecheckItem must reject waiving it!
-	relValid := writeManifestFixture(t, h.KitRoot, "legacy-row/1.0.0", map[string]any{
+	relValid := sampleproduct.WriteManifest(t, h.KitRoot, "legacy-row/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b02-legacy-prod",
 		"name":          "旧模板缺脚本测试",
@@ -157,22 +122,22 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "svc.conf",
 			"service_name": "tpl-only-svc", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
+			"path": "svc.conf", "checksum_sha256": artSHA, "size": len(artContent),
 		}},
 		"services": []map[string]any{{
 			"name": "tpl-only-svc", "app": "b02-legacy-prod", "tier": "M2",
-			"deployMode": "template", "artifactRefs": []string{"art-1"},
+			"artifactRefs":    []string{"art-1"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"scripts": []map[string]any{{
 			"name": "tpl-only-svc-deploy", "service": "tpl-only-svc",
-			"type": "shell", "path": "/deploy.sh", "sha256": scriptSHA,
+			"type": "shell", "path": "deploy.sh", "sha256": scriptSHA,
 		}},
-	}, map[string]string{"/svc.conf": artContent, "/deploy.sh": scriptContent})
+	}, map[string]string{"svc.conf": artContent, "deploy.sh": scriptContent})
 
 	var legVer version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relValid,
+		"sourcePath": relValid,
 	}, http.StatusCreated, &legVer)
 
 	// Simulate an existing DB version lacking script for tpl-only-svc.
@@ -251,11 +216,11 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	nodeName := h.Agents[0].Name
 
 	tarPayload := "REPORT-WORKER-TAR-PAYLOAD-V1\n"
-	tarSHA := sha256Hex(tarPayload)
+	tarSHA := sampleproduct.Checksum(tarPayload)
 	scriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz\"\ncat \"${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz\"\n"
-	scriptSHA := sha256Hex(scriptBody)
+	scriptSHA := sampleproduct.Checksum(scriptBody)
 
-	relPath := writeManifestFixture(t, h.KitRoot, "b02-stage/1.0.0", map[string]any{
+	relPath := sampleproduct.WriteManifest(t, h.KitRoot, "b02-stage/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b02-stage-prod",
 		"name":          "制品流式下发测试产品",
@@ -263,26 +228,26 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		"artifactory": []map[string]any{{
 			"id": "art-rw-tar", "type": "package", "name": "report-worker.tar.gz",
 			"service_name": "report-worker", "version": "1.0.0",
-			"path": "/report-worker/1.0.0/report-worker.tar.gz", "checksum_sha256": tarSHA, "size": len(tarPayload),
+			"path": "report-worker/1.0.0/report-worker.tar.gz", "checksum_sha256": tarSHA, "size": len(tarPayload),
 		}},
 		"services": []map[string]any{{
 			"name": "report-worker", "app": "b02-stage-prod", "tier": "M3",
-			"deployMode": "release", "artifactRefs": []string{"art-rw-tar"},
+			"deployMode": "host", "artifactRefs": []string{"art-rw-tar"},
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{{
 			"name": "report-worker-deploy", "service": "report-worker", "type": "shell",
-			"path": "/scripts/report-worker-deploy.sh", "sha256": scriptSHA,
+			"path": "scripts/report-worker-deploy.sh", "sha256": scriptSHA,
 		}},
 	}, map[string]string{
-		"/report-worker/1.0.0/report-worker.tar.gz": tarPayload,
-		"/scripts/report-worker-deploy.sh":          scriptBody,
+		"report-worker/1.0.0/report-worker.tar.gz": tarPayload,
+		"scripts/report-worker-deploy.sh":          scriptBody,
 	})
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relPath,
+		"sourcePath": relPath,
 	}, http.StatusCreated, &ver)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

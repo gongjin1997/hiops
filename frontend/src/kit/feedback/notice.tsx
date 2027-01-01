@@ -75,7 +75,9 @@ function byReason(items: readonly FailureItem[]) {
   const groups = new Map<string, FailureItem[]>()
   for (const item of items) {
     const reason = item.reason?.trim() || msg.common.failureNoReason
-    groups.set(reason, [...(groups.get(reason) ?? []), item])
+    const group = groups.get(reason)
+    if (group) group.push(item)
+    else groups.set(reason, [item])
   }
   return [...groups]
 }

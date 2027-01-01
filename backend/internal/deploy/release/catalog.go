@@ -179,11 +179,9 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	ctx, env := r.Context(), r.PathValue("environment")
 	var items []CatalogNode
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		return store.InEnvironment(ctx, tx, env, func() error {
-			var err error
-			items, err = readCatalogNodes(ctx, tx, env, application, nodeID)
-			return err
-		})
+		var err error
+		items, err = readCatalogNodes(ctx, tx, env, application, nodeID)
+		return err
 	})
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -276,11 +274,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kind string
-	err = store.InEnvironment(ctx, tx, projectID, func() error {
-		var err error
-		kind, err = hostref.PendingWork(ctx, tx, projectID, locked)
-		return err
-	})
+	kind, err = hostref.PendingWork(ctx, tx, projectID, locked)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -376,35 +370,17 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, project := r.Context(), r.PathValue("environment")
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "制品列表暂不可用")
-		return
-	}
-	defer tx.Rollback()
-	items := make([]CatalogArtifact, 0)
-	err = store.InEnvironment(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, item *CatalogArtifact) error {
+		var err error
+		*item, err = scanCatalogArtifact(row)
+		return err
+	}, `SELECT id,name,version,filename,digest,size_bytes,
  created_by,`+store.PersonName("created_by")+`,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
 		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			item, err := scanCatalogArtifact(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, item)
-		}
-		return rows.Err()
-	})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
 		return
 	}
-	_ = tx.Commit()
 	httpx.WriteJSON(w, http.StatusOK, CatalogArtifactList{Items: items})
 }
 
@@ -514,18 +490,16 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	err = store.InEnvironment(ctx, tx, projectID, func() error {
-		var created time.Time
-		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
+	var created time.Time
+	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
  id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
  storage_kind,storage_location,body,created_by,text_mtime_ns
  ) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`,
-			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.textMtimeNS).Scan(&created)
-		if err == nil {
-			item.describe(upload.header, actor.ID, created)
-		}
-		return err
-	})
+		item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.textMtimeNS).Scan(&created)
+	if err == nil {
+		item.describe(upload.header, actor.ID, created)
+	}
+
 	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "同名软件的这个版本已存在")
 		return
@@ -552,11 +526,9 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var filename, hash, kind, location string
 	var size int64
 	var body []byte
-	err = store.InEnvironment(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,size_bytes,body
+	err = tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,size_bytes,body
  FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
-			Scan(&filename, &hash, &kind, &location, &size, &body)
-	})
+		Scan(&filename, &hash, &kind, &location, &size, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "制品不存在")
 		return

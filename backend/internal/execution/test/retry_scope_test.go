@@ -36,13 +36,14 @@ func TestRetrySelectedScopePostgres(t *testing.T) {
  CREATE TRIGGER omit_target BEFORE UPDATE ON exec_targets FOR EACH ROW EXECUTE FUNCTION omit_target()`)
 			}
 			if mode == "target already owned" {
+				retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind) VALUES ('another',$1,'template')", run.EnvID)
 				tx, err := s.DB.BeginTx(ctx, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer tx.Rollback()
-				if err := execution.AcquireTargetLocksTx(ctx, tx, "another", "template", []execution.TargetLockKey{{
-					EnvID: run.EnvID, ServiceName: run.ServiceName, TargetKey: "host-leaf",
+				if err := execution.AcquireTargetLocksTx(ctx, tx, run.EnvID, "another", []execution.TargetLockKey{{
+					ServiceName: run.ServiceName, TargetKey: "host-leaf",
 				}}); err != nil {
 					t.Fatal(err)
 				}

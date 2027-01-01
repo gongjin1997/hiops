@@ -1,15 +1,14 @@
 // 执行记录详情（页面设计「执行记录」，执行详情模式）：左栏对象摘要和目标列表，右栏执行进度、所选目标的信息和输出；
 // 支持终止、重试，以及待核对目标的重新核对、人工确认成功和放弃。文件收集的右栏是逐机回执和下载。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useLocation, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { usePermissions } from '@/lib/auth'
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { enc } from '@/lib/request/client'
-import { formatActorName } from '@/lib/format'
+import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { formatTarget } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import {
   executeKernelAction,
@@ -21,8 +20,8 @@ import {
 } from '../api'
 import { hostAction } from '@/lib/executions/hostActions'
 import { canRetryRun, isRunning, needsResolution } from '@/lib/executions/state'
-import { isRecordType, validRunId } from '@/lib/executions/links'
-import { CheckDetail, RecordDetail } from './RecordDetail'
+import { runOwnerHref, validRunId } from '@/lib/executions/links'
+import { CheckDetail, JobDetail } from './RecordDetail'
 import { collectionRows, isCollection } from '../collection'
 import { CollectionResults } from '../CollectionResults'
 import T from '../i18n/zh-CN/collect.json'
@@ -72,7 +71,14 @@ export function RunDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [params] = useSearchParams()
   const sources = params.getAll('source')
-  if (!id || !validRunId(id) || sources.length > 1) return <NotFound />
+  const targets = params.getAll('target')
+  if (
+    !id ||
+    !validRunId(id) ||
+    sources.length + targets.length > 1 ||
+    (targets.length && !validRunId(targets[0]!))
+  )
+    return <NotFound />
   if (!sources.length) return <KernelDetail key={JSON.stringify([env, id])} env={env} id={id} />
   const source = sources[0]
   if (source === 'check') {
@@ -82,8 +88,7 @@ export function RunDetailPage() {
       </RequirePerm>
     )
   }
-  if (!isRecordType(source)) return <NotFound />
-  return <RecordDetail env={env} id={id} type={source} />
+  return source === 'ops_job' ? <JobDetail env={env} id={id} /> : <NotFound />
 }
 
 function KernelDetail({ env, id }: { env: string; id: string }) {
@@ -103,7 +108,14 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     stepId?: string
     attempt?: number
   } | null>(null)
-  const [picked, setPicked] = useState<string>()
+  const [params, setParams] = useSearchParams()
+  const picked = params.get('target') ?? undefined
+  const setPicked = (target?: string) => {
+    const next = new URLSearchParams(params)
+    if (target) next.set('target', target)
+    else next.delete('target')
+    setParams(next, { replace: true, state: location.state })
+  }
 
   const act = useAction(
     ({
@@ -134,8 +146,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
   const collecting = !!run && (location.state?.collection === id || isCollection(run))
   const rows = collecting && run ? collectionRows(env, id, run) : []
-  // 控制命令与作业发起是两条路由。这里与执行内核的 actions 权限一致。
-  const canControl = perms.has('deploy.stack:execute') && (!collecting || rows.length > 0)
+  // 堆栈与交付工程在原任务中操作，执行详情只提供历史回执。
+  const canControl =
+    !!run && !run.owner && perms.has('deploy.stack:execute') && (!collecting || rows.length > 0)
   const running = isRunning(run?.status)
   const canResolve = run?.status === 'running' || needsResolution(run?.status)
   const steps = run?.steps ?? []
@@ -147,6 +160,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     (modal.action === 'cancel'
       ? running
       : canResolve &&
+        (!picked || picked === modal.targetId) &&
         steps.some(
           (st) =>
             st.id === modal.stepId &&
@@ -170,12 +184,26 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   }
 
+  const owner = runOwnerHref(env, run, perms.has)
   const missing =
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const origin = originOf(env, run, perms.has)
   const { active, unresolved, parts, failures } = targetProgress(collecting ? [] : steps, picked)
+  if (picked && active?.target.id !== picked) {
+    return (
+      <Notice
+        type="warning"
+        action={
+          <Button size="sm" variant="outline" onClick={() => setPicked()}>
+            {D.showRun}
+          </Button>
+        }
+      >
+        {D.targetMissing}
+      </Notice>
+    )
+  }
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
     if (!canControl || !needsResolution(r.status)) return options
@@ -253,7 +281,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     : []
   const notices = (
     <>
-      {unresolved && !decisions.length && <Notice type="warning">{D.unconfirmedHint}</Notice>}
+      {unresolved && !decisions.length && (
+        <Notice type="warning">{run.owner ? D.managedPending : D.unconfirmedHint}</Notice>
+      )}
       <FailureNotice message={run.errorMessage} items={failures} onSelect={setPicked} />
     </>
   )
@@ -284,18 +314,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                   label: D.facts.kind,
                   value: <Tag hue={hueOf('execution', run.kind)}>{kindOf(run)}</Tag>,
                 },
-                ...(origin
-                  ? [
-                      {
-                        label: D.facts.origin,
-                        value: <NameLink to={origin.to}>{origin.label}</NameLink>,
-                      },
-                    ]
-                  : []),
-                {
-                  label: D.facts.actor,
-                  value: <Person name={formatActorName(run.actorName || run.actor)} />,
-                },
+                { label: D.facts.actor, value: <Person name={run.actorName || run.actor} /> },
                 { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
                 { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
                 { label: D.facts.runId, value: <CopyText value={run.id} /> },
@@ -315,7 +334,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
           padding="none"
           title={D.progressTitle}
           extra={
-            actions.length ? (
+            owner && run.owner ? (
+              <NameLink to={owner}>{D.owner[run.owner.kind]}</NameLink>
+            ) : actions.length ? (
               <div className="flex flex-wrap items-center gap-2">{actions}</div>
             ) : undefined
           }
@@ -431,7 +452,7 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
       if (tone === 'error') {
         failures.push({
           id: target.id,
-          name: steps.length > 1 ? `${step.name} · ${target.targetKey}` : target.targetKey,
+          name: steps.length > 1 ? `${step.name} · ${formatTarget(target)}` : formatTarget(target),
           reason: target.errorReason || target.errorMessage,
         })
       }
@@ -452,24 +473,6 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */
-/** 这次执行是哪次部署、哪个工程发起的：改参数、换版本、重新部署都要回到那里做。 */
-function originOf(env: string, run: KernelRun, has: (permission: string) => boolean) {
-  if (run.stackId && has('deploy.record:read'))
-    return {
-      label: D.originStack,
-      to: envHref(env, `apps/records/stacks/${enc(run.stackId)}`),
-    }
-  if (
-    ['delivery_plan', 'delivery_verify'].includes(run.kind) &&
-    run.sourceRef &&
-    has('delivery.project:read')
-  )
-    return {
-      label: D.originProject,
-      to: envHref(env, `delivery/projects/${enc(run.sourceRef)}`),
-    }
-}
-
 function kindOf(run: KernelRun) {
   const job = run.kind === 'ops_job' ? run.steps?.[0]?.executorType : undefined
   if (job && Object.hasOwn(D.jobKinds, job)) return D.jobKinds[job]!
@@ -496,6 +499,10 @@ function TargetList({
   active?: string
   choose: (id: string) => void
 }) {
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [active])
   const cols: Column<KernelRunTarget>[] = [
     {
       key: 'name',
@@ -504,7 +511,7 @@ function TargetList({
       ellipsis: true,
       render: (_, r) => (
         <NameLink pressed={active === r.id} onClick={() => choose(r.id)}>
-          {r.targetKey}
+          <span title={r.targetKey}>{formatTarget(r)}</span>
         </NameLink>
       ),
     },
@@ -518,7 +525,7 @@ function TargetList({
   const total = steps.reduce((n, st) => n + (st.targets?.length ?? 0), 0)
   if (!total) return <span className="text-muted-foreground">{D.noTargets}</span>
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={list} className="flex flex-col gap-4">
       {steps
         .filter((st) => st.targets?.length)
         .map((st) => (
@@ -574,7 +581,7 @@ function TargetFacts({
         { label: D.targetCols.attempts, value: `${target.attemptCount}/${target.maxAttempts}` },
         kind !== 'host' && {
           label: D.targetCols.kind,
-          value: labelOf(D.targetKinds, kind, 'ops.targetKind'),
+          value: labelOf(msg.common.targetKinds, kind, 'ops.targetKind'),
         },
         !!step && { label: D.targetCols.step, value: step.name },
         !!target.errorMessage &&
@@ -611,7 +618,7 @@ function TargetOutput({ runId, target }: { runId: string; target?: KernelRunTarg
       title={
         <div className="flex items-center gap-2">
           <span className="font-medium">{D.outputTitle}</span>
-          {target && target.targetKey}
+          {target && formatTarget(target)}
         </div>
       }
     />

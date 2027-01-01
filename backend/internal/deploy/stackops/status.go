@@ -56,13 +56,8 @@ func (s *Service) readStackOps(mode stack.OpsRead) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		scope := s.scope(r, actor.ID, "")
-		db, err := s.OpenEnvDB(ctx, scope.Env)
-		if err != nil {
-			statusError(w, err)
-			return
-		}
 		var view any
-		err = store.ReadSnapshot(ctx, db, func(tx *sql.Tx) error {
+		err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 			if err := scope.Authorize(ctx, tx, mode); err != nil {
 				return err
 			}
@@ -169,19 +164,14 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
-	if err != nil {
-		statusError(w, err)
-		return
-	}
 	scope := s.scope(r, actor.ID, req.Confirm)
-	b, err := scope.Start(ctx, db, req.Expected, req.Sequence)
+	b, err := scope.Start(ctx, s.DB, req.Expected, req.Sequence)
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	results, runErr := s.runChecks(b.Context(ctx))
-	if err = b.Finish(ctx, db, results, runErr); err != nil {
+	results, runErr := s.runChecks(ctx, b)
+	if err = b.Finish(ctx, s.DB, results, runErr); err != nil {
 		statusError(w, err)
 		return
 	}
@@ -189,15 +179,14 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		Verdict: b.State.Verdict, Results: b.State.Results})
 }
 
-func (s *Service) runChecks(ctx context.Context) ([]observe.CheckResult, error) {
-	b := stack.ActiveCheck(ctx)
-	if b == nil || b.Env == "" || s.RunNodeServiceCheck == nil {
+func (s *Service) runChecks(ctx context.Context, b *stack.OpsBinding) ([]observe.CheckResult, error) {
+	if b == nil || b.Env == "" || s.RunNodeCheck == nil {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}
 	for _, c := range b.Config.StatusChecks {
 		def := b.Definition(c)
-		run, err := s.RunNodeServiceCheck(ctx, b.Env, b.Actor, def, def.Config.TargetHosts, observe.TriggerStack, b.ID)
+		run, err := s.RunNodeCheck(ctx, def, observe.NodeCheckOptions{Actor: b.Actor, TriggerType: observe.TriggerStack, TriggerRef: b.ID, Stack: b})
 		if err != nil {
 			return nil, err
 		}

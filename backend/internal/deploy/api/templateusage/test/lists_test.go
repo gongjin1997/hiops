@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/testkit"
 	"io"
 	"net/http"
 	"net/url"
@@ -75,21 +76,22 @@ func reader(t *testing.T, h *sampleproduct.ClusterHarness, id, env string) *samp
 
 // seed adds 221 templates t-1… and 113 run groups g-1…. Template t-1 also has
 // an older version. Three stacks use it.
-func seed(t *testing.T, db *sql.DB) {
+func seed(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	exec(t, db, `INSERT INTO deploy_templates(id,current_version) SELECT 't-'||n,CASE WHEN n=1 THEN 'Build.Tail' ELSE 'v2' END FROM generate_series(1,221)n ORDER BY n;
- INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_by,updated_at)
- SELECT 't-'||n,'r'||n,CASE WHEN n=1 THEN 'Build.Tail' ELSE 'v2' END,true,CASE WHEN n=1 THEN 'End %_Note' ELSE 'Template '||n END,
-  '[]','[{"key":"start","name":"start","type":"startStep"}]',now(),'editor',now() FROM generate_series(1,221)n;
- INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
- VALUES('t-1','r-old','old',true,'HistoryOnly','[]','[]',now()-interval '1 day',now());
- INSERT INTO deploy_run_groups(id,name,current_version,revision) SELECT 'g-'||n,CASE WHEN n=1 THEN 'End %_Group' ELSE 'Group '||n END,'1','r' FROM generate_series(1,113)n ORDER BY n;
- INSERT INTO deploy_run_group_versions(group_id,version,members,updated_at)
- SELECT 'g-'||n,'1','[{"key":"m1","templateId":"t-1","templateVersion":"Build.Tail","name":"MemberOnly"}]',now() FROM generate_series(1,113)n;
- INSERT INTO deploy_stacks(id,name,template_id,template_version,run_group_id,members,execution_run_id,created_at) VALUES
-  ('direct','direct','t-1','Build.Tail','','[]','run-1',now()),
-  ('member','member','','','g-1','[{"templateId":"t-1","templateVersion":"Build.Tail"},{"templateId":"t-1","templateVersion":"Build.Tail"}]','run-2',now()),
-  ('older','older','t-1','old','','[]','run-3',now())`)
+	testkit.ExecEnv(t, h.DB, h.EnvID,
+		`INSERT INTO deploy_templates(environment_id,id,current_version) SELECT $1, 't-'||n,CASE WHEN n=1 THEN 'Build.Tail' ELSE 'v2' END FROM generate_series(1,221)n ORDER BY n`,
+		`INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_by,updated_at)
+ SELECT $1, 't-'||n,'r'||n,CASE WHEN n=1 THEN 'Build.Tail' ELSE 'v2' END,true,CASE WHEN n=1 THEN 'End %_Note' ELSE 'Template '||n END,
+  '[]','[{"key":"start","name":"start","type":"startStep"}]',now(),'editor',now() FROM generate_series(1,221)n`,
+		`INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+ VALUES($1,'t-1','r-old','old',true,'HistoryOnly','[]','[]',now()-interval '1 day',now())`,
+		`INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) SELECT $1, 'g-'||n,CASE WHEN n=1 THEN 'End %_Group' ELSE 'Group '||n END,'1','r' FROM generate_series(1,113)n ORDER BY n`,
+		`INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_at)
+ SELECT $1, 'g-'||n,'1','[{"key":"m1","templateId":"t-1","templateVersion":"Build.Tail","name":"MemberOnly"}]',now() FROM generate_series(1,113)n`,
+		`INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,run_group_id,members,execution_run_id,created_at) VALUES
+  ($1,'direct','direct','t-1','Build.Tail','','[]','run-1',now()),
+  ($1,'member','member','','','g-1','[{"templateId":"t-1","templateVersion":"Build.Tail"},{"templateId":"t-1","templateVersion":"Build.Tail"}]','run-2',now()),
+  ($1,'older','older','t-1','old','','[]','run-3',now())`)
 }
 
 func TestListPagesPostgres(t *testing.T) {
@@ -98,7 +100,7 @@ func TestListPagesPostgres(t *testing.T) {
 	for _, endpoint := range []string{templates, groups} {
 		page(t, h, endpoint, 0, 0, 0)
 	}
-	seed(t, h.EnvDB())
+	seed(t, h)
 	exec(t, h.DB, `INSERT INTO iam_users(id,username,name,password_hash) VALUES('editor','editor-login','林小明','fixture')`)
 	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) VALUES($1,'editor','read')`, h.EnvID)
 	viewer := reader(t, h, "viewer", h.EnvID)
@@ -145,11 +147,27 @@ func TestListPagesPostgres(t *testing.T) {
 	otherTemplates, otherGroups := lists(&other)
 	page(t, &other, otherTemplates, 0, 0, 0)
 	page(t, &other, otherGroups, 0, 0, 0)
+	// Duplicate IDs (including versions and deployments) must not multiply
+	// a join. Only the other environment loses the direct deployment.
+	seed(t, &other)
+	testkit.ExecEnv(t, h.DB, other.EnvID,
+		`UPDATE deploy_template_versions SET name='Sibling' WHERE environment_id=$1 AND template_id='t-1' AND live AND version='Build.Tail'`,
+		`UPDATE deploy_run_groups SET name='Sibling' WHERE environment_id=$1 AND id='g-1'`,
+		`DELETE FROM deploy_stacks WHERE environment_id=$1 AND id='direct'`)
+	if it := page(t, &other, otherTemplates+"?q=Sibling", 1, 221, 1)[0]; it.ID != "t-1" || it.DeployCount != 1 || it.UpdatedByName != "" {
+		t.Fatalf("other template: %+v", it)
+	}
+	page(t, &other, otherGroups+"?q=Sibling", 1, 113, 1)
+	page(t, viewer, templates+"?q=Sibling", 0, 221, 0)
+	page(t, viewer, groups+"?q=Sibling", 0, 113, 0)
+	if it := page(t, viewer, templates+"?q=build.TAIL", 1, 221, 1)[0]; it.Name != first.Name || it.DeployCount != first.DeployCount || it.UpdatedByName != first.UpdatedByName {
+		t.Fatalf("local template changed after editing sibling: %+v", it)
+	}
 }
 
 func TestListRefusalsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	seed(t, h.EnvDB())
+	seed(t, h)
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	stranger := reader(t, h, "stranger", "main")
@@ -165,7 +183,7 @@ func TestListRefusalsPostgres(t *testing.T) {
 		read(t, stranger, endpoint+"?page=0", 404)
 		read(t, &guest, endpoint+"?page=0", 401)
 	}
-	exec(t, h.EnvDB(), `ALTER TABLE deploy_stacks RENAME TO gone`)
+	exec(t, h.DB, `ALTER TABLE deploy_stacks RENAME TO gone`)
 	if raw := read(t, h, templates, 500); bytes.Contains(raw, []byte("deploy_stacks")) || bytes.Contains(raw, []byte(`"items"`)) {
 		t.Fatalf("partial or raw answer: %s", raw)
 	}
@@ -174,10 +192,10 @@ func TestListRefusalsPostgres(t *testing.T) {
 // Totals, rows and counts come from one snapshot.
 func TestListSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	add := func(tx *sql.Tx, id string) {
-		if _, err := tx.Exec(`WITH t AS (INSERT INTO deploy_templates(id,current_version) VALUES($1,'v1'))
- INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at) VALUES($1,'r','v1',true,$1,'[]','[]',now(),now())`, id); err != nil {
+		if _, err := tx.Exec(`WITH t AS (INSERT INTO deploy_templates(environment_id,id,current_version) VALUES($1,$2,'v1'))
+ INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at) VALUES($1,$2,'r','v1',true,$2,'[]','[]',now(),now())`, h.EnvID, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,7 +230,7 @@ func TestListSnapshotPostgres(t *testing.T) {
 		}
 	}
 	add(tx, "second")
-	if _, err := tx.Exec(`INSERT INTO deploy_stacks(id,name,template_id,template_version,execution_run_id,created_at) VALUES('s','s','first','v1','run',now())`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,execution_run_id,created_at) VALUES($1,'s','s','first','v1','run',now())`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -234,7 +252,7 @@ func TestListSnapshotPostgres(t *testing.T) {
 
 func TestMemberNamesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	exec(t, h.DB, `INSERT INTO iam_users(id,username,name,password_hash,account_status) VALUES
  ('editor','login-a','林小明','fixture','active'),('viewer','login-b','读者','fixture','active'),
  ('elsewhere','login-c','别处','fixture','active'),('inactive','login-d','停用','fixture','disabled'),
@@ -245,7 +263,7 @@ func TestMemberNamesPostgres(t *testing.T) {
 	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level)
  SELECT CASE WHEN id='elsewhere' THEN 'main' ELSE $1 END,id,'read' FROM iam_users WHERE username LIKE 'login-%' AND id<>'outsider'`, h.EnvID)
 	ids := []string{"editor", "editor", "elsewhere", "inactive", "blank", "number", "login", "same", "embedded", "bidi", "outsider", "missing", ""}
-	check := func(env, viewer, want string) {
+	check := func(env, viewer, member, want string) {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -253,15 +271,16 @@ func TestMemberNamesPostgres(t *testing.T) {
 		}
 		defer tx.Rollback()
 		names, err := templateusage.MemberNames(t.Context(), tx, env, viewer, ids)
-		if err != nil || names["editor"] != want || want == "" && len(names) > 0 || len(names) > 1 {
+		if err != nil || names[member] != want || want == "" && len(names) > 0 || len(names) > 1 {
 			t.Fatalf("names %v, want %q (%v)", names, want, err)
 		}
 	}
-	check(h.EnvID, "viewer", "林小明")
-	check(h.EnvID, "outsider", "")
-	check("main", "elsewhere", "")
+	check(h.EnvID, "viewer", "editor", "林小明")
+	check(h.EnvID, "outsider", "editor", "")
+	check("main", "elsewhere", "elsewhere", "别处")
+	check("main", "viewer", "elsewhere", "")
 	exec(t, h.DB, `UPDATE iam_users SET name='林晓明' WHERE id='editor'`)
-	check(h.EnvID, "viewer", "林晓明")
+	check(h.EnvID, "viewer", "editor", "林晓明")
 	exec(t, h.DB, `DELETE FROM iam_memberships WHERE user_id='editor' AND environment_id=$1`, h.EnvID)
-	check(h.EnvID, "viewer", "")
+	check(h.EnvID, "viewer", "editor", "")
 }

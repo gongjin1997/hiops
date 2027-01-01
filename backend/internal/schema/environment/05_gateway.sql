@@ -2,8 +2,9 @@
 
 -- 上游服务。
 CREATE TABLE gateway_upstreams (
- id text PRIMARY KEY,
- alias text NOT NULL UNIQUE CHECK (alias ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
+ alias text NOT NULL CHECK (alias ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
  name text NOT NULL CHECK (length(name) > 0),
  base_url text NOT NULL,
  timeout_ms integer NOT NULL DEFAULT 15000 CHECK (timeout_ms BETWEEN 100 AND 300000),
@@ -13,13 +14,15 @@ CREATE TABLE gateway_upstreams (
  created_by text NOT NULL DEFAULT '',
  updated_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, alias)
 );
 
 -- 接口规则和路由规则。
 CREATE TABLE gateway_rules (
- id text PRIMARY KEY,
- environment_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
  rule_kind text NOT NULL DEFAULT 'api' CHECK (rule_kind IN ('api','router')),
  name text NOT NULL DEFAULT '',
  app_id text NOT NULL DEFAULT '',
@@ -49,30 +52,32 @@ CREATE TABLE gateway_rules (
  updated_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- tags text[] NOT NULL DEFAULT '{}'
+ tags text[] NOT NULL DEFAULT '{}',
+ PRIMARY KEY (environment_id, id)
 );
-CREATE UNIQUE INDEX ON gateway_rules (rule_kind, name) WHERE name <> '';
-CREATE UNIQUE INDEX ON gateway_rules (app_key) WHERE rule_kind='api' AND app_key <> '';
-CREATE INDEX ON gateway_rules (upstream_alias) WHERE rule_kind='api' AND upstream_alias <> '';
-CREATE UNIQUE INDEX ON gateway_rules (rule_kind) WHERE is_default = true;
-CREATE INDEX ON gateway_rules (router_id) WHERE router_id <> '';
+CREATE UNIQUE INDEX ON gateway_rules (environment_id, rule_kind, name) WHERE name <> '';
+CREATE UNIQUE INDEX ON gateway_rules (environment_id, app_key) WHERE rule_kind='api' AND app_key <> '';
+CREATE INDEX ON gateway_rules (environment_id, upstream_alias) WHERE rule_kind='api' AND upstream_alias <> '';
+CREATE UNIQUE INDEX ON gateway_rules (environment_id, rule_kind) WHERE is_default = true;
+CREATE INDEX ON gateway_rules (environment_id, router_id) WHERE router_id <> '';
 
 -- 限流计数。
 CREATE TABLE gateway_rate_counters (
+ environment_id text NOT NULL REFERENCES env_environments,
  rule_id text,
  caller_key text,
  minute_hits integer NOT NULL CHECK (minute_hits > 0),
  hour_hits integer NOT NULL CHECK (hour_hits >= 0),
  day_hits integer NOT NULL CHECK (day_hits >= 0),
  updated_at timestamptz NOT NULL,
- PRIMARY KEY (rule_id, caller_key)
+ PRIMARY KEY (environment_id, rule_id, caller_key)
 );
-CREATE INDEX ON gateway_rate_counters (updated_at);
+CREATE INDEX ON gateway_rate_counters (environment_id, updated_at);
 
 -- 调用记录。
 CREATE TABLE gateway_calls (
- id text PRIMARY KEY,
- environment_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL REFERENCES env_environments,
+ id text,
  rule_id text NOT NULL DEFAULT '',
  rule_name text NOT NULL DEFAULT '',
  caller_type text NOT NULL DEFAULT 'user',
@@ -86,8 +91,9 @@ CREATE TABLE gateway_calls (
  outcome text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
  ended_at timestamptz,
- CHECK ((ended_at IS NULL) = (status IS NULL))
+ CHECK ((ended_at IS NULL) = (status IS NULL)),
+ PRIMARY KEY (environment_id, id)
 );
-CREATE INDEX ON gateway_calls (caller_id, created_at DESC);
-CREATE INDEX ON gateway_calls (created_at DESC, id DESC);
-CREATE INDEX ON gateway_calls (rule_id, created_at DESC, id DESC);
+CREATE INDEX ON gateway_calls (environment_id, caller_id, created_at DESC);
+CREATE INDEX ON gateway_calls (environment_id, created_at DESC, id DESC);
+CREATE INDEX ON gateway_calls (environment_id, rule_id, created_at DESC, id DESC);

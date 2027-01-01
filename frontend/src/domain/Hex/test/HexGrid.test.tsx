@@ -31,6 +31,18 @@ const path = (element: Element) => element.querySelector('path')!
 const fill = (element: Element) => path(element).getAttribute('fill')
 const large = () => [make('甲', 4998), make('乙', 3, ['ok', 'warn', 'err'])]
 
+it('调测聚合保留非成功结果和检查中的数量，失败优先，豁免排在通过前', () => {
+  const counts = summarize('check', [
+    make('done', 4, ['ok', 'waived', 'skipped', 'ok']),
+    make('live', 3, ['running', 'pending', 'unconfigured']),
+    make('alert', 3, ['running', 'warn', 'err']),
+  ]).summaries
+  expect(counts.get('done')?.state).toBe('waived')
+  expect(counts.get('live')?.state).toBe('running')
+  expect(counts.get('live')?.counts.get('unconfigured')).toBe(1)
+  expect(counts.get('alert')?.state).toBe('err')
+})
+
 it('运行图中待确认与失败独立计数，有待确认项才显示对应图例', () => {
   const labels = {
     ok: '成功',

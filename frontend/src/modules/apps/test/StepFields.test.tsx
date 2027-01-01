@@ -21,12 +21,11 @@ import {
 } from '../stepInputs'
 
 const field = (key: string, type = 'string'): StepInputField => ({ key, type, required: false })
-const version = { ...field('sqlVersion'), requiredFor: ['sqlFile', 'kittingFile'] }
+const version = { ...field('sqlVersion'), requiredFor: ['sqlFile'] }
 const database = [
   { ...field('connectionRef'), required: true },
   field('sqlContent'),
   field('sqlFile'),
-  field('kittingFile'),
   version,
   field('forceExecute', 'boolean'),
   field('replace', 'replacements'),
@@ -89,15 +88,14 @@ const change = (name: string, value: string) =>
 
 it('选了 SQL 文件才要版本号；清空的字段从步骤里拿掉，0 保留', () => {
   expect(required(version, { sqlContent: 'select 1' })).toBe(false)
-  expect(required(version, { kittingFile: 'kit' })).toBe(true)
+  expect(required(version, { sqlFile: 's3://delivery/db/x.sql' })).toBe(true)
   expect(changed({ mode: 416 }, 'mode', 0)).toEqual({ mode: 0 })
   expect(changed({ mode: 416 }, 'mode', '')).toEqual({})
 })
 
-it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正文和旧摘要，其他字段不动', () => {
+it('换脚本时只留登记里有的参数，用登记的账号和摘要，其他字段不动', () => {
   const old = {
-    scriptContent: 'body',
-    scriptType: 'shell',
+    scriptId: 'a',
     scriptDigest: 'sha',
     hosts: ['web-01'],
     execUser: 'ops',
@@ -109,26 +107,23 @@ it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正�
     type: 'shell',
     executeUser: 'svc',
     paramRules: { DAYS: '\\d+', DIR: '.*' },
-  } as unknown as Parameters<typeof scriptConfig>[2]
-  expect(scriptConfig(old, false, script)).toEqual({
+    sha256: 'b'.repeat(64),
+  } as unknown as Parameters<typeof scriptConfig>[1]
+  expect(scriptConfig(old, script)).toEqual({
     scriptId: 'b',
+    scriptDigest: 'b'.repeat(64),
     execUser: 'svc',
     hosts: ['web-01'],
     params: { DAYS: '7' },
-  })
-  expect(scriptConfig({ scriptId: 'a', execUser: 'ops' }, true)).toEqual({
-    execUser: 'ops',
-    scriptType: 'shell',
-    scriptContent: '',
   })
   expect(old.scriptDigest).toBe('sha')
 })
 
 it('换 SQL 来源：版本号重填，强制执行恢复关闭；直接编写时这两项都不要', () => {
-  const file = replaceSql(sql, 'kittingFile', 'new')
+  const file = replaceSql(sql, 'sqlFile', 'new')
   expect(file).toEqual({
     connectionRef: 'main',
-    kittingFile: 'new',
+    sqlFile: 'new',
     forceExecute: false,
     replace: sql.replace,
     lockTimeoutSeconds: 0,
@@ -202,9 +197,16 @@ it('键值表在弹窗里改，重复的键不能保存；副本数 0 不丢', a
 
 it('文件权限按八进制填写，存成整数；不合法时不改原值', async () => {
   const { step: get } = mount(step({ targetPath: '/tmp/a', mode: 416 }, 'sendFile'), [
-    descriptor('sendFile', [field('targetPath'), field('mode', 'integer')]),
+    descriptor('sendFile', [field('targetPath'), field('user'), field('mode', 'integer')]),
   ])
   await screen.findByDisplayValue('0640')
+  expect(screen.queryByText('执行账号')).toBeNull()
+  expect(screen.getByLabelText('文件属主')).toBeTruthy()
+  change('文件权限（八进制）', '0000')
+  expect(get().config?.mode).toBe(0)
+  change('文件权限（八进制）', '')
+  expect(get().config?.mode).toBeUndefined()
+  expect(screen.getByPlaceholderText('留空默认 0600')).toBeTruthy()
   change('文件权限（八进制）', '0600')
   change('文件权限（八进制）', '0890')
   expect(screen.getByRole('alert').textContent).toContain('八进制')
@@ -222,7 +224,7 @@ it('本环境还不能执行这类步骤时，照服务端说的原因和去处�
     },
   ])
   await screen.findAllByText('本环境尚未登记数据库连接')
-  await screen.findByText(/保存前请先在当前环境登记数据库连接/)
+  await screen.findByText(/可以先引用文本参数保存模板/)
   expect(screen.getByRole('link', { name: '去配置' }).getAttribute('href')).toBe(fixPath)
 })
 

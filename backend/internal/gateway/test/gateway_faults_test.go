@@ -89,8 +89,8 @@ func TestGatewayUpstreamDefaultsPG16(t *testing.T) {
 	if inherited.Source != "integration" || inherited.Name != "分店订单" || inherited.BaseURL != "https://shop.invalid" || inherited.TimeoutMs != 3000 || inherited.Description != "环境集成" || inherited.HealthCheckPath != "/ready" || !inherited.Enabled || inherited.ID == "" {
 		t.Fatalf("wrong inherited configuration: %+v", inherited)
 	}
-	exec(`INSERT INTO gateway_upstreams(id,alias,name,base_url,enabled)
- VALUES('local','orders','门店订单','https://local.invalid',false)`)
+	exec(`INSERT INTO gateway_upstreams(environment_id,id,alias,name,base_url,enabled)
+ VALUES('main','local','orders','门店订单','https://local.invalid',false)`)
 	if got := list(); got.Source != "environment" || got.Enabled || got.ID != "local" {
 		t.Fatalf("environment override: %+v", got)
 	}
@@ -161,5 +161,41 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 	}
 	if h.attempts != 1 {
 		t.Fatal("expected only synthetic transport")
+	}
+}
+
+func TestSharedGatewayCallsPostgres(t *testing.T) {
+	h := newGatewayFixture(t)
+	testkit.AddEnvironment(t, h.db, "other")
+	// Use the same rule and caller in both environments. On insert, also leave
+	// an unfinished call with the same ID in the sibling environment.
+	if _, err := h.db.Exec(`INSERT INTO env_integrations(scope,kind,config)
+ VALUES('platform','upstream_defaults','{"items":[{"alias":"test","name":"test","baseUrl":"https://fixture.invalid","timeoutMs":5000,"enabled":true}]}');
+ INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,is_limit,per_minute,per_day)
+ SELECT 'shared',id,'api','shared','test','GET','/sample',true,10,1 FROM env_environments;
+ CREATE FUNCTION twin_gateway_call() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  INSERT INTO gateway_calls(environment_id,id) VALUES(CASE NEW.environment_id WHEN 'main' THEN 'other' ELSE 'main' END,NEW.id);
+  RETURN NEW;
+ END $$;
+ CREATE TRIGGER twin AFTER INSERT ON gateway_calls FOR EACH ROW WHEN (NEW.rule_id='shared') EXECUTE FUNCTION twin_gateway_call()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"main", "other"} {
+		rec := h.send("GET", "/api/v1/environments/"+env+"/gateway/invoke/shared", "")
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("%s invocation: HTTP %d", env, rec.Code)
+		}
+		var own, foreign bool
+		if err := h.db.QueryRow(`SELECT a.status=502 AND a.ended_at IS NOT NULL,b.status IS NULL AND b.ended_at IS NULL
+ FROM gateway_calls a JOIN gateway_calls b ON a.id=b.id AND a.environment_id<>b.environment_id
+ WHERE a.environment_id=$1 AND a.id=$2`, env, rec.Header().Get("X-Relay-Call")).Scan(&own, &foreign); err != nil || !own || !foreign {
+			t.Fatalf("%s crossed call records: %v", env, err)
+		}
+	}
+	var both bool
+	if err := h.db.QueryRow(`SELECT count(*)=2 AND bool_and(day_hits=1 AND minute_hits=1)
+ FROM gateway_rate_counters WHERE rule_id='shared' AND caller_key='admin'`).Scan(&both); err != nil || !both || h.attempts != 2 {
+		t.Fatalf("quota not independent: %v", err)
 	}
 }

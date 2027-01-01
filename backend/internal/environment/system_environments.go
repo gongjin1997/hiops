@@ -13,7 +13,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/schema"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -364,13 +363,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
 	}
 	if err == nil {
-		if err = schema.CreateEnvironment(ctx, tx, v.ID); err == nil {
-			err = s.OnCreated(ctx, tx, v.ID)
-		}
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
 		err = tx.Commit()
 	}
 	if err != nil {

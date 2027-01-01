@@ -2,7 +2,6 @@ package stackops_test
 
 import (
 	"context"
-
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -19,6 +18,26 @@ import (
 const one = `{"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}],"commands":[]}`
 const commandOnly = `{"commands":[{"id":"cmd","commandName":"Demo","scriptId":"script-demo","paramMappings":{"zone":"PRIVATE_MARK"}}],"statusChecks":[]}`
 
+// A second environment can use the same stack ID, even if its parameters
+// happen to match the evidence from the current deployment.
+func TestBoundStackSameIDPostgres(t *testing.T) {
+	f := setup(t)
+	f.save(t)
+	seed(t, f.db, `INSERT INTO env_environments(id,name) VALUES ('other','Other');
+    INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,parameters,execution_run_id,created_by,created_at)
+    SELECT 'other',id,name,template_id,template_version,template_revision,parameters,'other-run',created_by,created_at
+    FROM deploy_stacks WHERE environment_id='main'`)
+	view := f.read(t, newURL)
+	if len(view["members"].([]any)) != 2 {
+		t.Fatal("the sibling deployment changed local membership")
+	}
+	seed(t, f.db, `UPDATE deploy_stacks SET parameters='{"nodes":"host-1"}' WHERE environment_id='main'`)
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
+	if f.calls.Load() != 0 {
+		t.Fatal("the sibling deployment supplied missing local evidence")
+	}
+}
+
 func TestBoundStackScopePostgres(t *testing.T) {
 	for _, tc := range []struct {
 		name, change string
@@ -30,7 +49,7 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		{"wrong-channel", `UPDATE exec_targets SET external_ref='other:main:t-1' WHERE id='target-1'; UPDATE exec_attempts SET external_ref='other:main:t-1' WHERE target_id='target-1'`, 409},
 		{"receipt-failed", `UPDATE ops_job_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
 		{"receipt-other-step", `UPDATE ops_jobs SET fingerprint='other' WHERE id='job-2'`, 409},
-		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
+		{"wrong-env", `INSERT INTO env_environments(id,name) VALUES ('outside','outside'); UPDATE exec_runs SET environment_id='outside'`, 404},
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
 		{"group", `UPDATE deploy_stacks SET run_group_id='bad',template_id=''`, 404},
@@ -76,12 +95,12 @@ func addStackMemberSteps(t *testing.T, f *fixture) {
  FROM exec_targets CROSS JOIN generate_series(2,8)i WHERE step_id='step';
  INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
  SELECT id,id,step_id,run_id,1,external_ref,status,id FROM exec_targets WHERE step_id LIKE 'extra-%';
- INSERT INTO ops_jobs(id,name,run_id,status,kind,requester,deadline,parameters,fingerprint)
- SELECT t.id,'bound',t.run_id,'success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+ INSERT INTO ops_jobs(environment_id,id,name,run_id,status,kind,requester,deadline,parameters,fingerprint)
+ SELECT 'main', t.id,'bound',t.run_id,'success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
  encode(sha256(convert_to('kernel:run:'||t.step_id||':'||t.target_key||':'||t.id,'UTF8')),'hex')
  FROM exec_targets t CROSS JOIN ops_scripts WHERE t.step_id LIKE 'extra-%';
- INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
- SELECT t.id,t.id,n.id,n.name,n.address,n.token_hash,'success','{"success":true}'
+ INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status,receipt)
+ SELECT 'main', t.id,t.id,n.id,n.name,n.address,n.token_hash,'success','{"success":true}'
  FROM exec_targets t JOIN node_agents n ON n.name=t.target_key WHERE t.step_id LIKE 'extra-%'`)
 }
 
@@ -110,8 +129,8 @@ func TestBoundStackVersionPostgres(t *testing.T) {
 	old := f.read(t, newURL)
 	edited := demoTemplate("v1")
 	edited.Steps = nil
-	sampleproduct.SaveTemplate(t, f.db, edited)
-	sampleproduct.SaveTemplate(t, f.db, demoTemplate("v2"))
+	sampleproduct.SaveTemplate(t, f.db, "main", edited)
+	sampleproduct.SaveTemplate(t, f.db, "main", demoTemplate("v2"))
 	f.expect(t, "PUT", strings.Replace(cfgURL, "version=v1", "version=v2", 1), commandOnly, 200)
 	view := f.read(t, newURL)
 	if old["checkBinding"] != view["checkBinding"] || view["templateVersion"] != "v1" || view["hasNewerOpsConfig"] != true {
@@ -307,7 +326,7 @@ func TestBoundStackLockLossPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := contract.LockModelWrites(t.Context(), tx); err != nil {
+	if err := contract.LockModelWrites(t.Context(), tx, "main"); err != nil {
 		close(proceed)
 		t.Fatal(err)
 	}
@@ -379,8 +398,8 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 
 func TestBoundStackBatchScriptChecksPostgres(t *testing.T) {
 	f := setup(t)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'other','other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'main', 'other','other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
 	f.expect(t, "PUT", cfgURL, `{"statusChecks":[
  {"name":"A","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"a"}}},
  {"name":"B","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"b"}}},

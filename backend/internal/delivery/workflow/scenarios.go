@@ -11,145 +11,111 @@ import (
 	"hiops/internal/httpx"
 )
 
-// 每条命令在持有工程行锁时，按同一张表确认能否从当前状态执行。
-var commandAllowedStatuses = map[string]map[string]bool{
-	"plan":    {StatusDraft: true, StatusPlanned: true},
-	"start":   {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
-	"retry":   {StatusFailed: true, StatusStopped: true, StatusPendingAcceptance: true},
-	"skip":    {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
-	"verify":  {StatusPlanned: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
-	"abandon": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept":  {StatusPendingAcceptance: true, StatusPlanned: true, StatusFailed: true},
-	"replan":  {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
-	"stop":    {StatusRunning: true, StatusVerifying: true},
+// 详情与持锁写入共用状态规则。实例资格、预检和参数另按当前操作范围核对。
+type commandRule struct {
+	label    string
+	statuses []string
 }
 
-var commandChineseLabel = map[string]string{
-	"plan":    "生成计划",
-	"start":   "开始执行",
-	"retry":   "重试失败项",
-	"skip":    "跳过计划项",
-	"waive":   "豁免计划项",
-	"verify":  "执行调测",
-	"abandon": "放弃工程",
-	"accept":  "验收工程",
-	"replan":  "重新规划",
-	"stop":    "停止执行",
+func allow(label string, statuses ...string) commandRule { return commandRule{label, statuses} }
+
+var commands = map[string]commandRule{
+	"plan":    allow("生成计划", StatusDraft, StatusPlanned),
+	"start":   allow("开始执行", StatusPlanned),
+	"retry":   allow("重试未完成项", StatusFailed, StatusStopped, StatusPendingVerification, StatusPendingAcceptance),
+	"skip":    allow("跳过计划项", StatusPlanned, StatusStopped, StatusFailed, StatusPendingVerification, StatusPendingAcceptance),
+	"waive":   allow("豁免计划项", StatusPlanned, StatusStopped, StatusFailed, StatusVerifyFailed, StatusPendingVerification, StatusPendingAcceptance),
+	"verify":  allow("执行调测", StatusPlanned, StatusPendingVerification, StatusPendingAcceptance, StatusVerifyFailed, StatusFailed, StatusStopped),
+	"abandon": allow("放弃工程", StatusDraft, StatusPlanned, StatusStopped, StatusVerifyFailed, StatusPendingVerification, StatusPendingAcceptance, StatusFailed),
+	"accept":  allow("验收工程", StatusPendingVerification, StatusPendingAcceptance, StatusPlanned, StatusFailed),
+	"replan":  allow("重新规划", StatusPlanned, StatusFailed, StatusStopped),
+	"stop":    allow("停止执行", StatusRunning, StatusVerifying),
 }
 
-// ValidateProjectCommandState checks whether command is allowed in the project's
-// current status and freeze state, returning a 409 GateError when disallowed (B06).
-func ValidateProjectCommandState(command, status string, planFrozen bool) error {
-	if command == "plan" && planFrozen {
-		return &GateError{
-			Status:  http.StatusConflict,
-			Message: "交付计划已冻结，不能重新生成计划",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_frozen",
-				Message: "计划已冻结或已启动执行，请使用重新规划或新建工程",
-			}},
-		}
+func (p *Project) supports(command string) bool {
+	return !(command == "plan" && p.PlanFrozen) && slices.Contains(commands[command].statuses, p.Status)
+}
+
+// ValidateCommand reports a state conflict after a stale or invalid action.
+func (p *Project) ValidateCommand(command string) error {
+	if p.supports(command) {
+		return nil
 	}
-	allowed, ok := commandAllowedStatuses[command]
+	rule, ok := commands[command]
 	if !ok {
-		return &GateError{
-			Status:  http.StatusBadRequest,
-			Message: fmt.Sprintf("未知交付工程命令: %s", command),
-		}
+		return &GateError{Status: http.StatusBadRequest, Message: "未知交付工程命令"}
 	}
-	if !allowed[status] {
-		label := commandChineseLabel[command]
-		if label == "" {
-			label = command
-		}
-		code := "invalid_project_state"
-		if status == StatusRunning {
-			code = "execution_in_flight"
-		} else if status == StatusAccepted || status == StatusAbandoned {
-			code = "project_finished"
-		}
-		return &GateError{
-			Status:  http.StatusConflict,
-			Message: fmt.Sprintf("工程当前处于“%s”状态，不允许执行“%s”", status, label),
-			Violations: []httpx.GateViolation{{
-				Code:    code,
-				Message: fmt.Sprintf("当前状态（%s）不支持%s操作", status, label),
-			}},
-		}
+	code, reason := "invalid_project_state", "工程状态已变化，请刷新后核对可用操作"
+	switch {
+	case p.closed():
+		code, reason = "project_finished", "工程已结束，只能查看交付记录"
+	case p.supports("stop"):
+		code, reason = "execution_in_flight", "工程正在执行或调测，请等待结束或先停止执行"
+	case command == "plan" && p.PlanFrozen:
+		code, reason = "plan_frozen", "计划已冻结，请先核对已完成的实例再重新规划"
 	}
-	return nil
+	return &GateError{Status: http.StatusConflict, Message: "无法" + rule.label + "。" + reason,
+		Violations: []httpx.GateViolation{{Code: code, Message: reason}}}
 }
 
 func scenarioStep(key, label, description string, children ...StepTemplate) StepTemplate {
 	return StepTemplate{Key: key, Label: label, Description: description, Children: children}
 }
 
+func deliveryStage(title, action, description string) StepTemplate {
+	return scenarioStep("execute", title, description,
+		scenarioStep("deploy_run", action, description),
+		scenarioStep("verify", "服务调测", "执行本次服务的检查项，没有适用检查的实例直接进入验收"),
+	)
+}
+
+var acceptanceStep = scenarioStep("accept", "验收", "核对执行结果、检查项和豁免理由。验收报告生成后不能修改")
+
 // 场景定义决定创建页的阶段预览、工程进度和详情页的步骤树。
 var scenarioRegistry = []ScenarioDefinition{
 	{
 		Code:            ScenarioDeploy,
 		RequiresVersion: true,
-		Label:           "全量部署",
-		Description:     "新站点从头部署一个完整版本，按步骤做到验收",
+		Label:           "版本部署",
+		Description:     "安装或重装所选版本的全部或部分服务",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "选出这次要部署的服务，生成计划后先看一遍"),
-			scenarioStep("prepare", "部署前准备", "核对脚本和制品、主机和参数，再做部署前检查",
-				scenarioStep("version_scripts", "脚本登记与制品核对", "脚本随版本自动登记并同步到节点，这里核对脚本和制品是否齐全"),
-				scenarioStep("site_plan_params", "现场规划与参数确认", "核对服务装到哪些主机、规格多大、必填参数是否填好"),
-				scenarioStep("precheck", "部署前检查", "逐台检查主机在线、端口冲突、数据库连通和证书有效期"),
-			),
-			scenarioStep("execute", "部署与调测", "按依赖顺序或 M1、M2、M3 分层部署，再检查服务是否正常",
-				scenarioStep("deploy_run", "分层服务部署", "按依赖顺序或分层部署：M1、M2 逐个执行，失败就停；M3 同时执行"),
-				scenarioStep("verify", "服务全量调测", "运行版本和环境里定义的服务检查"),
-			),
-			scenarioStep("accept", "验收", "汇总部署结果、检查结果和豁免理由，验收后生成不能再改的报告"),
+			scenarioStep("site_plan_params", "部署规划", "确认服务范围、部署目标和参数，生成部署计划"),
+			scenarioStep("precheck", "计划与预检", "核对服务顺序与目标，检查节点、端口、数据库连接与证书"),
+			deliveryStage("部署与调测", "分层服务部署", "按服务依赖和层级安装，再核对已部署的实例"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:            ScenarioUpgrade,
 		RequiresVersion: true,
 		Label:           "补丁升级",
-		Description:     "只升级和目标版本不一样的服务，也可以指定服务强制重装",
+		Description:     "将现网与目标版本对比，只升级有变化的服务，也可指定重装",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "对比现网台账和目标版本，只升级有变化的服务"),
-			scenarioStep("prepare", "升级前准备", "核对有变化的脚本，补齐新增参数，再做升级前检查",
-				scenarioStep("version_scripts", "增量脚本登记", "没有变化的脚本沿用原来的，新增和有变化的随版本自动登记"),
-				scenarioStep("site_plan_params", "新增参数确认", "补齐目标版本新增的必填参数，核对正在运行的规格"),
-				scenarioStep("precheck", "升级前检查", "检查要升级的主机是否在线、能否连通，以及版本差异"),
-			),
-			scenarioStep("execute", "升级与调测", "只升级有变化的服务，再检查服务是否正常",
-				scenarioStep("deploy_run", "服务升级部署", "按依赖顺序升级有变化的服务"),
-				scenarioStep("verify", "服务调测", "检查升级后的服务是否正常"),
-			),
-			scenarioStep("accept", "验收", "核对现网台账已换成新版本，验收后生成不能再改的报告"),
+			scenarioStep("site_plan_params", "升级规划", "选择升级范围，核对目标、规格与新增参数，生成升级计划"),
+			scenarioStep("precheck", "计划与预检", "核对现网与目标版本的差异，检查升级目标和连接"),
+			deliveryStage("升级与调测", "服务升级部署", "按计划升级有变化的服务和指定重装的实例"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:        ScenarioScaleOut,
 		Label:       "规格扩容",
-		Description: "只在规划里新增的主机和改过的容器副本上部署",
+		Description: "为现网服务增加主机或容器副本，调整运行规格",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "找出部署规划里新增的主机和改过的容器副本"),
-			scenarioStep("prepare", "扩容前准备", "核对正在运行的规格，再检查新增的主机",
-				scenarioStep("site_plan_params", "规格与新增主机确认", "对比正在运行的规格和规划的规格"),
-				scenarioStep("precheck", "扩容前检查", "检查新增的主机是否已接入、在线、能连通"),
-			),
-			scenarioStep("execute", "执行与调测", "只在新增的主机和改过的副本上部署，再检查服务是否正常",
-				scenarioStep("deploy_run", "服务扩容部署", "在新增的主机或容器集群上部署服务"),
-				scenarioStep("verify", "服务调测", "检查新增的实例是否正常"),
-			),
-			scenarioStep("accept", "验收", "核对现网台账已有新实例，验收后生成不能再改的报告"),
+			scenarioStep("site_plan_params", "扩容规划", "核对需要增加的主机或副本和服务参数，生成扩容计划"),
+			scenarioStep("precheck", "计划与预检", "核对新增主机或副本的变化，检查节点和连接"),
+			deliveryStage("执行与调测", "服务扩容部署", "在新增主机上安装服务，或调整容器副本和规格"),
+			acceptanceStep,
 		},
 	},
 	{
 		Code:        ScenarioDialingTest,
 		Label:       "服务调测",
-		Description: "不安装也不升级，只检查现网服务是否正常",
+		Description: "检查现网服务的运行状态，保持当前部署不变",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "选出要调测的服务，生成只做检查的计划"),
-			scenarioStep("execute", "服务调测", "逐个检查选中的服务是否正常"),
-			scenarioStep("accept", "验收", "汇总通过率和豁免理由，验收后生成不能再改的报告"),
+			scenarioStep("scene_confirm", "调测范围", "选择需要调测的服务并生成仅检查计划"),
+			scenarioStep("execute", "服务调测", "批量执行所有选定服务的健康检查项"),
+			scenarioStep("accept", "验收", "核对检查结果和豁免理由。调测验收报告生成后不能修改"),
 		},
 	},
 	{
@@ -157,13 +123,10 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:       "回滚",
 		Description: "把服务退回现网台账里记录的上一个版本，并重新检查",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "按现网台账里的上一个版本生成回滚计划"),
-			scenarioStep("prepare", "回滚前检查", "检查上一版本的脚本是否登记、主机是否在线"),
-			scenarioStep("execute", "回滚与调测", "按依赖的相反顺序退回上一版本，再检查服务是否正常",
-				scenarioStep("deploy_run", "服务回滚部署", "用上一版本的模板和制品重新部署"),
-				scenarioStep("verify", "服务调测", "检查回滚后的服务是否正常"),
-			),
-			scenarioStep("accept", "验收", "核对现网台账已回到上一版本，验收后生成不能再改的报告"),
+			scenarioStep("scene_confirm", "回滚范围", "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划"),
+			scenarioStep("precheck", "回滚前检查", "检查目标实例以及上一版本需要的脚本和连接"),
+			deliveryStage("回滚与调测", "服务回滚部署", "按计划把每个实例恢复到上一个运行版本"),
+			acceptanceStep,
 		},
 	},
 }
@@ -356,34 +319,8 @@ func prefixStopped(ec EvalContext, reason string) string {
 
 const manualRemovalReason = "下线实例待人工确认，请核实后确认已下线"
 
-func pendingRemoval(items []PlanItem) bool {
-	return slices.ContainsFunc(items, func(it PlanItem) bool {
-		return it.Action == ActionRemove && it.ExecutionStatus == ExecStatusPendingManualConfirm && !it.Waived
-	})
-}
-
-// Only a child registered under this scenario can advance its parent.
-// The request may name that parent or the actual child, never a sibling.
-func nextProjectStep(steps []StepNode, current, expected string) (string, error) {
-	for i, node := range steps {
-		if node.Key != current && !slices.ContainsFunc(node.Children, func(child StepNode) bool { return child.Key == current }) {
-			continue
-		}
-		if expected != "" && expected != node.Key && expected != current {
-			return "", &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
-		}
-		if i+1 == len(steps) {
-			return "", &GateError{Status: http.StatusConflict, Message: "工程已到最后一步，不能继续推进"}
-		}
-		if !node.GateSatisfied {
-			return "", &GateError{
-				Status: http.StatusUnprocessableEntity, Message: "当前步骤门控未满足，不能进入下一步",
-				Violations: []httpx.GateViolation{{Code: "step_gate_blocked", Message: node.GateReason}},
-			}
-		}
-		return steps[i+1].Key, nil
-	}
-	return "", &GateError{Status: http.StatusConflict, Message: "当前步骤不属于工程场景，请刷新后再试"}
+func (it PlanItem) pendingRemoval() bool {
+	return it.Action == ActionRemove && it.ExecutionStatus == ExecStatusPendingManualConfirm && !it.Waived
 }
 
 // EvaluateStepTree evaluates the scenario's step tree purely from backend evidence.
@@ -425,26 +362,22 @@ func (ec EvalContext) verificationFailure() string {
 // Both a deployment's verification step and standalone dialing use the
 // current check results. A settled failure must not mask pending receipts.
 func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
-	active, waiting, failure := "服务健康检查正在内核中异步执行", "请先执行服务调测检查", "存在 %d 项服务检查失败"
-	if ec.Project.Scenario == ScenarioDialingTest {
-		active, waiting, failure = "服务调测正在内核中执行", "尚未执行服务调测", "存在 %d 项调测失败"
-	}
 	switch {
 	case ec.Project.Status == StatusVerifying:
-		node.Status, node.GateReason = StepStatusActive, active
+		node.Status, node.GateReason = StepStatusActive, "正在执行服务调测"
 	case missingExecutionSnapshot(ec.Project, ec.PlanItems):
 		node.Status, node.GateReason = StepStatusBlocked, missingVerificationSnapshot
 	case ec.Summary.ChecksFailed > 0:
 		node.Status = StepStatusFailed
-		node.GateReason = withDetail(fmt.Sprintf(failure, ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
+		node.GateReason = withDetail(fmt.Sprintf("%d 项服务检查失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 	case ec.Project.Status == StatusVerifyFailed:
 		node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
-	case checksDone && hasPlan && ec.Summary.ChecksSkipped == len(ec.PlanItems):
+	case checksDone && hasPlan && !ec.Summary.hasChecks():
 		node.Status, node.GateSatisfied = StepStatusSkipped, true
-	case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0 || ec.Summary.ChecksWaived > 0):
+	case checksDone && hasPlan:
 		node.Status, node.GateSatisfied = StepStatusDone, true
 	default:
-		node.Status, node.GateReason = StepStatusPending, waiting
+		node.Status, node.GateReason = StepStatusPending, "请执行服务调测"
 	}
 }
 
@@ -457,7 +390,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		node.Status, node.GateSatisfied = StepStatusDone, true
 		if ec.Project.Scenario == ScenarioRollback && ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
 			node.Status = StepStatusSkipped
-		} else if node.Key == "deploy_run" && ec.Summary.ExecutableItems == 0 && hasPlan {
+		} else if hasPlan && (node.Key == "verify" && !ec.Summary.hasChecks() || node.Key == "deploy_run" && ec.Summary.ExecutableItems == 0) {
 			node.Status = StepStatusSkipped
 		}
 		return
@@ -471,14 +404,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
 			}
 			return
-		case "version_scripts":
-			if hasPlan {
-				node.Status, node.GateSatisfied = StepStatusDone, true
-			} else {
-				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
-			}
-			return
-		case "site_plan_params", "precheck", "prepare":
+		case "site_plan_params", "precheck":
 			if ec.Project.PlanFrozen {
 				node.Status, node.GateSatisfied = StepStatusDone, true
 			} else {
@@ -492,58 +418,33 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	}
 
 	switch node.Key {
-	case "scene_confirm":
-		if hasPlan {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusActive
-			node.GateSatisfied = false
-			node.GateReason = "先生成计划"
-		}
-	case "version_scripts":
-		node.Status = StepStatusDone
-		node.GateSatisfied = true
-	case "site_plan_params":
-		if ec.ParamsValid {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusBlocked
-			node.GateSatisfied = false
-			node.GateReason = "有必填参数没填，或取值类型不对"
+	case "scene_confirm", "site_plan_params":
+		switch {
+		case ec.Project.NeedsReplan:
+			node.Status, node.GateReason = StepStatusActive, "规划已变化，请重新生成计划"
+		case !ec.Project.dependenciesReady() && !ec.Project.PlanFrozen:
+			node.Status, node.GateReason = StepStatusBlocked, "请补齐前置服务后重新生成计划"
+		case node.Key == "site_plan_params" && !ec.ParamsValid:
+			node.Status, node.GateReason = StepStatusBlocked, "存在必填参数缺失或类型校验不通过"
+		case !hasPlan:
+			node.Status, node.GateReason = StepStatusActive, "确认范围后生成计划"
+		default:
+			node.Status, node.GateSatisfied = StepStatusDone, true
 		}
 	case "precheck":
-		if precheckOK {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else if ec.PrecheckReason != "" {
-			node.Status = StepStatusBlocked
-			node.GateReason = ec.PrecheckReason
-		} else {
-			node.Status = StepStatusPending
-			node.GateSatisfied = false
-			node.GateReason = "还没有做部署前检查"
-		}
-	case "prepare":
-		if hasPlan && ec.ParamsValid && precheckOK {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else if !hasPlan {
-			node.Status = StepStatusPending
-			node.GateSatisfied = false
-			node.GateReason = "先在场景确认里生成计划"
-		} else {
-			node.Status = StepStatusActive
-			node.GateSatisfied = false
-			switch {
-			case ec.PrecheckReason != "":
-				node.GateReason = ec.PrecheckReason
-			case !ec.ParamsValid:
-				node.GateReason = "现场参数还没有填好"
-			default:
-				node.GateReason = "部署前检查还没有通过"
-			}
+		switch {
+		case !hasPlan:
+			node.Status, node.GateReason = StepStatusPending, "生成计划后核对变更并执行预检"
+		case ec.Project.NeedsReplan:
+			node.Status, node.GateReason = StepStatusBlocked, "规划已变化，请重新生成计划"
+		case precheckOK && ec.ParamsValid:
+			node.Status, node.GateSatisfied = StepStatusDone, true
+		case ec.PrecheckReason != "":
+			node.Status, node.GateReason = StepStatusBlocked, ec.PrecheckReason
+		case !ec.ParamsValid:
+			node.Status, node.GateReason = StepStatusBlocked, "现场参数校验未通过"
+		default:
+			node.Status, node.GateReason = StepStatusPending, "尚未执行部署前预检"
 		}
 	case "deploy_run":
 		switch {
@@ -552,9 +453,11 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = fmt.Sprintf("仍有 %d 个服务实例在执行中", ec.Summary.RunningItems)
 		case ec.Summary.hasExecutionBlocker():
 			ec.blockExecution(node)
-		case pendingRemoval(ec.PlanItems):
+		case ec.Summary.manualConfirmation:
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
+		case !ec.Project.dependenciesReady():
+			node.Status, node.GateReason = StepStatusBlocked, "本环境的产品台账缺少前置服务"
 		case ec.Summary.ExecutableItems > 0 && execDone:
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
@@ -563,7 +466,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateSatisfied = true
 		default:
 			node.Status = StepStatusPending
-			node.GateReason = "还没有开始部署"
+			node.GateReason = "请先开始执行部署"
 		}
 	case "verify":
 		ec.evaluateChecks(node, hasPlan, checksDone)
@@ -588,7 +491,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项服务检查失败，请修复重测或带理由豁免", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems)))
 		} else if ec.Project.Status == StatusVerifyFailed {
 			node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
-		} else if pendingRemoval(ec.PlanItems) {
+		} else if ec.Summary.manualConfirmation {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
 		} else {

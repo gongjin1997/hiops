@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hiops/internal/app"
 	"hiops/internal/iam"
@@ -21,7 +22,6 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -32,7 +32,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	art100 := "b16-kit-free-1.0.0\n"
 	art110 := "b16-kit-free-1.1.0\n"
@@ -41,45 +41,45 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	sql110 := "INSERT INTO b16_kitfree(id, ver) VALUES(2, '1.1.0') ON CONFLICT DO NOTHING;\n"
 	sql110RB := "DELETE FROM b16_kitfree WHERE id = 2;\n"
 
-	rel100 := writeManifestFixture(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
-	}, map[string]string{"/app.conf": art100, "/init.sql": sql100, "/run.sh": sc})
+	}, map[string]string{"app.conf": art100, "init.sql": sql100, "run.sh": sc})
 
-	rel110 := writeManifestFixture(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art110), "size": len(art110)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/upg.sql", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "connection": "test", "sqlFile": "upg.sql", "sqlRollbackFile": "rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "kf-install", "service": "app-svc", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
-	}, map[string]string{"/app.conf": art110, "/upg.sql": sql110, "/rb.sql": sql110RB, "/run.sh": sc})
+	}, map[string]string{"app.conf": art110, "upg.sql": sql110, "rb.sql": sql110RB, "run.sh": sc})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	// Delete the entire kit source directory AFTER import!
 	if err := os.RemoveAll(h.KitRoot); err != nil {
@@ -90,11 +90,6 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 		"product": "b16-kitfree", "versionId": v100.ID,
 		"bindings": []map[string]any{
 			{"serviceName": "app-svc", "hosts": []string{nodeName}, "replicas": 1},
-		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
 
@@ -132,6 +127,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 		"name": "b16-rollback", "product": "b16-kitfree", "scenario": workflow.ScenarioRollback,
 	}, http.StatusCreated, &pRB)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	runRollbackPrechecks(t, h, pRB.ID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("rollback after KitRoot deletion failed: %+v", s.PlanItems)
@@ -168,7 +164,7 @@ func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/integrations/k8s_cluster/test", map[string]any{}, http.StatusOK, nil)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	h.RegisterProductConnection(h.EnvID, "test")
 
 	art := "b14-unchanged-art\n"
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
@@ -194,37 +190,37 @@ spec:
 	k8sV2 := strings.Replace(k8sV1, `banner: "old"`, `banner: "new"`, 1)
 
 	mkVer := func(ver, sqlBody, k8sBody string, params ...string) string {
-		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
+		return sampleproduct.WriteManifest(t, h.KitRoot, "b14/"+ver, map[string]any{
 			"formatVersion": 2,
 			"connections":   sqlFixtureConnections(),
 			"product":       "b14-prod",
 			"name":          "内容摘要差异测试",
 			"version":       ver,
 			"artifactory": []map[string]any{
-				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 			},
 			"services": []map[string]any{
-				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-				{"name": "svc-stay", "app": "b14-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "connection": "test", "sqlFile": "db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "svc-stay", "app": "b14-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			},
 			"scripts": []map[string]any{
-				{"name": "b14-stay-inst", "params": params, "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+				{"name": "b14-stay-inst", "params": params, "service": "svc-stay", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 			},
 		}, map[string]string{
-			"/stay.conf":    art,
-			"/db/init.sql":  sqlBody,
-			"/k8s/web.yaml": k8sBody,
-			"/run.sh":       sc,
+			"stay.conf":    art,
+			"db/init.sql":  sqlBody,
+			"k8s/web.yaml": k8sBody,
+			"run.sh":       sc,
 		})
 	}
 
 	// Register the older script rules before importing the two newer versions.
 	var source version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("0.9.9", sqlV1, k8sV1, "CI_FLAG")}, http.StatusCreated, &source)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("0.9.9", sqlV1, k8sV1, "CI_FLAG")}, http.StatusCreated, &source)
 	var v1, v2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.0", sqlV1, k8sV1)}, http.StatusCreated, &v1)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.1", sqlV2, k8sV2)}, http.StatusCreated, &v2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("1.0.0", sqlV1, k8sV1)}, http.StatusCreated, &v1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("1.0.1", sqlV2, k8sV2)}, http.StatusCreated, &v2)
 
 	// 1. Verify DiffVersions detects SQL content & container manifest changes with exact old/new digests.
 	var diff version.VersionDiff
@@ -235,12 +231,12 @@ spec:
 	}
 	if dbDiff := diffBySvc["db-svc"]; dbDiff.Action != "changed" || !slices.Equal(dbDiff.Categories, []string{"SQL 内容"}) {
 		t.Fatalf("expected db-svc changed with category 'SQL 内容', got %+v", dbDiff)
-	} else if len(dbDiff.Changes) != 1 || dbDiff.Changes[0].Category != "SQL 内容" || dbDiff.Changes[0].FromDigest != sha256Hex(sqlV1) || dbDiff.Changes[0].ToDigest != sha256Hex(sqlV2) {
-		t.Fatalf("expected db-svc old/new SQL digests (%s -> %s), got %+v", sha256Hex(sqlV1), sha256Hex(sqlV2), dbDiff.Changes)
+	} else if len(dbDiff.Changes) != 1 || dbDiff.Changes[0].Category != "SQL 内容" || dbDiff.Changes[0].FromDigest != sampleproduct.Checksum(sqlV1) || dbDiff.Changes[0].ToDigest != sampleproduct.Checksum(sqlV2) {
+		t.Fatalf("expected db-svc old/new SQL digests (%s -> %s), got %+v", sampleproduct.Checksum(sqlV1), sampleproduct.Checksum(sqlV2), dbDiff.Changes)
 	}
 	if k8sDiff := diffBySvc["web-k8s"]; k8sDiff.Action != "changed" || !slices.Equal(k8sDiff.Categories, []string{"容器清单"}) {
 		t.Fatalf("expected web-k8s changed with category '容器清单', got %+v", k8sDiff)
-	} else if len(k8sDiff.Changes) != 1 || k8sDiff.Changes[0].Category != "容器清单" || k8sDiff.Changes[0].FromDigest != sha256Hex(k8sV1) || k8sDiff.Changes[0].ToDigest != sha256Hex(k8sV2) {
+	} else if len(k8sDiff.Changes) != 1 || k8sDiff.Changes[0].Category != "容器清单" || k8sDiff.Changes[0].FromDigest != sampleproduct.Checksum(k8sV1) || k8sDiff.Changes[0].ToDigest != sampleproduct.Checksum(k8sV2) {
 		t.Fatalf("expected web-k8s old/new manifest digests, got %+v", k8sDiff.Changes)
 	}
 	if stayDiff := diffBySvc["svc-stay"]; stayDiff.Action != "unchanged" || len(stayDiff.Categories) != 0 || len(stayDiff.Changes) != 0 {
@@ -253,19 +249,14 @@ spec:
 		"bindings": []map[string]any{
 			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
 		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 	v1Digests := version.ComputeServiceComponentDigests(v1)
 	for _, row := range []struct {
 		svc, key, kind string
 	}{
-		{"db-svc", "database:db-svc", "host"},
+		{"db-svc", "database:b14-prod/test", "database"},
 		{"svc-stay", nodeName, "host"},
-		{"web-k8s", "container:web-k8s", "container"},
+		{"web-k8s", "container:b14-prod/web-k8s", "container"},
 	} {
 		if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest
@@ -306,12 +297,16 @@ spec:
 	}
 	rejectPlan("尚未在当前环境建立已采用的容器清单修订")
 
-	// Binding the service proposes the target version's stored manifest. Only adoption activates it.
+	// 即使没有重新保存已有绑定，生成工程计划也为目标版本准备了提议。再次保存不会重复生成。
+	var countPending int
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name='web-k8s' AND source_version_id=$2 AND status='pending'`, h.EnvID, v2.ID).Scan(&countPending); err != nil || countPending != 1 {
+		t.Fatalf("pending after plan: got %d err=%v", countPending, err)
+	}
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "b14-prod", "versionId": v2.ID,
 		"bindings": []map[string]any{{"serviceName": "web-k8s", "replicas": 1}},
 	}, http.StatusOK, nil)
-	revisionsPath := base + "/k8s/manifests/web-k8s/revisions"
+	revisionsPath := base + "/k8s/manifests/b14-prod/web-k8s/revisions"
 	var revisions struct{ Items []k8s.ManifestRevision }
 	h.API(http.MethodGet, revisionsPath, nil, http.StatusOK, &revisions)
 	if len(revisions.Items) != 1 {
@@ -319,28 +314,37 @@ spec:
 	}
 	proposal := revisions.Items[0]
 	if proposal.ID == "" || proposal.Status != k8s.RevisionStatusPending || proposal.SourceVersionID != v2.ID ||
-		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sha256Hex(k8sV2) {
+		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sampleproduct.Checksum(k8sV2) {
 		t.Fatal("expected the pending web-k8s revision from the 1.0.1 version store")
 	}
 	// D-12: a pending proposal does not block by itself; with no adopted
 	// revision yet the row names the missing revision and the proposal.
 	rejectPlan("待确认提议")
+	checkReplan := func(want bool) {
+		t.Helper()
+		var current workflow.Project
+		h.API("GET", base+"/delivery/projects/"+pUpg.ID, nil, http.StatusOK, &current)
+		if current.NeedsReplan != want {
+			t.Fatalf("needsReplan=%v want %v", current.NeedsReplan, want)
+		}
+	}
+	checkReplan(false)
 	var adopted k8s.ManifestRevision
 	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
 	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {
 		t.Fatal("the target version's manifest was not activated")
 	}
+	checkReplan(true)
 	var pre site.PrecheckRun
 	h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v2.ID}, http.StatusCreated, &pre)
 	if !pre.GateSatisfied {
 		t.Fatalf("expected passing precheck after adoption, got %d failed checks", pre.FailedCount)
 	}
 	// D-12: a newer pending proposal next to the adopted revision does not block the plan.
-	if _, added, err := k8s.CreateVersionProposal(t.Context(), h.DB, h.EnvID, "web-k8s", v2.ID, "1.0.1-next", k8sV2+"\n# next\n", "test"); err != nil || !added {
-		t.Fatalf("seed a second proposal: added=%v err=%v", added, err)
-	}
+	sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web-k8s", v2.ID, "1.0.1-next", k8sV2+"\n# next\n", "test")
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &plan)
+	checkReplan(false)
 	webNoted := false
 	for _, it := range plan.Items {
 		if it.ServiceName == "web-k8s" {
@@ -393,25 +397,25 @@ func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersi
 			continue
 		}
 		ref := "tpl-" + name
-		path := "/" + ref + ".json"
+		path := ref + ".json"
 		files[path] = doc
 		artifacts = append(artifacts, map[string]any{
 			"id": "art-" + ref, "type": "file", "name": ref + ".json", "service_name": name,
-			"version": "8.8.8", "path": path, "size": len(doc), "checksum_sha256": sha256Hex(doc),
+			"version": "8.8.8", "path": path, "size": len(doc), "checksum_sha256": sampleproduct.Checksum(doc),
 		})
 		services = append(services, map[string]any{
-			"name": name, "app": "snap", "tier": "M2", "deployMode": "template", "templateRef": ref,
+			"name": name, "app": "snap", "tier": "M2", "templateRef": ref,
 			"artifactRefs": []string{"art-" + ref}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		})
 		body := "#!/bin/sh\n# synthetic " + name + "\nexit 0\n"
-		files["/"+name+".sh"] = body
+		files[name+".sh"] = body
 		scripts = append(scripts, map[string]any{
-			"name": "snap-" + name, "service": name, "action": "install", "type": "shell", "path": "/" + name + ".sh", "sha256": sha256Hex(body),
+			"name": "snap-" + name, "service": name, "action": "install", "type": "shell", "path": name + ".sh", "sha256": sampleproduct.Checksum(body),
 		})
 	}
 	if container {
-		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "/worker.yaml", "artifactRefs": []string{"img-worker"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120})
-		files["/worker.yaml"] = `apiVersion: apps/v1
+		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "worker.yaml", "artifactRefs": []string{"img-worker"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120})
+		files["worker.yaml"] = `apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: worker
@@ -426,18 +430,18 @@ spec:
         - name: worker
           image: registry.invalid/worker:1.0.0
 `
-		manifest := files["/worker.yaml"]
+		manifest := files["worker.yaml"]
 		artifacts = append(artifacts, map[string]any{
 			"id": "img-worker", "type": "image", "name": "worker", "service_name": "worker",
-			"version": "1.0.0", "path": "/worker.yaml", "checksum_sha256": sha256Hex(manifest), "size": len(manifest),
+			"version": "1.0.0", "path": "worker.yaml", "checksum_sha256": sampleproduct.Checksum(manifest), "size": len(manifest),
 		})
 	}
-	path := writeManifestFixture(t, h.KitRoot, "snap/"+productVersion, map[string]any{
+	path := sampleproduct.WriteManifest(t, h.KitRoot, "snap/"+productVersion, map[string]any{
 		"formatVersion": 2, "product": "snap", "version": productVersion, "name": "逐项快照",
 		"services": services, "artifactory": artifacts, "scripts": scripts,
 	}, files)
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": path}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": path}, 201, &pv)
 	return pv
 }
 
@@ -461,7 +465,7 @@ func snapshotPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.Prod
 		if sv.DeployMode != "container" {
 			continue
 		}
-		path := base + "/k8s/manifests/" + sv.Name + "/revisions"
+		path := base + "/k8s/manifests/" + pv.Product + "/" + sv.Name + "/revisions"
 		var revisions struct{ Items []k8s.ManifestRevision }
 		h.API("GET", path, nil, 200, &revisions)
 		if len(revisions.Items) != 1 {
@@ -550,7 +554,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE project_id=$1 AND service_name='web'`, plan.ProjectID)
 	snapshotReopen(t, h, path, plan)
 	var next workflow.DeliveryPlan
-	h.API("POST", path+"/actions/replan", map[string]any{}, 200, &next)
+	h.API("POST", path+"/plan", reviewedPlan(t, h, plan.ProjectID), 200, &next)
 	web := findPlanItem(t, next.Items, "web", "synthetic-host")
 	api := findPlanItem(t, next.Items, "api", "synthetic-host")
 	if web.ID != findPlanItem(t, plan.Items, "web", "synthetic-host").ID || web.TemplateVersion != "1.2.0" || api.TemplateVersion != "v-new" || next.Frozen {
@@ -616,7 +620,7 @@ func TestPlanSnapshotContainerPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": "v1"}, true)
 	path, plan := snapshotPlan(t, h, pv)
-	it := findPlanItem(t, plan.Items, "worker", "container:worker")
+	it := findPlanItem(t, plan.Items, "worker", "container:snap/worker")
 	if it.RenderDigest == "" || it.ArtifactDigest != it.RenderDigest || it.TemplateVersion != "" || it.ManifestRevisionID == "" {
 		t.Fatal("unexpected container render or template source")
 	}
@@ -747,7 +751,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisions, err := k8s.PlanRevisionsTx(t.Context(), tx, h.EnvID, []string{"worker"})
+	revisions, err := (site.RevisionSelection{Product: p.Product, Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID)
 	tx.Rollback()
 	old := revisions["worker"]
 	if err != nil || old.ID == "" {
@@ -757,9 +761,8 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if changed == old.Content {
 		t.Fatal("worker image not found")
 	}
-	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", httpx.Actor{ID: iam.FirstAdminID}); err != nil {
-		t.Fatal(err)
-	}
+
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/"+p.Product+"/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: changed}, 201, nil)
 	reject(422, "precheck_stale")
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
 	reject(409, "K8S_MANIFEST_REVISION_CHANGED")
@@ -778,9 +781,10 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, iam.FirstAdminID, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 		return result{plan, err}
 	}
+	initial := planState(t, h)
 	// Block the second read. The transaction reading the bindings must
 	// still own the inventory snapshot while the binding is being edited.
 	tx, err := h.DB.BeginTx(ctx, nil)
@@ -809,8 +813,10 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := <-done
-	if !same || first.err != nil || len(first.plan.Items) != 1 || first.plan.Items[0].TargetKey != "synthetic-host" {
-		t.Errorf("plan mixed inventory and binding reads: same transaction=%t, err=%v", same, first.err)
+	// 同一快照读取目标。提交前还要核对最新绑定，发现并发修改时不能落下旧计划。
+	var gate *workflow.GateError
+	if !same || !errors.As(first.err, &gate) || gate.Status != http.StatusConflict || len(first.plan.Items) != 0 || initial != planState(t, h) {
+		t.Errorf("stale plan or writes after changed targets: same transaction=%t, err=%v", same, first.err)
 	}
 
 	// No container is being rendered. A certificate edit or an unavailable

@@ -51,7 +51,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var err error
-		out.Overview, err = s.Trends.OverviewTx(ctx, tx, p, days, loc)
+		out.Overview, err = executions.OverviewTx(ctx, tx, p, days, loc)
 		if err != nil {
 			return err
 		}

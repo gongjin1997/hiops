@@ -166,7 +166,6 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})

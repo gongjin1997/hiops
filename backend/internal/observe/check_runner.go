@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,19 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/outbound"
-)
-
-const (
-	maxHTTPCheckBodyBytes = 256 << 10
 )
 
 // PlatformRunner executes platform-side HTTP and TCP service checks with outbound SSRF protection.
 type PlatformRunner struct {
 	// Sleep waits for startup delay or retry interval; defaults to context-aware timer.
 	Sleep func(ctx context.Context, d time.Duration) error
-	// Now returns current time; defaults to time.Now.
-	Now func() time.Time
 }
 
 var serviceCheckPurpose = outbound.Purpose{
@@ -34,10 +30,7 @@ var serviceCheckPurpose = outbound.Purpose{
 
 // DefaultPlatformRunner returns a PlatformRunner configured with production strict user-supplied SSRF protection.
 func DefaultPlatformRunner() *PlatformRunner {
-	return &PlatformRunner{
-		Sleep: contextSleep,
-		Now:   time.Now,
-	}
+	return &PlatformRunner{Sleep: contextSleep}
 }
 
 func contextSleep(ctx context.Context, d time.Duration) error {
@@ -54,10 +47,6 @@ func contextSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (r *PlatformRunner) policyCheck(ctx context.Context, rawURL string) error {
-	return outbound.CheckPurposeURL(ctx, nil, serviceCheckPurpose, rawURL)
-}
-
 func (r *PlatformRunner) sleep(ctx context.Context, d time.Duration) error {
 	if r != nil && r.Sleep != nil {
 		return r.Sleep(ctx, d)
@@ -65,68 +54,29 @@ func (r *PlatformRunner) sleep(ctx context.Context, d time.Duration) error {
 	return contextSleep(ctx, d)
 }
 
-func (r *PlatformRunner) now() time.Time {
-	if r != nil && r.Now != nil {
-		return r.Now()
-	}
-	return time.Now()
+func (d *CheckDefinition) result(attempt int, verdict, message string, at time.Time) CheckResult {
+	return CheckResult{CheckID: d.ID, CheckName: d.Name, CheckType: d.CheckType, Executor: d.Executor,
+		Attempt: attempt, Verdict: verdict, Message: message, CheckedAt: at}
 }
 
 // Execute runs all configured attempts for a platform-side check definition and evaluates the final verdict.
 func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (CheckEvaluation, []CheckResult) {
+	finish := func(verdict, message string) (CheckEvaluation, []CheckResult) {
+		items := []CheckResult{def.result(1, verdict, message, time.Now())}
+		return EvaluateAttempts(items, def.PassThresholdPercent), items
+	}
 	if err := ValidateCheck(&def, true).Err(); err != nil {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictFailed,
-			Message:   err.Error(),
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictFailed, err.Error())
 	}
 	if IsPendingConfig(def) {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictPendingConfig,
-			Message:   pendingConfigReason(def.CheckType),
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictPendingConfig, pendingConfigReason(def.CheckType))
 	}
 	if def.Executor != ExecutorPlatform || (def.CheckType != CheckTypeHTTP && def.CheckType != CheckTypeTCP) {
-		res := CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   1,
-			Verdict:   VerdictFailed,
-			Message:   "平台侧执行器仅支持 platform 类型的 http/tcp 检查",
-			CheckedAt: r.now(),
-		}
-		return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+		return finish(VerdictFailed, "平台侧执行器仅支持 platform 类型的 http/tcp 检查")
 	}
-
 	if def.StartupDelaySeconds > 0 {
 		if err := r.sleep(ctx, time.Duration(def.StartupDelaySeconds)*time.Second); err != nil {
-			res := CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   VerdictTimeout,
-				Message:   "启动等待阶段超时或已取消",
-				CheckedAt: r.now(),
-			}
-			return EvaluateAttempts([]CheckResult{res}, def.PassThresholdPercent), []CheckResult{res}
+			return finish(VerdictTimeout, "启动等待阶段超时或已取消")
 		}
 	}
 
@@ -134,16 +84,7 @@ func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (Chec
 	for attempt := 1; attempt <= def.Attempts; attempt++ {
 		if attempt > 1 && def.IntervalSeconds > 0 {
 			if err := r.sleep(ctx, time.Duration(def.IntervalSeconds)*time.Second); err != nil {
-				results = append(results, CheckResult{
-					CheckID:   def.ID,
-					CheckName: def.Name,
-					CheckType: def.CheckType,
-					Executor:  def.Executor,
-					Attempt:   attempt,
-					Verdict:   VerdictTimeout,
-					Message:   "检查间隔等待超时或已取消",
-					CheckedAt: r.now(),
-				})
+				results = append(results, def.result(attempt, VerdictTimeout, "检查间隔等待超时或已取消", time.Now()))
 				break
 			}
 		}
@@ -154,196 +95,101 @@ func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (Chec
 
 // ExecuteAttempt runs a single HTTP or TCP check attempt from the platform side.
 func (r *PlatformRunner) ExecuteAttempt(ctx context.Context, def CheckDefinition, attempt int) CheckResult {
-	if attempt < 1 {
-		attempt = 1
-	}
+	def.Executor = ExecutorPlatform
+	start := time.Now()
+	res := def.result(max(attempt, 1), VerdictFailed, "", start)
 	timeout := time.Duration(def.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
 	switch def.CheckType {
 	case CheckTypeHTTP:
-		return r.runHTTP(attemptCtx, def, attempt, timeout)
+		runHTTP(ctx, def.Config, timeout, &res)
 	case CheckTypeTCP:
-		return r.runTCP(attemptCtx, def, attempt, timeout)
+		runTCP(ctx, def.Config, timeout, &res)
 	default:
-		return CheckResult{
-			CheckID:   def.ID,
-			CheckName: def.Name,
-			CheckType: def.CheckType,
-			Executor:  def.Executor,
-			Attempt:   attempt,
-			Verdict:   VerdictFailed,
-			Message:   "平台侧不支持的检查类型: " + def.CheckType,
-			CheckedAt: r.now(),
-		}
+		res.Message = "平台侧不支持的检查类型: " + def.CheckType
+	}
+	res.CheckedAt = time.Now()
+	res.DurationMS = res.CheckedAt.Sub(start).Milliseconds()
+	if res.Verdict == VerdictPassed {
+		res.Message += fmt.Sprintf("（%dms）", res.DurationMS)
+	}
+	return res
+}
+
+func (res *CheckResult) failed(ctx context.Context, op string, err error) {
+	switch {
+	case errors.Is(err, outbound.ErrDenied), errors.Is(err, outbound.ErrRedirect):
+		res.Message = "出站地址防护拦截: " + err.Error()
+	case isTimeoutErr(ctx, err):
+		res.Verdict = VerdictTimeout
+		res.Message = op + "超时: " + err.Error()
+	default:
+		res.Message = op + "失败: " + err.Error()
 	}
 }
 
-func (r *PlatformRunner) safeDialContext(timeout time.Duration) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: timeout}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, fmt.Errorf("目标地址格式不合法: %w", err)
-		}
-		// Validate target address right before dial to prevent DNS rebinding bypass.
-		if err := r.policyCheck(ctx, "http://"+net.JoinHostPort(host, port)); err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("无法解析目标地址: %s", host)
-		}
-		var firstErr error
-		for _, ipAddr := range ips {
-			target := net.JoinHostPort(ipAddr.IP.String(), port)
-			if err := r.policyCheck(ctx, "http://"+target); err != nil {
-				return nil, err
-			}
-			conn, dialErr := dialer.DialContext(ctx, network, target)
-			if dialErr == nil {
-				return conn, nil
-			}
-			if firstErr == nil {
-				firstErr = dialErr
-			}
-		}
-		return nil, firstErr
-	}
-}
-
-func (r *PlatformRunner) runHTTP(ctx context.Context, def CheckDefinition, attempt int, timeout time.Duration) CheckResult {
-	start := r.now()
-	res := CheckResult{
-		CheckID:   def.ID,
-		CheckName: def.Name,
-		CheckType: CheckTypeHTTP,
-		Executor:  ExecutorPlatform,
-		Attempt:   attempt,
-		Detail:    map[string]any{"method": def.Config.Method, "url": def.Config.URL},
-	}
-	if u, err := url.Parse(def.Config.URL); err == nil {
+func runHTTP(ctx context.Context, cfg CheckConfig, timeout time.Duration, res *CheckResult) {
+	res.Detail = map[string]any{"method": cfg.Method, "url": cfg.URL}
+	if u, err := url.Parse(cfg.URL); err == nil {
 		res.TargetHost = u.Host
 	}
-	if err := r.policyCheck(ctx, def.Config.URL); err != nil {
-		res.Verdict = VerdictFailed
-		res.DurationMS = time.Since(start).Milliseconds()
+	if err := outbound.CheckPurposeURL(ctx, nil, serviceCheckPurpose, cfg.URL); err != nil {
 		res.Message = "出站地址防护拦截: " + err.Error()
-		res.CheckedAt = r.now()
-		return res
+		return
 	}
-
-	client := outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives())
-	if tr, ok := client.Transport.(*http.Transport); ok {
-		defer tr.CloseIdleConnections()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, def.Config.Method, def.Config.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, cfg.Method, cfg.URL, nil)
 	if err != nil {
-		res.Verdict = VerdictFailed
-		res.DurationMS = time.Since(start).Milliseconds()
-		res.Message = "构造 HTTP 请求失败: " + err.Error()
-		res.CheckedAt = r.now()
-		return res
+		res.failed(ctx, "构造 HTTP 请求", err)
+		return
 	}
-	for k, v := range def.Config.Headers {
+	for k, v := range cfg.Headers {
 		if strings.TrimSpace(k) != "" {
 			req.Header.Set(k, v)
 		}
 	}
-
+	client := outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives())
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
-	res.DurationMS = time.Since(start).Milliseconds()
-	res.CheckedAt = r.now()
 	if err != nil {
-		if errors.Is(err, outbound.ErrDenied) || errors.Is(err, outbound.ErrRedirect) {
-			res.Verdict = VerdictFailed
-			res.Message = "出站地址防护拦截: " + err.Error()
-		} else if isTimeoutErr(ctx, err) {
-			res.Verdict = VerdictTimeout
-			res.Message = "HTTP 检查超时: " + err.Error()
-		} else {
-			res.Verdict = VerdictFailed
-			res.Message = "HTTP 请求失败: " + err.Error()
-		}
-		return res
+		res.failed(ctx, "HTTP 请求", err)
+		return
 	}
 	defer resp.Body.Close()
-
 	res.StatusCode = resp.StatusCode
 	res.Detail["statusCode"] = resp.StatusCode
-	bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPCheckBodyBytes))
-	if readErr != nil {
-		if isTimeoutErr(ctx, readErr) {
-			res.Verdict = VerdictTimeout
-			res.Message = "读取 HTTP 响应超时: " + readErr.Error()
-		} else {
-			res.Verdict = VerdictFailed
-			res.Message = "读取 HTTP 响应失败: " + readErr.Error()
-		}
-		return res
-	}
-
-	if resp.StatusCode < def.Config.ExpectStatusMin || resp.StatusCode > def.Config.ExpectStatusMax {
-		res.Verdict = VerdictFailed
-		res.Message = fmt.Sprintf("HTTP 状态码 %d 不在期望范围 [%d, %d]", resp.StatusCode, def.Config.ExpectStatusMin, def.Config.ExpectStatusMax)
-		return res
-	}
-	if def.Config.ExpectBodyContains != "" && !strings.Contains(string(bodyBytes), def.Config.ExpectBodyContains) {
-		res.Verdict = VerdictFailed
+	body, err := io.ReadAll(io.LimitReader(resp.Body, agentproto.MaxHTTPCheckBodyBytes))
+	switch {
+	case err != nil:
+		res.failed(ctx, "读取 HTTP 响应", err)
+	case resp.StatusCode < cfg.ExpectStatusMin || resp.StatusCode > cfg.ExpectStatusMax:
+		res.Message = fmt.Sprintf("HTTP 状态码 %d 不在期望范围 [%d, %d]", resp.StatusCode, cfg.ExpectStatusMin, cfg.ExpectStatusMax)
+	case cfg.ExpectBodyContains != "" && !bytes.Contains(body, []byte(cfg.ExpectBodyContains)):
 		res.Message = "HTTP 响应体未包含期望内容"
-		return res
+	default:
+		res.Verdict = VerdictPassed
+		res.Message = fmt.Sprintf("HTTP %d 正常", resp.StatusCode)
 	}
-	res.Verdict = VerdictPassed
-	res.Message = fmt.Sprintf("HTTP %d 正常（%dms）", resp.StatusCode, res.DurationMS)
-	return res
 }
 
-func (r *PlatformRunner) runTCP(ctx context.Context, def CheckDefinition, attempt int, timeout time.Duration) CheckResult {
-	start := r.now()
-	targetAddr := net.JoinHostPort(def.Config.Host, strconv.Itoa(def.Config.Port))
-	res := CheckResult{
-		CheckID:    def.ID,
-		CheckName:  def.Name,
-		CheckType:  CheckTypeTCP,
-		Executor:   ExecutorPlatform,
-		TargetHost: targetAddr,
-		Attempt:    attempt,
-		Detail:     map[string]any{"host": def.Config.Host, "port": def.Config.Port},
-	}
-
-	if err := r.policyCheck(ctx, "http://"+targetAddr); err != nil {
-		res.Verdict = VerdictFailed
-		res.DurationMS = time.Since(start).Milliseconds()
+func runTCP(ctx context.Context, cfg CheckConfig, timeout time.Duration, res *CheckResult) {
+	res.TargetHost = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	res.Detail = map[string]any{"host": cfg.Host, "port": cfg.Port}
+	if err := outbound.CheckPurposeURL(ctx, nil, serviceCheckPurpose, "http://"+res.TargetHost); err != nil {
 		res.Message = "出站地址防护拦截: " + err.Error()
-		res.CheckedAt = r.now()
-		return res
+		return
 	}
-
-	conn, err := r.safeDialContext(timeout)(ctx, "tcp", targetAddr)
-	res.DurationMS = time.Since(start).Milliseconds()
-	res.CheckedAt = r.now()
+	conn, err := outbound.DialContext(nil, serviceCheckPurpose, timeout)(ctx, "tcp", res.TargetHost)
 	if err != nil {
-		if isTimeoutErr(ctx, err) {
-			res.Verdict = VerdictTimeout
-			res.Message = "TCP 连接超时: " + err.Error()
-		} else {
-			res.Verdict = VerdictFailed
-			res.Message = "TCP 连接失败: " + err.Error()
-		}
-		return res
+		res.failed(ctx, "TCP 连接", err)
+		return
 	}
 	_ = conn.Close()
 	res.Verdict = VerdictPassed
-	res.Message = fmt.Sprintf("TCP %s 连通（%dms）", targetAddr, res.DurationMS)
-	return res
+	res.Message = fmt.Sprintf("TCP %s 连通", res.TargetHost)
 }
 
 func isTimeoutErr(ctx context.Context, err error) bool {

@@ -46,19 +46,13 @@ function expectedMenus(env) {
   return [
     direct("overview", "运维总览", "home", "panel", "节点健康", "02-overview.png"),
     group("delivery", "交付管理", "delivery", [
-      leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
-      leaf("ledger", "交付台账", "columnheader", "验收时间"),
       leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
-      leaf("params", "工程参数", "tab", "部署规划"),
-      leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
+      leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
     ]),
     group("deploy", "应用部署", "apps", [
+      leaf("templates", "模板管理", "columnheader", "模板名称", { shot: "06-apps-templates.png", tab: "部署模板" }),
+      leaf("workflows", "任务编排", "searchbox", "搜索编排名称", { tab: "编排流程" }),
       leaf("records", "部署记录", "columnheader", "部署名称", { shot: "05-deployments.png" }),
-      leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
-      leaf("rungroups", "运行分组", "columnheader", "运行组名称", { apiPath: "run-groups", route: "run-groups" }),
-      leaf("components", "组件模板", "columnheader", "组件名称"),
-      leaf("workflows", "编排流程", "searchbox", "搜索编排名称"),
-      leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
     group("assets", "资产管理", "assets", [
       leaf("hosts", "主机资产", "radio", "业务拓扑", { shot: "07-assets-hosts.png" }),
@@ -71,7 +65,7 @@ function expectedMenus(env) {
     group("config", "配置中心", "config", [
       leaf("items", "参数配置", "searchbox", "搜索键、值、服务或说明", { shot: "09-config-center.png" }),
       leaf("files", "配置文件", "searchbox", "搜索文件名"),
-      leaf("manifests", "容器清单", "searchbox", "搜索容器服务", { altRole: "link", altMarker: "管理集群" }),
+      leaf("manifests", "容器清单", "searchbox", "搜索容器服务", { altRole: "button", altMarker: "前往部署规划" }),
       leaf("certificates", "证书管理", "button", "登记证书"),
       leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
       leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),
@@ -129,7 +123,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 10, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 38, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -182,14 +176,43 @@ async function assertLayoutInvariants(page, label, width = 240) {
   );
 }
 
+async function checkToastExit(page) {
+  await named(page, "button", "提示条").click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "已保存" });
+  const view = named(toast, "button", "查看");
+  await view.waitFor();
+  // 退出动画很短，在状态改变的同一帧核对提示和透明伪元素，不依赖固定延时。
+  const observed = await toast.evaluateHandle((el) => {
+    const state = { active: getComputedStyle(el).pointerEvents };
+    const observer = new MutationObserver(() => {
+      if (el.dataset.removed !== "true") return;
+      state.exiting = getComputedStyle(el).pointerEvents;
+      state.overlay = getComputedStyle(el, "::before").pointerEvents;
+      observer.disconnect();
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ["data-removed"] });
+    return state;
+  });
+  try {
+    await view.click();
+    const dialog = named(page, "dialog", "对话框");
+    await dialog.waitFor();
+    await toast.waitFor({ state: "detached" });
+    assert.deepEqual(await observed.jsonValue(), { active: "auto", exiting: "none", overlay: "none" });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  } finally {
+    await observed.dispose();
+  }
+}
+
 async function assertPage(page, entry, environment) {
   const { href, crumbs, role, marker, altRole, altMarker, section } = entry;
   await page.waitForURL((u) => u.pathname === href);
   const main = page.getByRole("main");
   if (role === "radio") {
-    // 分段控件把原生 input 隐藏在可见标签内，分别验证标签和选中状态。
-    await main.getByText(marker, { exact: true }).waitFor();
-    assert.ok(await named(main, role, marker).isChecked(), marker);
+    // 表头可能与分段同名，只核对当前选中的可见分段。
+    await main.getByRole(role, { name: marker, exact: true, checked: true }).waitFor();
   } else if (role === "panel") {
     await cardTitle(main, marker).waitFor();
   } else if (altRole && altMarker) {
@@ -198,6 +221,7 @@ async function assertPage(page, entry, environment) {
   } else {
     await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined }).waitFor();
   }
+  if (entry.tab) await main.getByRole("tab", { name: entry.tab, exact: true, selected: true }).waitFor();
   const trail = section ? [...crumbs, section] : crumbs;
   const crumb = named(header(page), "navigation", "当前位置");
   await crumb.getByRole("heading", { name: trail.at(-1), exact: true, level: 1 }).waitFor();
@@ -272,9 +296,15 @@ async function assertOverview(page, entry, environment) {
 async function checkSearch(page, hosts, environment) {
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { includeHidden: true });
-  const input = named(dialog, "combobox", "搜索页面，也可以输入旧菜单名");
-  await input.fill("资源管理");
-  await dialog.getByRole("option", { name: "主机资产 原名：资产管理 › 资源管理", selected: true, exact: true }).waitFor();
+  const input = named(dialog, "combobox", "搜索页面、页签和操作");
+  for (const [query, label] of [
+    ["jar部署", "产品版本 交付管理 › JAR 部署"],
+    ["安装消息队列", "模板管理 应用部署 › 安装消息队列"],
+    ["接入主机", "主机资产 资产管理 › 接入主机"],
+  ]) {
+    await input.fill(query);
+    await dialog.getByRole("option", { name: label, selected: true, exact: true }).waitFor();
+  }
   await maybeShot(page, "17-search-palette.png");
   await input.press("Enter");
   await dialog.waitFor({ state: "detached" });
@@ -334,7 +364,7 @@ async function checkProduction(page, environments, home) {
   await assertPage(page, environments);
 }
 
-// verify 提供一个新建的交付源目录。空环境没有现网台账，从产品版本页引入样例后新建全量部署工程。
+// verify 提供一个新建的交付源目录。空环境没有现网台账，从产品版本页引入样例后新建版本部署工程。
 async function prepareSample(page, versions, env) {
   const product = "sample-erp";
   const available = await getJSON(page, `/environments/${encodeURIComponent(env.id)}/product-versions?limit=200`);
@@ -358,12 +388,15 @@ async function prepareSample(page, versions, env) {
     await assertPage(page, versions, env);
     await named(page, "button", "引入版本").click();
     const dialog = named(page, "dialog", "引入产品版本");
-    await formText(dialog, "清单路径").fill(`${path.basename(dir)}/manifest-v2.json`);
+    await dialog.getByRole("combobox", { name: /^\*?\s*交付目录或清单$/ }).fill(path.basename(dir));
     const res = await submit(page, named(dialog, "button", "开始引入"), "/system/product-versions/import", 201);
     const saved = await res.json();
     assert.equal(saved.product, product);
     assert.equal(saved.version, version);
-    await page.getByRole("row").filter({ hasText: product }).getByText(version, { exact: true }).waitFor();
+    assert.ok(saved.id);
+    await page.waitForURL((url) => url.pathname === `${versions.href}/${encodeURIComponent(saved.id)}`);
+    await named(header(page), "heading", version).waitFor();
+    await page.getByRole("main").getByText(product, { exact: true }).first().waitFor();
     console.log(`PASS sample import ${saved.product} ${saved.version} (HTTP ${res.status()})`);
     return saved;
   } finally {
@@ -376,16 +409,15 @@ async function checkDelivery(page, projects, versions, env) {
   assert.ok(id && version);
   const main = page.getByRole("main");
   const projName = `验收部署工程-${randomUUID().slice(0, 6)}`;
-  await page.goto(`${base}${projects.href}/new`);
+  const detail = `${versions.href}/${encodeURIComponent(id)}`;
+  if (new URL(page.url()).pathname !== detail) await page.goto(base + detail);
+  await named(main,"link","部署此版本").click();
+  await page.waitForURL((url)=>url.pathname===projects.href+"/new" && url.searchParams.get("versionId")===id);
   await named(header(page), "heading", "新建工程").waitFor();
-  await formText(main, "工程名称").fill(projName);
-  const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^全量部署/ });
-  await scenario.click();
-  assert.ok(await scenario.isChecked(), "全量部署场景应已选中");
-  const target = main.getByRole("combobox", { name: /^\*?\s*目标版本/ });
-  await target.click();
-  await page.getByRole("listbox").getByText(product + " · " + version, { exact: true }).click();
-  await target.and(page.locator('[aria-expanded="false"]')).waitFor();
+  const name=formText(main,"工程名称");
+  await page.waitForFunction(([target])=>document.querySelector('[data-form-field="name"] input')?.value?.startsWith(target),[product+" · "+version]);
+  await name.fill(projName);
+  assert.ok(await named(main, "radiogroup", "场景").getByRole("radio", { name: /^版本部署/ }).isChecked());
 
   const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
   const res = await submit(page, named(main, "button", "创建工程"), api, 201);
@@ -401,8 +433,8 @@ async function checkDelivery(page, projects, versions, env) {
   await assertPage(page, { ...projects, href, menuHref: projects.href, section: projName, role: "navigation", marker: "工程步骤" }, env);
   await main.getByText(projName, { exact: true }).waitFor();
   const tree = named(main, "navigation", "工程步骤");
-  assert.equal(project.currentStep, "scene_confirm");
-  assert.deepEqual(project.stepTree.map((s) => s.key), ["scene_confirm", "prepare", "execute", "accept"]);
+  assert.equal(project.currentStep, "site_plan_params");
+  assert.deepEqual(project.stepTree.map((s) => s.key), ["site_plan_params", "precheck", "execute", "accept"]);
   const rows = tree.getByRole("listitem");
   const flatten = (steps) => steps.flatMap((step) => [step, ...flatten(step.children ?? [])]);
   const steps = flatten(project.stepTree);
@@ -411,10 +443,20 @@ async function checkDelivery(page, projects, versions, env) {
     await rows.nth(i).getByText(step.label, { exact: true }).waitFor();
   }
   const current = tree.locator('a[aria-current="step"]');
-  await current.getByText("场景确认", { exact: true }).waitFor();
+  await current.getByText("部署规划", { exact: true }).waitFor();
   assert.equal(await current.getAttribute("href"), `${href}/${project.currentStep}`);
-  await cardTitle(main, "场景确认").waitFor();
+  await cardTitle(main, "部署规划").waitFor();
+  assert.ok(await named(main, "radio", "部署目标").isChecked());
   await maybeShot(page, "18-delivery-project-detail.png");
+  await named(main,"radio","服务范围").click();
+  assert.ok(await named(main,"checkbox","sample").isChecked());
+  assert.equal(await named(main,"button","保存选择").count(),0);
+  const plan = await submit(page,named(main,"button","生成计划"),`${api}/${project.id}/plan`,200);
+  const preview = await plan.json();
+  assert.deepEqual(preview.items.map((item)=>item.serviceName), ["sample"]);
+  await cardTitle(main,"计划与预检").waitFor();
+  assert.equal(await current.getAttribute("href"),`${href}/precheck`);
+  assert.equal(await named(main,"button","生成计划").count(),0);
   await page.goto(base + projects.href);
   await named(main, "link", projName).waitFor();
   assert.equal(await named(main, "link", projName).getAttribute("href"), href);
@@ -589,7 +631,7 @@ async function checkAccount(page, userPage, users) {
   passwords.add(issued.temporaryPassword);
   assert.equal(issued.account.username, username);
   assert.equal(issued.account.isAdmin, false);
-  const dialog = named(page, "dialog", "前端验收用户 的临时密码");
+  const dialog = named(page, "dialog", "临时密码 · 前端验收用户");
   const secret = dialog.getByLabel("一次性凭证", { exact: true });
   const temporary = (await secret.inputValue()).trim();
   passwords.add(temporary);
@@ -701,7 +743,7 @@ async function main() {
     await assertLayoutInvariants(page, "collapsed", 60);
     await collapsedGroup.focus();
     await collapsedGroup.press("Tab");
-    const firstChild = named(page, "link", "交付工程");
+    const firstChild = named(page, "link", "产品版本");
     await firstChild.waitFor();
     assert.equal(await firstChild.evaluate((el) => el === document.activeElement), true, "Tab 进入首个子菜单");
     await firstChild.press("Escape");
@@ -712,9 +754,19 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 10+44 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 10+38 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
+    const tabPage = (key, part, tab, marker) => {
+      const parent = byKey[key];
+      return { ...parent, href: parent.href + "/" + part, menuHref: parent.href, section: tab,
+        tab, role: "columnheader", marker, shot: undefined };
+    };
     const extras = [
+      { ...tabPage("delivery.projects", "planning", "现场规划", "部署目标"), role: "radio" },
+      tabPage("delivery.projects", "ledger", "交付台账", "验收时间"),
+      tabPage("deploy.templates", "groups", "组合模板", "组合模板名称"),
+      tabPage("deploy.templates", "components", "步骤组件", "组件名称"),
+      tabPage("deploy.workflows", "schedules", "定时任务", "执行规则"),
       // 组件总览依次演示普通错误、区块权限、带请求编号的错误和整页权限。其他页面不应出现任何一项。
       { href: "/console/components", crumbs: ["组件总览"], role: "panel", marker: "颜色", scope: "platform",
         demoStates: ["读取失败", "没有权限查看", "读取失败", "没有权限访问此页面"], shot: "16-components.png" },
@@ -731,6 +783,7 @@ async function main() {
       if (entry.shot && entry !== home && entry !== byKey["assets.hosts"]) await maybeShot(page, entry.shot);
       await page.setViewportSize(compact);
       await assertLayoutInvariants(page, `${entry.href} 1280x720`);
+      if (entry.href === "/console/components") await checkToastExit(page);
       await page.setViewportSize(desktop);
     }
     await page.setViewportSize(compact);
@@ -739,6 +792,7 @@ async function main() {
     await page.setViewportSize(desktop);
     for (const pathname of [
       `${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`,
+      `${root}/delivery/ledger`, `${root}/delivery/params`, `${root}/delivery/service-catalog`, `${root}/apps/run-groups`, `${root}/apps/schedules`, `${root}/apps/components`,
       `${root}/apps/stacks`, `${root}/release/releases`, `${root}/release/workflows`, `${root}/release/schedules`,
     ]) {
       await checkNotFound(page, pathname);
@@ -757,7 +811,7 @@ async function main() {
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (10+44 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (10+38 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }

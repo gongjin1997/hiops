@@ -47,13 +47,9 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: web}\ndata: {mode: original}\n"
-	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web", content, "original", httpx.Actor{ID: "actor"}); err != nil {
-		t.Fatal(err)
-	}
-	proposal, created, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
-	if err != nil || !created {
-		t.Fatalf("propose: created=%t err=%v", created, err)
-	}
+
+	sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web", "v", "1", content)
+	proposal := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
 	// The probe callback needs this very connection. No open transaction
 	// should be waiting for a network response.
 	previous := s.DB.Stats().MaxOpenConnections
@@ -117,13 +113,18 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		return err
 	}, 1, 1)
 	check(func(ctx context.Context) error {
-		_, err := k8s.DecideRevision(ctx, s.DB, h.EnvID, "web", proposal.ID, k8s.RevisionStatusActive, httpx.Actor{ID: "actor"})
+		_, err := k8s.DecideRevision(ctx, s.DB, h.EnvID, "shop", "web", proposal.ID, k8s.RevisionStatusActive, httpx.Actor{ID: "actor"})
 		return err
 	}, 1, 1)
 	check(nil, 2, 0)
-	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "unrelated", content, "not in v", httpx.Actor{ID: "actor"}); err != nil {
-		t.Fatal(err)
+	// 一个新提议在采用前不改变执行输入。
+	sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "v", "1", content+"# review only\n", "actor")
+	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {
+		t.Errorf("unadopted proposal invalidated the active manifest: %v", issues)
 	}
+	check(nil, 2, 1)
+
+	sampleproduct.SeedActiveManifest(t, h, h.EnvID, "unrelated", "v2", "1", content)
 	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {
 		t.Errorf("unrelated manifest invalidated container precheck: %v", issues)
 	}

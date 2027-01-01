@@ -64,15 +64,15 @@ func idempotencyLockKey(scopeKey, idemKey string) int64 {
 }
 
 type responseRecorder struct {
+	writer      http.ResponseWriter
 	header      http.Header
 	body        bytes.Buffer
 	status      int
 	wroteHeader bool
 }
 
-func newResponseRecorder() *responseRecorder {
-	return &responseRecorder{header: make(http.Header)}
-}
+// 业务响应留在缓冲区，ResponseController 仍须能调整底层连接的时限。
+func (rr *responseRecorder) Unwrap() http.ResponseWriter { return rr.writer }
 
 func (rr *responseRecorder) Header() http.Header { return rr.header }
 
@@ -222,7 +222,7 @@ WHERE scope_key=$1 AND idem_key=$2`, scopeKey, idemKey).
 
 		// Execute handler under the held advisory transaction lock so concurrent identical
 		// submissions serialize cleanly instead of double-executing.
-		rec := newResponseRecorder()
+		rec := &responseRecorder{writer: w, header: make(http.Header)}
 		// A buffered error must use the ID already bound to the audit context.
 		if id := requestID(w.Header()); id != "" {
 			rec.Header().Set(RequestIDHeader, id)

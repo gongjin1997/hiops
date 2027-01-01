@@ -25,7 +25,7 @@ func PendingWork(ctx context.Context, tx *sql.Tx, env, node string) (string, err
  WHEN EXISTS (SELECT 1 FROM node_peer_probes WHERE environment_id=$1 AND (source_node=$2 OR target_node=$2)
   AND ((status='queued' AND created_at>=statement_timestamp()-interval '30 seconds')
    OR (status='leased' AND (lease_until IS NULL OR lease_until>=statement_timestamp())))) THEN '节点互通检查'
- WHEN EXISTS (SELECT 1 FROM ops_job_targets WHERE status IN ('queued','running') AND node_id=$2) THEN '运维作业'
+ WHEN EXISTS (SELECT 1 FROM ops_job_targets WHERE environment_id=$1 AND status IN ('queued','running') AND node_id=$2) THEN '运维作业'
  ELSE '' END`, env, node).Scan(&kind)
 	return kind, err
 }

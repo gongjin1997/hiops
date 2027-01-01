@@ -8,17 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/agent"
-	"hiops/internal/agent/transport"
-	"hiops/internal/agentproto"
-	"hiops/internal/execution"
-	"hiops/internal/testkit"
-	"hiops/internal/testkit/sampleproduct"
-
-	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
-
-	"hiops/internal/delivery/wire"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +16,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/flow"
+	"hiops/internal/execution"
+	"hiops/internal/ops"
+	"hiops/internal/ops/executions"
+	"hiops/internal/ops/scriptread"
+	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
@@ -70,7 +71,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		"paramRules":  map[string]string{"TARGET": `^[a-z0-9-]+$`},
 	}, admin, http.StatusCreated, &created)
 	// Z5: saving a script immediately registers it as executable ('approved' / "已登记"), no submit/approve step!
-	if created.Status != ops.ScriptStatusApproved || created.ApprovedAt == "" {
+	if created.Status != scriptread.Approved || created.ApprovedAt == "" {
 		t.Fatalf("Z5: expected new script immediately registered as approved, got %+v", created)
 	}
 
@@ -200,7 +201,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		Revision:   99,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
+			{ScriptRevision: 1, ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
 		},
 	}
 	if err := agentproto.SignScriptRegistry(&forgedBundle, forgedMac.Sum(nil)); err != nil {
@@ -220,7 +221,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
 			{
-				ScriptID:    created.ID,
+				ScriptRevision: 1, ScriptID: created.ID,
 				ScriptName:  created.Name,
 				Environment: "staging",
 				ExecuteUser: currentUser.Username,
@@ -282,14 +283,14 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{"comment": false}, admin, http.StatusUnprocessableEntity, nil)
 	var unchanged ops.ScriptRecord
 	identityRequest(t, h, http.MethodGet, scriptURL, nil, admin, http.StatusOK, &unchanged)
-	if unchanged.Status != ops.ScriptStatusApproved || unchanged.Revision != created.Revision {
+	if unchanged.Status != scriptread.Approved || unchanged.Revision != created.Revision {
 		t.Fatalf("invalid revoke changed status or revision: %+v", unchanged)
 	}
 	var revoked ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
-		"comment": "发现变更，撤销登记",
+		"revision": created.Revision, "comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
-	if revoked.Status != ops.ScriptStatusRevoked || revoked.RevokeComment != "发现变更，撤销登记" {
+	if revoked.Status != scriptread.Revoked || revoked.RevokeComment != "发现变更，撤销登记" {
 		t.Fatalf("expected revoked status, got %+v", revoked)
 	}
 	if _, refused := run("srv-01"); !strings.Contains(refused, "脚本登记或摘要已变化") {
@@ -453,23 +454,31 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		"executeUser": currentUser.Username,
 		"grade":       "ordinary",
 	}, opCookie, http.StatusCreated, &created)
-	if created.Status != ops.ScriptStatusApproved {
+	if created.Status != scriptread.Approved {
 		t.Fatalf("Z5: expected operator-created script immediately registered as approved, got %+v", created)
 	}
 
 	var updated ops.ScriptRecord
 	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/ops/scripts/"+created.ID, map[string]any{
+		"revision":   created.Revision,
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho operator-updated-registered-script\n",
 		"executeUser": currentUser.Username, "grade": "ordinary",
 	}, opCookie, http.StatusOK, &updated)
-	if updated.Status != ops.ScriptStatusApproved || updated.Revision <= created.Revision {
+	scriptPath := "/api/v1/environments/main/ops/scripts/" + created.ID
+	identityRequest(t, h, http.MethodPut, scriptPath, map[string]any{"revision": created.Revision, "scriptName": "guard-demo", "type": "shell", "content": "echo stale"}, opCookie, http.StatusConflict, nil)
+	identityRequest(t, h, http.MethodPost, scriptPath+"/actions/revoke", map[string]any{"revision": created.Revision}, opCookie, http.StatusConflict, nil)
+	var current ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, scriptPath, nil, admin, http.StatusOK, &current)
+	if current.Revision != updated.Revision || current.Content != updated.Content || current.Status != scriptread.Approved {
+		t.Fatal("stale registration changed the stored script")
+	}
+	if updated.Status != scriptread.Approved || updated.Revision <= created.Revision {
 		t.Fatalf("Z5: expected the saved script registered with a new revision, got %+v", updated)
 	}
 
 	// Direct SQL tamper on content without updating sha256 MUST still be caught by DigestMismatch + skipped during signing!
-	envDB := mainEnvDB(t, s)
 	tamperedBody := "#!/bin/sh\necho direct-sql-tamper\n"
-	if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, tamperedBody); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, tamperedBody); err != nil {
 		t.Fatal(err)
 	}
 	var listResp struct {
@@ -479,6 +488,9 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	var flagged bool
 	for _, item := range listResp.Items {
 		if item.ID == created.ID {
+			if item.Content != "" || item.Digest != agentproto.ScriptContentDigest(tamperedBody) {
+				t.Fatal("registry list returned a script body or reported the wrong digest")
+			}
 			if !item.DigestMismatch {
 				t.Fatalf("expected tampered script flagged with DigestMismatch=true, got %+v", item)
 			}
@@ -497,27 +509,28 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// Only registered and revoked scripts can be stored, even with a valid digest.
 	for _, status := range []any{nil, "", "draft", "pending_approval", "disabled", " approved ", "APPROVED", "approvedv"} {
-		if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET script_status=$2 WHERE id=$1`, created.ID, status); err == nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET script_status=$2 WHERE id=$1`, created.ID, status); err == nil {
 			t.Fatalf("accepted invalid script state %v", status)
 		}
 	}
 	// Re-saving a revoked script registers the edit and clears the previous revocation.
 	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
 	var revoked, restored ops.ScriptRecord
-	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
+	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"revision": updated.Revision, "comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
 	if revoked.RevokeComment != "更正内容" {
 		t.Fatalf("missing revoke reason: %+v", revoked)
 	}
 	identityRequest(t, h, http.MethodPut, scriptURL, map[string]any{
+		"revision":   revoked.Revision,
 		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho registered-again\n",
 		"executeUser": currentUser.Username, "grade": "ordinary"}, opCookie, http.StatusOK, &restored)
-	if restored.Status != ops.ScriptStatusApproved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
+	if restored.Status != scriptread.Approved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
 		t.Fatalf("saving did not replace the revocation: %+v", restored)
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var synced bool
-		_ = envDB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, restored.Digest, nodeID).Scan(&synced)
+		_ = s.DB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, restored.Digest, nodeID).Scan(&synced)
 		if synced {
 			break
 		}
@@ -550,10 +563,9 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		scriptBody  = "#!/bin/sh\necho unified-ok\n"
 	)
 
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
+		if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
 			t.Fatalf("SQL failed (%s): %v", q, err)
 		}
 	}
@@ -561,23 +573,23 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	// 1. One host has hiops-agent, the other is only a registered asset.
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$2,$3,$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
-	testkit.SeedHost(t, mainEnvDB(t, s), bareHost, bareIP)
+	testkit.SeedHost(t, s.DB, "main", bareHost, bareIP)
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main',$1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
 	// 2. The target without hiops-agent ends as failed and says why; nothing is queued for it.
-	record := ops.ScriptRecord{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}
+	record := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}}
 	done, refused := runRegisteredScript(t, s, h, admin, record, bareHost, nil)
 	if !strings.Contains(refused, "没有接入 hiops-agent") {
 		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)
 	}
 	var targets int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets`).Scan(&targets); err != nil || targets != 0 {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets`).Scan(&targets); err != nil || targets != 0 {
 		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
 	}
 }
@@ -627,27 +639,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	tNew := now.Add(-10 * time.Minute)
 
 	// Seed one record in each of the 5 execution tables/domains.
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(q, args...); err != nil {
+		if _, err := s.DB.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
- VALUES('exec-ops-1','巡检脚本作业','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
-	execSQL(`INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
- VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
+	execSQL(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES('main','exec-ops-1','巡检脚本作业','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
+	execSQL(`INSERT INTO ops_job_logs(environment_id,id,job,running_log,created_date,created_by)
+ VALUES('main','exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
  VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,file_name,current_version)
- VALUES('exec-cfg-1','billing.conf',1),
-       ('exec-cfg-prod','billing-prod.conf',1)`)
-	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
-       ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
+	execSQL(`INSERT INTO config_files(environment_id,id,file_name,current_version)
+ VALUES('main','exec-cfg-1','billing.conf',1),
+       ('main','exec-cfg-prod','billing-prod.conf',1)`)
+	execSQL(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES('main','exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
+       ('main','exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
 	execSQL(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by,request_hash,created_at)
  VALUES('exec-rel-1','main','账单灰度发布','billing-svc','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1',encode(sha256('PORT=8080'),'hex'),'queued','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-eng-1','main','delivery_plan','核心交付工程','failed','initial-admin',$1,$1)`, tNew)
@@ -698,11 +709,11 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
-	host1, host10 := testkit.SeedHost(t, mainEnvDB(t, s), "web-1", "10.9.0.1"), testkit.SeedHost(t, mainEnvDB(t, s), "web-10", "10.9.0.10")
+	host1, host10 := testkit.SeedHost(t, s.DB, "main", "web-1", "10.9.0.1"), testkit.SeedHost(t, s.DB, "main", "web-10", "10.9.0.10")
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-10','main','web-10','10.9.0.10','example-10',$1)`, host10)
-	execSQL(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
+	execSQL(`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status) VALUES('main','exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
-	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
+	execSQL(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name) VALUES('main','exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
 		onHost := readRecords("?host=" + host)
 		if onHost.Total != 1 || onHost.Items[0].ID != want {
@@ -711,30 +722,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host=nobody", nil, viewerCookie, 404, nil)
 
-	// 作业和编排按类型打开；发布在发布记录里看，内核里的运行只凭编号。
-	for _, probe := range []struct{ typ, id string }{
-		{executions.ExecTypeOpsJob, "exec-ops-1"},
-		{executions.ExecTypeWorkflowRun, "exec-flow-1"},
-	} {
-		var det map[string]any
-		identityRequest(t, h, "GET", "/api/v1/environments/main/executions/"+probe.typ+"/"+probe.id, nil, viewerCookie, 200, &det)
-		if det["id"] != probe.id || det["type"] != probe.typ {
-			t.Fatalf("unexpected detail for %s/%s: %+v", probe.typ, probe.id, det)
-		}
-		if det["actor"] != "平台管理员" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
-			t.Errorf("missing shared fields or unfiltered detail for %s: %+v", probe.id, det)
-		}
-		if probe.typ == executions.ExecTypeOpsJob {
-			if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {
-				t.Errorf("job metadata and log: %+v", det)
-			}
-		} else if det["name"] != "夜间编排 #r1" || det["endedAt"] != nil || det["revision"] != float64(1) {
-			t.Errorf("workflow without a recorded end: %+v", det)
-		}
+	const jobsPath = "/api/v1/environments/main/ops/jobs/"
+	const workflowsPath = "/api/v1/environments/main/workflows/runs/"
+	var det map[string]any
+	identityRequest(t, h, "GET", jobsPath+"exec-ops-1", nil, viewerCookie, 200, &det)
+	if det["envId"] != "main" || det["id"] != "exec-ops-1" || det["type"] != executions.ExecTypeOpsJob || det["actor"] != "平台管理员" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
+		t.Errorf("missing metadata or unfiltered job: %+v", det)
 	}
-
-	for _, path := range []string{"/release/exec-rel-1", "/ops_job/exec-ops-1?follow=false", "/workflow_run/exec-flow-1?after=1", "/ops_job/exec-ops-1?bad=%ZZ"} {
-		identityRequest(t, h, "GET", executionsPath+path, nil, viewerCookie, 400, nil)
+	if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {
+		t.Errorf("job metadata and log: %+v", det)
+	}
+	for _, suffix := range []string{"?follow=false", "?after=1", "?bad=%ZZ"} {
+		identityRequest(t, h, "GET", jobsPath+"exec-ops-1"+suffix, nil, viewerCookie, 400, nil)
+	}
+	var finalFlow flow.WorkflowRunDetail
+	identityRequest(t, h, "GET", workflowsPath+"exec-flow-1", nil, viewerCookie, 200, &finalFlow)
+	if finalFlow.Run.Spec.Name != "夜间编排" || finalFlow.Run.EndedAt != nil || finalFlow.Run.Revision != 1 {
+		t.Fatalf("workflow: %+v", finalFlow.Run)
+	}
+	for _, old := range []string{"/release/exec-rel-1", "/ops_job/exec-ops-1", "/workflow_run/exec-flow-1"} {
+		identityRequest(t, h, "GET", executionsPath+old, nil, viewerCookie, 404, nil)
 	}
 
 	for _, id := range []string{"exec-stack-1", "exec-eng-1"} {
@@ -755,9 +762,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		('main','exec-waiting','exec-flow-tpl',1,'initial-admin','running','ik-exec-3','fp-exec-3')`)
 	execSQL(`INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES
 		('main','exec-waiting','approve','checkpoint','waiting')`)
-	var workflow executions.ExecutionRecordDetail
-	identityRequest(t, h, "GET", executionsPath+"/workflow_run/exec-waiting", nil, viewerCookie, 200, &workflow)
-	if steps := workflow.Steps; len(steps) != 1 || steps[0].Status != "waiting" {
+	var workflow flow.WorkflowRunDetail
+	identityRequest(t, h, "GET", workflowsPath+"exec-waiting", nil, viewerCookie, 200, &workflow)
+	if steps := workflow.Steps; len(steps) != 1 || steps[0].State != "waiting" {
 		t.Errorf("waiting checkpoint lost its status: %+v", steps)
 	}
 	for status, want := range map[string]string{
@@ -810,10 +817,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main','p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -903,10 +910,9 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(q, args...); err != nil {
+		if _, err := s.DB.Exec(q, args...); err != nil {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
@@ -915,13 +921,13 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
 	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
 	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
-	execSQL(`INSERT INTO config_files(id,file_name,current_version) VALUES
-	  ('p10-cfg-stg','app.env',1),
-	  ('p10-cfg-prod','prod.env',1)`)
-	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
-	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
-	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
+	execSQL(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES
+	  ('main','p10-cfg-stg','app.env',1),
+	  ('main','p10-cfg-prod','prod.env',1)`)
+	execSQL(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES
+	  ('main','p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
+	  ('main','p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
 
 	// Seed a disabled node in main to verify that disabled hosts are refused.
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at) VALUES

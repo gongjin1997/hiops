@@ -1,10 +1,6 @@
-// Package execution implements the unified platform execution kernel (方案 6.7, P5-15).
-//
-// All execution paths (delivery plans, template deployments, releases, workflows,
-// ops jobs, service checks, and container deployments) share one DAG state machine,
-// pluggable StepExecutor registry, service-instance target locks, configurable failure
-// policies, per-execution locking, append-only SSE event stream, and audited manual
-// resolution actions.
+// Package execution runs deployment templates, product delivery and operations
+// jobs. Each run shares step dependencies, target locks and execution events.
+// Workflow orchestration and software releases keep their own state machines.
 package execution
 
 import (
@@ -39,6 +35,7 @@ const (
 const (
 	TargetHost      = "host"
 	TargetContainer = "container"
+	TargetDatabase  = "database"
 	TargetExternal  = "external"
 )
 
@@ -186,47 +183,55 @@ type StepSpec struct {
 
 // CreateRunRequest describes a new execution run submitted to the kernel.
 type CreateRunRequest struct {
-	EnvID          string          `json:"envId,omitempty"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	ServiceName    string          `json:"serviceName,omitempty"`
-	SourceRef      string          `json:"sourceRef,omitempty"`
-	ParentRunID    string          `json:"parentRunId,omitempty"`
-	Actor          string          `json:"actor,omitempty"`
-	ActorType      string          `json:"actorType,omitempty"`
-	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
-	Policy         RunPolicy       `json:"policy,omitempty"`
-	Inputs         json.RawMessage `json:"inputs,omitempty"`
-	Steps          []StepSpec      `json:"steps"`
+	DatabaseRevisions json.RawMessage `json:"-"`
+	EnvID             string          `json:"envId,omitempty"`
+	Kind              string          `json:"kind"`
+	Name              string          `json:"name"`
+	ServiceName       string          `json:"serviceName,omitempty"`
+	SourceRef         string          `json:"sourceRef,omitempty"`
+	ParentRunID       string          `json:"parentRunId,omitempty"`
+	Actor             string          `json:"actor,omitempty"`
+	ActorType         string          `json:"actorType,omitempty"`
+	IdempotencyKey    string          `json:"idempotencyKey,omitempty"`
+	Policy            RunPolicy       `json:"policy,omitempty"`
+	Inputs            json.RawMessage `json:"inputs,omitempty"`
+	Steps             []StepSpec      `json:"steps"`
+}
+
+// RunOwner 在执行记录详情中标明负责操作的原任务。无法核对原任务时保留类型，禁止按执行编号直接操作。
+type RunOwner struct {
+	Kind string `json:"kind" enum:"stack,project" label:"任务类型"`
+	ID   string `json:"id,omitempty" label:"任务编号"`
 }
 
 // Run represents a top-level execution in exec_runs.
 type Run struct {
-	ID             string          `json:"id"`
-	EnvID          string          `json:"envId"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	ServiceName    string          `json:"serviceName,omitempty"`
-	SourceRef      string          `json:"sourceRef,omitempty"`
-	ParentRunID    string          `json:"parentRunId,omitempty"`
-	Actor          string          `json:"actor"`
-	ActorName      string          `json:"actorName,omitempty" label:"执行人姓名"`
-	StackID        string          `json:"stackId,omitempty" label:"发起这次执行的部署编号"`
-	ActorType      string          `json:"actorType"`
-	Status         string          `json:"status"`
-	Policy         RunPolicy       `json:"policy"`
-	Inputs         json.RawMessage `json:"inputs,omitempty"`
-	Summary        json.RawMessage `json:"summary,omitempty"`
-	ErrorMessage   string          `json:"errorMessage,omitempty"`
-	ErrorCount     int             `json:"errorCount"`
-	ManualReason   string          `json:"manualReason,omitempty"`
-	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
-	Deadline       *time.Time      `json:"deadline,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	StartedAt      *time.Time      `json:"startedAt,omitempty"`
-	FinishedAt     *time.Time      `json:"finishedAt,omitempty"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-	Steps          []Step          `json:"steps,omitempty"`
+	DatabaseRevisions json.RawMessage `json:"-"`
+	Owner             *RunOwner       `json:"owner,omitempty" label:"原任务"`
+	ID                string          `json:"id"`
+	EnvID             string          `json:"envId"`
+	Kind              string          `json:"kind"`
+	Name              string          `json:"name"`
+	ServiceName       string          `json:"serviceName,omitempty"`
+	SourceRef         string          `json:"sourceRef,omitempty"`
+	ParentRunID       string          `json:"parentRunId,omitempty"`
+	Actor             string          `json:"actor"`
+	ActorName         string          `json:"actorName,omitempty" label:"执行人姓名"`
+	ActorType         string          `json:"actorType"`
+	Status            string          `json:"status" enum:"pending,running,succeeded,succeeded_with_warnings,failed,unconfirmed,manual_intervention,skipped,cancelled"`
+	Policy            RunPolicy       `json:"policy"`
+	Inputs            json.RawMessage `json:"inputs,omitempty"`
+	Summary           json.RawMessage `json:"summary,omitempty"`
+	ErrorMessage      string          `json:"errorMessage,omitempty"`
+	ErrorCount        int             `json:"errorCount"`
+	ManualReason      string          `json:"manualReason,omitempty"`
+	IdempotencyKey    string          `json:"idempotencyKey,omitempty"`
+	Deadline          *time.Time      `json:"deadline,omitempty"`
+	CreatedAt         time.Time       `json:"createdAt"`
+	StartedAt         *time.Time      `json:"startedAt,omitempty"`
+	FinishedAt        *time.Time      `json:"finishedAt,omitempty"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
+	Steps             []Step          `json:"steps,omitempty"`
 }
 
 // Step represents a DAG node inside exec_steps.
@@ -249,7 +254,7 @@ type Step struct {
 	Targets      []Target        `json:"targets,omitempty"`
 }
 
-// Target represents one concrete target object (host, container workload, or external object) in exec_targets.
+// Target represents one concrete target object (host, container workload, database or external object) in exec_targets.
 type Target struct {
 	ID           string          `json:"id"`
 	RunID        string          `json:"runId"`
@@ -308,7 +313,6 @@ type Event struct {
 
 // TargetLockKey uniquely identifies a locked service instance in an environment.
 type TargetLockKey struct {
-	EnvID       string
 	ServiceName string
 	TargetKey   string
 }

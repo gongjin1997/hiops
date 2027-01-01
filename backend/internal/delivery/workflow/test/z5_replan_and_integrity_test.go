@@ -25,6 +25,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/lib/pq"
@@ -34,7 +35,7 @@ import (
 //  1. Scenario ① runs end-to-end (import -> plan -> precheck -> generate plan -> start) with ZERO
 //     script or plan approval calls; precheck has NO scripts_approved item; plan freezes atomically on start.
 //  2. Version upgrade (1.1.0 with changed script digest) auto-registers the new script and executes cleanly.
-//  3. ReplanProject (POST .../actions/replan) after partial success + failure preserves succeeded items as
+//  3. Regenerating the plan (POST .../plan) after partial success + failure preserves succeeded items as
 //     history, discards failed/pending items, regenerates remaining items from live site plan, unfreezes
 //     the plan back to "planned", and records audit delivery.plan.replan.
 //  4. A registration changed after admission cannot be dispatched.
@@ -49,16 +50,19 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
-	// Verify script.register.from_version audit was recorded automatically upon import.
-	var regAudit int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAudit); err != nil || regAudit < 1 {
-		t.Fatalf("expected script.register.from_version audit on import, got count=%d err=%v", regAudit, err)
+	checkRegistration := func(want int) {
+		t.Helper()
+		var n int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&n); err != nil || n != want {
+			t.Fatalf("script registrations = %d, want %d: %v", n, want, err)
+		}
 	}
+	checkRegistration(0)
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
@@ -96,17 +100,17 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"targetVersionId": v100.ID,
 	}, http.StatusCreated, &proj1)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	// Start execution directly without /actions/approve; plan freezes atomically!
+	checkRegistration(1)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj1)
 	if !proj1.PlanFrozen || proj1.PlanDigest == "" {
 		t.Fatalf("Z5: expected plan frozen atomically on StartExecution, got frozen=%v digest=%q", proj1.PlanFrozen, proj1.PlanDigest)
 	}
 	settled1 := waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if settled1.Status != workflow.StatusPendingAcceptance || settled1.Summary == nil || settled1.Summary.SucceededItems != 5 {
+	if settled1.Status != workflow.StatusPendingVerification || settled1.Summary == nil || settled1.Summary.SucceededItems != 5 {
 		t.Fatalf("Z5: expected all 5 services deployed without approval, got status=%s summary=%+v", settled1.Status, settled1.Summary)
 	}
 
-	// 2. Test ReplanProject (POST .../actions/replan):
+	// 2. Test regenerating the plan (POST .../plan):
 	// Create a project, simulate partial success (db-init & cfg-core succeeded) + failure (auth-svc failed),
 	// update site plan to move order-api from Agents[1] to Agents[0], call replan -> succeeded items preserved,
 	// failed/pending items regenerated from updated site plan, plan unfrozen (status='planned')!
@@ -148,7 +152,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}, http.StatusOK, nil)
 
 	var replanned workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReplan.ID+"/actions/replan", map[string]any{}, http.StatusOK, &replanned)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReplan.ID+"/plan", reviewedPlan(t, h, projReplan.ID), http.StatusOK, &replanned)
 	if replanned.Frozen {
 		t.Fatalf("Z5: expected replanned project to be unfrozen (frozen=false)")
 	}
@@ -182,7 +186,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -214,7 +218,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projUpg.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projUpg.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settledUpg := waitProjectSettled(t, h, projUpg.ID, 30*time.Second)
-	if settledUpg.Status != workflow.StatusPendingAcceptance {
+	if settledUpg.Status != workflow.StatusPendingVerification {
 		t.Fatalf("Z5: expected 1.1.0 upgrade with changed script digest to succeed, got %s summary=%+v", settledUpg.Status, settledUpg.Summary)
 	}
 
@@ -238,10 +242,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatal(err)
 	}
 	// Also tamper content in env ops_scripts without updating sha256 so the server skips it when re-signing.
-	if _, err := h.EnvDB().ExecContext(ctx, `UPDATE ops_scripts SET content = content || E'\n# tampered' WHERE lower(sha256)=$1`, cfgDigest); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_scripts SET content = content || E'\n# tampered' WHERE environment_id=$1 AND lower(sha256)=$2`, h.EnvID, cfgDigest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision = revision + 1, updated_at = now()`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision = revision + 1, updated_at = now()`); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -424,15 +428,18 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	if len(pv.Services) < 3 {
 		t.Fatalf("expected synthetic product version with >=3 services, got %d", len(pv.Services))
 	}
 
-	// Bind every service in pv to a synthetic host so planning produces deterministic items for every service.
+	// Bind only host services. The database service uses its own connection.
 	bindings := make([]map[string]any, 0, len(pv.Services))
 	for i, sv := range pv.Services {
+		if !sv.Supports("host") {
+			continue
+		}
 		bindings = append(bindings, map[string]any{
 			"serviceName": sv.Name,
 			"hosts":       []string{"lab-node-" + string(rune('1'+i))},
@@ -546,7 +553,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		t.Fatalf("direct UpdateProjectConfig error = %v, want FieldErrors[selectedServices]", err)
 	}
 	selDB, descDB, statusDB, stepDB, itemsCnt := queryProjectSelectionRow(t, h.DB, h.EnvID, omittedProj.ID)
-	if len(selDB) != 0 || descDB != "initial-desc" || statusDB != workflow.StatusDraft || stepDB != "scene_confirm" || itemsCnt != 0 {
+	if len(selDB) != 0 || descDB != "initial-desc" || statusDB != workflow.StatusDraft || stepDB != "site_plan_params" || itemsCnt != 0 {
 		t.Fatalf("omitted project mutated after 422 PATCHes: sel=%v desc=%q status=%s step=%s items=%d", selDB, descDB, statusDB, stepDB, itemsCnt)
 	}
 	if gotAudit := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update"); gotAudit != updAuditBefore {
@@ -575,7 +582,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	if !slices.Equal(patchedProj.SelectedServices, []string{svcA, svcB}) {
 		t.Fatalf("normalized partial selection = %v, want [%s %s]", patchedProj.SelectedServices, svcA, svcB)
 	}
-	if patchedProj.Status != workflow.StatusDraft || patchedProj.PlanDigest != "" || len(patchedProj.PlanItems) != 0 || patchedProj.CurrentStep != "scene_confirm" {
+	if patchedProj.Status != workflow.StatusDraft || patchedProj.PlanDigest != "" || len(patchedProj.PlanItems) != 0 || patchedProj.CurrentStep != "site_plan_params" {
 		t.Error("saving a subset must remove the previous full plan before it can be started")
 	}
 	rawClearPartial := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, map[string]any{
@@ -593,8 +600,8 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	var previewPlan workflow.DeliveryPlan
 	op.API(http.MethodGet, base+"/"+omittedProj.ID+"/plan", nil, http.StatusOK, &previewPlan)
 	var replanned workflow.DeliveryPlan
-	op.API(http.MethodPost, base+"/"+omittedProj.ID+"/actions/replan", map[string]any{}, http.StatusOK, &replanned)
-	for label, p := range map[string]workflow.DeliveryPlan{"POST /plan": partialPlan, "GET /plan": previewPlan, "POST /actions/replan": replanned} {
+	op.API(http.MethodPost, base+"/"+omittedProj.ID+"/plan", map[string]any{}, http.StatusOK, &replanned)
+	for label, p := range map[string]workflow.DeliveryPlan{"POST /plan": partialPlan, "GET /plan": previewPlan, "regenerated": replanned} {
 		gotSvcs := make([]string, 0, len(p.Items))
 		for _, it := range p.Items {
 			if !slices.Contains(gotSvcs, it.ServiceName) {
@@ -630,19 +637,23 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		}
 	}
 
+	// 包含一个有效服务时，失效的选择也不能悄悄消失。
+	op.API(http.MethodPatch, base+"/"+createdPartial.ID, map[string]any{"selectedServices": []string{svcA, "not-in-this-version"}}, http.StatusOK, nil)
+	assertWFFieldErrors(t, doWFRequest(t, op, http.MethodPost, base+"/"+createdPartial.ID+"/plan", map[string]any{}, 422), "", "selectedServices")
+
 	// 只有省略范围的新建工程默认全选，空白项或未命中的范围不能扩大。
 	corruptID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
  id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by
-) VALUES($1,$2,'blank-only',$3,'deploy',$4,$5,'draft','scene_confirm',ARRAY['','   '],'{}','corrupted','seed')`,
+) VALUES($1,$2,'blank-only',$3,'deploy',$4,$5,'draft','site_plan_params',ARRAY['','   '],'{}','corrupted','seed')`,
 		corruptID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
 		t.Fatalf("seed blank-only row: %v", err)
 	}
 	rawCorrupt := doWFRequest(t, op, http.MethodPost, base+"/"+corruptID+"/plan", map[string]any{}, http.StatusUnprocessableEntity)
 	assertWFFieldErrors(t, rawCorrupt, "", "selectedServices")
 	_, _, cStatus, cStep, cItems := queryProjectSelectionRow(t, h.DB, h.EnvID, corruptID)
-	if cStatus != workflow.StatusDraft || cStep != "scene_confirm" || cItems != 0 {
+	if cStatus != workflow.StatusDraft || cStep != "site_plan_params" || cItems != 0 {
 		t.Fatalf("blank-only plan rejection mutated DB: status=%s step=%s items=%d", cStatus, cStep, cItems)
 	}
 
@@ -657,7 +668,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	rawUnmatched := doWFRequest(t, op, http.MethodPost, base+"/"+unmatchedProj.ID+"/plan", map[string]any{}, http.StatusUnprocessableEntity)
 	assertWFFieldErrors(t, rawUnmatched, "", "selectedServices")
 	_, _, uStatus, uStep, uItems := queryProjectSelectionRow(t, h.DB, h.EnvID, unmatchedProj.ID)
-	if uStatus != workflow.StatusDraft || uStep != "scene_confirm" || uItems != 0 {
+	if uStatus != workflow.StatusDraft || uStep != "site_plan_params" || uItems != 0 {
 		t.Fatalf("unmatched selection plan rejection mutated DB: status=%s step=%s items=%d", uStatus, uStep, uItems)
 	}
 
@@ -684,9 +695,9 @@ func TestDeliveryProjectSelectionPermissionsAndCrossEnvPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
-	svcA := pv.Services[0].Name
+	svcA := "cfg-core"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
@@ -788,25 +799,25 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 			body = "# shared synthetic body\n"
 		}
 		art := "fixture-" + ver
-		sc := map[string]any{"name": "install-" + ver, "service": "lab", "type": "shell", "action": "install", "sha256": sha256Hex(body), "path": "/sample.sh"}
+		sc := map[string]any{"name": "install-" + ver, "service": "lab", "type": "shell", "action": "install", "sha256": sampleproduct.Checksum(body), "path": "sample.sh"}
 		if sharedDigest && i == 1 {
 			sc["params"] = []string{"LAB_OPTION"}
 		}
 		scripts := []map[string]any{sc}
-		files := map[string]string{"/sample.sh": body, "/pkg.txt": art}
+		files := map[string]string{"sample.sh": body, "pkg.txt": art}
 		if i == 2 {
-			files["/removed.sh"] = "# synthetic removal\n"
-			scripts = append(scripts, map[string]any{"name": "remove-lab", "service": "lab", "type": "shell", "action": "uninstall", "sha256": sha256Hex(files["/removed.sh"]), "path": "/removed.sh"})
+			files["removed.sh"] = "# synthetic removal\n"
+			scripts = append(scripts, map[string]any{"name": "remove-lab", "service": "lab", "type": "shell", "action": "uninstall", "sha256": sampleproduct.Checksum(files["removed.sh"]), "path": "removed.sh"})
 		}
-		rel := writeManifestFixture(t, h.KitRoot, product+"/"+ver, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, product+"/"+ver, map[string]any{
 			"formatVersion": 2, "product": product, "version": ver, "name": "合成登记",
-			"services":    []map[string]any{{"name": "lab", "app": product, "tier": "M3", "deployMode": "release", "artifactRefs": []string{"pkg"}}},
-			"artifactory": []map[string]any{{"id": "pkg", "name": "pkg.txt", "service_name": "lab", "type": "package", "version": ver, "path": "/pkg.txt", "size": len(art), "checksum_sha256": sha256Hex(art)}},
+			"services":    []map[string]any{{"name": "lab", "app": product, "tier": "M3", "deployMode": "host", "artifactRefs": []string{"pkg"}}},
+			"artifactory": []map[string]any{{"id": "pkg", "name": "pkg.txt", "service_name": "lab", "type": "package", "version": ver, "path": "pkg.txt", "size": len(art), "checksum_sha256": sampleproduct.Checksum(art)}},
 			"scripts":     scripts,
 		}, files)
 		var pv version.ProductVersion
-		h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel,
-			"scriptRegistration": map[string]string{"environmentId": "main", "executeUser": "other-account"}}, 201, &pv)
+		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: rel}, 201, &pv)
+		h.API("POST", "/api/v1/environments/main/product-versions/"+pv.ID+"/scripts/register", map[string]string{"executeUser": "other-account"}, 200, nil)
 		f.versions = append(f.versions, pv)
 	}
 	for i, name := range []string{"lab-a", "lab-b"} {
@@ -827,24 +838,8 @@ func planOperator(id string) httpx.Actor {
 
 func planState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
-	var result strings.Builder
-	other := *h
-	other.EnvID = "main"
-	for _, db := range []*sql.DB{h.DB, h.EnvDB(), other.EnvDB()} {
-		tables := []string{"ops_scripts", "ops_script_registry_meta"}
-		if db == h.DB {
-			tables = []string{"delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_links", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
-				"audit_env_events WHERE outcome='success' AND (action='script.register.from_version' OR action LIKE 'delivery.plan.%' OR action LIKE 'delivery.project.%')"}
-		}
-		for _, table := range tables {
-			var digest string
-			if err := db.QueryRowContext(t.Context(), `SELECT md5(coalesce(string_agg(row_to_json(r)::text,',' ORDER BY row_to_json(r)::text),'')) FROM (SELECT * FROM `+table+`) r`).Scan(&digest); err != nil {
-				t.Fatal(table, err)
-			}
-			result.WriteString(digest)
-		}
-	}
-	return result.String()
+	return testkit.StateDigest(t, h.DB, "ops_scripts", "ops_script_registry_meta", "delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_links", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
+		"audit_env_events WHERE outcome='success' AND (action='script.register.from_version' OR action LIKE 'delivery.plan.%' OR action LIKE 'delivery.project.%')")
 }
 
 func (f planRegistryFixture) injectSecond(t *testing.T) {
@@ -863,12 +858,12 @@ func (f planRegistryFixture) injectSecond(t *testing.T) {
  CREATE TRIGGER reject_second BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_second_plan_version()`)
 }
 
-func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
+func (f planRegistryFixture) rejected(t *testing.T, action string, body map[string]any, status int) {
 	t.Helper()
 	before := planState(t, f.h)
 	var old, current workflow.DeliveryPlan
 	f.h.API("GET", f.path+"/plan", nil, 200, &old)
-	res := f.h.DoRaw("POST", f.path+action, map[string]any{}, nil)
+	res := f.h.DoRaw("POST", f.path+action, body, nil)
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -929,10 +924,19 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	t.Logf("%s HTTP=%d version_scripts/scripts_register_error snapshotUnchanged=true planUnchanged=true", action, status)
 }
 
-func (f planRegistryFixture) plan(t *testing.T, action string) workflow.DeliveryPlan {
+func reviewedPlan(t *testing.T, h *sampleproduct.ClusterHarness, projectID string) map[string]any {
+	t.Helper()
+	var updatedAt time.Time
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT updated_at FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2", h.EnvID, projectID).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"expectedProjectUpdatedAt": updatedAt}
+}
+
+func (f planRegistryFixture) plan(t *testing.T) workflow.DeliveryPlan {
 	t.Helper()
 	var plan, read workflow.DeliveryPlan
-	f.h.API("POST", f.path+action, map[string]any{}, 200, &plan)
+	f.h.API("POST", f.path+"/plan", reviewedPlan(t, f.h, f.project.ID), 200, &plan)
 	f.h.API("GET", f.path+"/plan", nil, 200, &read)
 	stored, err := f.h.Server.Workflows.GetPlan(t.Context(), f.h.EnvID, f.project.ID)
 	if err != nil {
@@ -948,10 +952,10 @@ func (f planRegistryFixture) plan(t *testing.T, action string) workflow.Delivery
 }
 
 func TestPlanRegistrationAtomicPostgres(t *testing.T) {
-	for _, action := range []string{"/plan", "/actions/replan"} {
-		t.Run(action[1:], func(t *testing.T) {
+	for _, mode := range []string{"draft", "after-failure"} {
+		t.Run(mode, func(t *testing.T) {
 			f := newPlanRegistry(t, false)
-			if action == "/actions/replan" {
+			if mode == "after-failure" {
 				planExec(t, f.h.DB, `UPDATE delivery_live_inventory SET previous_version='',previous_version_id=''`)
 				var prior workflow.DeliveryPlan
 				f.h.API("POST", f.path+"/plan", map[string]any{}, 200, &prior)
@@ -964,9 +968,9 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 				}
 			}
 			f.injectSecond(t)
-			f.rejected(t, action, 500)
+			f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 500)
 			planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
-			f.plan(t, action)
+			f.plan(t)
 			if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
 				t.Fatal("expected two registration audits")
 			}
@@ -974,9 +978,17 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 	}
 }
 
-func TestPlanRegistrationRuleCollisionPostgres(t *testing.T) {
+func TestPlanRegistrationSharedContentPostgres(t *testing.T) {
 	f := newPlanRegistry(t, true)
-	f.rejected(t, "/plan", 409)
+	f.plan(t)
+	f.assertAccounts(t, map[int]string{0: "", 1: ""})
+	var digests, registrations, rules int
+	err := f.h.DB.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.sha256), count(DISTINCT ops_script_id),count(DISTINCT s.param_rules)
+ FROM delivery_version_script_links l JOIN ops_scripts s ON s.environment_id=l.environment_id AND s.id=l.ops_script_id
+ WHERE l.environment_id=$1 AND l.version_id IN ($2,$3)`, f.h.EnvID, f.versions[0].ID, f.versions[1].ID).Scan(&digests, &registrations, &rules)
+	if err != nil || digests != 1 || registrations != 2 || rules != 2 {
+		t.Fatalf("mixed rollback versions: digests=%d registrations=%d rules=%d err=%v", digests, registrations, rules, err)
+	}
 }
 
 func (f planRegistryFixture) register(t *testing.T, idx int, account string) {
@@ -1016,20 +1028,30 @@ func (f planRegistryFixture) assertAccounts(t *testing.T, expected map[int]strin
 	}
 }
 
-// Only host rows and a matching precheck snapshot: no agents,
-// scheduler, external requests or script execution are involved.
+// 只有节点心跳是合成数据。按工程中各回滚版本的实际目标执行预检。
 func (f planRegistryFixture) stageAdmission(t *testing.T) {
 	t.Helper()
-	h := f.h
 	for i, host := range []string{"lab-a", "lab-b"} {
-		planExec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,$2,$1,$3,$1)`,
-			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
-		pv := f.versions[i]
-		digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
-		if err != nil {
-			t.Fatal(err)
+		planExec(t, f.h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,$2,$1,$3,$1,now())`,
+			host, f.h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
+	}
+	runRollbackPrechecks(t, f.h, f.project.ID)
+}
+
+func runRollbackPrechecks(t *testing.T, h *sampleproduct.ClusterHarness, projectID string) {
+	t.Helper()
+	var plan workflow.DeliveryPlan
+	h.API("GET", "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID+"/plan", nil, 200, &plan)
+	checked := map[string]bool{}
+	for _, it := range plan.Items {
+		if it.Action != workflow.ActionRollback || checked[it.ToVersionID] {
+			continue
 		}
-		planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied) VALUES($1,$2,$3,$4,$5,'passed',true)`, store.UID(), h.EnvID, pv.Product, pv.ID, digest)
+		run, err := h.Server.Sites.RunProjectPrecheck(t.Context(), h.EnvID, it.ToVersionID, projectID, "initial-admin", "admin", "user")
+		if err != nil || !run.GateSatisfied {
+			t.Fatalf("rollback precheck: %v %v", err, run.Items)
+		}
+		checked[it.ToVersionID] = true
 	}
 }
 
@@ -1037,7 +1059,7 @@ func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
 	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_links WHERE environment_id=$1`, f.h.EnvID)
-	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts`)
+	planExec(t, f.h.DB, `DELETE FROM ops_scripts WHERE environment_id=$1`, f.h.EnvID)
 }
 
 func (f planRegistryFixture) failWrites(t *testing.T, table, action string) func() {
@@ -1083,16 +1105,16 @@ func TestPlanRegistrationEventsPostgres(t *testing.T) {
 		})
 	}
 	f.register(t, 0, "local-user")
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.assertAccounts(t, map[int]string{0: "local-user", 1: ""})
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "plan.replanned"}, {"audit_env_events", "delivery.plan.replan"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			restore := f.failWrites(t, tc.table, tc.action)
 			defer restore()
-			f.expectRollback(t, "/actions/replan", nil, 500)
+			f.expectRollback(t, "/plan", nil, 500)
 		})
 	}
-	f.plan(t, "/actions/replan")
+	f.plan(t)
 	f.assertAccounts(t, map[int]string{0: "local-user", 1: ""})
 	if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
 		t.Fatal("duplicate registration success")
@@ -1101,11 +1123,11 @@ func TestPlanRegistrationEventsPostgres(t *testing.T) {
 
 func TestPlanRegistrationStartPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	f.injectSecond(t)
-	f.rejected(t, "/actions/start", 500)
+	f.rejected(t, "/actions/start", map[string]any{}, 500)
 	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.started"}, {"audit_env_events", "delivery.project.start"}} {
 		t.Run(tc.action, func(t *testing.T) {
@@ -1156,16 +1178,18 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 
 func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	f.plan(t, "/plan")
+	f.plan(t)
 	// D-06: a retry passes the same precheck gate as a start.
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_frozen=true WHERE id=$1`, f.project.ID)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 	f.injectSecond(t)
-	f.rejected(t, "/actions/retry", 500)
-	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
+	// 缺少原快照时先拒绝派发，不应进入第二个版本的登记。换用最新参数后再验证登记失败的原子性。
+	f.expectRollback(t, "/actions/retry", nil, http.StatusUnprocessableEntity)
 	req := map[string]any{"useLatestParams": true}
+	f.rejected(t, "/actions/retry", req, 500)
+	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			restore := f.failWrites(t, tc.table, tc.action)
@@ -1184,7 +1208,7 @@ func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 func (f planRegistryFixture) failedRun(t *testing.T) string {
 	t.Helper()
 	f.register(t, 0, "lab-runner")
-	f.plan(t, "/plan")
+	f.plan(t)
 	f.stageAdmission(t)
 	var got workflow.Project
 	f.h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &got)
@@ -1233,7 +1257,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 			t.Errorf("two instances of one service require distinct script version bindings, got %d, err=%v", count, err)
 		}
 		planExec(t, f.h.DB, `CREATE TABLE retry_script_inputs AS SELECT id,input_json FROM exec_steps WHERE run_id=$1 AND executor_type='script'`, id)
-		for _, field := range []string{"versionId", "version", "action", "scriptName", "scriptType", "scriptDigest", "serviceName", "fromVersion", "paramSnapshotId"} {
+		for _, field := range []string{"versionId", "version", "action", "scriptName", "scriptType", "scriptDigest", "serviceName", "product", "sources", "paramSnapshotId"} {
 			for _, change := range []string{"remove", "replace"} {
 				planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=CASE WHEN $2='remove' THEN original.input_json-$1::text
  ELSE jsonb_set(original.input_json,ARRAY[$1::text],'"different"') END FROM retry_script_inputs original WHERE original.id=s.id`, field, change)
@@ -1312,7 +1336,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		f.failedRun(t)
 		f.clearFixtureRegistrations(t)
-		f.rejected(t, "/actions/retry", 409)
+		f.rejected(t, "/actions/retry", map[string]any{}, 409)
 		f.assertAccounts(t, nil)
 	})
 	for _, tc := range []struct{ name, trigger string }{
@@ -1417,12 +1441,20 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if !original.PlanFrozen || original.ParamSnapshotID == "" {
 				t.Fatal("missing original snapshot")
 			}
+			if !slices.Contains(original.AllowedActions, "replan") || slices.Contains(original.AllowedActions, "plan") {
+				t.Errorf("failed project plan actions = %v", original.AllowedActions)
+			}
+			f.expectRollback(t, "/plan", nil, 409)
+			f.expectRollback(t, "/plan", map[string]any{"expectedProjectUpdatedAt": original.UpdatedAt.Add(-time.Second)}, 409)
 			if keep {
 				planExec(t, f.h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE id=$1", original.PlanItems[0].ID)
 			}
-			f.plan(t, "/actions/replan")
+			f.plan(t)
 			var current workflow.Project
 			f.h.API("GET", f.path, nil, 200, &current)
+			if slices.Contains(current.AllowedActions, "replan") != keep || slices.Contains(current.AllowedActions, "plan") == keep {
+				t.Errorf("new proposal does not reflect retained history: %v", current.AllowedActions)
+			}
 			want := ""
 			if keep {
 				want = original.ParamSnapshotID
@@ -1433,7 +1465,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if current.ParamSnapshotID != want || current.PlanFrozen || current.ExecutionRunID != "" || current.VerifyRunID != "" {
 				t.Error("new draft did not match its retained history")
 			}
-			if _, err := workflow.LoadParamSnapshotByID(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, original.ParamSnapshotID); err != nil {
+			if _, err := readStoredSnapshot(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, f.h.EnvID, original.ParamSnapshotID); err != nil {
 				t.Fatal("replan lost original receipt parameters", err)
 			}
 		})
@@ -1442,7 +1474,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 
 func TestPlanRegistrationHistoryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	f.clearFixtureRegistrations(t)
 	// A successful target at sequence two must not be renumbered to one.
 	kept := plan.Items[1]
@@ -1457,7 +1489,7 @@ func TestPlanRegistrationHistoryPostgres(t *testing.T) {
 			}
 		}
 		snapshot(&before)
-		plan = f.plan(t, "/actions/replan")
+		plan = f.plan(t)
 		snapshot(&after)
 		if before != after {
 			t.Fatal("successful history or sequence changed")
@@ -1500,7 +1532,7 @@ func TestPlanRegistrationEmptyScopePostgres(t *testing.T) {
 			f.assertAccounts(t, nil)
 		})
 	}
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET waived=true WHERE id=$1`, plan.Items[0].ID)
@@ -1517,10 +1549,10 @@ func TestPlanRegistrationFinalIdentityPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	// Change an earlier row during the second registration without changing
 	// its digest, ID or rules. Only final identity verification can catch it.
-	planExec(t, f.h.EnvDB(), `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN UPDATE ops_scripts SET execute_user='different' WHERE id<>NEW.id; RETURN NEW; END $$;
+	planExec(t, f.h.DB, `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN UPDATE ops_scripts SET execute_user='different' WHERE environment_id=NEW.environment_id AND id<>NEW.id; RETURN NEW; END $$;
  CREATE TRIGGER drift AFTER INSERT ON ops_scripts FOR EACH ROW EXECUTE FUNCTION inject_account_drift()`)
-	f.rejected(t, "/plan", 409)
+	f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 409)
 	f.assertAccounts(t, nil)
 }
 
@@ -1535,7 +1567,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 403)
 	svc := h.Server.Workflows
 	for _, kind := range []string{"service_account", "user"} {
-		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", kind); err == nil {
+		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ProjectPlanRequest{}, httpx.Actor{ID: uid, Username: "scope-op", SubjectType: kind}); err == nil {
 			t.Fatal("insufficient authority accepted")
 		}
 	}
@@ -1543,7 +1575,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 		t.Fatal("unauthorized call wrote data")
 	}
 	h.API("PUT", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, map[string]string{"level": "operate"}, 200, nil)
-	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", "service_account"); err == nil {
+	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ProjectPlanRequest{}, httpx.Actor{ID: uid, Username: "scope-op", SubjectType: "service_account"}); err == nil {
 		t.Fatal("service account gained member access")
 	}
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)
@@ -1551,8 +1583,8 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, f.versions[2].ID)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
-	planExec(t, h.EnvDB(), `UPDATE ops_scripts SET script_status='revoked' WHERE sha256=$1`, f.versions[0].Scripts[0].SHA256)
-	f.rejected(t, "/actions/replan", 409)
+	planExec(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND sha256=$2`, h.EnvID, f.versions[0].Scripts[0].SHA256)
+	f.rejected(t, "/plan", reviewedPlan(t, f.h, f.project.ID), 409)
 }
 
 // Wait for a real PG lock waiter; timing alone must never decide the race.
@@ -1560,19 +1592,26 @@ func (f planRegistryFixture) behindWriter(t *testing.T, client *sampleproduct.Cl
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	holder, err := f.h.EnvDB().BeginTx(ctx, nil)
+	holder, err := f.h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
+	if err := store.LockScripts(t.Context(), holder, f.h.EnvID, false); err != nil {
 		t.Fatal(err)
+	}
+	if err := holder.QueryRow("SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{}
+	if action == "/plan" {
+		body = reviewedPlan(t, f.h, f.project.ID)
 	}
 	results := make(chan int, n)
 	for range n {
 		go func() {
-			res := client.DoRaw("POST", f.path+action, map[string]string{}, nil)
+			res := client.DoRaw("POST", f.path+action, body, nil)
 			_ = res.Body.Close()
 			results <- res.StatusCode
 		}()
@@ -1629,7 +1668,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	})
 	t.Run("itemChangedWhileWaiting", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET attempt_count=3 WHERE project_id=$1 AND seq=1`, f.project.ID)
 			before = planState(t, h)
 		})
@@ -1639,7 +1678,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	})
 	t.Run("sourceChangedWhileWaiting", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version_id=$1,previous_version=$2 WHERE environment_id=$3 AND target_key='lab-a'`, f.versions[1].ID, f.versions[1].Version, h.EnvID)
 			before = planState(t, h)
 		})
@@ -1681,7 +1720,7 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 		t.Fatal("changed removal source was accepted", codes)
 	}
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE environment_id=$2 AND target_key='lab-b'`, f.versions[2].ID, h.EnvID)
-	plan := f.plan(t, "/plan")
+	plan := f.plan(t)
 	if it := findPlanItem(t, plan.Items, "lab", "lab-b"); it.Action != workflow.ActionRemove || it.ScriptName != "remove-lab" || it.ToVersionID != f.versions[2].ID {
 		t.Fatal("removal script did not bind live version")
 	}
@@ -1691,37 +1730,66 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 // A stopped project can still own a live execution or verification. Replan
 // must keep its only binding until the last outstanding result is known.
 func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
-	for _, action := range []string{"replan", "start"} {
-		t.Run(action, func(t *testing.T) {
+	for _, action := range []string{"/plan", "/actions/retry"} {
+		t.Run(strings.TrimPrefix(action, "/"), func(t *testing.T) {
 			f := newPlanRegistry(t, false)
 			h := f.h
 			id := f.failedRun(t)
+			refused := func() {
+				t.Helper()
+				var body map[string]any
+				if action == "/plan" {
+					body = reviewedPlan(t, h, f.project.ID)
+				}
+				f.expectRollback(t, action, body, 409)
+			}
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1`, f.project.ID)
 			planExec(t, h.DB, `UPDATE exec_runs SET status='unconfirmed' WHERE id=$1`, id)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
 			planExec(t, h.DB, `UPDATE exec_runs SET status='failed' WHERE id=$1`, id)
+			planExec(t, h.DB, `UPDATE exec_targets SET status='unconfirmed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE project_id=$1`, f.project.ID)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
+			planExec(t, h.DB, `UPDATE exec_targets SET status='failed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id='prior-verify' WHERE id=$1`, f.project.ID)
-			f.expectRollback(t, "/actions/"+action, nil, 409)
+			refused()
 			planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled' WHERE id='prior-verify'`)
 			switch action {
-			case "start":
-				h.API("POST", f.path+"/actions/start", map[string]any{}, 202, nil)
-			case "replan":
-				f.plan(t, "/actions/replan")
+			case "/actions/retry":
+				h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": true}, 202, nil)
+			case "/plan":
+				f.plan(t)
 			}
 			var v, r string
-			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "start" && r == "" {
+			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "/actions/retry" && r == "" {
 				t.Errorf("old run still bound: run=%s verify=%s err=%v", r, v, err)
 			}
 		})
 	}
 }
 
-func TestDeliveryRestartProbePostgres(t *testing.T) {
+func TestDeliveryResumeOnlyByRetryPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	id := f.failedRun(t)
+	for _, state := range []string{workflow.StatusFailed, workflow.StatusStopped} {
+		planExec(t, f.h.DB, `UPDATE delivery_v2_projects SET status=$2 WHERE id=$1`, f.project.ID, state)
+		var got workflow.Project
+		f.h.API("GET", f.path, nil, 200, &got)
+		if slices.Contains(got.AllowedActions, "start") || !slices.Contains(got.AllowedActions, "retry") {
+			t.Errorf("%s recovery choices: %v", state, got.AllowedActions)
+		}
+		f.expectRollback(t, "/actions/start", nil, 409)
+	}
+	var dispatched workflow.Project
+	f.h.API("POST", f.path+"/actions/retry", map[string]any{"maxConcurrency": 2, "batchSize": 1}, 202, &dispatched)
+	if dispatched.ExecutionRunID == id || dispatched.ExecutionRunID == "" || dispatched.ParamSnapshotID == "" {
+		t.Fatal("changed strategy needs a new run with a frozen snapshot")
+	}
+}
+
+func TestDeliveryRetryUpdatedPolicyProbePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
 	id := f.failedRun(t)
@@ -1735,9 +1803,9 @@ func TestDeliveryRestartProbePostgres(t *testing.T) {
 	defer reg.MustRegister(original)
 	planExec(t, h.DB, `UPDATE exec_targets SET external_ref='running' WHERE run_id=$1 AND step_id IN
  (SELECT id FROM exec_steps WHERE run_id=$1 AND executor_type='script')`, id)
-	f.expectRollback(t, "/actions/start", nil, 409)
+	f.expectRollback(t, "/actions/retry", map[string]any{"batchSize": 1}, 409)
 	if !probe.seen {
-		t.Error("restart did not probe previous jobs")
+		t.Error("retry with a new strategy did not probe previous jobs")
 	}
 }
 
@@ -1754,16 +1822,15 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 		checked = hosts
 		return errors.New("主机所在环境已经改变")
 	}
-	for _, cmd := range []string{"start", "retry", "latest"} {
+	for _, cmd := range []string{"retry", "latest", "strategy"} {
 		t.Run(cmd, func(t *testing.T) {
 			checked = nil
 			before := planState(t, h)
-			var err error
-			if cmd == "start" {
-				_, err = service.StartExecution(t.Context(), h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
-			} else {
-				_, err = service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"})
+			ov := workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"}
+			if cmd == "strategy" {
+				ov.OverallTimeoutSeconds = 600
 			}
+			_, err := service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(iam.FirstAdminID), ov)
 			var gate *workflow.GateError
 			if !errors.As(err, &gate) || gate.Status != 422 || len(checked) != 1 || checked[0] != first.PlanItems[0].TargetKey || before != planState(t, h) {
 				t.Errorf("target gate: checked=%v err=%v changed=%t", checked, err, before != planState(t, h))
@@ -1815,7 +1882,7 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 			defer planExec(t, h.DB, `UPDATE delivery_live_inventory SET target_kind='host',version=$1,previous_version=$2,previous_version_id=$3,version_id=$4
  WHERE target_key='cluster,64'`, f.versions[2].Version, f.versions[0].Version, f.versions[0].ID, f.versions[2].ID)
 			var before string
-			codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+			codes := f.behindWriter(t, h, "/plan", 1, func() {
 				planExec(t, h.DB, "UPDATE delivery_live_inventory SET "+tc.change+" WHERE target_key='cluster,64'")
 				before = planState(t, h)
 			})
@@ -1826,7 +1893,7 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	}
 	t.Run("missing", func(t *testing.T) {
 		var before string
-		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+		codes := f.behindWriter(t, h, "/plan", 1, func() {
 			planExec(t, h.DB, "DELETE FROM delivery_live_inventory WHERE target_key='cluster,64'")
 			before = planState(t, h)
 		})

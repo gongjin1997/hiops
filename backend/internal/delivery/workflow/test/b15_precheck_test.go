@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,41 +22,34 @@ import (
 //     re-running precheck allows execution to start;
 //  2. Backdating precheck created_at to 25 hours ago causes StartExecution to be rejected with "precheck_expired";
 //  3. Waiving node_online is allowed (D-05), and fake host_resources / exec_channel checks are gone;
-//  4. A product version declaring connections=[{name:"orders-db", urlParam:"ORDERS_PG_URL", ...}] (no DB_* params!)
+//  4. One registered connection, orders-db,
 //     succeeds end-to-end across precheck, sqlTool execution, and serviceCheck verification.
 func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "orders-db")
 
 	art := "orders-app-1.0.0\n"
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
 	sqlBody := "CREATE TABLE IF NOT EXISTS b15_orders (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b15_orders(id, tag) VALUES(1, 'orders-db-ok') ON CONFLICT DO NOTHING;\n"
 
-	// Manifest declares custom connection "orders-db" with NON-DB_* parameter names!
-	rel := writeManifestFixture(t, h.KitRoot, "b15/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b15/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b15-orders",
 		"name":          "自定义连接预检测试",
 		"version":       "1.0.0",
 		"connections": []map[string]any{
 			{
-				"name":          "orders-db",
-				"type":          "postgres",
-				"urlParam":      "ORDERS_PG_URL",
-				"userParam":     "ORDERS_PG_USER",
-				"passwordParam": "ORDERS_PG_PASS",
+				"name": "orders-db",
+				"type": "postgres",
 			},
 		},
 		"artifactory": []map[string]any{
-			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "orders-app", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "orders-app", "version": "1.0.0", "path": "app.conf", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 		"parameters": []map[string]any{
-			{"key": "ORDERS_PG_URL", "scope": "environment", "type": "string", "required": true},
-			{"key": "ORDERS_PG_USER", "scope": "environment", "type": "string", "required": true},
-			{"key": "ORDERS_PG_PASS", "scope": "environment", "type": "string", "required": true, "sensitive": true},
 			{"key": "ORDERS_TAG", "scope": "environment", "type": "string", "required": false, "defaultValue": "alpha"},
 		},
 		"services": []map[string]any{
@@ -66,37 +57,36 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 				"name":                 "orders-db-svc",
 				"app":                  "b15-orders",
 				"tier":                 "M1",
-				"deployMode":           "template",
 				"connection":           "orders-db",
-				"sqlFile":              "/init.sql",
+				"sqlFile":              "init.sql",
 				"sqlVersion":           "orders-1.0.0",
 				"defaultReplicas":      1,
 				"deployTimeoutSeconds": 120,
 				"checks": []map[string]any{
-					{"name": "orders-db-ping", "kind": "tcp", "execution": "platform", "target": "${ORDERS_PG_URL}", "timeoutSeconds": 10},
+					{"name": "orders-db-ping", "kind": "connection", "execution": "platform", "timeoutSeconds": 10},
 				},
 			},
 			{
 				"name":                 "orders-app",
 				"app":                  "b15-orders",
 				"tier":                 "M2",
-				"deployMode":           "release",
+				"deployMode":           "host",
 				"artifactRefs":         []string{"a-app"},
 				"defaultReplicas":      1,
 				"deployTimeoutSeconds": 120,
 			},
 		},
 		"scripts": []map[string]any{
-			{"name": "b15-app-inst", "service": "orders-app", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+			{"name": "b15-app-inst", "service": "orders-app", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
 	}, map[string]string{
-		"/app.conf": art,
-		"/init.sql": sqlBody,
-		"/run.sh":   sc,
+		"app.conf": art,
+		"init.sql": sqlBody,
+		"run.sh":   sc,
 	})
 
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	if len(pv.Connections) != 1 || pv.Connections[0].Name != "orders-db" {
 		t.Fatalf("expected 1 manifest connection 'orders-db', got %+v", pv.Connections)
 	}
@@ -108,9 +98,6 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 			{"serviceName": "orders-app", "hosts": []string{"offline-ghost"}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
-			{"key": "ORDERS_PG_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "ORDERS_PG_USER", "scope": "environment", "value": pgUser},
-			{"key": "ORDERS_PG_PASS", "scope": "environment", "value": pgPass, "sensitive": true},
 			{"key": "ORDERS_TAG", "scope": "environment", "value": "alpha"},
 		},
 	}, http.StatusOK, nil)
@@ -209,7 +196,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settled := waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if settled.Status != workflow.StatusPendingAcceptance {
+	if settled.Status != workflow.StatusPendingVerification {
 		t.Fatalf("B15 Case 4: expected deploy with orders-db connection to succeed, got status=%s items=%+v", settled.Status, settled.PlanItems)
 	}
 	var cnt int
@@ -217,7 +204,6 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 		t.Fatalf("B15 Case 4: expected sqlTool to insert row via orders-db connection, got %d err=%v", cnt, err)
 	}
 
-	// VerifyProject executes the DB tcp/ping check using ORDERS_PG_URL + ORDERS_PG_USER + ORDERS_PG_PASS!
 	verified := verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	if verified.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B15 Case 4: expected verify with orders-db connection to pass, got status=%s items=%+v", verified.Status, verified.PlanItems)
@@ -276,21 +262,21 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 		"version":       "1.0.0",
 		"name":          "B15 审计测试",
 		"services": []map[string]any{
-			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
+			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
 		},
 		"scripts": []map[string]any{
-			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sha256Hex(sc)},
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sampleproduct.Checksum(sc)},
 		},
 		"artifactory": []map[string]any{
-			{"id": "art-app", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "artifacts/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "art-app", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "artifacts/app.bin", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art)},
 		},
 	}
-	rel := writeManifestFixture(t, h.KitRoot, "b15-audit-1.0.0", manifest, map[string]string{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b15-audit-1.0.0", manifest, map[string]string{
 		"scripts/install.sh": sc,
 		"artifacts/app.bin":  art,
 	})
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b15-audit-prod", "versionId": pv.ID,
 		"bindings": []map[string]any{
@@ -336,15 +322,15 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	src := "CREATE TABLE d26_product(n int); INSERT INTO d26_product VALUES(42);"
-	rel := writeManifestFixture(t, h.KitRoot, "d26/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "d26/1.0.0", map[string]any{
 		"formatVersion": 2, "product": "d26", "version": "1.0.0", "name": "名称连接",
 		"connections": []map[string]string{{"name": "业务库", "type": "postgres"}, {"name": "报表库"}},
-		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "/mig.sql", "checksum_sha256": sha256Hex(src), "size": len(src)}},
-		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "deployMode": "template", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": "d26-init",
+		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "mig.sql", "checksum_sha256": sampleproduct.Checksum(src), "size": len(src)}},
+		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "mig.sql", "sqlVersion": "d26-init",
 			"checks": []map[string]any{{"name": "业务连通", "kind": "connection", "execution": "platform", "timeoutSeconds": 5}}}},
-	}, map[string]string{"/mig.sql": src})
+	}, map[string]string{"mig.sql": src})
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": rel}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"sourcePath": rel}, 201, &pv)
 	if len(pv.Connections) != 2 {
 		t.Fatal("missing declarations")
 	}
@@ -372,11 +358,11 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		}
 		return check
 	}
-	registerProductConnection(t, h, "main", "业务库")
+	h.RegisterProductConnection("main", "业务库")
 	probe(2)
-	in, id, schema := registerProductConnection(t, h, h.EnvID, "业务库")
+	in, id, schema := h.RegisterProductConnection(h.EnvID, "业务库")
 	probe(1)
-	_, _, other := registerProductConnection(t, h, h.EnvID, "报表库")
+	_, _, other := h.RegisterProductConnection(h.EnvID, "报表库")
 	ok := probe(0)
 	single := base + "/database-connections/" + id
 	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
@@ -398,8 +384,31 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		t.Fatal("unexpected code", conflict.Error.Code)
 	}
 	probe(0)
-	h.API("POST", projectPath+"/actions/start", map[string]any{}, 202, nil)
-	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingAcceptance {
+	started := runRegressionAction(t, h, project.ID, "start", map[string]any{})
+	// A user can edit a registration after the project commits but before
+	// the scheduler picks up the first step. Neither destination may change.
+	in.Revision = 2
+	in.Settings[1].Value = other
+	h.API("PUT", single, in, 200, nil)
+	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusFailed {
+		t.Fatal("registration change after admission", p.Status)
+	}
+	var untouched bool
+	if err := h.DB.QueryRow(`SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NULL`, schema+".d26_product", other+".d26_product").Scan(&untouched); err != nil || !untouched {
+		t.Fatal("queued SQL ran against a changed registration", err)
+	}
+	h.API("POST", projectPath+"/actions/retry", map[string]any{}, 422, nil)
+	in.Revision = 3
+	in.Settings[1].Value = schema
+	h.API("PUT", single, in, 200, nil)
+	probe(0)
+	retried := runRegressionAction(t, h, project.ID, "retry", map[string]any{})
+	if retried.ExecutionRunID == started.ExecutionRunID {
+		t.Fatal("changed registration must freeze a new run")
+	}
+	h.API("POST", single+"/test", map[string]int{"revision": 4}, 200, nil)
+	h.RegisterProductConnection(h.EnvID, "其他产品")
+	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingVerification {
 		t.Fatal("named SQL execution failed", p.Status)
 	}
 	var n int
@@ -410,11 +419,11 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	if verified.Status != workflow.StatusPendingAcceptance || len(verified.PlanItems) != 1 || verified.PlanItems[0].CheckStatus != "passed" {
 		t.Fatal("verification failed", verified.Status)
 	}
-	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; fresh start 202, one row on selected schema, service check passed")
+	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; stale registration rejected at dispatch, reprobe and retry created a new run, one row on selected schema, service check passed")
 }
 
 // TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres verifies that terminal read-only
-// projects (accepted / abandoned) NEVER regress historical prepare/precheck steps back to active
+// projects (accepted / abandoned) NEVER regress historical planning/precheck steps back to active
 // or blocked when a precheck expires (>24h) or site params change later, while active pre-execution
 // plans on the same version remain strictly blocked by precheck expiry.
 func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) {
@@ -424,7 +433,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 
 	art := "scale-artifact\n"
 	sc := "#!/bin/sh\nset -eu\necho scale-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "term-freeze/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "term-freeze/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "term-freeze-prod",
 		"version":       "1.0.0",
@@ -433,7 +442,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 			"key": "CLUSTER_REGION", "scope": "environment", "type": "string", "required": true,
 		}},
 		"services": []map[string]any{{
-			"name": "cache-node", "app": "term-freeze-prod", "tier": "M2", "deployMode": "release",
+			"name": "cache-node", "app": "term-freeze-prod", "tier": "M2", "deployMode": "host",
 			"artifactRefs": []string{"art-cache"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 			"checks": []map[string]any{{
@@ -443,16 +452,16 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}},
 		"scripts": []map[string]any{{
 			"name": "cache-install", "service": "cache-node", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(sc),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(sc),
 		}},
 		"artifactory": []map[string]any{{
 			"id": "art-cache", "type": "package", "name": "cache.tgz", "service_name": "cache-node",
-			"version": "1.0.0", "path": "/cache.tgz", "checksum_sha256": sha256Hex(art), "size": len(art),
+			"version": "1.0.0", "path": "cache.tgz", "checksum_sha256": sampleproduct.Checksum(art), "size": len(art),
 		}},
-	}, map[string]string{"/cache.tgz": art, "/install.sh": sc})
+	}, map[string]string{"cache.tgz": art, "install.sh": sc})
 
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	base := "/api/v1/environments/" + h.EnvID
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "term-freeze-prod", "versionId": pv.ID,
@@ -517,22 +526,13 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}
 	}
 
-	// Active pre-execution project STILL shows blocked precheck ("超过有效期") and active prepare!
+	// A stale precheck blocks the second stage. The stored scope and targets remain valid.
 	var gotActive workflow.Project
 	h.API(http.MethodGet, base+"/delivery/projects/"+activeProj.ID, nil, http.StatusOK, &gotActive)
-	var activePrepare, activePrecheck *workflow.StepNode
-	walkNodes(gotActive.StepTree, func(n workflow.StepNode) {
-		cp := n
-		if n.Key == "prepare" {
-			activePrepare = &cp
-		}
-		if n.Key == "precheck" {
-			activePrecheck = &cp
-		}
-	})
-	if activePrepare == nil || activePrecheck == nil || activePrepare.GateSatisfied ||
-		activePrecheck.Status != workflow.StepStatusBlocked || !strings.Contains(activePrecheck.GateReason, "超过有效期") {
-		t.Fatalf("active project must remain blocked with expiry reason after 25h: prepare=%+v precheck=%+v", activePrepare, activePrecheck)
+	activePrecheck := projectStep(t, gotActive.StepTree, "precheck")
+	planning := projectStep(t, gotActive.StepTree, "site_plan_params")
+	if !planning.GateSatisfied || activePrecheck.GateSatisfied || activePrecheck.Status != workflow.StepStatusBlocked || !strings.Contains(activePrecheck.GateReason, "超过有效期") {
+		t.Fatalf("unexpected expiry: planning=%+v precheck=%+v", planning, activePrecheck)
 	}
 
 	// Also mutate site plan (changing binding & deleting parameter) to verify later drift never regresses terminal projects either.
@@ -556,33 +556,17 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}
 	})
 
-	// Abandoned frozen project: prepare/precheck stay done, ZERO active steps, ZERO precheck-expired regression!
+	// Abandoned frozen project: planning/precheck stay done, ZERO active steps, ZERO precheck-expired regression!
 	var gotAbandoned workflow.Project
 	h.API(http.MethodGet, base+"/delivery/projects/"+abandonedProj.ID, nil, http.StatusOK, &gotAbandoned)
 	walkNodes(gotAbandoned.StepTree, func(n workflow.StepNode) {
 		if n.Status == workflow.StepStatusActive || strings.Contains(n.GateReason, "超过有效期") {
 			t.Fatalf("abandoned project step %q must not be active or precheck-expired: %+v", n.Key, n)
 		}
-		if (n.Key == "prepare" || n.Key == "precheck" || n.Key == "site_plan_params") && n.Status != workflow.StepStatusDone {
+		if (n.Key == "precheck" || n.Key == "site_plan_params") && n.Status != workflow.StepStatusDone {
 			t.Fatalf("abandoned frozen project historical step %q expected done, got %+v", n.Key, n)
 		}
 	})
-}
-
-func registerProductConnection(t *testing.T, h *sampleproduct.ClusterHarness, env, name string) (dbconn.DatabaseConnectionInput, string, string) {
-	t.Helper()
-	jdbc, user, pw, schema := h.PGTargetSchema()
-	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
-	if err != nil || u.Hostname() != "127.0.0.1" {
-		t.Fatal("private PostgreSQL required")
-	}
-	port, _ := strconv.Atoi(u.Port())
-	in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
-		Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
-	}}
-	var d dbconn.DatabaseConnectionDetail
-	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
-	return in, d.ID, schema
 }
 
 func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
@@ -595,10 +579,10 @@ func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
  VALUES('v','shop','1','ready',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
 		t.Fatal(err)
 	}
-	_, primary, _ := registerProductConnection(t, h, h.EnvID, "sales")
-	_, backup, _ := registerProductConnection(t, h, h.EnvID, "backup")
-	_, unused, _ := registerProductConnection(t, h, h.EnvID, "admin")
-	_, other, _ := registerProductConnection(t, h, "main", "sales")
+	_, primary, _ := h.RegisterProductConnection(h.EnvID, "sales")
+	_, backup, _ := h.RegisterProductConnection(h.EnvID, "backup")
+	_, unused, _ := h.RegisterProductConnection(h.EnvID, "admin")
+	_, other, _ := h.RegisterProductConnection("main", "sales")
 
 	type outcome struct {
 		run site.PrecheckRun

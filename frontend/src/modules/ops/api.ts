@@ -1,21 +1,22 @@
 // 运维作业分组 API 与 React Query 封装（直连 /api/v1/environments/{env}/{ops/*,executions*,artifacts*}）。
 import { useQuery } from '@tanstack/react-query'
 import type {
-  AccountCandidateListResponse,
   CatalogArtifact as SoftwareArtifact,
   CatalogArtifactList,
   CheckRun,
   ExecutionAccountPage,
   ExecutionAccountView,
-  ExecutionRecordDetail,
+  JobRecordDetail,
   ExecutionRecordPage,
   FileCollectRequest,
   FileDispatchRequest,
   OpsCommandRequest,
   OpsScriptPrecheckRequest,
+  OpsScriptRevokeRequest,
   Run as KernelRun,
   ScriptPrecheckResult,
-  ScriptRecord as OpsScript,
+  ScriptRecord,
+  ScriptSummary as OpsScript,
   Step as KernelRunStep,
   Target as KernelRunTarget,
 } from '@/api/schema'
@@ -25,13 +26,12 @@ import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
 import type { ListState } from '@/lib/list'
-import { validRunId, type RecordType } from '@/lib/executions/links'
+import { validRunId } from '@/lib/executions/links'
 import { detailInterval, listInterval } from '@/lib/executions/state'
 
 export const opsKeys = {
   executions: (env: string) => [env, 'ops', 'executions'] as const,
   execution: (env: string, id: string) => [env, 'ops', 'execution', id] as const,
-  scripts: (env: string) => [env, 'ops', 'scripts'] as const,
   accounts: (env: string) => [env, 'ops', 'accounts'] as const,
 }
 
@@ -106,7 +106,7 @@ export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: s
     refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
   })
 
-type RunResources = { 'check-runs': CheckRun; executions: KernelRun }
+type RunResources = { 'check-runs': CheckRun; executions: KernelRun; 'ops/jobs': JobRecordDetail }
 
 async function readRun<K extends keyof RunResources>(
   env: string,
@@ -115,7 +115,12 @@ async function readRun<K extends keyof RunResources>(
   signal: AbortSignal,
 ) {
   const run = await api.get<RunResources[K]>(envApi(env, `/${resource}/${enc(id)}`), { signal })
-  if (run?.id !== id || run.envId !== env) throw new Error(msg.ops.runs.mismatch)
+  if (
+    run?.id !== id ||
+    run.envId !== env ||
+    (resource === 'ops/jobs' && (!('type' in run) || run.type !== 'ops_job'))
+  )
+    throw new Error(msg.ops.runs.mismatch)
   return run
 }
 
@@ -127,18 +132,12 @@ export function useCheckDetail(env: string, id: string) {
   })
 }
 
-export function useRecordDetail(env: string, type: RecordType, id: string) {
+export function useJobRecord(env: string, id: string) {
   return useQuery({
-    queryKey: [env, 'ops', 'record', type, id],
+    queryKey: [env, 'ops', 'job', id],
     staleTime: 0,
-    queryFn: async ({ signal }) => {
-      const record = await api.get<ExecutionRecordDetail>(
-        envApi(env, `/executions/${type}/${enc(id)}`),
-        { signal },
-      )
-      if (record?.id !== id || record.type !== type) throw new Error(msg.ops.runs.mismatch)
-      return record
-    },
+    queryFn: ({ signal }) => readRun(env, 'ops/jobs', id, signal),
+    refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
 }
 
@@ -169,18 +168,10 @@ export const executeKernelAction = (
 
 export type { OpsScript }
 
-export interface OpsScriptInput {
-  scriptName: string
-  scriptDesc: string
-  type: string
-  content: string
-  executeUser: string
-  grade: string
-  paramRules: Record<string, string>
-}
-
-export const revokeOpsScript = (env: string, id: string, comment = '') =>
-  api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment })
+export const revokeOpsScript = (env: string, { id, revision }: OpsScript) =>
+  api.post<ScriptRecord>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), {
+    revision,
+  } satisfies OpsScriptRevokeRequest)
 
 export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =>
   api.post<ScriptPrecheckResult>(envApi(env, '/ops/scripts/precheck'), body)
@@ -200,14 +191,6 @@ export const softwareDownloadUrl = (env: string, id: string) =>
   apiUrl(envApi(env, `/artifacts/${enc(id)}/download`))
 
 // ───────────── 执行账号 ─────────────
-
-// 候选 id 是执行用户名。账号管理列表的 id 是记录主键，不能混用。
-export function readAccountCandidates(env: string, q: string, cursor: string, signal: AbortSignal) {
-  return api.get<AccountCandidateListResponse>(envApi(env, '/ops/accounts/candidates'), {
-    query: { q, limit: 20, cursor },
-    signal,
-  })
-}
 
 export type ExecutionAccount = Required<
   Pick<ExecutionAccountView, 'id' | 'envId' | 'name' | 'username' | 'updatedAt'>

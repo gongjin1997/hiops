@@ -23,8 +23,7 @@ import (
 //   - 1-byte artifact tamper rejected immediately
 //   - Enforce the 10 GiB single-artifact limit before copying data
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
-//   - Import succeeds even when scripts are unapproved; upgrading 1.0.0 -> 1.1.0 reuses 3 unchanged
-//     scripts automatically and only requires approving the 1 changed script (问题 36)
+//   - Explicit script registration reuses unchanged scripts in the same environment.
 func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -54,7 +53,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":      "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, map[string]string{httpx.IdempotencyKeyHeader: "pv-overcap-1"})
 	message, err := io.ReadAll(overCapResp.Body)
@@ -69,7 +68,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	// 2. Import 1.0.0 with Ed25519 signature -> succeeds EVEN BEFORE any script is approved!
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath":  "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":       "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &v100)
@@ -79,7 +78,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 
 	// Duplicate import of same immutable version rejected!
 	dupResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, nil)
 	_ = dupResp.Body.Close()
 	if dupResp.StatusCode == http.StatusCreated {
@@ -98,7 +97,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 	tamperResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":      "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, nil)
 	_ = tamperResp.Body.Close()
@@ -111,7 +110,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath":  "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":       "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &v110)
@@ -151,28 +150,20 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatalf("diff added params = %v, want [ORDER_RATE_LIMIT]", addedParams)
 	}
 
-	// 5. Z5: Version scripts auto-register on import with SHA-256 + B01 param_rules and audit script.register.from_version!
-	// Both v1.0.0 and v1.1.0 scripts are already registered automatically upon import (zero approval action).
-	var sc100 version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts", nil, http.StatusOK, &sc100)
-	if !sc100.AllApproved || sc100.ApprovedCount != 4 || sc100.PendingCount != 0 {
-		t.Fatalf("Z5: expected all 4 v1.0.0 scripts auto-registered on import, got %+v", sc100)
-	}
-	var sc110 version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
-	if !sc110.AllApproved || sc110.ApprovedCount != 4 || sc110.PendingCount != 0 {
-		t.Fatalf("Z5: expected all 4 v1.1.0 scripts auto-registered on import (3 reused + 1 new), got %+v", sc110)
+	// Environment enrollment is explicit and reuses the unchanged scripts.
+	assertNoRegistration(t, h, v100)
+	assertNoRegistration(t, h, v110)
+	for i, pv := range []version.ProductVersion{v100, v110} {
+		var scripts version.VersionScriptsView
+		h.API(http.MethodPost, n06Scripts(h.EnvID, pv.ID)+"/register", nil, http.StatusOK, &scripts)
+		if !scripts.AllApproved || scripts.ApprovedCount != 4 || scripts.PendingCount != 0 || scripts.ReusedCount != i*3 {
+			t.Fatalf("unexpected script registration for %s: %+v", pv.Version, scripts)
+		}
 	}
 	// Verify script.register.from_version audit recorded for the environment.
 	var regAuditCount int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAuditCount); err != nil || regAuditCount < 2 {
 		t.Fatalf("Z5: expected >=2 script.register.from_version audit records, got count=%d err=%v", regAuditCount, err)
-	}
-	// Legacy /scripts/approve endpoint must be removed (404); /scripts/register is idempotent.
-	oldApprove := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{}, nil)
-	_ = oldApprove.Body.Close()
-	if oldApprove.StatusCode != http.StatusNotFound {
-		t.Fatalf("Z5: expected retired /scripts/approve to return 404, got %d", oldApprove.StatusCode)
 	}
 	var sc110Reg version.VersionScriptsView
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/register", map[string]any{}, http.StatusOK, &sc110Reg)
@@ -195,7 +186,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
 	var reg version.RegisteredArtifacts
@@ -244,7 +235,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 			"formatVersion": 2,
 			"product": "d4-erp",
 			"version": "1.0.0",
-			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"pkg.tgz","checksum_sha256":"` + sha + `"}],
 			"services": ` + servicesJSON + `
 		}`)
 	}
@@ -303,11 +294,11 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 		"formatVersion": 2,
 		"product": "b03-dup",
 		"version": "1.0.0",
-		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
-		"services": [{"name":"auth-svc","tier":"M2","deployMode":"release","artifactRefs":["a1"]}],
+		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"pkg.tgz","checksum_sha256":"` + sha + `"}],
+		"services": [{"name":"auth-svc","tier":"M2","deployMode":"host","artifactRefs":["a1"]}],
 		"scripts": [
-			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"/s1.sh","sha256":"` + sha + `"},
-			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"/s2.sh","sha256":"` + sha + `"}
+			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"s1.sh","sha256":"` + sha + `"},
+			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"s2.sh","sha256":"` + sha + `"}
 		]
 	}`)
 	if _, _, _, err := version.ParseAndValidateManifestV2(dupRaw, nil, false); err == nil || !strings.Contains(err.Error(), "最多一个脚本") {
@@ -345,7 +336,7 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 func TestScriptForPlanOrderPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
  ('z1','local','install-z','z','install',repeat('a',64)),
  ('h1','local','install-h','主机','install',repeat('b',64)),
  ('a1','local','install-a','a','install',repeat('c',64)),
@@ -397,4 +388,40 @@ func TestServiceOrderMergedVersions(t *testing.T) {
 			t.Errorf("order of independent services (reverse=%v): %v", reverse, err)
 		}
 	}
+}
+
+func TestVersionSourceLimitsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "demo", map[string]any{
+		"formatVersion": 2, "product": "demo", "version": "v1",
+		"services": []map[string]any{{"name": "web", "containerManifest": "web.yaml"}},
+		"scripts":  []map[string]string{{"name": "install", "service": "web", "type": "shell", "path": "start.sh", "sha256": sampleproduct.Checksum("exit 0")}},
+	}, map[string]string{"web.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n", "start.sh": "exit 0"})
+	for _, tc := range []struct {
+		name, limit string
+		size        int64
+	}{
+		{"manifest-v2.json", "8192 KiB", 8<<20 + 1},
+		{"web.yaml", "8192 KiB", 8<<20 + 1},
+		{"start.sh", "64 KiB", 64<<10 + 1},
+	} {
+		path := filepath.Join(h.KitRoot, "demo", tc.name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Truncate(path, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, nil)
+		msg, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), tc.limit) || !strings.Contains(string(msg), tc.name) {
+			t.Fatalf("missing file limit for %q: HTTP %d, %s", tc.name, resp.StatusCode, msg)
+		}
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.API(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, 201, nil)
 }

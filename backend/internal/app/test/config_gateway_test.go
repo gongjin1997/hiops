@@ -39,7 +39,6 @@ func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
-	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "read")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
@@ -91,20 +90,20 @@ func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 	}
 
 	// Published release artifact is immutable in DB trigger and via API.
-	if _, err := envDB.Exec(`UPDATE software_artifacts SET name='tampered' WHERE id=$1`, relArtID); err == nil {
+	if _, err := s.DB.Exec(`UPDATE software_artifacts SET name='tampered' WHERE id=$1`, relArtID); err == nil {
 		t.Fatal("expected UPDATE on published release artifact to be rejected by immutability trigger")
 	}
-	if _, err := envDB.Exec(`DELETE FROM software_artifacts WHERE id=$1`, relArtID); err == nil {
+	if _, err := s.DB.Exec(`DELETE FROM software_artifacts WHERE id=$1`, relArtID); err == nil {
 		t.Fatal("expected DELETE on published release artifact to be rejected by immutability trigger")
 	}
 
-	// Sibling environment isolation: release artifact in sibling env lives in its own schema.
+	// The same artifact coordinates can be owned by different environments.
 	otherEnv := createProjectionEnvironment(t, h, admin, "制品隔离测试环境")
 	otherArt := uploadReleaseArtifact(otherEnv, "billing-api", "2.1.0", "other.sh", []byte("sibling-bytes"))
 	otherArtID := otherArt["id"].(string)
 	var mainSeesOther int
-	if err := envDB.QueryRow(`SELECT count(*) FROM software_artifacts WHERE id=$1`, otherArtID).Scan(&mainSeesOther); err != nil || mainSeesOther != 0 {
-		t.Fatalf("sibling env artifact leaked into main schema: count=%d err=%v", mainSeesOther, err)
+	if err := s.DB.QueryRow(`SELECT count(*) FROM software_artifacts WHERE environment_id='main' AND id=$1`, otherArtID).Scan(&mainSeesOther); err != nil || mainSeesOther != 0 {
+		t.Fatalf("sibling env artifact leaked into main: count=%d err=%v", mainSeesOther, err)
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/"+otherEnv+"/artifacts/"+otherArtID+"/download", nil, viewerCookie, 404, nil)
 	otherDL := identityRequest(t, h, "GET", "/api/v1/environments/"+otherEnv+"/artifacts/"+otherArtID+"/download", nil, admin, 200, nil)
@@ -125,8 +124,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -147,13 +145,13 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	}
 	var encoding string
 	var storedConfig []byte
-	if err := envDB.QueryRow(`SELECT content_encoding,contents FROM config_file_revisions WHERE version_id=$1`, cfgVersionID).Scan(&encoding, &storedConfig); err != nil {
+	if err := s.DB.QueryRow(`SELECT content_encoding,contents FROM config_file_revisions WHERE version_id=$1`, cfgVersionID).Scan(&encoding, &storedConfig); err != nil {
 		t.Fatal(err)
 	}
 	if encoding != "sealed" || strings.Contains(string(storedConfig), "db_pool=32") {
 		t.Fatal("配置文件修订应使用环境密钥加密保存")
 	}
-	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
+	if _, err := s.DB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
 
@@ -163,7 +161,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p407-art", Env: "main", Name: "pay-app", Version: "1.0.0", Filename: "pay.sh", Content: body})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p407-art", Env: "main", Name: "pay-app", Version: "1.0.0", Filename: "pay.sh", Content: body})
 
 	// 3a. Create release referencing the release config revision.
 	var rel1 map[string]any
@@ -177,28 +175,27 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	// 绑定应用的加密配置必须使用该应用，其他环境不能按版本号读取。
 	const appCfgVersionID = "p407-pay-v1"
-	sealedCfg, err := keyring.SealCredential(credKey, "config/p407-pay", "server.port=9090\npay.mode=live\n")
+	sealedCfg, err := keyring.SealCredential(credKey, "config/main/p407-pay", "server.port=9090\npay.mode=live\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('p407-pay','pay-app','application.properties',1)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','p407-pay','pay-app','application.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-pay',1,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents) VALUES('main','p407-pay',1,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
 		t.Fatal(err)
 	}
 
-	outside := testkit.AddEnvironment(t, db, "outside")
+	testkit.AddEnvironment(t, db, "outside")
 	for _, seed := range []struct {
-		db                    *sql.DB
-		id, application, name string
+		env, id, application, name string
 	}{
-		{outside, "other-env", "pay-app", "application.properties"}, {envDB, "other-app", "other", "unrelated.properties"},
+		{"outside", "other-env", "pay-app", "application.properties"}, {"main", "other-app", "other", "unrelated.properties"},
 	} {
-		if _, err := seed.db.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES($1,$2,$3,1)`, seed.id, seed.application, seed.name); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES($1,$2,$3,$4,1)`, seed.env, seed.id, seed.application, seed.name); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := seed.db.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES($1,1,$1||'-v1','other','utf8')`, seed.id); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES($1,$2,1,$2||'-v1','other','utf8')`, seed.env, seed.id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,8 +262,7 @@ func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -329,11 +325,11 @@ func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "parentCode": "script_risk_patterns", "code": "delivery_unrelated", "name": "交付无关项", "value": `echo\s+safe`,
 	}, admin, 201, nil)
-	tx, err := envDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, err := exec.ReadScriptRules(ctx, tx)
+	rules, err := exec.ReadScriptRules(ctx, tx, "main")
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +373,7 @@ func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 
 func TestDictionaryHierarchyByNamespacePostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
-	db := mainEnvDB(t, s)
+	db := s.DB
 	admin := loginProjectionUser(t, h, "admin")
 	const path = "/api/v1/environments/main/dictionaries"
 	add := func(ns, code, parent string) configcenter.UnifiedDictionaryItem {
@@ -511,13 +507,12 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 
 	// All upstreams are registered in the database through the API.
 	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
-	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. Verify unified schema: only the 4 target gateway tables exist, zero legacy tables remain.
 	for _, tbl := range []string{"gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters"} {
 		var exists bool
-		if err := envDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
+		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
 			t.Fatalf("expected unified table %s to exist: %v", tbl, err)
 		}
 	}
@@ -528,7 +523,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		"_p410_old_gateway_rules", "_p410_old_gateway_defaults", "_p410_old_gateway_counts", "_p410_old_gateway_calls",
 	} {
 		var exists bool
-		if err := envDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, dropped).Scan(&exists); err != nil || exists {
+		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, dropped).Scan(&exists); err != nil || exists {
 			t.Fatalf("expected old table %s to be dropped (exists=%v err=%v)", dropped, exists, err)
 		}
 	}
@@ -759,8 +754,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	api := httptest.NewServer(s.Handler(nil))
 	defer api.Close()
 	jar, _ := cookiejar.New(nil)
@@ -799,7 +793,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 		t.Fatal("redirect was followed")
 	}
 	var count, completed, ok, failed, rules int
-	e = envDB.QueryRow(`SELECT count(*),
+	e = s.DB.QueryRow(`SELECT count(*),
  count(*) FILTER (WHERE caller_id='initial-admin' AND ended_at>=created_at
   AND elapsed_ms=(extract(epoch FROM ended_at-created_at)*1000)::bigint),
  count(*) FILTER (WHERE rule_id=$1 AND request_path='/health' AND status=200 AND upstream_status=200 AND outcome='success'),
@@ -820,7 +814,7 @@ func TestGatewayQuotaWindowsPostgres(t *testing.T) {
 	defer up.Close()
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	db := mainEnvDB(t, s)
+	db := s.DB
 
 	// Choose a non-UTC site with time left in both windows, even near midnight.
 	var now time.Time
@@ -931,15 +925,10 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		return created
 	}
 	mainRule, blueRule, greenRule := saveRule("main"), saveRule(blue), saveRule(green)
-	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
-	for _, test := range []struct{ app, id, table string }{
-		{"main", mainRule.ID, mainSchema + ".gateway_rules"},
-		{blue, blueRule.ID, blueSchema + ".gateway_rules"},
-		{green, greenRule.ID, greenSchema + ".gateway_rules"},
-	} {
+	for _, test := range []struct{ app, id string }{{"main", mainRule.ID}, {blue, blueRule.ID}, {green, greenRule.ID}} {
 		var app string
-		if err := db.QueryRow("SELECT app_id FROM "+test.table+" WHERE rule_kind='api' AND id=$1", test.id).Scan(&app); err != nil || app != test.app {
-			t.Fatalf("%s app=%q, want %q: %v", test.table, app, test.app, err)
+		if err := db.QueryRow("SELECT app_id FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND id=$2", test.app, test.id).Scan(&app); err != nil || app != test.app {
+			t.Fatalf("rule %s app=%q, want %q: %v", test.id, app, test.app, err)
 		}
 	}
 	operator := grantProjectionUser(t, h, admin, blue, "gateway-operator", "operate")
@@ -952,9 +941,8 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
 	var isolated bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND upstream_status=200 AND elapsed_ms>=0 AND outcome='success')
- AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_calls WHERE id=$1)
- AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1 AND environment_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND upstream_status=200 AND elapsed_ms>=0 AND outcome='success')
+ AND NOT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1 AND environment_id<>$2)
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE environment_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
@@ -962,25 +950,21 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}
 
 	// If completion fails, the original in-flight record must stay intact.
-	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_calls ADD CONSTRAINT refuse_completion CHECK (ended_at IS NULL) NOT VALID"); err != nil {
+	if _, err = db.Exec("ALTER TABLE gateway_calls ADD CONSTRAINT refuse_completion CHECK (ended_at IS NULL) NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
 	failed := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 500, nil).Header().Get("X-Relay-Call")
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND status IS NULL AND upstream_status IS NULL AND elapsed_ms IS NULL AND outcome='')`, failed, blue).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND status IS NULL AND upstream_status IS NULL AND elapsed_ms IS NULL AND outcome='')`, failed, blue).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway completion was partly committed: %v", err)
 	}
-	// An absent scoped table cannot leak the write to the installation namespace.
-	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_rules RENAME TO missing_projection_fixture"); err != nil {
-		t.Fatal(err)
-	}
+	// A rule from a different environment cannot be overwritten even by a platform administrator.
 	update := rule
 	update.Revision, update.Name = blueRule.Revision, "未提交的修改"
-	identityRequest(t, h, "PUT", gatewayPath(blue)+"/rules/"+blueRule.ID, update, admin, 500, nil)
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.missing_projection_fixture WHERE id=$1 AND revision=1 AND name=$2)
- AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_rules WHERE id=$1)`, blueRule.ID, rule.Name).Scan(&isolated)
+	identityRequest(t, h, "PUT", gatewayPath(green)+"/rules/"+blueRule.ID, update, admin, 409, nil)
+	err = db.QueryRow(`SELECT count(*)=1 AND bool_and(environment_id=$1 AND revision=1 AND name=$2) FROM gateway_rules WHERE id=$3`, blue, rule.Name, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
-		t.Fatalf("missing scoped table altered a rule or wrote to the installation: %v", err)
+		t.Fatalf("cross-environment update affected a rule: %v", err)
 	}
 }
 
@@ -1000,13 +984,8 @@ func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 	masterData := testNativeAPI + "/environments/" + blue + "/master-data"
 	identityRequest(t, h, "POST", masterData, map[string]any{"name": "独立环境验收企业", "code": "scoped-tenant"}, workerCookie, 201, nil)
 	identityRequest(t, h, "POST", masterData, map[string]any{"name": "只读成员不可写入", "code": "viewer-denied"}, viewerCookie, 403, nil)
-	_ = mainEnvDB(t, s)
-	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
-	err := s.DB.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM ` + blueSchema + `.config_master_data WHERE code='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM ` + mainSchema + `.config_master_data WHERE code='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM ` + greenSchema + `.config_master_data WHERE code='scoped-tenant')`).Scan(&owned)
+	err := s.DB.QueryRow(`SELECT count(*)=1 AND bool_and(environment_id=$1) FROM config_master_data WHERE code='scoped-tenant'`, blue).Scan(&owned)
 	if err != nil || !owned {
 		t.Fatalf("master data was not isolated: %v", err)
 	}
@@ -1023,7 +1002,6 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 
 	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
-	envDB := mainEnvDB(t, s)
 	gwBase := testNativeAPI + "/environments/main/gateway"
 
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
@@ -1068,11 +1046,11 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 
 	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps []string) {
 		t.Helper()
-		if _, err := envDB.Exec(`
-INSERT INTO gateway_rules(
+		if _, err := s.DB.Exec(`
+INSERT INTO gateway_rules(environment_id,
  id, rule_kind, app_id, app_key, name, upstream_alias, method, fixed_path,
  need_authorize, auth_app_ids, enabled
-) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','/v1/echo',$4,COALESCE($5::text[],'{}'),true)`,
+) VALUES('main',$1,'api',$2,$3,$1,'billing-svc','GET','/v1/echo',$4,COALESCE($5::text[],'{}'),true)`,
 			id, ownerApp, appKey, needAuth, pq.Array(authApps)); err != nil {
 			t.Fatal(err)
 		}
@@ -1153,16 +1131,16 @@ INSERT INTO gateway_rules(
 	// Verify gateway_calls records platform-determined app_id & caller_type (never spoofed header values).
 	var userApp string
 	var userCalls, patCalls, saCalls, badAppCalls int
-	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
+	if err := s.DB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
 		t.Fatalf("expected 2 user calls (cookie+PAT) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
 	}
-	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 1 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 1 {
 		t.Fatalf("expected 1 PAT user call recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
 	}
-	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE caller_type='service_account'`).Scan(&saCalls); err != nil || saCalls != 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE caller_type='service_account'`).Scan(&saCalls); err != nil || saCalls != 0 {
 		t.Fatalf("expected 0 service_account calls under Z7, got count=%d err=%v", saCalls, err)
 	}
-	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE app_id IN ('billing','partner')`).Scan(&badAppCalls); err != nil || badAppCalls != 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE app_id IN ('billing','partner')`).Scan(&badAppCalls); err != nil || badAppCalls != 0 {
 		t.Fatalf("spoofed X-Caller-App leaked into gateway_calls: count=%d err=%v", badAppCalls, err)
 	}
 }
@@ -1171,10 +1149,10 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	const path = "/api/v1/environments/main/dictionaries"
-	db := mainEnvDB(t, s)
+	db := s.DB
 	for _, ns := range []string{"platform", "delivery"} {
-		if _, err := db.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
- SELECT $1||i,$1,NULL,'wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,ext_value1,order_num)
+ SELECT 'main', $1||i,$1,NULL,'wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
 			t.Fatal(err)
 		}
 		var tail struct {

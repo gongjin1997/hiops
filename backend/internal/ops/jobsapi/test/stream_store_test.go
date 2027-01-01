@@ -279,7 +279,7 @@ func exerciseSize(t *testing.T, size int64) {
 	}
 	link := receiptLink(t, h, run)
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT j.payload IS NULL AND j.size_bytes=$1 AND j.digest=$2 AND t.status='success'
+	if err := h.DB.QueryRow(`SELECT j.payload IS NULL AND j.size_bytes=$1 AND j.digest=$2 AND t.status='success'
 AND t.receipt->>'sha256'=$2 AND NOT EXISTS(SELECT 1 FROM delivery_files)
 AND EXISTS(SELECT 1 FROM ops_collection_objects a WHERE a.job=j.id AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin')
 FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, digest, id).Scan(&ok); err != nil || !ok {

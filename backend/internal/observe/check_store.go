@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -146,9 +147,9 @@ func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefiniti
 // 手动和周期检查使用选定的同一份定义，避免执行前重新读取到另一种执行器。
 func (s *Service) platformRun(ctx context.Context, def CheckDefinition, actor, trigger, ref string) CheckRun {
 	runner := s.runner()
-	started := runner.now()
+	started := time.Now()
 	eval, results := runner.Execute(ctx, def)
-	finished := runner.now()
+	finished := time.Now()
 	return CheckRun{
 		EnvID: def.EnvID, CheckID: def.ID, TriggerType: trigger, TriggerRef: ref,
 		Status: eval.Verdict, TotalItems: eval.TotalItems, PassedItems: eval.PassedItems, PassRate: eval.PassRate,
@@ -308,18 +309,14 @@ func (s *Service) checkScriptNames(ctx context.Context, env, actor string, items
 			ids = append(ids, item.Config.ScriptID)
 		}
 	}
-	if len(ids) == 0 || s.OpenEnvDB == nil {
+	if len(ids) == 0 {
 		return nil, nil
 	}
 	access, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsRecordRead})
 	if err != nil || !access.Allowed {
 		return nil, err
 	}
-	db, err := s.OpenEnvDB(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE id=ANY($1)`, pq.Array(ids))
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2)`, env, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -425,11 +422,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if s.NodeCheckRunner == nil {
-			httpx.Fail(w, 422, "节点侧检查执行器未启用")
-			return
-		}
-		run, err := s.NodeCheckRunner(r.Context(), project, actor.ID, def, body.TargetHosts, TriggerManual, "")
+		run, err := s.RunNodeCheck(r.Context(), def, NodeCheckOptions{Actor: actor.ID, TargetHosts: body.TargetHosts})
 		if err != nil {
 			writeCheckErr(w, err)
 			return

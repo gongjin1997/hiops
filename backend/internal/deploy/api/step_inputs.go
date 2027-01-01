@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"hiops/internal/deploy/kubeyaml"
 	"reflect"
 	"regexp"
 	"slices"
@@ -26,11 +27,10 @@ type fileInput struct {
 	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
 	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
 	TargetPath           string `json:"targetPath" required:"true"`
-	ExecUser             string `json:"execUser" required:"true"`
 	Hosts                any    `json:"hosts" required:"true" field:"hosts"`
 	User                 string `json:"user"`
 	Group                string `json:"group"`
-	Mode                 int    `json:"mode"`
+	Mode                 *int   `json:"mode" field:"integer"`
 }
 
 type startInput struct{}
@@ -74,7 +74,7 @@ func stepFields(typ string) []StepInputField {
 	case execution.APICallType:
 		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
-		schema = reflect.TypeFor[contract.ScriptInput]()
+		schema = reflect.TypeFor[scriptInput]()
 	case "sendFile":
 		schema = reflect.TypeFor[fileInput]()
 	case "sqlTool":
@@ -151,7 +151,7 @@ func atStep(fields *httpx.FieldErrors, st *TemplateStep, member, index int) step
 	path, label := fmt.Sprintf("steps[%d]", index), fmt.Sprintf("第 %d 步", index+1)
 	if member > 0 {
 		path = fmt.Sprintf("members[%d].%s", member-1, path)
-		label = fmt.Sprintf("运行组第 %d 个成员的%s", member, label)
+		label = fmt.Sprintf("组合模板第 %d 个成员的%s", member, label)
 	}
 	return stepErrors{fields, st, path, label}
 }
@@ -207,8 +207,7 @@ func (e stepErrors) decode(out any) bool {
 }
 
 var (
-	k8sNamespaceRegex = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
-	k8sQuantityRegex  = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
+	k8sQuantityRegex = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
 )
 
 func sleepStepInput(e stepErrors) json.RawMessage {
@@ -271,25 +270,17 @@ func containerStepInput(e stepErrors) json.RawMessage {
 	}
 	var in step.ContainerDeploy
 	e.decode(&in)
-	if raw, exists := e.st.Config["serviceName"]; !exists {
-		e.config("serviceName", "请填写容器服务名称")
-	} else if s, ok := raw.(string); ok {
-		if strings.TrimSpace(s) == "" {
-			e.config("serviceName", "请填写容器服务名称")
-		} else if strings.TrimSpace(s) != s || utf8.RuneCountInString(s) > 128 || strings.ContainsAny(s, "\r\n\x00/") {
-			e.config("serviceName", "容器服务名称不能含首尾空格、斜杠或控制字符，且最长 128 字")
+	for _, field := range []struct{ key, label, value string }{
+		{"product", "所属产品", in.Product}, {"serviceName", "容器服务", in.ServiceName}, {"manifestRevisionId", "容器清单修订编号", in.ManifestRevisionID},
+	} {
+		switch {
+		case strings.TrimSpace(field.value) == "":
+			e.config(field.key, "请选择"+field.label)
+		case strings.TrimSpace(field.value) != field.value || utf8.RuneCountInString(field.value) > 128 || strings.ContainsAny(field.value, "\r\n\x00/"):
+			e.config(field.key, field.label+"不能含首尾空格、斜杠或控制字符，且最长 128 字")
 		}
 	}
-	if raw, exists := e.st.Config["manifestRevisionId"]; !exists {
-		e.config("manifestRevisionId", "请选择容器清单修订编号")
-	} else if s, ok := raw.(string); ok {
-		if strings.TrimSpace(s) == "" {
-			e.config("manifestRevisionId", "请选择容器清单修订编号")
-		} else if strings.TrimSpace(s) != s || utf8.RuneCountInString(s) > 128 || strings.ContainsAny(s, "\r\n\x00") {
-			e.config("manifestRevisionId", "容器清单修订编号不能含首尾空格或控制字符，且最长 128 字")
-		}
-	}
-	if in.Namespace != "" && !k8sNamespaceRegex.MatchString(in.Namespace) {
+	if in.Namespace != "" && !kubeyaml.ValidNamespace(in.Namespace) {
 		e.config("namespace", "命名空间须为 1 至 63 位小写字母、数字或连字符")
 	}
 	if in.Replicas < 0 || in.Replicas > 10000 {

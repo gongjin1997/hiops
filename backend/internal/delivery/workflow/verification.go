@@ -7,19 +7,34 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 type verificationChanges struct {
 	removed, unconfigured, running, previousCheckWaivers pq.StringArray
 	expected                                             pq.Int64Array
+}
+
+// VerificationInput 是派发、重试和验收回执共用的检查依据。目标列表只在内核展开时读取。
+type VerificationInput struct {
+	version.CheckRef
+	Product          string                 `json:"product"`
+	EnvID            string                 `json:"envId"`
+	ProjectID        string                 `json:"projectId"`
+	ParamSnapshotID  string                 `json:"paramSnapshotId"`
+	ExpectedReplicas int                    `json:"expectedReplicas"`
+	Port             int                    `json:"port,omitempty"`
+	RenderDigest     string                 `json:"renderDigest,omitempty"`
+	DeploymentRunID  string                 `json:"deploymentRunId,omitempty"`
+	Connection       version.ConnectionSpec `json:"connection,omitzero"`
+	Check            version.CheckSpec      `json:"check"`
+	CheckIndex       *int                   `json:"checkIndex"`
+	TotalChecks      int                    `json:"totalChecks"`
 }
 
 // The project lock serializes verification with other commands and receipts.
@@ -52,25 +67,6 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)
 }
 
-// Count one outcome per plan item. Only actual successful checks contribute
-// to the pass rate. A waiver or exclusion can settle a gate on its own.
-func (s *ProjectSummary) countChecks(action, status, check string, waived bool, n int) {
-	switch {
-	case skipsCheck(action, status, check, waived) || action == ActionRemove && check == "skipped":
-		s.ChecksSkipped += n
-	case check == "failed":
-		s.ChecksFailed += n
-	case check == "waived" && waived:
-		s.ChecksWaived += n
-	case check == "unconfigured":
-		s.ChecksUnconfig += n
-	case check == "passed" && action != ActionRemove:
-		s.ChecksPassed += n
-	default:
-		s.ChecksPending += n
-	}
-}
-
 func (s ProjectSummary) verificationResult() (string, map[string]any) {
 	message := fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待调测 %d，跳过 %d，豁免 %d，待配置 %d",
 		s.ChecksPassed, s.ChecksFailed, s.ChecksPending, s.ChecksSkipped, s.ChecksWaived, s.ChecksUnconfig)
@@ -80,28 +76,6 @@ func (s ProjectSummary) verificationResult() (string, map[string]any) {
 	}
 }
 
-// Read a bounded number of groups instead of loading full items and check
-// details in a terminal callback. Use the same rules as project detail.
-func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (ProjectSummary, error) {
-	var sum ProjectSummary
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var action, status, check string
-		var waived bool
-		var n int
-		if err := rows.Scan(&action, &status, &check, &waived, &n); err != nil {
-			return err
-		}
-		sum.TotalItems += n
-		sum.countChecks(action, status, check, waived, n)
-		return nil
-	}, `SELECT action,execution_status,check_status,waived,count(*)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
- GROUP BY action,execution_status,check_status,waived`, envID, projectID)
-	return sum, err
-}
-
-// A dialing test has a single execution step. Other scenarios place
-// health checks on a child step below deployment and verification.
 func (p *Project) verificationStep() string {
 	if p.Scenario == ScenarioDialingTest {
 		return "execute"
@@ -113,13 +87,13 @@ const missingVerificationSnapshot = "未找到执行时的参数快照，不能�
 
 // VerifyProject executes configured service health checks asynchronously on the unified execution
 // kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
-func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
+func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, actor httpx.Actor, req ActionRequest) (Project, error) {
 	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	if err := ValidateProjectCommandState("verify", proj.Status, proj.PlanFrozen); err != nil {
+	if err := proj.ValidateCommand("verify"); err != nil {
 		return Project{}, err
 	}
 	// A new check replaces the active run binding. Retain the old one
@@ -134,15 +108,20 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if missingExecutionSnapshot(proj, items) {
 		return Project{}, paramsUnavailableError(sql.ErrNoRows)
 	}
-	return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
-}
-
-// The caller has locked the project and checked earlier runs. Both a
-// direct verification and a check-only start commit here, exactly once.
-func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, actorID, actorName, actorType string) (Project, error) {
-	envID, projectID := proj.EnvID, proj.ID
+	if err := req.checkRevision(proj, items); err != nil {
+		return Project{}, err
+	}
 	if len(items) == 0 || proj.PlanDigest == "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
+	}
+
+	// 首次独立调测也要在同一事务中冻结计划和参数，失败时都不写。
+	if proj.Scenario == ScenarioDialingTest && !proj.PlanFrozen {
+		if err := httpx.RequireProductionConfirm(ctx, tx, envID, req.ConfirmEnvironment); err != nil {
+			return Project{}, err
+		}
+		proj.PlanDigest = ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
+		proj.PlanFrozen = true
 	}
 
 	// A check-only item never deploys. For every other executable item
@@ -163,15 +142,18 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		}
 	}
 
+	if !computeProjectSummary(proj, items).hasChecks() {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "本次交付没有需要调测的目标"}
+	}
+
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
-	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
-	if snapshotID == "" {
+	if proj.ParamSnapshotID == "" {
 		snap, serr := s.createParamSnapshotTx(ctx, tx, proj, items)
 		if serr != nil {
 			return Project{}, serr
 		}
-		snapshotID = snap.ID
-	} else if _, err := s.readFrozenParamsTx(ctx, tx, proj); err != nil {
+		proj.ParamSnapshotID = snap.ID
+	} else if _, err := s.readFrozenParamsTx(ctx, tx, proj, items); err != nil {
 		return Project{}, err
 	}
 
@@ -179,7 +161,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	// a rolling upgrade. Only identical check inputs can share a step.
 	type groupKey struct {
 		version.CheckRef
-		replicas int
+		replicas, port                        int
+		renderDigest, executionID, snapshotID string
 	}
 	type verifyGroup struct {
 		groupKey
@@ -205,8 +188,11 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			writes.removed = append(writes.removed, it.ID)
 			continue
 		}
-		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName}
-		key := groupKey{ref, it.Replicas}
+		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName, TargetKind: it.TargetKind}
+		key := groupKey{CheckRef: ref, replicas: it.Replicas, port: it.Port, snapshotID: it.snapshotID(proj)}
+		if it.TargetKind == "container" {
+			key.renderDigest, key.executionID = it.RenderDigest, it.ExecutionID
+		}
 		g := groupIdx[key]
 		if g == nil {
 			g = &verifyGroup{groupKey: key}
@@ -231,8 +217,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		return Project{}, planWriteError()
 	}
 
-	cancelFalse := false
 	var verifySteps []execution.StepSpec
+	var databases []string
 	for groupIndex, g := range groups {
 		def := defs[g.CheckRef]
 		if len(def.Checks) == 0 {
@@ -245,47 +231,35 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		}
 
 		for ckIdx, ck := range def.Checks {
+			if ck.Kind == "connection" {
+				databases = append(databases, g.targets...)
+			}
 			stepKey := "verify:" + g.ServiceName
 			if groupCount[g.ServiceName] > 1 {
 				stepKey = fmt.Sprintf("verify-group:%d:%d", groupIndex, ckIdx)
 			} else if len(def.Checks) > 1 {
 				stepKey = fmt.Sprintf("verify:%s:%d", g.ServiceName, ckIdx)
 			}
-			inputObj := map[string]any{
-				"envId":            envID,
-				"projectId":        projectID,
-				"serviceName":      g.ServiceName,
-				"versionId":        g.VersionID,
-				"version":          g.Version,
-				"paramSnapshotId":  snapshotID,
-				"targets":          g.targets,
-				"check":            ck,
-				"checkIndex":       ckIdx,
-				"totalChecks":      len(def.Checks),
-				"expectedReplicas": g.replicas,
+			in := VerificationInput{
+				CheckRef: g.CheckRef, EnvID: envID, ProjectID: projectID, Product: proj.Product, ParamSnapshotID: g.snapshotID,
+				Check: ck, Connection: def.Connection, CheckIndex: &ckIdx, TotalChecks: len(def.Checks), ExpectedReplicas: g.replicas, Port: g.port,
 			}
-			if def.Connection.Name != "" {
-				inputObj["connection"] = def.Connection
+			if ck.Kind == "workload" {
+				in.RenderDigest, in.DeploymentRunID = g.renderDigest, g.executionID
 			}
-			rawIn, _ := json.Marshal(inputObj)
-			stepTimeout := ck.TimeoutSeconds + 30
-			if stepTimeout < 30 {
-				stepTimeout = 30
+			rawIn, err := json.Marshal(struct {
+				VerificationInput
+				Targets []string `json:"targets"`
+			}{in, g.targets})
+			if err != nil {
+				return Project{}, planWriteError()
 			}
 			verifySteps = append(verifySteps, execution.StepSpec{
 				Key:          stepKey,
 				Name:         fmt.Sprintf("验证 %s · %s", g.ServiceName, ck.Name),
 				ExecutorType: "serviceCheck",
 				Input:        rawIn,
-				Policy: execution.StepPolicy{
-					RetryCount:              ck.Retries,
-					RetryIntervalSeconds:    ck.IntervalSeconds,
-					StartAfterSeconds:       ck.StartupWaitSec,
-					TimeoutSeconds:          stepTimeout,
-					OnFailure:               execution.OnFailureContinue,
-					FailureTolerancePercent: 100,
-					CancelOthersOnFailure:   &cancelFalse,
-				},
+				Policy:       ck.StepPolicy(),
 			})
 		}
 	}
@@ -303,21 +277,29 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		if s.ExecutionService == nil {
 			return Project{}, httpx.Rejection("未挂载统一执行内核，无法执行异步服务验证")
 		}
+		refs, err := lockDatabaseTargets(ctx, tx, proj, databases)
+		if err != nil {
+			return Project{}, err
+		}
 		run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-			EnvID:       envID,
-			Kind:        execution.KindDeliveryVerify,
-			Name:        fmt.Sprintf("服务验证 · %s", proj.Name),
-			ServiceName: proj.Product,
-			SourceRef:   projectID,
-			Actor:       actorID,
-			ActorType:   actorType,
-			Steps:       verifySteps,
+			DatabaseRevisions: refs.Encode(),
+			EnvID:             envID,
+			Kind:              execution.KindDeliveryVerify,
+			Name:              fmt.Sprintf("服务验证 · %s", proj.Name),
+			ServiceName:       proj.Product,
+			SourceRef:         projectID,
+			Actor:             actor.ID,
+			ActorType:         actor.SubjectType,
+			Steps:             verifySteps,
 			Policy: execution.RunPolicy{
 				OverallTimeoutSeconds: 1800,
 			},
 		})
 		if err != nil {
 			return Project{}, fmt.Errorf("创建验证内核执行失败: %w", err)
+		}
+		if err := proj.checkHostOwnersTx(ctx, tx, run.ID); err != nil {
+			return Project{}, err
 		}
 		runID, status, next = run.ID, StatusVerifying, proj.verificationStep()
 		event = "verify.started"
@@ -329,13 +311,13 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	// no active run, even when the project has been checked before.
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, plan_digest=$7, plan_frozen=$8, updated_at=now()
- WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, proj.ParamSnapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actorID, detail); err != nil {
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actor.ID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, detail); err != nil {
+	if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, "delivery.project.verify", projectID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
 	admitted, err := commitProjectSnapshot(ctx, tx, envID, projectID)

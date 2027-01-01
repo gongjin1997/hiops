@@ -130,3 +130,42 @@ func TestCursorPagePostgres(t *testing.T) {
 		t.Fatal("接受了无效分页大小")
 	}
 }
+
+func TestWriteAndCatalogScopePostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	testkit.AddEnvironment(t, db, "other")
+	ctx := t.Context()
+	sentinel := errors.New("reject batch")
+	err := store.Write(ctx, db, func(tx *sql.Tx) error {
+		if err := store.LockCatalog(ctx, tx, "main", "deploy"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE env_environments SET name='temporary' WHERE id='main'"); err != nil {
+			return err
+		}
+		err := store.Write(ctx, db, func(peer *sql.Tx) error {
+			for _, test := range []struct {
+				env, catalog string
+				allowed      bool
+			}{{"other", "deploy", true}, {"main", "parameters", true}, {"main", "deploy", false}} {
+				got, err := store.TryReadCatalog(ctx, peer, test.env, test.catalog)
+				if err != nil || got != test.allowed {
+					t.Fatalf("lock %s %s: %v %v", test.env, test.catalog, got, err)
+				}
+			}
+			_, err := peer.ExecContext(ctx, "UPDATE env_environments SET name='saved' WHERE id='other'")
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatal(err)
+	}
+	var names string
+	if err := db.QueryRowContext(ctx, "SELECT string_agg(name,',' ORDER BY id) FROM env_environments").Scan(&names); err != nil || names != "main,saved" {
+		t.Fatalf("rollback and independent commit: %s %v", names, err)
+	}
+}

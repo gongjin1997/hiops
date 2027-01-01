@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strings"
+	"slices"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -13,12 +13,12 @@ import (
 	"github.com/lib/pq"
 )
 
-// PlanRegistration checks the actor before the workflow takes any row locks.
-// It is single-use and never accepts a task-supplied account.
+// PlanRegistration pins the caller and the set of host services in the project transaction.
 type PlanRegistration struct {
 	target registrationTarget
 	actor  registrationActor
 	tx     *sql.Tx
+	hosts  map[ServiceKey]bool
 }
 
 func planRegistryError(err error) error {
@@ -36,33 +36,31 @@ func planRegistryError(err error) error {
 	return &httpx.ReleaseError{Status: status, Message: "无法完成当前环境的版本脚本登记"}
 }
 
-func (s *Service) PreparePlanRegistration(ctx context.Context, env, actorID, actorName, actorType string) (*PlanRegistration, error) {
-	actor := registrationActor{actorID, actorName, actorType}
-	target, err := s.registrationTarget(ctx, env, actor, RegisterVersionScriptsRequest{})
-	if err != nil {
-		return nil, planRegistryError(err)
+// LockPlanVersions checks current permissions before the workflow locks the
+// project. Only a plan that dispatches host scripts needs the script registry.
+func LockPlanVersions(ctx context.Context, tx *sql.Tx, env string, caller httpx.Actor, execute bool, hosts map[ServiceKey]bool) (*PlanRegistration, error) {
+	if tx == nil || env == "" {
+		return nil, planRegistryError(errRegistrationConflict)
 	}
-	return &PlanRegistration{target: target, actor: actor}, nil
-}
-
-// LockTx serializes with native script writers and pins the live subject,
-// membership and storage mapping until the caller's transaction ends.
-func (p *PlanRegistration) LockTx(ctx context.Context, tx *sql.Tx, execute bool) error {
-	if p.tx != nil || tx == nil {
-		return planRegistryError(errRegistrationConflict)
-	}
-	if err := p.target.lock(ctx, tx, p.actor, false); err != nil {
-		return planRegistryError(err)
+	p := &PlanRegistration{
+		tx: tx, hosts: hosts, target: registrationTarget{env: env},
+		actor: registrationActor{caller.ID, caller.Username, caller.SubjectType},
 	}
 	permission := perm.PermDeliveryProjectWrite
 	if execute {
 		permission = perm.PermDeliveryProjectExecute
 	}
-	if err := p.actor.allow(ctx, tx, p.target.env, permission); err != nil {
-		return planRegistryError(err)
+	if len(hosts) > 0 {
+		if err := p.target.lock(ctx, tx, p.actor); err != nil {
+			return nil, planRegistryError(err)
+		}
+		if err := p.actor.allow(ctx, tx, env, permission); err != nil {
+			return nil, planRegistryError(err)
+		}
+	} else if err := p.actor.lock(ctx, tx, env, permission); err != nil {
+		return nil, planRegistryError(err)
 	}
-	p.tx = tx
-	return nil
+	return p, nil
 }
 
 // Resolve uses the workflow transaction exclusively. The caller rolls back on
@@ -91,6 +89,11 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 		if product == "" || pv.Product != product {
 			return nil, planRegistryError(sql.ErrNoRows)
 		}
+		// 计划只登记本次主机服务的脚本。双模式选择容器后，节点脚本不参与容器发布。
+		if len(p.hosts) == 0 {
+			continue
+		}
+		pv.Scripts = slices.DeleteFunc(slices.Clone(pv.Scripts), func(sc ScriptEntry) bool { return !p.hosts[ServiceKey{VersionID: id, Name: sc.Service}] })
 		if len(pv.Scripts) > 0 {
 			scripted = append(scripted, pv)
 		}
@@ -98,25 +101,22 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if len(scripted) == 0 {
 		return versions, nil
 	}
-	identities := map[string]string{}
 	if !verifyOnly {
-		if err := p.target.registerLocked(ctx, p.tx, scripted, p.actor, identities); err != nil {
+		if err := p.target.registerLocked(ctx, p.tx, scripted, p.actor); err != nil {
 			return nil, planRegistryError(err)
 		}
 	}
-	// 后登记的版本可能改变同一摘要的脚本参数或执行账号。按最终状态复核整批。
+	// 派发前按完整批次的绑定复核参数规则和执行账号。
 	links, rows, err := p.target.snapshot(ctx, p.tx, scripted, true)
 	if err != nil {
 		return nil, planRegistryError(err)
 	}
 	for _, pv := range scripted {
 		for _, sc := range pv.Scripts {
-			digest := strings.ToLower(sc.SHA256)
-			row := rows[digest]
-			if !verifyOnly && identities[digest] != row.user {
-				return nil, planRegistryError(errRegistrationConflict)
-			}
-			if !links[scriptKey{pv.ID, sc.Name}].matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
+			link := links[scriptKey{pv.ID, sc.Name}]
+			rules := ComputeScriptParamRules(sc, pv.Parameters)
+			row := rows.resolve(sc, link, "", rules)
+			if !link.matches(sc, row) || !row.matches(sc, rules) {
 				return nil, planRegistryError(errRegistrationConflict)
 			}
 		}

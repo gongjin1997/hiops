@@ -1,24 +1,26 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
-import type { AttentionItem, OverviewAttention } from '@/api/schema'
+import type { AttentionItem, OverviewAttention, ExecutionRecordView } from '@/api/schema'
 import { taskKinds } from './taskTypes'
 export { useHomeIncidents, type HomeIncident } from '@/lib/overview/health'
 import { msg } from '@/i18n'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
+import { readRevisions } from '@/domain/Manifests/requests'
 import { envApi } from '@/lib/env'
 
-export interface HomeExecution {
-  detailPath: string
-  id: string
-  type: string
-  typeLabel: string
-  name: string
-  object: string
-  status: string
-  /** 没有成功的一句原因 */
-  reason?: string
-  startedAt: string
-}
+export type HomeExecution = Pick<
+  ExecutionRecordView,
+  | 'id'
+  | 'detailPath'
+  | 'type'
+  | 'typeLabel'
+  | 'name'
+  | 'object'
+  | 'status'
+  | 'reason'
+  | 'startedAt'
+  | 'stackId'
+>
 
 export const homeKeys = {
   executions: (env: string) => [env, 'home', 'executions'] as const,
@@ -86,16 +88,19 @@ export function useHomeTasks(env: string, enabled: boolean, actor: string) {
   })
 }
 
-// 从首页跳到清单时复核已存提议。只取身份和状态，不把修订正文放进首页缓存。
+// 从首页跳到清单时复核已存提议。只比对身份和状态，不把修订正文放进首页缓存。
 export async function pendingRevision(env: string, item: AttentionItem, signal: AbortSignal) {
-  const path = `/k8s/manifests/${enc(item.serviceName)}/revisions`
-  const data = await api.get<{
-    items: { id: string; envId: string; serviceName: string; status: string }[]
-  }>(envApi(env, path), { signal })
+  if (!item.product) return false
+  const data = await readRevisions(
+    env,
+    { product: item.product, serviceName: item.serviceName },
+    signal,
+  )
   return data.items.some(
     (r) =>
       r.id === item.revisionId &&
       r.envId === env &&
+      r.product === item.product &&
       r.serviceName === item.serviceName &&
       r.status === 'pending',
   )

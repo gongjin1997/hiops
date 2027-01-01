@@ -14,12 +14,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/step"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // ComputePlanDigest 只比较计划的执行输入。执行顺序由序号确定，依赖在同一项内按集合比较。
@@ -101,24 +103,20 @@ func scaleOutVersion(live []site.LiveInventoryEntry, bindings []site.ServiceBind
 	return slices.Collect(maps.Keys(versions))[0], nil
 }
 
-func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem, version.ProductVersion, error) {
-	if s.VersionService == nil || s.SiteService == nil {
-		return nil, version.ProductVersion{}, errors.New("未挂载产品版本或现场服务")
-	}
+func (p Project) plansTargets() bool {
+	return p.Scenario == ScenarioDeploy || p.Scenario == ScenarioUpgrade || p.Scenario == ScenarioScaleOut
+}
 
+func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings site.PlanBindings) ([]PlanItem, map[string]version.ProductVersion, error) {
 	hasExplicitSelection := len(proj.SelectedServices) > 0
 	selectedSet := toStringSet(proj.SelectedServices)
 	if hasExplicitSelection && len(selectedSet) == 0 {
 		var fe httpx.FieldErrors
 		fe.Add("selectedServices", "已选服务列表不包含有效服务名称，无法生成计划")
-		return nil, version.ProductVersion{}, fe.Err()
+		return nil, nil, fe.Err()
 	}
 	forceSet := toStringSet(proj.ForceReinstall)
 
-	liveEntries, bindings, err := s.SiteService.LoadPlanningTargets(ctx, proj.EnvID, proj.Product)
-	if err != nil {
-		return nil, version.ProductVersion{}, err
-	}
 	liveByKey := make(map[instanceKey]site.LiveInventoryEntry, len(liveEntries))
 	liveBySvc := make(map[string][]site.LiveInventoryEntry)
 
@@ -140,15 +138,15 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 	versions, err := s.VersionService.ReadyVersions(ctx, ids)
 	if err != nil {
-		return nil, version.ProductVersion{}, versionReadError()
+		return nil, nil, versionReadError()
 	}
 	targetPV := versions[proj.TargetVersionID]
 	if explicitTarget {
 		if targetPV.ID == "" {
-			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", sql.ErrNoRows)
+			return nil, nil, fmt.Errorf("目标产品版本不存在: %w", sql.ErrNoRows)
 		}
 		if targetPV.Product != proj.Product || targetPV.Version != proj.TargetVersion {
-			return nil, version.ProductVersion{}, &GateError{
+			return nil, nil, &GateError{
 				Status:  http.StatusConflict,
 				Message: "工程产品或版本与目标版本不一致，请重新核对工程",
 			}
@@ -169,16 +167,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return specs[version.ServiceKey{VersionID: id, Name: name}]
 	}
 
-	bindingBySvc := make(map[string]site.ServiceBinding, len(bindings))
-	for _, b := range bindings {
-		bindingBySvc[b.ServiceName] = b
-	}
+	resolve := bindings.Resolver()
 
 	var deployed map[instanceKey]bool
 	if explicitTarget && proj.Scenario == ScenarioRollback {
 		deployed, err = s.deployedRollbackTargets(ctx, proj, liveEntries, selectedSet)
 		if err != nil {
-			return nil, targetPV, err
+			return nil, nil, err
 		}
 	}
 
@@ -205,15 +200,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			if sv := specFor(e.VersionID, e.ServiceName); sv != nil {
 				found = *sv
 			} else {
-				found = version.ServiceSpec{
-					Name:       e.ServiceName,
-					App:        proj.Product,
-					Tier:       "M3",
-					DeployMode: "release",
-				}
-				if e.TargetKind == "container" {
-					found.DeployMode = "container"
-				}
+				found = version.ServiceSpec{Name: e.ServiceName, App: proj.Product, Tier: "M3", DeployMode: cmp.Or(e.TargetKind, "host")}
 			}
 			seenSvc[e.ServiceName] = true
 			candidateServices = append(candidateServices, found)
@@ -227,30 +214,31 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	orderedServices, err := version.OrderServices(candidateServices, proj.Scenario == ScenarioRollback)
 	if err != nil {
-		return nil, targetPV, err
+		return nil, nil, err
 	}
 	digests := versionDigests{}
 	target := digests.of(targetPV)
-	// 只计算会影响升级的服务差异，所有实例和来源版本复用目标摘要。
-	changes := map[string]map[string][]string{}
-	if proj.Scenario == ScenarioUpgrade && targetPV.ID != "" {
-		for id, pv := range versions {
-			if id == targetPV.ID || pv.Product != proj.Product {
-				continue
-			}
-			source := digests.of(pv)
-			cats := map[string][]string{}
-			for name, next := range target {
-				if prev, ok := source[name]; ok {
-					for _, field := range next.ChangesFrom(prev) {
-						cats[name] = append(cats[name], field.Category)
-					}
-				} else {
-					cats[name] = []string{"新增服务"}
-				}
-			}
-			changes[id] = cats
+	// 仅比较现网命中的版本、服务与实际交付方式。同一服务的多台主机复用一次比较。
+	changes := map[version.ServiceKey][]string{}
+	upgradeChanges := func(id, name, kind string) ([]string, bool) {
+		source, ok := versions[id]
+		if !ok || id == targetPV.ID || source.Product != proj.Product {
+			return nil, false
 		}
+		key := version.ServiceKey{VersionID: id, Name: name}
+		if cats, ok := changes[key]; ok {
+			return cats, true
+		}
+		var cats []string
+		if prev, ok := digests.of(source)[name]; ok {
+			for _, field := range target[name].UpgradeChanges(prev, kind) {
+				cats = append(cats, field.Category)
+			}
+		} else {
+			cats = []string{"新增服务"}
+		}
+		changes[key] = cats
+		return cats, true
 	}
 
 	isDatabaseSvc := func(svc version.ServiceSpec, kind string, curVerID, tgtVerID string) bool {
@@ -271,6 +259,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		input.Seq = len(items) + 1
 		return PlanItem{PlanInput: input, ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, ExecutionStatus: "pending", CheckStatus: "pending"}
 	}
+	planned := proj.plansTargets()
+	var missingTargets []httpx.GateViolation
 	matchedSelectedServices := 0
 	for _, svc := range orderedServices {
 		if hasExplicitSelection && !selectedSet[svc.Name] {
@@ -279,31 +269,34 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if hasExplicitSelection {
 			matchedSelectedServices++
 		}
-		binding := bindingBySvc[svc.Name]
-		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
+		deployment := resolve(svc)
+		if planned && deployment.Problem != "" {
+			missingTargets = append(missingTargets, httpx.GateViolation{Gate: "plan", Code: "target_missing", Target: svc.Name, Message: deployment.Problem})
+			continue
+		}
+		liveInstances := liveBySvc[svc.Name]
+		targets := resolvePlannedTargets(proj.Product, svc, deployment, liveInstances, proj.Scenario)
 		svcDigest := target[svc.Name].Combined
-		replicas := binding.Replicas
-		if replicas <= 0 {
-			replicas = svc.DefaultReplicas
-			if replicas <= 0 {
-				replicas = 1
-			}
-		}
-		spec := maps.Clone(svc.DefaultSpec)
-		if len(binding.Spec) > 0 {
-			spec = maps.Clone(binding.Spec)
-		}
+		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
 
-		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier), DeployMode: svc.DeployMode,
-			Replicas: replicas, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
+		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier),
+			Replicas: replicas, Port: deployment.Port, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
 		for _, tgt := range targets {
 			live, hasLive := liveByKey[instanceKey{svc.Name, tgt.key}]
 			item := nextItem(base)
 			item.TargetKey, item.TargetKind = tgt.key, tgt.kind
-			item.DependsOn, item.TemplateRef = slices.Clone(svc.DependsOn), svc.TemplateRef
+			item.DependsOn = slices.Clone(svc.DependsOn)
+			if tgt.kind != "container" {
+				item.TemplateRef = svc.TemplateRef
+			}
 			item.ArtifactRef, item.ArtifactDigest = firstArtifact(svc), svcDigest
 			if hasLive {
 				item.FromVersion = live.Version
+				if planned {
+					item.FromRevision = deploymentRevision(live)
+				} else {
+					item.useRunningSettings(live)
+				}
 			}
 
 			if svc.DeployMode == "none" {
@@ -323,18 +316,24 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = fmt.Sprintf("覆盖安装（当前 %s → 目标 %s）", live.Version, targetPV.Version)
 					}
 				} else {
-					item.Reason = "全量部署安装服务实例"
+					item.Reason = "安装新服务实例"
 				}
 			case ScenarioUpgrade:
-				byService, known := changes[live.VersionID]
-				cats := byService[svc.Name]
+				cats, known := upgradeChanges(live.VersionID, svc.Name, tgt.kind)
 				switch {
 				case !hasLive:
 					item.Action, item.Reason = ActionInstall, "现网台账中尚无该实例，按新增安装"
 				case forceSet[svc.Name]:
 					item.Action, item.Reinstall, item.Reason = ActionUpgrade, true, "已勾选强制重装"
+				case tgt.kind == "host" && live.Port != item.Port:
+					item.Action, item.Reason = ActionUpgrade, "主机服务端口变更，按新端口重新部署"
+				case tgt.kind == "container" && (live.VersionID == targetPV.ID || known && len(cats) == 0):
+					// 台账记的是渲染结果，不能与产品包摘要比较。绑定当前修订后再决定是否需要实际下发。
+					item.Action = ActionUpgrade
+					item.priorRenderDigest = live.ArtifactDigest
+					item.Reason = "按当前采用的容器清单和现场参数核对渲染结果"
 				case known && len(cats) == 0, live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
-					item.skip("版本制品、脚本、SQL 及清单内容均无变化，跳过升级")
+					item.skip("当前部署方式使用的内容无变化，跳过升级")
 				case len(cats) > 0:
 					item.Action = ActionUpgrade
 					item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（差异：%s）", live.Version, targetPV.Version, strings.Join(cats, "、"))
@@ -354,6 +353,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					item.Reason = "扩容新增主机实例"
 				} else {
 					item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+					item.Port = live.Port
 					item.skip("扩容跳过已有主机和规格未变的实例")
 				}
 				if item.Action == ActionScaleOut {
@@ -361,16 +361,19 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if len(entries) == 0 || slices.ContainsFunc(entries, func(e site.LiveInventoryEntry) bool {
 						return e.VersionID != targetPV.ID || e.Version != targetPV.Version
 					}) {
-						return nil, targetPV, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
+						return nil, nil, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
 					}
 				}
 			case ScenarioDialingTest:
 				pv, ok := versions[live.VersionID]
 				if !hasLive || !ok || pv.Product != proj.Product || pv.Version != live.Version {
-					return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: "服务调测需要有效的现网版本，请核对实例台账"}
+					return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "服务调测需要有效的现网版本，请核对实例台账"}
 				}
 				item.Action, item.ExecutionStatus = ActionCheck, "skipped"
 				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+				if live.TargetKind == "container" {
+					item.RenderDigest = live.ArtifactDigest
+				}
 				item.Reason = "服务调测（仅执行健康检查）"
 			case ScenarioRollback:
 				var rbTargetPV version.ProductVersion
@@ -404,7 +407,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 							item.skipDatabaseRollback("上一版本不存在或无法唯一确定")
 							break
 						}
-						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
+						return nil, nil, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
 					}
 					rbTargetPV = prevPV
 				}
@@ -419,7 +422,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.Action = ActionRollback
 				item.ArtifactDigest = digests.of(rbTargetPV)[svc.Name].Combined
 				if ps := specFor(rbTargetPV.ID, svc.Name); ps != nil {
-					item.TemplateRef = ps.TemplateRef
+					if tgt.kind != "container" {
+						item.TemplateRef = ps.TemplateRef
+					}
 					item.ArtifactRef = firstArtifact(*ps)
 				}
 				if explicitTarget && live.Version == rbTargetPV.Version {
@@ -433,42 +438,66 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			items = append(items, item)
 		}
 
-		// B13: Scale-in diff (live inventory - planned targets) for host services.
-		if svc.DeployMode != "none" && svc.DeployMode != "container" && svc.ContainerManifest == "" && svc.SQLFile == "" &&
-			(proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut) {
+		if !planned || svc.DeployMode == "none" {
+			continue
+		}
+		// 切换部署方式不会迁移或撤销原实例。保留提示与实际下线动作要明确区分。
+		kind := deployment.Kind
+		for _, le := range liveInstances {
+			databaseMoved := kind == "database" && le.TargetKind == kind && len(targets) == 1 && targets[0].key != le.TargetKey
+			if le.TargetKind == kind && !databaseMoved || le.TargetKey == "" {
+				continue
+			}
+			item := nextItem(base)
+			item.TargetKey, item.TargetKind = le.TargetKey, le.TargetKind
+			item.FromVersion, item.ToVersion, item.ToVersionID = le.Version, le.Version, le.VersionID
+			item.useRunningSettings(le)
+			item.Warning = true
+			if databaseMoved {
+				item.skip("数据库连接已变更，本次保留原库，不会迁移或删除原库数据")
+			} else {
+				item.skip("部署方式已变更，本次保留该现网实例。如需下线，请单独处理")
+			}
+			items = append(items, item)
+		}
+		if kind == "host" {
 			plannedKeys := make(map[string]bool, len(targets))
 			for _, t := range targets {
 				plannedKeys[t.key] = true
 			}
-			for _, le := range liveBySvc[svc.Name] {
+			for _, le := range liveInstances {
 				if le.TargetKind != "host" || le.TargetKey == "" || plannedKeys[le.TargetKey] {
 					continue
 				}
 				item := nextItem(base)
 				item.TargetKey, item.TargetKind, item.FromVersion = le.TargetKey, "host", le.Version
+				item.useRunningSettings(le)
 				if proj.Scenario == ScenarioScaleOut {
 					item.Warning = true
-					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey))
+					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用版本部署或单独下线", svc.Name, le.TargetKey))
 				} else {
 					removals = append(removals, len(items))
 					item.Action = ActionRemove
 					item.ToVersion, item.ToVersionID = le.Version, le.VersionID
-					item.Replicas, item.Spec = le.RunningReplicas, le.RunningSpec
 				}
 				items = append(items, item)
 			}
 		}
 	}
 
-	if hasExplicitSelection && matchedSelectedServices == 0 {
+	if hasExplicitSelection && matchedSelectedServices != len(selectedSet) {
 		var fe httpx.FieldErrors
-		fe.Add("selectedServices", "所选服务均不在当前版本或现网服务范围内，无法生成计划")
-		return nil, targetPV, fe.Err()
+		fe.Add("selectedServices", "所选服务不在当前版本或现网服务范围内，请核对服务范围后重新生成计划")
+		return nil, nil, fe.Err()
+	}
+
+	if len(missingTargets) != 0 {
+		return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "请在部署规划补齐目标主机或调整服务范围", Violations: missingTargets}
 	}
 
 	// The selector only lists target services. Missing services cannot be
 	// selected, so always persist their informational skips in inventory order.
-	if proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut {
+	if planned {
 		known := map[string]bool{}
 		for _, sv := range targetPV.Services {
 			known[sv.Name] = true
@@ -489,10 +518,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 
 	if len(items) == 0 {
-		return nil, targetPV, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
+		return nil, nil, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
 	}
 
-	// 全量部署只在主机移出规划时读取其现网卸载脚本。
+	// 版本部署只在主机移出规划时读取其现网卸载脚本。
 	if proj.Scenario == ScenarioDeploy && len(removals) > 0 {
 		var oldIDs []string
 		for _, n := range removals {
@@ -502,7 +531,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		old, err := s.VersionService.ReadyVersions(ctx, oldIDs)
 		if err != nil {
-			return nil, targetPV, versionReadError()
+			return nil, nil, versionReadError()
 		}
 		maps.Copy(versions, old)
 	}
@@ -510,13 +539,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		it := &items[n]
 		live := liveByKey[instanceKey{it.ServiceName, it.TargetKey}]
 		if err := bindRemoval(it, live, versions[it.ToVersionID], digests); err != nil {
-			return nil, targetPV, err
+			return nil, nil, err
 		}
 	}
 
 	// 在预览前核对可执行项的部署方式和脚本。
 	issues := map[string]string{}
-	var containers []*PlanItem
 	for i := range items {
 		it := &items[i]
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.Action == ActionRemove {
@@ -536,18 +564,15 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			issues[it.ServiceName] = derr.Error()
 			continue
 		}
-		if it.TargetKind == "container" || svcSpec.DeployMode == "container" || strings.TrimSpace(svcSpec.ContainerManifest) != "" {
-			containers = append(containers, it)
+		if !svcSpec.Supports(it.TargetKind) {
+			issues[it.ServiceName] = fmt.Sprintf("服务 %s 的版本不支持计划中的目标类型", it.ServiceName)
 			continue
 		}
-		if it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" {
+		if it.TargetKind == "host" {
 			if sc := itemPV.ScriptForPlan(it.ServiceName, it.Action); sc != nil {
 				it.ScriptName = sc.Name
 			}
 		}
-	}
-	if err := s.planContainers(ctx, proj, containers, versions, issues); err != nil {
-		return nil, targetPV, err
 	}
 	for i := range items {
 		if msg, ok := issues[items[i].ServiceName]; ok && items[i].Action != ActionSkip && items[i].Action != ActionCheck && items[i].Action != ActionRemove {
@@ -555,7 +580,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 	}
 	snapshotPlanTemplates(proj, items, versions)
-	return items, targetPV, nil
+	return items, versions, nil
 }
 
 // Bind only after rollback and removal have selected their per-instance
@@ -576,18 +601,20 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 		}
 		for _, sv := range pv.Services {
 			indices := rows[key{pv.ID, pv.Version, sv.Name, sv.TemplateRef}]
-			if len(indices) == 0 || sv.DeployMode != "template" {
+			if len(indices) == 0 {
 				continue
 			}
 			value := planTemplateVersion(sv.TemplateDoc)
+			digest := sv.TemplateDigest()
 			for _, i := range indices {
 				items[i].TemplateVersion = value
+				items[i].TemplateDigest = digest
 			}
 		}
 	}
 }
 
-// A plan records only the version declared by the product's template.
+// 版本号用于展示，完整定义由 TemplateDigest 参与计划校验。
 func planTemplateVersion(raw json.RawMessage) string {
 	var doc struct {
 		Version string `json:"version"`
@@ -598,42 +625,40 @@ func planTemplateVersion(raw json.RawMessage) string {
 	return doc.Version
 }
 
+// 回滚与调测按实例保留端口和运行容量。台账还包含当前镜像，不能用来覆盖目标版本。
+func (it *PlanItem) useRunningSettings(live site.LiveInventoryEntry) {
+	it.Port = live.Port
+	it.Replicas = max(1, live.RunningReplicas)
+	it.Spec = maps.Clone(live.RunningSpec)
+	delete(it.Spec, "image")
+}
+
 type plannedTarget struct {
 	kind string
 	key  string
 }
 
-func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
-	if svc.DeployMode == "none" {
+func resolvePlannedTargets(product string, svc version.ServiceSpec, deployment site.DeploymentTarget, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
+	if (scenario == ScenarioRollback || scenario == ScenarioDialingTest) && len(live) != 0 {
+		// 只操作现网，规划中的新主机还没有可回滚或调测的实例。
+		out := make([]plannedTarget, 0, len(live))
+		for _, instance := range live {
+			out = append(out, plannedTarget{kind: instance.TargetKind, key: instance.TargetKey})
+		}
+		return out
+	}
+	switch deployment.Kind {
+	case "external":
 		return []plannedTarget{{kind: "external", key: "none:" + svc.Name}}
+	case "container":
+		return []plannedTarget{{kind: "container", key: step.ContainerTargetKey(product, svc.Name)}}
+	case "database":
+		return []plannedTarget{{kind: "database", key: dbconn.TargetKey(product, deployment.Databases[0])}}
 	}
-	if svc.DeployMode == "container" || svc.ContainerManifest != "" {
-		return []plannedTarget{{kind: "container", key: "container:" + svc.Name}}
-	}
-	if svc.SQLFile != "" {
-		return []plannedTarget{{kind: "database", key: "database:" + svc.Name}}
-	}
-	seen := map[string]bool{}
 	var out []plannedTarget
-	if scenario == ScenarioRollback || scenario == ScenarioDialingTest {
-		for _, e := range live {
-			if e.TargetKey != "" && !seen[e.TargetKey] {
-				seen[e.TargetKey] = true
-				kind := e.TargetKind
-				if kind == "" {
-					kind = "host"
-				}
-				out = append(out, plannedTarget{kind: kind, key: e.TargetKey})
-			}
-		}
+	for _, host := range deployment.Hosts {
+		out = append(out, plannedTarget{kind: "host", key: host})
 	}
-	for _, h := range binding.TargetHosts() {
-		if !seen[h] {
-			seen[h] = true
-			out = append(out, plannedTarget{kind: "host", key: h})
-		}
-	}
-	// If no hosts in binding for dialingTest/rollback, live already populated above.
 	return out
 }
 
@@ -755,14 +780,23 @@ func EffectiveBatchSize(scenario string, instanceCount, manifestBatchSize, overr
 
 type serviceAction struct {
 	version.ServiceKey
-	action string
+	action   string
+	database string
 }
 
 func (it *PlanItem) groupKey() serviceAction {
-	return serviceAction{version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, it.Action}
+	key := serviceAction{ServiceKey: version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, action: it.Action}
+	// SQL 回退链属于单个现网连接，每个数据库单独执行事务。
+	if it.TargetKind == "database" {
+		key.database = it.TargetKey
+	}
+	return key
 }
 
 func (it *PlanItem) executionStepKey() string {
+	if it.TargetKind == "database" {
+		return "db:" + it.ID
+	}
 	return "svc:" + it.ServiceName + ":" + it.Action + ":" + it.ToVersionID
 }
 

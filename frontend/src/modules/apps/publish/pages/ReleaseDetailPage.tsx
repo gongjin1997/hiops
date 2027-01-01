@@ -6,9 +6,9 @@ import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
-import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { isTerminal, labelOf, statusOf } from '@/lib/status'
+import { releaseActive } from '@/lib/executions/state'
+import { labelOf, statusOf } from '@/lib/status'
 import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
 import { useAccess, type Access } from '../catalog/access'
@@ -57,17 +57,13 @@ export function ReleaseDetailPage() {
 
 function Detail({ access, id }: { access: Access; id: string }) {
   const env = access.env
-  const perms = usePermissions(env)
   const act = useReleaseActions(access)
-
-  const canExec = perms.has('release.release:execute')
-  const canRollback = perms.has('release.release:rollback') || canExec
 
   // R-19：事件流连上后停掉 3 秒轮询，改为收到进度事件时刷新详情；断线时恢复轮询
   const [pausePolling, setPausePolling] = useState(false)
   const query = useDetail(access, id, pausePolling)
   const rel = query.data
-  const live = query.isSuccess && !!rel && !isTerminal('release', rel.status)
+  const live = query.isSuccess && releaseActive(rel?.status)
   const snapshotEvents = useMemo(() => rel?.events ?? [], [rel?.events])
   const bounds = useMemo(() => eventBounds(snapshotEvents), [snapshotEvents])
   const earlier = useEarlierEvents(access, id, bounds)
@@ -99,7 +95,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
   )
   const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes])
   const progress = useMemo(() => taskProgress(nodes), [nodes])
-  const node = selectedNode ?? (rel?.status === 'failed' ? (progress.initialNode ?? '') : '')
+  const node =
+    selectedNode ??
+    (rel?.status === 'failed' || rel?.status === 'unconfirmed' ? (progress.initialNode ?? '') : '')
   const active = nodes.find((row) => row.id === node)
   const events = useMemo(
     () => merge(earlier.items, snapshotEvents, stream.items),
@@ -134,7 +132,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
     )
   }
 
-  const running = rel.status === 'queued' || rel.status === 'running'
   const failures = progress.failures.map((task) => ({
     id: task.id,
     name: nodeName(task),
@@ -182,34 +179,22 @@ function Detail({ access, id }: { access: Access; id: string }) {
         title={D.progressTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {canExec && running && (
+            {act.choices(rel).map((a) => (
               <Button
-                variant="destructive-outline"
-                loading={act.busy}
-                onClick={() => act.cancel(rel)}
+                key={a.key}
+                variant={a.danger ? 'destructive-outline' : 'default'}
+                loading={a.disabled}
+                onClick={a.onClick}
               >
-                {R.cancel}
+                {a.label}
               </Button>
-            )}
-            {canRollback && !running && nodes.some((n) => n.status === 'succeeded') && (
-              <Button
-                variant="destructive-outline"
-                loading={act.busy}
-                onClick={() => act.derive(rel.id, 'rollback')}
-              >
-                {R.rollback}
-              </Button>
-            )}
-            {canExec && (rel.status === 'failed' || rel.status === 'cancelled') && (
-              <Button loading={act.busy} onClick={() => act.derive(rel.id, 'retry')}>
-                {R.retry}
-              </Button>
-            )}
+            ))}
           </div>
         }
       >
         <LogPane>
           <PaneSection>
+            {rel.status === 'unconfirmed' && <Notice>{R.confirming}</Notice>}
             <FailureNotice
               total={progress.totals.get('failed')}
               items={failures}
@@ -234,7 +219,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           <LogViewer
             key={node}
             lines={logLines}
-            running={running}
+            running={live}
             empty={earlier.canLoad ? L.earlierHint : D.noEvents}
             filename={`release-${rel.id}.log`}
             ariaLabel={D.logsTitle}
@@ -252,7 +237,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
                     ...nodes.map((n) => ({ value: n.id, label: nodeName(n) })),
                   ]}
                 />
-                {running && <Hint>{stream.status}</Hint>}
+                {live && <Hint>{stream.status}</Hint>}
                 {earlier.canLoad && (
                   <Button
                     variant="outline"

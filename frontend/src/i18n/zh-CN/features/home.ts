@@ -55,7 +55,6 @@ export const home = {
   projects: {
     title: '最近的工程',
     viewAll: '查看全部',
-    create: '新建工程',
     cols: {
       name: '工程名称',
       scenario: '场景',
@@ -63,8 +62,6 @@ export const home = {
       status: '状态',
       updatedAt: '更新时间',
     },
-    emptyTitle: '还没有交付工程',
-    emptyDesc: '从产品版本创建全量部署、补丁升级、扩容或调测工程。',
   },
   trend: {
     title: '近 14 天执行次数',

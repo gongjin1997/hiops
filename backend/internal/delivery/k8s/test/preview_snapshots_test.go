@@ -126,6 +126,28 @@ func TestPreviewSnapshotsSearchPostgres(t *testing.T) {
 	t.Log("evidence page 12 and project name and snapshot ID agree, literal percent underscore and Unicode, project pointer change immediately rechecked")
 }
 
+func TestPreviewSnapshotsPartialRetryPostgres(t *testing.T) {
+	_, h, _ := snapshotFixture(t)
+	catalogExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,param_snapshot_id) VALUES
+ ('web','p-001',$1,'web','container:sample/web','container','upgrade','orphan-history'),
+ ('job','p-001',$1,'job','container:sample/job','container','upgrade','snap-001'),
+ ('host','p-001',$1,'web','node-b','host','upgrade','snap-001')`, h.EnvID)
+	path := snapshotURL(h) + "&q="
+	for _, q := range []string{"End %_Project", "orphan-history"} {
+		page := snapshotPage(t, h, path+url.QueryEscape(q))
+		if len(page.Items) != 1 || page.Items[0].ProjectID != "p-001" || page.Items[0].ParamSnapshotID != "orphan-history" {
+			t.Fatal("retained container lost its own deployment snapshot")
+		}
+	}
+	if len(snapshotPage(t, h, path+"snap-001").Items) != 0 {
+		t.Fatal("host retry replaced the container parameters")
+	}
+	catalogExec(t, h.DB, `UPDATE delivery_v2_plan_items SET param_snapshot_id='snap-001' WHERE id='web'`)
+	if len(snapshotPage(t, h, path+"snap-001").Items) != 1 || len(snapshotPage(t, h, path+"orphan-history").Items) != 0 {
+		t.Fatal("new container attempt did not replace the preview candidate")
+	}
+}
+
 func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	_, h, _ := snapshotFixture(t)
 	base := catalogURL(h, "web", "snapshots")
@@ -136,10 +158,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	for _, rev := range []string{"rev-ignored", "rev-pending", "rev-else", "rev-api", "unknown"} {
 		catalogGET(t, h, base+"?revisionId="+rev+"&versionId=v-001", 404, nil)
 	}
-	// No source on the revision: the selected version alone fixes the product.
-	if p := snapshotPage(t, h, base+"?revisionId=rev-now&versionId=other"); len(p.Items) != 1 || p.Items[0].Product != "other" || p.Items[0].ParamSnapshotID != "different-snapshot" {
-		t.Fatal("wrong inferred product")
-	}
+	catalogGET(t, h, base+"?revisionId=rev-now&versionId=other", 404, nil)
 	if p := snapshotPage(t, h, path+"v-002&q=snap-001"); len(p.Items) != 1 {
 		t.Fatal("visible local version")
 	}
@@ -148,7 +167,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	}
 	first := snapshotPage(t, h, path+"v-002&limit=1")
 	next := path + "v-002&cursor=" + url.QueryEscape(first.NextCursor)
-	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='template' WHERE version_id='v-002'`)
+	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='host' WHERE version_id='v-002'`)
 	catalogGET(t, h, next, 404, nil)
 	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='container' WHERE version_id='v-002';
  UPDATE delivery_product_versions SET status='importing' WHERE id='v-001'`)
@@ -205,10 +224,11 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 	db, mux := minimalPreviewCatalog(t)
 	catalogExec(t, db, `CREATE TABLE delivery_v2_projects(id text,name text,environment_id text,product text,param_snapshot_id text,created_at timestamptz);
  CREATE TABLE delivery_v2_param_snapshots(id text,project_id text);
+ CREATE TABLE delivery_v2_plan_items(project_id text,environment_id text,service_name text,target_key text,target_kind text,param_snapshot_id text);
  INSERT INTO delivery_v2_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
  INSERT INTO delivery_v2_param_snapshots VALUES ('s1','p1'),('s2','p2');
  SET default_transaction_read_only=on`)
-	const path = "/api/v1/environments/one/k8s/manifests/web/preview/snapshots?revisionId=r&versionId=v1&limit=1"
+	const path = "/api/v1/environments/one/k8s/manifests/sample/web/preview/snapshots?revisionId=r&versionId=v1&limit=1"
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	var p k8s.ManifestPreviewSnapshots
@@ -224,6 +244,6 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 }
 
 func TestPreviewSnapshotsContractPostgres(t *testing.T) {
-	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
+	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{product}/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
 	t.Log("evidence live and offline snapshot contract and original preview route")
 }

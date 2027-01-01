@@ -17,31 +17,31 @@ type Parameter struct {
 
 // Admission and the call record share the transaction. A rejection rolls back
 // every counter. Report the last reset when more than one window is exhausted.
-func reserveGatewayQuota(ctx context.Context, tx *sql.Tx, r UnifiedRuleView, caller string) (int, error) {
+func reserveGatewayQuota(ctx context.Context, tx *sql.Tx, env string, r UnifiedRuleView, caller string) (int, error) {
 	var retry int
 	err := tx.QueryRowContext(ctx, `
 WITH site AS (
- SELECT COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key=$6), $7) AS zone
+ SELECT COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key=$7), $8) AS zone
 ), periods AS (
  SELECT date_trunc('minute',statement_timestamp()) AS minute,
         date_trunc('hour',statement_timestamp(),zone) AS hour,
         date_trunc('day',statement_timestamp(),zone) AS day, zone
  FROM site
 ), used AS (
- INSERT INTO gateway_rate_counters AS c(rule_id,caller_key,minute_hits,hour_hits,day_hits,updated_at)
- VALUES ($1,$2,1,($4::integer>0)::int,($5::integer>0)::int,statement_timestamp())
- ON CONFLICT (rule_id,caller_key) DO UPDATE SET
+ INSERT INTO gateway_rate_counters AS c(environment_id,rule_id,caller_key,minute_hits,hour_hits,day_hits,updated_at)
+ VALUES ($1,$2,$3,1,($5::integer>0)::int,($6::integer>0)::int,statement_timestamp())
+ ON CONFLICT (environment_id,rule_id,caller_key) DO UPDATE SET
   minute_hits = CASE WHEN c.updated_at >= (SELECT minute FROM periods) THEN c.minute_hits+1 ELSE 1 END,
-  hour_hits = CASE WHEN $4>0 AND c.updated_at >= (SELECT hour FROM periods) THEN c.hour_hits+1 ELSE excluded.hour_hits END,
-  day_hits = CASE WHEN $5>0 AND c.updated_at >= (SELECT day FROM periods) THEN c.day_hits+1 ELSE excluded.day_hits END,
+  hour_hits = CASE WHEN $5>0 AND c.updated_at >= (SELECT hour FROM periods) THEN c.hour_hits+1 ELSE excluded.hour_hits END,
+  day_hits = CASE WHEN $6>0 AND c.updated_at >= (SELECT day FROM periods) THEN c.day_hits+1 ELSE excluded.day_hits END,
   updated_at = greatest(c.updated_at,excluded.updated_at)
  RETURNING minute_hits,hour_hits,day_hits
 )
 SELECT coalesce(ceil(extract(epoch FROM (CASE
- WHEN day_hits>$5 THEN (day AT TIME ZONE zone + interval '1 day') AT TIME ZONE zone
- WHEN hour_hits>$4 THEN hour + interval '1 hour'
- WHEN minute_hits>$3 THEN minute + interval '1 minute'
-END - statement_timestamp()))),0)::integer FROM used CROSS JOIN periods`,
+ WHEN day_hits>$6 THEN (day AT TIME ZONE zone + interval '1 day') AT TIME ZONE zone
+ WHEN hour_hits>$5 THEN hour + interval '1 hour'
+ WHEN minute_hits>$4 THEN minute + interval '1 minute'
+END - statement_timestamp()))),0)::integer FROM used CROSS JOIN periods`, env,
 		r.ID, caller, r.PerMinute, r.PerHour, r.PerDay, environment.SettingSiteTimezone, environment.DefaultSiteTimezone).Scan(&retry)
 	return retry, err
 }

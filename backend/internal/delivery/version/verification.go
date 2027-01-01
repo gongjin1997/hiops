@@ -5,14 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
+	"slices"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
 // CheckRef is the service version frozen in the plan.
 type CheckRef struct {
-	VersionID, Version, ServiceName string
+	VersionID   string `json:"versionId"`
+	Version     string `json:"version"`
+	ServiceName string `json:"serviceName"`
+	TargetKind  string `json:"targetKind"`
 }
 
 type CheckDefinition struct {
@@ -34,7 +39,7 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
 	ids, labels, names := make(pq.StringArray, len(refs)), make(pq.StringArray, len(refs)), make(pq.StringArray, len(refs))
 	for i, r := range refs {
 		ids[i], labels[i], names[i] = r.VersionID, r.Version, r.ServiceName
-		if r.VersionID == "" || r.Version == "" {
+		if r.VersionID == "" || r.Version == "" || r.TargetKind == "" {
 			return nil, ErrCheckSource
 		}
 	}
@@ -50,6 +55,13 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
 		if json.Unmarshal(checks, &def.Checks) != nil || def.Checks == nil {
 			return ErrCheckSource
 		}
+		ref := refs[pos-1]
+		for _, c := range def.Checks {
+			if c.TargetKind != "" && c.TargetKind != "host" && c.TargetKind != "container" {
+				return ErrCheckSource
+			}
+		}
+		def.Checks = slices.DeleteFunc(def.Checks, func(c CheckSpec) bool { return !c.AppliesTo(ref.TargetKind) })
 		if len(connections) > 0 {
 			var pv ProductVersion
 			if json.Unmarshal(connections, &pv.Connections) != nil {
@@ -61,7 +73,7 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
 			}
 			def.Connection = conn
 		}
-		defs[refs[pos-1]] = def
+		defs[ref] = def
 		return nil
 	}, `WITH available AS MATERIALIZED (
  SELECT id,version,coalesce(connections,'[]'::jsonb) AS connections

@@ -16,8 +16,8 @@ import (
 func trackedHosts(t testing.TB, n int) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key)
- SELECT $1,service,'node-'||lpad(i::text,4,'0') FROM generate_series(1,$2::int) i CROSS JOIN (VALUES('api'),('web')) s(service)`, h.EnvID, n); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(product,environment_id,service_name,target_key)
+ SELECT 'example',$1,service,'node-'||lpad(i::text,4,'0') FROM generate_series(1,$2::int) i CROSS JOIN (VALUES('api'),('web')) s(service)`, h.EnvID, n); err != nil {
 		t.Fatal(err)
 	}
 	reg := execution.NewRegistry()
@@ -63,6 +63,7 @@ func dispatchExternal(t testing.TB, h *sampleproduct.ClusterHarness, n int, kind
 
 func TestExternalInventoryBatchPostgres(t *testing.T) {
 	h := trackedHosts(t, 75)
+	testkit.AddEnvironment(t, h.DB, "another")
 	kernel := h.Server.Execution
 	exec := func(q string) {
 		t.Helper()
@@ -70,7 +71,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key) VALUES('another','api','node-0076');
+	exec(`INSERT INTO delivery_live_inventory(product,environment_id,service_name,target_key) VALUES('example','another','api','node-0076');
  CREATE TABLE external_batches(n int);
  CREATE FUNCTION count_external() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO external_batches SELECT count(*) FROM changed; RETURN NULL; END $$;

@@ -23,6 +23,8 @@ export const showcase = {
   },
   hostList: '主机列表',
   hostSearch: '搜索主机名',
+  hostNote: '主机说明',
+  splitHelp: '输入说明后缩窄窗口，再切回桌面宽度。输入会保留，选择另一台主机时清空。',
   panelReason:
     '订单服务的主机未通过部署前检查。请确认主机已接入且心跳正常，并检查服务端口、数据库连接和证书后重新执行检查。',
   briefReason: '主机未通过检查',

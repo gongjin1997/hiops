@@ -12,9 +12,9 @@ import (
 // submittedPlan 对照本次请求的下标。只拒绝本次提交的无效引用，允许修正其他字段。
 type submittedPlan struct{ bindings, parameters map[string]int }
 
-// Read, write and post-commit callbacks must all use the same identity.
+// The saved targets and manifest proposals must use the same identity.
 // Normalize copies so callers can reuse their drafts, including after errors.
-func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErrors) submittedPlan {
+func normalizePlanInputs(envID string, req *SavePlanRequest, pv *version.SitePlanVersion, fe *httpx.FieldErrors) submittedPlan {
 	req.Bindings = slices.Clone(req.Bindings)
 	bindings := make(map[string]int, len(req.Bindings))
 	for i := range req.Bindings {
@@ -52,7 +52,27 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 		if strings.ContainsRune(b.DynamicGroupID, 0) {
 			fe.Add(prefix+"dynamicGroupId", "分组编号不能包含空字符")
 		}
-		b.WorkPath = strings.TrimSpace(b.WorkPath)
+		b.TargetKind = strings.TrimSpace(b.TargetKind)
+		if b.TargetKind != "" && b.TargetKind != "host" && b.TargetKind != "container" {
+			fe.Add(prefix+"targetKind", "请选择主机或 Kubernetes")
+		}
+		kind := b.TargetKind
+		if pv != nil && pv.Modes[b.ServiceName] != "" {
+			svc := version.ServiceSpec{DeployMode: pv.Modes[b.ServiceName]}
+			kind = svc.TargetKind(kind)
+			if b.TargetKind != "" && kind != b.TargetKind {
+				fe.Add(prefix+"targetKind", "该版本的服务不支持所选部署目标")
+			}
+			if kind == "host" || kind == "container" {
+				b.TargetKind = kind
+			}
+		}
+		if kind != "" && kind != "host" && (len(b.Hosts) > 0 || b.DynamicGroupID != "" || b.Port != 0) {
+			fe.Add(prefix+"hosts", "只有主机部署需要分配主机、分组或端口")
+		}
+		if b.Port < 0 || b.Port > 65535 {
+			fe.Add(prefix+"port", "服务端口应为 1 到 65535，不需要端口时可留空")
+		}
 	}
 
 	req.Parameters = slices.Clone(req.Parameters)
@@ -63,6 +83,9 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 		p.Key = strings.TrimSpace(p.Key)
 		p.Scope = strings.TrimSpace(p.Scope)
 		p.Service = strings.TrimSpace(p.Service)
+		if p.ConfigSource != nil && (pv == nil || p.Sensitive || p.Value != "") {
+			fe.Add(prefix+"configSource", "采用配置时请选择产品版本，不能同时手填或设置敏感值")
+		}
 		if strings.ContainsRune(p.Value, 0) {
 			fe.Add(prefix+"value", "参数值不能包含空字符")
 		}

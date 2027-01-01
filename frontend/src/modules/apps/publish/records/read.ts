@@ -2,6 +2,7 @@ import { validSegment } from '@/lib/request/identifiers'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { belongsToEnv, envApi } from '@/lib/env'
+import { releaseActive } from '@/lib/executions/state'
 import { REFRESH } from '@/lib/query'
 import { api, enc } from '@/lib/request/client'
 import { releaseKeys, type ReleaseRecord } from '../api'
@@ -33,7 +34,7 @@ export function useDetail(s: Access, id: string, pausePolling: boolean) {
     queryKey: [...releaseKeys.release(s.env, id), s.key],
     queryFn: ({ signal }) => readDetail(s, id, signal),
     refetchInterval: (q) =>
-      !pausePolling && !q.state.error && ['running', 'queued'].includes(q.state.data?.status ?? '')
+      !pausePolling && !q.state.error && releaseActive(q.state.data?.status)
         ? REFRESH.execution
         : false,
   })

@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { msg } from '@/i18n'
-import { envHref } from '@/lib/env'
 import { formatTime, middleEllipsis, timeHint } from '@/lib/format'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useDisplayedPage } from '@/lib/list'
-import { enc } from '@/lib/request/client'
+import { workflowRunHref } from '@/lib/executions/links'
 import { Link } from '@/lib/router'
 import { labelOf, statusOf } from '@/lib/status'
 import {
@@ -26,8 +25,8 @@ import {
   Tooltip,
 } from '@/kit'
 import { useScheduleDetail, type ScheduleOccurrence, type ScheduleRecord } from '../api'
-import { SchedulePreview } from '../deploySteps/ScheduleBindings'
-import type { Session } from '../flowProjects/lookup'
+import { SchedulePreview } from '../deploySteps/StepBindings'
+import type { Session } from '../workflowSession'
 import { occurrenceReasonText, ruleText, zoneName } from '../schedule'
 import { formatLocalStartDisplay } from '../util'
 
@@ -183,7 +182,7 @@ function Plan({
         if (!current) return <Mono>{middleEllipsis(r.workflowRunId, 8, 4)}</Mono>
         const shown = middleEllipsis(r.workflowRunId, 8, 4)
         const link = (
-          <Link to={envHref(env, `apps/workflows/runs/${enc(r.workflowRunId)}`)}>
+          <Link to={workflowRunHref(env, r.workflowRunId)}>
             <Mono>{shown}</Mono>
           </Link>
         )

@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 
 import { TestShell } from '@/testing/shell'
+import { fieldEl } from '@/testing/field'
+import { msg } from '@/i18n'
+import DB from '@/domain/DatabaseSelect/databaseMessages.json'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
@@ -60,6 +63,8 @@ const calls: string[] = []
 const previews: StackParameterPreviewRequest[] = []
 const writes: Record<string, unknown>[] = []
 type Stub = {
+  sql?: boolean
+  emptyDatabase?: boolean
   access?: string[]
   preview?: (r: StackParameterPreviewRequest) => Response | Promise<Response>
   write?: () => Response
@@ -69,13 +74,14 @@ function mount(stub: Stub = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'a', class: 'test' }, { id: 'b' }])
+  client.setQueryData(envKeys.list, [{ id: 'a', name: '样例环境', class: 'test' }, { id: 'b' }])
   client.setQueryData(authKeys.me, { user: { id: 'reader' } })
   client.setQueryData(authKeys.navigation('a'), {
     environmentId: stub.env ?? 'a',
     permissions: stub.access ?? permissions,
   })
   client.setQueryData(authKeys.navigation('b'), { environmentId: 'b', permissions: [] })
+  let registered = !stub.emptyDatabase
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init: RequestInit) => {
@@ -90,9 +96,27 @@ function mount(stub: Stub = {}) {
         writes.push(JSON.parse(String(init.body)))
         return stub.write?.() ?? Response.json({ id: 'memory' }, { status: 202 })
       }
+      if (path === base + '/database-connections' && init.method === 'POST') {
+        registered = true
+        return Response.json(
+          { id: 'conn', revision: 1, name: JSON.parse(String(init.body)).name },
+          { status: 201 },
+        )
+      }
+      if (path.endsWith('/database-connections/candidates'))
+        return Response.json({ items: registered ? [{ id: 'conn', name: 'order-db' }] : [] })
       if (path.endsWith('/step-types'))
         return Response.json({
-          items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
+          items: [
+            { type: 'startStep', displayName: '开始', available: true, inputFields: [] },
+            {
+              type: 'sqlTool',
+              displayName: '数据库脚本',
+              available: registered,
+              unavailableReason: registered ? undefined : '尚未登记',
+              inputFields: [],
+            },
+          ],
         })
       if (path === choices)
         return Response.json({ serviceCount: 0, environmentCount: 0, items: candidates })
@@ -106,7 +130,22 @@ function mount(stub: Stub = {}) {
             { ...data, version: 'v2', revision: 'r2', current: false },
           ],
         })
-      if (path.endsWith('/versions/v1')) return Response.json(data)
+      if (path.endsWith('/versions/v1'))
+        return Response.json(
+          stub.sql
+            ? {
+                ...data,
+                steps: [
+                  {
+                    key: 'sql',
+                    name: '初始化',
+                    type: 'sqlTool',
+                    config: { connectionRef: '${region}' },
+                  },
+                ],
+              }
+            : data,
+        )
       if (path.endsWith('/versions/v2'))
         return Response.json({ ...data, version: 'v2', revision: 'r2' })
       return Response.json({ items: [] })
@@ -158,6 +197,22 @@ async function firstLabel() {
   await screen.findByDisplayValue('east')
 }
 
+it('关联服务连续输入只预览最终名称，输入期间旧值立即失效且不能提交', async () => {
+  mount({ preview: (r) => Response.json(snapshot(r, r.serviceName || 'east')) })
+  await firstLabel()
+  await ready()
+  const field = screen.getByRole('textbox', { name: '关联服务名称' })
+  const initial = previews.length
+  for (const value of ['o', 'or', 'orders', 'orders-api']) {
+    fireEvent.change(field, { target: { value } })
+    expect(submit().disabled).toBe(true)
+    expect(screen.queryByDisplayValue('east')).toBeNull()
+  }
+  await ready()
+  expect(region().value).toBe('orders-api')
+  expect(previews.slice(initial).map((r) => r.serviceName)).toEqual(['orders-api'])
+})
+
 it('环境、标签和手工 false 同步，预览不传值，创建只带手动值和核对令牌', async () => {
   mount()
   await firstLabel()
@@ -177,6 +232,41 @@ it('环境、标签和手工 false 同步，预览不传值，创建只带手动
     parameterSourceRevision: 'opaque',
   })
   expect(writes[0].parameters).toEqual({ enabled: 'false' })
+})
+
+it('配置取值清空后保持可编辑，填入新值时只提交手填值', async () => {
+  mount()
+  await screen.findByDisplayValue('global-east')
+  setRegion('')
+  expect(region().value).toBe('')
+  await waitFor(() => expect(previews.at(-1)?.manualKeys).toEqual(['region']))
+  expect(submit().disabled).toBe(true)
+  expect(screen.getByText('请填写新值或取消覆盖')).toBeTruthy()
+  const count = previews.length
+  setRegion('local')
+  await ready()
+  expect(previews).toHaveLength(count)
+  expect(JSON.stringify(previews)).not.toContain('local')
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'local' })
+})
+
+it('可选参数删空后也不自动取回，取消覆盖才恢复原值', async () => {
+  mount()
+  await firstLabel()
+  const port = screen.getByRole<HTMLInputElement>('textbox', { name: '端口' })
+  expect(port.value).toBe('80')
+  fireEvent.change(port, { target: { value: '' } })
+  fireEvent.blur(port)
+  expect(port.value).toBe('')
+  await waitFor(() => expect(previews.at(-1)?.manualKeys).toEqual(['port']))
+  expect(submit().disabled).toBe(true)
+  fireEvent.click(within(screen.getByRole('group', { name: 'port' })).getByText('取消覆盖'))
+  await ready()
+  expect(port.value).toBe('80')
+  expect(previews.at(-1)?.manualKeys).toEqual([])
+  expect(writes).toEqual([])
 })
 
 it('多标签冲突不覆盖，手动纠正后清除覆盖重新核对', async () => {
@@ -308,4 +398,48 @@ it('422 定位到参数，不用未核来源提交', async () => {
   })
   await screen.findByText(/该参数无法从当前来源取值/)
   expect(submit().disabled).toBe(true)
+})
+
+it('SQL 参数在部署时直接选择连接，提交名称不传编号和模板引用', async () => {
+  mount({ sql: true, access: [read, execute] })
+  const db = await screen.findByRole('combobox', { name: '数据库连接' })
+  fireEvent.mouseDown(db)
+  fireEvent.click(await screen.findByRole('option', { name: 'order-db' }))
+  await ready()
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'order-db' })
+})
+
+it('部署前可在原表单登记第一条连接，重新检查步骤并保留其他输入，不自动部署', async () => {
+  mount({
+    sql: true,
+    emptyDatabase: true,
+    access: [read, execute, 'env.settings:read', 'env.settings:write'],
+  })
+  const add = await screen.findByRole('button', { name: DB.add })
+  expect(submit().disabled).toBe(true)
+  const name = document.querySelector<HTMLInputElement>('#stack-name')!
+  fireEvent.change(name, { target: { value: 'order-service' } })
+  fireEvent.click(add)
+  const dialog = await screen.findByRole('dialog')
+  const fields = {
+    name: 'order-db',
+    host: 'pg.example.test',
+    dbname: 'orders',
+    username: 'app',
+    password: 'test-input-only',
+  }
+  for (const [key, value] of Object.entries(fields))
+    fireEvent.change(fieldEl(key, dialog)!, { target: { value } })
+  fireEvent.click(within(dialog).getByRole('button', { name: msg.common.register }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await ready()
+  expect(calls.filter((p) => p.endsWith('/step-types'))).toHaveLength(2)
+  expect(writes).toEqual([])
+  expect(name.value).toBe('order-service')
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'order-db' })
+  expect(JSON.stringify(writes)).not.toContain(fields.password)
 })

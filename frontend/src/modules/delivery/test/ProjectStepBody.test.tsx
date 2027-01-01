@@ -5,11 +5,13 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
 import { stubPhone } from '@/testing/phone'
+import Cluster from '@/domain/Cluster/messages.json'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
 import { planRows } from '../util'
+import R from '../planMessages.json'
 import { ProjectDetailPage } from '../pages/ProjectDetailPage'
 import { descValue } from '@/testing/descriptions'
 
@@ -36,7 +38,6 @@ function item(id: string, overrides: Partial<PlanItem>): PlanItem {
     targetKey: 'node-' + id,
     action: 'upgrade',
     targetKind: 'host',
-    deployMode: 'template',
     replicas: 1,
     checkStatus: 'pending',
     executionStatus: 'pending',
@@ -53,10 +54,12 @@ const manual = item('manual', {
   ...remove,
   fromVersion: '1.0.0',
   executionStatus: 'pending_manual_confirm',
+  allowedActions: ['confirm-removed'],
   reason: prompt,
 })
 const removed = {
   ...manual,
+  allowedActions: [],
   executionStatus: 'succeeded',
   checkStatus: 'skipped',
   waiveReason: '已核实服务停止',
@@ -91,8 +94,8 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
     readOnly: false,
     planDigest: 'sample-digest',
     planItems,
-    allowedActions: ['stop', 'next'],
-    stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify'].map((key) => ({
+    allowedActions: ['stop'],
+    stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify'].map((key) => ({
       key,
       label: key,
       description: '',
@@ -103,13 +106,18 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
   }
 }
 
-function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = true) {
+function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = true, prod = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
-  client.setQueryData(envKeys.list, [])
+  client.setQueryData(
+    envKeys.list,
+    prod ? [{ id: 'lab', name: '生产区', class: 'production' }] : [],
+  )
   client.setQueryData(authKeys.navigation('lab'), {
-    permissions: canExec ? ['delivery.project:execute'] : ['delivery.project:read'],
+    permissions: canExec
+      ? ['delivery.project:execute', 'delivery.param:read', 'ops.record:read']
+      : ['delivery.project:read', 'delivery.param:read'],
   })
   client.setQueryData(deliveryKeys.project('lab', 'p1'), data)
   client.setQueryData(deliveryKeys.version('target'), { id: 'target', version: data.targetVersion })
@@ -182,6 +190,323 @@ describe('交付工程现场规划', () => {
     return renderProject(p, key)
   }
 
+  it.each(['snapshot', 'stale', 'otherProject', 'otherBatch', 'mixed'])(
+    '冻结计划取执行快照，拒绝错配或泄露敏感值 %s',
+    async (state) => {
+      const p = project(
+        [
+          item('orders', { paramSnapshotId: 's1' }),
+          ...(state === 'mixed'
+            ? [item('other', { paramSnapshotId: 's2', serviceName: 'orders' })]
+            : []),
+        ],
+        {
+          currentStep: key,
+          planFrozen: true,
+          status: 'failed',
+          paramSnapshotId: 's1',
+          allowedActions: ['retry'],
+        },
+      )
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '部署规划' } : s,
+      )
+      const urls: string[] = []
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = String(input)
+        urls.push(url)
+        if (url.includes('/site/plan?'))
+          return Response.json({
+            projectId: state === 'otherProject' ? 'other' : p.id,
+            product: p.product,
+            versionId: p.targetVersionId,
+            envId: p.envId,
+            bindings: [{ serviceName: 'orders', hosts: ['new-node'] }],
+            snapshot: {
+              id: state === 'stale' ? 's2' : 's1',
+              entries: [
+                ...(state === 'mixed'
+                  ? [
+                      {
+                        snapshotId: 's2',
+                        scope: 'service',
+                        serviceName: 'orders',
+                        key: 'DB_HOST',
+                        value: 'db-after-retry',
+                      },
+                    ]
+                  : []),
+                {
+                  snapshotId: state === 'otherBatch' ? 'unused' : 's1',
+                  scope: 'service',
+                  serviceName: 'orders',
+                  key: 'DB_HOST',
+                  value: 'db-at-install',
+                  sensitive: false,
+                },
+                {
+                  scope: 'environment',
+                  key: 'DB_PASSWORD',
+                  snapshotId: 's1',
+                  sensitive: true,
+                  value: 'do-not-render',
+                },
+              ],
+            },
+          })
+        return Response.json({ items: [] })
+      })
+      renderProject(p, key)
+      expect(await screen.findByText(R.frozenPlan)).toBeTruthy()
+      if (state === 'mixed') {
+        expect(await screen.findByText('db-at-install')).toBeTruthy()
+        expect(screen.queryByText('db-after-retry')).toBeNull()
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: R.snapshotTarget }))
+        fireEvent.click(await screen.findByRole('option', { name: 'orders · node-other' }))
+        expect(await screen.findByText('db-after-retry')).toBeTruthy()
+        expect(screen.queryByText('db-at-install')).toBeNull()
+      } else if (state === 'snapshot') {
+        expect(screen.queryByLabelText(R.snapshotTarget)).toBeNull()
+        expect(await screen.findByText('db-at-install')).toBeTruthy()
+        expect(screen.getByText(msg.delivery.params.sensitive)).toBeTruthy()
+      } else {
+        expect(await screen.findByText(R.staleSnapshot)).toBeTruthy()
+        expect(screen.queryByText('db-at-install')).toBeNull()
+      }
+      expect(screen.getByText('node-orders')).toBeTruthy()
+      expect(screen.queryByText('new-node')).toBeNull()
+      expect(screen.queryByText('do-not-render')).toBeNull()
+      expect(urls.filter((u) => /running-specs|product-versions|manifests|groups/.test(u))).toEqual(
+        [],
+      )
+      expect(urls.some((u) => u.includes('projectId=p1'))).toBe(true)
+    },
+  )
+
+  it.each([
+    ['container', true, 1],
+    ['host', true, 0],
+    ['container', false, 0],
+  ] as const)(
+    '规划只为有权核对的容器目标读取环境登记 %s %s',
+    async (targetKind, canRead, count) => {
+      const p = project([], { currentStep: key, allowedActions: ['plan'] })
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+      )
+      let requests = 0
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const path = String(input)
+        if (path.includes('/site/plan'))
+          return Response.json({
+            envId: 'lab',
+            versionId: 'target',
+            product: 'sample',
+            projectId: 'p1',
+            services: [
+              {
+                name: 'orders',
+                targetKind,
+                containerManifest: targetKind === 'container' ? 'app.yaml' : '',
+                tier: 'M2',
+              },
+            ],
+          })
+        if (path.endsWith('/lab/integrations/k8s_cluster')) {
+          requests++
+          return Response.json({ scope: 'lab', kind: 'k8s_cluster', source: 'unconfigured' })
+        }
+        return Response.json(path.endsWith('/projects/p1') ? p : { items: [] })
+      })
+      const client = renderProject(p, key)
+      act(() => {
+        client.setQueryData(authKeys.navigation('lab'), {
+          permissions: [
+            'delivery.project:read',
+            'delivery.param:read',
+            ...(canRead ? ['env.settings:read'] : []),
+          ],
+        })
+      })
+      await screen.findByText('orders')
+      const m = msg.config.files.manifests
+      if (count) {
+        expect(
+          (await screen.findByRole('link', { name: m.manageCluster })).getAttribute('href'),
+        ).toBe('/console/admin/environments/lab/k8s')
+        expect(screen.getByText(m.clusterMissing)).toBeTruthy()
+      } else expect(screen.queryByText(m.clusterMissing)).toBeNull()
+      expect(requests).toBe(count)
+    },
+  )
+
+  it.each(['registered', 'revoked', 'success'])(
+    '容器目标原地登记，核对实际环境与权限 %s',
+    async (outcome) => {
+      const p = project([], { currentStep: key, allowedActions: ['plan'] })
+      p.stepTree = p.stepTree!.map((s) =>
+        s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+      )
+      const rights = [
+        'delivery.project:read',
+        'delivery.param:read',
+        'delivery.param:write',
+        'env.settings:read',
+        'env.settings:write',
+      ]
+      const nav = {
+        environmentId: 'lab',
+        permissions: rights,
+        envPermissions: rights,
+        platformPermissions: [],
+      }
+      const writes: RequestInit[] = []
+      const endpoint = '/api/v1/environments/lab/integrations/k8s_cluster'
+      let reads = 0
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const u = new URL(String(input), 'http://localhost')
+        if (u.pathname.endsWith('/me/navigation') && u.searchParams.get('environment') === 'lab')
+          return Response.json(nav)
+        if (u.pathname.endsWith('/site/plan'))
+          return Response.json({
+            envId: 'lab',
+            versionId: 'target',
+            product: 'sample',
+            projectId: 'p1',
+            services: [
+              {
+                name: 'gateway',
+                targetKind: 'container',
+                containerManifest: 'plan.yaml',
+                tier: 'M2',
+              },
+            ],
+          })
+        if (u.pathname === endpoint) {
+          if (init?.method === 'PUT') writes.push(init)
+          else reads++
+          const configured = (outcome === 'registered' && reads > 1) || !!writes.length
+          return Response.json({
+            scope: 'lab',
+            kind: 'k8s_cluster',
+            source: configured ? 'environment' : 'unconfigured',
+            status: configured ? 'configured_untested' : 'unconfigured',
+            configured,
+            hasCredentials: configured,
+            enabled: configured,
+            config: { namespace: 'team' },
+            updatedAt: configured ? '2026-12-16T09:00:00Z' : undefined,
+          })
+        }
+        return Response.json(u.pathname.endsWith('/projects/p1') ? p : { items: [] })
+      })
+      const client = renderProject(p, key)
+      act(() => {
+        client.setQueryData(authKeys.me, { user: { id: 'current', isAdmin: false } })
+        client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区' }])
+        client.setQueryData(authKeys.navigation('lab'), nav)
+      })
+      fireEvent.click(await screen.findByRole('button', { name: Cluster.register }))
+      const label = msg.admin.env.k8s.kubeconfigLabel
+      if (outcome === 'registered') {
+        await screen.findByText(Cluster.registered)
+        expect(screen.queryByLabelText(label)).toBeNull()
+        expect(writes).toHaveLength(0)
+        return
+      }
+      fireEvent.change(await screen.findByLabelText(label), {
+        target: { value: 'synthetic-config' },
+      })
+      if (outcome === 'revoked') {
+        act(() => {
+          client.setQueryData(authKeys.navigation('lab'), {
+            ...nav,
+            permissions: rights.slice(0, -1),
+            envPermissions: rights.slice(0, -1),
+          })
+        })
+        await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull())
+        expect(writes).toHaveLength(0)
+        return
+      }
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: Cluster.register }),
+      )
+      await screen.findByText(msg.admin.env.k8s.saved)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(screen.queryByText(msg.config.files.manifests.clusterMissing)).toBeNull()
+      expect(screen.getByText('plan.yaml')).toBeTruthy()
+      expect(writes).toHaveLength(1)
+      expect(new Headers(writes[0].headers).get('If-None-Match')).toBe('*')
+      expect(JSON.parse(String(writes[0].body))).toMatchObject({
+        enabled: true,
+        config: { namespace: 'team' },
+        credentials: { kubeconfig: 'synthetic-config' },
+      })
+      expect(reads).toBe(3)
+    },
+  )
+
+  it('直接在工程里填写本版本的参数，按工程保存并重新核对', async () => {
+    const p = project([], { currentStep: key, allowedActions: ['plan'] })
+    p.stepTree = p.stepTree!.map((s) =>
+      s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+    )
+    const writes: unknown[] = []
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/site/plan')) {
+        if (init?.method === 'PUT') writes.push(JSON.parse(String(init.body)))
+        return Response.json({
+          envId: 'lab',
+          versionId: 'target',
+          product: 'sample',
+          projectId: 'p1',
+          services: [
+            {
+              name: 'gateway',
+              targetKind: 'container',
+              containerManifest: 'gateway.yaml',
+              tier: 'M2',
+            },
+          ],
+          definitions: [
+            { key: 'CLUSTER_NAME', scope: 'environment', type: 'string', required: true },
+          ],
+          parameters: writes.length
+            ? [{ key: 'CLUSTER_NAME', scope: 'environment', value: 'test-ring' }]
+            : [],
+        })
+      }
+      return Response.json(String(input).endsWith('/projects/p1') ? p : { items: [] })
+    })
+    const client = renderProject(p, key)
+    act(() => {
+      client.setQueryData(authKeys.navigation('lab'), {
+        permissions: ['delivery.project:read', 'delivery.param:read', 'delivery.param:write'],
+      })
+    })
+    await screen.findByText('gateway.yaml')
+    expect(screen.queryByText(label.noBinding)).toBeNull()
+    const P = msg.delivery.params
+    fireEvent.click(screen.getByText(P.tabs.environment))
+    const row = (await screen.findByText('CLUSTER_NAME')).closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: P.edit }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'test-ring' } })
+    fireEvent.click(dialog.getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({
+      product: 'sample',
+      projectId: 'p1',
+      versionId: 'target',
+      parameters: [{ key: 'CLUSTER_NAME', value: 'test-ring' }],
+    })
+    expect(await screen.findByText('test-ring')).toBeTruthy()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/product-versions')),
+    ).toBe(false)
+  })
+
   it('读取中或失败时不显示就绪，重试成功后再显示结果', async () => {
     let finish!: (r: Response) => void
     const pending = new Promise<Response>((resolve) => {
@@ -195,6 +520,8 @@ describe('交付工程现场规划', () => {
           envId: 'lab',
           product: 'sample',
           versionId: 'target',
+          projectId: 'p1',
+          services: [{ name: 'orders', targetKind: 'host', tier: 'M1' }],
           bindings: [{ serviceName: 'orders', hosts: ['app-01'] }],
         }),
       )
@@ -217,6 +544,34 @@ describe('交付工程现场规划', () => {
     fireEvent.click(retry)
     expect(await screen.findByText('app-01')).toBeTruthy()
     expect(screen.getByText(label.allGood)).toBeTruthy()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => /site\/plan\?.*projectId=p1/.test(String(url))),
+    ).toBe(true)
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/product-versions')),
+    ).toBe(false)
+  })
+
+  it('工程规划按服务显示服务端核对的全部目标问题，静态主机不能掩盖分组失效', async () => {
+    const targets = [
+      { name: 'api', targetKind: 'host', targetIssue: '服务 api 的动态分组已删除' },
+      { name: 'ui', targetKind: 'host', targetIssue: '服务 ui 尚未选择目标主机' },
+      { name: 'gateway', targetKind: 'container' },
+    ]
+    vi.mocked(fetch).mockImplementation(async () =>
+      Response.json({
+        envId: 'lab',
+        product: 'sample',
+        versionId: 'target',
+        services: targets,
+        bindings: [{ serviceName: 'api', hosts: ['node-a'] }],
+      }),
+    )
+    show()
+    expect(
+      await screen.findByText(/服务 api 的动态分组已删除.*服务 ui 尚未选择目标主机/),
+    ).toBeTruthy()
+    expect(screen.queryByText(label.allGood)).toBeNull()
   })
 
   it.each([
@@ -236,13 +591,98 @@ describe('交付工程现场规划', () => {
         }),
       )
       show(version)
-      expect(await screen.findByText(expected)).toBeTruthy()
+      expect(await screen.findByText(new RegExp(expected))).toBeTruthy()
       expect(screen.queryByText(label.allGood)).toBeNull()
     },
   )
 })
 
 describe('交付工程计划项', () => {
+  it('只部署 M3 服务时执行方式按依赖并行', () => {
+    renderProject(project([item('api', { tier: 'M3' }), item('job', { tier: 'M3' })]))
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+  it('按实际部署层级区分混合、串行和并行', () => {
+    renderProject(project([item('core', { tier: 'M2' }), item('report', { tier: 'M3' })]))
+    expect(descValue('执行方式')).toBe('分层执行，M3 可并行')
+    fireEvent.click(screen.getByText('M2 核心'))
+    expect(descValue('执行方式')).toBe('逐个执行，失败即停')
+    fireEvent.click(screen.getByText('M3 外围'))
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+  it('只需调测和跳过的层级不改变部署方式', () => {
+    renderProject(
+      project([
+        item('api', { tier: 'M3' }),
+        item('data', { ...skip, tier: 'M1' }),
+        item('job', { tier: 'M2', action: 'check' }),
+      ]),
+    )
+    expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+
+  it.each([true, false])('按实例定位原执行的日志，读取权限为 %s', (allowed) => {
+    renderProject(
+      project([
+        item('api', {
+          executionStatus: 'succeeded',
+          executionId: 'first-run',
+          logTargetId: 'target:1',
+        }),
+        item('retry', {
+          executionStatus: 'failed',
+          executionId: 'second-run',
+          logTargetId: 'prepare',
+        }),
+        item('unknown', { executionStatus: 'succeeded', executionId: 'first-run' }),
+      ]),
+      'deploy_run',
+      allowed,
+    )
+    const href = (name: RegExp) =>
+      within(row(name)).queryByRole('link', { name: '日志' })?.getAttribute('href')
+    expect(href(/node-api/)).toBe(
+      allowed ? '/console/env/lab/ops/runs/first-run?target=target%3A1' : undefined,
+    )
+    expect(href(/node-retry/)).toBe(
+      allowed ? '/console/env/lab/ops/runs/second-run?target=prepare' : undefined,
+    )
+    expect(href(/node-unknown/)).toBeUndefined()
+  })
+  it('没有执行日志时，跨层的失败提示可以重复返回目标页', () => {
+    const result = project([
+      ...Array.from({ length: 22 }, (_, i) =>
+        item('svc-' + i, { tier: 'M3', executionStatus: 'succeeded' }),
+      ),
+      item('retry', { tier: 'M1', executionStatus: 'failed', lastError: '检查服务端口' }),
+    ])
+    renderProject(result)
+    fireEvent.click(screen.getByText('M3 外围'))
+    const reveal = () =>
+      fireEvent.click(screen.getByRole('button', { name: /查看 retry node-retry/ }))
+    reveal()
+    expect(document.activeElement).toBe(row(/node-retry/))
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(screen.queryByRole('row', { name: /node-retry/ })).toBeNull()
+    reveal()
+    expect(document.activeElement).toBe(row(/node-retry/))
+  })
+
+  it('执行蜂窝点击目标回到明细对应页，同一层不重复显示分层选项', async () => {
+    renderProject(
+      project(
+        Array.from({ length: 27 }, (_, i) => item('svc-' + i, { executionStatus: 'succeeded' })),
+      ),
+    )
+    expect(screen.queryByText('M2 核心')).toBeNull()
+    expect(screen.queryByText('node-svc-25')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
+    fireEvent.click(screen.getByRole('gridcell', { name: /node-svc-25/ }))
+    expect(row(/node-svc-25/).getAttribute('aria-current')).toBe('true')
+    expect(document.activeElement).toBe(row(/node-svc-25/))
+    expect(screen.queryByText('node-svc-0')).toBeNull()
+  })
+
   it('手机先展示当前步骤与各行耗时，展开后可以选择其他步骤', () => {
     stubPhone()
     renderProject(
@@ -388,9 +828,22 @@ describe('交付工程计划项', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json({
         items: [
-          { serviceName: 'web', targetKey: 'host-a', version: '1.2', previousVersion: '1.1' },
-          { serviceName: 'web', targetKey: 'host-b', version: '1.3', previousVersion: '1.2' },
-          { serviceName: 'web', targetKey: 'host-c', version: '1.4' },
+          {
+            serviceName: 'web',
+            targetKey: 'host-a',
+            targetKind: 'host',
+            port: 8011,
+            version: '1.2',
+            previousVersion: '1.1',
+          },
+          {
+            serviceName: 'web',
+            targetKind: 'host',
+            targetKey: 'host-b',
+            version: '1.3',
+            previousVersion: '1.2',
+          },
+          { serviceName: 'web', targetKind: 'host', targetKey: 'host-c', version: '1.4' },
         ],
       }),
     )
@@ -402,7 +855,7 @@ describe('交付工程计划项', () => {
       }),
       'scene_confirm',
     )
-    await screen.findByText('host-a')
+    await screen.findByText('host-a:8011')
     expect(fetch).toHaveBeenCalledWith(
       '/api/v1/environments/lab/site/inventory?product=sample',
       expect.objectContaining({ method: 'GET' }),
@@ -415,7 +868,32 @@ describe('交付工程计划项', () => {
     expect(screen.queryByText('host-c') !== null).toBe(!!target)
   })
 
-  it('同一服务按动作和版本编号展示分批策略，跳过的行不借用其他组', async () => {
+  it('计划预览展示实际执行的模板步骤', () => {
+    const single = project(
+      [item('order', { serviceName: 'web', action: 'install', toVersionId: 'v1' })],
+      {
+        rolloutPolicies: [
+          {
+            serviceName: 'web',
+            action: 'install',
+            toVersionId: 'v1',
+            summary: '逐台安装',
+            steps: ['检查依赖', '启动服务'],
+            tier: 'M2',
+            instanceCount: 1,
+            batchSize: 1,
+            maxConcurrency: 1,
+            failureTolerancePercent: 0,
+          },
+        ],
+      },
+    )
+    renderProject(single, 'precheck')
+    fireEvent.click(within(row(/node-order/)).getByRole('button', { name: /展开计划明细/ }))
+    expect(screen.getByText(/检查依赖.*启动服务/)).toBeTruthy()
+  })
+
+  it('同一服务按动作和版本编号展示分批策略，跳过的行不借用其他组', () => {
     const variants = [
       { action: 'rollback', toVersionId: 'v1', summary: '一版回滚策略' },
       { action: 'rollback', toVersionId: 'v2', summary: '二版回滚策略' },
@@ -440,7 +918,7 @@ describe('交付工程计划项', () => {
       }),
     )
     items.push(item('h3', { ...skip, seq: 4, serviceName: 'web', toVersionId: 'v1' }))
-    renderProject(project(items, { scenario: 'rollback', rolloutPolicies }), 'prepare')
+    renderProject(project(items, { scenario: 'rollback', rolloutPolicies }), 'precheck')
     for (let i = 0; i < items.length; i++) {
       fireEvent.click(
         within(row(new RegExp('node-h' + i))).getByRole('button', { name: /展开计划明细/ }),
@@ -451,6 +929,33 @@ describe('交付工程计划项', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: /收起计划明细/ }))
     }
+  })
+
+  it('数据库、容器和带端口主机显示可读目标，定位仍用原始标识', () => {
+    const rows = planRows(
+      project([
+        item('db', { targetKind: 'database', targetKey: 'database:orders/main-db' }),
+        item('api', { targetKind: 'container', targetKey: 'container:orders/api' }),
+        item('host', { targetKind: 'host', targetKey: '::1', port: 8011 }),
+        item('raw', { targetKind: 'external', targetKey: 'container:orders/api' }),
+        item('other', { targetKind: 'container', targetKey: 'container:orders/api' }),
+        item('db', { targetKind: 'database', targetKey: 'database:orders/db' }),
+        item('db', { targetKind: 'database', targetKey: 'database:orders/area/db' }),
+        item('db', { targetKind: 'host', targetKey: 'db' }),
+      ]),
+    )
+    expect(rows.map((r) => r.target)).toEqual([
+      '数据库 · main-db',
+      '容器',
+      '[::1]:8011',
+      'container:orders/api',
+      '容器 · api',
+      '数据库',
+      '数据库 · area/db',
+      'db',
+    ])
+    expect(rows[0].targetKey).toBe('database:orders/main-db')
+    expect(rows[1].targetKey).toBe('container:orders/api')
   })
 
   it('计划项按自身标记区分人工回退、普通不变和扩容跳过，不解析说明文字', () => {
@@ -501,7 +1006,7 @@ describe('交付工程计划项', () => {
           skippedRollbackDatabases: ['db-current', 'db-middle', 'db-current'],
         },
       ),
-      'prepare',
+      'precheck',
     )
 
     expect(screen.getByRole('alert').textContent).toBe(
@@ -548,7 +1053,7 @@ describe('交付工程计划项', () => {
         ],
         { warnings: [missing, missing] },
       ),
-      'prepare',
+      'precheck',
     )
     const checkSources = () => {
       expect(row(/node-a/).textContent).toMatch(/1\.0\.0.*clean-blue/)
@@ -585,7 +1090,7 @@ describe('交付工程计划项', () => {
       project(
         [
           item('db', { ...skip, reason, targetKind: 'database', manualRollback: true }),
-          item('aborted', { executionStatus: 'cancelled' }),
+          item('aborted', { executionStatus: 'cancelled', allowedActions: ['skip'] }),
           item('failed', { executionStatus: 'failed', lastError: '执行异常' }),
           item('skipped', { executionStatus: 'skipped', waived: true, checkStatus: 'waived' }),
           item('unknown', { executionStatus: 'unconfirmed' }),
@@ -627,21 +1132,18 @@ describe('交付工程计划项', () => {
     expect(screen.getAllByRole('gridcell')).toHaveLength(6)
   })
 
-  it.each([
+  it.each<[boolean, boolean, PlanItem]>([
     [false, false, manual],
     [true, true, manual],
-    [true, false, { ...manual, action: 'upgrade' }],
-    [true, false, { ...manual, executionStatus: 'pending' }],
-    [true, false, { ...manual, scriptName: 'uninstall' }],
-    [true, false, { ...manual, waived: true }],
-  ] as const)(
-    '限制确认入口，执行权限 %s，工程只读 %s，计划项 %#',
-    (canExec, readOnly, planItem) => {
-      renderProject(project([planItem], { readOnly }), 'deploy_run', canExec)
-      expect(confirmButton()).toBeNull()
-      expect(fetch).not.toHaveBeenCalled()
-    },
-  )
+    [true, false, { ...manual, action: 'upgrade', allowedActions: [] }],
+    [true, false, { ...manual, executionStatus: 'pending', allowedActions: [] }],
+    [true, false, { ...manual, scriptName: 'uninstall', allowedActions: [] }],
+    [true, false, { ...manual, waived: true, allowedActions: [] }],
+  ])('限制确认入口，执行权限 %s，工程只读 %s，计划项 %#', (canExec, readOnly, planItem) => {
+    renderProject(project([planItem], { readOnly }), 'deploy_run', canExec)
+    expect(confirmButton()).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
 
   it('手工下线的理由选填，确认后重读详情，清除旧提示并保留其他服务的警告', async () => {
     const data = project([manual], { status: 'running', warnings: [missing] })
@@ -688,7 +1190,7 @@ describe('交付工程计划项', () => {
     fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     fireEvent.mouseEnter(screen.getByRole('gridcell', { name: /web（node-manual），成功/ }))
     expect(screen.getByRole('grid').textContent).not.toContain(prompt)
-    fireEvent.click(screen.getByRole('link', { name: /prepare/ }))
+    fireEvent.click(screen.getByRole('link', { name: /precheck/ }))
     await screen.findByText('计划预览')
     expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/)
     fireEvent.click(screen.getByRole('link', { name: /verify/ }))
@@ -704,6 +1206,7 @@ describe('交付工程计划项', () => {
     const target = item('api', {
       executionStatus: 'unconfirmed',
       executionId: 'run-2',
+      allowedActions: ['reconcile', 'confirm-succeeded', 'abandon-item'],
       attemptCount: 3,
     })
     const data = project([target], { status: 'failed', executionRunId: 'run-2' })
@@ -740,7 +1243,10 @@ describe('交付工程计划项', () => {
             executionStatus: 'unconfirmed',
             executionId: 'run-2',
             attemptCount: 3,
-            pendingTransfer: {
+            allowedActions: ['reconcile', 'confirm-succeeded', 'abandon-item'],
+            pendingPrerequisite: {
+              kind: 'sendArtifact',
+              name: '分发',
               targetId: id,
               attemptCount,
               filename: id + '.tgz',
@@ -768,7 +1274,7 @@ describe('交付工程计划项', () => {
     vi.mocked(fetch).mockImplementation(async () => Response.json(snapshot('third', 1)))
     const dialog = await open()
     expect(dialog.getByText(/second\.tgz/)).toBeTruthy()
-    expect(dialog.getByText(/共 2 个制品待核对/)).toBeTruthy()
+    expect(dialog.getByText(/共 2 个前置步骤待核对/)).toBeTruthy()
     expect(dialog.queryByText(/将更新现网台账|自动更新现网台账/)).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: label }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -781,8 +1287,8 @@ describe('交付工程计划项', () => {
       planItemId: 'api',
       expectedExecutionRunId: 'run-2',
       expectedAttemptCount: 3,
-      expectedTransferTargetId: 'second',
-      expectedTransferAttemptCount: 2,
+      expectedPrerequisiteTargetId: 'second',
+      expectedPrerequisiteAttemptCount: 2,
     })
   })
 
@@ -801,6 +1307,7 @@ describe('交付工程计划项', () => {
 
 describe('交付工程调测豁免', () => {
   const failed = item('api', {
+    allowedActions: ['waive'],
     executionStatus: 'failed',
     checkStatus: 'failed',
     waived: true,
@@ -818,12 +1325,15 @@ describe('交付工程调测豁免', () => {
     currentStep: 'verify',
     executionRunId: 'exe-1',
     verifyRunId: 'verify-1',
-    allowedActions: ['waive', 'verify'],
+    allowedActions: ['verify'],
   })
   const button = () => within(row(/node-api/)).queryByRole('button', { name: '豁免' })
 
   it.each(['verify', 'deploy_run'])('%s 的新检查失败可以单独豁免并重读最新结果', async (step) => {
-    const updated = { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }
+    const updated = {
+      ...state,
+      planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }],
+    }
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json(updated))
       .mockResolvedValueOnce(Response.json(updated))
@@ -863,10 +1373,13 @@ describe('交付工程调测豁免', () => {
   it.each<[boolean, DeliveryProject]>([
     [false, state],
     [true, { ...state, readOnly: true }],
-    [true, { ...state, allowedActions: ['verify'] }],
-    [true, { ...state, planItems: [{ ...failed, executionStatus: 'running' }] }],
-    [true, { ...state, planItems: [{ ...failed, action: 'skip' }] }],
-    [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }],
+    [true, { ...state, planItems: [{ ...failed, allowedActions: undefined }] }],
+    [
+      true,
+      { ...state, planItems: [{ ...failed, executionStatus: 'running', allowedActions: [] }] },
+    ],
+    [true, { ...state, planItems: [{ ...failed, action: 'skip', allowedActions: [] }] }],
+    [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }] }],
   ])('只读或当前检查已豁免不允许重复操作 %#', (canExec, data) => {
     renderProject(data, 'verify', canExec)
     expect(button()).toBeNull()
@@ -890,12 +1403,12 @@ describe('交付工程调测豁免', () => {
     renderProject(
       project(
         [
-          item('aborted', { executionStatus: 'cancelled' }),
+          item('aborted', { executionStatus: 'cancelled', allowedActions: ['skip'] }),
           item('old', { executionStatus: 'canceled' }),
           item('foreign', { executionStatus: 'success' }),
           item('warn', { executionStatus: 'succeeded_with_warnings' }),
         ],
-        { allowedActions: ['skip'], status: 'stopped' },
+        { status: 'stopped' },
       ),
     )
     expect(row(/node-aborted/).textContent).toContain('已取消')
@@ -909,7 +1422,7 @@ describe('交付工程调测豁免', () => {
 
   const check = { action: 'check', executionStatus: 'skipped' }
   const checks = [
-    item('api', check),
+    item('api', { ...check, allowedActions: ['skip'] }),
     item('logs', { ...check, dependsOn: ['api'], checkStatus: 'passed' }),
     item('dns', { ...check, checkStatus: 'waived', waived: true }),
     item('worker', { ...check, checkStatus: 'skipped', waived: true }),
@@ -918,7 +1431,7 @@ describe('交付工程调测豁免', () => {
   const dialing = project(checks, {
     scenario: 'dialingTest',
     currentStep: 'execute',
-    allowedActions: ['skip', 'verify'],
+    allowedActions: ['verify'],
     stepTree: project([]).stepTree?.map((node) =>
       node.key === 'deploy_run' ? { ...node, key: 'execute' } : node,
     ),
@@ -942,19 +1455,36 @@ describe('交付工程调测豁免', () => {
     },
   })
 
-  it('只调测的首次执行保留启动确认，不同时提供直接重测', () => {
-    renderProject({ ...dialing, allowedActions: ['start', 'verify'] }, 'execute')
-    expect(screen.getByRole('button', { name: '开始执行' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
+  it('独立调测使用唯一调测入口，生产首次确认环境和版本，不出现部署策略', async () => {
+    const state = { ...dialing, executionRevision: 'checked', allowedActions: ['verify'] }
+    renderProject(state, 'execute', true, true)
+    expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
+    const confirmation = within(await screen.findByRole('dialog'))
+    expect(confirmation.queryByText(msg.delivery.detail.strategy)).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    const active = { ...state, planFrozen: true, status: 'verifying', allowedActions: ['stop'] }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(active))
+      .mockResolvedValueOnce(Response.json(active))
+    fireEvent.change(confirmation.getByRole('textbox'), { target: { value: '生产区' } })
+    fireEvent.click(confirmation.getByRole('button', { name: '执行调测' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止执行' })).toBeTruthy())
+    const request = vi.mocked(fetch).mock.calls[0]!
+    expect(request[0]).toBe(url + '/actions/verify')
+    expect(JSON.parse(String(request[1]?.body))).toEqual({
+      confirmEnvironment: '生产区',
+      expectedExecutionRevision: 'checked',
+    })
   })
 
   it('独立调测失败后可以重测，按层筛选只影响明细', async () => {
     const data = {
       ...dialing,
       status: 'verify_failed',
-      allowedActions: ['verify', 'waive'],
+      allowedActions: ['verify'],
       planItems: [
-        item('api', { ...check, tier: 'M1', checkStatus: 'failed' }),
+        item('api', { ...check, tier: 'M1', checkStatus: 'failed', allowedActions: ['waive'] }),
         item('worker', { ...check, tier: 'M3', checkStatus: 'passed' }),
       ],
       summary: {
@@ -977,6 +1507,12 @@ describe('交付工程调测豁免', () => {
     fireEvent.click(screen.getByText('M3 外围'))
     expect(screen.queryByText('node-api')).toBeNull()
     expect(row(/node-worker/).textContent).toContain('通过')
+    fireEvent.click(screen.getByRole('button', { name: /查看 api node-api/ }))
+    const failedDetail = within(await screen.findByRole('dialog'))
+    expect(failedDetail.getByText('node-api')).toBeTruthy()
+    fireEvent.click(failedDetail.getByText('关闭'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('row', { name: /node-api/ })).toBeNull()
     expect(descValue('通过率')).toBe('50%')
     fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull())
@@ -988,13 +1524,11 @@ describe('交付工程调测豁免', () => {
     expect(screen.getByRole('button', { name: '停止执行' })).toBeTruthy()
   })
 
-  it('可启动又可调测的部署工程只突出工程级主操作', () => {
+  it('调测页只突出当前操作，不在多个阶段重复开始执行', () => {
     renderProject(project([item('demo', {})], { allowedActions: ['start', 'verify'] }), 'verify')
-    expect(screen.getByRole('button', { name: '开始执行' }).classList.contains('bg-primary')).toBe(
-      true,
-    )
+    expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
     expect(screen.getByRole('button', { name: '执行调测' }).classList.contains('bg-primary')).toBe(
-      false,
+      true,
     )
   })
 
@@ -1002,7 +1536,13 @@ describe('交付工程调测豁免', () => {
     const updated = {
       ...dialing,
       planItems: [
-        { ...checks[0], checkStatus: 'skipped', waived: true, waiveReason: '临时维护' },
+        {
+          ...checks[0],
+          checkStatus: 'skipped',
+          waived: true,
+          waiveReason: '临时维护',
+          allowedActions: [],
+        },
         ...checks.slice(1),
       ],
       summary: { ...dialing.summary, checksPending: 0, checksSkipped: 2, canAccept: true },
@@ -1017,7 +1557,7 @@ describe('交付工程调测豁免', () => {
     expect(descValue('调测跳过')).toBe('1')
     expect(descValue('待调测')).toBe('1')
     expect(row(/node-api/).textContent).toContain('未调测')
-    expect(row(/node-queue/).textContent).toContain('待配置')
+    expect(row(/node-queue/).textContent).toContain('未配置检查')
     expect(row(/node-dns/).textContent).toContain('已豁免')
     expect(row(/node-worker/).textContent).toContain('已跳过')
     expect(screen.getAllByRole('button', { name: '跳过' })).toHaveLength(1)
@@ -1072,6 +1612,30 @@ describe('交付工程调测豁免', () => {
     expect(row(new RegExp(checks[1].targetKey)).textContent).toContain('不通过')
   })
 
+  it('部署后没有检查项，回看调测不提供空命令，也不显示为通过', () => {
+    renderProject(
+      project([item('api', { executionStatus: 'succeeded', checkStatus: 'unconfigured' })], {
+        status: 'pending_acceptance',
+        currentStep: 'accept',
+        allowedActions: ['accept'],
+        summary: {
+          ...dialing.summary!,
+          totalItems: 1,
+          checksPassed: 0,
+          checksSkipped: 0,
+          checksWaived: 0,
+          checksPending: 0,
+          checksUnconfigured: 1,
+        },
+      }),
+      'verify',
+    )
+    expect(descValue('通过率')).toBe('—')
+    expect(descValue('调测通过')).toBe('0')
+    expect(descValue('未配置检查')).toBe('1')
+    expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
+  })
+
   it('全部豁免时只展示豁免数量，通过率没有分母', () => {
     renderProject(
       {
@@ -1096,11 +1660,17 @@ describe('交付工程调测豁免', () => {
   })
 
   it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {
-    const plans = [item('api', {}), item('worker', { dependsOn: ['api'] })]
-    const data = project(plans, { allowedActions: ['skip'] })
+    const plans = [
+      item('api', { allowedActions: ['skip'] }),
+      item('worker', { dependsOn: ['api'] }),
+    ]
+    const data = project(plans)
     const updated = {
       ...data,
-      planItems: [{ ...plans[0], executionStatus: 'skipped', waived: true }, plans[1]],
+      planItems: [
+        { ...plans[0], executionStatus: 'skipped', waived: true, allowedActions: [] },
+        plans[1],
+      ],
     }
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json(updated))
@@ -1132,7 +1702,10 @@ describe('交付工程调测豁免', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       vi.mocked(fetch).mockResolvedValueOnce(
-        Response.json({ ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }),
+        Response.json({
+          ...state,
+          planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }],
+        }),
       )
       renderProject(state, 'verify')
       await act(async () => {
@@ -1157,11 +1730,11 @@ describe('交付工程调测豁免', () => {
   })
 
   it.each([
-    { currentStep: 'prepare' },
+    { currentStep: 'precheck' },
     { verifyRunId: 'verify-2' },
     { executionRunId: 'exe-2' },
     { planItems: [{ ...failed, attemptCount: 3 }] },
-    { planItems: [{ ...failed, checkStatus: 'waived' }] },
+    { planItems: [{ ...failed, checkStatus: 'waived', allowedActions: [] }] },
   ])('重读发现其他人已重试或处理，关闭未提交的对话框 %#', async (change) => {
     const client = renderProject(state, 'verify')
     fireEvent.click(button()!)
@@ -1174,20 +1747,9 @@ describe('交付工程调测豁免', () => {
 
 describe('首页人工下线定位', () => {
   const permissions = ['delivery.project:read', 'delivery.project:execute', 'observe.metric:read']
-  const hit = {
-    type: 'manual_removal',
-    step: 'deploy_run',
-    projectId: 'p1',
-    planItemId: manual.id,
-    serviceName: manual.serviceName,
-    targetKey: manual.targetKey,
-  }
   const calls = () => vi.mocked(fetch).mock.calls
   const current = () => document.querySelector("tr[aria-current='true']")
-  function open(
-    data: DeliveryProject,
-    opts: { readOnly?: boolean; eligible?: boolean; query?: string } = {},
-  ) {
+  function open(data: DeliveryProject, opts: { readOnly?: boolean; query?: string } = {}) {
     vi.mocked(fetch).mockImplementation(async (input) => {
       const path = String(input)
       if (path.includes('me/navigation')) {
@@ -1197,37 +1759,30 @@ describe('首页人工下线定位', () => {
         })
       }
       if (path === url) return Response.json(data)
-      if (path.includes('/overview/attention')) {
-        const cursor = new URL(path, 'https://local.invalid').searchParams.get('cursor')
-        if (!cursor)
-          return Response.json({
-            envId: 'lab',
-            items: [{ ...hit, targetKey: 'other-host' }],
-            nextCursor: '+p2',
-          })
-        return Response.json({
-          envId: 'lab',
-          items: opts.eligible === false ? [] : [hit],
-          nextCursor: '',
-        })
-      }
       throw new Error(path)
     })
     // 普通工程缓存故意与当前行不同，深链必须重新读取。
     renderProject(project([removed]), 'deploy_run?' + (opts.query ?? 'item=manual'))
   }
 
-  it('按计划项和主机定位，不打开确认框或发命令，翻页保留游标', async () => {
-    open(project([item('other', { ...remove, executionStatus: 'pending_manual_confirm' }), manual]))
+  it('直接按本工程的下线资格定位，不翻查待办、打开确认框或提交命令', async () => {
+    open(
+      project([
+        ...Array.from({ length: 23 }, (_, i) =>
+          item('other' + i, { ...remove, executionStatus: 'pending_manual_confirm' }),
+        ),
+        manual,
+      ]),
+    )
     await waitFor(() => expect(current()?.textContent).toContain('node-manual'))
     expect(document.activeElement).toBe(current())
-    expect(calls().some(([path]) => String(path).includes('cursor=%2Bp2'))).toBe(true)
+    expect(calls().some(([path]) => String(path).includes('/overview/attention'))).toBe(false)
     expect(calls().every(([, opts]) => opts?.method === 'GET')).toBe(true)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('台账不再匹配时，深链不突出旧行或显示该行的确认操作', async () => {
-    open(project([manual]), { eligible: false })
+    open(project([{ ...manual, allowedActions: [] }]))
     await screen.findByText(/此下线事项已失效/)
     expect(current()).toBeNull()
     expect(confirmButton()).toBeNull()
@@ -1236,11 +1791,11 @@ describe('首页人工下线定位', () => {
 
   it.each([
     ['已完成', project([removed])],
-    ['已豁免', project([{ ...manual, waived: true }])],
-    ['有脚本', project([{ ...manual, scriptName: 'uninstall' }])],
+    ['已豁免', project([{ ...manual, waived: true, allowedActions: [] }])],
+    ['有脚本', project([{ ...manual, scriptName: 'uninstall', allowedActions: [] }])],
     ['跨环境', project([{ ...manual, envId: 'other' }])],
     ['其他工程', project([{ ...manual, projectId: 'p2' }])],
-    ['非主机', project([{ ...manual, targetKind: 'container' }])],
+    ['非主机', project([{ ...manual, targetKind: 'container', allowedActions: [] }])],
     ['已验收', project([manual], { status: 'accepted' })],
   ] as const)('%s时不按服务名回退', async (_, data) => {
     open(data)
@@ -1277,7 +1832,7 @@ describe('验收步骤报告同版本关联回读', () => {
       readOnly: true,
       currentStep: 'accept',
       acceptanceReportId: 'rep-1',
-      stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
+      stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify', 'accept'].map((key) => ({
         key,
         label: key,
         description: '',
@@ -1316,6 +1871,27 @@ describe('验收步骤报告同版本关联回读', () => {
     expect(descValue('已取消')).toBe('1')
     expect(screen.queryByRole('button', { name: '验收' })).toBeNull()
   })
+
+  it.each([{ id: 'not-current' }, { planDigest: 'wrong' }])(
+    '工程只展示当前计划的封存报告 %o',
+    async (mismatch) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        Response.json({
+          id: 'rep-1',
+          projectId: 'p1',
+          envId: 'lab',
+          planDigest: 'sample-digest',
+          reportDigest: 'old-report',
+          snapshot: { items: [] },
+          ...mismatch,
+        }),
+      )
+      renderProject(accepted(), 'accept')
+      await screen.findByText(/未能核对这条交付记录的验收报告/)
+      expect(screen.queryByRole('button', { name: /导出报告|记录签收/ })).toBeNull()
+      expect(screen.queryByText('old-report')).toBeNull()
+    },
+  )
 
   function signoffFixture(alreadySigned = false) {
     const data = accepted()
@@ -1423,6 +1999,15 @@ describe('验收步骤报告同版本关联回读', () => {
           signedBy: '客户甲',
           signoffNote: '升级验收通过',
           snapshot: {
+            waivers: [
+              {
+                id: 'sealed',
+                stepKey: 'verify',
+                reason: '封存豁免依据',
+                actorId: 'ops',
+                createdAt: '2026-12-20T06:55:00Z',
+              },
+            ],
             items: [
               item('web', {
                 action: 'upgrade',
@@ -1434,6 +2019,7 @@ describe('验收步骤报告同版本关联回读', () => {
                 executionStatus: 'succeeded',
                 checkStatus: 'passed',
                 executionId: 'exec-run-9',
+                logTargetId: 'exec-target-9',
               }),
             ],
           },
@@ -1442,19 +2028,34 @@ describe('验收步骤报告同版本关联回读', () => {
       return Response.json({ items: [] })
     })
 
-    renderProject(accepted(), 'accept')
+    const data = accepted()
+    data.waivers = [
+      {
+        id: 'changed',
+        envId: 'lab',
+        projectId: 'p1',
+        stepKey: 'verify',
+        reason: '工程中的另一条豁免',
+        actorId: 'tester',
+        createdAt: '2026-12-20T06:55:00Z',
+      },
+    ]
+    renderProject(data, 'accept')
 
     expect(await screen.findByText('升级验收通过')).toBeTruthy()
+    expect(screen.getByText('封存豁免依据')).toBeTruthy()
+    expect(screen.queryByText('工程中的另一条豁免')).toBeNull()
     expect(screen.getByRole('link', { name: '查看交付台账' }).getAttribute('href')).toBe(
-      '/console/env/lab/delivery/ledger',
+      '/console/env/lab/delivery/projects/ledger',
     )
     expect(screen.getByRole('link', { name: '查看现网实例' }).getAttribute('href')).toBe(
-      '/console/env/lab/delivery/service-catalog',
+      '/console/env/lab/delivery/versions/target/instances?service=web',
     )
     expect(screen.getByRole('link', { name: '日志' }).getAttribute('href')).toBe(
-      '/console/env/lab/ops/runs/exec-run-9',
+      '/console/env/lab/ops/runs/exec-run-9?target=exec-target-9',
     )
     fireEvent.click(screen.getByRole('button', { name: /展开计划明细/ }))
-    expect(await screen.findByText('tpl-v9 (tpl-web)')).toBeTruthy()
+    expect(await screen.findByText('tpl-v9')).toBeTruthy()
+    expect(screen.getByText('tpl-web')).toBeTruthy()
   })
 })

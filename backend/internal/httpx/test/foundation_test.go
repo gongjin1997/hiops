@@ -175,8 +175,14 @@ func TestRouteRegistrationRequiresDeclaredPermission(t *testing.T) {
 	}, func(w http.ResponseWriter, r *http.Request) {})
 }
 
-func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
-	// 1. Fresh install + idempotent replay + step upgrade with existing row (3-way migration test).
+type transferRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (r *transferRecorder) SetWriteDeadline(at time.Time) error { r.deadline = at; return nil }
+
+func TestIdempotencyMiddlewarePostgres(t *testing.T) {
 	db := testkit.Platform(t)
 	ctx := context.Background()
 
@@ -186,6 +192,7 @@ func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 	handler := httpx.IdempotencyMiddleware(db, time.Hour, func(r *http.Request) string {
 		return "user-1"
 	}, func(w http.ResponseWriter, r *http.Request) {
+		httpx.AllowLongTransfer(w)
 		n := calls.Add(1)
 		if failNext.Swap(false) {
 			httpx.InternalError(w, context.DeadlineExceeded)
@@ -224,8 +231,12 @@ func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 	// Retry same key & body -> succeeds (202, attempt=2)
 	req1 := httptest.NewRequest("POST", "/api/v1/environments/main/executions", strings.NewReader(`{"a":1}`))
 	req1.Header.Set(httpx.IdempotencyKeyHeader, "idem-key-01")
-	rec1 := httptest.NewRecorder()
+	rec1 := &transferRecorder{ResponseRecorder: httptest.NewRecorder()}
+	before := time.Now()
 	handler(rec1, req1)
+	if rec1.deadline.Before(before.Add(httpx.LongTransferTimeout)) {
+		t.Fatalf("buffered transfer deadline=%s", rec1.deadline)
+	}
 	if rec1.Code != http.StatusAccepted {
 		t.Fatalf("expected 202 on first success, got %d %s", rec1.Code, rec1.Body.String())
 	}

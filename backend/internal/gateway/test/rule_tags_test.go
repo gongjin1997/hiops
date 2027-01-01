@@ -27,11 +27,8 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	env, err := s.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	env := s.DB
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
@@ -57,8 +54,8 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 		return out
 	}
 
-	if _, err = env.Exec(`INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('route','router','route','https','demo.invalid');
- INSERT INTO gateway_rules(id,rule_kind,name,description,query_keys) VALUES ('untagged','api','untagged','blue 10%_done','{blue}')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO gateway_rules(environment_id,id,rule_kind,name,url_type,domain_name) VALUES('main','route','router','route','https','demo.invalid');
+ INSERT INTO gateway_rules(environment_id,id,rule_kind,name,description,query_keys) VALUES ('main','untagged','api','untagged','blue 10%_done','{blue}')`); err != nil {
 		t.Fatal(err)
 	}
 	const rules = "gateway/rules"

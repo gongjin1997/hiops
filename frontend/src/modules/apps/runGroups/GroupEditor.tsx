@@ -1,4 +1,4 @@
-// 新建和编辑运行组共用的抽屉：每个成员是一组可增删的字段（FormGroup），不画框。
+// 新建和编辑组合模板共用的抽屉：每个成员是一组可增删的字段（FormGroup），不画框。
 // “保存”覆盖当前版本，“另存为新版本”保留原版本并切换。
 import { useIntent } from '../intent'
 import { useRef, useState } from 'react'
@@ -8,15 +8,15 @@ import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { appsKeys, createRunGroup, type RunGroup, type RunGroupMember } from '../api'
-import { nextMemberKey, removeMember, renameMember } from '../groupGraph'
+import { deploymentGraph, nextMemberKey, removeMember, renameMember } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { MemberTemplate } from '../templatePicker/MemberTemplate'
-import { useGroupPreview } from '../versions/GroupVersions'
 import { VersionDialog, type VersionFields } from '../versions/VersionControls'
 import V from '../versions/messages.json'
-import { createRunGroupVersion, updateRunGroup, useGroupVersions } from './requests'
+import { useGroupDraft, createRunGroupVersion, updateRunGroup, useGroupVersions } from './requests'
 import {
   Button,
+  ErrorState,
   Field,
   FormDrawer,
   FormGroup,
@@ -55,7 +55,8 @@ export function GroupEditor({
   const [tried, setTried] = useState(false)
   const [branchOpen, setBranchOpen] = useState(false)
   const versions = useGroupVersions(env, group?.id)
-  const preview = useGroupPreview(env, draft.members)
+  const preview = useGroupDraft(env, draft.members, group)
+  const deployment = preview.deployment
   const { members } = draft
   const setMembers = (next: (members: RunGroupMember[]) => RunGroupMember[]) =>
     setDraft((prev) => ({ ...prev, members: next(prev.members) }))
@@ -97,7 +98,7 @@ export function GroupEditor({
     { errorToast: false, invalidate, success: T.groupBranched, onSuccess: onClose },
   )
   const busy = save.isPending || branch.isPending
-  const error = save.error ?? branch.error
+  const error = preview.error ?? save.error ?? branch.error
   const nameMissing = tried && !body.name
 
   const ready = () => {
@@ -108,13 +109,13 @@ export function GroupEditor({
       void toast.error(T.groupNeedMember)
       return false
     }
-    if (preview.loading || preview.missing) {
+    if (preview.loading || !deployment) {
       void toast.error(preview.loading ? V.loading : V.readFailed)
       return false
     }
-    const problem = preview.columns.find((col) => col.error)
-    if (problem) void toast.error(problem.label + ' · ' + problem.error)
-    return !problem
+    const issue = deployment.issues?.[0]
+    if (issue) void toast.error(issue)
+    return !issue
   }
   const submit = async () => {
     if (!ready()) return
@@ -194,7 +195,7 @@ export function GroupEditor({
                 <MemberTemplate
                   env={env}
                   member={member}
-                  name={preview.members[index]?.template?.name}
+                  name={preview.name(member)}
                   onChange={(choice) => patchMember(index, choice)}
                 />
                 <div className="grid grid-cols-12 gap-x-6 gap-y-5">
@@ -244,10 +245,24 @@ export function GroupEditor({
           </Button>
           {preview.loading ? (
             <Notice>{V.loading}</Notice>
+          ) : preview.error ? (
+            isApiError(preview.error) && preview.error.fieldErrors.length ? (
+              preview.error.fieldErrors
+                .filter((f) => !f.field.startsWith('members['))
+                .map((f) => (
+                  <Notice key={f.field} type="error">
+                    {f.message}
+                  </Notice>
+                ))
+            ) : (
+              <ErrorState error={preview.error} onRetry={() => void preview.retry()} />
+            )
+          ) : deployment?.issues?.length ? (
+            <Notice type="error">{deployment.issues.join(msg.common.listSep)}</Notice>
           ) : (
-            members.some((m) => m.templateId) && (
+            deployment && (
               <GroupDiagram
-                columns={preview.columns}
+                columns={deploymentGraph(deployment)}
                 onSelect={(index) => {
                   const row = panel.current?.querySelector<HTMLElement>(`[data-member="${index}"]`)
                   row?.scrollIntoView({ block: 'nearest' })

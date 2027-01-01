@@ -18,7 +18,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
@@ -63,6 +62,11 @@ var (
 func ValidName(name string) bool {
 	return name != "" && name == strings.TrimSpace(name) && utf8.RuneCountInString(name) <= 128 &&
 		!strings.Contains(name, "${") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+// TargetKey 的产品段在模板中留空，首个斜杠后是包含任意斜杠的完整连接名。
+func TargetKey(product, connection string) string {
+	return "database:" + product + "/" + connection
 }
 
 func validHost(host string) bool {
@@ -191,13 +195,12 @@ type Querier interface {
 
 const connectionColumns = "id,name,dbname,revision,sealed,last_test"
 
-// Lookup uses an exact name for runtime references or an opaque ID for management.
-func Lookup(ctx context.Context, db Querier, key, env, id, name string) (Connection, error) {
-	if env == "" || (id == "") == (name == "") {
+// Lookup reads a management record by its environment and registration ID.
+func Lookup(ctx context.Context, db Querier, key, env, id string) (Connection, error) {
+	if env == "" || id == "" {
 		return Connection{Env: env}, sql.ErrNoRows
 	}
-	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
- WHERE environment_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name)
+	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections WHERE environment_id=$1 AND id=$2`, env, id)
 	return scanConnection(row, key, env)
 }
 
@@ -266,7 +269,7 @@ func (c Connection) Open(ctx context.Context) (*sql.DB, error) {
 	for _, opt := range c.Config.Settings {
 		q.Set(opt.Key, opt.Value)
 	}
-	raw, err := sqlstep.TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password)
+	raw, err := TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

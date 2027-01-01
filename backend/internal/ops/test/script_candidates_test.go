@@ -165,7 +165,6 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	adminSess, _ := loginSessionAndCSRF(t, h, "admin", adminPass)
 
@@ -217,13 +216,6 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	}
 	patHeaders := map[string]string{"Authorization": "Bearer " + patResp.Token}
 
-	var mainNS, envBNS string
-	if err := db.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&mainNS); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id=$1`, envB.ID).Scan(&envBNS); err != nil {
-		t.Fatal(err)
-	}
 	seedViaAPI := func(eid, name, desc, body string) string {
 		t.Helper()
 		r := doScriptReq(t, h, http.MethodPost, "/api/v1/environments/"+eid+"/ops/scripts", map[string]any{
@@ -245,12 +237,12 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	seedID := seedViaAPI("main", "check-api-seed", "API登记基线脚本", bodyA)
 	seedViaAPI(envB.ID, "envb-api-seed", "乙环境API登记脚本", bodyA)
 
-	insertScript := func(ns, id, name, desc, typ, content, sha, status string, createdAt *time.Time) {
+	insertScript := func(env, id, name, desc, typ, content, sha, status string, createdAt *time.Time) {
 		t.Helper()
-		q := `INSERT INTO "` + ns + `".ops_scripts
-(id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
-VALUES ($1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::jsonb,'ordinary',$7,$8)`
-		if _, err := db.ExecContext(ctx, q, id, name, desc, typ, content, sha, status, createdAt); err != nil {
+		q := `INSERT INTO ops_scripts
+(environment_id,id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::jsonb,'ordinary',$7,$8)`
+		if _, err := db.ExecContext(ctx, q, id, name, desc, typ, content, sha, status, createdAt, env); err != nil {
 			t.Fatalf("insert script %s (%s): %v", id, name, err)
 		}
 	}
@@ -261,34 +253,34 @@ VALUES ($1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::json
 	bodyUTF8CRLF := "#!/usr/bin/env python3\r\nprint('中文校验-SECRET_BODY_MARKER_9911')\r\n"
 
 	// 1. Valid selectable scripts in main:
-	insertScript(mainNS, "sc-01", "check-alpha", "标准 Shell 检查", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-01", "check-alpha", "标准 Shell 检查", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	// Uppercase type + uppercase stored sha256 + UTF-8 CRLF raw bytes -> MUST be selectable!
-	insertScript(mainNS, "sc-02", "check-beta", "Python3 检查 %_literal", "PYTHON3", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
+	insertScript("main", "sc-02", "check-beta", "Python3 检查 %_literal", "PYTHON3", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
 	// Registration status belongs to the ID even when two labels match.
-	insertScript(mainNS, "sc-03-old", "check-reapproved", "已撤销旧版 OLD_REVOKED_KW", "shell", bodyA, sha256Hex(bodyA), "revoked", &t1)
-	insertScript(mainNS, "sc-03-new", "check-reapproved", "重新登记新版", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
+	insertScript("main", "sc-03-old", "check-reapproved", "已撤销旧版 OLD_REVOKED_KW", "shell", bodyA, sha256Hex(bodyA), "revoked", &t1)
+	insertScript("main", "sc-03-new", "check-reapproved", "重新登记新版", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
 
 	// The later revoked registration must not shadow the earlier ID.
-	insertScript(mainNS, "sc-04-old", "check-latest-revoked", "旧说明命中词 OLD_DESC_TRAP_771", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(mainNS, "sc-04-new", "check-latest-revoked", "最新说明已撤销", "shell", bodyA, sha256Hex(bodyA), "revoked", &t2)
+	insertScript("main", "sc-04-old", "check-latest-revoked", "旧说明命中词 OLD_DESC_TRAP_771", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-04-new", "check-latest-revoked", "最新说明已撤销", "shell", bodyA, sha256Hex(bodyA), "revoked", &t2)
 	// 2b. Digest mismatch on approved script (tampered content vs stored sha256):
-	insertScript(mainNS, "sc-05", "check-digest-bad", "摘要篡改脚本", "shell", bodyA+"#tampered", sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-05", "check-digest-bad", "摘要篡改脚本", "shell", bodyA+"#tampered", sha256Hex(bodyA), "approved", &t1)
 	// 2d. Unsupported script type ("ruby" and padded " shell "):
-	insertScript(mainNS, "sc-07", "check-bad-type", "类型不支持", "ruby", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(mainNS, "sc-08", "check-padded-type", "类型带空白", " shell ", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-07", "check-bad-type", "类型不支持", "ruby", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-08", "check-padded-type", "类型带空白", " shell ", bodyA, sha256Hex(bodyA), "approved", &t1)
 	// Ties on both timestamp and name are ordered by ID.
-	insertScript(mainNS, "sc-09-a", "check-tie-time", "同时间A", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(mainNS, "sc-09-b", "check-tie-time", "同时间B", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(mainNS, "sc-10-a", "check-tie-null", "空时间A", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
-	insertScript(mainNS, "sc-10-b", "check-tie-null", "空时间B", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
+	insertScript("main", "sc-09-a", "check-tie-time", "同时间A", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-09-b", "check-tie-time", "同时间B", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-10-a", "check-tie-null", "空时间A", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
+	insertScript("main", "sc-10-b", "check-tie-null", "空时间B", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
 	// 2g. Non-canonical whitespace name alongside canonical sibling + standalone padded name + blank-only name:
-	insertScript(mainNS, "sc-11", " check-alpha ", "首尾空白撞名脚本", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
-	insertScript(mainNS, "sc-12", "  only-padded  ", "独立首尾空白脚本", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(mainNS, "sc-13", "   ", "纯空白名应忽略", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-11", " check-alpha ", "首尾空白撞名脚本", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
+	insertScript("main", "sc-12", "  only-padded  ", "独立首尾空白脚本", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript("main", "sc-13", "   ", "纯空白名应忽略", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 
 	// 3. Foreign environment scripts in envB (must NEVER leak into main):
-	insertScript(envBNS, "sc-b1", "envb-only-1", "乙环境脚本1", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript(envBNS, "sc-b2", "envb-only-2", "乙环境脚本2", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript(envB.ID, "sc-b1", "envb-only-1", "乙环境脚本1", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
+	insertScript(envB.ID, "sc-b2", "envb-only-2", "乙环境脚本2", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 
 	// A. Full cursor pagination with limit=2 via PAT -> verify exact ordering, dedup, reasons, no-store, and zero body/param leaks!
 	var collected []scriptread.ScriptCandidateItem
@@ -398,7 +390,8 @@ VALUES ($1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::json
 		t.Fatalf("GET /ops/scripts/sc-01 broken: HTTP %d %s", detailRec.Code, detailRec.Body.String())
 	}
 	listRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts", nil, []*http.Cookie{userASess}, nil)
-	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), `"content"`) {
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), `"content"`) ||
+		strings.Contains(listRec.Body.String(), "SECRET_BODY_MARKER_9911") || !strings.Contains(listRec.Body.String(), `"paramRules"`) || !strings.Contains(listRec.Body.String(), `"sc-01"`) {
 		t.Fatalf("GET /ops/scripts broken: HTTP %d", listRec.Code)
 	}
 
@@ -508,22 +501,17 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	adminSess, _ := loginSessionAndCSRF(t, h, "admin", adminPass)
 
-	var mainNS string
-	if err := db.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&mainNS); err != nil {
-		t.Fatal(err)
-	}
 	body := "#!/bin/sh\necho ok\n"
 	digest := sha256Hex(body)
 	t1 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	insert := func(id, name, desc string) {
 		t.Helper()
-		q := `INSERT INTO "` + mainNS + `".ops_scripts
-(id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
- VALUES ($1,$2,$3,'shell',$4,$5,'opsuser','{}'::jsonb,'ordinary','approved',$6)`
+		q := `INSERT INTO ops_scripts
+(environment_id,id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+ VALUES ('main',$1,$2,$3,'shell',$4,$5,'opsuser','{}'::jsonb,'ordinary','approved',$6)`
 		if _, err := db.ExecContext(ctx, q, id, name, desc, body, digest, t1); err != nil {
 			t.Fatalf("insert %s (%q): %v", id, name, err)
 		}

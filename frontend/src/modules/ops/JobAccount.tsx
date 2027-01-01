@@ -1,120 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from '@/lib/router'
+import { useNavigate } from '@/lib/router'
 
-import type { AccountCandidateItem } from '@/api/schema'
+import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
+import { accountAccessError, verifyAccount, type Choice } from '@/domain/AccountSelect/candidates'
 import { msg } from '@/i18n'
-import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { ApiError, isApiError } from '@/lib/request/errors'
-import { readAccountCandidates } from './api'
-import { Button, type ConfirmOptions, RemoteSelect, useConfirm, useUnsavedGuard } from '@/kit'
+import { isApiError } from '@/lib/request/errors'
+import { type ConfirmOptions, useConfirm, useUnsavedGuard } from '@/kit'
 
 const T = msg.ops.accountChoice
-export type Choice = Pick<AccountCandidateItem, 'id' | 'name'>
-
-function accessError(e: unknown) {
-  if (isApiError(e) && e.status === 403) return T.denied
-  if (isApiError(e) && e.status === 404) return T.missing
-}
-
-function label({ name, id }: Choice) {
-  return name?.trim() && name !== id ? `${name} (${id})` : id
-}
-
-// 搜索也会命中说明和别名。同一用户名在不同搜索下可能有不同的展示名。
-export async function verifyAccount(env: string, id: string, signal: AbortSignal) {
-  const seen = new Set<string>()
-  let cursor = ''
-  do {
-    seen.add(cursor)
-    const page = await readAccountCandidates(env, id, cursor, signal)
-    signal.throwIfAborted()
-    const item = page.items.find((row) => row.id === id)
-    if (item && !item.disabled) return
-    if (item) break
-    cursor = page.nextCursor || ''
-  } while (cursor && !seen.has(cursor))
-  throw new ApiError(422, T.invalid, 'VALIDATION_FAILED', { field: 'executeUser' })
-}
-
-export function AccountSelect({
-  env,
-  value,
-  onChange,
-  invalid,
-  onInvalid,
-  busy,
-  required,
-  label: ariaLabel,
-}: {
-  required?: { invalid: string; accepts: (id: string) => boolean }
-  env: string
-  value?: Choice
-  onChange: (v?: Choice) => void
-  invalid?: string
-  onInvalid: (problem: string) => void
-  busy: boolean
-  label?: string
-}) {
-  const perms = usePermissions(env)
-  const allowed = !perms.error && perms.has('ops.record:read')
-  return (
-    <>
-      <RemoteSelect<AccountCandidateItem>
-        key={env}
-        aria-label={ariaLabel ?? msg.ops.commands.account}
-        queryKey={[env, 'ops', 'accountCandidates']}
-        fetchPage={(q, cursor, signal) => readAccountCandidates(env, q, cursor, signal)}
-        itemLabel={label}
-        itemDisabled={(item) =>
-          required && !required.accepts(item.id) ? required.invalid : undefined
-        }
-        deniedText={accessError}
-        texts={{ noMatch: T.noMatch, failed: T.failed }}
-        emptyHint={
-          <div className="flex flex-col gap-1">
-            <span>{T.empty}</span>
-            {perms.has('ops.account:write') ? (
-              <Link to={envHref(env, 'ops/accounts')}>{T.manage}</Link>
-            ) : (
-              <span>{T.contact}</span>
-            )}
-          </div>
-        }
-        disabled={!allowed || busy}
-        placeholder={T.placeholder}
-        aria-invalid={!!invalid}
-        value={value?.id}
-        labels={value ? { [value.id]: label(value) } : undefined}
-        onChange={(id, item) => {
-          if (!id) onChange()
-          else if (item && !item.disabled) onChange({ id: item.id, name: item.name })
-        }}
-        onLoad={({ items, error }) => {
-          if (!value) return
-          const denied = accessError(error)
-          if (denied || items.find((item) => item.id === value.id)?.disabled)
-            onInvalid(denied || required?.invalid || T.invalid)
-        }}
-      />
-      {(!allowed || invalid) && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-destructive" role="alert">
-            {!allowed ? T.denied : invalid}
-          </span>
-          {value && !required && (
-            <Button variant="link" disabled={busy} onClick={() => onChange()}>
-              {T.restore}
-            </Button>
-          )}
-        </div>
-      )}
-    </>
-  )
-}
-
 export function useAccountJob(
   env: string,
   options: {
@@ -149,7 +45,8 @@ export function useAccountJob(
         } catch (err) {
           if (signal.aborted) throw new Error(T.changed)
           const problem =
-            accessError(err) || (isApiError(err) && err.status === 422 ? T.invalid : undefined)
+            accountAccessError(err) ||
+            (isApiError(err) && err.status === 422 ? T.invalid : undefined)
           if (problem) setInvalid(problem)
           throw new Error(problem || T.failed)
         }
@@ -181,7 +78,7 @@ export function useAccountJob(
     }
   }
   const field = (
-    <AccountSelect
+    <JobAccountField
       env={env}
       value={choice}
       onChange={choose}

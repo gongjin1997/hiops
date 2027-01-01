@@ -84,11 +84,11 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('kf-n1','main','staging-node-1','192.0.2.51',$1)`, releaseHash([]byte(nodeToken))); err != nil {
 		t.Fatal(err)
 	}
-	mainDB := mainEnvDB(t, s)
-	if _, err := mainDB.Exec(`INSERT INTO config_files(id,file_name,current_version) VALUES('kf-cfg','app-cfg',1)`); err != nil {
+	mainDB := s.DB
+	if _, err := mainDB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','kf-cfg','app-cfg',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
@@ -172,18 +172,14 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 ('kf-prod-2',$1,'prod-node-2','192.0.2.62',$3)`, envID, releaseHash([]byte(tok1)), releaseHash([]byte(tok2))); err != nil {
 		t.Fatal(err)
 	}
-	envDB, err := s.Envs.Open(t.Context(), envID)
-	if err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES($1,'kf-prod-cfg','prod-cfg',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,file_name,current_version) VALUES('kf-prod-cfg','prod-cfg',1)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES($1,'kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`, envID); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("production-binary-v1")
-	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "kf-prod-art", Env: envID, Name: "core-api", Version: "1.0.0", Filename: "core-api", Content: body})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "kf-prod-art", Env: envID, Name: "core-api", Version: "1.0.0", Filename: "core-api", Content: body})
 
 	// 生产环境可以直接发布，但必须提供与环境名称一致的 confirmEnvironment
 	releasesURL := testNativeAPI + "/environments/" + envID + "/releases"

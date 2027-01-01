@@ -117,6 +117,10 @@ func TestReadErrorCanceledRequest(t *testing.T) {
 	expired, done := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer done()
 	queryCanceled := fmt.Errorf("query: %w", &pq.Error{Code: "57014", Message: "SYNTHETIC_PRIVATE"})
+	write := httpx.WriteFailure{Err: queryCanceled}
+	if strings.Contains(write.Error(), "SYNTHETIC_PRIVATE") || !errors.Is(write, queryCanceled) {
+		t.Fatal("write failure must hide the reason and keep the cause")
+	}
 	for _, tc := range []struct {
 		name, method string
 		ctx          context.Context
@@ -125,6 +129,7 @@ func TestReadErrorCanceledRequest(t *testing.T) {
 	}{
 		{"left page", "GET", canceled, fmt.Errorf("rows: %w", context.Canceled), true},
 		{"query canceled during navigation", "GET", canceled, queryCanceled, true},
+		{"write during refresh", "GET", canceled, fmt.Errorf("sync: %w", write), false},
 		{"transaction rolled back during navigation", "GET", canceled, sql.ErrTxDone, true},
 		{"pq discarded connection during navigation", "GET", canceled, driver.ErrBadConn, true},
 		{"live request", "GET", t.Context(), context.Canceled, false},

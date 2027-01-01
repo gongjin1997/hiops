@@ -30,7 +30,6 @@ function item(i: number): PlanItem {
     targetKey: 'node-' + i,
     action: 'check',
     tier: 'M3',
-    deployMode: 'template',
     replicas: 1,
     executionStatus: 'succeeded',
     checkStatus: 'passed',
@@ -78,7 +77,6 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
         project={project}
         stepKey={stepKey}
         canExec={false}
-        canRegisterScript={false}
         canWrite={false}
       />
     )
@@ -102,15 +100,17 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
   )
 }
 
-it('19 项保持表格，跨环境和跨工程不展示', () => {
-  mount(19)
+it.each(['verify', 'execute'])('%s 不足 20 项仅显示结果，排除跨环境和跨工程目标', (step) => {
+  mount(19, step)
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByText(/勾选只用于/)).toBeNull()
   expect(screen.queryByRole('radio', { name: '蜂窝视图' })).toBeNull()
   expect(screen.getByText('node-18')).toBeTruthy()
   expect(screen.queryByText('node-9002')).toBeNull()
   expect(screen.queryByText('node-9001')).toBeNull()
 })
 
-it('按检查状态着色，跳过、下线、待配置、豁免和未知均不计通过', () => {
+it('按检查状态着色，跳过、下线、未配置检查、豁免和未知均不计通过', () => {
   mount(20, 'verify', [
     { action: 'skip' },
     { action: 'remove' },
@@ -125,8 +125,15 @@ it('按检查状态着色，跳过、下线、待配置、豁免和未知均不�
     { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'waived' },
     { waived: true, checkStatus: 'failed' },
     { waived: true, checkStatus: 'passed' },
+    { checkStatus: 'pending' },
+    { checkStatus: 'skipped' },
   ])
-  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(7)
+  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(3)
+  expect(screen.getAllByRole('gridcell', { name: /已豁免/ })).toHaveLength(2)
+  expect(screen.getByRole('gridcell', { name: /node-2，未配置检查/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-7，检查中/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-13，未调测/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-14，已跳过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-5，警告/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-6，不通过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-8，不通过/ })).toBeTruthy()
@@ -161,6 +168,7 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
   const first = screen.getByRole('gridcell', { name: /^svc-0、不通过、共 251 条/ })
   expect(first.getAttribute('aria-label')).toContain('不通过 1 条')
   expect(screen.getAllByRole('gridcell')).toHaveLength(20)
+  expect(screen.getByText(/勾选只用于.*不改变调测范围/)).toBeTruthy()
   fireEvent.click(first)
   const grid = screen.getByRole('grid')
   fireEvent.keyDown(grid, { key: 'ArrowRight' })
@@ -182,13 +190,14 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('待配置可回看实际状态，只有检查结果可计为通过', async () => {
-  mount(20, 'verify', [{ checkStatus: 'unconfigured' }])
-  fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未检查/ }))
+it('未配置检查可回看实际状态，只有检查结果可计为通过', async () => {
+  mount(20, 'verify', [{ checkStatus: 'unconfigured', toVersionId: 'v-1' }])
+  expect(screen.getByText(/勾选只用于/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('gridcell', { name: /node-0，未配置检查/ }))
   const drawer = within(await screen.findByRole('dialog'))
-  expect(drawer.getByText('待配置')).toBeTruthy()
+  expect(drawer.getByText('未配置检查')).toBeTruthy()
   expect(drawer.queryByText('通过')).toBeNull()
-  expect(
-    screen.getByRole('link', { name: '查看检查项', hidden: true }).getAttribute('href'),
-  ).toContain('/lab/delivery/service-catalog')
+  expect(drawer.getByRole('link', { name: '查看检查项' }).getAttribute('href')).toContain(
+    '/lab/delivery/versions/v-1/checks?service=svc-0',
+  )
 })

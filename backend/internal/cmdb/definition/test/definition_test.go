@@ -138,24 +138,23 @@ func TestDynamicGroupsPostgres(t *testing.T) {
 func TestGroupProjectionsPostgres(t *testing.T) {
 	s := newSetup(t)
 	base := s.env + "/cmdb/dynamic-groups"
-	db := s.EnvDB()
-	if _, err := db.Exec(`INSERT INTO cmdb_topology_nodes(id,name,level,parent_id) VALUES
- ('a','a','business',NULL),('b','b','cluster','a'),('c','c','module','b'),('d','d','module','c');
- INSERT INTO cmdb_hosts(id,name,address,lifecycle,labels,topology_node_id) VALUES
- ('1','api','192.0.2.11','active','{"机房":"Blue_%","空":""}','d'),
- ('2','Web','192.0.2.12','maintenance','{"机房":"Blue11"}',NULL),
- ('3','other','192.0.2.13','planned','{"无关":23}',NULL);
- INSERT INTO cmdb_dynamic_groups(id,name,conditions) VALUES
- ('literal','literal','[{"field":"label","key":"机房","op":"contains","value":"UE_%"}]'),
- ('empty','empty','[{"field":"label","key":"空","op":"equals","value":""}]'),
- ('absent','absent','[{"field":"label","key":"空","op":"notEquals","value":""}]'),
- ('child','child','[{"field":"topologyNode","op":"equals","value":"a"}]'),
- ('unbound','unbound','[{"field":"topologyNode","op":"notEquals","value":"b"}]'),
- ('none','none','[{"field":"hostName","op":"equals","value":"missing"}]'),
- ('all','all','[]');
- INSERT INTO cmdb_dynamic_groups(id,name,conditions) SELECT 'more-'||i,'more-'||i,'[]' FROM generate_series(1,130) i`); err != nil {
-		t.Fatal(err)
-	}
+	db := s.DB
+	testkit.ExecEnv(t, db, s.EnvID,
+		`INSERT INTO cmdb_topology_nodes(environment_id,id,name,level,parent_id) VALUES
+ ($1,'a','a','business',NULL),($1,'b','b','cluster','a'),($1,'c','c','module','b'),($1,'d','d','module','c')`,
+		`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,labels,topology_node_id) VALUES
+ ($1,'1','api','192.0.2.11','active','{"机房":"Blue_%","空":""}','d'),
+ ($1,'2','Web','192.0.2.12','maintenance','{"机房":"Blue11"}',NULL),
+ ($1,'3','other','192.0.2.13','planned','{"无关":23}',NULL)`,
+		`INSERT INTO cmdb_dynamic_groups(environment_id,id,name,conditions) VALUES
+ ($1,'literal','literal','[{"field":"label","key":"机房","op":"contains","value":"UE_%"}]'),
+ ($1,'empty','empty','[{"field":"label","key":"空","op":"equals","value":""}]'),
+ ($1,'absent','absent','[{"field":"label","key":"空","op":"notEquals","value":""}]'),
+ ($1,'child','child','[{"field":"topologyNode","op":"equals","value":"a"}]'),
+ ($1,'unbound','unbound','[{"field":"topologyNode","op":"notEquals","value":"b"}]'),
+ ($1,'none','none','[{"field":"hostName","op":"equals","value":"missing"}]'),
+ ($1,'all','all','[]')`,
+		`INSERT INTO cmdb_dynamic_groups(environment_id,id,name,conditions) SELECT $1,'more-'||i,'more-'||i,'[]' FROM generate_series(1,130) i`)
 	want := map[string][]string{"literal": {"api"}, "empty": {"api"}, "absent": {"other", "Web"}, "child": {"api"}, "unbound": {"other", "Web"}, "none": {}, "all": {"api", "other", "Web"}}
 	var list definition.CMDBDynamicGroupList
 	s.API(http.MethodGet, base, nil, http.StatusOK, &list)
@@ -336,7 +335,7 @@ func TestNamedAssetWritesPostgres(t *testing.T) {
 			skipped := func(verb, method, path string) {
 				t.Helper()
 				n := assettest.Audits(t, s.ClusterHarness, "cmdb.%")
-				resume := testkit.SkipWrite(t, s.EnvDB(), verb, tc.table)
+				resume := testkit.SkipWrite(t, s.DB, verb, tc.table)
 				status, _ := assettest.JSON(t, s.ClusterHarness, method, path, tc.fields)
 				resume()
 				if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.%") != n {

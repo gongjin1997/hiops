@@ -1,26 +1,24 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { DeliveryProjectItem, StepNode } from '@/api/schema'
-import { envHref } from '@/lib/env'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
 import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
-
-/** 用某个产品版本新建工程：表单打开时已经选好这个版本，给了服务就只部署这几个。 */
-export const newProjectHref = (env: string, versionId: string, services: string[] = []) =>
-  envHref(
-    env,
-    `delivery/projects/new?${new URLSearchParams([
-      ['versionId', versionId],
-      ...services.map((name) => ['service', name]),
-    ]).toString()}`,
-  )
 
 // 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。
 export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) {
   const items: StepTreeItem[] = []
-  const byKey = new Map<string, StepNode>()
+  const destinations = new Map<string, StepNode>()
+  // 阶段本身没有额外表单。点击阶段进入第一个待处理的子步骤，已结束时从头复核。
+  function destination(node: StepNode): StepNode {
+    const { children } = node
+    if (!children?.length) return node
+    return destination(
+      children.find((it) => !['done', 'skipped'].includes(it.status)) ?? children[0],
+    )
+  }
   const leaves: string[] = []
   const states: Record<string, StepState> = {
     done: 'done',
@@ -31,7 +29,8 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   function visit(list: StepNode[], level: 1 | 2 | 3) {
     for (const node of list) {
       const { key, label, status, gateReason, children = [] } = node
-      byKey.set(key, node)
+      const entry = destination(node)
+      destinations.set(key, entry)
       const done = children.filter(
         (child) => child.status === 'done' || child.status === 'skipped',
       ).length
@@ -47,7 +46,7 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
         level,
         state: states[status] ?? 'todo',
         meta,
-        to: toFor(key),
+        to: toFor(entry.key),
         reason: gateReason || undefined,
       })
       if (children.length) visit(children, level === 1 ? 2 : 3)
@@ -57,7 +56,7 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   visit(nodes, 1)
   return {
     items,
-    byKey,
+    destinations,
     leaves,
     neighbors(key: string) {
       const index = leaves.indexOf(key)
@@ -66,13 +65,19 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   }
 }
 
-export function tierOrder(tier?: string): number {
-  const t = (tier ?? '').toUpperCase()
-  if (t === 'M1') return 1
-  if (t === 'M2') return 2
-  if (t === 'M3') return 3
-  return 9
+// 清单省略层级时，版本引入和计划执行都将它归入 M3。组内保留计划顺序。
+export function groupByTier<T extends { tier?: string }>(items: readonly T[]) {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const key = item.tier || 'M3'
+    const rows = groups.get(key)
+    if (rows) rows.push(item)
+    else groups.set(key, [item])
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b))
 }
+
+export const tierLabel = (tier: string) => labelOf(run.tierShort, tier || 'M3', 'delivery.tier')
 
 /** 解析 CPU / 内存规格值（如 500m、2、4Gi、512Mi），供结构化数值+单位表单使用（D26）。 */
 export function specParts(raw: string | undefined, defaultUnit: string) {
@@ -118,7 +123,7 @@ export function checkEntries(item?: PlanItem) {
     : []
 }
 
-function inProject(item: PlanItem, project: DeliveryProject) {
+function inProject(item: PlanItem, project: Pick<DeliveryProject, 'id' | 'envId'>) {
   return item.envId === project.envId && item.projectId === project.id
 }
 
@@ -240,15 +245,9 @@ const errorText = (item: Partial<PlanItem>) => (item.errorReason || item.lastErr
 
 /** 人工下线的确认理由记在 waiveReason。旧计划的 reason 在确认后可能仍要求点击确认。 */
 export function planItemRemark(item: Partial<PlanItem>): string {
-  const transfer = item.pendingTransfer
-  if (transfer) {
-    return [
-      msg.delivery.detail.transferFile(
-        transfer.filename || transfer.artifactId,
-        transfer.attemptCount,
-      ),
-      errorText(item),
-    ]
+  const prerequisite = item.pendingPrerequisite
+  if (prerequisite) {
+    return [msg.delivery.detail.prerequisiteName(prerequisite), errorText(item)]
       .filter(Boolean)
       .join(msg.common.titleSep)
   }
@@ -286,7 +285,7 @@ function planItemStatus(status: string): { label: string; tone: Tone } {
 }
 
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
-export function planRows(project: DeliveryProject) {
+export function planRows(project: Pick<DeliveryProject, 'id' | 'envId' | 'planItems'>) {
   const items = (project.planItems ?? []).filter((item) => inProject(item, project))
   return items.map((item) => {
     const missingService =
@@ -310,7 +309,7 @@ export function planRows(project: DeliveryProject) {
             status === 'pending' || status === 'pending_manual_confirm',
           )
         : ''
-    const target = missingService ? undefined : item.targetKey
+    const target = missingService ? undefined : formatTarget(item, item.serviceName)
     const targetVersion = item.action === 'remove' || missingService ? undefined : item.toVersion
     const hexState = executionHexStates.get(status) ?? status
     return {
@@ -342,7 +341,7 @@ export function planProgress(rows: PlanRow[]) {
   return [...counts.values()]
 }
 
-/** 只统计通过、不通过和仍待调测的目标，排除待配置、跳过和豁免。 */
+/** 只统计通过、不通过和仍待调测的目标，排除未配置检查、跳过和豁免。 */
 export function verifyPassRate(summary?: {
   checksPassed: number
   checksFailed: number

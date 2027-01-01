@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { usePhone } from '@/lib/compat/useMedia'
@@ -62,25 +63,34 @@ export interface ToolbarBatch {
   onClear: () => void
 }
 
-export interface CreateAction {
+export type CreateAction = {
   label: string
-  onClick: () => void
   /** 不写就是加号 */
   icon?: React.ReactNode
   disabled?: boolean
-}
+} & ({ onClick: () => void; to?: never } | { to: string; onClick?: never })
 
 /** 新建按钮。一屏只有一个：有内容时在工具栏里，一条都没有时在空状态里。 */
 export function CreateButton({
   label,
   onClick,
+  to,
   icon = <Plus aria-hidden />,
   disabled,
 }: CreateAction) {
-  return (
-    <Button disabled={disabled} onClick={onClick}>
+  const content = (
+    <>
       {icon}
       {label}
+    </>
+  )
+  return to !== undefined && !disabled ? (
+    <Button asChild>
+      <Link to={to}>{content}</Link>
+    </Button>
+  ) : (
+    <Button disabled={disabled} onClick={onClick}>
+      {content}
     </Button>
   )
 }
@@ -115,7 +125,7 @@ export interface ToolbarProps {
   tools?: React.ReactNode
   /** 页面级操作，主按钮在最右 */
   actions?: React.ReactNode
-  /** 新建：排在 actions 右边的主按钮；表格还没有数据时正文里也给一个 */
+  /** 新建：排在 actions 右边的主按钮；还没有数据时移到正文 */
   create?: CreateAction | false
   /** 条件后面的其他内容（所在目录等） */
   children?: React.ReactNode

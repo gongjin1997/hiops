@@ -66,9 +66,9 @@ func (r *RegionRule) scan(row interface{ Scan(...any) error }) error {
 }
 
 // Rules 按匹配顺序读出规则。
-func Rules(ctx context.Context, q store.Queryer, enabledOnly bool) ([]RegionRule, error) {
+func Rules(ctx context.Context, q store.Queryer, env string, enabledOnly bool) ([]RegionRule, error) {
 	return store.Rows(ctx, q, func(row *sql.Rows, r *RegionRule) error { return r.scan(row) },
-		`SELECT `+columns+` FROM cmdb_region_rules WHERE enabled OR NOT $1 ORDER BY priority,created_at,id`, enabledOnly)
+		`SELECT `+columns+` FROM cmdb_region_rules WHERE environment_id=$1 AND (enabled OR NOT $2) ORDER BY priority,created_at,id`, env, enabledOnly)
 }
 
 // check 检查并整理一条规则，所有字段的问题一次报全。

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/iam/perm"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,12 +48,12 @@ func TestInspectPostgres(t *testing.T) {
 		}
 	}
 	// h1 到 h5 在线，h6 离线，h7 停用，h8 没有接入，h9 已退役，h10 已删除。
-	exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) SELECT 'h'||i,'lab-'||i,'192.0.2.'||i,'active' FROM generate_series(1,10) i`)
+	exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) SELECT 'main','h'||i,'lab-'||i,'192.0.2.'||i,'active' FROM generate_series(1,10) i`)
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id) SELECT 'n'||i,'main','lab-'||i,'192.0.2.'||i,'hash-'||i,now(),'h'||i FROM generate_series(1,7) i`)
 	exec(`UPDATE node_agents SET last_seen=now()-interval '3 min' WHERE id='n6'`)
 	exec(`UPDATE node_agents SET disabled_at=now() WHERE id='n7'`)
-	exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id='h9'`)
-	exec(`UPDATE cmdb_hosts SET deleted_at=now() WHERE id='h10'`)
+	exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE environment_id='main' AND id='h9'`)
+	exec(`UPDATE cmdb_hosts SET deleted_at=now() WHERE environment_id='main' AND id='h10'`)
 	// 名称和地址一样，没有关联也不能当成接入了。
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id) VALUES('n8','main','lab-8','192.0.2.8','hash-8',now(),'')`)
 
@@ -75,7 +74,7 @@ func TestInspectPostgres(t *testing.T) {
 			ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", Username: "tester", SubjectType: "user"}, true
 			},
-			OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },
+			DB: db,
 		},
 		CheckFiles: func(ctx context.Context, _ *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
 			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 18*time.Second {
@@ -171,7 +170,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 		h.API("POST", base+"/nodes/inspect", obj{"hostIds": ids, "file": obj{"path": path, "sha256": sum}}, 200, &got)
 		if took := time.Since(started); took > 10*time.Second {
 			var state string
-			_ = h.EnvDB().QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_job_targets`).Scan(&state)
+			_ = h.DB.QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_job_targets WHERE environment_id=$1`, h.EnvID).Scan(&state)
 			t.Fatalf("节点在线却等了 %s：%s；%s", took, state, h.Agents[0].StderrText())
 		}
 		out := map[string]string{}
@@ -197,36 +196,5 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	}
 	if got := check(filepath.Dir(outside), real); got[first] != "unchecked 目标路径不是普通文件" {
 		t.Fatalf("目录：%v", got)
-	}
-
-	// 旧版节点不带核对文件的声明：平台当场答复，不等满时限，也不把任务派过去。
-	h.StopAgent(h.Agents[0])
-	token, err := os.ReadFile(h.Agents[0].TokenFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	defer func() { <-done }()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() {
-		defer close(done)
-		for ctx.Err() == nil {
-			req, _ := http.NewRequestWithContext(ctx, "POST", h.HTTP.URL+agentproto.OperationPrefix+"claim", nil)
-			req.Header.Set("X-Node-ID", h.Agents[0].NodeID)
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-			req.Header.Set(agentproto.ServiceCheckHeader, agentproto.ServiceCheckVersion)
-			if res, err := http.DefaultClient.Do(req); err == nil {
-				body, _ := io.ReadAll(res.Body)
-				res.Body.Close()
-				if bytes.Contains(body, []byte("filePath")) {
-					t.Errorf("任务派给了旧版节点：%s", body)
-				}
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-	if got := check(outside, real); got[first] != "unchecked 节点程序版本过旧，升级后才能核对文件" || got[second] != "match" {
-		t.Fatalf("旧版节点：%v", got)
 	}
 }

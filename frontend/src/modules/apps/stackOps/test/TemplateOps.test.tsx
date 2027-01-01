@@ -24,6 +24,7 @@ const template = {
 }
 const script = (id: string, paramRules: Record<string, string> = {}, more: object = {}) => ({
   id,
+  envId: 'lab',
   scriptName: id,
   type: 'shell',
   status: 'approved',
@@ -281,28 +282,6 @@ it.each([{ commands: [] }, { commands: [{ commandName: '别的命令', scriptId:
     expect(screen.queryByText(L.saved)).toBeNull()
     expect(screen.getByDisplayValue('待核对')).toBeTruthy()
     expect(writes()).toHaveLength(1)
-  },
-)
-
-it.each([true, false])(
-  '产品模板不请求本地配置，只在可以写入时提示另存为（写权限 %s）',
-  async (write) => {
-    const { reads } = mount({}, undefined, write ? ['deploy.template:write'] : [], {
-      ...template,
-      sourceVersionId: 'product-version',
-      readOnly: true,
-    })
-    await screen.findByText(
-      write
-        ? '产品模板不单独配置堆栈运维。如需修改，请先另存为本地模板。'
-        : '产品模板不单独配置堆栈运维。',
-    )
-    expect(
-      screen.queryByText(E.readonlyNotice) ?? screen.queryByText('当前模板仅可查看。'),
-    ).toBeNull()
-    expect(!!screen.queryByRole('button', { name: '另存为' })).toBe(write)
-    expect(reads(path)).toBe(0)
-    expect(screen.queryByText(L.addCommand) ?? screen.queryByText(L.save)).toBeNull()
   },
 )
 

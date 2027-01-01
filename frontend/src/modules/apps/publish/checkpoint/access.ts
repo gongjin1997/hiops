@@ -10,12 +10,26 @@ function identify(env: string, id: string, me?: Me, nav?: Navigation, list?: Env
   const has = (p: string) => nav.permissions?.includes(p) && nav.envPermissions?.includes(p)
   if (!has('flow.workflow:read')) return
   const execute = !!has('flow.workflow:execute')
+  const project = !!has('delivery.project:read')
+  const deploy = !!has('deploy.record:read')
   return {
+    project,
+    deploy,
     env,
     id,
     current,
     execute,
-    key: JSON.stringify([env, current.class, current.name, user.subjectType, user.id, id, execute]),
+    key: JSON.stringify([
+      env,
+      current.class,
+      current.name,
+      user.subjectType,
+      user.id,
+      id,
+      execute,
+      project,
+      deploy,
+    ]),
   }
 }
 

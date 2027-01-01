@@ -9,12 +9,12 @@ import (
 // The program's own background loop ends a node job whose node stayed silent.
 func TestSchedulersEndOverdueNodeJobPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
-	env := mainEnvDB(t, s)
+	env := s.DB
 	if _, err := env.Exec(`
- INSERT INTO ops_jobs(id,name,kind,parameters,requester,fingerprint,deadline)
- VALUES('silent','silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
-INSERT INTO ops_job_targets(id,job,node_id,node_name,credential_hash,address,status)
-VALUES('silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`); err != nil {
+ INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,requester,fingerprint,deadline)
+ VALUES('main','silent','silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
+INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,credential_hash,address,status)
+VALUES('main','silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

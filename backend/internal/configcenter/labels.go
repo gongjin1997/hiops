@@ -1,7 +1,6 @@
 package configcenter
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -70,7 +69,7 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, items+"/{id}/reveal", perm.PermConfigItemReveal, "查看敏感配置项的明文，记审计", a.reveal, nil, ConfigItemSecret{})
 }
 
-const labelRow = `SELECT l.id,l.name,l.description,(SELECT count(*) FROM config_items i WHERE i.label_id=l.id),l.updated_by,l.updated_at FROM config_labels l`
+const labelRow = `SELECT l.id,l.name,l.description,(SELECT count(*) FROM config_items i WHERE i.environment_id=l.environment_id AND i.label_id=l.id),l.updated_by,l.updated_at FROM config_labels l WHERE l.environment_id=$1`
 
 func (l *ConfigLabel) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&l.ID, &l.Name, &l.Description, &l.ItemCount, &l.UpdatedBy, &l.UpdatedAt)
@@ -84,11 +83,11 @@ func (a API) listLabels(w http.ResponseWriter, r *http.Request) {
 	var out ConfigLabelList
 	err := store.ReadSnapshot(r.Context(), scope.DB, func(tx *sql.Tx) error {
 		var err error
-		out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, l *ConfigLabel) error { return l.scan(row) }, labelRow+` ORDER BY l.name,l.id`)
+		out.Items, err = store.Rows(r.Context(), tx, func(row *sql.Rows, l *ConfigLabel) error { return l.scan(row) }, labelRow+` ORDER BY l.name,l.id`, scope.Env)
 		if err != nil {
 			return err
 		}
-		return tx.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE service_name=''),count(*) FILTER (WHERE service_name<>'') FROM config_items WHERE label_id IS NULL`).Scan(&out.EnvironmentCount, &out.ServiceCount)
+		return tx.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE service_name=''),count(*) FILTER (WHERE service_name<>'') FROM config_items WHERE environment_id=$1 AND label_id IS NULL`, scope.Env).Scan(&out.EnvironmentCount, &out.ServiceCount)
 	})
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -108,13 +107,16 @@ func (a API) saveLabel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, id := r.Context(), r.PathValue("id")
 	status, action := http.StatusOK, "config.label.update"
-	statement := `UPDATE config_labels SET name=$2,description=$3,updated_by=$4,updated_at=now() WHERE id=$1`
+	statement := `UPDATE config_labels SET name=$3,description=$4,updated_by=$5,updated_at=now() WHERE environment_id=$1 AND id=$2`
 	if id == "" {
 		id, status, action = store.UID(), http.StatusCreated, "config.label.create"
-		statement = `INSERT INTO config_labels(id,name,description,updated_by) VALUES($1,$2,$3,$4)`
+		statement = `INSERT INTO config_labels(environment_id,id,name,description,updated_by) VALUES($1,$2,$3,$4,$5)`
 	}
 	var label ConfigLabel
 	if scope.Write(w, r, missingLabel, func(tx *sql.Tx) error {
+		if err := LockChanges(r.Context(), tx, scope.Env); err != nil {
+			return err
+		}
 		var fields httpx.FieldErrors
 		in.Name = fields.Name("name", "标签名称", in.Name, 64)
 		in.Description = fields.Note("description", "说明", in.Description, 500)
@@ -124,13 +126,13 @@ func (a API) saveLabel(w http.ResponseWriter, r *http.Request) {
 		if fields.Any() {
 			return &fields
 		}
-		if _, err := tx.ExecContext(ctx, statement, id, in.Name, in.Description, scope.Actor.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, statement, scope.Env, id, in.Name, in.Description, scope.Actor.ID); err != nil {
 			if violates(err, "config_labels_name") {
 				return httpx.OneField("name", "已有同名的标签")
 			}
 			return err
 		}
-		if err := label.scan(tx.QueryRowContext(ctx, labelRow+` WHERE l.id=$1`, id)); err != nil {
+		if err := label.scan(tx.QueryRowContext(ctx, labelRow+` AND l.id=$2`, scope.Env, id)); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, action, id, map[string]any{"name": label.Name})
@@ -151,9 +153,12 @@ func (a API) removeLabel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, id := r.Context(), r.PathValue("id")
 	if scope.Write(w, r, missingLabel, func(tx *sql.Tx) error {
+		if err := LockChanges(r.Context(), tx, scope.Env); err != nil {
+			return err
+		}
 		// 外键同步挡住并发新增，避免把标签值变成环境默认值。
 		var name string
-		err := tx.QueryRowContext(ctx, `DELETE FROM config_labels WHERE id=$1 RETURNING name`, id).Scan(&name)
+		err := tx.QueryRowContext(ctx, `DELETE FROM config_labels WHERE environment_id=$1 AND id=$2 RETURNING name`, scope.Env, id).Scan(&name)
 		if violates(err, "config_items_label_id_fkey") {
 			return envapi.Blocked{Gate: "config_label", Code: "in_use", Message: "标签下还有配置项，请先移动或删除这些配置项"}
 		}
@@ -164,10 +169,4 @@ func (a API) removeLabel(w http.ResponseWriter, r *http.Request) {
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	}
-}
-
-// 成批改动从核对到落库避免插入和并发改写。先等单项更新的行锁释放，普通查询仍可读取。
-func lockItems(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `LOCK TABLE config_items IN EXCLUSIVE MODE`)
-	return err
 }

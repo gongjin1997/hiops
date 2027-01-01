@@ -50,11 +50,12 @@ func init() {
 }
 
 type ConfigFileRevision struct {
-	Application string `json:"application,omitempty"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     int    `json:"version"`
-	VersionID   string `json:"versionId"`
+	ApplicationName string `json:"applicationName,omitempty" label:"文件目录中的应用名称"`
+	Application     string `json:"application,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Version         int    `json:"version"`
+	VersionID       string `json:"versionId"`
 }
 
 type ConfigFile struct {
@@ -112,7 +113,7 @@ type fetchedFile struct {
 	Content *string `json:"content" required:"true"`
 }
 
-const configRevisions = ` FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id `
+const configRevisions = ` FROM config_files f JOIN config_file_revisions r ON r.environment_id=f.environment_id AND r.file_id=f.id `
 
 // 配置目录和发布候选只读修订标识。仅在查看具体文件或按应用拉取时读取正文。
 func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -145,22 +146,19 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "配置筛选无效")
 		return
 	}
-	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
+	env := r.PathValue("environment")
 	w.Header().Set("Cache-Control", "no-store")
 	const fields = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id`
 	if id == "" {
 		// 按发布回执定位时走不可变编号的唯一索引，找不到也不退回最新修订。
-		where, arg := `($2 OR r.revision=f.current_version) ORDER BY f.file_name,r.revision DESC`, any(revisions == "all")
+		where, arg := `($3 OR r.revision=f.current_version) ORDER BY f.file_name,r.revision DESC`, any(revisions == "all")
 		if versionID != "" {
-			where, arg = `r.version_id=$2`, versionID
+			where, arg = `r.version_id=$3`, versionID
 		}
-		items, err := store.Rows(ctx, db, func(row *sql.Rows, v *ConfigFileRevision) error {
-			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
-		}, fields+configRevisions+`WHERE ($1='' OR f.application=$1) AND `+where, app, arg)
+		items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileRevision) error {
+			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID, &v.ApplicationName)
+		}, fields+`,COALESCE(a.name,'')`+configRevisions+`LEFT JOIN env_apps a ON a.environment_id=f.environment_id AND a.slug=f.application
+ WHERE f.environment_id=$1 AND ($2='' OR f.application=$2) AND `+where, env, app, arg)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -168,11 +166,11 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, ConfigFileList{Items: items})
 		return
 	}
-	items, err := store.Rows(ctx, db, func(row *sql.Rows, v *ConfigFileEntry) error {
-		return s.scanConfig(row, &v.Content, &v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileEntry) error {
+		return s.scanConfig(env, row, &v.Content, &v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
 	}, fields+`,
- CASE WHEN r.revision IN (f.current_version,$3) THEN r.contents END,
- CASE WHEN r.revision IN (f.current_version,$3) THEN r.content_encoding END`+configRevisions+`WHERE f.id=$1 AND ($2='' OR f.application=$2) ORDER BY r.revision DESC`, id, app, rev)
+ CASE WHEN r.revision IN (f.current_version,$4) THEN r.contents END,
+ CASE WHEN r.revision IN (f.current_version,$4) THEN r.content_encoding END`+configRevisions+`WHERE f.environment_id=$1 AND f.id=$2 AND ($3='' OR f.application=$3) ORDER BY r.revision DESC`, env, id, app, rev)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -184,7 +182,7 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, ConfigFileHistory{Items: items})
 }
 
-func (s API) scanConfig(row *sql.Rows, content **string, id *string, columns ...any) error {
+func (s API) scanConfig(env string, row *sql.Rows, content **string, id *string, columns ...any) error {
 	var data []byte
 	var encoding sql.NullString
 	if err := row.Scan(append(append([]any{id}, columns...), &data, &encoding)...); err != nil {
@@ -193,7 +191,7 @@ func (s API) scanConfig(row *sql.Rows, content **string, id *string, columns ...
 	if !encoding.Valid {
 		return nil
 	}
-	text, err := decodeRevision(*id, encoding.String, data, s.CredentialKey)
+	text, err := decodeRevision(env, *id, encoding.String, data, s.CredentialKey)
 	*content = &text
 	return err
 }
@@ -212,14 +210,9 @@ func (s API) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "请提供一个有效的应用标识作为配置分组")
 		return
 	}
-	db, err := s.OpenEnvDB(r.Context(), env)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	items, err := store.Rows(r.Context(), db, func(row *sql.Rows, v *fetchedFile) error {
-		return s.scanConfig(row, &v.Content, &v.ID, &v.Name, &v.Version)
-	}, `SELECT f.id,f.file_name,r.revision,r.contents,r.content_encoding`+configRevisions+`WHERE r.revision=f.current_version AND f.application=$1 AND ($2='' OR f.file_name=$2) ORDER BY f.file_name`, group, strings.TrimSpace(q.Get("file")))
+	items, err := store.Rows(r.Context(), s.DB, func(row *sql.Rows, v *fetchedFile) error {
+		return s.scanConfig(env, row, &v.Content, &v.ID, &v.Name, &v.Version)
+	}, `SELECT f.id,f.file_name,r.revision,r.contents,r.content_encoding`+configRevisions+`WHERE f.environment_id=$1 AND r.revision=f.current_version AND f.application=$2 AND ($3='' OR f.file_name=$3) ORDER BY f.file_name`, env, group, strings.TrimSpace(q.Get("file")))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -311,8 +304,8 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 					return httpx.OneField("application", "请选择本环境已登记且未归档的应用")
 				}
 			}
-			err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_files(id,file_name,current_version,created_by,updated_by,application)
- VALUES($1,$2,1,$3,$3,$4)`, file.ID, file.Name, actor, file.Application))
+			err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_files(environment_id,id,file_name,current_version,created_by,updated_by,application)
+ VALUES($1,$2,$3,1,$4,$4,$5)`, scope.Env, file.ID, file.Name, actor, file.Application))
 			if violates(err, "config_files_file_name_key") {
 				return httpx.Reject(http.StatusConflict, "此环境已有同名配置")
 			}
@@ -323,16 +316,16 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 			var raw []byte
 			var enc string
 			// 先锁文件再读不可变修订。等待其他保存完成后，仍能准确返回修订冲突。
-			if err := tx.QueryRowContext(ctx, `SELECT file_name,application,current_version FROM config_files WHERE id=$1 FOR UPDATE`, file.ID).Scan(&file.Name, &file.Application, &file.Version); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT file_name,application,current_version FROM config_files WHERE environment_id=$1 AND id=$2 FOR UPDATE`, scope.Env, file.ID).Scan(&file.Name, &file.Application, &file.Version); err != nil {
 				return err
 			}
 			if file.Version != expected {
 				return httpx.Reject(http.StatusConflict, "配置已被其他人更新，请查看最新修订")
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT version_id,contents,content_encoding FROM config_file_revisions WHERE file_id=$1 AND revision=$2`, file.ID, file.Version).Scan(&file.VersionID, &raw, &enc); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT version_id,contents,content_encoding FROM config_file_revisions WHERE environment_id=$1 AND file_id=$2 AND revision=$3`, scope.Env, file.ID, file.Version).Scan(&file.VersionID, &raw, &enc); err != nil {
 				return err
 			}
-			current, err := decodeRevision(file.ID, enc, raw, s.CredentialKey)
+			current, err := decodeRevision(scope.Env, file.ID, enc, raw, s.CredentialKey)
 			if err != nil {
 				return err
 			}
@@ -340,7 +333,7 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 				return nil
 			}
 			file.Version++
-			if err = store.RequireOne(tx.ExecContext(ctx, `UPDATE config_files SET current_version=$2,updated_by=$3,updated_at=now() WHERE id=$1 AND current_version=$4`, file.ID, file.Version, actor, expected)); err != nil {
+			if err = store.RequireOne(tx.ExecContext(ctx, `UPDATE config_files SET current_version=$3,updated_by=$4,updated_at=now() WHERE environment_id=$1 AND id=$2 AND current_version=$5`, scope.Env, file.ID, file.Version, actor, expected)); err != nil {
 				return err
 			}
 		}
@@ -348,14 +341,14 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 		data, encoding := []byte(file.Content), "utf8"
 		if s.CredentialKey != "" {
 			var err error
-			data, err = keyring.SealCredential(s.CredentialKey, FileSecretOwner(file.ID), file.Content)
+			data, err = keyring.SealCredential(s.CredentialKey, FileSecretOwner(scope.Env, file.ID), file.Content)
 			if err != nil {
 				return err
 			}
 			encoding = "sealed"
 		}
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding,created_by)
- VALUES ($1,$2,$3,$4,$5,$6)`, file.ID, file.Version, file.VersionID, data, encoding, actor)); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding,created_by)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`, scope.Env, file.ID, file.Version, file.VersionID, data, encoding, actor)); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, action, file.ID, map[string]any{"revision": file.Version, "application": file.Application})
@@ -369,13 +362,11 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 func ReadFileRevision(ctx context.Context, tx *sql.Tx, env, application, versionID, key string) (string, error) {
 	var fileID, encoding string
 	var raw []byte
-	err := store.InEnvironment(ctx, tx, env, func() error {
-		return tx.QueryRowContext(ctx, `SELECT f.id,r.contents,r.content_encoding`+configRevisions+`WHERE r.version_id=$1 AND (f.application='' OR f.application=$2)`, versionID, application).Scan(&fileID, &raw, &encoding)
-	})
+	err := tx.QueryRowContext(ctx, `SELECT f.id,r.contents,r.content_encoding`+configRevisions+`WHERE f.environment_id=$1 AND r.version_id=$2 AND (f.application='' OR f.application=$3)`, env, versionID, application).Scan(&fileID, &raw, &encoding)
 	if err != nil {
 		return "", err
 	}
-	value, err := decodeRevision(fileID, encoding, raw, key)
+	value, err := decodeRevision(env, fileID, encoding, raw, key)
 	if err != nil {
 		return "", httpx.OneField("configVersionId", "无法读取配置文件修订")
 	}

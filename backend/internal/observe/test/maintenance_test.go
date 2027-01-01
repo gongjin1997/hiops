@@ -9,7 +9,7 @@ import (
 
 func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, db := u01CreateEnv(t, h, "maintenance-notices")
+	env := u01CreateEnv(t, h, "maintenance-notices")
 	ctx := t.Context()
 	svc := h.Server.ObserveService()
 	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
@@ -17,11 +17,11 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
  CASE WHEN n IN ('first','second','linked','bound') THEN n ELSE '' END FROM unnest(ARRAY['first','second','linked','bound','same-name','new']) n`, env)
 	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
  VALUES ('unrelated',$1,'foreign','192.0.2.11','test-unrelated',now()-interval '1 hour','first')`, h.EnvID)
-	u01Exec(t, db, `INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
- ('first','host-1','192.0.2.1','active'), ('second','host-2','192.0.2.2','active'),
- ('linked','direct','192.0.2.3','maintenance'),('bound','bound-renamed','192.0.2.12','maintenance'),
- ('different','same-name','192.0.2.99','maintenance'),
- ('replacement','new','192.0.2.11','maintenance')`)
+	u01Exec(t, h.DB, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
+ ($1,'first','host-1','192.0.2.1','active'), ($1,'second','host-2','192.0.2.2','active'),
+ ($1,'linked','direct','192.0.2.3','maintenance'),($1,'bound','bound-renamed','192.0.2.12','maintenance'),
+ ($1,'different','same-name','192.0.2.99','maintenance'),
+ ($1,'replacement','new','192.0.2.11','maintenance')`, env)
 	u01Exec(t, h.DB, `INSERT INTO observe_api_minute_stats(environment_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
  VALUES ($1,now(),'fixture',5,0,3,12,4)`, env)
 	syncEnv := func(env string) {
@@ -47,7 +47,7 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	for _, id := range []string{"linked", "bound"} {
 		check(env, id, 0, 0)
 	}
-	u01Exec(t, db, `UPDATE cmdb_hosts SET lifecycle='maintenance' WHERE id IN ('first','second')`)
+	u01Exec(t, h.DB, `UPDATE cmdb_hosts SET lifecycle='maintenance' WHERE id IN ('first','second')`)
 	syncEnv(env)
 	syncEnv(env)
 	for _, id := range []string{"first", "second"} {
@@ -63,7 +63,7 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 		t.Errorf("other incident changed: %d %v", count, err)
 	}
 	u01Exec(t, h.DB, `UPDATE node_agents SET last_seen=now() WHERE id='second'`)
-	u01Exec(t, db, `UPDATE cmdb_hosts SET lifecycle='active'`)
+	u01Exec(t, h.DB, `UPDATE cmdb_hosts SET lifecycle='active'`)
 	syncEnv(env)
 	syncEnv(env)
 	check(env, "first", 2, 1)

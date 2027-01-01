@@ -52,7 +52,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(built.ProductDir, "package.json")); !os.IsNotExist(err) {
 			t.Fatalf("unexpected secondary manifest: %v", err)
 		}
-		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.URLParam != "DB_JDBC_URL" {
+		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.Name != "erp" {
 			t.Fatal("missing sample database connection")
 		}
 	}
@@ -322,7 +322,7 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	if largeArt.Size != artifactBytes {
 		t.Fatalf("large artifact size = %d, want %d", largeArt.Size, artifactBytes)
 	}
-	fullPath := filepath.Join(built.ProductDir, filepath.FromSlash(strings.TrimPrefix(largeArt.Path, "/")))
+	fullPath := filepath.Join(built.ProductDir, filepath.FromSlash(largeArt.Path))
 	f, err := os.Open(fullPath)
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +394,7 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	}
 	var kind string
 	var hasBody bool
-	if err := h.EnvDB().QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
+	if err := h.DB.QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
 		t.Fatalf("catalog upload storage kind=%s body=%v err=%v", kind, hasBody, err)
 	}
 	var cfgResp struct {

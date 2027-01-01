@@ -79,7 +79,7 @@ function Card<T>({
     <Button
       variant="quiet"
       size="row"
-      className={isBlank(ops) ? '-mr-2' : undefined}
+      aria-label={expansion.label?.(row, detail)}
       aria-expanded={detail}
       onClick={() => setDetail(!detail)}
     >

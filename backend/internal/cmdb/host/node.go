@@ -18,7 +18,7 @@ import (
 )
 
 const linkAgents = `UPDATE node_agents n SET host_asset_id=h.id FROM cmdb_hosts h
- WHERE n.environment_id=$1 AND n.host_asset_id='' AND n.retired_at IS NULL AND n.token_hash<>'' AND ($2='' OR n.id=$2) AND ($3::text[] IS NULL OR h.id=ANY($3))
+ WHERE h.environment_id=$1 AND n.environment_id=$1 AND n.host_asset_id='' AND n.retired_at IS NULL AND n.token_hash<>'' AND ($2='' OR n.id=$2) AND ($3::text[] IS NULL OR h.id=ANY($3))
  AND h.name=n.name AND h.address=n.address AND h.lifecycle<>'retired' AND h.deleted_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM node_agents o WHERE o.environment_id=$1 AND o.host_asset_id=h.id AND o.retired_at IS NULL)`
 

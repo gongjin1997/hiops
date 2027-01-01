@@ -16,22 +16,26 @@ import (
 	"hiops/internal/store"
 )
 
-const (
-	ScriptStatusApproved = "approved"
-	ScriptStatusRevoked  = "revoked"
-)
+const MaxScriptBytes = 64 << 10
 
 type ScriptRecord struct {
+	ScriptSummary
+	Content string `json:"content"`
+}
+
+// ScriptSummary is sufficient for selection and parameter mapping.
+type ScriptSummary struct {
 	ID             string            `json:"id"`
 	EnvID          string            `json:"envId"`
 	Name           string            `json:"scriptName"`
 	Description    string            `json:"scriptDesc"`
 	Type           string            `json:"type"`
-	Content        string            `json:"content"`
 	Digest         string            `json:"sha256"`
 	ExecuteUser    string            `json:"executeUser,omitempty"`
 	Grade          string            `json:"grade"`
 	ParamRules     map[string]string `json:"paramRules"`
+	PlatformParams []string          `json:"platformParams,omitempty" label:"执行时由平台填写的参数"`
+	OptionalParams []string          `json:"optionalParams,omitempty" label:"允许留空的用户参数"`
 	Status         string            `json:"status"`
 	StatusLabel    string            `json:"statusLabel"`
 	ApprovedDigest string            `json:"approvedSha256,omitempty"`
@@ -49,8 +53,7 @@ type ScriptRecord struct {
 	UpdatedAt      string            `json:"updatedAt,omitempty"`
 }
 
-// OpsScriptMutationRequest is the request payload for POST /ops/scripts and
-// PUT /ops/scripts/{scriptId} (P5-24 G01/G05).
+// OpsScriptMutationRequest holds editable registration fields.
 type OpsScriptMutationRequest struct {
 	Name        string            `json:"scriptName" label:"脚本名称" desc:"1 至 32 位中文、字母、数字或 . _ -" required:"true" minLength:"1" maxLength:"32"`
 	Description string            `json:"scriptDesc" label:"脚本说明" desc:"脚本用途与备注说明"`
@@ -80,36 +83,26 @@ type ScriptPrecheckResult struct {
 	MissingNodes []string               `json:"missingNodes"`
 }
 
-func ScriptStatusLabel(status string) string {
-	switch status {
-	case ScriptStatusApproved:
-		return "已登记"
-	case ScriptStatusRevoked:
-		return "已撤销"
-	default:
-		return "未登记"
-	}
-}
-
-func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx) (int64, error) {
+func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID string) (int64, error) {
 	var rev int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(revision)
- VALUES(2)
- ON CONFLICT (only_row) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
- RETURNING revision`).Scan(&rev)
+	err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(environment_id,revision)
+ VALUES($1,2)
+ ON CONFLICT (environment_id) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
+ RETURNING revision`, envID).Scan(&rev)
 	return rev, err
 }
 
-func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx) (int64, error) {
+func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID string) (int64, error) {
 	var rev int64
-	err := tx.QueryRowContext(ctx, `SELECT revision FROM ops_script_registry_meta`).Scan(&rev)
+	err := tx.QueryRowContext(ctx, `SELECT revision FROM ops_script_registry_meta WHERE environment_id=$1`, envID).Scan(&rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 1, nil
 	}
 	return rev, err
 }
 
-func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
+// Normalize validates the same script definition for product and library inputs.
+func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	var fe httpx.FieldErrors
 	in.Name = strings.TrimSpace(in.Name)
 	if !dictName.MatchString(in.Name) {
@@ -119,7 +112,7 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 	if in.Type != "shell" && in.Type != "python" {
 		fe.Add("type", "脚本类型仅支持 shell 或 python")
 	}
-	if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, '\x00') {
+	if strings.TrimSpace(in.Content) == "" || len(in.Content) > MaxScriptBytes || strings.ContainsRune(in.Content, '\x00') {
 		fe.Add("content", "脚本内容不能为空且不超过 64KB")
 	}
 	in.ExecuteUser = strings.TrimSpace(in.ExecuteUser)
@@ -153,26 +146,28 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 	return &fe
 }
 
-func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord, error) {
-	rec := ScriptRecord{EnvID: envID}
+func (rec *ScriptSummary) scan(envID string, scan func(dest ...any) error, content *string) error {
+	rec.EnvID = envID
 	var rawRules []byte
 	var storedDigest string
 	var approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
-	if err := scan(
-		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
+	dest := []any{
+		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Digest, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rec.Status,
 		&rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.RevokeComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
-	); err != nil {
-		return rec, err
 	}
-	rec.StatusLabel = ScriptStatusLabel(rec.Status)
-	actualDigest := agentproto.ScriptContentDigest(rec.Content)
+	if content != nil {
+		dest = append(dest, content)
+	}
+	if err := scan(dest...); err != nil {
+		return err
+	}
+	rec.StatusLabel = scriptread.StatusLabel(rec.Status)
 	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
-	rec.Digest = actualDigest
-	if rec.Status == ScriptStatusApproved {
+	if rec.Status == scriptread.Approved {
 		rec.ApprovedDigest = storedDigest
-		if storedDigest == "" || storedDigest != actualDigest {
+		if storedDigest == "" || storedDigest != rec.Digest {
 			rec.DigestMismatch = true
 			rec.Warning = "内容与登记时不一致"
 		}
@@ -181,6 +176,15 @@ func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord,
 	if len(rawRules) > 0 {
 		_ = json.Unmarshal(rawRules, &rec.ParamRules)
 	}
+	for name, expression := range rec.ParamRules {
+		if scriptread.IsPlatformParam(name) {
+			rec.PlatformParams = append(rec.PlatformParams, name)
+		} else if rule, err := agentproto.CompileScriptParamRule(name, expression); err == nil && rule.MatchString("") {
+			rec.OptionalParams = append(rec.OptionalParams, name)
+		}
+	}
+	slices.Sort(rec.PlatformParams)
+	slices.Sort(rec.OptionalParams)
 	if approvedAt.Valid {
 		rec.ApprovedAt = approvedAt.Time.UTC().Format(time.RFC3339)
 	}
@@ -193,151 +197,158 @@ func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord,
 	if updatedAt.Valid {
 		rec.UpdatedAt = updatedAt.Time.UTC().Format(time.RFC3339)
 	}
-	return rec, nil
+	return nil
 }
 
-const scriptSelectColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
- coalesce(type,'shell'), coalesce(content,''), coalesce(sha256,''), coalesce(execute_user,''),
+// Compute the actual digest in PostgreSQL, including for revoked scripts,
+// without transferring every script body to the server for the directory.
+const scriptSummaryColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
+ coalesce(type,'shell'), encode(sha256(convert_to(coalesce(content,''),'UTF8')),'hex'), coalesce(sha256,''), coalesce(execute_user,''),
  coalesce(grade,'ordinary'), coalesce(param_rules,'{}'::jsonb),
  script_status, approved_by, approved_at,
  revoked_by, revoked_at, revoke_comment, registry_revision,
  coalesce(created_by,''), created_date, coalesce(last_updated_by,''), last_updated_date`
 
-func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+scriptSelectColumns+`
- FROM ops_scripts
- ORDER BY created_date DESC NULLS LAST, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	wantQ := strings.ToLower(strings.TrimSpace(q))
-	wantStatus := strings.ToLower(strings.TrimSpace(status))
-	out := make([]ScriptRecord, 0)
-	for rows.Next() {
-		rec, err := scanScriptRecord(envID, rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		if wantStatus != "" && rec.Status != wantStatus {
-			continue
-		}
-		if wantQ != "" && !strings.Contains(strings.ToLower(rec.Name), wantQ) && !strings.Contains(strings.ToLower(rec.Description), wantQ) {
-			continue
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
+const scriptSelectColumns = scriptSummaryColumns + `,coalesce(content,'')`
+
+func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptSummary, error) {
+	return store.Rows(ctx, tx, func(rows *sql.Rows, rec *ScriptSummary) error {
+		return rec.scan(envID, rows.Scan, nil)
+	}, `SELECT `+scriptSummaryColumns+` FROM ops_scripts
+ WHERE environment_id=$1 AND ($2='' OR strpos(lower(script_name),lower($2))>0 OR strpos(lower(script_desc),lower($2))>0)
+ AND ($3='' OR script_status=$3)
+ ORDER BY created_date DESC NULLS LAST, id`, envID, strings.TrimSpace(q), strings.ToLower(strings.TrimSpace(status)))
 }
 
 func GetScriptTx(ctx context.Context, tx *sql.Tx, envID, id string) (ScriptRecord, error) {
-	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE id=$1`, id)
+	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE environment_id=$1 AND id=$2`, envID, id)
 	return scriptRow(envID, row)
 }
 
 func scriptRow(envID string, row *sql.Row) (ScriptRecord, error) {
-	rec, err := scanScriptRecord(envID, row.Scan)
+	var rec ScriptRecord
+	err := rec.scan(envID, row.Scan, &rec.Content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScriptRecord{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
 	}
 	return rec, err
 }
 
-// CreateScriptTx registers a script created alongside a delivery version.
+// CreateScriptTx registers a script from a product version.
 func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
-	if fe := in.normalize(); fe.Any() {
+	if fe := in.Normalize(); fe.Any() {
 		return ScriptRecord{}, BasicInvalid(fe.Error())
 	}
-	return saveScriptTx(ctx, tx, envID, "", actor, in)
+	return saveScriptTx(ctx, tx, envID, "", actor, OpsScriptUpdateRequest{OpsScriptMutationRequest: in})
+}
+
+// The lock serializes edits with product registrations. Read the specific
+// script revision after taking it: changes to other scripts don't invalidate a draft.
+func lockScriptRevision(ctx context.Context, tx *sql.Tx, env, id string, revision int64) (string, error) {
+	if err := store.LockScripts(ctx, tx, env, false); err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", nil
+	}
+	var status string
+	var current int64
+	err := tx.QueryRowContext(ctx, `SELECT script_status,registry_revision FROM ops_scripts WHERE environment_id=$1 AND id=$2 FOR UPDATE`, env, id).Scan(&status, &current)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
+	case err != nil:
+		return "", err
+	case current != revision:
+		return "", &httpx.ReleaseError{Status: 409, Message: "脚本登记已被修改，请刷新后重新核对"}
+	}
+	return status, nil
 }
 
 // saveScriptTx registers normalized input on both create and update.
-func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
-	if err := CheckBasicScriptRules(ctx, tx, in.Content); err != nil {
+func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptUpdateRequest) (ScriptRecord, error) {
+	if err := CheckBasicScriptRules(ctx, tx, envID, in.Content); err != nil {
 		return ScriptRecord{}, err
 	}
-	if err := store.LockScripts(ctx, tx, false); err != nil {
+	if _, err := lockScriptRevision(ctx, tx, envID, id, in.Revision); err != nil {
 		return ScriptRecord{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_name=$1 AND id<>$2)`, in.Name, id).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE environment_id=$1 AND script_name=$2 AND id<>$3)`, envID, in.Name, id).Scan(&duplicate); err != nil {
 		return ScriptRecord{}, err
 	}
 	if duplicate {
 		return ScriptRecord{}, BasicInvalid("脚本名称已存在: " + in.Name)
 	}
-	rev, err := bumpScriptRegistryRevisionTx(ctx, tx)
+	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
 
 	const create = `INSERT INTO ops_scripts
- (id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::text,now(),$12::text,now(),$12::text,now())`
+ (environment_id,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::text,now(),$13::text,now(),$13::text,now())`
 	const update = `UPDATE ops_scripts
- SET script_name=$2, script_desc=$3, type=$4, content=$5, sha256=$6, execute_user=$7,
-     param_rules=$8::jsonb, grade=$9, script_status=$10, registry_revision=$11,
-     approved_by=$12::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
-     last_updated_by=$12::text, last_updated_date=now()
- WHERE id=$1`
+ SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
+     param_rules=$9::jsonb, grade=$10, script_status=$11, registry_revision=$12,
+     approved_by=$13::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
+     last_updated_by=$13::text, last_updated_date=now()
+ WHERE environment_id=$1 AND id=$2`
 	statement := update
 	if id == "" {
 		id, statement = store.UID(), create
 	}
 	rules, _ := json.Marshal(in.ParamRules)
-	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, id, in.Name, in.Description, in.Type, in.Content,
-		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, ScriptStatusApproved, rev, actor)
+	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, envID, id, in.Name, in.Description, in.Type, in.Content,
+		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, scriptread.Approved, rev, actor)
 	return scriptRow(envID, row)
 }
 
-func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment string) (ScriptRecord, error) {
-	if err := store.LockScripts(ctx, tx, false); err != nil {
-		return ScriptRecord{}, err
-	}
-	rec, err := GetScriptTx(ctx, tx, envID, id)
+func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptRevokeRequest) (ScriptRecord, error) {
+	status, err := lockScriptRevision(ctx, tx, envID, id, in.Revision)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
-	if rec.Status != ScriptStatusApproved {
-		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + rec.StatusLabel + "）")
+	if status != scriptread.Approved {
+		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + scriptread.StatusLabel(status) + "）")
 	}
-	rev, err := bumpScriptRegistryRevisionTx(ctx, tx)
+	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
 	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
- SET script_status=$2, revoked_by=$3::text, revoked_at=now(), revoke_comment=$4,
-     registry_revision=$5, last_updated_by=$3::text, last_updated_date=now()
- WHERE id=$1 RETURNING `+scriptSelectColumns, id, ScriptStatusRevoked, actor, strings.TrimSpace(comment), rev)
+ SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
+     registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
+ WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, scriptread.Revoked, actor, strings.TrimSpace(in.Comment), rev)
 	return scriptRow(envID, row)
 }
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
 // and revoked script digests for one hiops-agent node using its per-node random signing key.
 func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID string, signingKey []byte, keyVersion int) (agentproto.SignedScriptRegistry, error) {
-	rev, err := currentScriptRegistryRevisionTx(ctx, tx)
+	rev, err := currentScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
- coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,'')
+ coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,''),registry_revision
  FROM ops_scripts
- ORDER BY registry_revision DESC, created_date DESC, id DESC`)
+ WHERE environment_id=$1 ORDER BY id`, envID)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	defer rows.Close()
 	entries := make([]agentproto.SignedScriptEntry, 0)
 	approvedDigests := map[string]bool{}
-	seenEntryKey := map[string]bool{}
 	rawRevoked := make([]string, 0)
 	for rows.Next() {
 		var id, name, kind, content, storedDigest, execUser, status string
+		var revision int64
 		var rawRules []byte
-		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status); err != nil {
+		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status, &revision); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
-		if status == ScriptStatusRevoked {
+		if status == scriptread.Revoked {
 			d := strings.ToLower(strings.TrimSpace(storedDigest))
 			if d == "" && content != "" {
 				d = agentproto.ScriptContentDigest(content)
@@ -349,7 +360,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		// Only explicitly approved scripts whose current content SHA-256 matches the
 		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
-		if status != ScriptStatusApproved || strings.TrimSpace(content) == "" {
+		if status != scriptread.Approved || id == "" || revision < 1 || strings.TrimSpace(content) == "" {
 			continue
 		}
 		digest := agentproto.ScriptContentDigest(content)
@@ -365,22 +376,17 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 			_ = json.Unmarshal(rawRules, &paramRules)
 		}
 		approvedDigests[digest] = true
-		// Keep ONLY the highest registry_revision entry per (executeUser, scriptType, digest) so
-		// same-digest parameter-rule upgrades never cause duplicate-digest errors on Agent (B01).
-		dedupKey := execUser + "|" + st + "|" + digest
-		if seenEntryKey[dedupKey] {
-			continue
-		}
-		seenEntryKey[dedupKey] = true
+		// 同一内容的多份登记可能对应不同参数规则，节点按原登记编号选取。
 		entries = append(entries, agentproto.SignedScriptEntry{
-			ScriptID:    id,
-			ScriptName:  name,
-			Environment: envID,
-			ExecuteUser: execUser,
-			ScriptType:  st,
-			Digest:      digest,
-			Content:     content,
-			Parameters:  paramRules,
+			ScriptID:       id,
+			ScriptRevision: revision,
+			ScriptName:     name,
+			Environment:    envID,
+			ExecuteUser:    execUser,
+			ScriptType:     st,
+			Digest:         digest,
+			Content:        content,
+			Parameters:     paramRules,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -423,8 +429,7 @@ func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, envID, nodeID, node
 	raw, _ := json.Marshal(clean)
 	_, err := tx.ExecContext(ctx, `INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests,synced_at)
  VALUES($1,$2,$3,$4,$5::jsonb,now())
- ON CONFLICT (node_id) DO UPDATE SET
-  environment_id=EXCLUDED.environment_id,
+ ON CONFLICT (environment_id,node_id) DO UPDATE SET
   node_name=EXCLUDED.node_name,
   synced_revision=EXCLUDED.synced_revision,
   synced_digests=EXCLUDED.synced_digests,
@@ -466,8 +471,8 @@ func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, scriptID string, h
 	res.ScriptID, res.ScriptName, res.Digest = scriptID, rec.Name, rec.Digest
 	if !rec.Valid {
 		res.Reason = fmt.Sprintf("脚本「%s」内容或修订与登记时不一致，已禁止执行", rec.Name)
-		if rec.Status != ScriptStatusApproved {
-			res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, ScriptStatusLabel(rec.Status))
+		if rec.Status != scriptread.Approved {
+			res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, scriptread.StatusLabel(rec.Status))
 		}
 		res.ActionHint = "请前往「运维作业 › 脚本仓库」重新保存登记后再试"
 		return res, nil

@@ -8,7 +8,6 @@ import (
 	"hiops/internal/cmdb/host"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 // recordInventory 收下节点上报的主机情况，存在平台库里，再归到对应的主机资产上。
@@ -26,7 +25,7 @@ func (s *Service) recordInventory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if err = release.TouchReleaseAgent(ctx, tx, agent); err == nil {
-		err = store.InEnvironment(ctx, tx, agent.Project, func() error { return host.Report(ctx, tx, agent.Project, agent.ID, snapshot) })
+		err = host.Report(ctx, tx, agent.Project, agent.ID, snapshot)
 	}
 	if err == nil {
 		err = tx.Commit()

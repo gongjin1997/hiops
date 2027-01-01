@@ -452,3 +452,20 @@ it('可选列每一行都没有值时不占位置，有一行有值就显示', (
   view.rerender(states({ columns, data: [] }))
   expect(header('说明')).toBeTruthy()
 })
+
+it('整页新建保留链接，空表可以同时提供准备操作，禁用时不导航', () => {
+  const create = { label: '新建工程', to: '/projects/new' }
+  const empty = { title: '还没有工程', action: <Button variant="outline">准备环境</Button> }
+  const view = render(states({ toolbar: { create }, empty }))
+  const body = screen.getByText(empty.title).closest('[data-block-state]')!
+  const link = () => screen.getByRole('link', { name: create.label })
+  expect(link().getAttribute('href')).toBe(create.to)
+  expect(body.contains(link())).toBe(true)
+  expect(body.contains(screen.getByRole('button', { name: '准备环境' }))).toBe(true)
+  view.rerender(states({ data: HOSTS, toolbar: { create }, empty }))
+  expect(link().closest('[data-block-state]')).toBeNull()
+  expect(screen.queryByText('准备环境')).toBeNull()
+  view.rerender(states({ data: HOSTS, toolbar: { create: { ...create, disabled: true } }, empty }))
+  expect(screen.queryByRole('link', { name: create.label })).toBeNull()
+  expect(screen.getByRole('button', { name: create.label }).hasAttribute('disabled')).toBe(true)
+})

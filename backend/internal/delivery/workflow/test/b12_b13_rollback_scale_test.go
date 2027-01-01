@@ -2,7 +2,9 @@ package workflow_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -31,33 +34,33 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	art100 := "b12-1.0.0\n"
 	sc100 := "#!/bin/sh\nset -eu\necho ok-1.0.0\n"
 	sql100 := "CREATE TABLE IF NOT EXISTS b12_items (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b12_items(id, tag) VALUES(1, 'v100') ON CONFLICT DO NOTHING;\n"
-	rel100 := writeManifestFixture(t, h.KitRoot, "b12/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b12/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.0.0", "path": "/upg.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sql100), "size": len(sql100)},
+			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.0.0", "path": "upg.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "init.sql", "checksum_sha256": sampleproduct.Checksum(sql100), "size": len(sql100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b12-upg-inst", "service": "svc-upg", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc100)},
+			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b12-upg-inst", "service": "svc-upg", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(sc100)},
 		},
-	}, map[string]string{"/stay.conf": art100, "/upg.conf": art100, "/init.sql": sql100, "/run.sh": sc100})
+	}, map[string]string{"stay.conf": art100, "upg.conf": art100, "init.sql": sql100, "run.sh": sc100})
 
 	// 1.1.0 upgrades svc-upg, db-no-rb (no sqlRollbackFile), and db-with-rb (WITH sqlRollbackFile); svc-stay is unchanged!
 	art110 := "b12-1.1.0\n"
@@ -65,48 +68,43 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql110NoRB := "INSERT INTO b12_items(id, tag) VALUES(2, 'v110-norb') ON CONFLICT DO NOTHING;\n"
 	sql110WithRB := "INSERT INTO b12_items(id, tag) VALUES(3, 'v110-withrb') ON CONFLICT DO NOTHING;\n"
 	sql110Rollback := "DELETE FROM b12_items WHERE id = 3;\n"
-	rel110 := writeManifestFixture(t, h.KitRoot, "b12/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b12/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{
-			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
-			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.1.0", "path": "/upg.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
-			{"id": "a-sql-norb", "type": "sql", "name": "upg_norb.sql", "service_name": "db-no-rb", "version": "1.1.0", "path": "/upg_norb.sql", "checksum_sha256": sha256Hex(sql110NoRB), "size": len(sql110NoRB)},
-			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "/upg_rb.sql", "checksum_sha256": sha256Hex(sql110WithRB), "size": len(sql110WithRB)},
+			{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "stay.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100)},
+			{"id": "a-upg", "type": "package", "name": "upg.conf", "service_name": "svc-upg", "version": "1.1.0", "path": "upg.conf", "checksum_sha256": sampleproduct.Checksum(art110), "size": len(art110)},
+			{"id": "a-sql-norb", "type": "sql", "name": "upg_norb.sql", "service_name": "db-no-rb", "version": "1.1.0", "path": "upg_norb.sql", "checksum_sha256": sampleproduct.Checksum(sql110NoRB), "size": len(sql110NoRB)},
+			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "upg_rb.sql", "checksum_sha256": sampleproduct.Checksum(sql110WithRB), "size": len(sql110WithRB)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "upg_rb.sql", "sqlRollbackFile": "rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
-			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run100.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b12-upg-inst-110", "service": "svc-upg", "action": "install", "type": "shell", "path": "/run110.sh", "sha256": sha256Hex(sc110)},
+			{"name": "b12-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "run100.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b12-upg-inst-110", "service": "svc-upg", "action": "install", "type": "shell", "path": "run110.sh", "sha256": sampleproduct.Checksum(sc110)},
 		},
 	}, map[string]string{
-		"/stay.conf": art100, "/upg.conf": art110, "/upg_norb.sql": sql110NoRB,
-		"/upg_rb.sql": sql110WithRB, "/rollback_rb.sql": sql110Rollback,
-		"/run100.sh": sc100, "/run110.sh": sc110,
+		"stay.conf": art100, "upg.conf": art110, "upg_norb.sql": sql110NoRB,
+		"upg_rb.sql": sql110WithRB, "rollback_rb.sql": sql110Rollback,
+		"run100.sh": sc100, "run110.sh": sc110,
 	})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b12-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{
 			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
 			{"serviceName": "svc-upg", "hosts": []string{nodeName}, "replicas": 1},
-		},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
 		},
 	}, http.StatusOK, nil)
 
@@ -165,11 +163,12 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	if bySvc["db-no-rb"].Action != workflow.ActionSkip || !strings.Contains(bySvc["db-no-rb"].Reason, "数据库不自动回退：版本未提供回退脚本") {
 		t.Fatalf("B12 Case 2: expected db-no-rb skipped with DB no-rollback reason, got %+v", bySvc["db-no-rb"])
 	}
-	if bySvc["db-with-rb"].Action != workflow.ActionRollback || bySvc["db-with-rb"].ScriptName != "/rollback_rb.sql" {
+	if bySvc["db-with-rb"].Action != workflow.ActionRollback || bySvc["db-with-rb"].ScriptName != "rollback_rb.sql" {
 		t.Fatalf("B12 Case 3: expected db-with-rb rollback with /rollback_rb.sql, got %+v", bySvc["db-with-rb"])
 	}
 
 	// Execute rollback!
+	runRollbackPrechecks(t, h, pRB.ID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pRB.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("rollback failed: %+v", s.PlanItems)
@@ -216,48 +215,48 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	scUninst := "#!/bin/sh\nset -eu\necho b13-uninstall\n"
 
 	// Version 1.0.0 WITHOUT uninstall script.
-	rel100 := writeManifestFixture(t, h.KitRoot, "b13/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b13/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b13-prod",
 		"name":          "重装与缩容测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.0.0",
-			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "app.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 3, "deployTimeoutSeconds": 120,
 		}},
 		"scripts": []map[string]any{{
 			"name": "b13-inst-100", "service": "web-svc", "action": "install", "type": "shell",
-			"path": "/inst.sh", "sha256": sha256Hex(scInst),
+			"path": "inst.sh", "sha256": sampleproduct.Checksum(scInst),
 		}},
-	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst})
+	}, map[string]string{"app.conf": artBody, "inst.sh": scInst})
 
 	// Version 1.1.0 WITH uninstall script.
-	rel110 := writeManifestFixture(t, h.KitRoot, "b13/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b13/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b13-prod",
 		"name":          "重装与缩容测试产品",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.1.0",
-			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "app.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 		"scripts": []map[string]any{
-			{"name": "b13-inst-110", "service": "web-svc", "action": "install", "type": "shell", "path": "/inst.sh", "sha256": sha256Hex(scInst)},
-			{"name": "b13-uninst-110", "service": "web-svc", "action": "uninstall", "type": "shell", "path": "/uninst.sh", "sha256": sha256Hex(scUninst)},
+			{"name": "b13-inst-110", "service": "web-svc", "action": "install", "type": "shell", "path": "inst.sh", "sha256": sampleproduct.Checksum(scInst)},
+			{"name": "b13-uninst-110", "service": "web-svc", "action": "uninstall", "type": "shell", "path": "uninst.sh", "sha256": sampleproduct.Checksum(scUninst)},
 		},
-	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst, "/uninst.sh": scUninst})
+	}, map[string]string{"app.conf": artBody, "inst.sh": scInst, "uninst.sh": scUninst})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	// Initial deploy on all 3 hosts.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -509,12 +508,12 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	_, _, pgSchema := h.RegisterProductConnection(h.EnvID, "test")
 
 	// Helper to import a single-DB-service version.
 	importDBVer := func(product, verStr, svcName, sqlVer, sqlBody string, timeoutSec int) version.ProductVersion {
 		t.Helper()
-		rel := writeManifestFixture(t, h.KitRoot, product+"/"+verStr, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, product+"/"+verStr, map[string]any{
 			"formatVersion": 2,
 			"connections":   sqlFixtureConnections(),
 			"product":       product,
@@ -522,21 +521,15 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 			"version":       verStr,
 			"artifactory": []map[string]any{{
 				"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": svcName,
-				"version": verStr, "path": "/mig.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
+				"version": verStr, "path": "mig.sql", "checksum_sha256": sampleproduct.Checksum(sqlBody), "size": len(sqlBody),
 			}},
 			"services": []map[string]any{{
-				"name": svcName, "app": product, "tier": "M1", "deployMode": "template",
-				"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"name": svcName, "app": product, "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "mig.sql", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
-			"parameters": []map[string]any{
-				{"key": "DB_JDBC_URL", "scope": "environment", "type": "jdbc", "required": true},
-				{"key": "DB_USERNAME", "scope": "environment", "type": "string", "required": true},
-				{"key": "DB_PASSWORD", "scope": "environment", "type": "secret", "required": true},
-			},
-		}, map[string]string{"/mig.sql": sqlBody})
+		}, map[string]string{"mig.sql": sqlBody})
 		var pv version.ProductVersion
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 		return pv
 	}
 
@@ -547,11 +540,6 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-digest", "versionId": v1.ID,
 		"bindings": []map[string]any{{"serviceName": "db-main", "replicas": 1}},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v1.ID}, http.StatusCreated, nil)
 
@@ -577,16 +565,17 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	var pConflict workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-conflict", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1Tampered.ID,
+		"forceReinstallServices": []string{"db-main"},
 	}, http.StatusCreated, &pConflict)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/plan", map[string]any{"forceReinstallServices": []string{"db-main"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sConflict := waitProjectSettled(t, h, pConflict.ID, 20*time.Second)
 	if sConflict.Status != workflow.StatusFailed {
 		t.Fatalf("B23 Case 2: expected digest conflict to FAIL project, got status=%q items=%+v", sConflict.Status, sConflict.PlanItems)
 	}
 	if !strings.Contains(sConflict.PlanItems[0].LastError, "SQL 版本 V1_INIT 已执行过且内容不同") ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlV1))) ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlTampered))) {
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlV1))) ||
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlTampered))) {
 		t.Fatalf("B23 Case 2: expected digest mismatch error mentioning old & new digests, got %q", sConflict.PlanItems[0].LastError)
 	}
 	var cnt int
@@ -594,19 +583,12 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Fatalf("B23 Case 2: expected target DB untouched (2 rows), got cnt=%d err=%v", cnt, err)
 	}
 
-	dbParams := []map[string]any{
-		{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-		{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-		{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-	}
-
 	// ---- Case 1: Service deployTimeoutSeconds=2 actually aborts a 5-second SQL statement ----
 	sqlSlow := "SELECT pg_sleep(5);\n"
 	vSlow := importDBVer("b23-timeout", "1.0.0", "db-slow", "V_SLOW_1", sqlSlow, 2)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-timeout", "versionId": vSlow.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-slow", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-slow", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
 	var pSlow workflow.Project
@@ -635,13 +617,11 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	vConcB := importDBVer("b23-conc-b", "1.0.0", "db-conc-b", "V_CONC_B", sqlConcB, 30)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-a", "versionId": vConcA.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-a", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-conc-a", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-b", "versionId": vConcB.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-b", "replicas": 1}},
-		"parameters": dbParams,
+		"bindings": []map[string]any{{"serviceName": "db-conc-b", "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcA.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcB.ID}, http.StatusCreated, nil)
@@ -730,7 +710,7 @@ func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +787,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
-	jdbc, user, pass, schema := h.PGTargetSchema()
+	_, _, schema := h.RegisterProductConnection(h.EnvID, "test")
 	services := []string{"db-current", "db-middle", "db-ok", "db-stay"}
 	versions := []string{"1.0.0", "1.1.0", "1.2.0", "1.1.5"}
 	pv := make([]version.ProductVersion, len(versions))
@@ -816,12 +796,12 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 		files := map[string]string{}
 		var specs, arts []map[string]any
 		for _, svc := range services {
-			up := "/" + svc + "-" + v + ".sql"
-			down := "/undo-" + svc + "-" + v + ".sql"
+			up := svc + "-" + v + ".sql"
+			down := "undo-" + svc + "-" + v + ".sql"
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
-			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
-			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
+			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sampleproduct.Checksum(files[up]), "size": len(files[up])})
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
 			if idx == 0 && svc == "db-ok" {
 				spec["failurePolicy"] = map[string]any{"failureTolerancePercent": 25}
 			}
@@ -834,21 +814,15 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			}
 			specs = append(specs, spec)
 		}
-		rel := writeManifestFixture(t, h.KitRoot, "b12-chain/"+v, map[string]any{
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "b12-chain/"+v, map[string]any{
 			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退",
 			"connections": sqlFixtureConnections(),
 			"services":    specs, "artifactory": arts,
 		}, files)
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv[idx])
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv[idx])
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/site/"
-	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID,
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbc},
-			{"key": "DB_USERNAME", "scope": "environment", "value": user},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pass, "sensitive": true},
-		},
-	}, http.StatusOK, nil)
+	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID}, http.StatusOK, nil)
 	if _, err := h.DB.Exec(`CREATE TABLE ` + schema + `.undo_log(id serial,v text); CREATE TABLE ` + schema + `.block_undo(id int)`); err != nil {
 		t.Fatal(err)
 	}
@@ -893,7 +867,7 @@ func checkRollbackState(t *testing.T, h *sampleproduct.ClusterHarness, schema st
 		t.Errorf("SQL versions %s, want %s", markerNames, wantMarkers)
 	}
 	for svc, i := range map[string]int{"db-ok": idx, "db-middle": 2, "db-current": 2, "db-stay": 0} {
-		checkRemovalState(t, h, svc, "database:"+svc, pv[i].ID, 0)
+		checkRemovalState(t, h, svc, "database:b12-chain/test", pv[i].ID, 0)
 	}
 }
 
@@ -935,7 +909,7 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 		for j, hop := range in.RollbackChain {
 			idx := 2 - j
 			v := pv[idx]
-			if hop.VersionID != v.ID || hop.SQLFile != "/undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 1500+idx {
+			if hop.VersionID != v.ID || hop.SQLFile != "undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 1500+idx {
 				t.Errorf("wrong SQL source/order at %d: %+v", j, hop)
 			}
 		}
@@ -954,6 +928,7 @@ func TestPlanNoticesIgnoreDisplayText(t *testing.T) {
 func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-all", workflow.ScenarioRollback)
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	// The actual rollback uses 1.2 then 1.1, not 1.0's deployment timeout
 	// and tolerance. The policy must survive the read back from the plan.
 	checkBudget := func(where string, timeout int, policies []workflow.ServiceRolloutSummary) {
@@ -972,15 +947,15 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 		t.Errorf("unexpected rollback summary: skipped %v warnings %v executable %d", plan.SkippedRollbackDatabases, plan.Warnings, plan.ExecutableCount)
 	}
 	for _, svc := range []string{"db-current", "db-middle"} {
-		it := findPlanItem(t, plan.Items, svc, "database:"+svc)
-		if !it.ManualRollback || !findPlanItem(t, view.PlanItems, svc, "database:"+svc).ManualRollback || it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
+		it := findPlanItem(t, plan.Items, svc, "database:b12-chain/test")
+		if !it.ManualRollback || !findPlanItem(t, view.PlanItems, svc, "database:b12-chain/test").ManualRollback || it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
 			t.Errorf("%s should skip entire rollback, got action=%s script=%q reason=%s", svc, it.Action, it.ScriptName, it.Reason)
 		}
 	}
-	if it := findPlanItem(t, plan.Items, "db-stay", "database:db-stay"); it.Action != workflow.ActionSkip || !strings.Contains(it.Reason, "当前已是目标版本") {
+	if it := findPlanItem(t, plan.Items, "db-stay", "database:b12-chain/test"); it.Action != workflow.ActionSkip || !strings.Contains(it.Reason, "当前已是目标版本") {
 		t.Errorf("ordinary skip: %s", it.Reason)
 	}
-	if it := findPlanItem(t, plan.Items, "db-ok", "database:db-ok"); it.ToVersionID != pv[0].ID || !strings.Contains(it.Reason, "1.1.0") || it.ArtifactRef != "art-db-ok-1.2.0" {
+	if it := findPlanItem(t, plan.Items, "db-ok", "database:b12-chain/test"); it.ToVersionID != pv[0].ID || !strings.Contains(it.Reason, "1.1.0") || it.ArtifactRef != "art-db-ok-1.2.0" {
 		t.Errorf("incomplete rollback preview %s, artifact=%s", it.Reason, it.ArtifactRef)
 	}
 	dup := append(slices.Clone(plan.Items), plan.Items...)
@@ -994,7 +969,6 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 		t.Fatalf("rollback: %s %v", p.Status, p.PlanItems)
 	}
 	checkRollbackState(t, h, schema, pv, true)
-	verifyAndWaitSettled(t, h, plan.ProjectID, 20*time.Second)
 	accept := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID + "/actions/accept"
 	var stepID string
 	var original []byte
@@ -1017,6 +991,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-retry", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if _, err := h.DB.Exec("INSERT INTO " + schema + ".block_undo VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,11 +1001,11 @@ func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 	if p.Status != workflow.StatusFailed || p.PlanItems[0].ExecutionStatus != execution.StatusFailed {
 		t.Fatalf("second script failure should stop rollback, got %s", p.Status)
 	}
-	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+	setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[3])
 	for _, latest := range []bool{false, true} {
 		rejectStaleAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": latest})
 	}
-	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+	setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[2])
 	// Neither an ordinary retry nor a retry with a fresh snapshot may lose earlier hops.
 	reused := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{})
 	if reused.ExecutionRunID != first.ExecutionRunID {
@@ -1058,16 +1033,18 @@ func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
 func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-before-drift", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if plan.ExecutableCount != 1 {
 		t.Fatalf("expected valid original chain, got %v", plan.Items)
 	}
 	t.Run("live_version", func(t *testing.T) {
-		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+		setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[3])
 		rejectStaleAction(t, h, plan.ProjectID, "start", map[string]any{})
-		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+		setLiveVersion(t, h, "db-ok", "database:b12-chain/test", pv[2])
 	})
 	t.Run("previous_version_drift", func(t *testing.T) {
 		stale := makeRegressionPlan(t, h, pv[0], "changed-previous", workflow.ScenarioRollback, "db-ok")
+		runRollbackPrechecks(t, h, stale.ProjectID)
 		if _, err := h.DB.Exec(`UPDATE delivery_live_inventory SET previous_version_id=$1, previous_version=$2 WHERE service_name='db-ok'`, pv[0].ID, pv[0].Version); err != nil {
 			t.Fatal(err)
 		}
@@ -1105,7 +1082,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,environment_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
- VALUES ('extra','ambiguous',$1,'db-ok','database:db-ok','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
+ VALUES ('extra','ambiguous',$1,'db-ok','database:b12-chain/test','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
 		checkSkip(t, "ambiguous-history")
@@ -1115,6 +1092,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 	})
 	t.Run("missing_intermediate_file", func(t *testing.T) {
 		stale := makeRegressionPlan(t, h, pv[0], "before-file-loss", workflow.ScenarioRollback, "db-ok")
+		runRollbackPrechecks(t, h, stale.ProjectID)
 		if _, err := h.DB.Exec(`DELETE FROM delivery_version_files WHERE version_id=$1 AND kind='sql_rollback' AND service_name='db-ok'`, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1127,6 +1105,7 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 func TestB12RollbackRevalidatesBeforeSQLPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-queued", workflow.ScenarioRollback, "db-ok")
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
 	// Dispatch happens asynchronously after admission. Losing one SQL version must
 	// block the entire chain, even though the source ledger still matches.
@@ -1148,29 +1127,29 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	var versions []version.ProductVersion
 	for i, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
 		artifact := "pkg-" + v
-		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
-		files := map[string]string{"/app.txt": v + "\n", "/install.sh": "#!/bin/sh\nexit 0\n"}
-		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])}}
+		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
+		files := map[string]string{"app.txt": v + "\n", "install.sh": "#!/bin/sh\nexit 0\n"}
+		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(files["install.sh"])}}
 		if mixed || i > 0 {
 			body := fmt.Sprintf("#!/bin/sh\nset -eu\ntest \"$HIOPS_ACTION\" = uninstall\ntest \"$HIOPS_VERSION\" = '%s'\ntest \"$(cat \"$HIOPS_ARTIFACT_DIR/app.txt\")\" = '%s'\n", v, v)
 			if i == 1 {
 				body += fmt.Sprintf("test -e %q\n", allow)
 			}
-			files["/uninstall.sh"] = body
-			scripts = append(scripts, map[string]any{"name": "remove-" + v, "service": "web", "action": "uninstall", "type": "shell", "path": "/uninstall.sh", "sha256": sha256Hex(body)})
+			files["uninstall.sh"] = body
+			scripts = append(scripts, map[string]any{"name": "remove-" + v, "service": "web", "action": "uninstall", "type": "shell", "path": "uninstall.sh", "sha256": sampleproduct.Checksum(body)})
 		}
 		svcs := []map[string]any{svc}
 		if i == 0 {
 			for _, gone := range []string{"gone-b", "gone-a"} {
-				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}})
-				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])})
+				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "host", "artifactRefs": []string{artifact}})
+				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(files["install.sh"])})
 			}
 		}
-		rel := writeManifestFixture(t, h.KitRoot, "b13-up/"+v, map[string]any{"formatVersion": 2, "product": "b13-up", "name": "混版缩容", "version": v, "services": svcs, "scripts": scripts,
-			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "/app.txt", "service_name": "web", "version": v, "size": len(files["/app.txt"]), "checksum_sha256": sha256Hex(files["/app.txt"])}},
+		rel := sampleproduct.WriteManifest(t, h.KitRoot, "b13-up/"+v, map[string]any{"formatVersion": 2, "product": "b13-up", "name": "混版缩容", "version": v, "services": svcs, "scripts": scripts,
+			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "app.txt", "service_name": "web", "version": v, "size": len(files["app.txt"]), "checksum_sha256": sampleproduct.Checksum(files["app.txt"])}},
 		}, files)
 		var pv version.ProductVersion
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 		versions = append(versions, pv)
 	}
 	put := func(svc, host string, pv version.ProductVersion) {
@@ -1213,8 +1192,9 @@ func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string
 	seen := map[string]int{}
 	for _, step := range r.Steps {
 		var in struct {
-			ServiceName, Action, ScriptName, ScriptDigest, VersionID, Version, FromVersion, ArtifactID, ArtifactDir string
-			Hosts                                                                                                   []string
+			workflow.ScriptTargets
+			ServiceName, Action, ScriptName, ScriptDigest, VersionID, Version, ArtifactID, ArtifactDir string
+			Hosts                                                                                      []string
 		}
 		if err := json.Unmarshal(step.Input, &in); err != nil {
 			t.Fatal(err)
@@ -1239,7 +1219,7 @@ func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string
 			}
 		case "script":
 			sc := removalScript(t, v)
-			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
+			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.Product != "b13-up" || in.Sources[host].FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
 				t.Errorf("%s wrong uninstall %s version %s", host, in.ScriptName, in.Version)
 			}
 		default:
@@ -1283,7 +1263,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	clearRegistration(pv[0])
 	clearRegistration(pv[1])
 	s := h.Server.Workflows
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1401,8 +1381,8 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 		EnvID: h.EnvID, Product: pv[0].Product, ServiceName: "web", TargetKey: h.Agents[0].Name,
 		VersionID: pv[0].ID, Version: pv[0].Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv[0])["web"].Combined,
 	})
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv[0].ID}, http.StatusCreated, nil)
 	plan := makeRegressionPlan(t, h, pv[0], "manual-only", workflow.ScenarioUpgrade, "web")
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": pv[0].ID}, http.StatusCreated, nil)
 	if plan.ExecutableCount != 1 || plan.SkippedCount != 1 {
 		t.Fatal("expected just the manual removal and one unchanged host")
 	}
@@ -1414,6 +1394,9 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + p.ID
 	checkManual := func(detail workflow.Project) {
 		t.Helper()
+		if actions := findPlanItem(t, detail.PlanItems, "web", host).AllowedActions; !slices.Equal(actions, []string{"confirm-removed"}) {
+			t.Errorf("missing manual confirmation in project: %v", actions)
+		}
 		if detail.Status != workflow.StatusRunning || detail.Summary == nil || detail.Summary.CanAccept ||
 			detail.Summary.FailedItems != 0 || detail.Summary.UnconfirmedItems != 0 || !strings.Contains(detail.Summary.AcceptBlocker, "待人工确认") {
 			t.Errorf("expected manual confirmation to block acceptance without a failure: %+v", detail.Summary)
@@ -1449,8 +1432,8 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if findPlanItem(t, got.PlanItems, "web", host).ExecutionStatus != workflow.ExecStatusPendingManualConfirm {
-		t.Errorf("confirmed wrong version")
+	if item := findPlanItem(t, got.PlanItems, "web", host); item.ExecutionStatus != workflow.ExecStatusPendingManualConfirm || len(item.AllowedActions) != 0 {
+		t.Errorf("wrong version still allows confirmation")
 	}
 	setLiveVersion(t, h, "web", host, pv[0])
 	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusOK, nil)
@@ -1484,7 +1467,7 @@ func checkStartGate(t *testing.T, h *sampleproduct.ClusterHarness, id string, wa
 	t.Helper()
 	var detail workflow.Project
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+id, nil, http.StatusOK, &detail)
-	prepare := projectStep(t, detail.StepTree, "prepare")
+	prepare := projectStep(t, detail.StepTree, "precheck")
 	if prepare.GateSatisfied != want || slices.Contains(detail.AllowedActions, "start") != want {
 		t.Errorf("expected prepare and start=%t, got gate=%t reason=%q actions=%v", want, prepare.GateSatisfied, prepare.GateReason, detail.AllowedActions)
 	}
@@ -1506,17 +1489,10 @@ func checkNoStart(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 
 func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	h, pv, _ := setupRemoval(t, true)
+	testkit.AddEnvironment(t, h.DB, "other")
 	hosts := h.AgentNames()
 	base := "/api/v1/environments/" + h.EnvID
 	auto := version.ProductVersion{Product: pv[0].Product}
-	precheck := func(v version.ProductVersion) {
-		t.Helper()
-		var run site.PrecheckRun
-		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &run)
-		if !run.GateSatisfied || run.VersionID != v.ID {
-			t.Fatalf("precheck %s failed", v.Version)
-		}
-	}
 	update := func(query string, args ...any) {
 		t.Helper()
 		if _, err := h.DB.Exec(query, args...); err != nil {
@@ -1563,6 +1539,30 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		record(host, pv[2])
 	}
 	plan := makeRegressionPlan(t, h, auto, "mixed-rollback", workflow.ScenarioRollback, "web")
+	precheck := func(v version.ProductVersion) {
+		t.Helper()
+		var run site.PrecheckRun
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &run)
+		var want, got []string
+		for _, item := range plan.Items {
+			if item.ToVersionID == v.ID && item.Action == workflow.ActionRollback {
+				want = append(want, item.TargetKey)
+			}
+		}
+		for _, it := range run.Items {
+			if it.Category == "node_online" {
+				got = append(got, it.TargetHost)
+			}
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("precheck for %s reached %v, want rollback targets %v", v.Version, got, want)
+		}
+		if !run.GateSatisfied || run.VersionID != v.ID || !slices.Equal(run.Services, []string{"web"}) {
+			t.Fatalf("precheck %s failed", v.Version)
+		}
+	}
 	if len(plan.Items) != 3 || plan.ExecutableCount != 3 || plan.TargetVersionID != "" {
 		t.Fatalf("expected three per-instance rollbacks, got %d", plan.ExecutableCount)
 	}
@@ -1621,28 +1621,27 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		}
 	}
 	reject("PRECHECK_REQUIRED", pv[0], pv[1])
-	// A failed, non-waivable node check is still a failure for its own target.
-	h.API(http.MethodPut, base+"/site/plan", map[string]any{
-		"product": auto.Product, "versionId": pv[1].ID,
-		"bindings": []map[string]any{{"serviceName": "web", "hosts": []string{"offline-node"}}},
-	}, http.StatusOK, nil)
+	// 现场只规划了首台主机。两个目标版本各有另一台待回滚主机暂时不可用。
+	update(`UPDATE node_agents SET disabled_at=now() WHERE id IN ($1,$2)`, h.Agents[1].NodeID, h.Agents[2].NodeID)
 	for _, v := range pv[:2] {
 		var failed site.PrecheckRun
-		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &failed)
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &failed)
 		if failed.GateSatisfied {
 			t.Fatal("offline node passed the precheck")
 		}
 	}
 	reject("NODE_ONLINE", pv[0], pv[1])
+	update(`UPDATE node_agents SET disabled_at=NULL,last_seen=now() WHERE id IN ($1,$2)`, h.Agents[1].NodeID, h.Agents[2].NodeID)
 	update(`UPDATE delivery_precheck_runs SET environment_id='other' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": auto.Product, "versionId": pv[1].ID,
-		"bindings": []map[string]any{{"serviceName": "web", "hosts": hosts[:1]}},
+		"bindings": []map[string]any{{"serviceName": "web", "hosts": []string{"future-node"}}},
 	}, http.StatusOK, nil)
 	precheck(pv[0])
 	reject("PRECHECK_REQUIRED", pv[1])
 	explicit := makeRegressionPlan(t, h, pv[0], "single-target", workflow.ScenarioRollback, "web")
-	checkStartGate(t, h, explicit.ProjectID, true)
+	// 指定版本会多回滚一台实例，前一次只核对了两台。
+	checkStartGate(t, h, explicit.ProjectID, false)
 	// Waived, completed and non-executing items must not require the second version.
 	lastID := plan.Items[2].ID
 	for _, change := range []string{"waived=true", "execution_status='succeeded'", "execution_status='succeeded_with_warnings'", "execution_status='skipped'", "action='skip'", "action='check'"} {
@@ -1686,9 +1685,9 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`ALTER TABLE config_certificates RENAME TO b12_missing_certificates`)
 	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
 	update(`ALTER TABLE b12_missing_certificates RENAME TO config_certificates`)
-	update(`ALTER TABLE delivery_precheck_runs RENAME TO b12_broken_prechecks`)
+	update(`ALTER VIEW delivery_precheck_scopes RENAME TO b12_broken_prechecks`)
 	reject("PRECHECK_ERROR", pv[0], pv[1])
-	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
+	update(`ALTER VIEW b12_broken_prechecks RENAME TO delivery_precheck_scopes`)
 	// Only the failed version needs the item table. A SQL error on the
 	// first read must not turn the other valid version into a second error.
 	update(`UPDATE delivery_precheck_runs SET gate_satisfied=false,status='failed',failed_count=1 WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[0].ID)
@@ -1717,7 +1716,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		if err := guard(ctx, env, hosts); err != nil {
 			return err
 		}
-		_, err := svc.GeneratePlan(ctx, env, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+		_, err := svc.GeneratePlan(ctx, env, plan.ProjectID, workflow.ProjectPlanRequest{}, planOperator("initial-admin"))
 		return err
 	}
 	h.API(http.MethodPost, path, map[string]any{}, http.StatusConflict, nil)
@@ -1753,7 +1752,6 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	for i, v := range []version.ProductVersion{pv[0], pv[0], pv[1]} {
 		checkRemovalState(t, h, "web", hosts[i], v.ID, 0)
 	}
-	verifyAndWaitSettled(t, h, plan.ProjectID, 30*time.Second)
 	projectPath := base + "/delivery/projects/" + plan.ProjectID
 	// Only the health check failed on the sole instance of the second version.
 	// Its successful rollback still needs the receipt, artifacts and export.
@@ -1827,7 +1825,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	var history workflow.Project
 	h.API(http.MethodGet, projectPath, nil, http.StatusOK, &history)
-	for _, key := range []string{"scene_confirm", "prepare", "execute", "deploy_run", "verify", "accept"} {
+	for _, key := range []string{"scene_confirm", "precheck", "execute", "deploy_run", "verify", "accept"} {
 		step := projectStep(t, history.StepTree, key)
 		if step.Status != workflow.StepStatusDone || !step.GateSatisfied || step.GateReason != "" {
 			t.Errorf("accepted history regressed at %s", key)
@@ -1853,6 +1851,7 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 				env, _, pv := setupRollbackChain(t)
 				h = env
 				plan := makeRegressionPlan(t, h, pv[0], "retry-binding", workflow.ScenarioRollback, "db-ok")
+				runRollbackPrechecks(t, h, plan.ProjectID)
 				projectID = plan.ProjectID
 				changes = []string{"versionId", "sqlFile", "rollbackChain", "connection", "paramSnapshotId"}
 			}
@@ -1896,5 +1895,40 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 }
 
 func sqlFixtureConnections() []version.ConnectionSpec {
-	return []version.ConnectionSpec{{Name: "test", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
+	return []version.ConnectionSpec{{Name: "test"}}
+}
+
+func TestProjectBoundRollbackPrecheckPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	f.plan(t)
+	f.stageAdmission(t)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	versionID := f.versions[0].ID
+	latest := func(id string) (site.PrecheckRun, error) {
+		return h.Server.Sites.GetLatestProjectPrecheck(t.Context(), h.EnvID, versionID, id)
+	}
+	check, err := latest(f.project.ID)
+	if err != nil || !check.GateSatisfied {
+		t.Fatal("rollback did not receive its own check", err)
+	}
+	var other workflow.Project
+	h.API("POST", base, map[string]any{"name": "other", "product": f.project.Product, "scenario": "rollback", "targetVersionId": versionID}, 201, &other)
+	if _, err := latest(other.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("second rollback reused the first project's check: %v", err)
+	}
+	if _, issues := h.Server.Sites.CheckServicesPrecheckGate(t.Context(), h.EnvID, versionID, []string{"lab"}); len(issues) != 1 || issues[0].Code != "PRECHECK_REQUIRED" {
+		t.Errorf("rollback affected ordinary deployment: %v", issues)
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,created_at)
+ VALUES('ordinary-failure',$1,$2,$3,now()+interval '1 minute')`, h.EnvID, f.project.Product, versionID)
+	if got, err := latest(f.project.ID); err != nil || got.ID != check.ID {
+		t.Errorf("ordinary check replaced rollback: %q %v", got.ID, err)
+	}
+	var page workflow.DeliveryProjectPage
+	h.API("GET", base+"?precheckId="+check.ID, nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != f.project.ID {
+		t.Errorf("expected only the original rollback in precheck selector, got %d", len(page.Items))
+	}
+	h.API("POST", f.path+"/actions/start", map[string]any{}, 202, nil)
 }

@@ -31,28 +31,28 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 
 	artBody := "b08-atomic-payload\n"
 	scBody := "#!/bin/sh\nset -eu\necho b08-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b08/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b08/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b08-prod",
 		"name":          "原子台账测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-atom", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "svc-atom", "app": "b08-prod", "tier": "M3", "deployMode": "release",
+			"name": "svc-atom", "app": "b08-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{{
 			"name": "svc-atom-install", "service": "svc-atom", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.conf": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.conf": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b08-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "svc-atom", "hosts": []string{nodeName}, "replicas": 1}},
@@ -141,9 +141,9 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.StartScheduler()
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	h.RegisterProductConnection(h.EnvID, "test")
 	sqlBody := "SELECT pg_sleep(30);\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b07/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b07/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"connections":   sqlFixtureConnections(),
 		"product":       "b07-prod",
@@ -151,26 +151,20 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "sql1", "type": "sql", "name": "sleep.sql", "service_name": "db-sleep", "version": "1.0.0",
-			"path": "/sleep.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
+			"path": "sleep.sql", "checksum_sha256": sampleproduct.Checksum(sqlBody), "size": len(sqlBody),
 		}},
 		"services": []map[string]any{{
-			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
+			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "sleep.sql", "sqlVersion": "1.0.0",
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
-	}, map[string]string{"/sleep.sql": sqlBody})
+	}, map[string]string{"sleep.sql": sqlBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b07-prod",
 		"versionId": ver.ID,
 		"bindings":  []map[string]any{},
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
-			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
-			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
-		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -298,7 +292,7 @@ WHERE datname = current_database()
 //     blocked on the lock, then release the kernel commit.
 //  4. Before the fix, SyncExecution read stale (proj=running, target=running, item=pending)
 //     outside the lock and overwrote delivery_v2_plan_items back to 'running' after the
-//     kernel committed 'succeeded' + 'pending_acceptance', permanently dropping 'verify'.
+//     kernel committed 'succeeded' + 'pending_verification', permanently dropping 'verify'.
 //  5. After the fix, SyncExecution locks the project + plan items first and reads the fresh
 //     kernel state inside the same transaction: report-worker stays 'succeeded' (count=2),
 //     allowedActions contains 'verify', and POST /actions/verify succeeds.
@@ -317,7 +311,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	cfgScript := "#!/bin/sh\nset -eu\necho cfg-core-ok\n"
 	rwScript := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then echo 'QA_INJECTED_FAILURE' >&2; exit 37; fi\necho report-worker-ok\n", failMarker)
 
-	rel := writeManifestFixture(t, h.KitRoot, "p522-retry-race/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-retry-race/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-race",
 		"name":          "P5-22 重试竞态验证产品",
@@ -325,21 +319,21 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		"artifactory": []map[string]any{
 			{
 				"id": "a-cfg", "type": "package", "name": "cfg.conf", "service_name": "cfg-core", "version": "1.0.0",
-				"path": "/cfg.conf", "checksum_sha256": sha256Hex(cfgArt), "size": len(cfgArt),
+				"path": "cfg.conf", "checksum_sha256": sampleproduct.Checksum(cfgArt), "size": len(cfgArt),
 			},
 			{
 				"id": "a-rw", "type": "package", "name": "rw.bin", "service_name": "report-worker", "version": "1.0.0",
-				"path": "/rw.bin", "checksum_sha256": sha256Hex(rwArt), "size": len(rwArt),
+				"path": "rw.bin", "checksum_sha256": sampleproduct.Checksum(rwArt), "size": len(rwArt),
 			},
 		},
 		"services": []map[string]any{
 			{
-				"name": "cfg-core", "app": "p522-race", "tier": "M3", "deployMode": "release",
+				"name": "cfg-core", "app": "p522-race", "tier": "M3", "deployMode": "host",
 				"artifactRefs": []string{"a-cfg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 				"failurePolicy": map[string]any{"retryCount": 0},
 			},
 			{
-				"name": "report-worker", "app": "p522-race", "tier": "M3", "deployMode": "release",
+				"name": "report-worker", "app": "p522-race", "checks": readyHTTPChecks(t, h), "tier": "M3", "deployMode": "host",
 				"dependsOn":    []string{"cfg-core"},
 				"artifactRefs": []string{"a-rw"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 				"failurePolicy": map[string]any{"retryCount": 0},
@@ -348,22 +342,22 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		"scripts": []map[string]any{
 			{
 				"name": "cfg-core-install", "service": "cfg-core", "action": "install", "type": "shell",
-				"path": "/cfg-install.sh", "sha256": sha256Hex(cfgScript),
+				"path": "cfg-install.sh", "sha256": sampleproduct.Checksum(cfgScript),
 			},
 			{
 				"name": "report-worker-install", "service": "report-worker", "action": "install", "type": "shell",
-				"path": "/rw-install.sh", "sha256": sha256Hex(rwScript),
+				"path": "rw-install.sh", "sha256": sampleproduct.Checksum(rwScript),
 			},
 		},
 	}, map[string]string{
-		"/cfg.conf":       cfgArt,
-		"/rw.bin":         rwArt,
-		"/cfg-install.sh": cfgScript,
-		"/rw-install.sh":  rwScript,
+		"cfg.conf":       cfgArt,
+		"rw.bin":         rwArt,
+		"cfg-install.sh": cfgScript,
+		"rw-install.sh":  rwScript,
 	})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-race", "versionId": ver.ID,
 		"bindings": []map[string]any{
@@ -455,13 +449,13 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &freshProj)
 
 	for label, p := range map[string]workflow.Project{"raced-immediate": raceProj, "fresh-after": freshProj} {
-		if p.Status != workflow.StatusPendingAcceptance {
-			t.Fatalf("[%s] expected project status=pending_acceptance, got %s", label, p.Status)
+		if p.Status != workflow.StatusPendingVerification {
+			t.Fatalf("[%s] expected project status=pending_verification, got %s", label, p.Status)
 		}
 		if !slices.Contains(p.AllowedActions, "verify") {
 			t.Fatalf("[%s] expected 'verify' in allowedActions, got %v", label, p.AllowedActions)
 		}
-		if p.Summary == nil || p.Summary.SucceededItems != 2 || p.Summary.RunningItems != 0 {
+		if p.Summary == nil || p.Summary.SucceededItems != 2 || p.Summary.RunningItems != 0 || p.Summary.ChecksUnconfig != 1 || p.Summary.ChecksPending != 1 {
 			t.Fatalf("[%s] expected 2 succeeded and 0 running items, got summary=%+v", label, p.Summary)
 		}
 		for _, it := range p.PlanItems {
@@ -492,11 +486,9 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatalf("DB mismatch: exec_runs=%s item=%s count=%d", runStatus, rwItemStatus, rwAttempt)
 	}
 
-	// Verification entry must be genuinely executable (no 409 EXECUTION_NOT_READY).
-	var verified workflow.Project
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/verify", map[string]any{}, http.StatusOK, &verified)
-	if verified.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("expected verify (unconfigured checks) to keep pending_acceptance, got %s", verified.Status)
+	verified := verifyAndWaitSettled(t, h, proj.ID, 20*time.Second)
+	if verified.Status != workflow.StatusPendingAcceptance || verified.Summary.ChecksPassed != 1 || verified.Summary.ChecksUnconfig != 1 || !verified.Summary.CanAccept {
+		t.Fatalf("mixed targets after retry: %s %+v", verified.Status, verified.Summary)
 	}
 }
 
@@ -520,28 +512,28 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 	}
 	artBody := "p522-guard-payload\n"
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then echo 'FAIL_ONCE' >&2; exit 42; fi\necho ok\n", failMarker)
-	rel := writeManifestFixture(t, h.KitRoot, "p522-guard/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-guard/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-guard",
 		"name":          "P5-22 并发护栏验证产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.bin", "service_name": "guard-svc", "version": "1.0.0",
-			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.bin", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "guard-svc", "app": "p522-guard", "tier": "M3", "deployMode": "release",
+			"name": "guard-svc", "app": "p522-guard", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{{
 			"name": "guard-svc-install", "service": "guard-svc", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.bin": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-guard", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "guard-svc", "hosts": []string{nodeName}, "replicas": 1}},
@@ -598,7 +590,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		}
 		if settled.Status != workflow.StatusPendingAcceptance || len(settled.PlanItems) != 1 ||
 			settled.PlanItems[0].ExecutionStatus != execution.StatusSucceeded || settled.PlanItems[0].AttemptCount != 2 ||
-			!slices.Contains(settled.AllowedActions, "verify") {
+			!slices.Contains(settled.AllowedActions, "accept") {
 			t.Fatalf("unexpected settled state after storm: status=%s actions=%v items=%+v",
 				settled.Status, settled.AllowedActions, settled.PlanItems)
 		}
@@ -758,28 +750,28 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	}
 	artBody := "p522-lockorder-payload\n"
 	scBody := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then exit 29; fi\necho ok\n", failMarker)
-	rel := writeManifestFixture(t, h.KitRoot, "p522-lockorder/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p522-lockorder/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p522-lockorder",
 		"name":          "P5-22 反向加锁交错验证产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "svc.bin", "service_name": "lock-svc", "version": "1.0.0",
-			"path": "/svc.bin", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "svc.bin", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "lock-svc", "app": "p522-lockorder", "tier": "M3", "deployMode": "release",
+			"name": "lock-svc", "app": "p522-lockorder", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{{
 			"name": "lock-svc-install", "service": "lock-svc", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(scBody),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 		}},
-	}, map[string]string{"/svc.bin": artBody, "/install.sh": scBody})
+	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-lockorder", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "lock-svc", "hosts": []string{nodeName}, "replicas": 1}},
@@ -894,7 +886,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}
 		if got.Status != workflow.StatusPendingAcceptance || len(got.PlanItems) != 1 ||
 			got.PlanItems[0].ExecutionStatus != execution.StatusSucceeded ||
-			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "verify") {
+			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "accept") {
 			t.Fatalf("Direction A mismatch: status=%s actions=%v items=%+v", got.Status, got.AllowedActions, got.PlanItems)
 		}
 	})
@@ -1008,7 +1000,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}
 		if got.Status != workflow.StatusPendingAcceptance || len(got.PlanItems) != 1 ||
 			got.PlanItems[0].ExecutionStatus != execution.StatusSucceeded ||
-			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "verify") {
+			got.PlanItems[0].AttemptCount != 2 || !slices.Contains(got.AllowedActions, "accept") {
 			t.Fatalf("Direction B mismatch: status=%s actions=%v items=%+v", got.Status, got.AllowedActions, got.PlanItems)
 		}
 	})

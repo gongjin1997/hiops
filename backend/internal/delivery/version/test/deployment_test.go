@@ -24,6 +24,10 @@ type listEvidence struct {
 	Deployment   map[string]any
 }
 
+func observedDeployment(count int, running bool) map[string]any {
+	return map[string]any{"deployedServiceCount": float64(count), "deploying": running}
+}
+
 func deploymentRows(t *testing.T, client versionClient, path string) map[string]listEvidence {
 	t.Helper()
 	var result struct {
@@ -47,7 +51,7 @@ func deploymentRows(t *testing.T, client versionClient, path string) map[string]
 func deploymentFixture(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position)
  SELECT v.id||n,v.id,'svc-'||n,n FROM (VALUES('local'),('other'),('platform'),('busy')) v(id)
  CROSS JOIN generate_series(1,4) n`)
 }
@@ -55,7 +59,7 @@ func deploymentFixture(t *testing.T, h *sampleproduct.ClusterHarness) {
 func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	deploymentFixture(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version_id,version,service_name,target_key,target_kind,running_replicas) VALUES
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version_id,version,service_name,target_key,target_kind,running_replicas) VALUES
  ($1,'sample','platform','v2','svc-1','private-target-a','host',1),
  ($1,'sample','platform','v2','svc-1','private-target-b','host',1),
  ($1,'sample','platform','v2','svc-2','private-target-c','container',3),
@@ -71,12 +75,12 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
  ('main','sample','other','v0','svc-1','private-target-n','host',1)`, h.EnvID)
 	reader, uid := n06Account(t, h, "deployment-reader", h.EnvID, "read")
 	admin := versionClient{h: h}
-	check := func(client versionClient, env, second string, count float64) {
+	check := func(client versionClient, env, second string, count int) {
 		t.Helper()
 		rows := deploymentRows(t, client, n06List(env)+"?product=sample")
-		if len(rows) != 4 || rows["empty"].ID == "" || rows["empty"].Deployment != nil || rows["platform"].ServiceCount != 4 || rows[second].ServiceCount != 4 ||
-			!reflect.DeepEqual(rows["platform"].Deployment, map[string]any{"deployedServiceCount": count}) ||
-			!reflect.DeepEqual(rows[second].Deployment, map[string]any{"deployedServiceCount": float64(1)}) {
+		if len(rows) != 4 || rows["empty"].ID == "" || !reflect.DeepEqual(rows["empty"].Deployment, observedDeployment(0, false)) || rows["platform"].ServiceCount != 4 || rows[second].ServiceCount != 4 ||
+			!reflect.DeepEqual(rows["platform"].Deployment, observedDeployment(count, false)) ||
+			!reflect.DeepEqual(rows[second].Deployment, observedDeployment(1, false)) {
 			t.Fatal("unexpected count or service membership")
 		}
 	}
@@ -112,20 +116,20 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 	check := func(want map[string]any) {
 		t.Helper()
 		rows := deploymentRows(t, reader, path)
-		if !reflect.DeepEqual(rows["platform"].Deployment, want) || rows["local"].Deployment != nil {
+		if !reflect.DeepEqual(rows["platform"].Deployment, want) || !reflect.DeepEqual(rows["local"].Deployment, observedDeployment(0, false)) {
 			t.Fatal("incorrect deployment evidence")
 		}
 	}
-	check(nil)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
+	check(observedDeployment(0, false))
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
  VALUES('proj',$1,'project','sample','upgrade','running','r','platform',true)`, h.EnvID)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
  VALUES('item','proj',$1,'svc-2','private-target','upgrade','platform','v2','r','st','running')`, h.EnvID)
-	check(nil)
-	execFilesFixture(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,service_name,status) VALUES('r',$1,'delivery_plan','proj','sample','running')`, h.EnvID)
-	check(nil)
-	execFilesFixture(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES('st','r','deploy','script','running')`)
-	check(map[string]any{"deploying": true})
+	check(observedDeployment(0, false))
+	execVersionFixture(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,service_name,status) VALUES('r',$1,'delivery_plan','proj','sample','running')`, h.EnvID)
+	check(observedDeployment(0, false))
+	execVersionFixture(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES('st','r','deploy','script','running')`)
+	check(observedDeployment(0, true))
 	for _, tc := range []struct{ name, table, column, normal, excluded string }{
 		{"verify", "exec_runs", "kind", "delivery_plan", "delivery_verify"},
 		{"wrong-project", "exec_runs", "source_ref", "proj", "unrelated"},
@@ -143,15 +147,15 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql := "UPDATE " + tc.table + " SET " + tc.column + "=$1"
-			execFilesFixture(t, h.DB, sql, tc.excluded)
-			defer execFilesFixture(t, h.DB, sql, tc.normal)
-			check(nil)
+			execVersionFixture(t, h.DB, sql, tc.excluded)
+			defer execVersionFixture(t, h.DB, sql, tc.normal)
+			check(observedDeployment(0, false))
 		})
 	}
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version_id,version) VALUES($1,'sample','svc-1','private-target','platform','v2')`, h.EnvID)
-	check(map[string]any{"deployedServiceCount": float64(1), "deploying": true})
-	execFilesFixture(t, h.DB, `UPDATE exec_runs SET finished_at=now()`)
-	check(map[string]any{"deployedServiceCount": float64(1)})
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version_id,version) VALUES($1,'sample','svc-1','private-target','platform','v2')`, h.EnvID)
+	check(observedDeployment(1, true))
+	execVersionFixture(t, h.DB, `UPDATE exec_runs SET finished_at=now()`)
+	check(observedDeployment(1, false))
 	if bytes.Contains(reader.get(t, n06System, 200, nil), []byte(`"deployment"`)) {
 		t.Fatal("platform leaked active state")
 	}
@@ -160,10 +164,10 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 
 func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,created_at)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,created_at)
  SELECT 'p'||n,'many','v'||n,'test','ready','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
  INSERT INTO delivery_version_services(id,version_id,service_name) SELECT id,id,'web' FROM delivery_product_versions WHERE product='many'`)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version,version_id,service_name,target_key)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version,version_id,service_name,target_key)
  SELECT $1,product,version,id,'web','private-target-'||id FROM delivery_product_versions WHERE product='many'`, h.EnvID)
 	admin := versionClient{h: h}
 	admin.get(t, n06List(h.EnvID)+"?product=many&limit=201", 400, nil)
@@ -177,7 +181,7 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 			t.Fatal("page size changed")
 		}
 		for i, it := range result.Items {
-			if it.ID != fmt.Sprintf("p%d", i+1) || it.ServiceCount != 1 || !reflect.DeepEqual(it.Deployment, map[string]any{"deployedServiceCount": float64(1)}) {
+			if it.ID != fmt.Sprintf("p%d", i+1) || it.ServiceCount != 1 || !reflect.DeepEqual(it.Deployment, observedDeployment(1, false)) {
 				t.Fatal("wrong order or denominator")
 			}
 		}
@@ -188,7 +192,7 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 		return httpx.Actor{ID: "missing-user"}, true
 	}}).RegisterRoutes(mux)
 	for _, table := range []string{"exec_steps", "delivery_live_inventory"} {
-		execFilesFixture(t, h.DB, "ALTER TABLE "+table+" RENAME TO hidden_"+table)
+		execVersionFixture(t, h.DB, "ALTER TABLE "+table+" RENAME TO hidden_"+table)
 		body := admin.get(t, n06List(h.EnvID), 500, nil)
 		if !bytes.Contains(body, []byte("INTERNAL_ERROR")) || bytes.Contains(body, []byte(table)) || bytes.Contains(body, []byte("deployment")) {
 			t.Fatal("query error not sanitized")
@@ -199,7 +203,7 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 		if w.Code != 200 || strings.Contains(w.Body.String(), `"deployment"`) {
 			t.Fatal("queried restricted source without IAM permission")
 		}
-		execFilesFixture(t, h.DB, "ALTER TABLE hidden_"+table+" RENAME TO "+table)
+		execVersionFixture(t, h.DB, "ALTER TABLE hidden_"+table+" RENAME TO "+table)
 	}
 	t.Log("evidence 205 synthetic rows, 1/50/200/201 limits, sanitized query failure and restricted-source isolation")
 }
@@ -218,7 +222,7 @@ func TestVersionDeploymentContractPostgres(t *testing.T) {
 		}
 		schema := doc.Components.Schemas["VersionDeployment"].(map[string]any)
 		fields := schema["properties"].(map[string]any)
-		if schema["required"] != nil || len(fields) != 2 || fields["deploying"].(map[string]any)["type"] != "boolean" || fields["deployedServiceCount"].(map[string]any)["type"] != "integer" {
+		if fmt.Sprint(schema["required"]) != "[deployedServiceCount]" || len(fields) != 2 || fields["deploying"].(map[string]any)["type"] != "boolean" || fields["deployedServiceCount"].(map[string]any)["type"] != "integer" {
 			t.Fatal("invalid deployment projection")
 		}
 	}

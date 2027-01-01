@@ -15,6 +15,7 @@ const PERMS = [
   'env.settings:read',
   'deploy.record:read',
   'release.release:execute',
+  'release.release:rollback',
   'flow.workflow:read',
   'flow.workflow:write',
   'ops.record:read',
@@ -104,6 +105,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
             configVersionId: 'c'.repeat(32),
             operation: 'deploy',
             nodeCount: 3,
+            canRollback: true,
             status: 'succeeded',
             createdAt: '2026-12-17T08:00:00Z',
           },
@@ -163,7 +165,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
   })
 
   it('发布记录：没有执行和回滚权限时不显示操作列', async () => {
-    const readOnly = PERMS.filter((p) => p !== 'release.release:execute')
+    const readOnly = PERMS.filter((p) => !p.startsWith('release.release:'))
     const { container } = mountRoute(
       '/console/env/lab/apps/records',
       <DeploymentsPage />,
@@ -203,6 +205,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         configVersionId: 'b'.repeat(32),
         operation: 'retry',
         nodeCount: 4,
+        canRetry: true,
         status: 'failed',
         createdAt: '2026-12-18T04:00:00Z',
       },
@@ -217,6 +220,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         configVersionId: 'c'.repeat(32),
         operation: 'deploy',
         nodeCount: 6,
+        canRollback: true,
         status: 'succeeded',
         createdAt: '2026-12-18T03:00:00Z',
       },
@@ -296,7 +300,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     }
   })
 
-  it('编排流程页是单层 DataTable 卡片，不分页签，避免卡片体与表体套嵌纵滚', async () => {
+  it('任务编排共用两页签，编排流程只保留一层表格卡片和滚动区域', async () => {
     const { container } = mountRoute(
       '/console/env/lab/apps/workflows',
       <WorkflowsPage />,
@@ -309,7 +313,9 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     )
 
     expect(await screen.findByText(msg.release.workflows.emptyTemplates)).toBeTruthy()
-    expect(screen.queryByRole('tab')).toBeNull()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual(['编排流程', '定时任务'])
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     const cards = container.querySelectorAll('[data-panel=card]')
     expect(cards).toHaveLength(1)
     // 卡片体内只包含 DataTable 单一外框子元素，不出现与 DataTable 并排的独立 Toolbar 撑高卡片体

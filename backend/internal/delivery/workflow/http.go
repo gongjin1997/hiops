@@ -48,8 +48,8 @@ func init() {
 			"GET /environments/{environment}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
 				textParam("after", "上次收到的事件编号，Last-Event-ID 优先"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
-			"POST /environments/{environment}/delivery/projects/{id}/plan":             {Description: "可用 forceReinstallServices 指定强制重装服务，用 expectedProjectUpdatedAt 核对生成计划时的工程版本。"},
-			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "重新规划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
+			"POST /environments/{environment}/delivery/projects/{id}/plan":             {Description: "按已保存的工程范围生成计划。执行后重新规划须传 expectedProjectUpdatedAt，保留已成功的实例及回执。"},
+			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, AcceptanceReport{}}, Description: "验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。abandon 需填写原因，可传工程更新时间。start 只启动已生成的计划，失败或停止后用 retry 处理未完成项。两者可指定运行策略，只有 retry 可选最新现场参数。verify 可传执行范围版本和生产环境名，不接受部署策略。独立调测使用 verify，首次执行时确认生产环境。accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
 			"POST /environments/{environment}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
@@ -117,13 +117,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{environment}/delivery/projects/{id}/plan",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
-		Request: ActionRequest{}, Response: DeliveryPlan{},
-	}, s.handleProjectAction)
+		Request: ProjectPlanRequest{}, Response: DeliveryPlan{},
+	}, s.handleGeneratePlan)
 
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{environment}/delivery/projects/{id}/actions/{action}",
 		DuringMaintenance: []string{"stop", "reconcile", "confirm-succeeded", "abandon-item"},
-		Permission:        perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（重新规划、开始、停止执行、核对、确认成功、放弃待核对项、调测、下一步、重试、跳过、豁免、放弃工程、验收）",
+		Permission:        perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（开始、停止执行、核对、确认成功、放弃待核对项、调测、重试、跳过、豁免、放弃工程、验收）",
 		Request: ActionRequest{},
 	}, s.handleProjectAction)
 
@@ -236,7 +236,7 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := s.listProjects(r.Context(), q)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, page)
@@ -252,7 +252,7 @@ func (s *Service) handleProjectOverview(w http.ResponseWriter, r *http.Request) 
 	}
 	view, err := s.projectOverview(r.Context(), r.PathValue("environment"))
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -303,11 +303,7 @@ func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	}
 	proj, err := s.GetProject(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "交付工程不存在")
-			return
-		}
-		httpx.InternalError(w, err)
+		httpx.ReadOneError(w, r, err, "交付工程不存在")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, proj)
@@ -353,6 +349,28 @@ func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.GetPlan(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
+		httpx.ReadOneError(w, r, err, "交付工程或计划项不存在")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, plan)
+}
+
+func (s *Service) handleGeneratePlan(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+	if !ok {
+		return
+	}
+	body, ok := readProjectFields(w, r, true)
+	if !ok {
+		return
+	}
+	var req ProjectPlanRequest
+	body.read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
+	if !body.valid(w) {
+		return
+	}
+	plan, err := s.GeneratePlan(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor)
+	if err != nil {
 		writeWorkflowErr(w, err)
 		return
 	}
@@ -360,8 +378,6 @@ func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
-	// Only POST /plan has no action segment. Keep the literal segment for
-	// /actions/{action} so an unknown command never selects generation.
 	action := r.PathValue("action")
 	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
@@ -373,17 +389,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 	}
 	envID, projectID := r.PathValue("environment"), r.PathValue("id")
 	switch action {
-	case "", "replan":
-		generate := s.GeneratePlan
-		if action == "replan" {
-			generate = s.ReplanProject
-		}
-		plan, err := generate(r.Context(), envID, projectID, req, actor.ID, actor.Username, actor.SubjectType)
-		if err != nil {
-			writeWorkflowErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, plan)
 	case "start", "retry":
 		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, envID, req.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
@@ -400,20 +405,13 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusAccepted, proj)
 	case "verify":
-		proj, err := s.VerifyProject(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.VerifyProject(r.Context(), envID, projectID, actor, req)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
 		if proj.Status == StatusVerifying {
 			httpx.WriteJSON(w, http.StatusAccepted, proj)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "next":
-		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, req.StepKey, actor.ID, actor.Username, actor.SubjectType)
-		if err != nil {
-			writeWorkflowErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
@@ -483,11 +481,7 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	status, through, err := s.projectEventPosition(ctx, envID, projectID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeProjectAccessError(w, err)
-		} else {
-			httpx.ReadError(w, r, err)
-		}
+		httpx.ReadOneError(w, r, err, "交付工程不存在")
 		return
 	}
 	sse, err := httpx.NewSSEWriter(w)
@@ -538,7 +532,7 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
-		writeProjectAccessError(w, err)
+		httpx.ReadOneError(w, r, err, "交付工程或验收报告不存在")
 		return
 	}
 	var data []byte
@@ -628,7 +622,7 @@ func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, actor 
 	}
 	page, err := s.ledgerPage(r.Context(), q)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, page)
@@ -646,6 +640,11 @@ func writeProjectAccessError(w http.ResponseWriter, err error) {
 }
 
 func writeWorkflowErr(w http.ResponseWriter, err error) {
+	var releaseErr *httpx.ReleaseError
+	if errors.As(err, &releaseErr) {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	if fe, ok := httpx.AsFieldErrors(err); ok {
 		httpx.FailFields(w, fe.List())
 		return
@@ -658,7 +657,7 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 		}
 		if len(ge.Violations) > 0 {
 			switch code := ge.Violations[0].Code; code {
-			case "precheck_stale", "precheck_expired", "params_unavailable":
+			case "plan_stale", "precheck_stale", "precheck_expired", "params_unavailable":
 				var reasons []string
 				for _, v := range ge.Violations {
 					if v.Code != code {

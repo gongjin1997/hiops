@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/environment"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -19,11 +19,11 @@ import (
 // A request reads the current environment once, including for all members of a
 // run group. Only types in the resulting step library can enter a deployment.
 type stepAvailability struct {
-	envID     string
-	items     []execution.ExecutorDescriptor
-	byType    map[string]execution.ExecutorDescriptor
-	supported map[string]bool
-	databases map[string]bool
+	envID               string
+	items               []execution.ExecutorDescriptor
+	byType              map[string]execution.ExecutorDescriptor
+	supported           map[string]bool
+	databases, selected dbconn.Revisions
 }
 
 const noOnlineAgentReason = "本环境还没有在线的 hiops-agent"
@@ -32,40 +32,31 @@ func listedStep(d execution.ExecutorDescriptor) bool {
 	return d.Implemented && !d.InternalOnly
 }
 
-func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB) (*stepAvailability, error) {
-	if s.DB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+func (s *Service) loadStepAvailability(ctx context.Context, envID string) (*stepAvailability, error) {
+	if s.DB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
 	var agent, script, synced bool
 	var clusterConfig []byte
 	err := s.DB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
-		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
-	if err != nil {
-		return nil, err
-	}
-	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_status='approved')`).Scan(&script)
-	if err != nil {
-		return nil, err
-	}
-
-	if agent && script {
-		err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts s
- JOIN ops_node_script_sync a ON a.environment_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
+		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled),
+ EXISTS(SELECT 1 FROM ops_scripts WHERE environment_id=$1 AND script_status='approved'),
+ EXISTS(SELECT 1 FROM ops_scripts s
+ JOIN ops_node_script_sync a ON a.environment_id=s.environment_id AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
- WHERE s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&synced)
-		if err != nil {
-			return nil, err
-		}
+ WHERE s.environment_id=$1 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&agent, &clusterConfig, &script, &synced)
+	if err != nil {
+		return nil, err
 	}
-	names, err := databaseNames(ctx, s.DB, envID)
+	names, err := dbconn.Catalog(ctx, s.DB, envID)
 	if err != nil {
 		return nil, err
 	}
 	raw := s.ExecutionService.Registry.List()
 	a := &stepAvailability{
-		envID: envID, databases: names,
+		envID: envID, databases: names, selected: dbconn.Revisions{},
 		items:     make([]execution.ExecutorDescriptor, 0, len(raw)),
 		byType:    make(map[string]execution.ExecutorDescriptor, len(raw)),
 		supported: make(map[string]bool, len(raw)),
@@ -87,14 +78,6 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			if keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil {
 				continue
 			}
-			ready, err := configupdate.Available(ctx, envDB)
-			if err != nil {
-				return nil, err
-			}
-			if !ready {
-				continue
-			}
-			d.Requires = []string{"configuration_item"}
 		case "sendFile", "script":
 			d.Requires = []string{"host_channel"}
 			if d.Type == "script" {
@@ -153,7 +136,7 @@ func conditionalStepReason(typ string, supported bool) string {
 		return "当前未启用受控接口调用能力，请联系管理员核对或替换此步骤"
 	case configupdate.Type:
 		if supported {
-			return "本环境暂不能更新配置，请核对配置中心的普通配置项和授权，或替换此步骤"
+			return "本环境暂不能更新配置，请核对配置中心的授权和配置，或替换此步骤"
 		}
 		return "当前未启用配置更新能力，请联系管理员核对或替换此步骤"
 	}
@@ -167,7 +150,7 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 	label := fmt.Sprintf("第 %d 步", index+1)
 	if member > 0 {
 		path = fmt.Sprintf("members[%d].%s", member-1, path)
-		label = fmt.Sprintf("运行组第 %d 个成员的%s", member, label)
+		label = fmt.Sprintf("组合模板第 %d 个成员的%s", member, label)
 	}
 	d, listed := a.byType[typ]
 	switch {
@@ -180,7 +163,8 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 			fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
 		}
 	case typ == "sqlTool":
-		checkDatabaseStep(fields, path+".config", label, input, a.databases)
+		name := checkDatabaseStep(fields, path+".config", label, input, a.databases)
+		a.selected[name] = a.databases[name]
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
 	}
@@ -192,6 +176,9 @@ func (a *stepAvailability) retryFields(run execution.Run, selected map[string]bo
 		if selected[step.ID] {
 			a.checkStep(&fields, 0, step.Position, step.ExecutorType, step.Input)
 		}
+	}
+	if !fields.Any() && !a.selected.Matches(run.DatabaseRevisions) {
+		fields.Add("steps", "数据库登记已变更，请从模板再次部署")
 	}
 	return fields.List()
 }

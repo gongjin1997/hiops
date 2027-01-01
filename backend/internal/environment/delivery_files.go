@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/library"
 	"hiops/internal/envapi"
+	"hiops/internal/environment/library"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -69,7 +69,7 @@ func init() {
 }
 
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
-	files := deliveryFiles{envapi.API{ProjectAuth: s.IAM.Project, OpenEnvDB: s.OpenEnvDB}}
+	files := deliveryFiles{envapi.API{ProjectAuth: s.IAM.Project, DB: s.DB}}
 	reg := func(method, path, permission, summary string, request any, media string, response any, h http.HandlerFunc) {
 		httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: method, Pattern: path, Request: request, RequestMediaType: media, Response: response,
 			Permission: permission, Scope: httpx.ScopeEnvironment, Summary: summary}, h)
@@ -97,7 +97,7 @@ func (f deliveryFiles) list(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "目录或页码无效")
 		return
 	}
-	found, err := library.List(r.Context(), scope.DB, prefix, (page-1)*deliveryFilePageSize, deliveryFilePageSize+1)
+	found, err := library.List(r.Context(), scope.DB, scope.Env, prefix, (page-1)*deliveryFilePageSize, deliveryFilePageSize+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -126,9 +126,9 @@ func (f deliveryFiles) download(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	file, err := library.Find(r.Context(), scope.DB, key)
+	file, err := library.Find(r.Context(), scope.DB, scope.Env, key)
 	if err != nil {
-		envapi.Fail(w, err, "文件不存在")
+		httpx.ReadOneError(w, r, err, "文件不存在")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -140,7 +140,7 @@ func (f deliveryFiles) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.AllowLongTransfer(w)
-	if _, err := io.Copy(w, library.Open(r.Context(), scope.DB, file)); err != nil && r.Context().Err() == nil {
+	if _, err := io.Copy(w, library.Open(r.Context(), scope.DB, scope.Env, file)); err != nil && r.Context().Err() == nil {
 		log.Print("环境交付文件下载中断")
 	}
 }
@@ -197,7 +197,7 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 		if err := iam.LockProjectSession(r, tx, scope.Actor.ID, scope.Env, perm.LevelManage); err != nil {
 			return err
 		}
-		current, err := library.Find(ctx, tx, key)
+		current, err := library.Find(ctx, tx, scope.Env, key)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -207,11 +207,11 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 		action := "delivery.file.replace"
 		switch {
 		case remove:
-			action, err = "delivery.file.delete", library.Delete(ctx, tx, key)
+			action, err = "delivery.file.delete", library.Delete(ctx, tx, scope.Env, key)
 		case expected == "":
-			action, err = "delivery.file.create", library.Save(ctx, tx, scope.Actor.ID, key, body, size)
+			action, err = "delivery.file.create", library.Save(ctx, tx, scope.Env, scope.Actor.ID, key, body, size)
 		default:
-			err = library.Save(ctx, tx, scope.Actor.ID, key, body, size)
+			err = library.Save(ctx, tx, scope.Env, scope.Actor.ID, key, body, size)
 		}
 		if err != nil {
 			return err

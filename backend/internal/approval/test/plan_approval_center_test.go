@@ -23,10 +23,10 @@ func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T
 	}
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+envID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,

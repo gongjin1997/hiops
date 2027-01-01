@@ -20,8 +20,8 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
  'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i IN (3,4,8) THEN now() END FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at)
- SELECT 'asset-'||i, 'lab-'||i, '192.0.2.'||i, CASE WHEN i IN (3,4,8) THEN 'retired' ELSE 'active' END,CASE WHEN i IN (3,4,8) THEN now() END
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,retired_at)
+ SELECT 'main', 'asset-'||i, 'lab-'||i, '192.0.2.'||i, CASE WHEN i IN (3,4,8) THEN 'retired' ELSE 'active' END,CASE WHEN i IN (3,4,8) THEN now() END
  FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
 	}

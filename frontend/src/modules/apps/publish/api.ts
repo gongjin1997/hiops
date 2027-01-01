@@ -40,7 +40,6 @@ export const releaseKeys = {
   workflowRun: (env: string, id: string) => [env, 'release', 'workflow-run', id] as const,
   schedules: (env: string) => [env, 'release', 'schedules'] as const,
   schedule: (env: string, id: string) => [env, 'release', 'schedule', id] as const,
-  deliveryProjects: (env: string) => [env, 'release', 'delivery-projects'] as const,
 }
 
 // ───────────── 发布记录 ─────────────

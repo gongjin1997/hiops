@@ -102,29 +102,29 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 
 	artBody := "b10-payload\n"
 	scBody := "#!/bin/sh\nset -eu\necho b10-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "b10/1.0.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "b10/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b10-prod",
 		"name":          "动态整体超时测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "pkg.conf", "service_name": "svc-m1", "version": "1.0.0",
-			"path": "/pkg.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			"path": "pkg.conf", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 		}},
 		"services": []map[string]any{
-			{"name": "svc-m1", "app": "b10-prod", "tier": "M1", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
-			{"name": "svc-m2", "app": "b10-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
-			{"name": "svc-m3", "app": "b10-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m1", "app": "b10-prod", "tier": "M1", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m2", "app": "b10-prod", "tier": "M2", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
+			{"name": "svc-m3", "app": "b10-prod", "tier": "M3", "deployMode": "host", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 1800},
 		},
 		"scripts": []map[string]any{
-			{"name": "b10-m1", "service": "svc-m1", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(scBody)},
-			{"name": "b10-m2", "service": "svc-m2", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(scBody)},
-			{"name": "b10-m3", "service": "svc-m3", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(scBody)},
+			{"name": "b10-m1", "service": "svc-m1", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(scBody)},
+			{"name": "b10-m2", "service": "svc-m2", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(scBody)},
+			{"name": "b10-m3", "service": "svc-m3", "action": "install", "type": "shell", "path": "run.sh", "sha256": sampleproduct.Checksum(scBody)},
 		},
-	}, map[string]string{"/pkg.conf": artBody, "/run.sh": scBody})
+	}, map[string]string{"pkg.conf": artBody, "run.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b10-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{
@@ -207,28 +207,28 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	// Base 1.0.0 deploy (parallel across 4 hosts).
 	art100 := "order-api-1.0.0\n"
 	sc100 := "#!/bin/sh\nset -eu\necho install-1.0.0\n"
-	rel100 := writeManifestFixture(t, h.KitRoot, "b11/1.0.0", map[string]any{
+	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b11/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b11-prod",
 		"name":          "滚动分批测试产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.0.0",
-			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100),
+			"path": "order-api.conf", "checksum_sha256": sampleproduct.Checksum(art100), "size": len(art100),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{{
 			"name": "b11-order-install", "service": "order-api", "action": "install", "type": "shell",
-			"path": "/install.sh", "sha256": sha256Hex(sc100),
+			"path": "install.sh", "sha256": sampleproduct.Checksum(sc100),
 		}},
-	}, map[string]string{"/order-api.conf": art100, "/install.sh": sc100})
+	}, map[string]string{"order-api.conf": art100, "install.sh": sc100})
 
 	var v100 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b11-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{{
@@ -250,28 +250,28 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	// ---- Case 1: 4-host rolling upgrade (default batchSize=1) runs strictly one-by-one ----
 	art110 := "order-api-1.1.0\n"
 	sc110 := fmt.Sprintf("#!/bin/sh\nset -eu\nS=$(date +%%s%%3N)\nsleep 0.35\nE=$(date +%%s%%3N)\nprintf '%%s %%s %%s\\n' \"$HIOPS_HOST\" \"$S\" \"$E\" >> %s/roll1.log\n", markerDir)
-	rel110 := writeManifestFixture(t, h.KitRoot, "b11/1.1.0", map[string]any{
+	rel110 := sampleproduct.WriteManifest(t, h.KitRoot, "b11/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b11-prod",
 		"name":          "滚动分批测试产品",
 		"version":       "1.1.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.1.0",
-			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110),
+			"path": "order-api.conf", "checksum_sha256": sampleproduct.Checksum(art110), "size": len(art110),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 		}},
 		"scripts": []map[string]any{
-			{"name": "b11-order-inst-110", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b11-order-upg-110", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc110)},
+			{"name": "b11-order-inst-110", "service": "order-api", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b11-order-upg-110", "service": "order-api", "action": "upgrade", "type": "shell", "path": "upgrade.sh", "sha256": sampleproduct.Checksum(sc110)},
 		},
-	}, map[string]string{"/order-api.conf": art110, "/install.sh": sc100, "/upgrade.sh": sc110})
+	}, map[string]string{"order-api.conf": art110, "install.sh": sc100, "upgrade.sh": sc110})
 
 	var v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, nil)
 
 	var pRoll workflow.Project
@@ -333,28 +333,28 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	failHost := hosts[1]
 	art120 := "order-api-1.2.0\n"
 	sc120 := fmt.Sprintf("#!/bin/sh\nset -eu\ntouch %s/ran-$HIOPS_HOST\nif [ \"$HIOPS_HOST\" = \"%s\" ]; then echo boom >&2; exit 1; fi\necho ok-$HIOPS_HOST\n", markerDir, failHost)
-	rel120 := writeManifestFixture(t, h.KitRoot, "b11/1.2.0", map[string]any{
+	rel120 := sampleproduct.WriteManifest(t, h.KitRoot, "b11/1.2.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b11-prod",
 		"name":          "滚动分批测试产品",
 		"version":       "1.2.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.2.0",
-			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art120), "size": len(art120),
+			"path": "order-api.conf", "checksum_sha256": sampleproduct.Checksum(art120), "size": len(art120),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0, "failureTolerancePercent": 0},
 		}},
 		"scripts": []map[string]any{
-			{"name": "b11-order-inst-120", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b11-order-upg-120", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc120)},
+			{"name": "b11-order-inst-120", "service": "order-api", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b11-order-upg-120", "service": "order-api", "action": "upgrade", "type": "shell", "path": "upgrade.sh", "sha256": sampleproduct.Checksum(sc120)},
 		},
-	}, map[string]string{"/order-api.conf": art120, "/install.sh": sc100, "/upgrade.sh": sc120})
+	}, map[string]string{"order-api.conf": art120, "install.sh": sc100, "upgrade.sh": sc120})
 
 	var v120 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel120}, http.StatusCreated, &v120)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel120}, http.StatusCreated, &v120)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v120.ID}, http.StatusCreated, nil)
 
 	var pFail workflow.Project
@@ -396,28 +396,28 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	// ---- Case 3: Manifest batchSize=2 runs 2 hosts per batch (batch_index 0,0,1,1) ----
 	art130 := "order-api-1.3.0\n"
 	sc130 := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf '%%s\\n' \"$HIOPS_FROM_VERSION\" > %s/from-$HIOPS_HOST\necho ok-1.3.0\n", markerDir)
-	rel130 := writeManifestFixture(t, h.KitRoot, "b11/1.3.0", map[string]any{
+	rel130 := sampleproduct.WriteManifest(t, h.KitRoot, "b11/1.3.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b11-prod",
 		"name":          "滚动分批测试产品",
 		"version":       "1.3.0",
 		"artifactory": []map[string]any{{
 			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.3.0",
-			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art130), "size": len(art130),
+			"path": "order-api.conf", "checksum_sha256": sampleproduct.Checksum(art130), "size": len(art130),
 		}},
 		"services": []map[string]any{{
-			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "host",
 			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0, "batchSize": 2},
 		}},
 		"scripts": []map[string]any{
-			{"name": "b11-order-inst-130", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
-			{"name": "b11-order-upg-130", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc130)},
+			{"name": "b11-order-inst-130", "service": "order-api", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(sc100)},
+			{"name": "b11-order-upg-130", "service": "order-api", "action": "upgrade", "type": "shell", "path": "upgrade.sh", "sha256": sampleproduct.Checksum(sc130)},
 		},
-	}, map[string]string{"/order-api.conf": art130, "/install.sh": sc100, "/upgrade.sh": sc130})
+	}, map[string]string{"order-api.conf": art130, "install.sh": sc100, "upgrade.sh": sc130})
 
 	var v130 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel130}, http.StatusCreated, &v130)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel130}, http.StatusCreated, &v130)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v130.ID}, http.StatusCreated, nil)
 
 	var pB2 workflow.Project
@@ -564,7 +564,7 @@ func TestDeliveryRetryScopePostgres(t *testing.T) {
 					}
 				} else if it.ExecutionID != retry.ExecutionRunID || it.ExecutionStatus != "pending" || it.AttemptCount != 2 {
 					t.Errorf("unbound retry: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
-				} else if it.CheckStatus != "pending" || it.CheckDetails != nil || it.DurationMS != 0 {
+				} else if it.CheckStatus != "unconfigured" || it.CheckDetails != nil || it.DurationMS != 0 {
 					t.Errorf("new attempt inherited check=%s details=%+v duration=%d", it.CheckStatus, it.CheckDetails, it.DurationMS)
 				}
 			}
@@ -677,26 +677,26 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			var f planRegistryFixture
 			if action == "start" {
 				f = newPlanRegistry(t, false)
-				f.plan(t, "/plan")
+				f.plan(t)
 				f.stageAdmission(t)
 			} else {
 				f, _ = failedRollingGroup(t)
 			}
 			h := f.h
 			path := "/actions/" + action
-			for _, change := range []string{"newlyFailed", "expired", "bindingChanged"} {
+			for _, change := range []string{"newlyFailed", "expired", "nodeChanged"} {
 				t.Run(change, func(t *testing.T) {
 					before := planState(t, h)
 					pv := f.versions[0]
 					codes := f.behindWriter(t, h, path, 1, func() {
 						switch change {
 						case "newlyFailed":
-							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied,created_at)
- SELECT 'new-failure',environment_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
+							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,project_id,services,status,gate_satisfied,created_at)
+ SELECT 'new-failure',environment_id,product,version_id,input_digest,project_id,services,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
 						case "expired":
 							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
-						case "bindingChanged":
-							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated',ARRAY['lab-b'])`, h.EnvID, pv.Product)
+						case "nodeChanged":
+							planExec(t, h.DB, `UPDATE node_agents SET disabled_at=now() WHERE environment_id=$1 AND id='lab-a'`, h.EnvID)
 						}
 					})
 					if len(codes) != 1 || codes[0] != http.StatusUnprocessableEntity || before != planState(t, h) {
@@ -707,8 +707,8 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 						planExec(t, h.DB, "DELETE FROM delivery_precheck_runs WHERE id='new-failure'")
 					case "expired":
 						planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now() WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
-					case "bindingChanged":
-						planExec(t, h.DB, "DELETE FROM delivery_site_service_bindings WHERE id='changed'")
+					case "nodeChanged":
+						planExec(t, h.DB, "UPDATE node_agents SET disabled_at=NULL WHERE id='lab-a'")
 					}
 				})
 				if t.Failed() {
@@ -731,32 +731,19 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 				t.Fatal("missing group ID")
 			}
 			planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,dynamic_group_id)
- VALUES('dynamic',$1,$2,'aux',$3)`, h.EnvID, f.versions[0].Product, group.ID)
-			refresh := func() string {
-				t.Helper()
-				var last string
-				for _, pv := range f.versions[:2] {
-					digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					planExec(t, h.DB, "UPDATE delivery_precheck_runs SET input_digest=$1 WHERE environment_id=$2 AND version_id=$3", digest, h.EnvID, pv.ID)
-					last = digest
-				}
-				return last
-			}
-			original := refresh()
-			before := planState(t, h)
+ VALUES('dynamic',$1,$2,'lab',$3)`, h.EnvID, f.versions[0].Product, group.ID)
+			// 下一轮现场规划已改绑动态组，回滚仍然核对原工程的实际节点。
 			codes := f.behindWriter(t, h, path, 1, func() {
 				add("aux-group-2", "192.0.2.41")
 			})
-			if refresh() == original {
-				t.Fatal("CMDB membership change did not affect the precheck input")
+			if len(codes) != 1 || codes[0] != http.StatusAccepted {
+				t.Fatalf("unrelated group change blocked rollback: codes=%v", codes)
 			}
-			if len(codes) != 1 || codes[0] != 422 || before != planState(t, h) {
-				t.Fatalf("dynamic group changed while waiting: codes=%v", codes)
+			var targets bool
+			if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(target_key IN ('lab-a','lab-b') AND execution_id<>'')
+ FROM delivery_v2_plan_items WHERE project_id=$1`, f.project.ID).Scan(&targets); err != nil || !targets {
+				t.Fatalf("rollback changed targets: %v", err)
 			}
-			h.API("POST", f.path+path, map[string]any{}, http.StatusAccepted, nil)
 		})
 	}
 }
@@ -779,9 +766,14 @@ func TestDeliveryRetryPlanDriftPostgres(t *testing.T) {
 			h := f.h
 			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET "+change.update+" WHERE id=$1", first.PlanItems[0].ID)
 			before := planState(t, h)
-			for _, cmd := range []string{"start", "retry", "latest"} {
+			f.expectRollback(t, "/actions/start", nil, http.StatusConflict)
+			for _, cmd := range []string{"retry", "latest", "strategy"} {
 				action := cmd
 				body := map[string]any{}
+				if cmd == "strategy" {
+					action = "retry"
+					body["maxConcurrency"] = 2
+				}
 				if cmd == "latest" {
 					action = "retry"
 					body["useLatestParams"] = true
@@ -871,16 +863,16 @@ func TestDeliveryMixedScriptSourcesPostgres(t *testing.T) {
 				}
 				var raw string
 				err := h.DB.QueryRowContext(t.Context(), `SELECT input_json FROM exec_steps WHERE id=$1`, p.PlanItems[0].ExecutionStepID).Scan(&raw)
-				var input workflow.ScriptSourceVersions
+				var input workflow.ScriptTargets
 				if err != nil || json.Unmarshal([]byte(raw), &input) != nil {
 					t.Fatal("script input missing", err)
 				}
 				for host, want := range map[string]string{"lab-a": "2.0", "lab-b": "1.1"} {
-					if got, ok := input.VersionForHost(host); !ok || got != want {
-						t.Fatalf("source on %s: %q, want %q", host, got, want)
+					if got, ok := input.Sources[host]; !ok || got.FromVersion != want {
+						t.Fatalf("source on %s: %+v, want %q", host, got, want)
 					}
 				}
-				if _, ok := input.VersionForHost("other"); ok {
+				if _, ok := input.Sources["other"]; ok {
 					t.Fatal("unrelated host received a source")
 				}
 				return raw
@@ -890,9 +882,9 @@ func TestDeliveryMixedScriptSourcesPostgres(t *testing.T) {
 			step := start.PlanItems[0].ExecutionStepID
 			body := map[string]any{"useLatestParams": latest}
 			for _, mutation := range []string{
-				`input_json #- '{fromVersionByHost,lab-b}'`,
-				`jsonb_set(input_json,'{fromVersionByHost,lab-b}','"2.0"')`,
-				`input_json || '{"fromVersion":"2.0"}'`,
+				`input_json #- '{sources,lab-b}'`,
+				`jsonb_set(input_json,'{sources,lab-b,fromVersion}','"2.0"')`,
+				`jsonb_set(input_json,'{sources,lab-b,port}','9876')`,
 			} {
 				planExec(t, h.DB, "UPDATE exec_steps SET input_json="+mutation+" WHERE id=$1", step)
 				before := planState(t, h)

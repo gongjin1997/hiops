@@ -159,3 +159,68 @@ func TestDelayedControlPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestCompiledHostTargets(t *testing.T) {
+	r := execution.NewRegistry()
+	execution.RegisterBuiltins(r, execution.TemplateStepAdapter{})
+	for _, kind := range []string{"sendFile", "script", "sendArtifact"} {
+		t.Run(kind, func(t *testing.T) {
+			e, ok := r.Get(kind)
+			if !ok {
+				t.Fatal(kind)
+			}
+			req := execution.ExpandRequest{RunKind: execution.KindTemplate, ServiceName: "work"}
+			for _, raw := range []string{`{"host":"one"}`, `{"nodeIds":["one"]}`, `{"hosts":[{"ip":"one"}]}`, `{"targets":["one"]}`, `{"hosts":[]}`, `{"hosts":[" one"]}`} {
+				req.StepInput = []byte(raw)
+				if _, err := e.ExpandTargets(t.Context(), req); err == nil {
+					t.Errorf("accepted %s", raw)
+				}
+			}
+			req.StepInput = []byte(`{"hosts":["node-2","node-1","node-2","with,comma"],"serviceName":"api"}`)
+			for _, run := range []string{execution.KindTemplate, execution.KindDeliveryPlan} {
+				req.RunKind = run
+				service := req.ServiceName
+				if run == execution.KindDeliveryPlan {
+					service = "api"
+				}
+				targets, err := e.ExpandTargets(t.Context(), req)
+				if err != nil || len(targets) != 3 {
+					t.Fatalf("targets=%+v err=%v", targets, err)
+				}
+				for i, key := range []string{"node-2", "node-1", "with,comma"} {
+					if targets[i].Key != key || targets[i].ServiceName != service || targets[i].Kind != execution.TargetHost {
+						t.Errorf("%s: %+v", run, targets[i])
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCompiledVerificationTargets(t *testing.T) {
+	reg := execution.NewRegistry()
+	execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{})
+	check, ok := reg.Get("serviceCheck")
+	if !ok {
+		t.Fatal("missing verification executor")
+	}
+	req := execution.ExpandRequest{RunKind: execution.KindDeliveryVerify}
+	for _, kind := range []string{"host", "database", "container", "external", "", "invalid"} {
+		req.StepInput = []byte(`{"serviceName":"orders","targetKind":"` + kind + `","targets":["database:sample/test","database:sample/test"]}`)
+		targets, err := check.ExpandTargets(t.Context(), req)
+		if kind == "" || kind == "invalid" {
+			if err == nil {
+				t.Fatal("accepted missing or invalid target kind")
+			}
+			continue
+		}
+		if err != nil || len(targets) != 1 || targets[0].Kind != kind || targets[0].ServiceName != "orders" {
+			t.Fatalf("did not use declared kind %s: %+v err=%v", kind, targets, err)
+		}
+	}
+	req.RunKind = execution.KindTemplate
+	req.StepInput = []byte(`{"serviceName":"orders","targetKind":"host","targets":["a"]}`)
+	if _, err := check.ExpandTargets(t.Context(), req); err == nil {
+		t.Fatal("accepted a service check outside a verification project")
+	}
+}

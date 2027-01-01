@@ -10,7 +10,6 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
-	"hiops/internal/schema"
 	"hiops/internal/store"
 )
 
@@ -110,9 +109,6 @@ VALUES($1,$2,$3,$4,true,$5,now())`, FirstAdminID, username, name, passwordHash, 
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES($1,'默认环境')`, store.InstalledEnvironment); err != nil {
-		return err
-	}
-	if err := schema.CreateEnvironment(ctx, tx, store.InstalledEnvironment); err != nil {
 		return err
 	}
 	if err := SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, FirstAdminID, perm.LevelManage); err != nil {

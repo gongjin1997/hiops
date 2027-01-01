@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/deploy/binding"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
@@ -29,7 +31,7 @@ func (s *Service) handleInventoryChanges(w http.ResponseWriter, r *http.Request)
 	}
 	page, err := s.ListInventoryChanges(r.Context(), r.PathValue("environment"), service, target, state == "reviewed", pg)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, page)
@@ -62,25 +64,16 @@ func (s *Service) ListInventoryChanges(ctx context.Context, env, service, target
 			return err
 		}
 		// 堆栈由执行编号反查，避免为每个目标、每一步重复存储映射。
-		return store.InEnvironment(ctx, tx, env, func() error {
-			ids := make(map[string]string, len(runs))
-			if err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-				var run, id string
-				if err := rows.Scan(&run, &id); err != nil {
-					return err
-				}
-				ids[run] = id
-				return nil
-			}, `SELECT execution_run_id,id FROM deploy_stacks WHERE execution_run_id=ANY($1::text[])`, pq.Array(runs)); err != nil {
-				return err
+		ids, err := binding.StackIDs(ctx, tx, env, runs)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			if page.Items[i].SourceKind == "deploy_stack" {
+				page.Items[i].StackID = ids[page.Items[i].RunID]
 			}
-			for i := range page.Items {
-				if page.Items[i].SourceKind == "deploy_stack" {
-					page.Items[i].StackID = ids[page.Items[i].RunID]
-				}
-			}
-			return nil
-		})
+		}
+		return nil
 	})
 	if err != nil {
 		return InventoryEventPage{}, err

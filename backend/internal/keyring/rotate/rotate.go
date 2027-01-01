@@ -12,8 +12,7 @@ import (
 	"strings"
 
 	"hiops/internal/keyring"
-
-	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 const (
@@ -88,7 +87,7 @@ func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring) (VerifyRepo
 	report := VerifyReport{ActiveKeyID: kr.Active(), InFlight: map[string]int64{}}
 	err := eachColumn(ctx, db, func(sc scope, col sealedColumn) error {
 		count := StoreCount{Scope: sc.name, Store: col.name}
-		err := inScope(ctx, db, sc, true, func(tx *sql.Tx) error {
+		err := store.ReadSnapshot(ctx, db, func(tx *sql.Tx) error {
 			return col.scan(ctx, tx, sc.env, page{}, func(v sealedValue) error {
 				count.Checked++
 				plain, err := v.open(kr)
@@ -128,23 +127,22 @@ func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring) (VerifyRepo
 	return report, nil
 }
 
-// scope is the platform or one environment, each with its own schema.
+// scope 指明盘点或轮换的是平台记录，还是指定环境的业务记录。
 type scope struct {
-	name   string // in reports
-	env    string
-	schema string // empty: the platform
+	name string // in reports
+	env  string
 }
 
 func eachColumn(ctx context.Context, db *sql.DB, visit func(scope, sealedColumn) error) error {
 	scopes := []scope{{name: platformScope}}
-	rows, err := db.QueryContext(ctx, `SELECT environment_id, namespace FROM env_storages ORDER BY environment_id`)
+	rows, err := db.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sc scope
-		if err := rows.Scan(&sc.env, &sc.schema); err != nil {
+		if err := rows.Scan(&sc.env); err != nil {
 			return err
 		}
 		sc.name = "env:" + sc.env
@@ -155,7 +153,7 @@ func eachColumn(ctx context.Context, db *sql.DB, visit func(scope, sealedColumn)
 	}
 	for _, sc := range scopes {
 		for _, col := range sealedColumns {
-			if col.env != (sc.schema != "") {
+			if col.env != (sc.env != "") {
 				continue
 			}
 			if err := visit(sc, col); err != nil {
@@ -166,30 +164,13 @@ func eachColumn(ctx context.Context, db *sql.DB, visit func(scope, sealedColumn)
 	return nil
 }
 
-func inScope(ctx context.Context, db *sql.DB, sc scope, readOnly bool, fn func(*sql.Tx) error) error {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if sc.schema != "" {
-		if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO `+pq.QuoteIdentifier(sc.schema)); err != nil {
-			return err
-		}
-	}
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func rotateColumn(ctx context.Context, db *sql.DB, kr *keyring.Keyring, sc scope, col sealedColumn, batch int) (int64, error) {
 	var total int64
 	next := page{limit: batch, skip: keyring.Header(kr.Active())}
 	for {
 		var rows []sealedValue
 		var changed int64
-		err := inScope(ctx, db, sc, false, func(tx *sql.Tx) error {
+		err := store.Write(ctx, db, func(tx *sql.Tx) error {
 			err := col.scan(ctx, tx, sc.env, next, func(v sealedValue) error {
 				rows = append(rows, v)
 				return nil
@@ -211,7 +192,7 @@ func rotateColumn(ctx context.Context, db *sql.DB, kr *keyring.Keyring, sc scope
 				}
 				sealed := kr.Seal(v.owner, plain)
 				clear(plain)
-				if err := col.store(ctx, tx, v.id, sealed); err != nil {
+				if err := col.store(ctx, tx, sc.env, v.id, sealed); err != nil {
 					return err
 				}
 				changed++
@@ -264,6 +245,9 @@ func (col sealedColumn) scan(ctx context.Context, tx *sql.Tx, env string, p page
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
+	if col.env {
+		q += " AND environment_id = " + arg(env)
+	}
 	if len(p.after) > 0 {
 		after := make([]string, len(p.after))
 		for i, v := range p.after {
@@ -305,7 +289,7 @@ func (col sealedColumn) scan(ctx context.Context, tx *sql.Tx, env string, p page
 	return rows.Err()
 }
 
-func (col sealedColumn) store(ctx context.Context, tx *sql.Tx, id []string, sealed []byte) error {
+func (col sealedColumn) store(ctx context.Context, tx *sql.Tx, env string, id []string, sealed []byte) error {
 	args := []any{sealed}
 	if col.text != nil {
 		args[0] = col.text.encode(sealed)
@@ -315,8 +299,11 @@ func (col sealedColumn) store(ctx context.Context, tx *sql.Tx, id []string, seal
 		args = append(args, v)
 		where[i] = col.id[i] + ` = $` + strconv.Itoa(len(args))
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE `+col.table+` SET `+col.value+` = $1 WHERE `+strings.Join(where, " AND "), args...)
-	return err
+	if col.env {
+		args = append(args, env)
+		where = append(where, "environment_id = $"+strconv.Itoa(len(args)))
+	}
+	return store.RequireOne(tx.ExecContext(ctx, `UPDATE `+col.table+` SET `+col.value+` = $1 WHERE `+strings.Join(where, " AND "), args...))
 }
 
 func (f *textForm) encode(sealed []byte) string { return f.prefix + f.encoding.EncodeToString(sealed) }

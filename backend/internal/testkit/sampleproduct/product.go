@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	deliveryversion "hiops/internal/delivery/version"
+	"hiops/internal/store"
 )
 
 const (
@@ -62,19 +63,18 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	writeText := func(relPath, content string) (string, int64, error) {
-		full := filepath.Join(prodDir, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+		full := filepath.Join(prodDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return "", 0, err
 		}
 		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 			return "", 0, err
 		}
-		sum := sha256.Sum256([]byte(content))
-		return hex.EncodeToString(sum[:]), int64(len(content)), nil
+		return Checksum(content), int64(len(content)), nil
 	}
 
 	writeStreamingBinary := func(relPath string, size int64, seed byte) (string, int64, error) {
-		full := filepath.Join(prodDir, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+		full := filepath.Join(prodDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return "", 0, err
 		}
@@ -131,7 +131,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	reportScriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\necho \"report-worker-ready v1.0.0 artifact=${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\n"
 
 	artifacts := make([]deliveryversion.ArtifactEntry, 0, 12)
-	addTextArtifact := func(id, typ, name, svc, ver, relPath, tag, content string) error {
+	addTextArtifact := func(id, typ, name, svc, ver, relPath, content string) error {
 		sum, sz, err := writeText(relPath, content)
 		if err != nil {
 			return err
@@ -143,7 +143,6 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			ServiceName:    svc,
 			Version:        ver,
 			Path:           relPath,
-			TagInfo:        tag,
 			ChecksumSHA256: sum,
 			Size:           sz,
 		})
@@ -151,22 +150,22 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	// 1. SQL file for db-init (M1)
-	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "/db-init/1.0.0/001_init.sql", "Deploy Package&NZ", dbSQLContent); err != nil {
+	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "db-init/1.0.0/001_init.sql", dbSQLContent); err != nil {
 		return nil, err
 	}
 	// 2. Packages for cfg-core (unchanged in 1.1.0), auth-svc (changed in 1.1.0), order-api (changed in 1.1.0)
-	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "/cfg-core/1.0.0/cfg-core.conf", "Deploy Package&NZ", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
+	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "cfg-core/1.0.0/cfg-core.conf", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "/auth-svc/"+authVer+"/auth-svc.conf", "Deploy Package&NZ", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
+	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "auth-svc/"+authVer+"/auth-svc.conf", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "/order-api/"+orderVer+"/order-api.conf", "Deploy Package&NZ", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
+	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "order-api/"+orderVer+"order-api.conf", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
 		return nil, err
 	}
 
 	// 3. Large artifact for report-worker (M3, unchanged in 1.1.0) streamed O(1) RAM
-	largeRel := "/report-worker/1.0.0/report-worker.bin"
+	largeRel := "report-worker/1.0.0/report-worker.bin"
 	largeSHA, largeSize, err := writeStreamingBinary(largeRel, opts.LargeArtifactBytes, 17)
 	if err != nil {
 		return nil, err
@@ -178,17 +177,16 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 		ServiceName:    "report-worker",
 		Version:        "1.0.0",
 		Path:           largeRel,
-		TagInfo:        "Deploy Package&NZ",
 		ChecksumSHA256: largeSHA,
 		Size:           largeSize,
 	})
 
 	// 4. Scripts with SHA-256 digests
 	scriptDefs := []deliveryversion.ScriptEntry{
-		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "/scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
-		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "/scripts/auth-svc-deploy.sh", Content: authScriptBody},
-		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "/scripts/order-api-deploy.sh", Content: orderScriptBody},
-		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "/scripts/report-worker-deploy.sh", Content: reportScriptBody},
+		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
+		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "scripts/auth-svc-deploy.sh", Content: authScriptBody},
+		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "scripts/order-api-deploy.sh", Content: orderScriptBody},
+		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "scripts/report-worker-deploy.sh", Content: reportScriptBody},
 	}
 	scriptsMap := make(map[string]deliveryversion.ScriptEntry, len(scriptDefs))
 	for i := range scriptDefs {
@@ -208,21 +206,20 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			"steps": []map[string]any{{"name": title, "type": kind, "config": cfg}},
 		}
 	}
-	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "/db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
+	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
 	addScript := func(service, v, title string) {
 		script := scriptsMap[service+"-deploy"]
-		addTemplate(service, v, title, "script", map[string]any{"scriptName": script.Name, "scriptContent": script.Content})
+		addTemplate(service, v, title, "script", map[string]any{"scriptContent": script.Content})
 	}
 	addScript("cfg-core", "1.0.0", "执行核心配置脚本")
 	addScript("auth-svc", authVer, "执行认证服务脚本")
 	addScript("order-api", orderVer, "执行订单接口脚本")
-	addScript("report-worker", "1.0.0", "执行报表作业脚本")
 	for tplRef, doc := range templates {
 		raw, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			return nil, err
 		}
-		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "/templates/"+tplRef+".json", "Deploy Template&NZ", string(raw)); err != nil {
+		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "templates/"+tplRef+".json", string(raw)); err != nil {
 			return nil, err
 		}
 	}
@@ -253,14 +250,14 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			Name:                 "db-init",
 			App:                  ProductCode,
 			Tier:                 "M1",
-			DeployMode:           "template",
+			DeployMode:           "database",
 			TemplateRef:          "tpl-db-init",
 			ArtifactRefs:         []string{"art-db-sql", "art-tpl-db-init"},
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "1", "memory": "512Mi"},
 			DeployTimeoutSeconds: 600,
 			Connection:           "erp",
-			SQLFile:              "/db-init/1.0.0/001_init.sql",
+			SQLFile:              "db-init/1.0.0/001_init.sql",
 			SQLVersion:           "1.0.0",
 			FailurePolicy:        deliveryversion.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
 		},
@@ -268,7 +265,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			Name:                 "cfg-core",
 			App:                  ProductCode,
 			Tier:                 "M1",
-			DeployMode:           "template",
+			DeployMode:           "host",
 			TemplateRef:          "tpl-cfg-core",
 			ArtifactRefs:         []string{"art-cfg-core", "art-tpl-cfg-core"},
 			DefaultReplicas:      1,
@@ -284,7 +281,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			App:                  ProductCode,
 			Tier:                 "M2",
 			DependsOn:            []string{"db-init", "cfg-core"},
-			DeployMode:           "template",
+			DeployMode:           "host",
 			TemplateRef:          "tpl-auth-svc",
 			ArtifactRefs:         []string{"art-auth-svc", "art-tpl-auth-svc"},
 			DefaultReplicas:      1,
@@ -300,7 +297,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			App:                  ProductCode,
 			Tier:                 "M3",
 			DependsOn:            []string{"auth-svc"},
-			DeployMode:           "template",
+			DeployMode:           "host",
 			TemplateRef:          "tpl-order-api",
 			ArtifactRefs:         []string{"art-order-api", "art-tpl-order-api"},
 			DefaultReplicas:      2,
@@ -316,9 +313,8 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			App:                  ProductCode,
 			Tier:                 "M3",
 			DependsOn:            []string{"auth-svc"},
-			DeployMode:           "release",
-			TemplateRef:          "tpl-report-worker",
-			ArtifactRefs:         []string{"art-report-worker", "art-tpl-report-worker"},
+			DeployMode:           "host",
+			ArtifactRefs:         []string{"art-report-worker"},
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "2", "memory": "4Gi"},
 			DeployTimeoutSeconds: 1800,
@@ -345,6 +341,9 @@ spec:
       containers:
         - name: gateway
           image: sample-erp/gateway-k8s:%s
+          env:
+            - name: DB_JDBC_URL
+              value: "${DB_JDBC_URL}"
           resources:
             requests:
               cpu: "500m"
@@ -353,7 +352,7 @@ spec:
               cpu: "1000m"
               memory: "1Gi"
 `, version)
-		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "/gateway-k8s/"+version+"/gateway-k8s.yaml", "Deploy Template&NZ", k8sManifest); err != nil {
+		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "gateway-k8s/"+version+"/gateway-k8s.yaml", k8sManifest); err != nil {
 			return nil, err
 		}
 		services = append(services, deliveryversion.ServiceSpec{
@@ -362,12 +361,11 @@ spec:
 			Tier:                 "M3",
 			DependsOn:            []string{"order-api"},
 			DeployMode:           "container",
-			TemplateRef:          "k8s:gateway-k8s",
 			ArtifactRefs:         []string{"art-gateway-k8s-yaml"},
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"},
 			DeployTimeoutSeconds: 600,
-			ContainerManifest:    "/gateway-k8s/" + version + "/gateway-k8s.yaml",
+			ContainerManifest:    "gateway-k8s/" + version + "/gateway-k8s.yaml",
 		})
 	}
 
@@ -384,7 +382,7 @@ spec:
 		Description:   ProductName + " " + version + " 产品版本清单（v2）",
 		UpgradeFrom:   upgradeFrom,
 		Artifactory:   artifacts,
-		Connections:   []deliveryversion.ConnectionSpec{{Name: "erp", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}},
+		Connections:   []deliveryversion.ConnectionSpec{{Name: "erp"}},
 		Services:      services,
 		Parameters:    params,
 		Scripts:       scriptDefs,
@@ -479,3 +477,6 @@ func DiffServiceChanges(from, to deliveryversion.ManifestV2) []string {
 	}
 	return changed
 }
+
+// Checksum 返回清单中脚本或制品的内容摘要。
+func Checksum(body string) string { return store.SHA256Hex([]byte(body)) }

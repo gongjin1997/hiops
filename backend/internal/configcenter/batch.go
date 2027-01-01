@@ -67,7 +67,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if in.PreviewID != "" {
-			if err := lockItems(ctx, tx); err != nil {
+			if err := LockChanges(ctx, tx, scope.Env); err != nil {
 				return err
 			}
 		}
@@ -76,7 +76,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 			label = serviceGroupName
 		}
 		if in.LabelID != "" {
-			if err := tx.QueryRowContext(ctx, `SELECT name FROM config_labels WHERE id=$1 FOR SHARE`, in.LabelID).Scan(&label); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT name FROM config_labels WHERE environment_id=$1 AND id=$2 FOR SHARE`, scope.Env, in.LabelID).Scan(&label); err != nil {
 				return err
 			}
 		}
@@ -87,7 +87,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.Rows(ctx, tx, func(row *sql.Rows, e *existing) error {
 			return row.Scan(&e.ID, &e.Key, &e.Value, &e.Sensitive, &e.Revision)
 		}, `SELECT id,key,value,sensitive,revision FROM config_items
- WHERE label_id IS NOT DISTINCT FROM nullif($1,'') AND key=ANY($2) AND service_name=$3 ORDER BY id`, in.LabelID, pq.Array(keys), in.ServiceName)
+ WHERE environment_id=$1 AND label_id IS NOT DISTINCT FROM nullif($2,'') AND key=ANY($3) AND service_name=$4 ORDER BY id`, scope.Env, in.LabelID, pq.Array(keys), in.ServiceName)
 		if err != nil {
 			return err
 		}
@@ -112,14 +112,14 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 			case "create":
 				old.ID = store.UID()
 				created++
-				_, err = tx.ExecContext(ctx, `INSERT INTO config_items(id,label_id,key,value,updated_by,service_name) VALUES($1,nullif($2,''),$3,$4,$5,$6)`,
+				_, err = tx.ExecContext(ctx, `INSERT INTO config_items(environment_id,id,label_id,key,value,updated_by,service_name) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7)`, scope.Env,
 					old.ID, in.LabelID, row.Key, row.Value, scope.Actor.ID, in.ServiceName)
 			case "update":
-				err = UpdateValue(ctx, tx, old.ID, row.Value, scope.Actor.ID)
+				err = UpdateValue(ctx, tx, scope.Env, old.ID, row.Value, scope.Actor.ID)
 			case "replaceSecret":
 				var sealed []byte
 				if sealed, err = a.seal(scope.Env, old.ID, row.Value); err == nil {
-					_, err = tx.ExecContext(ctx, `UPDATE config_items SET secret=$2,revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1`, old.ID, sealed, scope.Actor.ID)
+					_, err = tx.ExecContext(ctx, `UPDATE config_items SET secret=$3,revision=revision+1,updated_by=$4,updated_at=now() WHERE environment_id=$1 AND id=$2`, scope.Env, old.ID, sealed, scope.Actor.ID)
 				}
 			}
 			if err != nil {
@@ -130,7 +130,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 		if out.Saved = in.PreviewID != ""; len(changed) == 0 {
 			return nil
 		}
-		if err = KeepRevision(ctx, tx, changed...); err != nil {
+		if err = KeepRevision(ctx, tx, scope.Env, changed...); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, "config.item.batch", in.LabelID, map[string]any{"label": label, "serviceName": in.ServiceName, "created": created, "updated": len(changed) - created, "keys": changedKeys})

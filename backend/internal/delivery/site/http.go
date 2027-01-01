@@ -20,9 +20,11 @@ func init() {
 			"GET /environments/{environment}/site/plan": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "product", "产品标识。与版本编号至少填一项", false),
 				openapi.StringParameter("query", "versionId", "就绪版本编号。填写产品标识时须属于该产品", false),
+				openapi.StringParameter("query", "projectId", "限制在该工程的版本和所选服务内", false),
 			}},
 			"GET /environments/{environment}/site/plan/history": {QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "q", "键名或描述的关键字", false),
+				openapi.StringParameter("query", "q", "产品、服务、参数名或操作人", false),
+				openapi.StringParameter("query", "product", "限定产品标识", false),
 				openapi.StringParameter("query", "category", "类别，site_plan 或 spec", false),
 				openapi.StringParameter("query", "serviceName", "服务名称", false),
 				openapi.StringParameter("query", "key", "参数名", false),
@@ -101,7 +103,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	siteList(s, m, "/inventory/products", perm.PermDeliveryProjectRead, "列出当前环境现网台账中的产品标识",
 		func(ctx context.Context, env string, _ url.Values) ([]string, error) {
 			return store.Rows(ctx, s.DB, func(row *sql.Rows, product *string) error { return row.Scan(product) },
-				`SELECT DISTINCT product FROM delivery_live_inventory WHERE environment_id=$1 AND product<>'' ORDER BY product`, env)
+				`SELECT DISTINCT product FROM delivery_live_inventory WHERE environment_id=$1 ORDER BY product`, env)
 		})
 	siteList(s, m, "/inventory/running-specs", perm.PermDeliveryProjectRead, "从现网台账读取各服务运行中的副本数与资源规格",
 		func(ctx context.Context, env string, q url.Values) ([]RunningSpecItem, error) {
@@ -151,13 +153,17 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q, ok := httpx.ReadSingleQuery(w, r, "product", "versionId")
+	q, ok := httpx.ReadSingleQuery(w, r, "product", "versionId", "projectId")
 	if !ok {
 		return
 	}
-	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("versionId"))
+	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), PlanSelection{Product: q.Get("product"), VersionID: q.Get("versionId"), ProjectID: q.Get("projectId")})
 	if errors.Is(err, errPlanScope) {
 		httpx.Fail(w, http.StatusBadRequest, errPlanScope.Error())
+		return
+	}
+	if errors.Is(err, ErrPlanSnapshot) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, ErrPlanSnapshot.Error())
 		return
 	}
 	if errors.Is(err, errPlanVersionMissing) {
@@ -165,7 +171,7 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -174,6 +180,10 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req SavePlanRequest) {
 	view, err := s.SaveSitePlan(r.Context(), r.PathValue("environment"), req, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
+		if errors.Is(err, errSuggestionChanged) {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errSuggestionChanged.Error(), nil)
+			return
+		}
 		if errors.Is(err, errBindingChanged) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, "服务规划已更新，请刷新后重试", nil)
 			return
@@ -220,7 +230,7 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)

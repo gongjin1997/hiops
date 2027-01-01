@@ -67,22 +67,22 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
  ('host','sample','host','ready','x'),('another','sample','another','ready','x'),('source','sample','source','ready','x');
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode)
  SELECT id,id,CASE WHEN id='another' THEN 'api + 1' ELSE 'web' END,
- CASE WHEN id='host' THEN 'template' ELSE 'container' END
+ CASE WHEN id='host' THEN 'host' ELSE 'container' END
  FROM delivery_product_versions WHERE id<>'source'`)
 	catalogExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions
- (id,environment_id,service_name,revision,status,source_version_id,content,content_sha256)
- VALUES ('rev-old',$1,'web',1,'superseded','v-001','private-fixture','x'),
- ('rev-now',$1,'web',2,'active','','private-fixture','x'),
- ('rev-pending',$1,'web',3,'pending','','private-fixture','x'),
- ('rev-ignored',$1,'web',4,'ignored','','private-fixture','x'),
- ('rev-unlisted',$1,'web',5,'superseded','source','private-fixture','x'),
- ('rev-api',$1,'api + 1',1,'active','v-001','private-fixture','x'),
- ('rev-else','main','web',1,'active','v-001','private-fixture','x')`, h.EnvID)
+ (id,environment_id,service_name,revision,status,source_version_id,content,content_sha256,product,source_kind)
+ VALUES ('rev-old',$1,'web',1,'superseded','v-001','private-fixture','x','sample','manual'),
+ ('rev-now',$1,'web',2,'active','v-001','private-fixture','x','sample','manual'),
+ ('rev-pending',$1,'web',3,'pending','v-001','private-fixture','x','sample','manual'),
+ ('rev-ignored',$1,'web',4,'ignored','v-001','private-fixture','x','sample','manual'),
+ ('rev-unlisted',$1,'web',5,'superseded','source','private-fixture','x','sample','manual'),
+ ('rev-api',$1,'api + 1',1,'active','v-001','private-fixture','x','sample','manual'),
+ ('rev-else','main','web',1,'active','v-001','private-fixture','x','sample','manual')`, h.EnvID)
 	return h, &viewer, role
 }
 
 func catalogURL(h *sampleproduct.ClusterHarness, service, kind string) string {
-	return "/api/v1/environments/" + h.EnvID + "/k8s/manifests/" + url.PathEscape(service) + "/preview/" + kind
+	return "/api/v1/environments/" + h.EnvID + "/k8s/manifests/sample/" + url.PathEscape(service) + "/preview/" + kind
 }
 
 func catalogGET(t *testing.T, h *sampleproduct.ClusterHarness, path string, status int, out any) []byte {
@@ -176,8 +176,8 @@ func TestPreviewVersionsSearchPostgres(t *testing.T) {
 	if p := versionPage(t, h, path+"&q=other"); len(p.Items) != 0 || p.NextCursor != "" {
 		t.Fatal("ignored source product")
 	}
-	if p := versionPage(t, h, base+"?revisionId=rev-now&q=other"); len(p.Items) != 1 || p.Items[0].Product != "other" {
-		t.Fatal("invented product for manual revision")
+	if p := versionPage(t, h, base+"?revisionId=rev-now&q=other"); len(p.Items) != 0 {
+		t.Fatal("manual revision crossed product boundary")
 	}
 	if p := versionPage(t, h, base+"?revisionId=rev-unlisted&q=.Tail"); len(p.Items) != 1 || p.Items[0].ID != "v-001" {
 		t.Fatal("source lookup wrongly depends on service page")

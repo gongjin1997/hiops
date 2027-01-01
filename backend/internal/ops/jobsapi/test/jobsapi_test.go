@@ -24,7 +24,7 @@ import (
 
 // A deleted account gives its name back; two live accounts never share one.
 func TestDeletedExecutionAccountFreesItsNamePostgres(t *testing.T) {
-	db := testkit.Platform(t)
+	db := testkit.Environment(t)
 	insert := func(id, name string) error {
 		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
 		return err

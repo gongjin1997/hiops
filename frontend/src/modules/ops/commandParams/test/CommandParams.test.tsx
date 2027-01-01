@@ -8,8 +8,11 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
-import { opsKeys, type OpsScript } from '../../api'
-import { declaration, parameters, textIssue } from '../model'
+import { scriptRegistryKey } from '@/domain/Scripts/registry'
+import type { OpsScript } from '../../api'
+import { declaration } from '@/domain/Scripts/binding'
+import { parameters, textIssue } from '../model'
+import D from '@/domain/Scripts/messages.json'
 import L from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -23,12 +26,18 @@ const original: OpsScript = {
   scriptDesc: '',
   type: 'shell',
   grade: 'ordinary',
-  content: '# fixture',
   status: 'approved',
   statusLabel: '',
   executeUser: 'runner',
   sha256: '03d711dc10d15aa8ff5f5de1c47ec2e69a73a518b816df6258b6ac9779cea09d',
-  paramRules: { zone: 'east|west', enabled: 'true|false', HIOPS_HOST: '.+' },
+  platformParams: ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'],
+  paramRules: {
+    zone: 'east|west',
+    enabled: 'true|false',
+    HIOPS_HOST: '.+',
+    HIOPS_PORT: '[0-9]{0,5}',
+    HIOPS_PRODUCT: '.*',
+  },
 }
 const alternate = {
   ...original,
@@ -135,7 +144,8 @@ afterEach(() => {
 it('逐项提交登记文本和绑定用户，双击只受理一次，参数不进入查询和回执缓存', async () => {
   const client = mount()
   await ready()
-  expect(screen.queryByLabelText('HIOPS_HOST')).toBeNull()
+  for (const name of ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'])
+    expect(screen.queryByLabelText(name)).toBeNull()
   expect(input('执行账号').readOnly).toBe(true)
   run()
   run()
@@ -257,10 +267,9 @@ it.each(['换登记', '撤权', '换主体', '登记变化', '移除环境'])(
       })
     if (kind === '登记变化')
       act(() => {
-        client.setQueryData(
-          [...opsKeys.scripts('main'), 'registry', 'member', 'user'],
-          [{ ...original, sha256: 'b'.repeat(64) }],
-        )
+        client.setQueryData(scriptRegistryKey({ env: 'main', actor: 'member', subject: 'user' }), [
+          { ...original, sha256: 'b'.repeat(64) },
+        ])
       })
     await waitFor(() => expect(requests[0].signal.aborted).toBe(true))
     await act(async () => {
@@ -304,7 +313,7 @@ it('声明和字节边界、空串、原型名、0 与空白原样保留，页�
   expect(parameters(fields, new Map([['extra', '']]))).toBeUndefined()
   expect(parameters([...fields, fields[0]], values)).toBeUndefined()
   expect(declaration({ ...original, paramRules: { ...paramRules, more: '.' } }, 'main').error).toBe(
-    L.invalid,
+    D.invalid,
   )
   expect(textIssue('字'.repeat(682) + 'ab')).toBeUndefined()
   expect(textIssue('字'.repeat(683))).toBe(L.limit)

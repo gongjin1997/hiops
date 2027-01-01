@@ -18,7 +18,7 @@ import { ConfirmProvider } from '@/kit'
 
 const read = 'flow.workflow:read'
 const execute = 'flow.workflow:execute'
-const nav = (id = 'a', permissions = [read, execute]) => ({
+const nav = (id = 'a', permissions = [read, execute, 'deploy.record:read']) => ({
   environmentId: id,
   permissions,
   envPermissions: permissions,
@@ -41,7 +41,7 @@ const data = (): FlowRunDetail => {
   const steps = [
     step('first'),
     step('second'),
-    step('scheduled', 'delivery_plan'),
+    { ...step('scheduled', 'wait_acceptance'), deliveryProjectId: 'proj-X' },
     step('old', 'checkpoint', 'failed'),
   ]
   return {
@@ -160,6 +160,33 @@ it.each(['', '  ', 'ab', 'é', '准', 'abc', ' 😄 ', '好'.repeat(800), 'x'.re
   },
 )
 
+it.each([true, false])('等待验收只能打开对应交付工程，不能人工放行，手机模式 %s', async (phone) => {
+  if (phone)
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === PHONE_QUERY,
+      media: query,
+    }))
+
+  mount(undefined, nav('a', [read, execute, 'delivery.project:read']))
+  const row = within((await screen.findByText('scheduled')).closest(phone ? 'li' : 'tr')!)
+  const entry = row.getByRole('link', { name: '打开交付工程' })
+  expect(entry.getAttribute('href')).toBe('/console/env/a/delivery/projects/proj-X')
+  expect(waiting(data(), 'scheduled')).toBe(false)
+})
+it('不具备工程读取权限时不显示工程入口', async () => {
+  mount()
+  await screen.findByText('scheduled')
+  expect(screen.queryByRole('link', { name: '打开交付工程' })).toBeNull()
+})
+
+it('没有部署记录查看权限时保留发布编号，隐藏详情入口', async () => {
+  const detail = data()
+  detail.steps[2] = { ...step('scheduled', 'deploy', 'failed'), releaseId: 'release-1' }
+  detail.run.spec.steps[2].kind = 'deploy'
+  mount(() => Response.json(detail), nav('a', [read, execute]))
+  expect((await screen.findByText('release-1')).closest('a')).toBeNull()
+})
+
 it('手机直接显示关联发布、操作依据和时间，查看和审批无需先展开卡片', async () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, media: query }))
   const detail = data()
@@ -176,7 +203,7 @@ it('手机直接显示关联发布、操作依据和时间，查看和审批无�
   expect(deployment.getByRole('link', { name: 'release-1' }).getAttribute('href')).toBe(
     '/console/env/a/apps/records/releases/release-1',
   )
-  expect(deployment.getByText('应用发布')).toBeTruthy()
+  expect(deployment.getByText('软件发布')).toBeTruthy()
   expect(deployment.getByText('节点核对失败')).toBeTruthy()
   expect(deployment.getByText('开始时间')).toBeTruthy()
   expect(deployment.getByText('7 秒')).toBeTruthy()
@@ -434,7 +461,7 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   expect(screen.queryByRole('columnheader', { name: '开始时间' })).toBeNull()
   expect(screen.getByRole('columnheader', { name: '耗时' })).toBeTruthy()
   expect(screen.getByText('deploy-a').closest('[title]')?.getAttribute('title')).toContain(
-    '应用发布',
+    '软件发布',
   )
   expect(cols.reduce((sum, w) => sum + (w || 160), 0)).toBeLessThanOrEqual(722)
 

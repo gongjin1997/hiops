@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"database/sql"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,31 +9,30 @@ import (
 // 页面上能点表头排序的列表：两个方向都要对，没有值的在最后，不认识的字段要拒绝。
 func TestListSortPostgres(t *testing.T) {
 	s, h, admin, _ := enrollmentFixture(t)
-	db := mainEnvDB(t, s)
-	exec := func(db *sql.DB, stmt string) {
+	exec := func(stmt string) {
 		t.Helper()
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := s.DB.Exec(stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec(db, `INSERT INTO exec_runs(id,environment_id,kind,parent_run_id,name,status,created_at,started_at,finished_at) VALUES
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,parent_run_id,name,status,created_at,started_at,finished_at) VALUES
  ('short','main','operation','','乙','succeeded','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','2026-12-01T10:00:05Z'),
  ('long','main','operation','','甲','failed','2026-12-01T09:00:00Z','2026-12-01T09:00:00Z','2026-12-01T09:30:00Z'),
  ('stuck','main','operation','','丙','running','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z',NULL),
  ('queued','main','operation','','丁','pending','2026-12-01T07:00:00Z',NULL,NULL)`)
-	exec(db, `INSERT INTO config_items(id,key,updated_at) VALUES ('a','alpha','2026-12-01T10:00:00Z'),('b','beta','2026-12-02T10:00:00Z')`)
-	exec(db, `INSERT INTO cmdb_processes(id,name,port,updated_at) VALUES ('web','web',443,'2026-12-01T10:00:00Z'),('app','app',8080,'2026-12-02T10:00:00Z'),('job','job',0,'2026-12-03T10:00:00Z')`)
-	exec(db, `INSERT INTO ops_execution_accounts(id,environment_id,name,username,created_at,updated_at) VALUES
+	exec(`INSERT INTO config_items(environment_id,id,key,updated_at) VALUES ('main','a','alpha','2026-12-01T10:00:00Z'),('main','b','beta','2026-12-02T10:00:00Z')`)
+	exec(`INSERT INTO cmdb_processes(environment_id,id,name,port,updated_at) VALUES ('main','web','web',443,'2026-12-01T10:00:00Z'),('main','app','app',8080,'2026-12-02T10:00:00Z'),('main','job','job',0,'2026-12-03T10:00:00Z')`)
+	exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username,created_at,updated_at) VALUES
  ('one','main','one','root','2026-12-01T10:00:00Z','2026-12-05T10:00:00Z'),('two','main','two','app','2026-12-02T10:00:00Z','2026-12-02T10:00:00Z')`)
-	exec(db, `INSERT INTO deploy_templates(id,current_version) VALUES ('t1','1'),('t2','1');
- INSERT INTO deploy_template_versions(template_id,revision,version,name,parameters,steps,created_at,updated_at) VALUES
- ('t1','r','1','a','[]','[]',now(),'2026-12-05T10:00:00Z'),('t2','r','1','b','[]','[]',now(),'2026-12-02T10:00:00Z')`)
-	exec(db, `INSERT INTO deploy_components(id,name,code,steps,updated_at) VALUES ('c1','a','a','[]','2026-12-05T10:00:00Z'),('c2','b','b','[]','2026-12-02T10:00:00Z')`)
-	exec(db, `WITH g AS (INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES ('g1','a','1','r'),('g2','b','1','r'))
- INSERT INTO deploy_run_group_versions(group_id,version,members,updated_at) VALUES ('g1','1','[]','2026-12-05T10:00:00Z'),('g2','1','[]','2026-12-02T10:00:00Z')`)
-	exec(s.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_at) VALUES
+	exec(`INSERT INTO deploy_templates(environment_id,id,current_version) VALUES ('main','t1','1'),('main','t2','1');
+ INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,name,parameters,steps,created_at,updated_at) VALUES
+ ('main','t1','r','1','a','[]','[]',now(),'2026-12-05T10:00:00Z'),('main','t2','r','1','b','[]','[]',now(),'2026-12-02T10:00:00Z')`)
+	exec(`INSERT INTO deploy_components(environment_id,id,name,code,steps,updated_at) VALUES ('main','c1','a','a','[]','2026-12-05T10:00:00Z'),('main','c2','b','b','[]','2026-12-02T10:00:00Z')`)
+	exec(`WITH g AS (INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES ('main','g1','a','1','r'),('main','g2','b','1','r'))
+ INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_at) VALUES ('main','g1','1','[]','2026-12-05T10:00:00Z'),('main','g2','1','[]','2026-12-02T10:00:00Z')`)
+	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_at) VALUES
  ('p1','main','b','erp','deploy','draft','{}','{}','2026-12-01T10:00:00Z'),('p2','main','a','erp','deploy','draft','{}','{}','2026-12-02T10:00:00Z')`)
-	exec(s.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','f','f',1);
+	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','f','f',1);
  INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','f',1,'{"steps":[]}');
  INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,fingerprint,created_at) VALUES
  ('main','late','a','initial-admin','f',1,'{}','{}','daily','UTC','10:00','skip','active','2026-12-09T10:00:00Z','x','2026-12-03T10:00:00Z'),

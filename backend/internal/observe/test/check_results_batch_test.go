@@ -22,6 +22,30 @@ func checkResultDB(t testing.TB) *sql.DB {
 	return db
 }
 
+func TestCheckRunEnvironmentLinksPostgres(t *testing.T) {
+	db := checkResultDB(t)
+	ctx := t.Context()
+	testkit.AddEnvironment(t, db, "west")
+	_, err := db.ExecContext(ctx, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor)
+ SELECT id,id,'periodic','app','tcp','platform' FROM env_environments;
+ UPDATE observe_check_runs SET check_id='env',status='passed' WHERE id='run'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.RequireForeignKeyViolation(t, db, "UPDATE observe_check_runs SET check_id='west' WHERE id='run'")
+	svc := observe.Service{DB: db}
+	if err := svc.DeleteCheck(ctx, "env", "", "env"); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.GetCheckRun(ctx, "env", "run")
+	if err != nil || run.CheckID != "" || run.EnvID != "env" || run.Status != "passed" {
+		t.Fatalf("deleted check must leave its run in place: %+v, err=%v", run, err)
+	}
+	if _, err = svc.GetCheckRun(ctx, "west", "run"); err != sql.ErrNoRows {
+		t.Fatalf("another environment read the check run: %v", err)
+	}
+}
+
 func TestCheckResultsBatchPostgres(t *testing.T) {
 	db := checkResultDB(t)
 	ctx := t.Context()

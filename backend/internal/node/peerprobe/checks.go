@@ -1,19 +1,18 @@
 package peerprobe
 
 import (
+	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/iam/perm"
 	"net"
 	"net/http"
 	"time"
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
-
-// 节点间连通性检查的页面接口（P6-09）：列出源节点的探测许可和每条许可最近一次的结果，按许可发起一次检查。
-// 检查沿用旧兼容接口的排队方式（QueueOriginalProbe），源节点领取后在本机连接目标端口并回执。
 
 const peerProbeStartPath = "/nodes/{source}/peer-probes"
 
@@ -104,45 +103,42 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
-	if !ok {
-		return
-	}
-	project, source := r.PathValue("environment"), r.PathValue("source")
-	input, ok := readPeerPermit(w, r, source)
-	if !ok {
-		return
-	}
-	var address, target string
-	var online bool
-	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(s.address,''),`+hostref.NodeOnline("s")+`,host(p.target_address)
- FROM node_agents s JOIN node_peer_permits p ON p.environment_id=s.environment_id AND p.source_node=s.id
- WHERE s.environment_id=$1 AND s.id=$2 AND p.target_node=$3 AND p.target_port=$4`, project, source, input.TargetNode, input.Port).
-		Scan(&address, &online, &target)
+// 调用方已锁定环境。不同节点可能共用同一地址，按许可的完整主键取出目标。
+func queuePeerProbe(ctx context.Context, tx *sql.Tx, env, source, actor string, in PeerProbePermitRequest) (string, error) {
+	var address, tokenHash, target string
+	var online, current bool
+	err := tx.QueryRowContext(ctx, `SELECT s.address,s.token_hash,`+hostref.NodeOnline("s")+`,host(p.target_address),
+ t.disabled_at IS NULL AND t.retired_at IS NULL AND t.address=host(p.target_address)
+ FROM node_peer_permits p
+ JOIN node_agents s ON s.environment_id=p.environment_id AND s.id=p.source_node
+ JOIN node_agents t ON t.environment_id=p.environment_id AND t.id=p.target_node
+ WHERE p.environment_id=$1 AND p.source_node=$2 AND p.target_node=$3 AND p.target_port=$4
+ FOR SHARE OF s,t,p`, env, source, in.TargetNode, in.Port).Scan(&address, &tokenHash, &online, &target, &current)
 	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "没有这条探测许可，请先授予许可再检查")
-		return
+		return "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "没有这条探测许可，请先授予许可再检查"}
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
+		return "", err
 	}
 	if !online || net.ParseIP(address) == nil {
-		httpx.Fail(w, http.StatusConflict, "源节点不在线或没有可用地址，不能发起检查")
-		return
+		return "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "源节点不在线或没有可用地址，不能发起检查"}
 	}
-	trusted := r.Clone(r.Context())
-	trusted.Header.Set("userid", actor.ID)
-	id, err := s.QueueOriginalProbe(trusted, source, address, online, target, input.Port)
+	if !current {
+		return "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "许可或节点登记刚刚变更，请刷新后重试"}
+	}
+	var pending int
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM node_peer_probes WHERE environment_id=$1 AND source_node=$2
+ AND ((status='queued' AND created_at>clock_timestamp()-interval '30 seconds') OR
+ (status='leased' AND lease_until>=clock_timestamp()))`, env, source).Scan(&pending)
 	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
+		return "", err
 	}
-	if id == "" {
-		httpx.Fail(w, http.StatusConflict, "许可或节点登记刚刚变更，请刷新后重试")
-		return
+	if pending >= 12 {
+		return "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "节点连通性任务队列已满"}
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusAccepted, PeerProbeStatusView{ID: id, SourceNode: source, TargetNode: input.TargetNode, Port: input.Port, Status: "queued"})
+	id := store.UID()
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_peer_probes
+ (id,environment_id,actor,source_node,source_token_hash,source_address,target_node,target_address,target_port,status)
+ VALUES($1,$2,$3,$4,$5,$6::inet,$7,$8::inet,$9,'queued')`, id, env, actor, source, tokenHash, address, in.TargetNode, target, in.Port)
+	return id, err
 }

@@ -178,6 +178,7 @@ export const admin = {
       ended: '维护已结束',
     },
     apps: {
+      search: '搜索应用标识、名称或说明',
       add: '新建应用',
       editTitle: (name: string) => `编辑应用“${name}”`,
       cols: {
@@ -263,7 +264,7 @@ export const admin = {
     },
     k8s: {
       title: '容器集群',
-      desc: '按环境登记 Kubernetes 集群，由平台服务端直连集群（受平台出站白名单约束）。未登记时该环境不展示容器部署能力。',
+      desc: '集群只用于本环境。可先规划和预览容器清单，部署前需启用集群，并允许平台服务端访问集群地址。',
       inputMode: '配置方式',
       modeKubeconfig: '粘贴或上传 kubeconfig',
       modeManual: '手动填写连接参数',
@@ -276,6 +277,7 @@ export const admin = {
       imageRegistryHost: '镜像仓库改写主机',
       imageRegistryHostPlaceholder: '如 registry.internal.example.com',
       rolloutTimeout: '滚动发布等待上限（秒）',
+      rolloutTimeoutHint: '从提交清单后开始计时。服务或模板步骤的等待时间更短时，以较短的为准。',
       bearerToken: 'Bearer 令牌（只写不读）',
       caCert: '集群 CA 证书（PEM）',
       allowInsecure: '跳过 TLS 证书校验（仅内网测试）',

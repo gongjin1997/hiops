@@ -163,10 +163,6 @@ func singleVersion(id string, pv *ProductVersion) versionBatch {
 }
 
 func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
-	doc := "template_doc"
-	if b.mode == readDetail {
-		doc = "'{}'::jsonb"
-	}
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var v ServiceSpec
@@ -177,7 +173,7 @@ func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
 		}
 		b.byID[id].Services = append(b.byID[id].Services, v)
 		return nil
-	}, `SELECT version_id,service_name,app,tier,depends_on,deploy_mode,template_ref,`+doc+`,
+	}, `SELECT version_id,service_name,app,tier,depends_on,deploy_mode,template_ref,template_doc,
  artifact_refs,default_replicas,default_spec,deploy_timeout_seconds,failure_policy,checks,
  connection_name,sql_file,sql_rollback_file,sql_version,container_manifest
  FROM delivery_version_services WHERE version_id=ANY($1) ORDER BY version_id,position,service_name`, b.ids)
@@ -187,14 +183,14 @@ func (b versionBatch) parameters(ctx context.Context, tx *sql.Tx) error {
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var p ParamDefinition
-		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
+		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.TargetKind, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
 			return err
 		}
 		p.Type = strings.ToLower(strings.TrimSpace(p.Type))
 		p.Sensitive = p.IsSensitive()
 		b.byID[id].Parameters = append(b.byID[id].Parameters, p)
 		return nil
-	}, `SELECT version_id,param_key,scope,service_name,param_type,required,default_value,sensitive,description
+	}, `SELECT version_id,param_key,scope,service_name,target_kind,param_type,required,default_value,sensitive,description
  FROM delivery_version_params WHERE version_id=ANY($1) ORDER BY version_id,scope,service_name,param_key`, b.ids)
 }
 
@@ -219,12 +215,12 @@ func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var a ArtifactEntry
-		if err := r.Scan(&id, &a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.Pathname, &a.TagInfo, &a.ChecksumSHA256, &a.Size, &a.Transferred); err != nil {
+		if err := r.Scan(&id, &a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256, &a.Size); err != nil {
 			return err
 		}
 		b.byID[id].Artifacts = append(b.byID[id].Artifacts, a)
 		return nil
-	}, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,pathname,tag_info,sha256,size_bytes,transferred
+	}, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes
  FROM delivery_version_artifacts WHERE version_id=ANY($1) ORDER BY version_id,service_name,artifact_id`, b.ids)
 }
 

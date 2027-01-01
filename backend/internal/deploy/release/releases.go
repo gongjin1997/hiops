@@ -30,7 +30,6 @@ import (
 type Service struct {
 	DB                  *sql.DB
 	Routes              *httpx.RouteRegistry
-	OpenEnvDB           func(context.Context, string) (*sql.DB, error)
 	SoftwarePackageRoot string
 	CredentialKey       string
 	ProjectAuth         httpx.ProjectAuth
@@ -45,7 +44,6 @@ type Service struct {
 
 const (
 	MaxReleaseNodes    = 1000
-	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
 	maxReleaseAttempts = 3
 )
 
@@ -67,6 +65,8 @@ type ReleaseCreateRequest struct {
 }
 
 type ReleaseRecord struct {
+	CanRetry               bool           `json:"canRetry" required:"true" label:"有可重试的节点"`
+	CanRollback            bool           `json:"canRollback" required:"true" label:"有可回滚的节点"`
 	ID                     string         `json:"id"`
 	ProjectID              string         `json:"projectId"`
 	Name                   string         `json:"name"`
@@ -90,17 +90,20 @@ type ReleaseRecord struct {
 }
 
 type ReleaseNode struct {
-	Maintenance          bool      `json:"maintenance,omitempty" desc:"当前主机处于维护中，重试和回滚时提示"`
-	ReleaseBlockedReason string    `json:"releaseBlockedReason,omitempty" desc:"当前不能参与发布的原因，不改变历史任务结果"`
-	ID                   string    `json:"id"`
-	NodeID               string    `json:"nodeId"`
-	NodeName             string    `json:"nodeName"`
-	Status               string    `json:"status"`
-	Attempt              int       `json:"attempt"`
-	Progress             int       `json:"progress"`
-	Message              string    `json:"message"`
-	ResultUncertain      bool      `json:"resultUncertain"`
-	UpdatedAt            time.Time `json:"updatedAt"`
+	RollbackReleaseID      string `json:"rollbackReleaseId,omitempty" label:"可回滚的发布编号"`
+	RollbackVersion        string `json:"rollbackVersion,omitempty" label:"可回滚的制品版本"`
+	currentName, operation string
+	Maintenance            bool      `json:"maintenance,omitempty" desc:"当前主机处于维护中，重试和回滚时提示"`
+	ReleaseBlockedReason   string    `json:"releaseBlockedReason,omitempty" desc:"本次不能重试或回滚的原因，不改变历史任务结果"`
+	ID                     string    `json:"id"`
+	NodeID                 string    `json:"nodeId"`
+	NodeName               string    `json:"nodeName"`
+	Status                 string    `json:"status"`
+	Attempt                int       `json:"attempt"`
+	Progress               int       `json:"progress"`
+	Message                string    `json:"message"`
+	ResultUncertain        bool      `json:"resultUncertain"`
+	UpdatedAt              time.Time `json:"updatedAt"`
 }
 
 type ReleaseEvent struct {
@@ -151,40 +154,31 @@ func readRelease(ctx context.Context, tx *sql.Tx, project, id string) (ReleaseRe
 	var x ReleaseRecord
 	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
 config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs
- FROM release_records WHERE environment_id=$1 AND id=$2`, project, id).Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
+ FROM release_activity WHERE environment_id=$1 AND id=$2`, project, id).Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
 }
 
 func loadReleaseNodes(ctx context.Context, tx *sql.Tx, r *ReleaseRecord) error {
-	var ids []string
 	nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
-		if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
+		if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt,
+			&n.currentName, &n.Maintenance, &n.operation, &n.ReleaseBlockedReason, &n.RollbackReleaseID, &n.RollbackVersion); err != nil {
 			return err
 		}
-		ids = append(ids, n.NodeID)
-		return nil
-	}, `SELECT id,node_id,node_name,status,attempt,progress,message,result_uncertain,updated_at
- FROM release_tasks WHERE release_id=$1 ORDER BY queue_seq`, r.ID)
-	if err != nil {
-		return err
-	}
-	// 每条发布在同一节点只有一个任务。重试和回滚用当前可用性，保留历史任务的名称和结果。
-	states, err := releaseNodeStates(ctx, tx, r.ProjectID, ids)
-	if err != nil {
-		return err
-	}
-	for i := range nodes {
-		n := &nodes[i]
-		if st, ok := states[n.NodeID]; ok {
-			n.Maintenance = st.maintenance
-			n.ReleaseBlockedReason = st.unavailable()
-		} else {
-			n.ReleaseBlockedReason = "节点不存在"
+		if n.ReleaseBlockedReason == "" {
+			r.CanRetry = r.CanRetry || n.operation == "retry"
+			r.CanRollback = r.CanRollback || n.operation == "rollback"
 		}
-	}
+		if n.operation != "rollback" || n.ReleaseBlockedReason != "" {
+			n.RollbackReleaseID, n.RollbackVersion = "", ""
+		}
+		return nil
+	}, `SELECT t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at,
+       t.current_name,h.id IS NOT NULL,coalesce(t.operation,''),t.blocked_reason,coalesce(t.previous_release_id,''),coalesce(t.rollback_version,'')
+ FROM release_task_options t LEFT JOIN cmdb_hosts h ON h.environment_id=t.environment_id AND h.id=t.host_asset_id AND h.deleted_at IS NULL AND h.lifecycle='maintenance'
+ WHERE t.release_id=$1 AND t.environment_id=$2 ORDER BY t.queue_seq`, r.ID, r.ProjectID)
 	r.Nodes, r.NodeCount = nodes, len(nodes)
-	return nil
+	return err
 }
 
 func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
@@ -199,7 +193,7 @@ func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (Re
 			return err
 		}
 		r.Events, err = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+`
- FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, r.ID)
+ FROM (SELECT * FROM release_event_log WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, r.ID)
 		return err
 	})
 	return r, err
@@ -312,26 +306,19 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 	var header []byte
 	var storageKind, storageLocation string
 	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
-	err := store.InEnvironment(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
+	err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
 	 CASE WHEN $3 THEN substring(body from 1 for $4) END
 	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
-			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header); err != nil {
-			return err
-		}
-		if needsHeader && storageKind == "local" {
-			var err error
-			header, err = readArtifactHeader(storageLocation, x.Size)
-			return err
-		}
-		return nil
-	})
+		Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header)
+	if err == nil && needsHeader && storageKind == "local" {
+		header, err = readArtifactHeader(storageLocation, x.Size)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		fe.Add("artifactId", "当前环境中找不到指定的制品")
 	} else if err != nil {
 		return x, err
 	} else {
-		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > maxReleasePayload {
+		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > agentproto.MaxArtifactBytes {
 			fe.Add("artifactId", "制品大小或 SHA-256 无效")
 		} else if input.PackageFormat != "" {
 			if input.PackageFormat == "elasticsearch-tar" {
@@ -368,21 +355,8 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 }
 
 type releaseNodeState struct {
-	name                                    string
-	disabled, retired, pending, maintenance bool
-}
-
-func (n releaseNodeState) unavailable() string {
-	switch {
-	case n.disabled:
-		return "已停用"
-	case n.retired:
-		return "已退役"
-	case n.pending:
-		return "未接入"
-	default:
-		return ""
-	}
+	name, blocked string
+	maintenance   bool
 }
 
 // 新发布、重试和回滚都按当前节点和主机状态判断，不能沿用上一次发布时的状态。
@@ -391,23 +365,16 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	if len(ids) == 0 {
 		return found, nil
 	}
-	err := store.InEnvironment(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.disabled_at IS NOT NULL,`+nodeAvailability+nodeMaintenanceFrom+`
-   WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
-		if err != nil {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var id string
+		var st releaseNodeState
+		if err := rows.Scan(&id, &st.name, &st.blocked, &st.maintenance); err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var st releaseNodeState
-			if err := rows.Scan(&id, &st.name, &st.disabled, &st.retired, &st.pending, &st.maintenance); err != nil {
-				return err
-			}
-			found[id] = st
-		}
-		return rows.Err()
-	})
+		found[id] = st
+		return nil
+	}, `SELECT n.id,n.name,`+nodeAvailability+nodeMaintenanceFrom+`
+   WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	return found, err
 }
 
@@ -428,7 +395,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []s
 			problems = append(problems, id+"（节点不存在）")
 			continue
 		}
-		if reason := st.unavailable(); reason != "" {
+		if reason := st.blocked; reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
 			continue
 		}
@@ -489,14 +456,14 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,NULLIF($16
 			maintenance = append(maintenance, target.Name)
 		}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id)
- SELECT task_id,$1,node_id,node_name,NULLIF(expected,'') FROM unnest($2::text[],$3::text[],$4::text[],$5::text[])
+	result, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,expected_task_id)
+ SELECT $1,task_id,$2,node_id,node_name,NULLIF(expected,'') FROM unnest($3::text[],$4::text[],$5::text[],$6::text[])
  WITH ORDINALITY AS batch(task_id,node_id,node_name,expected,ord) ORDER BY ord`,
-		id, pq.Array(taskIDs), pq.Array(nodeIDs), pq.Array(names), pq.Array(expected))
+		project, id, pq.Array(taskIDs), pq.Array(nodeIDs), pq.Array(names), pq.Array(expected))
 	if err := store.RequireRows(result, err, len(targets)); err != nil {
 		return "", err
 	}
-	if err := addReleaseEvent(ctx, tx, id, "", "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
+	if err := addReleaseEvent(ctx, tx, id, "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
 		return "", err
 	}
 	if len(maintenance) > 0 {
@@ -504,7 +471,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,NULLIF($16
 		if len(maintenance) > 10 {
 			names += "等 " + strconv.Itoa(len(maintenance)) + " 个节点"
 		}
-		if err := addReleaseEvent(ctx, tx, id, "", "", "release.maintenance", "queued", 0, "以下节点的主机处于维护中，已按选择加入发布："+names); err != nil {
+		if err := addReleaseEvent(ctx, tx, id, "", "release.maintenance", "queued", 0, "以下节点的主机处于维护中，已按选择加入发布："+names); err != nil {
 			return "", err
 		}
 	}
@@ -589,9 +556,9 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	return id, true, nil
 }
 
-func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind, status string, progress int, message string) error {
-	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message))
+func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, node, kind, status string, progress int, message string) error {
+	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_events(release_id,node_id,kind,status,progress,message)
+VALUES ($1,NULLIF($2,''),$3,$4,$5,$6)`, release, node, kind, status, progress, message))
 }
 
 // bindApplication ensures an application slug exists under project p and is not archived.

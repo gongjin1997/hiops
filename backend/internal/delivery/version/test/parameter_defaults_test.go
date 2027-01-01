@@ -60,7 +60,7 @@ func TestVersionParameterDefaultsPostgres(t *testing.T) {
 	}
 	var created, detail result
 	rel := "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"
-	registrationAPI(t, h, http.MethodPost, n06System+"/import", registrationImport(rel, "", ""), http.StatusCreated, &created)
+	registrationAPI(t, h, http.MethodPost, n06System+"/import", version.ImportRequest{SourcePath: rel}, http.StatusCreated, &created)
 	check(created)
 	registrationAPI(t, h, http.MethodGet, n06System+"/"+created.ID, nil, http.StatusOK, &detail)
 	check(detail)
@@ -131,5 +131,32 @@ func TestVersionScriptComparison(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestVersionArtifactFilenameComparison(t *testing.T) {
+	pv := func(f string) version.ProductVersion {
+		return version.ProductVersion{Services: []version.ServiceSpec{{Name: "api", DeployMode: "dual", ArtifactRefs: []string{"jar-api"}}}, Artifacts: []version.ArtifactEntry{{ID: "jar-api", Type: "package", Path: f, ChecksumSHA256: "abcd"}}}
+	}
+	a, b, c := pv("old/old.jar"), pv("next/old.jar"), pv("next/orders.jar")
+	if diff := version.CompareVersions(a, b); diff.Artifacts[0].Action != "unchanged" || diff.Services[0].Action != "unchanged" {
+		t.Fatal("the parent directory is not sent to the agent")
+	}
+	diff := version.CompareVersions(a, c)
+	if len(diff.Artifacts) != 1 || diff.Artifacts[0].Action != "changed" || diff.Artifacts[0].Detail != "old.jar → orders.jar" || diff.Services[0].Action != "changed" {
+		t.Fatalf("file rename: %+v", diff)
+	}
+	before, after := version.ComputeServiceComponentDigests(a)["api"], version.ComputeServiceComponentDigests(c)["api"]
+	if len(after.UpgradeChanges(before, "host")) != 1 || len(after.UpgradeChanges(before, "container")) != 0 {
+		t.Fatal("file rename should only affect host steps")
+	}
+	for _, v := range []*version.ProductVersion{&a, &b} {
+		v.Artifacts[0].Type = "image"
+		v.Artifacts[0].Name = "registry/orders"
+	}
+	a.Artifacts[0].Version = "prod"
+	b.Artifacts[0].Version = "patch"
+	if got := version.CompareVersions(a, b).Artifacts[0]; got.Action != "changed" || !strings.Contains(got.Detail, "patch") {
+		t.Fatalf("image tag: %+v", got)
 	}
 }

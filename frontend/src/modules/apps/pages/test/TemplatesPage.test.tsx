@@ -1,4 +1,4 @@
-// 部署模板和运行分组的列表。
+// 部署模板和组合模板的列表。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
@@ -25,7 +25,7 @@ const template = (i: number) => ({
 })
 const group = (i: number) => ({
   id: 'g' + i,
-  name: '运行组' + i,
+  name: '组合模板' + i,
   version: 'v1',
   revision: 'r' + i,
   memberCount: 1,
@@ -59,7 +59,12 @@ const refresh = () => fireEvent.click(screen.getByRole('button', { name: C.refre
 
 it.each([
   { at: 'apps/templates', path: '/deploy/templates', name: '模板', none: T.noMatch },
-  { at: 'apps/run-groups', path: '/deploy/run-groups', name: '运行组', none: T.groupNoMatch },
+  {
+    at: 'apps/templates/groups',
+    path: '/deploy/run-groups',
+    name: '组合模板',
+    none: T.groupNoMatch,
+  },
 ])('$name 列表：搜索分页在服务端，搜索时光标不丢，页码超出时回到最后一页', async (o) => {
   const { at, lastQuery } = mount(o.at + '?page=9')
   await waitFor(() => expect(at()).toBe(o.at + '?page=3'))
@@ -84,7 +89,7 @@ it.each([
 it('一行写清版本、部署次数和更新时间，窄屏时不显示最后更新人', async () => {
   stubTableWidth(NARROW_TABLE)
   mount('apps/templates')
-  expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', T.sourceLocal, '7']))
+  expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', '7']))
   expect(screen.queryByRole('columnheader', { name: V.by })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: C.tableSettings }))
   const columns = within(await screen.findByRole('list', { name: C.columnSettings }))
@@ -157,4 +162,23 @@ it('没有模板读取权限时不读列表', async () => {
   const { calls } = mount('apps/templates', { perms: [] })
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(calls).toEqual([])
+})
+
+it('同一个模板管理页按需加载三个页签，读取权限不显示编辑动作', async () => {
+  const { at, reads } = mount('apps/templates', {
+    routes: { '/deploy/components': { items: [], total: 0 } },
+  })
+  expect(await screen.findByRole('tab', { name: '部署模板', selected: true })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: T.add })).toBeNull()
+  expect(reads('/deploy/run-groups')).toBe(0)
+  expect(reads('/deploy/components')).toBe(0)
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '组合模板' }), { button: 0 })
+  expect(await screen.findByText('组合模板1')).toBeTruthy()
+  expect(at()).toBe('apps/templates/groups')
+  expect(screen.queryByRole('button', { name: T.addGroup })).toBeNull()
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '步骤组件' }), { button: 0 })
+  expect(await screen.findByRole('tab', { name: '步骤组件', selected: true })).toBeTruthy()
+  expect(at()).toBe('apps/templates/components')
+  await waitFor(() => expect(reads('/deploy/components')).toBe(1))
+  expect(reads('/deploy/run-groups')).toBe(1)
 })

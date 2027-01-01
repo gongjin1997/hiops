@@ -8,6 +8,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/httpx"
 )
 
@@ -72,7 +74,7 @@ func maskRevision(rev *ManifestRevision) {
 	if rev == nil {
 		return
 	}
-	docs, err := ValidateManifestYAML([]byte(rev.Content))
+	docs, err := version.ParseContainerManifest(rev.Content)
 	if err != nil {
 		rev.Content = secretMask
 		return
@@ -81,7 +83,7 @@ func maskRevision(rev *ManifestRevision) {
 		if kind, _, _ := docIdentity(doc, ""); kind != "Secret" {
 			continue
 		}
-		original, err := ParseMultiYAMLManifest([]byte(rev.Content))
+		original, err := kubeyaml.Parse([]byte(rev.Content))
 		rev.Content = secretMask
 		if err == nil {
 			if text, err := displayYAML(original); err == nil {

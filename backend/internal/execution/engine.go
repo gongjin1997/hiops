@@ -309,6 +309,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			continue
 		}
 		targets, err := exec.ExpandTargets(ctx, ExpandRequest{
+			RunKind:     req.Kind,
 			EnvID:       req.EnvID,
 			StepKey:     st.Key,
 			ServiceName: req.ServiceName,
@@ -325,7 +326,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		for _, target := range step.targets {
 			if target.ServiceName != "" && (target.Kind == TargetHost || target.Kind == TargetContainer) {
 				lockKeys = append(lockKeys, TargetLockKey{
-					EnvID: req.EnvID, ServiceName: target.ServiceName, TargetKey: target.Key,
+					ServiceName: target.ServiceName, TargetKey: target.Key,
 				})
 			}
 		}
@@ -338,7 +339,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	if err := LockRunTx(ctx, tx, req.EnvID, runID); err != nil {
 		return Run{}, err
 	}
-	if err := AcquireTargetLocksTx(ctx, tx, runID, req.Kind, lockKeys); err != nil {
+	if err := AcquireTargetLocksTx(ctx, tx, req.EnvID, runID, lockKeys); err != nil {
 		return Run{}, err
 	}
 

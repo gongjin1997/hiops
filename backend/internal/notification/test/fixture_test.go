@@ -67,7 +67,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		s.Envs.Close()
+
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})

@@ -21,7 +21,6 @@ function item(seq: number, fields: Partial<PlanItem> = {}): PlanItem {
     targetKind: 'host',
     targetKey: 'node-' + seq,
     action: 'upgrade',
-    deployMode: 'template',
     templateRef: 'template-name',
     replicas: 1,
     toVersion: 'product-version',
@@ -129,19 +128,19 @@ describe('冻结工程逐行查看计划快照', () => {
     expect(screen.queryByRole('columnheader', { name: '顺序' })).toBeNull()
     expect(screen.queryByText('gateway')).toBeNull()
     const first = expand(1)
-    expect(first.getByText('1 · M2')).toBeTruthy()
+    expect(first.getByText('1 · M2 核心')).toBeTruthy()
     expect(first.getByText('gateway')).toBeTruthy()
     expect(first.getByText('1.2.0')).toBeTruthy()
     expect(first.getByText(/^a+…a+$/)).toBeTruthy()
     expect(first.getByText('不适用')).toBeTruthy()
     const next = expand(2)
-    expect(next.getByText('2 · M2')).toBeTruthy()
+    expect(next.getByText('2 · M2 核心')).toBeTruthy()
     expect(next.getByText('sha256:abc')).toBeTruthy()
     expect(next.getByText('2.0')).toBeTruthy()
     expect(first.queryByText('2.0')).toBeNull()
   })
   it('容器区分同源摘要、不同摘要与单项缺失，不互相补值', () => {
-    const container = { deployMode: 'container', targetKind: 'container', templateRef: undefined }
+    const container = { targetKind: 'container', templateRef: undefined }
     preview([
       item(1, { ...container, artifactDigest: 'same', renderDigest: 'same' }),
       item(2, { ...container, artifactDigest: 'bundle', renderDigest: 'manifest' }),
@@ -160,24 +159,24 @@ describe('冻结工程逐行查看计划快照', () => {
     expect(field(third, '制品摘要')).toBe('未知')
     expect(field(third, '容器渲染摘要')).toBe('only')
   })
-  it('旧行、空白与明确不适用分开，模板引用、目标版本和总摘要不回填', () => {
+  it('空白与不适用分开，模板引用独立于模板版本，目标版本和总摘要不回填', () => {
     preview([
       item(1, { templateVersion: '  ', toVersion: 'line-version' }),
-      item(2, { deployMode: 'release', templateRef: undefined, toVersion: '' }),
+      item(2, { templateRef: undefined, toVersion: '' }),
       item(3, {
         targetKind: 'container',
-        deployMode: 'container',
         templateRef: undefined,
         artifactDigest: 'older',
       }),
     ])
-    const legacy = expand(1)
-    expect(field(legacy, '模板版本')).toBe('未知')
-    expect(field(legacy, '制品摘要')).toBe('未知')
-    expect(field(legacy, '产品版本')).toBe('line-version')
-    expect(field(legacy, '计划规格')).toBe('未知')
-    expect(field(legacy, '总配额')).toBe('未知')
-    expect(legacy.queryByText(/template-name|product-version|project-digest/)).toBeNull()
+    const blank = expand(1)
+    expect(field(blank, '模板版本')).toBe('未知')
+    expect(field(blank, '制品摘要')).toBe('未知')
+    expect(field(blank, '产品版本')).toBe('line-version')
+    expect(field(blank, '计划规格')).toBe('未知')
+    expect(field(blank, '总配额')).toBe('未知')
+    expect(field(blank, '模板引用')).toBe('template-name')
+    expect(blank.queryByText(/product-version|project-digest/)).toBeNull()
     const release = expand(2)
     expect(release.getAllByText('不适用')).toHaveLength(2)
     expect(field(release, '产品版本')).toBe('未知')

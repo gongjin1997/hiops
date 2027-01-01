@@ -3,18 +3,13 @@ package version
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
+	"iter"
 	"math"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -22,9 +17,11 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/deploy/kubeyaml"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/scriptread"
+	"hiops/internal/store"
 )
 
 var (
@@ -33,6 +30,19 @@ var (
 	// ParamPlaceholder matches a product parameter inside a template, manifest or check target.
 	ParamPlaceholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
+
+// 逐个核对模板和容器清单的参数，避免按文件内引用次数分配全部匹配记录。
+func parameterKeys(data []byte) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for remaining := data; ; {
+			m := ParamPlaceholder.FindSubmatchIndex(remaining)
+			if m == nil || !yield(string(remaining[m[2]:m[3]])) {
+				return
+			}
+			remaining = remaining[m[1]:]
+		}
+	}
+}
 
 // ExpandParams substitutes the original references exactly once. Values are
 // data, even if they contain another placeholder. Never return a partial target.
@@ -54,21 +64,6 @@ func ExpandParams(raw string, params map[string]string) (string, []string) {
 		return "", slices.Compact(missing)
 	}
 	return out, nil
-}
-
-var platformScriptRules = map[string]string{
-	"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,
-	"HIOPS_SERVICE":      `[^\x00]*`,
-	"HIOPS_VERSION":      `[^\x00]*`,
-	"HIOPS_FROM_VERSION": `[^\x00]*`,
-	"HIOPS_HOST":         `[^\x00]*`,
-	"HIOPS_ARTIFACT_DIR": `[^\x00]*`,
-}
-
-// IsPlatformScriptParam marks values supplied by the platform per target.
-func IsPlatformScriptParam(key string) bool {
-	_, ok := platformScriptRules[key]
-	return ok
 }
 
 // 导入默认值、现场保存和脚本登记共用同一组格式。节点按完整字符串匹配。
@@ -110,7 +105,7 @@ func (p ParamDefinition) ValueIssue(value string) string {
 			return rule.hint
 		}
 	case "jdbc":
-		if _, err := sqlstep.TargetDSN(value, "", ""); err != nil {
+		if _, err := dbconn.TargetDSN(value, "", ""); err != nil {
 			return rule.hint
 		}
 	}
@@ -165,15 +160,15 @@ func isParamIdentChar(b byte) bool {
 //   - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service,
 //     keeping required=true for keys referenced by sc.Content and making unreferenced keys optional so
 //     standalone template deployment neither fabricates nor leaks unrelated credentials;
-//   - Always adds the 6 platform fixed environment variables (B01).
+//   - Always adds the platform environment variables.
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
-	rules := maps.Clone(platformScriptRules)
-	visible := serviceParameters(params, sc.Service)
+	rules := scriptread.PlatformRules()
+	visible := serviceParameters(params, sc.Service, "host")
 
 	if len(sc.Params) > 0 {
 		for _, k := range sc.Params {
 			k = strings.TrimSpace(k)
-			if IsPlatformScriptParam(k) || !agentproto.ValidScriptParamName(k) {
+			if scriptread.IsPlatformParam(k) || !agentproto.ValidScriptParamName(k) {
 				continue
 			}
 			if def, ok := visible[k]; ok {
@@ -186,29 +181,24 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 	}
 
 	for k, def := range visible {
-		if IsPlatformScriptParam(k) || !agentproto.ValidScriptParamName(k) {
+		if scriptread.IsPlatformParam(k) || !agentproto.ValidScriptParamName(k) {
 			continue
 		}
-		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
+		used := ScriptReferencesParam(sc.Type, sc.Content, k)
+		if sc.Action == "prepare" && !used {
+			continue
+		}
+		required := def.Required && used
 		rules[k] = def.scriptRule(required)
 	}
 	return rules
-}
-
-// BuiltinPlanningParams are auto-generated from site planning / runtime context
-// and therefore do not require manual parameter declarations in Manifest v2.
-var BuiltinPlanningParams = map[string]bool{
-	"limit":       true,
-	"targetHosts": true,
-	"hosts":       true,
-	"env":         true,
 }
 
 // ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor
 // 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
 // optional Ed25519 signature (Decision D3 & D4).
 func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
-	if len(raw) == 0 || len(raw) > 8<<20 {
+	if len(raw) == 0 || len(raw) > maxVersionFileBytes {
 		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
 	var m ManifestV2
@@ -237,9 +227,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	if !versionStrPattern.MatchString(m.Version) {
 		return ManifestV2{}, "", false, httpx.Rejection("清单版本号 version 格式无效")
 	}
-	if len(m.Artifactory) == 0 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单 artifactory 不能为空")
-	}
 	if len(m.Services) == 0 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单 services 不能为空")
 	}
@@ -250,7 +237,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		a.ID = strings.TrimSpace(a.ID)
 		a.Type = strings.ToLower(strings.TrimSpace(a.Type))
 		a.ServiceName = strings.TrimSpace(a.ServiceName)
-		a.Path = strings.TrimSpace(a.Path)
 		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 		if a.ID == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
@@ -258,7 +244,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if strings.ContainsAny(a.ID, "/\\\x00") {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
-		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
+		if !kitPath(a.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
@@ -266,7 +252,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 
-	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
+	// Check the database names referenced by services.
 	connByName := make(map[string]bool, len(m.Connections))
 	for i := range m.Connections {
 		c := &m.Connections[i]
@@ -275,9 +261,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Type == "" {
 			c.Type = "postgres"
 		}
-		c.URLParam = strings.TrimSpace(c.URLParam)
-		c.UserParam = strings.TrimSpace(c.UserParam)
-		c.PasswordParam = strings.TrimSpace(c.PasswordParam)
 		if c.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
 		}
@@ -287,21 +270,30 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Type != "postgres" {
 			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
 		}
-		if c.URLParam == "" && (!dbconn.ValidName(c.Name) || c.UserParam != "" || c.PasswordParam != "") {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
+		if !dbconn.ValidName(c.Name) {
+			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效的数据库连接名称", c.Name)
 		}
 		connByName[c.Name] = true
 	}
 
 	// Validate services and DAG dependencies (Decision D4).
-	templateRefs := make(map[string]bool)
+	installs := map[string]bool{}
+	for _, sc := range m.Scripts {
+		if manifestScriptAction(sc.Action) == "install" {
+			installs[strings.TrimSpace(sc.Service)] = true
+		}
+	}
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
-		s.SQLFile = strings.TrimSpace(s.SQLFile)
-		s.SQLRollbackFile = strings.TrimSpace(s.SQLRollbackFile)
-		s.ContainerManifest = strings.TrimSpace(s.ContainerManifest)
 		s.Connection = strings.TrimSpace(s.Connection)
+		s.SQLVersion = strings.TrimSpace(s.SQLVersion)
+		if s.SQLFile != "" && s.SQLVersion == "" {
+			s.SQLVersion = m.Version
+		}
+		if s.SQLFile == "" && (s.SQLRollbackFile != "" || s.SQLVersion != "") {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 只有声明 sqlFile 后才能指定 SQL 版本和回退文件", s.Name)
+		}
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
@@ -322,20 +314,28 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			s.Tier = "M3"
 		}
 		if s.DeployMode == "" {
-			s.DeployMode = "template"
-		}
-		if s.DeployMode == "template" && s.TemplateRef != "" {
-			if templateRefs[s.TemplateRef] {
-				return ManifestV2{}, "", false, httpx.Rejection("不同服务的模板参数作用域独立，请为各服务指定不同的 templateRef")
+			switch {
+			case s.SQLFile != "":
+				s.DeployMode = "database"
+			case s.ContainerManifest != "" && (s.TemplateRef != "" || installs[s.Name]):
+				s.DeployMode = "dual"
+			case s.ContainerManifest != "":
+				s.DeployMode = "container"
+			default:
+				s.DeployMode = "host"
 			}
-			templateRefs[s.TemplateRef] = true
 		}
-		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
+		for j := range s.Checks {
+			if err := s.Checks[j].normalize(s.DeployMode); err != nil {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的第 %d 项检查无效，%s", s.Name, j+1, err))
+			}
 		}
-		if cm := strings.TrimSpace(s.ContainerManifest); cm != "" {
-			if strings.ContainsAny(cm, "\r\n\x00\\") || strings.Contains(cm, "apiVersion:") || strings.Contains(cm, "..") {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 containerManifest 必须是版本包内的相对文件路径，不支持直接内联 YAML", s.Name))
+		if s.TemplateRef != "" && !s.Supports("host") && !s.Supports("database") {
+			return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
+		}
+		for _, ref := range s.files() {
+			if ref.path != "" && !kitPath(ref.path) {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 必须是版本包内的相对文件路径", s.Name, ref.kind))
 			}
 		}
 		if s.DefaultReplicas <= 0 {
@@ -380,7 +380,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if !sha256HexPattern.MatchString(sc.SHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
 		}
-		if sc.Path == "" || strings.Contains(sc.Path, "..") || strings.ContainsAny(sc.Path, "\x00\\") {
+		if !kitPath(sc.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
 		}
 	}
@@ -389,10 +389,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, err
 	}
 
-	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
+	// 模板内联脚本随制品一起校验。其余主机服务必须直接声明安装脚本。
 	var undeployable []string
 	for _, svc := range m.Services {
-		if err := svc.CheckDeployment(svcActionSeen[serviceAction{svc.Name, "install"}] != ""); err != nil {
+		if err := svc.CheckDeployment(svc.TemplateRef != "" || svcActionSeen[serviceAction{svc.Name, "install"}] != ""); err != nil {
 			undeployable = append(undeployable, err.Error())
 		}
 	}
@@ -400,8 +400,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
 	}
 
-	sum := sha256.Sum256(raw)
-	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+	return m, store.SHA256Hex(raw), signedVerified, nil
 }
 
 func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error {
@@ -419,11 +418,11 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	}
 	// 环境和不同服务可各自定义同名参数。先核对归属，再用于模板和脚本。
 	type paramKey struct{ service, key string }
-	defined := make(map[paramKey]bool, len(m.Parameters))
+	defined := make(map[paramKey]string, len(m.Parameters))
 	for i := range m.Parameters {
 		p := &m.Parameters[i]
 		p.Key = strings.TrimSpace(p.Key)
-		if IsPlatformScriptParam(p.Key) || !agentproto.ValidScriptParamName(p.Key) {
+		if scriptread.IsPlatformParam(p.Key) || !agentproto.ValidScriptParamName(p.Key) {
 			recordBadKey(p.Key)
 			continue
 		}
@@ -442,18 +441,25 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 		default:
 			return httpx.Rejection("参数 " + p.Key + " 的 scope 只能是 environment 或 service")
 		}
+		p.TargetKind = strings.TrimSpace(p.TargetKind)
+		if p.TargetKind != "" && (p.Scope != "service" || services[p.Service].DeployMode != "dual" || p.TargetKind != "host" && p.TargetKind != "container") {
+			return httpx.Rejection("参数 " + p.Key + " 仅双模式服务可指定 targetKind 为 host 或 container")
+		}
 		if issue := p.ValueIssue(p.DefaultValue); issue != "" {
 			return httpx.Rejection("参数 " + p.Key + " " + issue)
 		}
 		id := paramKey{p.Service, p.Key}
-		if defined[id] {
+		if _, exists := defined[id]; exists {
 			return httpx.Rejection("参数 " + p.Key + " 在同一范围内重复定义")
 		}
-		defined[id] = true
+		defined[id] = p.TargetKind
 	}
 	for i := range m.Scripts {
 		for j := range m.Scripts[i].Params {
 			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
+			if key := m.Scripts[i].Params[j]; defined[paramKey{m.Scripts[i].Service, key}] == "container" {
+				return httpx.Rejection("主机脚本不能引用容器专用参数 " + key)
+			}
 			if !agentproto.ValidScriptParamName(m.Scripts[i].Params[j]) {
 				recordBadKey(m.Scripts[i].Params[j])
 			}
@@ -484,7 +490,12 @@ func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (Deploym
 	for i := range services {
 		svc := &services[i]
 		byService[svc.Name] = svc
-		stages := svc.DeployMode != "none" && svc.DeployMode != "container" && svc.SQLFile == "" && svc.ContainerManifest == ""
+		if svc.TemplateRef != "" {
+			if _, ok := files["art-"+svc.TemplateRef]; !ok {
+				return DeploymentIndex{}, httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
+			}
+		}
+		stages := svc.Supports("host")
 		seen := make(map[string]bool, len(svc.ArtifactRefs))
 		for _, ref := range svc.ArtifactRefs {
 			filename, ok := files[ref]
@@ -533,7 +544,7 @@ func PlanScriptAction(action string) string {
 }
 
 // ScriptForPlan 只读已就绪版本。versionBatch.scripts 按服务名字节序加载，
-// 定位到服务后最多核对四种动作。只有升级和回滚允许借用安装脚本。
+// 忽略模板准备步骤。只有升级和回滚允许借用安装脚本。
 func (pv ProductVersion) ScriptForPlan(service, action string) *ScriptEntry {
 	want := PlanScriptAction(action)
 	if want == "" || service == "" {
@@ -564,39 +575,49 @@ func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
 		f := fields.List()[0]
 		return fmt.Errorf("服务 %s 的 failurePolicy.%s 无效，%s", svc.Name, strings.TrimPrefix(f.Field, "policy."), f.Message)
 	}
-	mode := strings.TrimSpace(svc.DeployMode)
-	if mode == "none" {
+	switch svc.DeployMode {
+	case "none":
 		return nil
+	case "host", "database", "container", "dual":
+	default:
+		return fmt.Errorf("服务 %s 的部署方式 %q 无效", svc.Name, svc.DeployMode)
 	}
-	if mode == "container" || strings.TrimSpace(svc.ContainerManifest) != "" {
-		if strings.TrimSpace(svc.ContainerManifest) == "" {
-			return fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单（containerManifest）", svc.Name)
+	if svc.Supports("container") != (svc.ContainerManifest != "") {
+		return fmt.Errorf("服务 %s 的部署方式与容器清单不匹配，请核对 containerManifest", svc.Name)
+	}
+	if svc.Supports("database") != (svc.SQLFile != "") {
+		return fmt.Errorf("服务 %s 的部署方式与 SQL 文件不匹配，请为数据库单独声明服务", svc.Name)
+	}
+	if svc.Supports("database") && svc.DeployTimeoutSeconds > 86400 {
+		return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
+	}
+	if svc.Supports("host") {
+		if !hasInstall {
+			return fmt.Errorf("服务 %s 没有可执行的部署方式，请提供安装脚本或产品模板", svc.Name)
 		}
-		return nil
-	}
-	if strings.TrimSpace(svc.SQLFile) != "" {
-		if svc.DeployTimeoutSeconds > 86400 {
-			return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
-		}
-		return nil
-	}
-	if hasInstall {
 		if svc.DeployTimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
 			return fmt.Errorf("服务 %s 的节点作业超时不能超过 %d 秒", svc.Name, agentproto.MaxOperationTimeoutSeconds)
 		}
-		return nil
 	}
-	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
+	return nil
 }
 
-// RegisteredName distinguishes name-only D26 entries from existing B15
-// parameter declarations. Never silently replace a parameter-bound target.
-func (c ConnectionSpec) RegisteredName() string {
-	if c.URLParam != "" {
-		return ""
+// TargetKind 把产品支持的交付物与当前环境的选择合成一个目标。双模式默认选主机。
+func (svc ServiceSpec) TargetKind(choice string) string {
+	switch svc.DeployMode {
+	case "none":
+		return "external"
+	case "dual":
+		if choice == "container" {
+			return "container"
+		}
+		return "host"
+	default:
+		return svc.DeployMode
 	}
-	return c.Name
 }
+
+func (svc ServiceSpec) Supports(kind string) bool { return svc.TargetKind(kind) == kind }
 
 // ResolveServiceConnection 只使用服务点名的连接。
 func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
@@ -628,45 +649,10 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 	return ed25519.Verify(pub, payload, sig)
 }
 
-// Only the owning import can publish this directory. On failure the owner
-// removes the entire stage, including any interrupted file.
-func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
-	rel := filepath.FromSlash(strings.TrimPrefix(a.Path, "/"))
-	f, err := src.Open(rel)
-	if err != nil {
-		return fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
+// ParseContainerManifest 检查代入参数前的结构，原文件与摘要始终按未代入的内容保存。
+func ParseContainerManifest(raw string) ([]map[string]any, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("容器清单内容不能为空")
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("源制品 %s 不是常规文件", a.Path)
-	}
-	if info.Size() > 10<<30 {
-		return httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
-	}
-
-	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	hash := sha256.New()
-	n, copyErr := io.CopyBuffer(io.MultiWriter(out, hash), io.LimitReader(f, info.Size()+1), buf)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n != info.Size() {
-		return fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
-	}
-	if got := hex.EncodeToString(hash.Sum(nil)); got != a.ChecksumSHA256 {
-		return fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", a.Path, a.ChecksumSHA256, got)
-	}
-	a.Size, a.Transferred = n, true
-	return nil
+	return kubeyaml.Parse([]byte(ParamPlaceholder.ReplaceAllString(raw, "hiops-param-placeholder")))
 }

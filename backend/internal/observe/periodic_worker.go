@@ -27,7 +27,7 @@ func ProduceDuePeriodicChecks(ctx context.Context, db *sql.DB) error {
 
 // ExecutePeriodicCheckTask executes one claimed periodic service check task.
 // Platform checks commit run results, metrics, atomic failure counts, incidents,
-// and task completion in the same transaction; node checks execute via NodeCheckRunner.
+// and task completion in the same transaction; node checks execute via RunNodeCheck.
 func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.Task) error {
 	var payload periodicCheckPayload
 	if err := json.Unmarshal(task.Payload, &payload); err != nil || strings.TrimSpace(payload.CheckID) == "" {
@@ -45,10 +45,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 	}
 
 	if def.Executor == ExecutorNode {
-		if s.NodeCheckRunner == nil {
-			return task.Fail(ctx, s.DB, errors.New("节点侧检查执行器未启用"))
-		}
-		if _, err := s.NodeCheckRunner(ctx, task.Env, "scheduler", def, def.Config.TargetHosts, TriggerPeriodic, "periodic"); err != nil {
+		if _, err := s.RunNodeCheck(ctx, def, NodeCheckOptions{Actor: "scheduler", TriggerType: TriggerPeriodic, TriggerRef: "periodic"}); err != nil {
 			return err
 		}
 		return task.Complete(ctx, s.DB)

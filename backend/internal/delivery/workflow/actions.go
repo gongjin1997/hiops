@@ -32,23 +32,15 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		}
 	}
 	switch action {
-	case "", "replan":
-		read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
-		read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
-		if !body.Bad("forceReinstallServices") {
-			for _, name := range req.ForceReinstall {
-				if !validReinstallName(name) {
-					body.Reject("forceReinstallServices", invalidReinstallName)
-					break
-				}
-			}
-		}
-	case "start", "retry":
+	case "start", "retry", "verify":
 		req.ExpectedExecutionRevision = text("expectedExecutionRevision", "执行范围版本")
 		if body.Has("expectedExecutionRevision") && !body.Bad("expectedExecutionRevision") && !validSHA256(req.ExpectedExecutionRevision) {
 			body.Reject("expectedExecutionRevision", "请原样传回工程详情中的执行范围版本")
 		}
 		req.ConfirmEnvironment = text("confirmEnvironment", "生产环境名称")
+		if action == "verify" {
+			break
+		}
 		read("overallTimeoutSeconds", "整体超时秒数须为整数", &req.OverallTimeoutSeconds)
 		read("batchSize", "每批主机数须为整数", &req.BatchSize)
 		read("maxConcurrency", "最大并发数须为整数", &req.MaxConcurrency)
@@ -56,8 +48,6 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		if action == "retry" {
 			read("useLatestParams", "使用最新现场参数须为布尔值", &req.UseLatestParams)
 		}
-	case "next":
-		req.StepKey = text("stepKey", "步骤键")
 	case "stop":
 		reason()
 	case "abandon":
@@ -85,18 +75,18 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 			body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
 		}
 		if action == "reconcile" || action == "confirm-succeeded" || action == "abandon-item" {
-			req.ExpectedTransferTargetID = text("expectedTransferTargetId", "分发目标编号")
-			read("expectedTransferAttemptCount", "分发尝试次数须为非负整数", &req.ExpectedTransferAttemptCount)
-			if body.Has("expectedTransferTargetId") || body.Has("expectedTransferAttemptCount") {
-				if !body.Bad("expectedTransferTargetId") && req.ExpectedTransferTargetID == "" {
-					body.Reject("expectedTransferTargetId", "须指定分发目标编号")
+			req.ExpectedPrerequisiteTargetID = text("expectedPrerequisiteTargetId", "前置步骤目标编号")
+			read("expectedPrerequisiteAttemptCount", "前置步骤尝试次数须为非负整数", &req.ExpectedPrerequisiteAttemptCount)
+			if body.Has("expectedPrerequisiteTargetId") || body.Has("expectedPrerequisiteAttemptCount") {
+				if !body.Bad("expectedPrerequisiteTargetId") && req.ExpectedPrerequisiteTargetID == "" {
+					body.Reject("expectedPrerequisiteTargetId", "须指定前置步骤目标编号")
 				}
-				if !body.Bad("expectedTransferAttemptCount") && (req.ExpectedTransferAttemptCount == nil || *req.ExpectedTransferAttemptCount < 0) {
-					body.Reject("expectedTransferAttemptCount", "须指定非负整数的分发尝试次数")
+				if !body.Bad("expectedPrerequisiteAttemptCount") && (req.ExpectedPrerequisiteAttemptCount == nil || *req.ExpectedPrerequisiteAttemptCount < 0) {
+					body.Reject("expectedPrerequisiteAttemptCount", "须指定非负整数的前置步骤尝试次数")
 				}
 			}
 		}
-	case "verify", "accept":
+	case "accept":
 		// No options.
 	default:
 		httpx.Fail(w, http.StatusNotFound, "接口不存在")

@@ -17,7 +17,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/library"
+	"hiops/internal/environment/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/schema"
@@ -57,9 +57,6 @@ func PostgresDSN(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := DropEnvironmentSchemas(admin, name); err != nil {
-			t.Error(err)
-		}
 		if _, err := admin.Exec("DROP SCHEMA " + name + " CASCADE"); err != nil {
 			t.Error(err)
 		}
@@ -98,28 +95,48 @@ func open(t testing.TB, dsn string) *sql.DB {
 	return db
 }
 
-// Environment is Platform with one environment, "main". Its connections see
-// the tables of that environment and the platform tables, as at run time.
+// Environment 初始化只有 main 的测试现场。
 func Environment(t testing.TB) *sql.DB {
 	t.Helper()
-	return AddEnvironment(t, Platform(t), "main")
+	db := Platform(t)
+	AddEnvironment(t, db, "main")
+	return db
 }
 
-// AddEnvironment registers the environment id on a Platform database and
-// returns a pool on its tables.
-func AddEnvironment(t testing.TB, platform *sql.DB, id string) *sql.DB {
+// AddEnvironment registers an environment on the same database.
+func AddEnvironment(t testing.TB, db *sql.DB, id string) {
 	t.Helper()
-	var base string
-	if err := platform.QueryRow("SELECT current_schema()").Scan(&base); err != nil {
+	if _, err := db.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 		t.Fatal(err)
 	}
-	InTx(t, platform, func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
-			return err
+}
+
+// RequireForeignKeyViolation 尝试写入不匹配的引用并回滚，避免一次意外成功改变下一条用例的数据。
+func RequireForeignKeyViolation(t testing.TB, db *sql.DB, query string) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(t.Context(), query)
+	var pg *pq.Error
+	if !errors.As(err, &pg) || pg.Code != "23503" {
+		t.Fatalf("expected foreign key violation for %s, got %v", query, err)
+	}
+}
+
+// ExecEnv 用同一环境编号 $1 在事务中准备多条测试数据。
+func ExecEnv(t testing.TB, db *sql.DB, env string, statements ...string) {
+	t.Helper()
+	InTx(t, db, func(tx *sql.Tx) error {
+		for _, stmt := range statements {
+			if _, err := tx.ExecContext(t.Context(), stmt, env); err != nil {
+				return err
+			}
 		}
-		return schema.CreateEnvironment(t.Context(), tx, id)
+		return nil
 	})
-	return open(t, withSearchPath(t, os.Getenv(DatabaseEnv), store.EnvironmentNamespace(base, id)+","+base))
 }
 
 // WaitBlockedWriter waits for a competing request to be blocked by this transaction.
@@ -145,15 +162,7 @@ func WaitBlockedWriter(ctx context.Context, tx *sql.Tx, done <-chan struct{}) er
 // InTx commits a test fixture in one transaction or fails the test.
 func InTx(t testing.TB, db *sql.DB, action func(*sql.Tx) error) {
 	t.Helper()
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := action(tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
+	if err := store.Write(t.Context(), db, action); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -193,60 +202,21 @@ func addAccount(t testing.TB, db *sql.DB, id string, admin bool) {
 	}
 }
 
-// DropEnvironmentSchemas drops the environment schemas registered in the
-// env_storages table of the test schema name. app.New and every created
-// environment add one beside the test schema, so dropping only the test
-// schema leaves them behind: the database grows by tens of megabytes per
-// test and later tests in it get slower. Call it before dropping schema.
-func DropEnvironmentSchemas(admin *sql.DB, name string) error {
-	rows, err := admin.Query(`SELECT namespace FROM ` + pq.QuoteIdentifier(name) + `.env_storages`)
-	var pqErr *pq.Error
-	if errors.As(err, &pqErr) && (pqErr.Code == "42P01" || pqErr.Code == "3F000") {
-		return nil // the test never created the control tables
-	}
-	if err != nil {
-		return err
-	}
-	var namespaces []string
-	for rows.Next() {
-		var ns string
-		if err := rows.Scan(&ns); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if strings.HasPrefix(ns, "env_") || strings.Contains(ns, "_env_") {
-			namespaces = append(namespaces, ns)
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, ns := range namespaces {
-		if _, err := admin.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(ns) + " CASCADE"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // SeedHost 直接在环境的主机台账里登记一台使用中的主机，返回编号。
-func SeedHost(t testing.TB, db *sql.DB, name, address string) string {
+func SeedHost(t testing.TB, db *sql.DB, env, name, address string) string {
 	t.Helper()
 	id := store.UID()
-	if _, err := db.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES($1,$2,$3,'active')`, id, name, address); err != nil {
+	if _, err := db.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES($1,$2,$3,$4,'active')`, env, id, name, address); err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
-// SaveDeliveryFile puts a file into the delivery library of the environment db belongs to.
-func SaveDeliveryFile(t testing.TB, db *sql.DB, key, content string) {
+// SaveDeliveryFile writes one file to an environment.
+func SaveDeliveryFile(t testing.TB, db *sql.DB, env, key, content string) {
 	t.Helper()
 	InTx(t, db, func(tx *sql.Tx) error {
-		return library.Save(t.Context(), tx, "test", key, strings.NewReader(content), int64(len(content)))
+		return library.Save(t.Context(), tx, env, "test", key, strings.NewReader(content), int64(len(content)))
 	})
 }
 
@@ -268,4 +238,19 @@ func SkipWrite(t *testing.T, db *sql.DB, event, table string, predicates ...stri
 			t.Fatal(err)
 		}
 	}
+}
+
+// StateDigest compares all rows, including other environments, before and after a rejected change.
+// Table names and optional WHERE clauses are constants supplied by the test.
+func StateDigest(t testing.TB, db *sql.DB, tables ...string) string {
+	t.Helper()
+	var result strings.Builder
+	for _, table := range tables {
+		var digest string
+		if err := db.QueryRowContext(t.Context(), `SELECT md5(coalesce(string_agg(row_to_json(r)::text,',' ORDER BY row_to_json(r)::text),'')) FROM (SELECT * FROM `+table+`) r`).Scan(&digest); err != nil {
+			t.Fatal(table, err)
+		}
+		result.WriteString(digest)
+	}
+	return result.String()
 }

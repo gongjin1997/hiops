@@ -29,7 +29,7 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
 	// A fresh site may configure resources before filling any product parameters.
@@ -155,16 +155,19 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
-	// Save plan with one nonexistent ghost host and before approving scripts -> precheck MUST fail!
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
+	// All services have targets. Only the ghost host should fail the node check.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
 			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name, "ghost-offline-host"}, "replicas": 2, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[2].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},

@@ -106,12 +106,11 @@ func TestPlatformAPIAdmissionAndExecution(t *testing.T) {
 				if json.Unmarshal(g, &group) != nil || group.ID == "" {
 					t.Fatal("group creation failed")
 				}
-				path = "deploy/run-groups/" + group.ID + "/execute"
-				invokeAPI(t, mux, "POST", path, apiMap{"confirmEnvironment": "wrong"}, 422)
+				invokeAPI(t, mux, "POST", path, apiMap{"templateKind": "group", "templateId": group.ID, "confirmEnvironment": "wrong"}, 422)
 				if f.sends.Load() != 0 || f.runs() != 0 {
 					t.Fatal("group bypassed environment confirmation")
 				}
-				request = apiMap{"confirmEnvironment": apiEnv}
+				request = apiMap{"templateKind": "group", "templateId": group.ID, "confirmEnvironment": apiEnv}
 				wantStep = "m1:invoke"
 			}
 			raw = invokeAPI(t, mux, "POST", path, request, 202)
@@ -169,16 +168,15 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 			f.exec(`UPDATE iam_users SET account_status='disabled'`)
 		}},
 		{"token-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`UPDATE iam_tokens SET revoked_at=now()`) }},
-		{"wrong-namespace", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`UPDATE env_storages SET namespace=namespace||'x'`)
-			f.t.Cleanup(func() { f.exec(`UPDATE env_storages SET namespace=rtrim(namespace,'x')`) })
+		{"deleted-environment", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE env_environments SET deleted_at=now() WHERE id=$1`, apiEnv)
 		}},
 		{"new-production-name", func(f *apiFixture, _ *execution.DispatchRequest) {
 			f.exec(`UPDATE env_environments SET environment_class='production',name='changed'`)
 		}},
 		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`DELETE FROM env_api_call_rules`) }},
 		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type) VALUES('replacement','longer',$1,'none')`, apiBase+"/submit")
+			f.exec(`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type) VALUES('lab','replacement','longer',$1,'none')`, apiBase+"/submit")
 		}},
 		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.changeRule() }},
 		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) {
@@ -582,7 +580,7 @@ func TestPlatformAPIGroupPolicy(t *testing.T) {
 		t.Fatal("missing group")
 	}
 	f.setLevel(perm.LevelRead)
-	body := invokeAPI(t, mux, "POST", "deploy/run-groups/"+group.ID+"/execute", apiMap{}, 422)
+	body := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateKind": "group", "templateId": group.ID}, 422)
 	if !bytes.Contains(body, []byte("members[0].steps[0].config.apiUrl")) || bytes.Contains(body, []byte(testMarker)) {
 		t.Fatal("group authorization field mismatch")
 	}
@@ -719,7 +717,7 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	if json.Unmarshal(rawRG, &rg) != nil || rg.ID == "" {
 		t.Fatal("decode run group failed")
 	}
-	rawExec := invokeAPI(t, mux, "POST", "deploy/run-groups/"+rg.ID+"/execute", apiMap{
+	rawExec := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateKind": "group", "templateId": rg.ID,
 		"parameters": apiMap{"envTag": "staging-x", "deploySecret": secretVal},
 	}, 202)
 	var rgStack api.StackRecord

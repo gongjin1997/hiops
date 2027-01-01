@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import tarfile
 import stat
 import subprocess
 import sys
@@ -25,7 +26,7 @@ import verify_restore_versions as vrv  # noqa: E402
 
 class CiE2EScriptTest(unittest.TestCase):
     def test_bash_syntax_valid(self):
-        for name in ("ci-e2e", "verify", "package", "check-platform-upgrade"):
+        for name in ("ci-e2e", "verify", "local", "package", "check-platform-upgrade"):
             proc = subprocess.run(
                 ["bash", "-n", str(SCRIPTS_DIR / name)],
                 capture_output=True,
@@ -33,6 +34,22 @@ class CiE2EScriptTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
+
+    def test_local_requires_an_existing_source_and_never_follows_a_default_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            docker = state / "docker"
+            docker.write_text("#!/bin/sh\nexit 1\n")
+            docker.chmod(0o700)
+            env = {"PATH": tmp + os.pathsep + os.environ["PATH"], "HIOPS_STATE_DIR": tmp}
+            for source, message in ((str(state / "missing"), "HIOPS_DELIVERY_KIT_ROOT"), ("", "符号链接")):
+                if not source:
+                    (state / "delivery-source").symlink_to(state)
+                proc = subprocess.run([SCRIPTS_DIR / "local", "start"], capture_output=True, text=True,
+                                      env=dict(env, HIOPS_DELIVERY_KIT_ROOT=source))
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn(message, proc.stderr)
+            self.assertFalse((state / "missing").exists())
 
     def test_package_version_and_existing_outputs_are_checked_before_build(self):
         package = str(SCRIPTS_DIR / "package")
@@ -49,12 +66,67 @@ class CiE2EScriptTest(unittest.TestCase):
             self.assertEqual(subprocess.run([package, str(target), "99.0.1"], capture_output=True, timeout=5).returncode, 2)
             manifest = out / "release.json"
             manifest.write_text("existing")
-            for version in ("99.0.1", "99.0.1.0", "999.999.999.999"):
-                proc = subprocess.run([package, d, version], capture_output=True, text=True, timeout=5)
+            env["candidate"] = "9.9.9.9"
+            for version, release in (("99.0.1", "99.0.1.0"), ("0.1.2.3", "0.1.2.3"), ("999.999.999.999", "999.999.999.999")):
+                proc = subprocess.run([package, d, version], env=env, capture_output=True, text=True, timeout=5)
                 self.assertEqual(proc.returncode, 1)
                 self.assertIn("拒绝覆盖", proc.stderr)
+                self.assertIn(f"清单版本 {release}", proc.stdout)
             self.assertEqual(manifest.read_text(), "existing")
             self.assertEqual(list(out.iterdir()), [manifest])
+
+    def test_package_from_linked_worktree_has_committed_revision_and_manifest(self):
+        # 最小 Go 工程真实交叉编译，前端用空任务，检查交付清单和文档随包分发。
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src, tree, out = (root / name for name in ("src", "tree", "out"))
+
+            def write(file, data):
+                path = src / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data)
+                return path
+
+            write("scripts/package", (SCRIPTS_DIR / "package").read_text()).chmod(0o700)
+            for name in ("local", "backup", "restore", "restore-host-content", "content-queries.sh"):
+                write("scripts/" + name, name)
+            for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
+                write("docs/" + name + ".md", name)
+            write("docs/发行包使用.md", "[交付清单](交付清单格式.md)")
+            write("backend/go.mod", "module hiops\n\ngo 1.26.0\n")
+            write("backend/internal/httpx/info.go", "package httpx\nvar BuildTime, BuildVersion string\n")
+            write("backend/tools/genapitypes/main.go", 'package main\nimport "fmt"\nfunc main(){fmt.Println("{}")}')
+            for name in ("hiops", "hiops-agent", "hiops-upgrader"):
+                write("backend/cmd/" + name + "/main.go", '''package main
+import ("fmt"; "hiops/internal/httpx")
+func main(){
+    fmt.Println("程序版本:", httpx.BuildVersion)
+    fmt.Println("构建时间:", httpx.BuildTime)
+    fmt.Println("数据库结构版本: v1")
+    fmt.Println("  --config file")
+}''')
+            write("npm", "#!/bin/sh\nexit 0\n").chmod(0o700)
+            git = ["git", "-C", src]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=test", "-c", "user.email=test@example.org",
+                                  "commit", "-qm", "fixture", "--no-gpg-sign"], check=True)
+            subprocess.run(git + ["worktree", "add", "-q", "--detach", tree], check=True)
+            commit = subprocess.check_output(git + ["rev-parse", "HEAD"]).strip()
+            env = dict(os.environ, PATH=str(src) + os.pathsep + os.environ["PATH"], candidate="9.9.9.9")
+            proc = subprocess.run([tree / "scripts/package", out, "1.2.3"], cwd=tree, env=env,
+                                  text=True, capture_output=True, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            manifest = json.loads((out / "release.json").read_bytes())
+            self.assertEqual(manifest["version"], "1.2.3.0")
+            archive = out / "hiops-1.2.3-linux-amd64.tar.gz"
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), manifest["sha256"])
+            with tarfile.open(archive) as bundle:
+                self.assertEqual(bundle.extractfile("hiops/REVISION").read().strip(), commit)
+                self.assertEqual(bundle.extractfile("hiops/docs/交付清单格式.md").read().decode(), "交付清单格式")
+                self.assertIn("(docs/交付清单格式.md)", bundle.extractfile("hiops/README.md").read().decode())
+                binary = bundle.extractfile("hiops/bin/hiops").read()
+                self.assertEqual(hashlib.sha256(binary).hexdigest(), manifest["binarySha256"])
 
     def test_platform_upgrade_rejects_untrusted_digest_before_startup(self):
         with tempfile.TemporaryDirectory() as d:
@@ -132,12 +204,13 @@ class CiE2EScriptTest(unittest.TestCase):
         self.assertLess(idx_environment, idx_recovery)
         self.assertLess(idx_recovery, idx_rollout)
 
-    def test_check_new_console_tracks_split_menus_and_submenus(self):
+    def test_new_console_tracks_library_and_schedule_tabs(self):
         src = (SCRIPTS_DIR / "check-new-console.cjs").read_text(encoding="utf-8")
-        self.assertIn('leaf("rungroups", "运行分组"', src)
-        self.assertIn('apiPath: "run-groups", route: "run-groups"', src)
+        self.assertIn('tabPage("deploy.templates", "groups", "组合模板"', src)
+        self.assertIn('tabPage("deploy.templates", "components", "步骤组件"', src)
+        self.assertIn('tabPage("deploy.workflows", "schedules", "定时任务"', src)
         self.assertIn('leaf("upstreams", "上游服务"', src)
-        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量")', src)
+        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 38, "二级菜单数量")', src)
 
     def test_console_paths_follow_current_routes_without_changing_menu_keys(self):
         # No running server or Playwright needed. Read the independent browser expectations.
@@ -147,18 +220,23 @@ class CiE2EScriptTest(unittest.TestCase):
         ], cwd=SCRIPTS_DIR, text=True)
         menus = json.loads(raw)
         expected = {
-            "delivery.catalog": "delivery/service-catalog",
+            "delivery.versions": "delivery/versions",
             "config.masterdata": "config/master-data", "config.dictionaries": "config/dictionary",
             "ops.command": "ops/commands", "ops.records": "ops/runs", "ops.software": "ops/packages",
             "system.menus": "navigation", "system.oplogs": "operation-log",
         }
         children = {c["key"]: c for m in menus for c in m.get("children", [])}
         self.assertEqual(len(menus), 10)
-        self.assertEqual(len(children), 44)
+        self.assertEqual(len(children), 38)
+        self.assertEqual([k for k in children if k.startswith("deploy.")],
+                         ["deploy.templates", "deploy.workflows", "deploy.records"])
         for key, segment in expected.items():
             root = "/console/admin/" if key.startswith("system.") else "/console/env/test/"
             self.assertEqual(children[key]["path"], root + segment, key)
             self.assertEqual(children[key]["href"], root + segment, key)
+        self.assertNotIn("delivery.catalog", children)
+        self.assertEqual([k for k in children if k.startswith("delivery.")],
+                         ["delivery.versions", "delivery.projects"])
         self.assertNotIn("release.changes", children)
 
     def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):
@@ -204,7 +282,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                 "sha256": art_sha,
                 "size": len(art_bytes),
                 "storageLocation": storage_loc,
-                "transferred": True,
             }
         ]
 
@@ -325,7 +402,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                                 "path": a["relPath"],
                                 "checksum_sha256": a["sha256"],
                                 "size": a["size"],
-                                "transferred": a["transferred"],
                             }
                             for a in art_rows
                         ],
@@ -480,8 +556,8 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(tampered_manifest, fx["src"], [fx["restored"]], fx["product"], fx["version"])
 
-            # Untransferred artifact row
-            bad_arts = [dict(fx["art_rows"][0], transferred=False)]
+            # A ready version must have a local file for every artifact
+            bad_arts = [dict(fx["art_rows"][0], storageLocation=" ")]
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(
                     lambda _d, sql: json.dumps(fx["ver_row"] if "delivery_product_versions" in sql else bad_arts),

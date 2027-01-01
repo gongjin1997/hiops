@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
 	"maps"
 	"net/http"
 	"regexp"
@@ -12,19 +11,20 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 )
 
 const commandPath = "/environments/{environment}/ops/commands"
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Operations: map[string]openapi.OperationOverride{
-		"POST " + commandPath: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
+		"POST " + commandPath: {SuccessStatus: "202", QueryParameters: jobKeyHeader(),
 			Description: "按当前登记执行脚本，未声明用户参数时可以省略 params。参数须为普通非敏感文本，不得提交凭据或覆盖平台变量。单值最多 2048 字节。"},
 	}})
 }
@@ -46,7 +46,7 @@ type OpsCommandRequest struct {
 func (s *Service) commandRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: commandPath, Permission: perm.PermOpsCommandExecute,
 		Scope: httpx.ScopeEnvironment, Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommand",
-		Summary: "按已登记脚本和参数声明执行命令", Request: OpsCommandRequest{}},
+		Summary: "按已登记脚本和参数声明执行命令", Request: OpsCommandRequest{}, Response: execution.Run{}},
 		s.sourceJob(perm.PermOpsCommandExecute, s.admitCommand))
 }
 
@@ -66,7 +66,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 	}
 	// Never reflect an undeclared, client-controlled name in an error.
 	for k := range params {
-		if _, ok := rules[k]; !ok || version.IsPlatformScriptParam(k) {
+		if _, ok := rules[k]; !ok || scriptread.IsPlatformParam(k) {
 			httpx.FailField(w, "params", "仅可填写脚本声明的用户参数")
 			return nil, false
 		}
@@ -79,7 +79,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 			return nil, false
 		}
 		// Values for these declarations are supplied by the adapter per target.
-		if version.IsPlatformScriptParam(k) {
+		if scriptread.IsPlatformParam(k) {
 			continue
 		}
 		value, ok := params[k]
@@ -127,21 +127,20 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	ctx := r.Context()
 	// Match the registry lock before selecting a digest.
 	// A concurrent new registration may supersede even an unchanged row.
-	if err := store.LockScripts(ctx, tx, true); err != nil {
+	if err := store.LockScripts(ctx, tx, src.env, true); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx) {
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) {
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)
-	script, err := ResolveCommandRegistration(ctx, tx, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
+	script, err := scriptread.ResolveCommand(ctx, tx, src.env, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if err != nil || (script.Kind != "shell" && script.Kind != "python") ||
-		strings.TrimSpace(script.Content) == "" || agentproto.ScriptContentDigest(script.Content) != digest {
+	if err != nil {
 		httpx.Fail(w, 409, "脚本登记或摘要已变化，请重新选择")
 		return
 	}
@@ -161,7 +160,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		title = "命令执行:" + script.Name
 	}
 	input, err := json.Marshal(map[string]any{
-		"hosts": req.Hosts, "scriptId": script.ID, "scriptName": script.Name, "scriptDigest": digest, "scriptType": script.Kind,
+		"hosts": req.Hosts, "scriptId": script.ScriptID, "scriptName": script.Name, "scriptDigest": digest, "scriptType": script.ScriptType,
 		"executeUser": req.ExecuteUser, "timeout": req.Timeout, "params": params,
 	})
 	if err != nil {

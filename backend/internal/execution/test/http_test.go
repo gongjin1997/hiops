@@ -53,17 +53,19 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 			if tc.appendOnFlush {
 				status = execution.StatusRunning
 			}
-			retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','test','template',$1)", status)
+			retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','main','template',$1)", status)
 			// Global sequence numbers are not contiguous within one execution.
 			seed := func(from, to int) {
 				retrySQL(t, s, `INSERT INTO exec_events(seq,run_id,environment_id,event_type,message)
- SELECT i*2,'r','test','target.progress',i::text FROM generate_series($1::int,$2::int) i`, from, to)
+ SELECT i*2,'r','main','target.progress',i::text FROM generate_series($1::int,$2::int) i`, from, to)
 			}
 			seed(1, tc.initial)
-			retrySQL(t, s, "INSERT INTO exec_events(seq,run_id,environment_id,event_type) VALUES (1211,'r','other','foreign')")
+			retrySQL(t, s, `INSERT INTO env_environments(id,name) VALUES ('other','其他环境');
+ INSERT INTO exec_runs(id,environment_id,kind) VALUES ('remote','other','template');
+ INSERT INTO exec_events(seq,run_id,environment_id,event_type) VALUES (1211,'remote','other','foreign')`)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			req := httptest.NewRequestWithContext(ctx, "GET", "/events"+tc.query, nil)
+			req := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/environments/main/executions/r/events"+tc.query, nil)
 			if tc.last != "" {
 				req.Header.Set("Last-Event-ID", tc.last)
 			}
@@ -75,7 +77,9 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 				}
 			}
 			count.calls.Store(0)
-			s.ServeEventsSSE(w, req, "test", "r")
+			mux := http.NewServeMux()
+			s.RegisterRoutes(mux)
+			mux.ServeHTTP(w, req)
 			if w.Code != 200 || !w.Flushed || ctx.Err() != nil {
 				t.Fatalf("status=%d flush=%v err=%v", w.Code, w.Flushed, ctx.Err())
 			}
@@ -88,7 +92,7 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 				prefix := "id: " + strconv.Itoa(2*n) + "\nevent: target.progress\ndata: "
 				raw, ok := strings.CutPrefix(frame, prefix)
 				var ev execution.Event
-				if !ok || json.Unmarshal([]byte(raw), &ev) != nil || ev.Seq != int64(2*n) || ev.Message != strconv.Itoa(n) || ev.EnvID != "test" {
+				if !ok || json.Unmarshal([]byte(raw), &ev) != nil || ev.Seq != int64(2*n) || ev.Message != strconv.Itoa(n) || ev.EnvID != "main" {
 					t.Fatalf("wrong frame at event %d", n)
 				}
 			}
@@ -185,16 +189,18 @@ func TestExecutionEventQueryPostgres(t *testing.T) {
 	s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "viewer"}, true
 	}
-	retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','test','template','succeeded')")
+	retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','main','template','succeeded')")
 	for _, tc := range []struct{ query, last string }{
 		{"?after=-1", ""}, {"?afterSeq=1", ""}, {"?after=2&after=3", ""}, {"?after=1", "bad"}, {"?after=0", "-1"}, {"?follow=oops", ""},
 	} {
-		req := httptest.NewRequest("GET", "/events"+tc.query, nil)
+		req := httptest.NewRequest("GET", "/api/v1/environments/main/executions/r/events"+tc.query, nil)
 		if tc.last != "" {
 			req.Header.Set("Last-Event-ID", tc.last)
 		}
 		w := httptest.NewRecorder()
-		s.ServeEventsSSE(w, req, "test", "r")
+		mux := http.NewServeMux()
+		s.RegisterRoutes(mux)
+		mux.ServeHTTP(w, req)
 		if w.Code != 400 || w.Flushed || strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
 			t.Errorf("无效续读条件 %v 未在写事件流前返回 400，状态 %d", tc, w.Code)
 		}

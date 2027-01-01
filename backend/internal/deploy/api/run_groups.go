@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -24,10 +23,10 @@ const runGroupBase = "/environments/{environment}/deploy/run-groups/{id}"
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "deploy_run_groups", Operations: map[string]openapi.OperationOverride{
 		"GET " + runGroupBase: {QueryParameters: []map[string]any{
-			{"name": "version", "in": "query", "description": "运行组版本，省略时读当前版本", "schema": map[string]any{"type": "string", "maxLength": 64}},
+			{"name": "version", "in": "query", "description": "组合模板版本，省略时读当前版本", "schema": map[string]any{"type": "string", "maxLength": 64}},
 		}},
 		"DELETE " + runGroupBase: {QueryParameters: []map[string]any{
-			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的运行组", "schema": map[string]any{"type": "string"}},
+			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的组合模板", "schema": map[string]any{"type": "string"}},
 		}},
 		"POST " + runGroupBase + "/versions": {SuccessStatus: "201"},
 	}})
@@ -36,8 +35,8 @@ func init() {
 // DeployRunGroupUpdateRequest is the request payload for PUT /environments/{environment}/deploy/run-groups/{id}.
 // It overwrites the current version; the name belongs to the whole group.
 type DeployRunGroupUpdateRequest struct {
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
+	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取组合模板时返回的修订"`
+	Name             string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
 	Description      string           `json:"description,omitempty" label:"版本说明"`
 	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
@@ -46,8 +45,8 @@ type DeployRunGroupUpdateRequest struct {
 // The new version becomes current; earlier versions stay readable and startable.
 type DeployRunGroupVersionCreateRequest struct {
 	Version          string           `json:"version" label:"新版本号" required:"true" minLength:"1" maxLength:"64"`
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
+	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取组合模板时返回的修订"`
+	Name             string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
 	Description      string           `json:"description,omitempty" label:"版本说明"`
 	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
@@ -73,14 +72,14 @@ type RunGroupVersionList struct {
 
 // groupSource joins each run group that is not deleted with its versions.
 const (
-	groupSource  = ` FROM deploy_run_groups g JOIN deploy_run_group_versions v ON v.group_id=g.id AND g.deleted_at IS NULL `
+	groupSource  = ` FROM deploy_run_groups g JOIN deploy_run_group_versions v ON g.environment_id=$1 AND v.environment_id=g.environment_id AND v.group_id=g.id AND g.deleted_at IS NULL `
 	groupColumns = `g.id,g.name,g.revision,v.version,v.description,v.members,v.updated_by,v.updated_at`
-	groupLookup  = groupSource + ` WHERE g.id=$1 AND v.version=CASE WHEN $2='' THEN g.current_version ELSE $2 END`
+	groupLookup  = groupSource + ` WHERE g.id=$2 AND v.version=CASE WHEN $3='' THEN g.current_version ELSE $3 END`
 )
 
 // readRunGroup reads one version; an empty version is the current one.
-func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
-	row := q.QueryRowContext(ctx, `SELECT `+groupColumns+groupLookup, id, version)
+func readRunGroup(ctx context.Context, q reader, env string, id, version string) (RunGroupRecord, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+groupColumns+groupLookup, env, id, version)
 	var g RunGroupRecord
 	var members []byte
 	var updated time.Time
@@ -89,34 +88,34 @@ func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRe
 	}
 	g.UpdatedAt = wireTime(updated)
 	if err := json.Unmarshal(members, &g.Members); err != nil {
-		return RunGroupRecord{}, fmt.Errorf("读取运行组 %s 的成员: %w", g.ID, err)
+		return RunGroupRecord{}, fmt.Errorf("读取组合模板 %s 的成员: %w", g.ID, err)
 	}
 	return g, nil
 }
 
 // Validation, deletion and admission do not need the member documents.
-func runGroupHeader(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
+func runGroupHeader(ctx context.Context, q reader, env string, id, version string) (RunGroupRecord, error) {
 	var g RunGroupRecord
-	err := q.QueryRowContext(ctx, `SELECT g.name,g.revision,v.version`+groupLookup, id, version).Scan(&g.Name, &g.Revision, &g.Version)
+	err := q.QueryRowContext(ctx, `SELECT g.name,g.revision,v.version`+groupLookup, env, id, version).Scan(&g.Name, &g.Revision, &g.Version)
 	return g, err
 }
 
 // saveRunGroup writes one version and makes it the current one.
-func saveRunGroup(ctx context.Context, tx *sql.Tx, actor string, g RunGroupRecord) (RunGroupRecord, error) {
+func saveRunGroup(ctx context.Context, tx *sql.Tx, env, actor string, g RunGroupRecord) (RunGroupRecord, error) {
 	members, err := json.Marshal(g.Members)
 	if err != nil {
 		return g, err
 	}
 	g.Revision, g.UpdatedBy = store.UID(), actor
 	write := exactWriter{tx}
-	if _, err := write.ExecContext(ctx, `INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES($1,$2,$3,$4)
- ON CONFLICT (id) DO UPDATE SET name=excluded.name,current_version=excluded.current_version,revision=excluded.revision`, g.ID, g.Name, g.Version, g.Revision); err != nil {
+	if _, err := write.ExecContext(ctx, `INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT (environment_id,id) DO UPDATE SET name=excluded.name,current_version=excluded.current_version,revision=excluded.revision`, env, g.ID, g.Name, g.Version, g.Revision); err != nil {
 		return g, err
 	}
 	var updated time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO deploy_run_group_versions(group_id,version,description,members,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,now())
- ON CONFLICT (group_id,version) DO UPDATE SET description=excluded.description,members=excluded.members,updated_by=excluded.updated_by,updated_at=excluded.updated_at
- RETURNING updated_at`, g.ID, g.Version, g.Description, string(members), actor).Scan(&updated)
+	err = tx.QueryRowContext(ctx, `INSERT INTO deploy_run_group_versions(environment_id,group_id,version,description,members,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,now())
+ ON CONFLICT (environment_id,group_id,version) DO UPDATE SET description=excluded.description,members=excluded.members,updated_by=excluded.updated_by,updated_at=excluded.updated_at
+ RETURNING updated_at`, env, g.ID, g.Version, g.Description, string(members), actor).Scan(&updated)
 	if err != nil {
 		return g, err
 	}
@@ -139,13 +138,13 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	const match = `($1='' OR strpos(lower(g.name),lower($1))>0)`
-	if err := tx.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER (WHERE `+match+`) FROM deploy_run_groups g WHERE g.deleted_at IS NULL`, page.Query).Scan(&page.TabTotal, &page.Total); err != nil {
+	const match = `($2='' OR strpos(lower(g.name),lower($2))>0)`
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER (WHERE `+match+`) FROM deploy_run_groups g WHERE g.environment_id=$1 AND g.deleted_at IS NULL`, scope.env, page.Query).Scan(&page.TabTotal, &page.Total); err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY `+page.Order+`g.seq DESC LIMIT $2 OFFSET $3`,
-		page.Query, page.PageSize, page.Offset())
+	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY `+page.Order+`g.seq DESC LIMIT $3 OFFSET $4`,
+		scope.env, page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -169,32 +168,61 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata})
 }
 
-// runGroup reads the version named in the query string.
-func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupRecord, bool) {
+func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
-		return RunGroupRecord{}, false
+		return
 	}
 	q, ok := versionQuery(w, r, "version")
 	if !ok {
-		return RunGroupRecord{}, false
+		return
 	}
-	g, err := readRunGroup(r.Context(), scope.db, r.PathValue("id"), q.Get("version"))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "找不到这个运行组或版本")
-		return RunGroupRecord{}, false
-	}
+	tx, err := scope.snapshot(r.Context())
 	if err != nil {
 		httpx.ReadError(w, r, err)
-		return RunGroupRecord{}, false
+		return
 	}
-	return g, true
+	defer tx.Rollback()
+	plan, err := readGroupPlan(r.Context(), tx, scope.env, r.PathValue("id"), q.Get("version"))
+	if err != nil {
+		httpx.ReadOneError(w, r, err, "找不到这个组合模板或版本")
+		return
+	}
+	g := *plan.group
+	g.Deployment = plan.describe()
+	httpx.WriteJSON(w, http.StatusOK, g)
 }
 
-func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
-	if g, ok := s.runGroup(w, r); ok {
-		httpx.WriteJSON(w, http.StatusOK, g)
+type RunGroupPreviewRequest struct {
+	Members []RunGroupMember `json:"members" label:"组合模板成员" required:"true"`
+}
+
+func (s *Service) handlePreviewRunGroup(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, perm.LevelRead)
+	if !ok {
+		return
 	}
+	var in RunGroupPreviewRequest
+	if !readBody(w, r, &in, false) {
+		return
+	}
+	var fields httpx.FieldErrors
+	checkGroupMembers(&fields, in.Members)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
+	}
+	plan, err := groupPlan(r.Context(), scope.db, scope.env, RunGroupRecord{Members: in.Members})
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	deployment := plan.describe()
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, deployment)
 }
 
 func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +261,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields httpx.FieldErrors
 	if strings.TrimSpace(in.ExpectedRevision) == "" {
-		fields.Add("expectedRevision", "请先读取运行组，再带上修订保存")
+		fields.Add("expectedRevision", "请先读取组合模板，再带上修订保存")
 	}
 	if branch && !contract.ValidVersion(in.Version) {
 		fields.Add("version", "版本号须为 1 至 64 个有效字符")
@@ -249,7 +277,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	current, err := runGroupHeader(r.Context(), tx, id, "")
+	current, err := runGroupHeader(r.Context(), tx, scope.env, id, "")
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -264,8 +292,8 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.Version = in.Version
-	if _, err := runGroupHeader(r.Context(), tx, id, in.Version); err == nil {
-		httpx.Fail(w, 409, "该运行组版本号已存在，请使用新版本号")
+	if _, err := runGroupHeader(r.Context(), tx, scope.env, id, in.Version); err == nil {
+		httpx.Fail(w, 409, "该组合模板版本号已存在，请使用新版本号")
 		return
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
@@ -277,14 +305,20 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 // writeRunGroup saves checked content. Each member keeps the template version
 // that is current now unless it names one.
 func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, g RunGroupRecord, action string, status int) {
-	templates, ok := memberTemplates(w, r, tx, g.Members, false)
-	if !ok {
+	plan, err := groupPlan(r.Context(), tx, s.env, g)
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	for i, t := range templates {
+	plan.describe()
+	if plan.fields.Any() {
+		httpx.FailFields(w, plan.fields.List())
+		return
+	}
+	for i, t := range plan.templates {
 		g.Members[i].TemplateVersion = t.Version
 	}
-	saved, err := saveRunGroup(r.Context(), tx, s.actor.ID, g)
+	saved, err := saveRunGroup(r.Context(), tx, s.env, s.actor.ID, g)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -295,13 +329,7 @@ func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.
 }
 
 // Report every missing template and version at its original member index.
-func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members []RunGroupMember, content bool) ([]TemplateRecord, bool) {
-	templates, err := readMemberTemplates(r.Context(), q, members, content)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return nil, false
-	}
-	var fields httpx.FieldErrors
+func checkMembers(fields *httpx.FieldErrors, templates []TemplateRecord) {
 	for i, t := range templates {
 		if t.ID == "" {
 			fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
@@ -309,11 +337,6 @@ func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members [
 			fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
 		}
 	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return nil, false
-	}
-	return templates, true
 }
 
 func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request) {
@@ -325,8 +348,8 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	rows, err := scope.db.QueryContext(r.Context(), `SELECT g.current_version,g.revision,v.version,v.description,jsonb_array_length(v.members),
  `+store.PersonName("v.updated_by")+`,v.updated_at,coalesce(counts.total,0)`+groupSource+`
  LEFT JOIN (SELECT run_group_version,count(*) AS total FROM deploy_stacks
-            WHERE run_group_id=$1 AND run_group_id<>'' GROUP BY run_group_version) counts ON counts.run_group_version=v.version
- WHERE g.id=$1 ORDER BY v.seq DESC`, id)
+            WHERE environment_id=$1 AND run_group_id=$2 AND run_group_id<>'' GROUP BY run_group_version) counts ON counts.run_group_version=v.version
+ WHERE g.id=$2 ORDER BY v.seq DESC`, scope.env, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -371,7 +394,7 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	id := r.PathValue("id")
-	g, err := runGroupHeader(r.Context(), tx, id, "")
+	g, err := runGroupHeader(r.Context(), tx, scope.env, id, "")
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -380,107 +403,11 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, errRevision)
 		return
 	}
-	if _, err := (exactWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_run_groups SET deleted_by=$2,deleted_at=now() WHERE id=$1`, id, scope.actor.ID); err != nil {
+	if _, err := (exactWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_run_groups SET deleted_by=$3,deleted_at=now() WHERE environment_id=$1 AND id=$2`, scope.env, id, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	if scope.commit(w, r, tx, "deploy.rungroup.delete", id, map[string]any{"name": g.Name}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 	}
-}
-
-// handleExecuteRunGroup starts all member templates as one run.
-func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	var in DeployRunGroupExecuteRequest
-	if !readBody(w, r, &in, true) {
-		return
-	}
-	ctx, id := r.Context(), r.PathValue("id")
-	group, err := readRunGroup(ctx, scope.db, id, in.Version)
-	if errors.Is(err, sql.ErrNoRows) && in.Version != "" {
-		if _, err = runGroupHeader(ctx, scope.db, id, ""); err == nil {
-			httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
-			return
-		}
-	}
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	if in.ExpectedRevision != "" && in.ExpectedRevision != group.Revision {
-		writeFailure(w, r, errRevision)
-		return
-	}
-	templates, ok := memberTemplates(w, r, scope.db, group.Members, true)
-	if !ok {
-		return
-	}
-	plan := stackPlan{group: &group, templates: templates, members: group.Members}
-	if runsOnHostsOrAPI(templates) {
-		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		plan.confirm = &in.ConfirmEnvironment
-	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var fields httpx.FieldErrors
-	params := mergeRunGroupMemberParams(&fields, templates)
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
-		values: contract.ResolveStackParameters(&fields, params, in.Parameters), definitions: indexParams(params, nil)}
-	ends := map[string][]string{}
-	for i, m := range group.Members {
-		var before []string
-		for j, dep := range m.DependsOn {
-			steps, ok := ends[dep]
-			if !ok {
-				fields.Add(fmt.Sprintf("members[%d].dependsOn[%d]", i, j), "前置成员没有可执行步骤，请调整依赖")
-				continue
-			}
-			before = append(before, steps...)
-		}
-		part, err := s.deploymentSpecs(r, builder, &fields, availability, templates[i], i+1, m.Key+":", before)
-		if err != nil {
-			repositoryStepError(w, err)
-			return
-		}
-		if len(part) > 0 {
-			// P-05: a dependent member waits for every open end of this one.
-			ends[m.Key] = OpenEnds(part)
-		}
-		plan.steps = append(plan.steps, part...)
-	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return
-	}
-	if len(plan.steps) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "运行组未包含可执行步骤")
-		return
-	}
-	plan.stack = StackRecord{StackInfo: StackInfo{Name: stackName(in.Name, group.Name), RunGroupID: id, RunGroupVersion: group.Version, RunGroupName: group.Name,
-		ServiceName: strings.TrimSpace(in.ServiceName)}, Parameters: builder.stackParameters()}
-	s.admitStack(w, r, scope, plan)
-}
-
-func runsOnHostsOrAPI(templates []TemplateRecord) bool {
-	if includesAPI(templates) {
-		return true
-	}
-	for _, t := range templates {
-		for _, st := range t.Steps {
-			if !st.Disable && hoststep.Fields(st.Type) != nil {
-				return true
-			}
-		}
-	}
-	return false
 }

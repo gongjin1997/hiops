@@ -17,16 +17,17 @@ const (
 )
 
 const (
-	StatusDraft             = "draft"
-	StatusPlanned           = "planned"
-	StatusRunning           = "running"
-	StatusStopped           = "stopped"
-	StatusVerifying         = "verifying"
-	StatusVerifyFailed      = "verify_failed"
-	StatusPendingAcceptance = "pending_acceptance"
-	StatusAccepted          = "accepted"
-	StatusFailed            = "failed"
-	StatusAbandoned         = "abandoned"
+	StatusDraft               = "draft"
+	StatusPlanned             = "planned"
+	StatusRunning             = "running"
+	StatusStopped             = "stopped"
+	StatusVerifying           = "verifying"
+	StatusVerifyFailed        = "verify_failed"
+	StatusPendingVerification = "pending_verification"
+	StatusPendingAcceptance   = "pending_acceptance"
+	StatusAccepted            = "accepted"
+	StatusFailed              = "failed"
+	StatusAbandoned           = "abandoned"
 )
 
 const (
@@ -101,14 +102,23 @@ type DeliveryProjectItem struct {
 	AcceptanceReportID string    `json:"acceptanceReportId,omitempty"`
 }
 
+// OutsideDependency 列出当前计划没有安排部署、但待执行服务需要的前置服务。
+type OutsideDependency struct {
+	ServiceName string   `json:"serviceName" label:"前置服务"`
+	RequiredBy  []string `json:"requiredBy" label:"使用该服务的服务"`
+	InInventory bool     `json:"inInventory" label:"同环境同产品已有部署版本"`
+}
+
 // Project 包含交付工程的配置、执行状态和检查结果。
 type Project struct {
 	DeliveryProjectItem
 	hasUnsettledRun            bool
+	planningDigest             string
+	NeedsReplan                bool                    `json:"needsReplan,omitempty" label:"部署目标或规格已变化"`
 	SelectedServices           []string                `json:"selectedServices"`
 	ForceReinstall             []string                `json:"forceReinstallServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
-	ExecutionRevision          string                  `json:"executionRevision,omitempty" label:"执行范围版本" desc:"开始或重试时原样传回，以核对操作者看到的计划和执行结果"`
+	ExecutionRevision          string                  `json:"executionRevision,omitempty" label:"执行范围版本" desc:"开始、重试或调测时原样传回，以核对操作者看到的计划和执行结果"`
 	PlanFrozen                 bool                    `json:"planFrozen"`
 	ExecutionRunID             string                  `json:"executionRunId,omitempty"`
 	VerifyRunID                string                  `json:"verifyRunId,omitempty"`
@@ -117,6 +127,7 @@ type Project struct {
 	FinishedAt                 *time.Time              `json:"finishedAt,omitempty"`
 	StepTree                   []StepNode              `json:"stepTree,omitempty"`
 	PlanItems                  []PlanItem              `json:"planItems,omitempty"`
+	OutsideDependencies        []OutsideDependency     `json:"outsideDependencies,omitempty" label:"计划外前置服务"`
 	Waivers                    []StepWaiver            `json:"waivers,omitempty"`
 	PrecheckPassed             map[string]bool         `json:"precheckPassed,omitempty" label:"各目标版本当前是否满足部署前检查"`
 	SuggestedTimeoutSeconds    int                     `json:"suggestedTimeoutSeconds,omitempty"`
@@ -130,36 +141,38 @@ type Project struct {
 
 // ServiceRolloutSummary describes one kernel step in the plan preview (B11).
 type ServiceRolloutSummary struct {
-	ToVersionID             string `json:"toVersionId"`
-	Action                  string `json:"action"`
-	ServiceName             string `json:"serviceName"`
-	Tier                    string `json:"tier"`
-	InstanceCount           int    `json:"instanceCount"`
-	BatchSize               int    `json:"batchSize"`
-	MaxConcurrency          int    `json:"maxConcurrency"`
-	FailureTolerancePercent int    `json:"failureTolerancePercent"`
-	Summary                 string `json:"summary"`
+	Steps                   []string `json:"steps,omitempty" label:"模板步骤"`
+	ToVersionID             string   `json:"toVersionId"`
+	Action                  string   `json:"action"`
+	ServiceName             string   `json:"serviceName"`
+	Tier                    string   `json:"tier"`
+	InstanceCount           int      `json:"instanceCount"`
+	BatchSize               int      `json:"batchSize"`
+	MaxConcurrency          int      `json:"maxConcurrency"`
+	FailureTolerancePercent int      `json:"failureTolerancePercent"`
+	Summary                 string   `json:"summary"`
 }
 
 // ProjectSummary summarizes plan execution & check progress derived purely from evidence.
 type ProjectSummary struct {
-	TotalItems       int    `json:"totalItems"`
-	ExecutableItems  int    `json:"executableItems"`
-	SkippedItems     int    `json:"skippedItems"`
-	SucceededItems   int    `json:"succeededItems"`
-	FailedItems      int    `json:"failedItems"`
-	CancelledItems   int    `json:"cancelledItems"`
-	RunningItems     int    `json:"runningItems"`
-	UnconfirmedItems int    `json:"unconfirmedItems"`
-	WaivedItems      int    `json:"waivedItems"`
-	ChecksPassed     int    `json:"checksPassed"`
-	ChecksFailed     int    `json:"checksFailed"`
-	ChecksPending    int    `json:"checksPending"`
-	ChecksUnconfig   int    `json:"checksUnconfigured"`
-	ChecksSkipped    int    `json:"checksSkipped"`
-	ChecksWaived     int    `json:"checksWaived"`
-	CanAccept        bool   `json:"canAccept"`
-	AcceptBlocker    string `json:"acceptBlocker,omitempty"`
+	manualConfirmation bool
+	TotalItems         int    `json:"totalItems"`
+	ExecutableItems    int    `json:"executableItems"`
+	SkippedItems       int    `json:"skippedItems"`
+	SucceededItems     int    `json:"succeededItems"`
+	FailedItems        int    `json:"failedItems"`
+	CancelledItems     int    `json:"cancelledItems"`
+	RunningItems       int    `json:"runningItems"`
+	UnconfirmedItems   int    `json:"unconfirmedItems"`
+	WaivedItems        int    `json:"waivedItems"`
+	ChecksPassed       int    `json:"checksPassed"`
+	ChecksFailed       int    `json:"checksFailed"`
+	ChecksPending      int    `json:"checksPending"`
+	ChecksUnconfig     int    `json:"checksUnconfigured"`
+	ChecksSkipped      int    `json:"checksSkipped"`
+	ChecksWaived       int    `json:"checksWaived"`
+	CanAccept          bool   `json:"canAccept"`
+	AcceptBlocker      string `json:"acceptBlocker,omitempty"`
 }
 
 // The database uses separate columns. A separator inside a name or target
@@ -176,17 +189,19 @@ type PlanInput struct {
 	Action             string            `json:"action" label:"计划动作"`
 	Reinstall          bool              `json:"reinstall,omitempty" label:"是否重装已有实例"`
 	FromVersion        string            `json:"fromVersion,omitempty" label:"当前版本"`
+	FromRevision       string            `json:"fromRevision,omitempty" label:"规划时的现网实例摘要"`
 	ToVersion          string            `json:"toVersion,omitempty" label:"目标版本"`
 	ToVersionID        string            `json:"toVersionId,omitempty" label:"目标版本编号"`
 	Tier               string            `json:"tier" label:"部署层级"`
 	DependsOn          []string          `json:"dependsOn,omitempty" label:"依赖服务"`
-	DeployMode         string            `json:"deployMode" label:"部署方式"`
 	TemplateRef        string            `json:"templateRef,omitempty" label:"模板引用"`
+	TemplateDigest     string            `json:"templateDigest,omitempty" label:"执行模板摘要"`
 	ScriptName         string            `json:"scriptName,omitempty" label:"执行脚本"`
 	ManifestRevisionID string            `json:"manifestRevisionId,omitempty" label:"容器清单修订编号"`
 	RenderDigest       string            `json:"renderDigest,omitempty" label:"容器渲染摘要"`
 	ArtifactRef        string            `json:"artifactRef,omitempty" label:"制品引用"`
 	ArtifactDigest     string            `json:"artifactDigest,omitempty" label:"制品摘要"`
+	Port               int               `json:"port,omitempty" label:"实例端口"`
 	Replicas           int               `json:"replicas" label:"期望副本数"`
 	Spec               map[string]string `json:"spec,omitempty" label:"资源规格"`
 }
@@ -194,6 +209,7 @@ type PlanInput struct {
 // PlanItem 在执行输入上记录项目归属、展示信息和当前进度。
 type PlanItem struct {
 	PlanInput
+	AllowedActions  []string `json:"allowedActions,omitempty" label:"当前实例可执行操作"`
 	ID              string   `json:"id" label:"计划项编号"`
 	ProjectID       string   `json:"projectId" label:"工程编号"`
 	EnvID           string   `json:"envId" label:"环境编号"`
@@ -205,12 +221,15 @@ type PlanItem struct {
 	Warning         bool     `json:"warning,omitempty" label:"计划项有警告"`
 	// The rollback chain digest already covers all hop timeouts.
 	rollbackTimeoutSeconds int
+	priorRenderDigest      string               // 仅规划时用来与本次渲染结果比较
 	PlanIssue              string               `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
 	CheckDetails           *VerificationDetails `json:"checkDetails,omitempty" label:"检查明细"`
 	ExecutionID            string               `json:"executionId,omitempty" label:"内核执行编号"`
+	ParamSnapshotID        string               `json:"paramSnapshotId,omitempty" label:"本实例实际下发的参数快照编号"`
 	ExecutionStepID        string               `json:"executionStepId,omitempty" label:"内核步骤编号"`
+	LogTargetID            string               `json:"logTargetId,omitempty" label:"实例日志的执行目标编号"`
 	AttemptCount           int                  `json:"attemptCount" label:"尝试次数"`
-	PendingTransfer        *PendingTransfer     `json:"pendingTransfer,omitempty" label:"当前待核对的制品分发"`
+	PendingPrerequisite    *PendingPrerequisite `json:"pendingPrerequisite,omitempty" label:"当前待核对的前置步骤"`
 	Waived                 bool                 `json:"waived" label:"是否豁免"`
 	WaiveReason            string               `json:"waiveReason,omitempty" label:"豁免理由"`
 	WaivedBy               string               `json:"waivedBy,omitempty" label:"豁免人"`
@@ -384,19 +403,24 @@ type UpdateProjectConfigRequest struct {
 	ForceReinstallServices   []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 }
 
+// ProjectPlanRequest confirms the reviewed project without editing its scope.
+type ProjectPlanRequest struct {
+	ExpectedProjectUpdatedAt *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
+}
+
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	ExpectedProjectUpdatedAt     *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
-	ExpectedTransferTargetID     string     `json:"expectedTransferTargetId,omitempty" label:"已核对的制品分发目标编号"`
-	ExpectedTransferAttemptCount *int       `json:"expectedTransferAttemptCount,omitempty" label:"已核对的制品分发尝试次数"`
-	ExpectedAttemptCount         *int       `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
-	ExpectedExecutionRunID       *string    `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
-	ExpectedVerifyRunID          *string    `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
-	PlanItemID                   string     `json:"planItemId,omitempty" label:"计划项编号"`
-	StepKey                      string     `json:"stepKey,omitempty" label:"步骤键"`
-	Reason                       string     `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
-	ConfirmEnvironment           string     `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	ForceReinstall               []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	ExpectedProjectUpdatedAt         *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
+	ExpectedPrerequisiteTargetID     string     `json:"expectedPrerequisiteTargetId,omitempty" label:"已核对的前置步骤目标编号"`
+	ExpectedPrerequisiteAttemptCount *int       `json:"expectedPrerequisiteAttemptCount,omitempty" label:"已核对的前置步骤尝试次数"`
+	ExpectedAttemptCount             *int       `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
+	ExpectedExecutionRunID           *string    `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
+	ExpectedVerifyRunID              *string    `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
+	PlanItemID                       string     `json:"planItemId,omitempty" label:"计划项编号"`
+	StepKey                          string     `json:"stepKey,omitempty" label:"步骤键"`
+	Reason                           string     `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
+	ConfirmEnvironment               string     `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
+
 	ExecutionOverrides
 }
 

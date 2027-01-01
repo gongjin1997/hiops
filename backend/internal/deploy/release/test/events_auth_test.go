@@ -71,7 +71,6 @@ func newEventsAuthHarness(t *testing.T) *eventsAuthHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 

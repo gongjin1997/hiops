@@ -21,16 +21,17 @@ type DeploymentRecord struct {
 	Name            string    `json:"name" label:"部署名称"`
 	ServiceName     string    `json:"serviceName,omitempty" label:"堆栈关联服务"`
 	Application     string    `json:"application,omitempty" label:"软件应用"`
-	SourceID        string    `json:"sourceId" label:"模板、运行组或制品编号"`
-	SourceName      string    `json:"sourceName" label:"模板、运行组或制品名称"`
+	SourceID        string    `json:"sourceId" label:"模板、组合模板或制品编号"`
+	SourceName      string    `json:"sourceName" label:"模板、组合模板或制品名称"`
 	SourceVersion   string    `json:"sourceVersion" label:"版本"`
 	SourceRevision  string    `json:"sourceRevision,omitempty" label:"模板修订"`
-	MemberCount     int       `json:"memberCount,omitempty" label:"运行组成员数"`
+	MemberCount     int       `json:"memberCount,omitempty" label:"组合模板成员数"`
 	Operation       string    `json:"operation,omitempty" label:"发布操作"`
 	ConfigVersionID string    `json:"configVersionId,omitempty" label:"配置修订"`
 	NodeCount       int       `json:"nodeCount" required:"true" label:"发布目标数"`
 	ExecutionRunID  string    `json:"executionRunId" label:"堆栈执行编号"`
-	CanRetry        bool      `json:"canRetry" required:"true" label:"堆栈存在可重试步骤"`
+	CanRetry        bool      `json:"canRetry" required:"true" label:"有可重试的步骤或节点"`
+	CanRollback     bool      `json:"canRollback" required:"true" label:"有可回滚的节点"`
 	Status          string    `json:"status" label:"执行状态"`
 	CreatedBy       string    `json:"createdBy" label:"发起人"`
 	CreatedAt       time.Time `json:"createdAt" label:"受理时间"`
@@ -95,7 +96,7 @@ func (s *Service) listDeployments(w http.ResponseWriter, r *http.Request) {
 		var started sql.NullTime
 		v.EnvID = scope.env
 		err := row.Scan(&v.ID, &v.Kind, &v.Name, &v.ServiceName, &v.Application, &v.SourceID, &v.SourceName, &v.SourceVersion, &v.SourceRevision,
-			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.NodeCount, &v.CanRetry)
+			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.NodeCount, &v.CanRetry, &v.CanRollback)
 		if started.Valid {
 			v.StartedAt = wireTime(started.Time)
 		}
@@ -125,7 +126,7 @@ var recordsSQL = `WITH page AS MATERIALIZED (
  d.template_version||d.run_group_version AS source_version,d.template_revision,
  jsonb_array_length(d.members),'' AS operation,'' AS config_version_id,coalesce(r.id,'') AS run_id,
  coalesce(r.status,'unavailable') AS status,` + store.PersonName("d.created_by") + ` AS created_by,d.created_at,r.started_at,d.seq` + stackSource + `
- WHERE $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
+ WHERE d.environment_id=$1 AND $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
  AND ($3='' OR coalesce(r.status,'unavailable')=$3)
  AND ($4='' OR strpos(lower(concat_ws(' ',d.name,d.service_name,d.template_name,g.name)),lower($4))>0)
  AND ($6='' OR d.service_name=$6)
@@ -134,7 +135,7 @@ var recordsSQL = `WITH page AS MATERIALIZED (
  UNION ALL
  (SELECT p.id,'release',p.name,'',p.application,p.artifact_id,p.artifact_name,p.artifact_version,'',
  0,p.operation,p.config_version_id,'',p.status,` + store.PersonName("p.requested_by") + `,p.created_at,p.started_at,0::bigint
- FROM release_records p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
+ FROM release_activity p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
  AND ($3='' OR p.status=$3) AND ($5='' OR p.application=$5)
  AND ($4='' OR strpos(lower(concat_ws(' ',p.name,p.application,p.artifact_name)),lower($4))>0)
  AND ($7::timestamptz IS NULL OR (p.created_at,0::bigint,p.id)<($7,$8,$9))
@@ -142,9 +143,18 @@ var recordsSQL = `WITH page AS MATERIALIZED (
  ORDER BY created_at DESC,seq DESC,id DESC LIMIT $10
 )
 SELECT page.*,
- CASE WHEN kind='release' THEN (SELECT count(*) FROM release_tasks t WHERE t.release_id=page.id) ELSE 0 END,
- CASE WHEN kind<>'release' AND status IN ` + retryableStates + `
+ coalesce(choice.total,0),
+ CASE WHEN kind='release' THEN coalesce(choice.retry,false)
+ WHEN status IN ` + retryableStates + `
  THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=page.run_id AND x.status IN ` + retryableStates + `)
  AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=page.run_id AND x.status IN ('unconfirmed','manual_intervention'))
- ELSE false END
- FROM page ORDER BY created_at DESC,seq DESC,id DESC`
+ ELSE false END,coalesce(choice.rollback,false)
+ FROM page LEFT JOIN (
+   SELECT t.release_id,count(*) AS total,
+     count(*) FILTER (WHERE t.operation='retry' AND t.blocked_reason='')>0 AS retry,
+     count(*) FILTER (WHERE t.operation='rollback' AND t.blocked_reason='')>0 AS rollback
+   FROM page p JOIN release_task_options t ON t.release_id=p.id
+   WHERE p.kind='release' AND t.environment_id=$1
+   GROUP BY t.release_id
+ ) choice ON page.kind='release' AND page.id=choice.release_id
+ ORDER BY created_at DESC,seq DESC,id DESC`

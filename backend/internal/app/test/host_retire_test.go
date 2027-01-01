@@ -13,10 +13,10 @@ import (
 // 主机上还有没跑完的发布、节点操作或作业时不能退役；退役以后发布、命令、执行都不再接受它。
 func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
-	envDB, admin := mainEnvDB(t, s), loginProjectionUser(t, h, "admin")
+	admin := loginProjectionUser(t, h, "admin")
 	exec1 := func(statement string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(statement, args...); err != nil {
+		if _, err := s.DB.Exec(statement, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,12 +40,12 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	exec1(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,operation,requested_by,request_hash)
  VALUES('rel','main','r','pay','art','pay','1','pay.bin',$1,3,'cfgv',$1,'deploy','initial-admin','hash')`, digest)
-	exec1(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES('relt','rel','node-1','app-01','running')`)
+	exec1(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status) VALUES('main','relt','rel','node-1','app-01','running')`)
 	retire(409, "app-01：还有没跑完的发布任务")
 	exec1(`UPDATE release_tasks SET status='succeeded'`)
-	exec1(`INSERT INTO ops_jobs(id,name,kind,parameters,requester,fingerprint,deadline)
-VALUES('job','check','runscript','{}','initial-admin','fp',now()+interval '5 minutes')`)
-	exec1(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('bt','job','node-1','app-01','10.88.1.10','h','running')`)
+	exec1(`INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,requester,fingerprint,deadline)
+VALUES('main','job','check','runscript','{}','initial-admin','fp',now()+interval '5 minutes')`)
+	exec1(`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status) VALUES('main','bt','job','node-1','app-01','10.88.1.10','h','running')`)
 	retire(409, "app-01：还有没跑完的运维作业")
 	exec1(`UPDATE ops_job_targets SET status='success'`)
 	retire(200, `"changed":2`)
@@ -54,14 +54,14 @@ VALUES('job','check','runscript','{}','initial-admin','fp',now()+interval '5 min
 	if !strings.Contains(refused, "app-01（已退役）") {
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
-	script := ops.ScriptRecord{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}
-	exec1(`INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ($1,$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
+	script := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}}
+	exec1(`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ('main',$1,$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
 	run, why := runRegisteredScript(t, s, h, admin, script, "app-01", nil)
 	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(why, "退役") {
 		t.Fatalf("命令没有拒绝已退役主机：%s, %+v", why, run)
 	}
 	for name, address := range map[string]string{"app-01": "10.88.1.10", "old-01": "10.88.3.30"} {
-		tx, err := envDB.BeginTx(t.Context(), nil)
+		tx, err := s.DB.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

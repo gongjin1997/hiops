@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/deploy/stack"
+	"hiops/internal/deploy/binding"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -18,8 +18,8 @@ import (
 // 归属不匹配时仍保留堆栈，隐藏执行编号、状态和执行相关操作。
 const (
 	stackUnavailable = "unavailable"
-	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + stack.RunJoin + ` AND r.environment_id=$1`
-	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.id=d.run_group_id `
+	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + binding.RunJoin
+	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.environment_id=d.environment_id AND g.id=d.run_group_id `
 )
 
 var stackColumns = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
@@ -39,7 +39,7 @@ func (st *StackInfo) scan(row rowScanner, extra ...any) error {
 	return nil
 }
 
-func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord, versionSQL map[string]boundVersionSQL) error {
+func insertStack(ctx context.Context, tx *sql.Tx, env string, st *StackRecord) error {
 	if st.Members == nil {
 		st.Members = []StackMember{}
 	}
@@ -54,18 +54,14 @@ func insertStack(ctx context.Context, tx *sql.Tx, st *StackRecord, versionSQL ma
 	if err != nil {
 		return err
 	}
-	bound, err := json.Marshal(versionSQL)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	st.CreatedAt = wireTime(now)
 	_, err = exactWriter{tx}.ExecContext(ctx, `INSERT INTO deploy_stacks
- (id,name,service_name,template_id,template_version,template_revision,template_name,source_version_id,run_group_id,run_group_version,
-  members,execution_run_id,parameters,version_sql,created_by,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.SourceVersionID, st.RunGroupID, st.RunGroupVersion,
-		string(members), st.ExecutionRunID, string(params), string(bound), st.CreatedBy, now)
+ (environment_id,id,name,service_name,template_id,template_version,template_revision,template_name,run_group_id,run_group_version,
+  members,execution_run_id,parameters,created_by,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, env,
+		st.ID, st.Name, st.ServiceName, st.TemplateID, st.TemplateVersion, st.TemplateRevision, st.TemplateName, st.RunGroupID, st.RunGroupVersion,
+		string(members), st.ExecutionRunID, string(params), st.CreatedBy, now)
 	return err
 }
 
@@ -94,7 +90,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 	}
 	var st StackRecord
 	var members, params []byte
-	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.source_version_id,d.members,d.parameters`+stackSource+` WHERE d.id=$2`, scope.env, r.PathValue("id")), &st.SourceVersionID, &members, &params)
+	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.members,d.parameters`+stackSource+` WHERE d.environment_id=$1 AND d.id=$2`, scope.env, r.PathValue("id")), &members, &params)
 	if !stackRunOK(w, r, st.ExecutionRunID, err) {
 		return scope, StackRecord{}, false
 	}
@@ -107,6 +103,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 
 func (s *Service) attachRun(st *StackRecord, run execution.Run) {
 	st.ResolutionOptions = s.ExecutionService.AvailableResolutions(run)
+	st.ConfigChanges = run.ConfigChanges()
 	st.Run, st.Status, st.CanRetry = &run, run.Status, run.CanRetry()
 }
 
@@ -131,7 +128,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	page := StackLogs{StackID: r.PathValue("id")}
 	ctx := r.Context()
-	err := scope.db.QueryRowContext(ctx, `SELECT coalesce(r.id,'')`+stackRunSource+` WHERE d.id=$2`, scope.env, page.StackID).Scan(&page.ExecutionRunID)
+	err := scope.db.QueryRowContext(ctx, `SELECT coalesce(r.id,'')`+stackRunSource+` WHERE d.environment_id=$1 AND d.id=$2`, scope.env, page.StackID).Scan(&page.ExecutionRunID)
 	if !stackRunOK(w, r, page.ExecutionRunID, err) {
 		return
 	}

@@ -1,9 +1,6 @@
 package ops
 
 import (
-	"context"
-	"database/sql"
-	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -44,16 +41,4 @@ func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult)
 		return agentproto.OperationResult{Message: "文件分发失败"}
 	}
 	return out
-}
-
-func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
-	var raw []byte
-	var meta agentproto.ServiceCheckWork
-	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM ops_jobs
- WHERE id=$1 AND starts_with(fingerprint,$2)`, job, ServiceCheckFingerprintPrefix).Scan(&raw)
-	if err != nil {
-		return meta, err
-	}
-	err = json.Unmarshal(raw, &meta)
-	return meta, err
 }

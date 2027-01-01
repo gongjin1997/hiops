@@ -13,11 +13,9 @@ import (
 	"hiops/internal/ops/collect"
 
 	"hiops/internal/store"
-	"io"
 	"log"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
@@ -147,20 +145,13 @@ func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project str
 
 // 列表只提示有待领工作。实际领取时会在事务里重新核对节点、登记和执行权限。
 func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]string, error) {
-	if s.OpenEnvDB == nil {
-		return nil, errors.New("节点作业环境未配置")
-	}
-	db, err := s.OpenEnvDB(ctx, project)
-	if err != nil {
-		return nil, err
-	}
 	var out pq.StringArray
-	err = db.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
+	err := s.DB.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NULL) THEN $3::text END,
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NOT NULL) THEN $4::text END,
  CASE WHEN EXISTS(SELECT 1 FROM node_peer_probes WHERE source_node=$1 AND environment_id=$2 AND status='queued') THEN $5::text END,
- CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
- WHERE t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
+ CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
+ WHERE t.environment_id=$2 AND t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
  ],NULL)`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out)
 	return out, err
 }
@@ -219,7 +210,7 @@ r.cancel_requested,t.result_uncertain,
 COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
 t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $3),r.package_format
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
+LEFT JOIN release_current_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment_id=r.environment_id
 WHERE t.node_id=$1 AND r.environment_id=$2 AND t.status='queued' AND t.available_at<=clock_timestamp()
 AND ($4 OR r.package_format='')
 AND (r.max_concurrent_installs<=0 OR r.cancel_requested OR
@@ -242,7 +233,7 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, soft
 		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,updated_at=clock_timestamp() WHERE id=$1`, work.TaskID, status, message)); err != nil {
 			return nil, err
 		}
-		if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task."+status, status, 0, message); err != nil {
+		if err := addReleaseEvent(ctx, tx, work.ReleaseID, agent.ID, "task."+status, status, 0, message); err != nil {
 			return nil, err
 		}
 		return nil, refreshRelease(ctx, tx, work.ReleaseID)
@@ -283,7 +274,7 @@ WHERE id=$1`, work.TaskID, work.Attempt, store.TokenDigest(lease), previous, wor
 	if err != nil {
 		return nil, err
 	}
-	if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
+	if err := addReleaseEvent(ctx, tx, work.ReleaseID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
 		return nil, err
 	}
 	if err := refreshRelease(ctx, tx, work.ReleaseID); err != nil {
@@ -366,11 +357,9 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err == nil {
 		defer readTx.Rollback()
-		err = store.InEnvironment(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
+		err = readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
  FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
-				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
-		})
+			Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		if err == nil {
 			err = readTx.Commit()
 		}
@@ -394,14 +383,8 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		return
 	}
 	defer rc.Close()
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/octet-stream")
-	httpx.AllowLongTransfer(w)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.WriteHeader(http.StatusOK)
-	buf := make([]byte, 256<<10)
-	_, _ = io.CopyBuffer(w, io.LimitReader(rc, size), buf)
+	httpx.SendAgentFile(w, rc, size)
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
@@ -507,10 +490,10 @@ result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, re
 		// installation row must be present before accepting the report.
 		var recorded bool
 		err = tx.QueryRowContext(ctx, `WITH saved AS (
-INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5)
-ON CONFLICT (node_id,application) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
+INSERT INTO release_installations(node_id,application,task_id,queue_seq) VALUES($1,$2,$3,$4)
+ON CONFLICT (node_id,application) DO UPDATE SET task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
 WHERE release_installations.queue_seq <= EXCLUDED.queue_seq RETURNING 1)
-SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations WHERE node_id=$1 AND application=$2 AND queue_seq>$5)`, agent.ID, application, release, task, queue).Scan(&recorded)
+SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations WHERE node_id=$1 AND application=$2 AND queue_seq>$4)`, agent.ID, application, task, queue).Scan(&recorded)
 		if err != nil {
 			return result, err
 		}
@@ -533,7 +516,7 @@ SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations
 		}
 	}
 	if next != "running" || report.Progress > progress || report.Message != currentMessage && progress == 0 {
-		if err := addReleaseEvent(ctx, tx, release, task, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {
+		if err := addReleaseEvent(ctx, tx, release, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {
 			return result, err
 		}
 	}
@@ -600,7 +583,7 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message)); err != nil {
 			return err
 		}
-		if err := addReleaseEvent(ctx, tx, t.release, t.id, t.node, "task."+state, state, t.progress, message); err != nil {
+		if err := addReleaseEvent(ctx, tx, t.release, t.node, "task."+state, state, t.progress, message); err != nil {
 			return err
 		}
 		affected[t.release] = true

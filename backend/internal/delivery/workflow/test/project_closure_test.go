@@ -69,7 +69,18 @@ func TestDeliveryProjectClosureAtomicPostgres(t *testing.T) {
 	id, path := readyAcceptance(t, h, "验收后回读")
 	var a, b workflow.AcceptanceReport
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, &a)
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE iam_users SET name='验收后改名' WHERE username='admin'`); err != nil {
+		t.Fatal(err)
+	}
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, &b)
+	if b.AcceptedBy != a.Snapshot.AcceptedBy || b.Executor != a.Snapshot.Executor {
+		t.Fatalf("改名后报告与验收快照不一致：%q / %q", b.AcceptedBy, a.Snapshot.AcceptedBy)
+	}
+	var page workflow.DeliveryLedgerPage
+	h.API("GET", "/api/v1/environments/"+h.EnvID+"/delivery/ledger", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ProjectID != id || page.Items[0].AcceptedBy != a.Snapshot.AcceptedBy {
+		t.Fatalf("台账没有使用验收时的姓名：%+v", page.Items)
+	}
 	if a.ID == "" || a.ID != b.ID || !a.AcceptedAt.Equal(b.AcceptedAt) || a.ReportDigest != b.ReportDigest || a.ProjectID != id || a.AcceptedBy == "" {
 		t.Fatal("repeated acceptance returned different reports")
 	}
@@ -135,6 +146,7 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 
 func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	testkit.AddEnvironment(t, h.DB, "different")
 	for _, action := range []string{"accept", "abandon", "verify"} {
 		for _, tc := range []struct{ name, binding, kind, state string }{
 			{"missing plan", "execution_run_id", "delivery_plan", ""},

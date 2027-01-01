@@ -99,17 +99,6 @@ func (s *Service) prepareAPISpecs(r *http.Request, builder stepContext, fields *
 	}
 }
 
-func includesAPI(templates []TemplateRecord) bool {
-	for _, t := range templates {
-		for _, st := range t.Steps {
-			if st.Type == execution.APICallType && !st.Disable {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // The clear stack mirror is visible to readers. Retain unrelated non-sensitive
 // parameters while keeping sensitive/protected declarations and values used by
 // sealed API/host requests out of the persisted public stack record.

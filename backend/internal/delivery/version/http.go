@@ -22,7 +22,8 @@ const (
 
 func init() {
 	library := append(openapi.CandidateParameters(versionSearch, versionPageSize),
-		openapi.StringParameter("query", "product", "按产品编码精确筛选", false))
+		openapi.StringParameter("query", "product", "按产品编码精确筛选", false),
+		openapi.StringParameter("query", "versionId", "按目标版本编号精确筛选", false))
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "product_version",
 		Operations: map[string]openapi.OperationOverride{
@@ -30,7 +31,7 @@ func init() {
 				QueryParameters: library,
 			},
 			"POST /system/product-versions/import": {
-				Summary:       "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
+				Summary:       "从交付目录或清单引入产品版本",
 				SuccessStatus: "201",
 			},
 			"GET /system/product-versions/diff": {
@@ -56,14 +57,6 @@ func init() {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
 				QueryParameters: library,
 			},
-			"GET " + candidatePath: {
-				Description:     "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
-				QueryParameters: openapi.CandidateParameters(versionSearch, httpx.DefaultPageSize),
-			},
-			"GET " + versionFilesPath: {
-				Description:     "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
-				QueryParameters: openapi.CandidateParameters("按相对路径搜索，忽略大小写，按普通字符匹配", httpx.DefaultPageSize),
-			},
 		},
 	})
 }
@@ -80,12 +73,21 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleListPlatformVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/system/product-versions/sources",
+		Permission: perm.PermSystemIntegrationWrite,
+		Scope:      httpx.ScopePlatform,
+		Summary:    "列出交付源中可选的版本目录",
+		Response:   VersionSources{},
+	}, s.handleVersionSources)
+
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/system/product-versions/import",
 		Permission: perm.PermSystemIntegrationWrite,
 		Scope:      httpx.ScopePlatform,
 		Idempotent: true,
-		Summary:    "引入清单第 2 版产品版本到平台版本库",
+		Summary:    "从交付目录或清单引入产品版本",
 		Request:    ImportRequest{},
 		Response:   ProductVersion{},
 	}, s.handleImportPlatformVersion)
@@ -115,33 +117,15 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   ProductVersionListItem{},
 	}, s.handleSetVersionDisabled)
 
-	// Environment-level version views, v1 local import, script registration, and artifact registration.
+	// Environment-level version views, script registration, and artifact registration.
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{environment}/product-versions",
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
+		Summary:    "查看产品版本及其在当前环境的部署情况",
 		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
-		Scope: httpx.ScopeEnvironment, Tag: "delivery",
-		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境齐套文件所属产品版本",
-		Response: ProductVersionCandidates{},
-	}, s.handleVersionCandidates)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:      http.MethodGet,
-		Pattern:     versionFilesPath,
-		Permission:  perm.PermDeliveryProjectRead,
-		Scope:       httpx.ScopeEnvironment,
-		Tag:         "delivery",
-		OperationID: "listEnvironmentProductVersionFiles",
-		Summary:     "选择当前环境产品版本的齐套文件",
-		Response:    VersionFileCandidates{},
-	}, s.handleListVersionFiles)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
@@ -157,7 +141,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsScriptWrite,
 		Scope:      httpx.ScopeEnvironment,
 		Idempotent: true,
-		Summary:    "按版本登记本环境脚本或仅重试同步模板和清单",
+		Summary:    "按版本登记本环境脚本",
 		Request:    RegisterVersionScriptsRequest{},
 		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)
@@ -184,23 +168,47 @@ func actorSubjectType(r *http.Request) string {
 func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if actor, ok := s.ActorAuth(w, r); ok {
-		s.writeVersionPage(w, r, actor, false)
+		s.writeVersionPage(w, r, actor)
 	}
 }
 
 // Keep internal defaults for validation and comparison. Import receipts and
 // detail pages only need to know whether a protected default exists.
 func publicVersion(pv ProductVersion) ProductVersion {
-	pv.Parameters = slices.Clone(pv.Parameters)
-	for i := range pv.Parameters {
-		p := &pv.Parameters[i]
+	pv.Parameters = PublicParameters(pv.Parameters)
+	pv.Templates = map[string]TemplateSummary{}
+	for i := range pv.Services {
+		svc := &pv.Services[i]
+		if tpl, err := svc.deploymentTemplate(); err == nil && len(tpl.Steps) > 0 {
+			pv.Templates[svc.Name] = TemplateSummary{Name: tpl.Name, Version: tpl.Version, Steps: StepTitles(tpl.Steps)}
+		}
+	}
+	return pv
+}
+
+// PublicParameters is the shared public projection for import, version and planning responses.
+func PublicParameters(parameters []ParamDefinition) []ParamDefinition {
+	out := slices.Clone(parameters)
+	for i := range out {
+		p := &out[i]
 		p.Sensitive = p.IsSensitive()
 		p.HasDefault = p.Sensitive && strings.TrimSpace(p.DefaultValue) != ""
 		if p.Sensitive {
 			p.DefaultValue = ""
 		}
 	}
-	return pv
+	return out
+}
+
+func (s *Service) handleVersionSources(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := s.AccountAdmin(w, r); !ok {
+		return
+	}
+	sources, err := s.versionSources(r.Context())
+	if !versionFailure(w, err) {
+		httpx.WriteJSON(w, http.StatusOK, sources)
+	}
 }
 
 func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {
@@ -209,20 +217,18 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req ImportRequest
-	if !decodeRegistration(w, r, &req, 1<<20) {
+	if !decodeFields(w, r, &req, 1<<20) {
 		return
 	}
-	if _, _, fe := validateImportPlatformRequest(req); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
+	httpx.AllowLongTransfer(w)
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())
 			return
 		}
-		if registrationFailure(w, err, "scriptRegistration") {
+		if errors.Is(err, store.ErrWriteCount) || errors.Is(err, errRegistrationDenied) {
+			versionFailure(w, err)
 			return
 		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "产品版本引入失败，请检查清单格式、服务依赖和制品完整性"), nil)
@@ -290,7 +296,7 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if actor, ok := s.ProjectAuth(w, r, perm.LevelRead); ok {
-		s.writeVersionPage(w, r, actor, false)
+		s.writeVersionPage(w, r, actor)
 	}
 }
 
@@ -312,7 +318,7 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 		return
 	}
 	var req RegisterVersionScriptsRequest
-	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 256<<10) {
+	if r.Body != nil && r.ContentLength != 0 && !decodeFields(w, r, &req, 256<<10) {
 		return
 	}
 	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
@@ -328,7 +334,7 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req RegisterArtifactsRequest
-	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 64<<10) {
+	if r.Body != nil && r.ContentLength != 0 && !decodeFields(w, r, &req, 64<<10) {
 		return
 	}
 	items, err := s.registerArtifacts(r.Context(), r.PathValue("environment"), r.PathValue("id"), registrationActor{actor.ID, actor.Name, actorSubjectType(r)}, req.Comment)
@@ -344,53 +350,45 @@ func versionFailure(w http.ResponseWriter, err error) bool {
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-	} else if !registrationFailure(w, err, "executeUser") {
-		httpx.InternalError(w, err)
+		return true
 	}
-	return true
-}
-
-func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	switch err {
 	case errIdentity:
-		httpx.FailField(w, field, errIdentity.Error())
+		httpx.FailField(w, "executeUser", errIdentity.Error())
 	case errRegistrationComment:
 		httpx.FailField(w, "comment", errRegistrationComment.Error())
-	case errSyncOptions:
-		httpx.FailField(w, "syncOnly", errSyncOptions.Error())
-	case errSyncPending:
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errSyncPending.Error(), nil)
 	case errRegistrationDenied:
 		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, errRegistrationDenied.Error(), nil)
 	case errRegistrationConflict:
 		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errRegistrationConflict.Error(), nil)
 	case errInvalidScript:
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errInvalidScript.Error(), nil)
-	case errRegistrationStorage, store.ErrWriteCount:
-		httpx.InternalError(w, err)
+	case errNoKitRoot:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errNoKitRoot.Error(), nil)
+	case errOpenKitRoot:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errOpenKitRoot.Error(), nil)
 	default:
-		return false
+		httpx.InternalError(w, err)
 	}
 	return true
 }
 
-// A null or duplicate binding must not degrade a targeted request to Z5
-// registration in every environment. Keep normal strict unknown-field checks.
-func decodeRegistration(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+// Reject duplicate and null fields before applying defaults.
+func decodeFields(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	var raw json.RawMessage
 	if !httpx.DecodeLimit(w, r, &raw, limit) {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if !uniqueRegistrationFields(raw, true) || dec.Decode(dst) != nil {
-		httpx.Fail(w, http.StatusBadRequest, "登记请求内容无效")
+	if !uniqueFields(raw) || dec.Decode(dst) != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
 		return false
 	}
 	return true
 }
 
-func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
+func uniqueFields(raw json.RawMessage) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return false
@@ -404,20 +402,10 @@ func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
 		name, ok := tok.(string)
 		key := strings.ToLower(name)
 		var value json.RawMessage
-		if !ok || seen[key] || dec.Decode(&value) != nil {
+		if !ok || seen[key] || dec.Decode(&value) != nil || bytes.Equal(value, []byte("null")) {
 			return false
 		}
 		seen[key] = true
-		switch key {
-		case "scriptregistration":
-			if !top || !uniqueRegistrationFields(value, false) {
-				return false
-			}
-		case "executeuser", "environmentid", "synconly", "comment":
-			if bytes.Equal(value, []byte("null")) {
-				return false
-			}
-		}
 	}
 	return true // raw has already been parsed by DecodeLimit
 }

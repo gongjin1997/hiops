@@ -60,7 +60,7 @@ type resolvedUpstream struct {
 func resolveUpstreams(ctx context.Context, db *sql.Tx, env, service string) (map[string]*resolvedUpstream, error) {
 	resolved := make(map[string]*resolvedUpstream)
 	registered := make(map[string]bool)
-	rows, err := db.QueryContext(ctx, `SELECT alias,base_url,timeout_ms,enabled FROM gateway_upstreams WHERE $1='' OR alias=$1`, service)
+	rows, err := db.QueryContext(ctx, `SELECT alias,base_url,timeout_ms,enabled FROM gateway_upstreams WHERE environment_id=$1 AND ($2='' OR alias=$2)`, env, service)
 	if err != nil {
 		return nil, err
 	}
@@ -114,11 +114,11 @@ func (u *Upstream) scan(scan func(...any) error) error {
 	return scan(&u.ID, &u.Alias, &u.Name, &u.BaseURL, &u.TimeoutMs, &u.HealthCheckPath, &u.Description, &u.Enabled, &u.CreatedBy, &u.UpdatedBy, &u.CreatedAt, &u.UpdatedAt)
 }
 
-func (list *GatewayUpstreamList) load(ctx context.Context, tx *sql.Tx) error {
+func (list *GatewayUpstreamList) load(ctx context.Context, tx *sql.Tx, env string) error {
 	var err error
 	list.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, item *Upstream) error {
 		return item.scan(row.Scan)
-	}, "SELECT "+upstreamColumns+" FROM gateway_upstreams ORDER BY alias")
+	}, "SELECT "+upstreamColumns+" FROM gateway_upstreams WHERE environment_id=$1 ORDER BY alias", env)
 	return err
 }
 
@@ -142,35 +142,35 @@ func (list *GatewayUpstreamList) includeDefaults(defaults map[string]environment
 	list.Total = len(list.Items)
 }
 
-func saveUpstream(ctx context.Context, tx *sql.Tx, id, actor string, in upstreamChange, saved *Upstream) error {
+func saveUpstream(ctx context.Context, tx *sql.Tx, env string, id, actor string, in upstreamChange, saved *Upstream) error {
 	if id == "" {
 		return saved.scan(tx.QueryRowContext(ctx, `
-INSERT INTO gateway_upstreams (id,alias,name,base_url,timeout_ms,health_check_path,description,enabled,created_by,updated_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,true),$9,$9)
-RETURNING `+upstreamColumns, store.UID(), in.Alias, in.Name, in.BaseURL, in.TimeoutMs, in.HealthCheckPath, in.Description, in.Enabled, actor).Scan)
+INSERT INTO gateway_upstreams (environment_id,id,alias,name,base_url,timeout_ms,health_check_path,description,enabled,created_by,updated_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,true),$10,$10)
+RETURNING `+upstreamColumns, env, store.UID(), in.Alias, in.Name, in.BaseURL, in.TimeoutMs, in.HealthCheckPath, in.Description, in.Enabled, actor).Scan)
 	}
 	return saved.scan(tx.QueryRowContext(ctx, `
 UPDATE gateway_upstreams SET
- name=COALESCE(NULLIF($2,''),name), base_url=COALESCE(NULLIF($3,''),base_url),
- timeout_ms=COALESCE(NULLIF($4,0),timeout_ms),
- health_check_path=CASE WHEN $5 THEN $6 ELSE health_check_path END,
- description=CASE WHEN $7 THEN $8 ELSE description END,
- enabled=COALESCE($9,enabled),updated_by=$10,updated_at=clock_timestamp()
-WHERE id=$1 RETURNING `+upstreamColumns, id, in.Name, in.BaseURL, in.TimeoutMs, in.setHealth, in.HealthCheckPath, in.setDescription, in.Description, in.Enabled, actor).Scan)
+ name=COALESCE(NULLIF($3,''),name), base_url=COALESCE(NULLIF($4,''),base_url),
+ timeout_ms=COALESCE(NULLIF($5,0),timeout_ms),
+ health_check_path=CASE WHEN $6 THEN $7 ELSE health_check_path END,
+ description=CASE WHEN $8 THEN $9 ELSE description END,
+ enabled=COALESCE($10,enabled),updated_by=$11,updated_at=clock_timestamp()
+WHERE environment_id=$1 AND id=$2 RETURNING `+upstreamColumns, env, id, in.Name, in.BaseURL, in.TimeoutMs, in.setHealth, in.HealthCheckPath, in.setDescription, in.Description, in.Enabled, actor).Scan)
 }
 
-func deleteUpstream(ctx context.Context, tx *sql.Tx, id string) error {
+func deleteUpstream(ctx context.Context, tx *sql.Tx, env, id string) error {
 	// saveRule holds a shared lock until the reference is committed.
 	var alias string
-	if err := tx.QueryRowContext(ctx, "SELECT alias FROM gateway_upstreams WHERE id=$1 FOR UPDATE", id).Scan(&alias); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT alias FROM gateway_upstreams WHERE environment_id=$1 AND id=$2 FOR UPDATE", env, id).Scan(&alias); err != nil {
 		return err
 	}
 	var used bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND upstream_alias=$1)", alias).Scan(&used); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE environment_id=$1 AND rule_kind='api' AND upstream_alias=$2)", env, alias).Scan(&used); err != nil {
 		return err
 	}
 	if used {
 		return &httpx.ReleaseError{Status: 409, Message: "上游服务仍被接口规则引用，无法删除"}
 	}
-	return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_upstreams WHERE id=$1", id))
+	return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_upstreams WHERE environment_id=$1 AND id=$2", env, id))
 }

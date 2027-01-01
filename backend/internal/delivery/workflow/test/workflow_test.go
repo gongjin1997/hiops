@@ -62,6 +62,34 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 
 // 场景和工程详情共用步骤标签。进度条需要的阶段数只在工程里返回。
 func TestDeliveryStepContract(t *testing.T) {
+	for _, def := range workflow.ListScenarios() {
+		if def.Code == workflow.ScenarioDeploy && def.Label != "版本部署" {
+			t.Errorf("deploy covers both full and partial plans, got %q", def.Label)
+		}
+		start, next := "site_plan_params", "precheck"
+		if def.Code == workflow.ScenarioRollback || def.Code == workflow.ScenarioDialingTest {
+			start = "scene_confirm"
+		}
+		expected := []string{start, next, "execute", "accept"}
+		if def.Code == workflow.ScenarioDialingTest {
+			expected = []string{start, "execute", "accept"}
+		}
+		var keys []string
+		for _, step := range def.Steps {
+			keys = append(keys, step.Key)
+			if step.Key == "execute" && def.Code != workflow.ScenarioDialingTest {
+				if len(step.Children) != 2 || step.Children[0].Key != "deploy_run" || step.Children[1].Key != "verify" || step.Children[1].Label != "服务调测" {
+					t.Errorf("%s: unexpected execution steps %+v", def.Code, step.Children)
+				}
+			}
+			if step.Key == "accept" && !strings.Contains(step.Description, "验收报告") {
+				t.Errorf("%s: missing report reminder", def.Code)
+			}
+		}
+		if !slices.Equal(keys, expected) || len(def.Steps[0].Children) != 0 || len(def.Steps[1].Children) != 0 {
+			t.Fatalf("unexpected stages for %s: %v", def.Code, keys)
+		}
+	}
 	schemas := app.CollectOpenAPIDocument().Components.Schemas
 	for name, fields := range map[string][]string{
 		"ScenarioDefinition": {"code", "requiresVersion", "label", "description", "steps"},
@@ -247,11 +275,11 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// Import 1.0.0 at platform level (Decision D2).
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
 	// Save initial site plan (3 real hiops-agents + real PostgreSQL).
-	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, pgSchema := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
@@ -281,11 +309,11 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// ==================== SCENARIO ①: FULL DEPLOY 1.0.0 ====================
 	var proj1 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name":            "场景1-全量部署-1.0.0",
+		"name":            "场景1-版本部署-1.0.0",
 		"product":         sampleproduct.ProductCode,
 		"scenario":        workflow.ScenarioDeploy,
 		"targetVersionId": v100.ID,
-		"description":     "新现场全量部署",
+		"description":     "新现场版本部署",
 	}, http.StatusCreated, &proj1)
 
 	// Security / authority proof: client direct status write MUST be rejected (422)!
@@ -309,7 +337,6 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		t.Fatalf("expected start before precheck to be blocked (422), got %d", blockedStart.StatusCode)
 	}
 
-	// Z5: 1.0.0 version scripts auto-registered on import (zero approval action); run real precheck!
 	var pre1 site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre1)
 	if !pre1.GateSatisfied {
@@ -339,7 +366,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		t.Fatalf("expected editing frozen project to return 409, got %d", frozenMut.StatusCode)
 	}
 	proj1 = waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if proj1.Status != workflow.StatusPendingAcceptance || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
+	if proj1.Status != workflow.StatusPendingVerification || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
 		t.Fatalf("expected all 6 services to succeed on real agents+PG, got status=%s summary=%+v items=%+v", proj1.Status, proj1.Summary, proj1.PlanItems)
 	}
 
@@ -450,14 +477,13 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// ==================== SCENARIO ②: PATCH UPGRADE 1.0.0 -> 1.1.0 ====================
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
-	// Z5: 1.1.0 scripts auto-registered on import (3 unchanged reused + 1 changed registered, zero approval step)!
 	var sc110 version.VersionScriptsView
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
-	if !sc110.AllApproved || sc110.ApprovedCount != 4 {
-		t.Fatalf("Z5: expected all 4 1.1.0 scripts auto-registered on import, got %+v", sc110)
+	if sc110.AllApproved || sc110.ApprovedCount != 3 || sc110.PendingCount != 1 {
+		t.Fatalf("only unchanged scripts should match before planning: %+v", sc110)
 	}
 	// Fill new required param ORDER_RATE_LIMIT for 1.1.0 and run precheck.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -482,6 +508,10 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}, http.StatusCreated, &proj2)
 	var plan2 workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/plan", map[string]any{}, http.StatusOK, &plan2)
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
+	if !sc110.AllApproved || sc110.ApprovedCount != 4 || sc110.ReusedCount != 3 {
+		t.Fatalf("expected a single new script after upgrade planning: %+v", sc110)
+	}
 	// ONLY auth-svc (1 host) and order-api (2 hosts) changed -> exact 3 upgrades, 3 skips!
 	if plan2.ExecutableCount != 3 || plan2.SkippedCount != 3 {
 		t.Fatalf("expected exact 3 upgrades (auth-svc + 2x order-api) and 3 skips, got exec=%d skip=%d items=%+v", plan2.ExecutableCount, plan2.SkippedCount, plan2.Items)
@@ -497,7 +527,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj2)
 	proj2 = waitProjectSettled(t, h, proj2.ID, 30*time.Second)
-	if proj2.Status != workflow.StatusPendingAcceptance {
+	if proj2.Status != workflow.StatusPendingVerification {
 		t.Fatalf("expected Scenario 2 upgrade to succeed, got %+v", proj2)
 	}
 	proj2 = verifyAndWaitSettled(t, h, proj2.ID, 30*time.Second)
@@ -590,7 +620,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	// Run precheck for 1.0.0 before starting rollback.
 	var pre5 site.PrecheckRun
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre5)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID, "projectId": proj5.ID}, http.StatusCreated, &pre5)
 	if !pre5.GateSatisfied {
 		t.Fatalf("expected rollback precheck to pass, got %+v", pre5)
 	}
@@ -605,8 +635,8 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	var accepted5 workflow.Project
 	h.API(http.MethodGet, rbPath, nil, http.StatusOK, &accepted5)
-	if step := projectStep(t, accepted5.StepTree, "prepare"); !step.GateSatisfied || step.Status != workflow.StepStatusDone {
-		t.Errorf("accepted rollback prepare regressed to %s: %s", step.Status, step.GateReason)
+	if step := projectStep(t, accepted5.StepTree, "precheck"); !step.GateSatisfied || step.Status != workflow.StepStatusDone {
+		t.Errorf("accepted rollback precheck regressed to %s: %s", step.Status, step.GateReason)
 	}
 	if accepted5.Summary.SucceededItems != 3 || accepted5.Summary.SkippedItems != 4 {
 		t.Fatalf("expected three successful rollbacks and four skips including the extra scale-out host: %+v", accepted5.Summary)
@@ -630,7 +660,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		"scenario": workflow.ScenarioDialingTest,
 	}, http.StatusCreated, &projDT)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &projDT)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/verify", map[string]any{}, http.StatusAccepted, &projDT)
 	projDT = waitProjectSettled(t, h, projDT.ID, 30*time.Second)
 	if projDT.Summary == nil || !projDT.Summary.CanAccept {
 		t.Fatalf("expected dialingTest to complete checks cleanly, got %+v", projDT.Summary)
@@ -656,12 +686,84 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	_ = store.UID()
 }
 
+func TestFullPlanRequiresAllHostsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	base := "/api/v1/environments/" + h.EnvID
+	save := func(names ...string) site.SitePlanView {
+		t.Helper()
+		bindings := make([]site.ServiceBinding, 0, len(names))
+		for _, name := range names {
+			bindings = append(bindings, site.ServiceBinding{ServiceName: name, Hosts: h.AgentNames(), CreateOnly: true})
+		}
+		var plan site.SitePlanView
+		h.API("PUT", base+"/site/plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: bindings}, 200, &plan)
+		return plan
+	}
+	draft := save("cfg-core")
+	var project workflow.Project
+	h.API("POST", base+"/delivery/projects", map[string]any{"product": pv.Product, "scenario": "deploy", "name": "默认全选", "targetVersionId": pv.ID}, 201, &project)
+	var report site.PrecheckRun
+	h.API("POST", base+"/site/prechecks", map[string]any{"versionId": pv.ID, "projectId": project.ID}, 201, &report)
+	missing := []string{"auth-svc", "order-api", "report-worker"}
+	var issues []string
+	for _, it := range report.Items {
+		if it.Category == "planning_hosts" && it.Status == site.PrecheckFailed {
+			issues = append(issues, it.ServiceName)
+		}
+	}
+	slices.Sort(issues)
+	var shown []string
+	for _, svc := range draft.Services {
+		if svc.TargetIssue != "" {
+			shown = append(shown, svc.Name)
+		}
+	}
+	slices.Sort(shown)
+	if !slices.Equal(shown, missing) {
+		t.Errorf("site draft issues=%v, want %v", shown, missing)
+	}
+	if !slices.Equal(issues, missing) {
+		t.Errorf("precheck missing targets=%v, want %v", issues, missing)
+	}
+	path := base + "/delivery/projects/" + project.ID + "/plan"
+	resp := h.DoRaw("POST", path, map[string]any{}, nil)
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 422 {
+		t.Fatalf("partial draft with %d bindings returned %d, want 422 (err=%v)", len(draft.Bindings), resp.StatusCode, err)
+	}
+	for _, name := range missing {
+		if !strings.Contains(string(raw), name) {
+			t.Errorf("missing target %s not named", name)
+		}
+	}
+	var stored int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$1`, project.ID).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("stored %d items on incomplete draft: %v", stored, err)
+	}
+	partial := makeRegressionPlan(t, h, pv, "指定一个服务", "deploy", "cfg-core")
+	if len(partial.Items) != 1 || partial.Items[0].ServiceName != "cfg-core" {
+		t.Fatal("explicit selection lost")
+	}
+	save(missing...)
+	var full workflow.DeliveryPlan
+	h.API("POST", path, map[string]any{}, 200, &full)
+	for _, name := range missing {
+		findPlanItem(t, full.Items, name, h.Agents[0].Name)
+	}
+}
+
 func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 3)
 	h.AllowLocalOutbound()
 	hosts := h.AgentNames()
 	base := "/api/v1/environments/" + h.EnvID
-	jdbc, user, pass, _ := h.PGTargetSchema()
+	jdbc, user, pass, _ := h.RegisterSampleERP()
 	var target version.ProductVersion
 	for _, name := range []string{"1.0.0", "1.1.0"} {
 		if _, err := sampleproduct.BuildVersion(h.KitRoot, name, sampleproduct.BuildOptions{}); err != nil {
@@ -669,7 +771,7 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 		}
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-			"manifestRelPath": name + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
+			"sourcePath": name + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		}, http.StatusCreated, &pv)
 		scenario := workflow.ScenarioUpgrade
 		if name == "1.0.0" {
@@ -693,11 +795,12 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 		plan := makeRegressionPlan(t, h, pv, name, scenario)
 		runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
-		if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingVerification {
 			t.Fatalf("%s failed: %s", scenario, p.Status)
 		}
 	}
 	plan := makeRegressionPlan(t, h, version.ProductVersion{Product: target.Product}, "sample-rollback", workflow.ScenarioRollback)
+	runRollbackPrechecks(t, h, plan.ProjectID)
 	if plan.ExecutableCount != 3 || plan.SkippedCount != 3 || plan.TargetVersionID != "" {
 		t.Fatalf("expected three rollbacks and three skips, got %d and %d", plan.ExecutableCount, plan.SkippedCount)
 	}
@@ -939,7 +1042,6 @@ func setupLedger(t *testing.T) *ledgerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	f := &ledgerFixture{t: t, s: s, db: db, h: s.Handler(nil)}
 	const api = httpx.APIV1Prefix
 	login := f.request("POST", api+"/login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)
@@ -1073,7 +1175,9 @@ func TestLedgerPagingPostgres(t *testing.T) {
 	if json.Unmarshal(raw, &report) != nil || report.ID != row.ID || report.EnvID != row.EnvID || report.ProjectID != row.ProjectID || report.ReportDigest != row.ReportDigest {
 		t.Fatal("wrong target report")
 	}
-	f.read("wrong", "/api/v1/environments/main/delivery/projects/"+row.ProjectID+"/acceptance-report", 404)
+	for _, suffix := range []string{"", "/plan", "/events", "/acceptance-report"} {
+		f.read("wrong environment "+suffix, "/api/v1/environments/main/delivery/projects/"+row.ProjectID+suffix, 404)
+	}
 	t.Log("evidence limit 200 plus 21, default 50, literal product/version/project and wildcard characters, rollback exact version, bound report and wrong env 404")
 }
 
@@ -1156,13 +1260,14 @@ func TestLedgerNullPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].ID != "report-001" || page.Items[0].AcceptedAt.IsZero() || page.Items[0].SignedAt != nil {
 		t.Fatalf("未签字回滚报告的时间错误: %+v", page.Items)
 	}
-	// 关联编号存在但环境不一致时，不应读取另一环境的工程信息。
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('mismatch',$1,'other','other','deploy','accepted')`, f.other)
-	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('wrong-scope','mismatch','main','different','deploy','digest','{}')`)
-	for _, route := range []string{envLedgerPath, allLedgerPath} {
-		if p := f.page("", route+"?product=different"); len(p.Items) != 0 {
-			t.Fatal("台账关联了其他环境的工程")
-		}
+	// 同一现场的台账可汇总多个环境，本环境列表不能带入其他环境的验收结果。
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('remote',$1,'other','different','deploy','accepted')`, f.other)
+	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('remote','remote',$1,'different','deploy','digest','{}')`, f.other)
+	if p := f.page("", envLedgerPath+"?product=different"); len(p.Items) != 0 {
+		t.Fatal("台账关联了其他环境的工程")
+	}
+	if p := f.page("", allLedgerPath+"?product=different"); len(p.Items) != 1 || p.Items[0].EnvID != f.other || p.Items[0].ID != "remote" {
+		t.Fatal("现场台账没有按原环境显示验收结果")
 	}
 }
 
@@ -1184,11 +1289,12 @@ func TestProjectStageSummaryPostgres(t *testing.T) {
 		scenario, step, status, label string
 		number, total                 int
 	}{
-		{"deploy", "version_scripts", "planned", "部署前准备", 2, 4},
+		{"deploy", "site_plan_params", "draft", "部署规划", 1, 4},
+		{"deploy", "precheck", "planned", "计划与预检", 2, 4},
 		{"upgrade", "verify", "verify_failed", "升级与调测", 3, 4},
 		{"scaleOut", "deploy_run", "stopped", "执行与调测", 3, 4},
 		{"dialingTest", "execute", "running", "服务调测", 2, 3},
-		{"rollback", "prepare", "abandoned", "回滚前检查", 2, 4},
+		{"rollback", "precheck", "abandoned", "回滚前检查", 2, 4},
 		{"deploy", "scene_confirm", "accepted", "验收", 4, 4},
 		{"upgrade", "not-in-scenario", "failed", "", 0, 4},
 	}
@@ -1455,7 +1561,7 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 	for _, phase := range []string{"failed", "running"} {
 		t.Run(phase, func(t *testing.T) {
 			run, err := svc.CreateRun(ctx, execution.CreateRunRequest{
-				EnvID: "main", Kind: execution.KindDeliveryPlan, SourceRef: phase, Name: "依赖校验", Actor: "admin",
+				EnvID: "main", Kind: execution.KindDeliveryPlan, SourceRef: phase, ServiceName: "app", Name: "依赖校验", Actor: "admin",
 				Steps: []execution.StepSpec{
 					{Key: "boot", Name: "启动缓存", ExecutorType: "startStep"},
 					{Key: "serve", Name: "启动应用", ExecutorType: "startStep", DependsOn: []string{"boot"}},
@@ -1466,7 +1572,10 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 			}
 			f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES ($1,'main',$1,'example','deploy','running',$2)`, phase, run.ID)
-			// startStep expands to an external control target, never a host.
+			targets := run.Steps[1].Targets
+			if len(targets) != 1 || targets[0].TargetKind != execution.TargetExternal || targets[0].TargetKey != "control:serve" || targets[0].ServiceName != "app" {
+				t.Fatal("下游执行目标与计划实例不一致")
+			}
 			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_kind,target_key,action,execution_id,execution_step_id)
  VALUES($1,$1,'main','app','external','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
 			f.sql(`UPDATE exec_steps SET status=$2 WHERE id=$1`, run.Steps[0].ID, phase)
@@ -1493,8 +1602,10 @@ type d4RecordingExecutor struct {
 	waves    map[string]int
 }
 
+func d4Node(service string) string { return "node-" + service }
+
 func (e *d4RecordingExecutor) Type() string       { return "d4Probe" }
-func (e *d4RecordingExecutor) TargetsHosts() bool { return false }
+func (e *d4RecordingExecutor) TargetsHosts() bool { return true }
 func (e *d4RecordingExecutor) Descriptor() execution.ExecutorDescriptor {
 	return execution.ExecutorDescriptor{Type: "d4Probe", DisplayName: "D4 顺序探针", Implemented: true, InternalOnly: true}
 }
@@ -1507,7 +1618,7 @@ func (e *d4RecordingExecutor) ExpandTargets(_ context.Context, req execution.Exp
 		ServiceName string `json:"serviceName"`
 	}
 	_ = json.Unmarshal(req.StepInput, &in)
-	return []execution.TargetSpec{{Kind: execution.TargetExternal, Key: "svc:" + in.ServiceName, ServiceName: in.ServiceName}}, nil
+	return []execution.TargetSpec{{Kind: execution.TargetHost, Key: d4Node(in.ServiceName), ServiceName: in.ServiceName}}, nil
 }
 func (e *d4RecordingExecutor) Dispatch(_ context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
@@ -1548,12 +1659,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		art := []byte("dummy-artifact")
-		if err := os.WriteFile(filepath.Join(dir, "pkg.tgz"), art, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":%q}],"services":%s}`, sha, servicesJSON)
+		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","services":%s}`, servicesJSON)
 		if err := os.WriteFile(filepath.Join(dir, "manifest-v2.json"), []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1568,7 +1674,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{"d4-bad-cycle", `[{"name":"svc-x","tier":"M3","dependsOn":["svc-y"],"deployMode":"none"},{"name":"svc-y","tier":"M3","dependsOn":["svc-x"],"deployMode":"none"}]`, "svc-x", "svc-y"},
 	} {
 		rel := writeManifest(tc.dir, tc.services)
-		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
+		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode < 400 || resp.StatusCode >= 500 || !strings.Contains(string(body), tc.wantA) || !strings.Contains(string(body), tc.wantB) {
@@ -1587,15 +1693,13 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{Name: "m1-db", Tier: "M1"},
 	}
 
+	product := version.ManifestV2{FormatVersion: 2, Product: "d4-prod", Version: "1.0.0", Services: services}
 	for i := range services {
-		services[i].DeployMode = "none"
+		services[i].DeployMode = "host"
+		name := services[i].Name
+		product.Scripts = append(product.Scripts, version.ScriptEntry{Name: name, Service: name, Type: "shell", Action: "install", Path: name + ".sh", SHA256: sampleproduct.Checksum("echo " + name)})
 	}
-	raw, err := json.Marshal(services)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := writeManifest("d4-names", string(raw))
-	data, err := os.ReadFile(filepath.Join(h.KitRoot, path))
+	data, err := json.Marshal(product)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1621,8 +1725,8 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 				PlanInput: workflow.PlanInput{
 					Seq:         i + 1,
 					ServiceName: sv.Name,
-					TargetKey:   "svc:" + sv.Name,
-					TargetKind:  "external",
+					TargetKey:   d4Node(sv.Name),
+					TargetKind:  execution.TargetHost,
 					Action:      workflow.ActionInstall,
 					ToVersionID: "v1",
 					Tier:        sv.Tier,
@@ -1851,7 +1955,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	artBody := "p604-linkage-artifact-v1\n"
 	tplDoc := `{"version":"tpl-v2.3","steps":[{"type":"startStep"}]}`
 	scBody := "#!/bin/sh\nset -eu\necho p604-install-ok\n"
-	rel := writeManifestFixture(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
+	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p604-link-prod",
 		"name":          "同版本关联验收产品",
@@ -1862,16 +1966,15 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"artifactory": []map[string]any{
 			{
 				"id": "art-api", "type": "package", "name": "orders.tar.gz", "service_name": "orders-api", "version": "1.2.0",
-				"path": "/orders.tar.gz", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+				"path": "orders.tar.gz", "checksum_sha256": sampleproduct.Checksum(artBody), "size": len(artBody),
 			},
 			{
 				"id": "art-tpl-orders-api", "type": "file", "name": "tpl-orders-api.json", "service_name": "orders-api", "version": "1.2.0",
-				"path": "/tpl-orders-api.json", "checksum_sha256": sha256Hex(tplDoc), "size": len(tplDoc),
+				"path": "tpl-orders-api.json", "checksum_sha256": sampleproduct.Checksum(tplDoc), "size": len(tplDoc),
 			},
 		},
 		"services": []map[string]any{{
-			"name": "orders-api", "app": "p604-link-prod", "tier": "M2", "deployMode": "template",
-			"templateRef":  "tpl-orders-api",
+			"name": "orders-api", "app": "p604-link-prod", "tier": "M2", "templateRef": "tpl-orders-api",
 			"artifactRefs": []string{"art-api", "art-tpl-orders-api"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 			"checks": []map[string]any{{
@@ -1882,13 +1985,13 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"scripts": []map[string]any{
 			{
 				"name": "orders-install", "service": "orders-api", "action": "install", "type": "shell",
-				"path": "/install.sh", "sha256": sha256Hex(scBody),
+				"path": "install.sh", "sha256": sampleproduct.Checksum(scBody),
 			},
 		},
-	}, map[string]string{"/orders.tar.gz": artBody, "/tpl-orders-api.json": tplDoc, "/install.sh": scBody})
+	}, map[string]string{"orders.tar.gz": artBody, "tpl-orders-api.json": tplDoc, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "p604-link-prod",
@@ -1921,8 +2024,8 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	// Execute via kernel + real agent, then verify and accept.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj)
 	proj = waitProjectSettled(t, h, proj.ID, 30*time.Second)
-	if proj.Status != workflow.StatusPendingAcceptance || proj.ExecutionRunID == "" {
-		t.Fatalf("expected pending_acceptance with executionRunId, got status=%s run=%q", proj.Status, proj.ExecutionRunID)
+	if proj.Status != workflow.StatusPendingVerification || proj.ExecutionRunID == "" {
+		t.Fatalf("expected pending_verification with executionRunId, got status=%s run=%q", proj.Status, proj.ExecutionRunID)
 	}
 	proj = verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	if proj.Summary == nil || !proj.Summary.CanAccept {
@@ -2051,9 +2154,9 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	item := workflow.PlanItem{
 		PlanInput: workflow.PlanInput{
-			Seq:            1,
-			ServiceName:    "sample-orders",
-			TargetKey:      strings.Repeat("node", 12),
+			Seq:         1,
+			ServiceName: "sample-orders",
+			TargetKey:   strings.Repeat("node", 12), Port: 8211,
 			ArtifactDigest: strings.Repeat("c", 64),
 			RenderDigest:   strings.Repeat("e", 64),
 		},
@@ -2090,7 +2193,7 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	}
 	const utc = "2026-12-22T07:41:09Z"
 	for _, val := range []string{
-		"执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest,
+		"实例端口 8211", "执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest,
 		"客户签收人：" + r.SignedBy, "签收时间：" + utc, "签收备注：" + strings.ReplaceAll(r.SignoffNote, "\n", ""),
 	} {
 		if !strings.Contains(text.String(), val) {
@@ -2120,7 +2223,7 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	if err != nil || len(rows) < 2 {
 		t.Fatalf("detail sheet: %v", err)
 	}
-	for name, want := range map[string]string{"制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
+	for name, want := range map[string]string{"实例端口": "8211", "制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
 		i := slices.Index(rows[0], name)
 		if i < 0 || i >= len(rows[1]) || rows[1][i] != want {
 			t.Errorf("%s missing or mismatched", name)

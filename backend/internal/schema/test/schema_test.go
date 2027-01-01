@@ -61,24 +61,20 @@ func TestCreateRefusesForeignDatabasePostgres(t *testing.T) {
 	}
 }
 
-// Environments keep their rows apart and share the platform tables.
-func TestEnvironmentsAreSeparatePostgres(t *testing.T) {
-	platform := testkit.Platform(t)
-	east, west := testkit.AddEnvironment(t, platform, "east"), testkit.AddEnvironment(t, platform, "west")
-	if _, err := east.Exec(`INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES('one','one','1','r1');
- INSERT INTO deploy_run_group_versions(group_id,version,members,updated_at) VALUES('one','1','[]',now())`); err != nil {
-		t.Fatal(err)
+// 组合模板的版本号只在所属环境内有效。
+func TestEnvironmentGroupReferencePostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	for _, env := range []string{"east", "west"} {
+		testkit.AddEnvironment(t, db, env)
+		testkit.InTx(t, db, func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES ($1,'one','one',$1,'r1')`, env); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_at) VALUES($1,'one',$1,'[]',now())`, env)
+			return err
+		})
 	}
-	if _, err := east.Exec("UPDATE deploy_run_groups SET current_version='absent' WHERE id='one'"); err == nil {
-		t.Fatal("current version must exist")
-	}
-	for db, want := range map[*sql.DB]int{east: 1, west: 0} {
-		var groups, environments int
-		if err := db.QueryRow("SELECT (SELECT count(*) FROM deploy_run_groups),(SELECT count(*) FROM env_environments)").Scan(&groups, &environments); err != nil || groups != want || environments != 2 {
-			t.Fatalf("groups=%d want %d, environments=%d, err=%v", groups, want, environments, err)
-		}
-	}
-	if err := platform.QueryRow("SELECT count(*) FROM deploy_run_groups").Scan(new(int)); err == nil {
-		t.Fatal("platform tables include environment tables")
+	if _, err := db.Exec("UPDATE deploy_run_groups SET current_version='west' WHERE environment_id='east' AND id='one'"); err == nil {
+		t.Fatal("accepted a version from a different environment")
 	}
 }

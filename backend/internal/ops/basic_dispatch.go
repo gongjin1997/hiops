@@ -26,7 +26,7 @@ func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, job, scriptID s
 	case err != nil:
 		return nil, err
 	}
-	if work.ScriptDigest == "" {
+	if work.ScriptID != scriptID || !work.ScriptBinding.Valid() {
 		return nil, BasicInvalid("请选择已登记的脚本")
 	}
 	names := make([]string, len(targets))
@@ -48,12 +48,12 @@ func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, job, scriptID s
 			return nil, BasicInvalid("目标主机登记已改变，请重新确认")
 		}
 	}
-	return insertBasicBatch(ctx, tx, job, targets)
+	return insertBasicBatch(ctx, tx, env, job, targets)
 }
 
 // The execution kernel owns step ordering. One row per resolved node is both
 // its claim and its receipt. Preserve the caller's order in the returned slice.
-func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, targets []exec.Target) ([]exec.Receipt, error) {
+func insertBasicBatch(ctx context.Context, tx *sql.Tx, env, job string, targets []exec.Target) ([]exec.Receipt, error) {
 	n := len(targets)
 	if n == 0 {
 		return nil, BasicInvalid("请选择目标主机")
@@ -68,9 +68,9 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, targets []exe
 		ids[i], nodes[i], names[i], addresses[i], hashes[i] = store.UID(), t.NodeID, t.HostName, t.Address, t.CredentialHash
 		receipts[i] = exec.Receipt{HostID: t.NodeID, HostName: t.HostName, Address: t.Address, TargetID: ids[i], JobID: job, Status: "queued"}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT id,$1,node,host,address,hash,'queued'
-FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[]) AS targets(id,node,host,address,hash)`,
+	result, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
+SELECT $1,id,$2,node,host,address,hash,'queued'
+FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[]) AS targets(id,node,host,address,hash)`, env,
 		job, pq.Array(ids), pq.Array(nodes), pq.Array(names), pq.Array(addresses), pq.Array(hashes))
 	if err != nil {
 		return nil, err

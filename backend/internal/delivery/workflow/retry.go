@@ -4,17 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
 
 type dispatchInputs struct {
-	versions map[string]version.ProductVersion
-	chains   map[string][]SQLRollbackStep
-	previous *execution.PreparedRetry
+	registrations         dbconn.Revisions
+	previousRegistrations json.RawMessage
+	versions              map[string]version.ProductVersion
+	chains                map[string][]SQLRollbackStep
+	previous              *execution.PreparedRetry
 }
 
 // Resolve the same host, version and prior-attempt bindings for start and retry.
@@ -63,6 +68,7 @@ func (s *Service) prepareDispatch(ctx context.Context, p Project, items []PlanIt
 		return input, retryUncertain(p.ExecutionRunID)
 	}
 	input.previous = retry
+	input.previousRegistrations = run.DatabaseRevisions
 	return input, nil
 }
 
@@ -73,23 +79,30 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 	receipts := indexPlanReceipts(run)
 	targets := make(map[string]bool, len(items))
 	checked := make(map[string]scriptBinding)
+	byKey := make(map[string]*execution.Step, len(run.Steps))
+	for i := range run.Steps {
+		byKey[run.Steps[i].StepKey] = &run.Steps[i]
+	}
 	for i := range items {
 		it := &items[i]
 		if it.ExecutionID == "" {
 			continue
 		}
 		r := receipts.steps[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}]
-		if it.ExecutionID != run.ID || r.target == nil || r.target.ID == "" || targets[r.target.ID] {
+		if it.ExecutionID != run.ID || it.ParamSnapshotID != p.ParamSnapshotID || r.target == nil || !r.matchesService(it) || r.target.ID == "" || targets[r.target.ID] {
 			return nil, retryUncertain(p.ExecutionRunID)
 		}
 		targets[r.target.ID] = true
+		binding, ok := checked[r.step.ID]
+		if !ok && !matchTemplateRetry(p, it, r.step, versions[it.ToVersionID], byKey, targets) {
+			return nil, retryUncertain(p.ExecutionRunID)
+		}
 		if it.TargetKind != "host" {
 			if !matchesPlatformStep(p, *it, r.step, versions[it.ToVersionID], chains[it.ID]) {
 				return nil, retryUncertain(p.ExecutionRunID)
 			}
 			continue
 		}
-		binding, ok := checked[r.step.ID]
 		if !ok {
 			if !binding.read(r.step, p, it, versions[it.ToVersionID]) {
 				return nil, retryUncertain(p.ExecutionRunID)
@@ -100,11 +113,11 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			return nil, retryUncertain(p.ExecutionRunID)
 		}
 		for _, key := range r.step.DependsOn {
-			if !transferStep(key) {
+			if !transferStep(key) && !(strings.HasPrefix(key, preparationPrefix) && byKey[key] != nil && byKey[key].ExecutorType == "script") {
 				continue
 			}
-			art := receipts.artifacts[receiptKey{key, it.TargetKind, it.TargetKey}]
-			if art.target == nil || art.target.ID == "" {
+			art := receipts.prerequisites[receiptKey{key, it.TargetKind, it.TargetKey}]
+			if art.target == nil || !art.matchesService(it) || art.target.ID == "" {
 				return nil, retryUncertain(p.ExecutionRunID)
 			}
 			if !execution.IsSuccessLikeStatus(art.target.Status) {
@@ -127,21 +140,26 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 	if !ok {
 		return false
 	}
-	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain, p.ParamSnapshotID)
+	if it.TargetKind == "database" && it.Action != ActionRollback {
+		input, err := svc.Rollout()
+		if err != nil {
+			return false
+		}
+		svc.DeployTimeoutSeconds = rolloutBudget{}.plan(p.Scenario, &it, 1, input, ExecutionOverrides{}).timeout
+	}
+	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain)
 	if err != nil || executor != step.ExecutorType {
 		return false
 	}
 	raw, err := json.Marshal(input)
-	var expected, stored map[string]any
-	return err == nil && json.Unmarshal(raw, &expected) == nil && json.Unmarshal(step.Input, &stored) == nil &&
-		reflect.DeepEqual(expected, stored)
+	return err == nil && sameStepInput(raw, step.Input)
 }
 
 // Decode and verify the shared script once, then check the exact original
 // version for each requested host. A version label cannot replace the ID
 // used for frozen parameters and script registration.
 type scriptBinding struct {
-	ScriptSourceVersions
+	ScriptTargets
 	EnvID        string `json:"envId"`
 	ScriptName   string `json:"scriptName"`
 	ScriptType   string `json:"scriptType"`
@@ -158,12 +176,75 @@ func (b *scriptBinding) read(step *execution.Step, p Project, it *PlanItem, pv v
 	sc := pv.ScriptForPlan(it.ServiceName, it.Action)
 	return sc != nil && step.ExecutorType == "script" && json.Unmarshal(step.Input, b) == nil &&
 		b.ScriptName == sc.Name && b.ScriptType == sc.Type && b.ScriptDigest == sc.SHA256 &&
-		b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
+		b.Product == p.Product && b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
 		b.VersionID != "" && b.VersionID == pv.ID && b.Version == pv.Version
 }
 
 func (b scriptBinding) matches(it *PlanItem) bool {
-	from, ok := b.VersionForHost(it.TargetKey)
-	return ok && from == it.FromVersion && b.ServiceName == it.ServiceName && b.Action == version.PlanScriptAction(it.Action) &&
+	source, ok := b.Sources[it.TargetKey]
+	return ok && source == it.hostSource() && b.ServiceName == it.ServiceName && b.Action == version.PlanScriptAction(it.Action) &&
 		b.VersionID == it.ToVersionID && b.Version == it.ToVersion
+}
+
+func sameStepInput(a, b json.RawMessage) bool {
+	var expected, stored map[string]any
+	return json.Unmarshal(a, &expected) == nil && json.Unmarshal(b, &stored) == nil && reflect.DeepEqual(expected, stored)
+}
+
+// 再按版本展开一次模板。核对原步骤依赖、参数映射和准备脚本，不能靠服务名猜测哪些失败目标一起重试。
+func matchTemplateRetry(p Project, it *PlanItem, final *execution.Step, pv version.ProductVersion, steps map[string]*execution.Step, targets map[string]bool) bool {
+	if it.TemplateRef == "" || isDatabaseRollback(*it) || it.Action == ActionRemove || it.TargetKind == "container" {
+		return !slices.ContainsFunc(final.DependsOn, func(k string) bool { return strings.HasPrefix(k, preparationPrefix) })
+	}
+	svc, ok := serviceSpec(pv, it.ServiceName)
+	if !ok || svc.TemplateRef != it.TemplateRef || final.StepKey != it.executionStepKey() {
+		return false
+	}
+	in, err := svc.Rollout()
+	if err != nil || len(in.Steps) == 0 {
+		return false
+	}
+	var input map[string]any
+	if json.Unmarshal(final.Input, &input) != nil || input == nil {
+		return false
+	}
+	delete(input, "templateParams")
+	delete(input, "expectedUser")
+	base := final.DependsOn
+	roll := rolloutBudget{}.plan(p.Scenario, it, len(final.Targets), in, ExecutionOverrides{})
+	for i, st := range roll.steps {
+		if i == len(roll.steps)-1 {
+			break
+		}
+		if st.Disable {
+			continue
+		}
+		first := steps[preparationKey(final.StepKey, i)]
+		if first == nil {
+			return false
+		}
+		base = first.DependsOn
+		break
+	}
+	specs, err := roll.compile(final.StepKey, "", final.ExecutorType, base, input, pv, &svc)
+	if err != nil {
+		return false
+	}
+	for _, spec := range specs {
+		step := steps[spec.Key]
+		if step == nil || step.RunID != final.RunID || step.ExecutorType != spec.ExecutorType ||
+			!slices.Equal(step.DependsOn, spec.DependsOn) || !sameStepInput(spec.Input, step.Input) {
+			return false
+		}
+		if spec.ExecutorType != "sleepStep" && spec.ExecutorType != "startStep" {
+			continue
+		}
+		if len(step.Targets) != 1 || step.Targets[0].ID == "" || step.Targets[0].StepID != step.ID || step.Targets[0].RunID != step.RunID {
+			return false
+		}
+		if t := step.Targets[0]; !execution.IsSuccessLikeStatus(t.Status) {
+			targets[t.ID] = true
+		}
+	}
+	return true
 }

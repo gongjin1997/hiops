@@ -10,7 +10,7 @@ import (
 // reads. In both paths JSON, timestamps and defaults come from PostgreSQL.
 const (
 	runColumns = `id, environment_id, kind, name, service_name, source_ref, parent_run_id,
- actor, actor_type, status, policy_json, inputs_json, summary_json,
+ actor, actor_type, status, policy_json, inputs_json, database_revisions, summary_json,
  error_message, error_count, manual_reason, idempotency_key,
  deadline, created_at, started_at, finished_at, updated_at`
 	stepColumns = `id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json,
@@ -42,7 +42,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var policyRaw []byte
 	err := row.Scan(
 		&run.ID, &run.EnvID, &run.Kind, &run.Name, &run.ServiceName, &run.SourceRef, &run.ParentRunID,
-		&run.Actor, &run.ActorType, &run.Status, &policyRaw, &run.Inputs, &run.Summary,
+		&run.Actor, &run.ActorType, &run.Status, &policyRaw, &run.Inputs, &run.DatabaseRevisions, &run.Summary,
 		&run.ErrorMessage, &run.ErrorCount, &run.ManualReason, &run.IdempotencyKey,
 		&run.Deadline, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.UpdatedAt,
 	)

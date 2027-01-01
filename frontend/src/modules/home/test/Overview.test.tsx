@@ -49,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('进行中与停止、待验收及验证失败分开', () => {
+it('进行中与停止、待调测、待验收及调测失败分开', () => {
   expect(
     [
       'running',
@@ -59,6 +59,7 @@ it('进行中与停止、待验收及验证失败分开', () => {
       'verify_failed',
       'planned',
       'draft',
+      'pending_verification',
       'pending_acceptance',
       'accepted',
       'abandoned',
@@ -197,6 +198,48 @@ it.each(['权限', '环境', '身份', '错属'])(
   },
 )
 
+it('空环境从总览直达准备模板或交付工程，权限变化时收回对应入口', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  client.setQueryData(authKeys.me, { user: { id: 'u', subjectType: 'user' } })
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
+  client.setQueryData(envKeys.list, [{ id: 'a', name: '甲区' }])
+  const access = (...permissions: string[]) => {
+    client.setQueryData(authKeys.navigation('a'), {
+      environmentId: 'a',
+      permissions: ['delivery.project:read', 'delivery.project:write', ...permissions],
+    })
+  }
+  access('deploy.template:read', 'deploy.stack:execute')
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    requests.push(url)
+    return Response.json({ items: [], total: 0, active: 0, stopped: 0 })
+  })
+  const router = createMemoryRouter(
+    [{ path: '/console/env/:env/home/*', element: <Component /> }],
+    { initialEntries: ['/console/env/a/home'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  const prepare = await screen.findByRole('link', { name: '准备基础环境' })
+  expect(prepare.getAttribute('href')).toBe('/console/env/a/apps/templates')
+  expect(screen.getByRole('link', { name: '新建工程' }).getAttribute('href')).toBe(
+    '/console/env/a/delivery/projects/new',
+  )
+  expect(requests).toEqual(['/api/v1/environments/a/delivery/project-overview'])
+  act(() => access('deploy.template:read'))
+  await waitFor(() => expect(screen.queryByRole('link', { name: '准备基础环境' })).toBeNull())
+  expect(screen.getByRole('link', { name: '新建工程' })).toBeTruthy()
+  expect(new Set(requests).size).toBe(1)
+})
+
 it('运维总览直接是统计卡和两列卡片：没有视图页签，平台管理员也不读跨环境指标（页面设计「运维总览」）', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -312,7 +355,7 @@ it.each([
           envId: 'a',
           name: '历史部署工程',
           scenario: 'deploy',
-          scenarioLabel: '全量部署',
+          scenarioLabel: '版本部署',
           stageCount: 4,
           stageNumber: 3,
           stageLabel: '部署与调测',
@@ -370,7 +413,7 @@ it.each([
   [4, 3, 'stopped', 2, false, false],
   [4, 3, 'failed', 2, true, false],
   [4, 3, 'verify_failed', 2, true, false],
-  [4, 3, 'pending_acceptance', 2, false, false],
+  [4, 3, 'pending_verification', 2, false, false],
   [4, 4, 'pending_acceptance', 3, false, false],
   [4, 4, 'accepted', 4, false, true],
   [3, 2, 'planned', 1, false, false],
@@ -407,7 +450,7 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
       envId: 'a',
       name: `较新创建工程-${9 - i}`,
       scenario: 'deploy',
-      scenarioLabel: '全量部署',
+      scenarioLabel: '版本部署',
       stageCount: 4,
       stageNumber: 2,
       stageLabel: '部署前准备',
@@ -420,7 +463,7 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
       envId: 'a',
       name: '最旧创建最新更新工程',
       scenario: 'deploy',
-      scenarioLabel: '全量部署',
+      scenarioLabel: '版本部署',
       stageCount: 4,
       stageNumber: 3,
       stageLabel: '部署与调测',

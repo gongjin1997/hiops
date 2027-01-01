@@ -147,7 +147,7 @@ func sameRunOrigin(a, b Run) bool {
 // lock, so checking just the terminal run status is insufficient.
 func sameRetryObservation(before, locked Run) bool {
 	if !sameRunOrigin(before, locked) || before.Status != locked.Status || before.Policy != locked.Policy ||
-		!bytes.Equal(before.Inputs, locked.Inputs) || !before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
+		!bytes.Equal(before.DatabaseRevisions, locked.DatabaseRevisions) || !bytes.Equal(before.Inputs, locked.Inputs) || !before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
 		return false
 	}
 	for i := range before.Steps {
@@ -367,7 +367,7 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
 					svc = run.ServiceName
 				}
 				if svc != "" && (tgt.TargetKind == TargetHost || tgt.TargetKind == TargetContainer) {
-					lockKeys = append(lockKeys, TargetLockKey{EnvID: envID, ServiceName: svc, TargetKey: tgt.TargetKey})
+					lockKeys = append(lockKeys, TargetLockKey{ServiceName: svc, TargetKey: tgt.TargetKey})
 				}
 			}
 		}
@@ -375,7 +375,7 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
 	if len(retryStepIDs) == 0 {
 		return Run{}, ErrNoRetrySteps
 	}
-	if err := AcquireTargetLocksTx(ctx, tx, runID, run.Kind, lockKeys); err != nil {
+	if err := AcquireTargetLocksTx(ctx, tx, envID, runID, lockKeys); err != nil {
 		return Run{}, err
 	}
 

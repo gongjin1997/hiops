@@ -181,16 +181,16 @@ func (r *APICallRule) fields() []any {
 
 func listRules(ctx context.Context, q store.Queryer, env string) ([]APICallRule, error) {
 	return store.Rows(ctx, q, func(row *sql.Rows, r *APICallRule) error { r.EnvID = env; return row.Scan(r.fields()...) },
-		`SELECT `+ruleColumns+` FROM env_api_call_rules WHERE deleted_at IS NULL ORDER BY name,id`)
+		`SELECT `+ruleColumns+` FROM env_api_call_rules WHERE environment_id=$1 AND deleted_at IS NULL ORDER BY name,id`, env)
 }
 
 // saveRule adds a rule when id is empty and changes the rule with that id
 // otherwise. A change without credentials keeps the ones the rule has.
 func saveRule(ctx context.Context, tx *sql.Tx, credentialKey, env, id, actor string, in APICallRuleInput) (APICallRule, error) {
-	var rule APICallRule
+	rule := APICallRule{EnvID: env}
 	var sealed, kind string
 	if id != "" {
-		if err := tx.QueryRowContext(ctx, `SELECT auth_type,credentials_encrypted FROM env_api_call_rules WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).
+		if err := tx.QueryRowContext(ctx, `SELECT auth_type,credentials_encrypted FROM env_api_call_rules WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, env, id).
 			Scan(&kind, &sealed); err != nil {
 			return rule, err
 		}
@@ -215,11 +215,11 @@ func saveRule(ctx context.Context, tx *sql.Tx, credentialKey, env, id, actor str
 			return rule, httpx.Reject(http.StatusUnprocessableEntity, err.Error())
 		}
 	}
-	query := `UPDATE env_api_call_rules SET name=$2,https_prefix=$3,auth_type=$4,credentials_encrypted=$5,updated_by=$6,updated_at=now() WHERE id=$1`
+	query := `UPDATE env_api_call_rules SET name=$3,https_prefix=$4,auth_type=$5,credentials_encrypted=$6,updated_by=$7,updated_at=now() WHERE environment_id=$1 AND id=$2`
 	if added {
-		query = `INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$6)`
+		query = `INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`
 	}
-	err = tx.QueryRowContext(ctx, query+` RETURNING `+ruleColumns, id, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor).Scan(rule.fields()...)
+	err = tx.QueryRowContext(ctx, query+` RETURNING `+ruleColumns, env, id, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor).Scan(rule.fields()...)
 	var taken *pq.Error
 	if errors.As(err, &taken) && taken.Code == "23505" {
 		err = httpx.OneField("name", "这个环境已有同名的接口调用规则")
@@ -230,7 +230,7 @@ func saveRule(ctx context.Context, tx *sql.Tx, credentialKey, env, id, actor str
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
 func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, env, ruleID, credentialKey string) (authType string, creds APICallCredentials, err error) {
 	var enc string
-	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE id=$1 AND deleted_at IS NULL`, ruleID).
+	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, env, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", APICallCredentials{}, ErrAPICallRuleDeleted

@@ -20,14 +20,10 @@ import type {
   ConfigItemUpdateRequest,
   ConfigLabel,
   ConfigLabelInput,
-  EnvironmentSettings,
-  ManifestRevision,
   MasterDataCreateRequest,
   MasterDataInput,
   MasterDataItem,
-  SaveManifestRevisionRequest,
 } from '@/api/schema'
-import { manifestPath } from '@/domain/Manifests/requests'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -36,7 +32,6 @@ import { configCenterKey } from '@/lib/query/config'
 export const configKeys = {
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
-  settings: (env: string) => [env, 'config', 'settings'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
 }
 
@@ -140,32 +135,11 @@ export function useConfigFileVersions(
   })
 }
 
-/** 本环境的应用清单。 */
-export function useApplications(env: string) {
-  return useQuery({
-    queryKey: configKeys.settings(env),
-    queryFn: () => api.get<EnvironmentSettings>(envApi(env, '/settings')),
-    select: (d) => d.applications ?? [],
-    staleTime: 60_000,
-  })
-}
-
 export const fileApi = {
   create: (env: string, body: { name: string; application?: string; content: string }) =>
     api.post<ConfigFile>(envApi(env, '/config-center/files'), body),
   update: (env: string, id: string, body: { expectedVersion: number; content: string }) =>
     api.put<ConfigFile>(envApi(env, `/config-center/files/${enc(id)}`), body),
-}
-
-// ---------- 容器清单修订（P5-20 第 4 项 / B24） ----------
-
-export const k8sManifestApi = {
-  create: (env: string, service: string, body: SaveManifestRevisionRequest) =>
-    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
-  adopt: (env: string, service: string, id: string) =>
-    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
-  ignore: (env: string, service: string, id: string) =>
-    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/ignore`, {}),
 }
 
 // ---------- 基础数据 ----------

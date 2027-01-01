@@ -45,7 +45,6 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 	allTitledRoutes := []string{
 		"GET /environments",
-		"GET /environments/{environment}/settings",
 		"GET /environments/{environment}/applications",
 		"GET /system/environments",
 		"GET /system/environments/{environment}",

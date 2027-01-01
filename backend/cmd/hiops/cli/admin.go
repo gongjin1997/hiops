@@ -89,7 +89,7 @@ func runAdminConfigCheck(args []string, stdout io.Writer) error {
 	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		return err
 	}
-	if _, err := configuredPlatform(cfg, sec); err != nil {
+	if _, err := ConfiguredPlatform(cfg, sec); err != nil {
 		return err
 	}
 	_, err = io.WriteString(stdout, cfg.Summary(sec))

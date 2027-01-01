@@ -30,10 +30,12 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
@@ -214,7 +216,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	t.Cleanup(func() { srv.Envs.Close() })
 
 	api, downloads := srv.Handler(nil), new(atomic.Int64)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -383,14 +384,19 @@ func (h *ClusterHarness) ReleaseArtifact(name, app, artifact, config, node strin
 		h.T.Fatal("发布响应缺少编号")
 	}
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
-		var detail struct{ Status string }
+		var detail struct {
+			Status string
+			Nodes  []struct{ Status, Message string }
+		}
 		h.API(http.MethodGet, path+"/"+created.ID, nil, http.StatusOK, &detail)
 		switch detail.Status {
 		case "succeeded":
 			return
-		case "queued", "running":
+		case "queued", "running", "unconfirmed":
+			// 激活开始后要等最终回执，待核对仍计入同一轮等待时限。
+			continue
 		default:
-			h.T.Fatalf("发布 %s 的状态为 %q", created.ID, detail.Status)
+			h.T.Fatalf("发布 %s 的状态为 %q，节点回执 %v", created.ID, detail.Status, detail.Nodes)
 		}
 	}
 	h.T.Fatalf("等待发布 %s 完成超时", created.ID)
@@ -585,16 +591,6 @@ func (h *ClusterHarness) SeedInventory(t testing.TB, entry site.LiveInventoryEnt
 	})
 }
 
-// EnvDB returns the PostgreSQL handle scoped to the harness's random environment schema.
-func (h *ClusterHarness) EnvDB() *sql.DB {
-	h.T.Helper()
-	db, err := h.Server.Envs.Open(context.Background(), h.EnvID)
-	if err != nil {
-		h.T.Fatalf("OpenEnvironmentDB(%s): %v", h.EnvID, err)
-	}
-	return db
-}
-
 // AgentNames returns the host names of all enrolled ManagedAgents.
 func (h *ClusterHarness) AgentNames() []string {
 	names := make([]string, len(h.Agents))
@@ -660,7 +656,7 @@ func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []version.ScriptE
 			"grade":       "ordinary",
 		}, http.StatusCreated, &created)
 		// Z5: saving a script immediately registers it as executable (approved), no submit/approve step.
-		if created.Status != ops.ScriptStatusApproved {
+		if created.Status != scriptread.Approved {
 			h.T.Fatalf("expected created script %s to be immediately registered (approved), got %+v", sc.Name, created)
 		}
 		ids[sc.Name] = created.ID
@@ -710,4 +706,36 @@ func (h *ClusterHarness) StartScheduler() func() {
 	}
 	h.T.Cleanup(stop)
 	return stop
+}
+
+// RegisterProductConnection 创建隔离的业务库 schema，并通过正式接口登记环境连接。
+func (h *ClusterHarness) RegisterProductConnection(env, name string) (dbconn.DatabaseConnectionInput, string, string) {
+	h.T.Helper()
+	jdbc, user, pw, schema := h.PGTargetSchema()
+	in, id := h.registerProductConnection(env, name, jdbc, user, pw, schema)
+	return in, id, schema
+}
+
+// RegisterSampleERP sets up the SQL execution target and supplies the sample
+// application's independently declared runtime settings.
+func (h *ClusterHarness) RegisterSampleERP() (jdbc, user, pw, schema string) {
+	h.T.Helper()
+	jdbc, user, pw, schema = h.PGTargetSchema()
+	h.registerProductConnection(h.EnvID, "erp", jdbc, user, pw, schema)
+	return
+}
+
+func (h *ClusterHarness) registerProductConnection(env, name, jdbc, user, pw, schema string) (dbconn.DatabaseConnectionInput, string) {
+	h.T.Helper()
+	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
+	if err != nil || u.Hostname() != "127.0.0.1" {
+		h.T.Fatal("private PostgreSQL required")
+	}
+	port, _ := strconv.Atoi(u.Port())
+	in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
+		Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
+	}}
+	var d dbconn.DatabaseConnectionDetail
+	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
+	return in, d.ID
 }

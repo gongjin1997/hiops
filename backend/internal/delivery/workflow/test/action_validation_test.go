@@ -38,7 +38,8 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"null", "/plan", "null", 422, []string{"body"}},
 		{"plan-type", "/plan", `{"forceReinstallServices":["svc",73]}`, 422, []string{"forceReinstallServices"}},
 		{"plan-name", "/plan", `{"forceReinstall":["svc"]}`, 422, []string{"forceReinstall"}},
-		{"duplicate", "/actions/replan", `{"forceReinstallServices":["a"],"forceReinstallServices":[]}`, 422, []string{"forceReinstallServices"}},
+		{"retired-replan", "/actions/replan", `{}`, 404, nil},
+		{"duplicate", "/plan", `{"forceReinstallServices":["a"],"forceReinstallServices":[]}`, 422, []string{"forceReinstallServices"}},
 		{"empty-name", "/plan", `{"forceReinstallServices":["svc",null]}`, 422, []string{"forceReinstallServices"}},
 		{"wrong-types", "/actions/start", `{"batchSize":2.1,"maxConcurrency":"TEST_VALUE","overallTimeoutSeconds":[],"confirmEnvironment":42}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "confirmEnvironment"}},
 		{"repeated", "/actions/retry", `{"batchSize":2,"batchSize":0,"useLatestParams":"TEST_VALUE","failureTolerancePercent":8.6}`, 422, []string{"batchSize", "useLatestParams", "failureTolerancePercent"}},
@@ -67,17 +68,19 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"unused-false", "/actions/abandon", `{"forceStop":false}`, 422, []string{"forceStop"}},
 		{"stop-parameters", "/actions/stop", `{"useLatestParams":true,"maxConcurrency":2}`, 422, []string{"maxConcurrency", "useLatestParams"}},
 		{"plan-parameters", "/plan", `{"batchSize":2}`, 422, []string{"batchSize"}},
-		{"transfer-without-id", "/actions/reconcile", `{"planItemId":"i","expectedTransferAttemptCount":1}`, 422, []string{"expectedTransferTargetId"}},
-		{"transfer-negative", "/actions/confirm-succeeded", `{"planItemId":"i","expectedTransferTargetId":"t","expectedTransferAttemptCount":-1}`, 422, []string{"expectedTransferAttemptCount"}},
-		{"transfer-nil", "/actions/abandon-item", `{"planItemId":"i","expectedTransferTargetId":"t","expectedTransferAttemptCount":null}`, 422, []string{"expectedTransferAttemptCount"}},
-		{"transfer-on-skip", "/actions/skip", `{"planItemId":"i","expectedTransferTargetId":"t","expectedTransferAttemptCount":1}`, 422, []string{"expectedTransferTargetId", "expectedTransferAttemptCount"}},
+		{"transfer-without-id", "/actions/reconcile", `{"planItemId":"i","expectedPrerequisiteAttemptCount":1}`, 422, []string{"expectedPrerequisiteTargetId"}},
+		{"transfer-negative", "/actions/confirm-succeeded", `{"planItemId":"i","expectedPrerequisiteTargetId":"t","expectedPrerequisiteAttemptCount":-1}`, 422, []string{"expectedPrerequisiteAttemptCount"}},
+		{"transfer-nil", "/actions/abandon-item", `{"planItemId":"i","expectedPrerequisiteTargetId":"t","expectedPrerequisiteAttemptCount":null}`, 422, []string{"expectedPrerequisiteAttemptCount"}},
+		{"transfer-on-skip", "/actions/skip", `{"planItemId":"i","expectedPrerequisiteTargetId":"t","expectedPrerequisiteAttemptCount":1}`, 422, []string{"expectedPrerequisiteTargetId", "expectedPrerequisiteAttemptCount"}},
 		{"start-empty-revision", "/actions/start", `{"expectedExecutionRevision":""}`, 422, []string{"expectedExecutionRevision"}},
 		{"retry-null-revision", "/actions/retry", `{"expectedExecutionRevision":null}`, 422, []string{"expectedExecutionRevision"}},
 		{"stop-irrelevant-revision", "/actions/stop", `{"expectedExecutionRevision":"bad"}`, 422, []string{"expectedExecutionRevision"}},
 		{"start-latest", "/actions/start", `{"useLatestParams":true}`, 422, []string{"useLatestParams"}},
 		{"retry-reinstall", "/actions/retry", `{"forceReinstallServices":["lab"]}`, 422, []string{"forceReinstallServices"}},
+		{"verify-strategy", "/actions/verify", `{"batchSize":2,"useLatestParams":true}`, 422, []string{"batchSize", "useLatestParams"}},
+		{"verify-revision", "/actions/verify", `{"expectedExecutionRevision":"short"}`, 422, []string{"expectedExecutionRevision"}},
 		{"verify-command", "/actions/verify", `{"reason":"TEST_VALUE"}`, 422, []string{"reason"}},
-		{"next-item", "/actions/next", `{"planItemId":"TEST_VALUE"}`, 422, []string{"planItemId"}},
+		{"navigation-does-not-advance", "/actions/next", `{}`, 404, nil},
 		{"generation-only-at-plan", "/actions/plan", `{}`, 404, nil},
 		{"blank-action", "/actions/%20", `{}`, 404, nil},
 		{"unknown-action", "/actions/unknown-action", `{}`, 404, nil},
@@ -137,13 +140,13 @@ func TestDeliveryExecutionRevisionPostgres(t *testing.T) {
 	}
 	t.Run("identical replan", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
-		first := f.plan(t, "/plan")
+		first := f.plan(t)
 		f.stageAdmission(t)
 		previous := read(t, f)
 		if previous != read(t, f) {
 			t.Fatal("unchanged detail replaced the revision")
 		}
-		second := f.plan(t, "/actions/replan")
+		second := f.plan(t)
 		if first.PlanDigest != second.PlanDigest || first.Items[0].ID == second.Items[0].ID {
 			t.Fatal("expected same plan digest with new item identities")
 		}

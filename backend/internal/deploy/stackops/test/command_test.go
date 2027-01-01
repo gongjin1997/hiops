@@ -46,7 +46,7 @@ func queueCommandFixture(ctx context.Context, tx *sql.Tx, env, job string, serve
 			return nil, fmt.Errorf("unexpected node: %s", srv.NodeID)
 		}
 		targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES($1,$2,$3,$4,$5,'fixture','queued')`, targetID, job, srv.NodeID, srv.HostName, srv.Address); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status) VALUES($1,$2,$3,$4,$5,$6,'fixture','queued')`, env, targetID, job, srv.NodeID, srv.HostName, srv.Address); err != nil {
 			return nil, err
 		}
 		receipts[i] = exec.Receipt{JobID: job, TargetID: targetID, HostID: srv.NodeID, HostName: srv.HostName, Address: srv.Address, Status: "queued"}
@@ -387,7 +387,7 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"wrong-host", `UPDATE ops_job_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_job_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_job_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,'node-3',node_name,address,credential_hash,status,receipt,finished_at FROM ops_job_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"extra-target", `INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status,receipt,finished_at) SELECT 'main', id||'-x',job,'node-3',node_name,address,credential_hash,status,receipt,finished_at FROM ops_job_targets WHERE id LIKE 'mtgt-%-1'`},
 		{"node-gone", `UPDATE ops_job_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
 		{"duplicate-host", `UPDATE ops_job_targets SET node_name='host-1' WHERE id LIKE 'mtgt-%-2'`},
 		{"replaced-target-id", `UPDATE ops_job_targets SET id=id||'-changed' WHERE id LIKE 'mtgt-%-2'`},
@@ -447,7 +447,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	}
 	execUser := currentUser.Username
 	base := "/api/v1/environments/" + h.EnvID
-	db := h.EnvDB()
+	db := h.DB
 
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
 	markerDir := t.TempDir()
@@ -653,20 +653,20 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		t.Fatal("missing node1 agent credentials")
 	}
 	// Pause background agent loops isn't needed if we claim directly for a synthetic non-stack script job or inject a claimed target.
-	// Insert a minimal claimed runscript target directly on env DB to test /agent/v1/operations/{id}/result validation.
+	// Insert a minimal claimed runscript target in the same environment to test /agent/v1/operations/{id}/result validation.
 	synJob := "0123456789abcdef0123456789abcdef"
 	synTarget := "tgt-" + synJob
 	synLease := strings.Repeat("a", 64)
-	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-VALUES($1,'exitcode-validation','runscript','{}',convert_to('echo hi','UTF8'),7,$2,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,$2,'exitcode-validation','runscript','{}',convert_to('echo hi','UTF8'),7,$3,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, h.EnvID, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
 		t.Fatal(err)
 	}
 	var credHash, node1Addr string
 	if err := h.DB.QueryRow(`SELECT token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,lease_hash)
- VALUES($1,$2,$3,$4,$5,$6,'running',$7)`,
+	if _, err := db.Exec(`INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status,lease_hash)
+ VALUES($1,$2,$3,$4,$5,$6,$7,'running',$8)`, h.EnvID,
 		synTarget, synJob, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
 	}
@@ -725,8 +725,8 @@ VALUES($1,'exitcode-validation','runscript','{}',convert_to('echo hi','UTF8'),7,
 
 func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config)
- VALUES ('tcp','tpl-demo','v1','tcp','tcp','{"host":"localhost","port":8123}')`)
+	seed(t, f.db, `INSERT INTO deploy_template_stack_checks(environment_id,id,template_id,template_version,name,check_type,config)
+ VALUES ('main','tcp','tpl-demo','v1','tcp','tcp','{"host":"localhost","port":8123}')`)
 	dispatch := f.svc.DispatchStackTargets
 	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, script string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		for _, query := range []string{
@@ -760,10 +760,10 @@ func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 
 func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'second','第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
- INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
- SELECT 'cmd-'||i,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'main', 'second','第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
+ INSERT INTO deploy_template_stack_commands(environment_id,id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
+ SELECT 'main', 'cmd-'||i,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
  FROM deploy_template_stack_commands CROSS JOIN generate_series(2,64) i WHERE id='cmd-1'`)
 	binding := func() string { return f.read(t, newURL)["commandBinding"].(string) }
 	before := binding()
@@ -813,10 +813,10 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	user2Sum := sha256.Sum256([]byte(user2Content))
 	user2Digest := hex.EncodeToString(user2Sum[:])
 
-	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
 		VALUES
-		('script-alt','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
-		('script-runner2','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
+		('main','script-alt','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
+		('main','script-runner2','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
 		altContent, altDigest, user2Content, user2Digest)
 
 	queuedCount := func() int {
@@ -1035,7 +1035,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{Revision: revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "main", "admin", contract.StackOpsConfig{Revision: revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
@@ -1071,7 +1071,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.LockScripts(t.Context(), tx2, false); err != nil {
+	if err := store.LockScripts(t.Context(), tx2, "main", false); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}

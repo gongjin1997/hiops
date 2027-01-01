@@ -5,13 +5,14 @@ import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { releaseKeys, type FlowTemplateRow } from './api'
-import { current, type Session } from './flowProjects/lookup'
+import { current, type Session } from './workflowSession'
+import { graphOK } from './deploySteps/model'
 import D from './deploySteps/messages.json'
 
 const W = msg.release.workflows
 const limit = 20
 
-type RevisionFilter = { template?: string; deploy?: boolean }
+type RevisionFilter = { template?: string }
 
 const validRevision = (n: number) => Number.isInteger(n) && n > 0 && n <= 2147483647
 
@@ -28,7 +29,6 @@ export async function readRevisionOptions(
     query: {
       q: q.trim(),
       template: filter.template,
-      deploy: filter.deploy ? '1' : undefined,
       limit,
       cursor,
     },
@@ -59,7 +59,7 @@ export async function readRevisionOptions(
       !Number.isInteger(row.stepCount) ||
       row.stepCount < 1 ||
       row.stepCount > 100 ||
-      typeof row.hasDeliveryPlan !== 'boolean'
+      typeof row.waitsForAcceptance !== 'boolean'
     )
       throw new Error(W.optionsFailed)
     seen.add(row.id)
@@ -108,10 +108,17 @@ export async function readWorkflowRevision(
     )
   )
     throw new Error(W.revisionFailed)
-  return {
-    ...row,
-    spec: { name: row.name, steps: steps.map((step) => ({ ...step, after: step.after ?? [] })) },
-  }
+  const normalized = steps.map((step) => ({ ...step, after: step.after ?? [] }))
+  if (
+    !graphOK(normalized) ||
+    normalized.some((s) =>
+      s.kind === 'deploy'
+        ? !s.release
+        : !['checkpoint', 'wait_acceptance'].includes(s.kind) || !!s.release,
+    )
+  )
+    throw new Error(W.revisionFailed)
+  return { ...row, spec: { name: row.name, steps: normalized } }
 }
 
 export function useWorkflowRevision(session: Session, template?: string, revision?: number) {

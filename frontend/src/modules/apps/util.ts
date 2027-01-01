@@ -1,5 +1,6 @@
 // 应用部署纯辅助函数：堆栈名生成、步骤排序、事件转日志行（零 UI 依赖）。
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { labelOf, statusOf } from '@/lib/status'
 import type { StackLogs, Step, Target } from '@/api/schema'
 import { toLogLines, type LogLine } from '@/domain/Log/LogViewer'
@@ -26,19 +27,15 @@ export function eventsToLogLines(
   events: StackLogs['events'],
   steps: readonly Pick<Step, 'id' | 'name' | 'targets'>[] = [],
 ): LogLine[] {
-  const targets = new Map(steps.flatMap((st) => st.targets ?? []).map((t) => [t.id, t.targetKey]))
+  const targets = new Map(
+    steps.flatMap((st) => st.targets ?? []).map((t) => [t.id, formatTarget(t)]),
+  )
   const names = new Map(steps.map((st) => [st.id, st.name]))
   return events.flatMap((ev) => {
-    const level: LogLine['level'] =
-      ev.status === 'failed' || ev.eventType.includes('fail')
-        ? 'error'
-        : ev.status === 'succeeded_with_warnings' ||
-            ev.status === 'unconfirmed' ||
-            ev.status === 'manual_intervention'
-          ? 'warn'
-          : ev.eventType.startsWith('run.')
-            ? 'system'
-            : 'info'
+    const status = statusOf('execution', ev.status)
+    let level: LogLine['level'] = ev.eventType.startsWith('run.') ? 'system' : 'info'
+    if (status.tone === 'error') level = 'error'
+    if (status.tone === 'warning') level = 'warn'
     const event = labelOf(msg.apps.stacks.eventTypes, ev.eventType, 'apps.stackEvent')
     const [first = '', ...output] = (ev.message ?? '').trimEnd().split(/\r?\n/)
     const where = [names.get(ev.stepId ?? ''), targets.get(ev.targetId ?? '')]
@@ -47,11 +44,7 @@ export function eventsToLogLines(
     return [
       {
         at: ev.createdAt,
-        text: [
-          `[${event} · ${statusOf('execution', ev.status).label}]`,
-          where && `(${where})`,
-          first,
-        ]
+        text: [`[${event} · ${status.label}]`, where && `(${where})`, first]
           .filter(Boolean)
           .join(' '),
         level,

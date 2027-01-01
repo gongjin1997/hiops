@@ -126,15 +126,16 @@ func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 
 func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 	h, run := checkFixture(t)
+	addOtherProject(t, h)
 	ctx := t.Context()
 	svc := h.Server.Workflows
-	for _, tc := range []struct{ status, env, want string }{
-		{execution.StatusRunning, h.EnvID, workflow.StatusVerifying},
-		{execution.StatusUnconfirmed, h.EnvID, workflow.StatusVerifying},
-		{execution.StatusSucceeded, "other", workflow.StatusVerifyFailed},
-		{execution.StatusFailed, h.EnvID, workflow.StatusVerifyFailed},
-		{execution.StatusSkipped, h.EnvID, workflow.StatusVerifyFailed},
-		{execution.StatusSucceededWithWarnings, h.EnvID, workflow.StatusPendingAcceptance},
+	for _, tc := range []struct{ status, project, want string }{
+		{execution.StatusRunning, "p", workflow.StatusVerifying},
+		{execution.StatusUnconfirmed, "p", workflow.StatusVerifying},
+		{execution.StatusSucceeded, "other-p", workflow.StatusVerifyFailed},
+		{execution.StatusFailed, "p", workflow.StatusVerifyFailed},
+		{execution.StatusSkipped, "p", workflow.StatusVerifyFailed},
+		{execution.StatusSucceededWithWarnings, "p", workflow.StatusPendingAcceptance},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
@@ -142,7 +143,9 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed',environment_id=$1 WHERE id='i'`, tc.env); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items AS i
+ SET check_status='passed',environment_id=p.environment_id,project_id=p.id
+ FROM delivery_v2_projects p WHERE p.id=$1 AND i.id='i'`, tc.project); err != nil {
 				t.Fatal(err)
 			}
 			run.Status = tc.status
@@ -172,7 +175,7 @@ func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, path := prepareVerification(t, h, tc.name, true)
-			proj, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			proj, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,7 +231,7 @@ func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 			if planState(t, h) != before {
 				t.Fatal("failed check changed during acceptance")
 			}
-			next, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			next, err := svc.VerifyProject(ctx, h.EnvID, id, planOperator("tester"), workflow.ActionRequest{})
 			if err != nil || next.VerifyRunID == run.ID || next.Status != workflow.StatusVerifying || next.Summary.CanAccept {
 				t.Fatalf("cannot restart verification: status=%s err=%v", next.Status, err)
 			}

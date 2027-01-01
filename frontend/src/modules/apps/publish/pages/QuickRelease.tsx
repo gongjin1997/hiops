@@ -7,9 +7,10 @@ import { useNavigate } from '@/lib/router'
 import { msg } from '@/i18n'
 import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
 import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
-import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { envApi, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { errorText, useAction } from '@/lib/query/action'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
 import { appsKeys } from '../../api'
 import { validReleaseName } from '../util'
 import { type ReleaseCreateRequest, type ReleaseRecord } from '../api'
@@ -149,7 +150,7 @@ export function QuickRelease({ s, onClose }: { s: Access; onClose: () => void })
       onSuccess: (created) => {
         if (!s.current() || request.current?.signal.aborted) return
         onClose()
-        navigate(envHref(env, `apps/records/releases/${enc(created.id)}`))
+        navigate(deploymentRecordHref(env, 'release', created.id))
       },
     },
   )

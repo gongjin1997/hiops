@@ -79,11 +79,9 @@ func readSoftwareManifest(ctx context.Context, tx *sql.Tx, env, id string, expec
 	var kind, location, digest string
 	var size int64
 	var raw []byte
-	err := store.InEnvironment(ctx, tx, env, func() error {
-		return tx.QueryRowContext(ctx, `SELECT storage_kind, storage_location, digest, size_bytes,
+	err := tx.QueryRowContext(ctx, `SELECT storage_kind, storage_location, digest, size_bytes,
  CASE WHEN size_bytes <= $3 THEN body END FROM software_artifacts WHERE id=$1 AND environment_id=$2`,
-			id, env, agentproto.MaxSoftwareManifest).Scan(&kind, &location, &digest, &size, &raw)
-	})
+		id, env, agentproto.MaxSoftwareManifest).Scan(&kind, &location, &digest, &size, &raw)
 	if err != nil {
 		return agentproto.SoftwareManifest{}, err
 	}

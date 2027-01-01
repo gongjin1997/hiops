@@ -1,3 +1,5 @@
+import { ClusterNotice } from './ClusterNotice'
+import type { ManifestRef } from '@/lib/env/product'
 // 容器清单的渲染预览：选产品版本和工程参数，由服务端渲染。配置文件和部署模板共用。
 import type {
   ManifestPreview as Result,
@@ -10,9 +12,9 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { CodeViewer } from '@/domain/Code/Code'
-import { versionLabel } from '@/domain/VersionChoice/VersionChoice'
 import { msg } from '@/i18n'
-import { envHref } from '@/lib/env'
+import { useManifestCluster } from '@/lib/env/manifestCluster'
+import { planHref } from '@/lib/env/product'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { Link } from '@/lib/router'
@@ -48,27 +50,29 @@ const snapshot = (p: ManifestPreviewSnapshot): CandidateLike => ({
   description: p.paramSnapshotId,
 })
 
+const versionLabel = (v: ManifestPreviewVersion) =>
+  [v.product, v.version, v.name].filter(Boolean).join(msg.common.titleSep)
+
 export function ManifestPreview({
   env,
   service,
   revisionId,
   sourceVersionId,
   namespace: preset = '',
-  defaultNamespace,
   before,
   notice,
 }: {
   env: string
-  service: string
+  service: ManifestRef
   revisionId: string
   /** 修订来自哪个产品版本；默认用它渲染 */
   sourceVersionId?: string
   namespace?: string
-  defaultNamespace?: string
   /** 放在最前面的条件，如选修订 */
   before?: ReactNode
   notice?: ReactNode
 }) {
+  const cluster = useManifestCluster(env)
   const target = [...manifestKeys.revisions(env, service), 'preview', revisionId] as const
   const [picked, setPicked] = useState<ManifestPreviewVersion>()
   const [params, setParams] = useState(current.id)
@@ -145,7 +149,7 @@ export function ManifestPreview({
         <Field label={L.namespace} error={errorOf('namespace')}>
           <Input
             aria-label={L.namespace}
-            placeholder={defaultNamespace || L.defaultNamespace}
+            placeholder={cluster.namespace || L.defaultNamespace}
             maxLength={63}
             value={namespace}
             onChange={(e) => change(setNamespace)(e.target.value)}
@@ -157,6 +161,7 @@ export function ManifestPreview({
       </div>
       <div className={s.scroll}>
         {notice}
+        <ClusterNotice cluster={cluster} />
         {first.error ? (
           <Notice
             type="error"
@@ -169,7 +174,7 @@ export function ManifestPreview({
             {errorText(first.error)}
           </Notice>
         ) : render.error ? (
-          <Failure env={env} error={render.error} />
+          <Failure env={env} error={render.error} versionId={version?.id} />
         ) : render.data ? (
           <Objects data={render.data} />
         ) : (
@@ -183,13 +188,13 @@ export function ManifestPreview({
 
 type Missing = { name: string; line: number; column: number }
 
-function Failure({ env, error }: { env: string; error: unknown }) {
+function Failure({ env, error, versionId }: { env: string; error: unknown; versionId?: string }) {
   const missing = (isApiError(error) ? error.details.missingParameters : undefined) as
     Missing[] | undefined
   return (
     <Notice
       type="error"
-      action={missing && <Link to={envHref(env, 'delivery/params')}>{L.editParams}</Link>}
+      action={missing && <Link to={planHref(env, versionId)}>{L.editParams}</Link>}
     >
       {errorText(error)}
       {missing?.map(({ name, line, column }, i) => (

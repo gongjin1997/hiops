@@ -30,6 +30,7 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
       'planned',
       'running',
       'stopped',
+      'pending_verification',
       'verifying',
       'verify_failed',
       'pending_acceptance',
@@ -38,12 +39,17 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
       'abandoned',
     ])
     expect(statusOf('project', 'planned')).toEqual({ tone: 'neutral', label: '已生成计划' })
+    expect(statusOf('project', 'pending_verification')).toEqual({
+      tone: 'warning',
+      label: '待调测',
+    })
+    expect(statusOf('project', 'pending_acceptance')).toEqual({ tone: 'warning', label: '待验收' })
     expect(statusOf('project', 'accepted')).toEqual({ tone: 'success', label: '已验收' })
   })
 
-  it('交付调测区分未调测、待配置、已跳过和已豁免，只有通过标绿', () => {
+  it('交付调测区分未调测、未配置检查、已跳过和已豁免，只有通过标绿', () => {
     expect(statusOf('check', 'pending')).toEqual({ tone: 'neutral', label: '未调测' })
-    expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'warning', label: '待配置' })
+    expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'neutral', label: '未配置检查' })
     expect(statusOf('check', 'skipped')).toEqual({ tone: 'neutral', label: '已跳过' })
     expect(statusOf('check', 'waived')).toEqual({ tone: 'neutral', label: '已豁免' })
     expect(statusOf('check', 'passed')).toEqual({ tone: 'success', label: '通过' })
@@ -120,10 +126,10 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(labelOf(map, 'constructor', 'ops.scriptType')).toBe('constructor')
     expect(warn).toHaveBeenCalledTimes(2)
 
-    // 交付台账对象形态含 database/external/k8s，避免 UI 透出英文原码
-    expect(labelOf(msg.delivery.catalog.kind, 'database', 'delivery.targetKind')).toBe('数据库')
-    expect(labelOf(msg.delivery.catalog.kind, 'external', 'delivery.targetKind')).toBe('外部')
-    expect(labelOf(msg.delivery.catalog.kind, 'k8s', 'delivery.targetKind')).toBe('容器')
+    // 交付、模板堆栈与执行共用 database/external/container 目标，避免 UI 透出英文原码
+    expect(labelOf(msg.common.targetKinds, 'database', 'delivery.targetKind')).toBe('数据库')
+    expect(labelOf(msg.common.targetKinds, 'external', 'delivery.targetKind')).toBe('外部')
+    expect(labelOf(msg.common.targetKinds, 'container', 'delivery.targetKind')).toBe('容器')
   })
 
   it('statusOptions 按字典生成筛选选项，isTerminal 正确区分终态与等待人工状态', () => {

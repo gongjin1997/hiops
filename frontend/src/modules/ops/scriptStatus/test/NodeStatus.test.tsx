@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { parsePage } from '../records'
 import L from '../messages.json'
 
-import registryMessages from '../../scriptParams/messages.json'
+import registryMessages from '@/domain/Scripts/messages.json'
 import { click, cursor, script, row, testScriptDetails } from '../../scriptDetails/testing/panel'
 const hit = {
   nodeId: 'n1',

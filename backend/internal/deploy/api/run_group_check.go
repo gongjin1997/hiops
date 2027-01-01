@@ -16,10 +16,14 @@ import (
 func ValidateRunGroup(name string, members []RunGroupMember) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	if strings.TrimSpace(name) == "" {
-		fields.Add("name", "请填写运行组名称")
+		fields.Add("name", "请填写组合模板名称")
 	}
+	checkGroupMembers(&fields, members)
+	return fields.List()
+}
+func checkGroupMembers(fields *httpx.FieldErrors, members []RunGroupMember) {
 	if len(members) == 0 {
-		fields.Add("members", "运行组至少需要一个模板成员")
+		fields.Add("members", "组合模板至少需要一个模板成员")
 	}
 	count := map[string]int{}
 	for i := range members {
@@ -63,7 +67,6 @@ func ValidateRunGroup(name string, members []RunGroupMember) []httpx.FieldError 
 		}
 		before[m.Key] = true
 	}
-	return fields.List()
 }
 
 func memberKeyProblem(key string) string {

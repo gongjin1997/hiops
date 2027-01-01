@@ -25,15 +25,15 @@ const recoveryProduct = "b16-process"
 
 func recoveryManifest(t *testing.T, kit, ver string) version.ImportRequest {
 	t.Helper()
-	rel := writeB16Fixture(t, kit, recoveryProduct+"/"+ver, map[string]any{
+	rel := sampleproduct.WriteManifest(t, kit, recoveryProduct+"/"+ver, map[string]any{
 		"formatVersion": 2, "product": recoveryProduct, "name": "引入恢复", "version": ver,
 		"artifactory": []map[string]any{
-			{"id": "first", "type": "package", "path": "one", "checksum_sha256": sha256Hex("one")},
-			{"id": "second", "type": "package", "path": "two", "checksum_sha256": sha256Hex("two")},
+			{"id": "first", "type": "package", "path": "one", "checksum_sha256": sampleproduct.Checksum("one")},
+			{"id": "second", "type": "package", "path": "two", "checksum_sha256": sampleproduct.Checksum("two")},
 		},
 		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
 	}, map[string]string{"one": "one", "two": "two"})
-	return version.ImportRequest{ManifestRelPath: rel}
+	return version.ImportRequest{SourcePath: rel}
 }
 
 type importInputs struct {
@@ -69,7 +69,7 @@ func runImportChild(t *testing.T) {
 			return err
 		},
 	})
-	if _, err := svc.ImportManifestV2(t.Context(), in.Request, "test", "test", "user"); err != nil {
+	if _, err := svc.ImportManifestV2(t.Context(), in.Request, "initial-admin", "admin", "user"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +198,9 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 			target := filepath.Join(root, "versions", recoveryProduct, tc.ver)
 			checkFile(t, filepath.Join(stage, "artifact-0"), "one")
 			svc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: root})
-			retry := func() (version.ProductVersion, error) { return svc.ImportManifestV2(ctx, req, "test", "test", "user") }
+			retry := func() (version.ProductVersion, error) {
+				return svc.ImportManifestV2(ctx, req, "initial-admin", "admin", "user")
+			}
 			switch tc.name {
 			case "lostSession", "lostStoreLock":
 				lockFile := filepath.Join(root, "versions", ".locks", recoveryProduct+"@"+tc.ver)
@@ -242,7 +244,7 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 				if n, err := other.CleanupStaleImports(ctx); err != nil || n != 0 {
 					t.Fatalf("cleanup from a different root: %d %v", n, err)
 				}
-				if _, err := other.ImportManifestV2(ctx, req, "test", "test", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
+				if _, err := other.ImportManifestV2(ctx, req, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
 					t.Fatalf("different root: %v", err)
 				}
 				checkFile(t, filepath.Join(stage, "artifact-0"), "one")
@@ -327,7 +329,7 @@ FOR EACH ROW EXECUTE FUNCTION interrupt_cleanup()`); err != nil {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer srv.Envs.Close()
+
 				var exists bool
 				if err = h.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_product_versions WHERE id=$1)", id).Scan(&exists); err != nil || exists {
 					t.Fatalf("app.New did not recover reservation: exists=%t err=%v", exists, err)

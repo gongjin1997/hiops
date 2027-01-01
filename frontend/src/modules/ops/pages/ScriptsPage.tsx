@@ -11,14 +11,15 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
-import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
+import { scriptQueries } from '@/domain/Scripts/registry'
+import { revokeOpsScript, type OpsScript } from '../api'
 import { ScriptDetail } from '../scriptParams/ScriptDetail'
-import { ScriptEditor } from '../scriptParams/ScriptEditor'
-import { useRegistry, type ScriptScope } from '../scriptParams/registry'
+import { ScriptEditor } from '@/domain/Scripts/ScriptEditor'
+import { useRegistry, type ScriptScope } from '@/domain/Scripts/registry'
 import { useScriptDetail } from '../scriptDetails/Details'
 import { nodeStatus } from '../scriptStatus/NodeStatus'
 import { templateReferences } from '../scriptReferences/TemplateReferences'
-import L from '../scriptParams/messages.json'
+import L from '@/domain/Scripts/messages.json'
 import {
   type Column,
   CopyText,
@@ -90,8 +91,8 @@ function Registry({
   const [viewing, setViewing] = useState<string>()
   const viewed = query.isError ? undefined : query.data?.find((r) => r.id === viewing)
 
-  const revoke = useAction((id: string) => revokeOpsScript(env, id), {
-    invalidate: [opsKeys.scripts(env)],
+  const revoke = useAction((script: OpsScript) => revokeOpsScript(env, script), {
+    invalidate: scriptQueries(env),
     success: S.revoked,
   })
 
@@ -175,7 +176,7 @@ function Registry({
                       content: S.revokeBody,
                       okText: S.revoke,
                       danger: true,
-                      onOk: () => revoke.mutateAsync(r.id),
+                      onOk: () => revoke.mutateAsync(r),
                     }),
                 }
               : false,

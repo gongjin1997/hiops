@@ -149,3 +149,16 @@ it('可引用的参数、执行策略和行错误的归属', () => {
   expect(remainingIssues([issue], [before], [step(row('a', '二'))])).toHaveLength(1)
   expect(remainingIssues([issue], [before], [step(row('b', '一'))])).toHaveLength(0)
 })
+
+it('在没有普通配置项的环境登记普通模板参数，只保存键，不选主机或敏感项', async () => {
+  const page = await open(step())
+  await press(M.registerParameter)
+  fireEvent.mouseDown(await cell(1, M.registerParameter))
+  const option = await screen.findByRole('option', { name: /flag/ })
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  fireEvent.click(option)
+  expect(screen.getByText(M.registerHint)).toBeTruthy()
+  await save()
+  await waitFor(() => expect(page.writes()).toHaveLength(1))
+  expect(page.writes()[0].body.steps[0].config).toEqual({ configs: [{ parameter: 'flag' }] })
+})

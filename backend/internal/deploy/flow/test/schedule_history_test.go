@@ -18,7 +18,7 @@ func TestScheduleRevisionsKeepTheirOwnHistoryPostgres(t *testing.T) {
 		"spec":             flow.FlowTemplateSpec{Name: "计划历史", Steps: []flow.FlowStepSpec{{Key: "review", Kind: "checkpoint"}}},
 	}, 201, &template)
 	start := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Minute)
-	def := flow.FlowScheduleCreateRequest{Name: "原名", TemplateID: template.ID, Revision: 1, Kind: "daily", Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "latest", Bindings: map[string]flow.FlowScheduleBinding{}}
+	def := flow.FlowScheduleCreateRequest{Name: "原名", TemplateID: template.ID, Revision: 1, Kind: "daily", Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "latest", Bindings: map[string]flow.FlowStepBinding{}}
 	create := func(key string) flow.ScheduleRecord {
 		t.Helper()
 		var out flow.ScheduleRecord

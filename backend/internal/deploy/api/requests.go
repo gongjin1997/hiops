@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"hiops/internal/deploy/contract"
 
 	"hiops/internal/deploy/api/listpage"
@@ -40,42 +39,35 @@ type DeployTemplateSaveAsRequest struct {
 	Description string `json:"description,omitempty" label:"模板描述" desc:"留空时沿用原模板描述"`
 }
 
-// DeployTemplateImportRequest is the request payload for POST /environments/{environment}/deploy/templates/import (G01).
-type DeployTemplateImportRequest struct {
+// TemplateArchive carries only the editable definition, never its local identity.
+type TemplateArchive struct {
 	FormatVersion int                         `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
 	Template      DeployTemplateCreateRequest `json:"template" label:"部署模板内容" required:"true"`
 }
 
-// DeployRunGroupCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups (G01).
-type DeployRunGroupCreateRequest struct {
-	Name        string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
-	Description string           `json:"description,omitempty" label:"运行组描述"`
-	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
+type TemplatePreview struct {
+	Template DeployTemplateCreateRequest `json:"template" label:"可编辑的模板草稿" required:"true"`
+	Issues   []httpx.FieldError          `json:"issues,omitempty" label:"在目标环境需重新核对的字段"`
 }
 
-// DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{environment}/deploy/run-groups/{id}/execute (G01).
-type DeployRunGroupExecuteRequest struct {
-	ExpectedRevision   string                     `json:"expectedRevision,omitempty" label:"核对的运行组修订" desc:"从运行组详情读取，已变更则拒绝启动"`
-	Version            string                     `json:"version,omitempty" label:"运行组版本" maxLength:"64" desc:"省略时启动当前版本"`
-	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
-	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`
-	Parameters         map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值" desc:"按成员模板声明的参数键提供字符串、布尔或主机列表值"`
-	ConfirmEnvironment string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行含主机或接口调用步骤时须填写当前环境名称"`
+// DeployRunGroupCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups (G01).
+type DeployRunGroupCreateRequest struct {
+	Name        string           `json:"name" label:"组合模板名称" required:"true" minLength:"1"`
+	Description string           `json:"description,omitempty" label:"组合模板描述"`
+	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
 
 // TemplateRecord is one version of a deployment template.
 type TemplateRecord struct {
-	ID              string                   `json:"id"`
-	Revision        string                   `json:"revision"`
-	Name            string                   `json:"name"`
-	Version         string                   `json:"version"`
-	Description     string                   `json:"description,omitempty"`
-	ReadOnly        bool                     `json:"readOnly"`
-	SourceVersionID string                   `json:"sourceVersionId,omitempty"`
-	Parameters      []contract.TemplateParam `json:"parameters" required:"true"`
-	Steps           []TemplateStep           `json:"steps" required:"true"`
-	CreatedBy       string                   `json:"createdBy,omitempty"`
-	UpdatedAt       string                   `json:"updatedAt"`
+	ID          string                   `json:"id"`
+	Revision    string                   `json:"revision"`
+	Name        string                   `json:"name"`
+	Version     string                   `json:"version"`
+	Description string                   `json:"description,omitempty"`
+	Parameters  []contract.TemplateParam `json:"parameters" required:"true"`
+	Steps       []TemplateStep           `json:"steps" required:"true"`
+	CreatedBy   string                   `json:"createdBy,omitempty"`
+	UpdatedAt   string                   `json:"updatedAt"`
 }
 
 // RunGroupMember references one template inside a composite run group.
@@ -88,17 +80,18 @@ type RunGroupMember struct {
 
 // RunGroupRecord represents a composite run group executed as one kernel DAG run.
 type RunGroupRecord struct {
-	ID          string           `json:"id" label:"运行组编号"`
-	Name        string           `json:"name" label:"运行组名称" required:"true"`
-	Description string           `json:"description,omitempty" label:"运行组描述"`
+	Deployment  *GroupDeployment `json:"deployment,omitempty" label:"所选版本与成员的部署预览"`
+	ID          string           `json:"id" label:"组合模板编号"`
+	Name        string           `json:"name" label:"组合模板名称" required:"true"`
+	Description string           `json:"description,omitempty" label:"组合模板描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 	UpdatedAt   string           `json:"updatedAt" label:"更新时间" required:"true"`
-	Version     string           `json:"version" label:"运行组版本" required:"true"`
+	Version     string           `json:"version" label:"组合模板版本" required:"true"`
 	UpdatedBy   string           `json:"updatedBy,omitempty" label:"更新人"`
 	Revision    string           `json:"revision" label:"修订" required:"true" desc:"修改、另存新版本和删除时回传，用于并发编辑校验"`
 }
 
-// StackInfo 记录堆栈的模板或运行组与执行状态。
+// StackInfo 记录堆栈的模板或组合模板与执行状态。
 type StackInfo struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -121,11 +114,11 @@ type StackInfo struct {
 // StackRecord 是建栈、操作和详情使用的完整堆栈。
 type StackRecord struct {
 	StackInfo
+	ConfigChanges *execution.ConfigChanges `json:"configChanges,omitempty" label:"已提交的配置变更"`
 	execution.ResolutionOptions
-	SourceVersionID string            `json:"sourceVersionId,omitempty"`
-	Members         []StackMember     `json:"members,omitempty"`
-	Parameters      map[string]string `json:"parameters,omitempty"`
-	Run             *execution.Run    `json:"run,omitempty"`
+	Members    []StackMember     `json:"members,omitempty"`
+	Parameters map[string]string `json:"parameters,omitempty"`
+	Run        *execution.Run    `json:"run,omitempty"`
 }
 
 type StackLogs struct {
@@ -136,33 +129,31 @@ type StackLogs struct {
 
 // The list needs counts and availability, never the editable documents.
 type DeployTemplateListItem struct {
-	ID              string `json:"id"`
-	Revision        string `json:"revision"`
-	Version         string `json:"version"`
-	Name            string `json:"name"`
-	Description     string `json:"description,omitempty"`
-	ReadOnly        bool   `json:"readOnly"`
-	SourceVersionID string `json:"sourceVersionId,omitempty"`
-	UpdatedAt       string `json:"updatedAt"`
-	StepCount       int    `json:"stepCount" label:"步骤数量" minimum:"0" required:"true"`
-	ParameterCount  int    `json:"parameterCount" label:"参数数量" minimum:"0" required:"true"`
-	Runnable        bool   `json:"runnable" label:"至少有一个启用的步骤" required:"true"`
-	DeployCount     int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
-	UpdatedByName   string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
+	ID             string `json:"id"`
+	Revision       string `json:"revision"`
+	Version        string `json:"version"`
+	Name           string `json:"name"`
+	Description    string `json:"description,omitempty"`
+	UpdatedAt      string `json:"updatedAt"`
+	StepCount      int    `json:"stepCount" label:"步骤数量" minimum:"0" required:"true"`
+	ParameterCount int    `json:"parameterCount" label:"参数数量" minimum:"0" required:"true"`
+	Runnable       bool   `json:"runnable" label:"至少有一个启用的步骤" required:"true"`
+	DeployCount    int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+	UpdatedByName  string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
 }
 
 type RunGroupSummary struct {
-	ID          string `json:"id" label:"运行组编号"`
-	Name        string `json:"name" label:"运行组名称"`
+	ID          string `json:"id" label:"组合模板编号"`
+	Name        string `json:"name" label:"组合模板名称"`
 	Version     string `json:"version" label:"当前版本"`
-	Revision    string `json:"revision" label:"运行组修订"`
+	Revision    string `json:"revision" label:"组合模板修订"`
 	MemberCount int    `json:"memberCount" label:"成员数量" minimum:"0" required:"true"`
-	Description string `json:"description,omitempty" label:"运行组描述"`
+	Description string `json:"description,omitempty" label:"组合模板描述"`
 	UpdatedAt   string `json:"updatedAt" label:"更新时间"`
 }
 
 type DeployRunGroupList struct {
-	Items []RunGroupSummary `json:"items" label:"运行组" required:"true"`
+	Items []RunGroupSummary `json:"items" label:"组合模板" required:"true"`
 	listpage.Metadata
 }
 

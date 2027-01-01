@@ -21,10 +21,9 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/cmd/hiops/cli"
 	"hiops/internal/app"
 	"hiops/internal/conf"
-
-	"hiops/internal/testkit"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
@@ -60,7 +59,6 @@ func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
 	}
 	t.Cleanup(func() {
 		db.Close()
-		_ = testkit.DropEnvironmentSchemas(adminDB, schema)
 		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(schema) + " CASCADE")
 		adminDB.Close()
 	})
@@ -90,15 +88,14 @@ security:
 	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		t.Fatalf("ValidateRequiredForRun failed: %v", err)
 	}
-	opts, err := configuredPlatform(cfg, sec)
+	opts, err := cli.ConfiguredPlatform(cfg, sec)
 	if err != nil {
-		t.Fatalf("configuredPlatform failed: %v", err)
+		t.Fatalf("cli.ConfiguredPlatform failed: %v", err)
 	}
 	srv, err := app.New(context.Background(), db, opts)
 	if err != nil {
 		t.Fatalf("app.New failed: %v", err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	httpSrv := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(httpSrv.Close)
 

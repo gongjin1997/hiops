@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -25,8 +23,6 @@ import (
 func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
 	headers := CollectionHeaders()
-	headers.Set(agentproto.ServiceCheckHeader, agentproto.ServiceCheckVersion)
-	headers.Set(agentproto.FileCheckHeader, agentproto.FileCheckVersion)
 	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}
@@ -149,6 +145,9 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 		}
 		return w, nil
 	}
+	if (w.Kind == agentproto.CheckKind) != (w.ServiceCheck != nil) {
+		return nil, errors.New("检查类型和任务内容不一致")
+	}
 	for key := range fields {
 		if strings.EqualFold(key, "serviceCheck") && (w.ServiceCheck == nil || !validServiceCheckWireFields(fields)) {
 			return nil, errors.New("服务检查任务包含不受支持的字段")
@@ -168,9 +167,6 @@ func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.Operatio
 	if w.ServiceCheck != nil {
 		return a.RunServiceCheck(ctx, w), false
 	}
-	if w.Kind == "sendfile" && w.StageArtifact != nil {
-		return a.receiveStageArtifact(ctx, w), false
-	}
 	var out agentproto.OperationResult
 	var err error
 	switch w.Kind {
@@ -182,7 +178,7 @@ func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.Operatio
 		err = basicFileError("节点作业类型无效")
 	}
 	if err != nil {
-		if errors.Is(err, errBasicOperationCanceled) {
+		if errors.Is(err, errBasicOperationCanceled) || w.Kind == "sendfile" && errors.Is(ctx.Err(), context.Canceled) {
 			out.Canceled = true
 			out.ExitCode = nil
 			if strings.TrimSpace(out.Message) == "" {
@@ -207,12 +203,18 @@ func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.Operatio
 
 // deliverFile writes one distributed file to its place on this host.
 func (a *Runner) deliverFile(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, error) {
+	if w.StageArtifact != nil {
+		return a.stageArtifact(ctx, w)
+	}
+	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
+		return agentproto.OperationResult{}, basicFileError("源文件元数据无效")
+	}
 	root, file, err := a.basicExchange(w)
 	if err != nil {
 		return agentproto.OperationResult{}, err
 	}
 	defer root.Close()
-	if err := a.receiveBasicFile(ctx, root, file, w); err != nil {
+	if err := a.receiveBasicFile(ctx, root, file, w, 0700); err != nil {
 		return agentproto.OperationResult{}, err
 	}
 	out := agentproto.OperationResult{SHA256: w.SHA256, Message: w.Path}
@@ -277,10 +279,7 @@ func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, e
 	return sub, filepath.FromSlash(strings.TrimPrefix(w.Path, prefix+"/")), e
 }
 
-func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
-	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
-		return basicFileError("源文件元数据无效")
-	}
+func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, dirMode os.FileMode) error {
 	res, e := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
 	if e != nil {
 		return basicFileError("无法获取已登记的源文件")
@@ -290,7 +289,7 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 		return basicFileError("源文件长度与快照不符")
 	}
 	dir := filepath.Dir(name)
-	if e = root.MkdirAll(dir, 0700); e != nil {
+	if e = root.MkdirAll(dir, dirMode); e != nil {
 		return e
 	}
 	tmp := filepath.Join(dir, ".hiops-"+rand.Text())
@@ -299,11 +298,13 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 		return e
 	}
 	defer root.Remove(tmp)
-	hash := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(res.Body, w.Size+1))
-	if copyErr != nil || n != w.Size || hex.EncodeToString(hash.Sum(nil)) != w.SHA256 {
+	n, digest, copyErr := agentproto.CopyPayload(ctx, f, res.Body, w.Size, nil)
+	if copyErr != nil || n != w.Size || digest != w.SHA256 {
 		f.Close()
-		return basicFileError("下载内容与源快照不一致")
+		if copyErr != nil || n != w.Size {
+			return basicFileError("文件下载中断或长度与源快照不符")
+		}
+		return basicFileError("下载文件与源快照的摘要不符")
 	}
 	if w.User != "" || w.Group != "" {
 		uid, gid, e := fileOwnership(w.User, w.Group)
@@ -324,6 +325,9 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	info, e := root.Lstat(name)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
@@ -391,121 +395,42 @@ func fileOwnership(account, group string) (int, int, error) {
 	return uid, gid, err
 }
 
-// receiveStageArtifact handles B02 Step 2 delivery artifact staging:
-// - Validates relative destination inside StageRoot;
-// - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);
-// - Otherwise streams from GET /operations/{id}/file in O(1) RAM, verifies SHA-256, and atomically renames.
-func (a *Runner) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
-	var out agentproto.OperationResult
-	if w.StageArtifact == nil || len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 {
-		out.Message = "制品下发元数据无效"
-		return out
+// 产品制品只落入指定暂存目录，复用文件分发的下载校验和原子替换。重试前先核对本地副本。
+func (a *Runner) stageArtifact(ctx context.Context, w *agentproto.OperationWork) (out agentproto.OperationResult, err error) {
+	stage := w.StageArtifact
+	if !transport.LowercaseDigest(w.SHA256) || w.Size < 0 || w.Size > agentproto.MaxArtifactBytes {
+		return out, basicFileError("制品下发元数据无效")
 	}
-	stageRoot := w.StageArtifact.StageRoot
-	if !agentproto.ValidStageRoot(stageRoot) {
-		out.Message = "制品暂存根目录无效"
-		return out
+	if !agentproto.ValidStageRoot(stage.StageRoot) {
+		return out, basicFileError("制品暂存根目录无效")
 	}
-	rawRel := strings.TrimSpace(w.StageArtifact.RelPath)
-	if rawRel == "" || strings.HasPrefix(rawRel, "/") || strings.ContainsAny(rawRel, "\\\x00") {
-		out.Message = "制品相对路径无效"
-		return out
+	if stage.RelPath == "." || !fs.ValidPath(stage.RelPath) || strings.ContainsAny(stage.RelPath, "\\\x00\r\n") {
+		return out, basicFileError("制品相对路径无效")
 	}
-	cleanRel := filepath.Clean(filepath.FromSlash(rawRel))
-	if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanRel) {
-		out.Message = "制品相对路径越界"
-		return out
+	if err = ctx.Err(); err != nil {
+		return out, err
 	}
-	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
-		out.Message = "创建制品暂存目录失败"
-		return out
+	if err = os.MkdirAll(stage.StageRoot, 0755); err != nil {
+		return out, err
 	}
-	root, err := os.OpenRoot(stageRoot)
+	root, err := os.OpenRoot(stage.StageRoot)
 	if err != nil {
-		out.Message = "打开制品暂存目录失败"
-		return out
+		return out, err
 	}
 	defer root.Close()
-
-	// 1. Idempotency check BEFORE opening any HTTP download stream.
-	if existing, openErr := root.Open(cleanRel); openErr == nil {
-		info, statErr := existing.Stat()
-		if statErr == nil && info.Mode().IsRegular() && info.Size() == w.Size {
-			h := sha256.New()
-			buf := make([]byte, 256<<10)
-			_, copyErr := io.CopyBuffer(h, existing, buf)
-			_ = existing.Close()
-			if copyErr == nil && strings.EqualFold(hex.EncodeToString(h.Sum(nil)), w.SHA256) {
-				return agentproto.OperationResult{
-					Success:              true,
-					SHA256:               w.SHA256,
-					StageArtifactSkipped: true,
-					Message:              "制品已存在且摘要一致，跳过下载",
-				}
+	name := filepath.FromSlash(stage.RelPath)
+	if info, e := root.Lstat(name); e == nil && info.Mode().IsRegular() && info.Size() == w.Size {
+		if f, e := root.Open(name); e == nil {
+			n, digest, readErr := agentproto.CopyPayload(ctx, io.Discard, f, w.Size, nil)
+			f.Close()
+			if readErr == nil && n == w.Size && digest == w.SHA256 {
+				return agentproto.OperationResult{StageArtifactSkipped: true, SHA256: w.SHA256, Message: "制品已存在且摘要一致，跳过下载"}, nil
 			}
-		} else {
-			_ = existing.Close()
 		}
 	}
-
-	// 2. Stream artifact from platform using lease-authenticated GET /operations/{id}/file.
-	res, err := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
-	if err != nil {
-		out.Message = "无法从平台下载制品"
-		return out
+	file := agentproto.OperationWork{ID: w.ID, Lease: w.Lease, Size: w.Size, SHA256: w.SHA256, Mode: 0644}
+	if err = a.receiveBasicFile(ctx, root, name, &file, 0755); err != nil {
+		return out, err
 	}
-	defer res.Body.Close()
-
-	dir := filepath.Dir(cleanRel)
-	if dir != "" && dir != "." {
-		if err := root.MkdirAll(dir, 0o755); err != nil {
-			out.Message = "创建制品服务目录失败"
-			return out
-		}
-	}
-	tmp := filepath.Join(dir, ".hiops-stage-"+rand.Text())
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		out.Message = "创建制品临时文件失败"
-		return out
-	}
-	defer root.Remove(tmp)
-
-	h := sha256.New()
-	buf := make([]byte, 256<<10)
-	n, copyErr := io.CopyBuffer(io.MultiWriter(f, h), io.LimitReader(res.Body, w.Size+1), buf)
-	gotSHA := hex.EncodeToString(h.Sum(nil))
-	if copyErr != nil {
-		_ = f.Close()
-		out.Message = "下载制品传输中断"
-		return out
-	}
-	if n != w.Size || !strings.EqualFold(gotSHA, w.SHA256) {
-		_ = f.Close()
-		out.Message = fmt.Sprintf("制品下载摘要不符（期望 %s，实际 %s）", w.SHA256, gotSHA)
-		return out
-	}
-	if err := f.Chmod(0o644); err != nil {
-		_ = f.Close()
-		out.Message = "设置制品文件权限失败"
-		return out
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		out.Message = "刷新制品文件落盘失败"
-		return out
-	}
-	if err := f.Close(); err != nil {
-		out.Message = "关闭制品临时文件失败"
-		return out
-	}
-	if err := root.Rename(tmp, cleanRel); err != nil {
-		out.Message = "原子落盘制品文件失败"
-		return out
-	}
-	return agentproto.OperationResult{
-		Success: true,
-		SHA256:  w.SHA256,
-		Message: filepath.Join(stageRoot, cleanRel),
-	}
+	return agentproto.OperationResult{SHA256: w.SHA256, Message: filepath.Join(stage.StageRoot, name)}, nil
 }

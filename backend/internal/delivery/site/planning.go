@@ -2,15 +2,16 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
-
-	"hiops/internal/configcenter"
 
 	"github.com/lib/pq"
 
@@ -24,14 +25,15 @@ type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []str
 
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
-	DB             *sql.DB
-	CredentialKey  string
-	VersionService *version.Service
-	PrecheckMaxAge time.Duration
-	Routes         *httpx.RouteRegistry
+	ProposeManifests func(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error)
+	ProjectScope     func(context.Context, *sql.Tx, string, PlanSelection, bool) (ProjectScope, error)
+	DB               *sql.DB
+	CredentialKey    string
+	VersionService   *version.Service
+	PrecheckMaxAge   time.Duration
+	Routes           *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
-	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 	// GroupHosts 只展开当前部署规划用到的动态分组。
 	GroupHosts groupResolver
 }
@@ -39,7 +41,6 @@ type Options struct {
 // Service owns environment deployment planning, prechecks, and live inventory ledger.
 type Service struct {
 	Options
-	OnSitePlanSaved func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
 
 // NewService creates a Site Service instance.
@@ -146,6 +147,7 @@ func resourceRevision(replicas int, spec map[string]string) string {
 	return string(raw)
 }
 
+var ErrPlanSnapshot = errors.New("无法读取本工程的参数快照，请核对工程执行记录")
 var errBindingChanged = errors.New("服务规划已变更")
 var errPlanScope = errors.New("请填写产品标识或选择目标产品版本")
 var errPlanVersionMissing = errors.New("未找到当前环境可用的产品版本")
@@ -160,6 +162,10 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	}
 	defer tx.Rollback()
 
+	selection := PlanSelection{Product: req.Product, VersionID: req.VersionID, ProjectID: strings.TrimSpace(req.ProjectID)}
+	if err := s.loadPlanScope(ctx, tx, envID, &selection, true); err != nil {
+		return SitePlanView{}, err
+	}
 	var fe httpx.FieldErrors
 	var pv *version.SitePlanVersion
 	if req.VersionID != "" {
@@ -182,7 +188,11 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if req.Product == "" && !fe.Any() {
 		fe.Add("product", errPlanScope.Error())
 	}
-	submitted := normalizePlanInputs(envID, &req, &fe)
+	submitted := normalizePlanInputs(envID, &req, pv, &fe)
+	selection.Product = req.Product
+	if !fe.Any() {
+		selection.checkWrite(req, pv, &fe)
+	}
 	if fe.Any() {
 		return SitePlanView{}, fe.Err()
 	}
@@ -190,33 +200,45 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if err := s.writePlanInputsTx(ctx, tx, envID, req, pv, actorID, actorName); err != nil {
 		return SitePlanView{}, err
 	}
-	view, err := s.readSitePlanTx(ctx, tx, envID, req.Product, req.VersionID, pv, submitted)
+	view, err := s.readSitePlanTx(ctx, tx, envID, selection, pv, submitted)
 	if err != nil {
 		return SitePlanView{}, err
+	}
+	if pv != nil && s.ProposeManifests != nil {
+		var containers []string
+		for _, b := range req.Bindings {
+			if b.TargetKind == "container" {
+				containers = append(containers, b.ServiceName)
+			}
+		}
+		if len(containers) != 0 {
+			if _, err := s.ProposeManifests(ctx, tx, envID, req.Product, req.VersionID, containers, actorID); err != nil {
+				return SitePlanView{}, fmt.Errorf("准备现场容器清单失败: %w", err)
+			}
+		}
 	}
 	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
 		"product":   req.Product,
 		"versionId": req.VersionID,
-		"bindings":  len(req.Bindings),
-		"params":    len(req.Parameters),
+		"bindings":  len(req.Bindings), "databases": len(req.Databases),
+		"params": len(req.Parameters),
 	}); err != nil {
 		return SitePlanView{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return SitePlanView{}, err
 	}
-	if s.OnSitePlanSaved != nil {
-		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
-	}
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
 	}
 	return view, nil
 }
 
 // RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
 type RedactedParamEntry struct {
-	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的默认值所属版本编号"`
+	SnapshotID  string `json:"snapshotId,omitempty" label:"所属参数快照编号"`
+	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的参数所属版本编号"`
+	TargetKind  string `json:"targetKind,omitempty" enum:"host,container" label:"仅该部署方式生效"`
 	Scope       string `json:"scope" label:"作用域"`
 	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
 	Key         string `json:"key" label:"参数名"`
@@ -224,13 +246,22 @@ type RedactedParamEntry struct {
 	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
 }
 
-// 规划页可以提示重填。下发、快照和预检必须拒绝读取失败的参数。
-func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, visit func(ParamValueView, string, string, error) error) error {
-	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+// 只展开当前服务的参数。来源摘要只在受理期间比较同批现场输入，
+// 跨版本回滚也能核对同一批保存值，不需要读出其他服务的敏感值。
+func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, scope serviceScope, visit func(ParamValueView, string, string, error) error) (string, error) {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var p ParamValueView
 		var value string
 		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
 			return err
+		}
+		if err := enc.Encode([]any{p.Scope, p.Service, p.Key, p.Sensitive, value}); err != nil {
+			return err
+		}
+		if !scope.includes(p.Service) {
+			return nil
 		}
 		p.HasValue = value != ""
 		var problem error
@@ -240,31 +271,40 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 		return visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem)
 	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
  FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
+	if err != nil {
+		return "", &paramReadError{err}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]RedactedParamEntry) (map[string]string, error) {
-	values := map[string]string{}
-	err := s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+func (s *Service) parameterInputsTx(ctx context.Context, tx *sql.Tx, envID, product string, scope serviceScope, display bool) (FrozenParameters, error) {
+	f := FrozenParameters{Plain: map[string]string{}}
+	if display {
+		f.Entries = []RedactedParamEntry{}
+	}
+	var err error
+	f.SourceDigest, err = s.readParametersTx(ctx, tx, envID, product, scope, func(p ParamValueView, key, value string, problem error) error {
 		if problem != nil {
 			return problem
 		}
-		values[key] = value
-		if display != nil {
+		f.Plain[key] = value
+		if display {
 			if p.Sensitive {
 				value = "已设置"
 			}
-			*display = append(*display, RedactedParamEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
+			f.Entries = append(f.Entries, RedactedParamEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, &paramReadError{err}
+		return FrozenParameters{}, err
 	}
-	return values, nil
+	return f, nil
 }
 
-func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
-	return s.loadPlainParamMapTx(ctx, tx, envID, product, nil)
+func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string, services []string) (map[string]string, error) {
+	f, err := s.parameterInputsTx(ctx, tx, envID, product, servicesIn(services), false)
+	return f.Plain, err
 }
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
@@ -306,12 +346,12 @@ type siteQueryer interface {
 // LoadPlanningTargets reads inventory and expanded service bindings at one
 // point in time. Host planning needs neither the editor's suggestions nor
 // its certificates or plaintext parameter values.
-func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, []ServiceBinding, error) {
+func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, PlanBindings, error) {
 	if strings.TrimSpace(product) == "" {
-		return nil, nil, errPlanScope
+		return nil, PlanBindings{}, errPlanScope
 	}
 	var live []LiveInventoryEntry
-	var bindings []ServiceBinding
+	var bindings PlanBindings
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
 		live, err = listInventoryInstances(ctx, tx, envID, product, "")
@@ -324,31 +364,45 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 	return live, bindings, err
 }
 
-func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) ([]ServiceBinding, error) {
+func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) (PlanBindings, error) {
 	bindings, err := store.Rows(ctx, tx, func(row *sql.Rows, b *ServiceBinding) error {
 		var spec []byte
-		if err := row.Scan(&b.ID, &b.ServiceName, pq.Array(&b.Hosts), &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+		if err := row.Scan(&b.ID, &b.ServiceName, pq.Array(&b.Hosts), &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.TargetKind, &b.UpdatedBy, &b.UpdatedAt); err != nil {
 			return err
 		}
 		b.EnvID, b.Product = envID, product
 		return json.Unmarshal(spec, &b.Spec)
-	}, `SELECT id,service_name,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at
+	}, `SELECT id,service_name,hosts,dynamic_group_id,replicas,spec,port,target_kind,updated_by,updated_at
  FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 ORDER BY service_name`, envID, product)
 	if err == nil {
 		err = s.expandGroups(ctx, tx, envID, bindings, submitted)
 	}
-	return bindings, err
+	all := PlanBindings{Services: bindings}
+	if err == nil {
+		err = all.loadDatabases(ctx, tx, envID, product)
+	}
+	return all, err
 }
 
 // 产品和版本必须指向同一份现场规划，避免混用其他产品的同名服务及参数。
-func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
-	product, versionID = strings.TrimSpace(product), strings.TrimSpace(versionID)
+func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanSelection) (SitePlanView, error) {
+	product, versionID := strings.TrimSpace(selection.Product), strings.TrimSpace(selection.VersionID)
 	if product == "" && versionID == "" {
 		return SitePlanView{}, errPlanScope
 	}
 	var pv *version.SitePlanVersion
 	var view SitePlanView
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		selection.Product, selection.VersionID = product, versionID
+		if err := s.loadPlanScope(ctx, tx, envID, &selection, false); err != nil {
+			return err
+		}
+		// 已交付的工程不依赖版本是否仍可选、当前环境配置或动态分组。
+		if snapshot := selection.snapshot; snapshot != nil {
+			view = SitePlanView{EnvID: envID, Product: selection.Product, VersionID: versionID, ProjectID: selection.ProjectID, Snapshot: snapshot}
+			return nil
+		}
+		product = selection.Product
 		if versionID != "" {
 			selected, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -362,36 +416,59 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 			}
 			pv, product = &selected, selected.Product
 		}
+		selection.Product = product
 		var err error
-		view, err = s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
-		if err == nil {
-			view.Outdated, err = outdatedServicesTx(ctx, tx, envID, product)
+		view, err = s.readSitePlanTx(ctx, tx, envID, selection, pv, submittedPlan{})
+		if err == nil && selection.ProjectID == "" {
+			view.Outdated, err = outdatedServicesTx(ctx, tx, &view)
 		}
 		return err
 	})
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	// Optional suggestions use the environment pool. Release the control
-	// connection first, including when both pools are the same.
+	// Optional suggestions need no plan locks or additional connection during the transaction.
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
 	}
 	return view, nil
 }
 
-func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
+func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, selection PlanSelection, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
+	product, versionID := selection.Product, selection.VersionID
 	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, submitted.bindings)
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, Bindings: bindings}
+	bindings.Services = slices.DeleteFunc(bindings.Services, func(b ServiceBinding) bool { return !selection.names.includes(b.ServiceName) })
+	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, ProjectID: selection.ProjectID, Bindings: bindings.Services}
 
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
+	var active planParameters
+	if pv != nil {
+		targets := resolvedTargets(pv.Services, bindings, selection.names)
+		view.Services = selection.servicesFor(pv, targets)
+		view.Databases, err = bindings.databasePlan(ctx, tx, envID, databaseNames(pv, selection.names))
+		if err != nil {
+			return SitePlanView{}, err
+		}
+		active = selectParameters(pv.Parameters, targets, selection.names)
+		view.Definitions = version.PublicParameters(active.definitions)
+		for key, idx := range submitted.parameters {
+			if active.inactive[key] {
+				var fields httpx.FieldErrors
+				fields.Add(fmt.Sprintf("parameters[%d].value", idx), "服务部署方式已变化，请刷新后再填写此参数")
+				return SitePlanView{}, fields.Err()
+			}
+		}
+	}
 	var decryptErrs []string
 	view.Parameters = []ParamValueView{}
-	err = s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+	_, err = s.readParametersTx(ctx, tx, envID, product, selection.names, func(p ParamValueView, key, value string, problem error) error {
+		if active.inactive[key] {
+			return nil
+		}
 		p.Sensitive = p.Sensitive || sensitiveByKey[key]
 		if problem != nil {
 			if submitted.parameters != nil && pv != nil {
@@ -408,67 +485,15 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 		return nil
 	})
 	if err != nil {
-		return SitePlanView{}, &paramReadError{err}
+		return SitePlanView{}, err
 	}
 
 	if pv != nil {
-		view.ValidationErrors, err = validateParamValues(pv.Parameters, plainForVal, submitted.parameters)
+		view.ValidationErrors, err = validateParamValues(active.definitions, plainForVal, submitted.parameters)
 		if err != nil {
 			return SitePlanView{}, err
 		}
 	}
 	view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	return view, nil
-}
-
-// 仅对尚未保存的非敏感版本参数给出同范围建议。读取失败不改变规划。
-func (s *Service) environmentParamSuggestions(ctx context.Context, envID string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {
-	if s.OpenEnvDB == nil {
-		return nil
-	}
-	saved := make(map[string]bool, len(params))
-	for _, p := range params {
-		saved[paramLookupKey(p.Scope, p.Service, p.Key)] = true
-	}
-	var services, keys []string
-	for _, d := range defs {
-		if d.IsSensitive() {
-			continue
-		}
-		if saved[paramLookupKey(d.Scope, d.Service, d.Key)] {
-			continue
-		}
-		service := ""
-		if d.Scope == "service" {
-			service = strings.TrimSpace(d.Service)
-			if service == "" {
-				continue
-			}
-		}
-		services = append(services, service)
-		keys = append(keys, strings.TrimSpace(d.Key))
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	envDB, err := s.OpenEnvDB(ctx, envID)
-	if err != nil || envDB == nil {
-		return nil
-	}
-	rows, err := configcenter.ReadParameters(ctx, envDB, services, keys, nil)
-	if err != nil {
-		return nil
-	}
-	var out []ParamSuggestion
-	for _, item := range rows {
-		if item.Protected || item.Value == "" {
-			continue
-		}
-		scope := "environment"
-		if item.Service != "" {
-			scope = "service"
-		}
-		out = append(out, ParamSuggestion{Key: item.Key, Scope: scope, Service: item.Service, Value: item.Value})
-	}
-	return out
 }

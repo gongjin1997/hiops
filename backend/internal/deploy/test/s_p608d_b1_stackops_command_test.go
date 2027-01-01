@@ -204,9 +204,8 @@ func b1RegisterSyntheticAgent(t *testing.T, h *sampleproduct.ClusterHarness, hos
 
 func b1AckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host string, keyByte byte, digests []string) {
 	t.Helper()
-	envDB := h.EnvDB()
 	key := bytes.Repeat([]byte{keyByte}, agentproto.ScriptSigningKeyBytes)
-	tx, err := envDB.BeginTx(t.Context(), nil)
+	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,10 +282,10 @@ func b1ReportAgentResult(t *testing.T, h *sampleproduct.ClusterHarness, host str
 	return raw
 }
 
-func b1OpsJobCounts(t *testing.T, envDB *sql.DB) string {
+func b1OpsJobCounts(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var s string
-	err := envDB.QueryRow(`SELECT jsonb_build_array(
+	err := db.QueryRow(`SELECT jsonb_build_array(
 		(SELECT count(*) FROM ops_jobs),
 		(SELECT count(*) FROM ops_job_targets))::text`).Scan(&s)
 	if err != nil {
@@ -420,7 +419,7 @@ esac
 			"statusChecks":     checks,
 		}, http.StatusOK, nil)
 		for name, ref := range map[string]string{"bad-secret": "${DB_SECRET}", "bad-perhost": "${hostName}"} {
-			b1ExecSQL(t, h.EnvDB(), `UPDATE deploy_template_stack_commands SET param_mappings=jsonb_set(param_mappings,'{OPS_TAG}',to_jsonb($2::text)) WHERE command_name=$1 AND template_id=$3 AND template_version=$4`, name, ref, tpl.ID, tpl.Version)
+			b1ExecSQL(t, h.DB, `UPDATE deploy_template_stack_commands SET param_mappings=jsonb_set(param_mappings,'{OPS_TAG}',to_jsonb($2::text)) WHERE command_name=$1 AND template_id=$3 AND template_version=$4`, name, ref, tpl.ID, tpl.Version)
 		}
 	}
 	saveOps([]b1Map{{
@@ -599,7 +598,6 @@ esac
 func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envBase := "/api/v1/environments/" + h.EnvID + "/deploy"
-	envDB := h.EnvDB()
 
 	b1RegisterSyntheticAgent(t, h, "node-a", "192.0.2.41")
 	b1RegisterSyntheticAgent(t, h, "node-b", "192.0.2.42")
@@ -686,13 +684,13 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	}
 
 	// 1. Missing 1 member (node-b lacks cmdMainRec digest) -> MUST reject whole group (422) with ZERO partial acceptance!
-	beforeCounts := b1OpsJobCounts(t, envDB)
+	beforeCounts := b1OpsJobCounts(t, h.DB)
 	run1Path := envBase + "/stacks/" + stack1.ID + "/ops/commands/cmd-main/run"
 	codePartial, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, run1Path, b1Map{"expectedBinding": opsView.CommandBinding}, nil))
 	if codePartial != http.StatusUnprocessableEntity {
 		t.Fatalf("missing 1 member sync got HTTP %d, want 422", codePartial)
 	}
-	if afterCounts := b1OpsJobCounts(t, envDB); afterCounts != beforeCounts {
+	if afterCounts := b1OpsJobCounts(t, h.DB); afterCounts != beforeCounts {
 		t.Fatalf("missing 1 member leaked partial job rows: before=%s after=%s", beforeCounts, afterCounts)
 	}
 
@@ -702,11 +700,11 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	// 2. Admit job1 -> verify in-flight duplicate POST run returns 409 (queued AND running) with zero extra rows.
 	var run1 stackops.DeployStackOpsCommandRunResponse
 	h.API(http.MethodPost, run1Path, b1Map{"expectedBinding": opsView.CommandBinding}, http.StatusOK, &run1)
-	countsAfterRun1 := b1OpsJobCounts(t, envDB)
+	countsAfterRun1 := b1OpsJobCounts(t, h.DB)
 	if codeDup, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, run1Path, b1Map{"expectedBinding": opsView.CommandBinding}, nil)); codeDup != http.StatusConflict {
 		t.Fatalf("in-flight queued duplicate got HTTP %d, want 409", codeDup)
 	}
-	if b1OpsJobCounts(t, envDB) != countsAfterRun1 {
+	if b1OpsJobCounts(t, h.DB) != countsAfterRun1 {
 		t.Fatal("duplicate 409 must not insert extra job rows")
 	}
 
@@ -793,10 +791,10 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		{"fail", `{"success":false,"exitCode":1.5}`, false},
 	} {
 		if badCase.setNull {
-			b1ExecSQL(t, envDB, `UPDATE ops_job_targets SET status=$1, receipt=NULL WHERE job=$2 AND node_name='node-a'`,
+			b1ExecSQL(t, h.DB, `UPDATE ops_job_targets SET status=$1, receipt=NULL WHERE job=$2 AND node_name='node-a'`,
 				badCase.rawStatus, run2.JobID)
 		} else {
-			b1ExecSQL(t, envDB, `UPDATE ops_job_targets SET status=$1, receipt=$2::jsonb WHERE job=$3 AND node_name='node-a'`,
+			b1ExecSQL(t, h.DB, `UPDATE ops_job_targets SET status=$1, receipt=$2::jsonb WHERE job=$3 AND node_name='node-a'`,
 				badCase.rawStatus, badCase.receipt, run2.JobID)
 		}
 		var jBad stackops.StackCommandJob
@@ -821,7 +819,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		t.Fatalf("expired job3 timeout projection mismatch: %+v", j3)
 	}
 	// Tampering deadline in DB must invalidate fingerprint proof -> 404.
-	b1ExecSQL(t, envDB, `UPDATE ops_jobs SET deadline=deadline - interval '10 seconds' WHERE id=$1`, run3.JobID)
+	b1ExecSQL(t, h.DB, `UPDATE ops_jobs SET deadline=deadline - interval '10 seconds' WHERE id=$1`, run3.JobID)
 	if codeTamper, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, job3URL, nil, nil)); codeTamper != http.StatusNotFound {
 		t.Fatalf("tampered deadline job read got HTTP %d, want 404", codeTamper)
 	}
@@ -935,7 +933,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	}
 
 	// 6. The node of one member is no longer registered here: the whole group is refused.
-	b1ExecSQL(t, envDB, `UPDATE ops_job_targets b SET node_id='gone'
+	b1ExecSQL(t, h.DB, `UPDATE ops_job_targets b SET node_id='gone'
 		FROM exec_targets t WHERE t.run_id=$1 AND t.target_key='node-b' AND t.external_ref='basic:'||$2||':'||b.id`,
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView
@@ -944,13 +942,13 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		!strings.Contains(opsMixed.UnavailableReason, "hiops-agent") {
 		t.Fatalf("a member without a verified agent must disable the whole-group command: %+v", opsMixed)
 	}
-	beforeMixed := b1OpsJobCounts(t, envDB)
+	beforeMixed := b1OpsJobCounts(t, h.DB)
 	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, envBase+"/stacks/"+stack2.ID+"/ops/commands/cmd-main/run", b1Map{
 		"expectedBinding": opsView.CommandBinding,
 	}, nil)); code != http.StatusConflict {
 		t.Fatalf("run with an unverified member got HTTP %d, want 409", code)
 	}
-	if b1OpsJobCounts(t, envDB) != beforeMixed {
+	if b1OpsJobCounts(t, h.DB) != beforeMixed {
 		t.Fatal("a refused group must not create jobs")
 	}
 	t.Log("S-P608D-B1 adversarial guards, unknown exitCode, partial atomicity, old member rejection, dual authz and revocation verified")

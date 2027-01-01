@@ -123,18 +123,17 @@ export const ops = {
     noMatch: '未找到匹配的执行记录',
     detailPage: {
       progressTitle: '执行进度',
+      targetMissing: '这次执行中找不到指定的目标，无法显示它的日志。',
+      showRun: '查看整次执行',
       phoneTargets: '执行信息与目标',
       targetsTitle: '目标',
       facts: {
         kind: '类型',
-        origin: '来自',
         actor: '执行人',
         createdAt: '创建时间',
         finishedAt: '结束时间',
         runId: '执行编号',
       },
-      originStack: '部署记录',
-      originProject: '交付工程',
       // 执行内核记下的来源（backend/internal/execution/model.go 的 Kind*）；运维作业再按步骤的执行器细分
       kinds: {
         template: '部署堆栈',
@@ -154,12 +153,6 @@ export const ops = {
         attempts: '尝试',
         message: '说明',
       },
-      targetKinds: {
-        host: '主机',
-        container: '容器',
-        database: '数据库',
-        external: '外部服务',
-      } as Record<string, string>,
       outputTitle: '输出',
       outputRunning: '执行中，还没有输出',
       noOutput: '这个目标没有输出',
@@ -179,6 +172,8 @@ export const ops = {
       },
       rationaleTitle: (label: string, name: string) => `${label}“${name}”？`,
       rationaleLabel: '处理依据',
+      owner: { stack: '打开部署堆栈', project: '打开交付工程' },
+      managedPending: '仍有目标未收到确定回执，请在原任务中核对。',
       actionDone: '执行控制命令已生效',
       unconfirmedHint: '还有目标的结果不确定。请先核对所有待处理目标，再重试失败项。',
     },

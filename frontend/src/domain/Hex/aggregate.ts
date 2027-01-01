@@ -6,7 +6,18 @@ export const KEYBOARD_LIMIT = 500
 // 从需优先排查的状态到正常状态。未知值保持空心，单独计数，不能当作正常。
 const priority: Record<HexMode, readonly string[]> = {
   node: ['err', 'warn', 'unknown', 'idle', 'ok'],
-  check: ['err', 'warn', 'unknown', 'idle', 'ok'],
+  check: [
+    'err',
+    'warn',
+    'running',
+    'unknown',
+    'pending',
+    'idle',
+    'unconfigured',
+    'waived',
+    'skipped',
+    'ok',
+  ],
   run: ['err', 'warn', 'run', 'unknown', 'wait', 'skip', 'ok'],
   version: ['unknown', 'idle', 'v3', 'v2', 'v1'],
 }

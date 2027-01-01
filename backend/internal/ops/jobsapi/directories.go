@@ -78,7 +78,7 @@ func (s *Service) directoryList(admin bool) http.HandlerFunc {
 		if _, ok := s.directoryActor(w, r, minimum); !ok {
 			return
 		}
-		rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
+		rows, err := s.DB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
  FROM ops_collection_directories WHERE environment_id=$1 AND revoked_at IS NULL ORDER BY name,id`, r.PathValue("environment"), admin)
 		if err != nil {
 			httpx.InternalError(w, err)
@@ -143,7 +143,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

@@ -1,23 +1,26 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
   CreateProjectRequest,
   SavePlanRequest,
   AcceptanceReport,
-  AccountCandidateListResponse,
   ActionRequest,
+  ProjectPlanRequest,
   ArtifactEntry,
   CheckSpec,
   DeliveryPlan,
   DeliveryLedgerPage,
   ImportRequest,
+  VersionSources,
   AcknowledgeExternalEventsRequest,
   InventoryEventPage,
   K8sDriftReport,
   LedgerEntry,
   InventoryExternalEvent,
   LiveInventoryEntry,
-  LiveWorkloadSpec,
-  OverviewAttention,
+  WorkloadStatus,
+  ServiceWorkloads,
   ParamDefinition,
   ParamHistoryItem as ParamHistoryEntry,
   ParamHistoryPage,
@@ -51,6 +54,7 @@ import {
   access,
   checkedPage,
   checkedReport,
+  type ReportRef,
   type Access,
   type Filters,
   type NamedEnvironment,
@@ -59,7 +63,6 @@ import M from './ledger/messages.json'
 import { msg } from '@/i18n'
 import { api, apiUrl, enc, getItems } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { readAllPages } from '@/lib/request/pages'
 import { envApi } from '@/lib/env'
 import R from './registrationMessages.json'
 
@@ -73,7 +76,7 @@ export type {
   LedgerEntry,
   InventoryExternalEvent,
   LiveInventoryEntry,
-  LiveWorkloadSpec,
+  WorkloadStatus,
   ParamDefinition,
   ParamHistoryEntry,
   ParamValueView,
@@ -93,6 +96,7 @@ export type {
 }
 
 type HistoryFilters = {
+  product?: string
   category?: string
   key?: string
   serviceName?: string
@@ -109,20 +113,22 @@ export const deliveryKeys = {
   envLedger: (env: string) => [env, 'delivery', 'ledger'] as const,
   platformLedger: () => ['platform', 'delivery', 'ledger'] as const,
   envVersions: (env: string) => [env, 'delivery', 'versions'] as const,
-  versionPage: (env: string, q = '', cursor = '') =>
-    [...deliveryKeys.envVersions(env), q, cursor] as const,
+  versionPage: (env: string, q = '', cursor = '', versionId = '') =>
+    [...deliveryKeys.envVersions(env), q, cursor, versionId] as const,
   version: (id: string) => ['platform', 'delivery', 'version', id] as const,
   versionScripts: (env: string, id: string) => [env, 'delivery', 'version-scripts', id] as const,
   versionDiff: (fromId: string, toId: string) =>
     ['platform', 'delivery', 'version-diff', fromId, toId] as const,
-  sitePlan: (env: string, product: string, versionId: string) =>
-    [env, 'delivery', 'site-plan', product, versionId] as const,
+  sitePlan: (env: string, product: string, versionId: string, projectId?: string) =>
+    [env, 'delivery', 'site-plan', product, versionId, projectId ?? ''] as const,
   paramHistory: (env: string, filters: HistoryFilters) =>
     [env, 'delivery', 'param-history', filters] as const,
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
   precheck: (env: string, projectId: string, versionId: string) =>
     [...deliveryKeys.prechecks(env, projectId), versionId] as const,
   inventory: (env: string, product: string) => [env, 'delivery', 'inventory', product] as const,
+  workloads: (env: string, product: string, service: string) =>
+    [env, 'delivery', 'workloads', product, service] as const,
   liveProducts: (env: string) => [env, 'delivery', 'live-products'] as const,
   runningSpecs: (env: string, product: string) =>
     [env, 'delivery', 'running-specs', product] as const,
@@ -130,8 +136,9 @@ export const deliveryKeys = {
 
 // ───────────── 场景与交付工程 ─────────────
 
-export const useScenarios = (env: string) =>
+export const useScenarios = (env: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: deliveryKeys.scenarios(env),
     queryFn: ({ signal }) =>
       api.get<{ items: ScenarioDef[] }>(envApi(env, '/delivery/scenarios'), { signal }),
@@ -155,62 +162,13 @@ export const useProject = (env: string, id: string | undefined, item?: string) =
     enabled: !!id,
   })
 
-// 工程详情没有现网台账的确认资格。按同一环境的可处理集合复核旧链接，不能只看行状态。
-export function useRemovalEligibility(env: string, projectId: string, row?: PlanItem) {
-  return useQuery({
-    queryKey: [
-      ...deliveryKeys.project(env, projectId),
-      'removal',
-      row?.id,
-      row?.serviceName,
-      row?.targetKey,
-    ],
-    enabled: !!row,
-    gcTime: 0,
-    staleTime: 0,
-    retry: false,
-    queryFn: async ({ signal }) => {
-      if (!row) return false
-      const seen = new Set<string>()
-      let cursor = ''
-      do {
-        if (seen.has(cursor)) throw new Error(msg.delivery.run.itemCheckError)
-        seen.add(cursor)
-        const page = await api.get<OverviewAttention>(envApi(env, '/overview/attention'), {
-          signal,
-          query: { limit: 200, cursor },
-        })
-        if (page.envId !== env) return false
-        if (
-          page.items.some(
-            (t) =>
-              t.type === 'manual_removal' &&
-              t.step === 'deploy_run' &&
-              t.projectId === projectId &&
-              t.planItemId === row.id &&
-              t.serviceName === row.serviceName &&
-              t.targetKey === row.targetKey,
-          )
-        )
-          return true
-        cursor = page.nextCursor
-      } while (cursor)
-      return false
-    },
-  })
-}
-
 export const createProject = (env: string, body: CreateProjectRequest) =>
   api.post<DeliveryProject>(envApi(env, '/delivery/projects'), body, { idempotent: true })
 
 export const updateProjectConfig = (env: string, id: string, body: UpdateProjectConfigRequest) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
 
-export const generateProjectPlan = (
-  env: string,
-  id: string,
-  body: Pick<ActionRequest, 'forceReinstallServices' | 'expectedProjectUpdatedAt'> = {},
-) =>
+export const generateProjectPlan = (env: string, id: string, body: ProjectPlanRequest = {}) =>
   api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), body, {
     idempotent: true,
   })
@@ -221,27 +179,40 @@ export const executeProjectAction = (
   action: string,
   body: ActionRequest = {},
 ) =>
-  api.post<DeliveryProject | DeliveryPlan | AcceptanceReport>(
+  api.post<DeliveryProject | AcceptanceReport>(
     envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`),
     body,
     { idempotent: true },
   )
 
-async function readReport(env: string, project: string, signal: AbortSignal) {
-  const report = await api.get<AcceptanceReport>(
-    envApi(env, '/delivery/projects/' + enc(project) + '/acceptance-report'),
-    { signal },
+async function readReport(row: ReportRef, signal: AbortSignal) {
+  return checkedReport(
+    row,
+    await api.get<AcceptanceReport>(
+      envApi(row.envId, '/delivery/projects/' + enc(row.projectId) + '/acceptance-report'),
+      { signal },
+    ),
   )
-  if (report.envId !== env || report.projectId !== project)
-    throw new Error(msg.delivery.detail.wrongProject)
-  return report
 }
 
-export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
+export const useAcceptanceReport = (env: string, project: DeliveryProject) =>
   useQuery({
-    queryKey: deliveryKeys.report(env, id ?? ''),
-    queryFn: ({ signal }) => readReport(env, id ?? '', signal),
-    enabled: enabled && !!id,
+    queryKey: [
+      ...deliveryKeys.report(env, project.id),
+      project.acceptanceReportId,
+      project.planDigest,
+    ],
+    queryFn: ({ signal }) =>
+      readReport(
+        {
+          envId: env,
+          projectId: project.id,
+          id: project.acceptanceReportId,
+          planDigest: project.planDigest,
+        },
+        signal,
+      ),
+    enabled: project.status === 'accepted' || !!project.acceptanceReportId,
     retry: false,
   })
 
@@ -304,9 +275,9 @@ export function useLedgerReport(session: Access, all: boolean, row: LedgerEntry)
       if ((!all && envId !== session.env) || !currentLedger(client, session, all))
         throw new Error(M.access)
       // 目标环境的原报告 GET 逐次核 delivery.project:read，不复用来源环境的读权。
-      const report = await readReport(envId, projectId, signal)
+      const report = await readReport(row, signal)
       if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access)
-      return checkedReport(row, report)
+      return report
     },
   })
 }
@@ -333,42 +304,52 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
-function readVersionPage(
+export async function readVersionPage(
   env: string,
-  query: { limit: number; cursor?: string; q?: string },
+  query: { cursor?: string; q?: string; versionId?: string },
   signal: AbortSignal,
 ) {
-  return api.get<ProductVersionList>(envApi(env, '/product-versions'), {
-    query,
+  const page = await api.get<ProductVersionList>(envApi(env, '/product-versions'), {
+    query: { limit: 20, ...query },
     signal,
     expectedStatus: 200,
   })
+  const seen = new Set<string>()
+  if (
+    !Array.isArray(page?.items) ||
+    page.items.length > 20 ||
+    (page.nextCursor !== undefined &&
+      (typeof page.nextCursor !== 'string' ||
+        !page.nextCursor.trim() ||
+        !page.items.length ||
+        query.versionId))
+  )
+    throw new Error(msg.common.errors.readFailed)
+  for (const row of page.items) {
+    if (
+      !row?.id?.trim() ||
+      !row.product?.trim() ||
+      !row.version?.trim() ||
+      seen.has(row.id) ||
+      (query.versionId && row.id !== query.versionId)
+    )
+      throw new Error(msg.delivery.catalog.versionChanged)
+    seen.add(row.id)
+  }
+  return page
 }
 
-export const useVersionPage = (env: string, q: string, cursor: string) =>
+export const useVersionPage = (
+  env: string,
+  q = '',
+  cursor = '',
+  options?: { enabled?: boolean; versionId?: string },
+) =>
   useQuery({
-    queryKey: deliveryKeys.versionPage(env, q, cursor),
-    queryFn: ({ signal }) => readVersionPage(env, { limit: 20, cursor, q }, signal),
-  })
-
-export const useEnvVersions = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.envVersions(env),
-    enabled,
-    queryFn: async ({ signal }) => {
-      const items = await readAllPages<ProductVersionListItem>(
-        (query) => readVersionPage(env, query, signal),
-        () => !signal.aborted,
-        (row) =>
-          typeof row.product === 'string' &&
-          !!row.product &&
-          typeof row.version === 'string' &&
-          !!row.version,
-        msg.common.errors.readFailed,
-      )
-      return { items, total: items.length }
-    },
-    select: (page) => page.items,
+    queryKey: deliveryKeys.versionPage(env, q, cursor, options?.versionId),
+    enabled: options?.enabled,
+    queryFn: ({ signal }) =>
+      readVersionPage(env, { cursor, q, versionId: options?.versionId }, signal),
   })
 
 export const useProductVersion = (id: string | undefined) =>
@@ -379,19 +360,22 @@ export const useProductVersion = (id: string | undefined) =>
     enabled: !!id,
   })
 
-export const readRegistrationAccounts = (
-  env: string,
-  q: string,
-  cursor: string,
-  signal: AbortSignal,
-) =>
-  api.get<AccountCandidateListResponse>(envApi(env, '/ops/accounts/candidates'), {
-    query: { q, cursor, limit: 20 },
-    signal,
-  })
-
 export const setVersionDisabled = (id: string, disabled: boolean) =>
   api.put<ProductVersionListItem>(`/system/product-versions/${enc(id)}/disabled`, { disabled })
+
+export function useVersionSources(open: boolean) {
+  const actor = useQueryClient().getQueryData<Me>(authKeys.me)?.user.id
+  return useQuery({
+    queryKey: ['platform', 'delivery', 'version-sources', actor],
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) =>
+      api.get<VersionSources>('/system/product-versions/sources', { signal }),
+  })
+}
 
 export const importPlatformVersion = (body: ImportRequest) =>
   api.post<ProductVersion>('/system/product-versions/import', body, { idempotent: true })
@@ -422,19 +406,10 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
     retry: false,
   })
 
-// A version sync can create templates and pending revisions independently.
-export const versionSyncKeys = (env: string) =>
-  [
-    [env, 'apps', 'templates'],
-    [env, 'apps', 'step-types'],
-    [env, 'config', 'k8s-manifests'],
-    [env, 'home', 'attention'],
-  ] as const
-
 export const registerVersionScripts = (
   env: string,
   versionId: string,
-  body: Pick<RegisterVersionScriptsRequest, 'executeUser' | 'syncOnly'> = {},
+  body: Pick<RegisterVersionScriptsRequest, 'executeUser'> = {},
 ) =>
   api.post<VersionScriptsView>(
     envApi(env, `/product-versions/${enc(versionId)}/scripts/register`),
@@ -459,13 +434,43 @@ export const useVersionDiff = (fromId: string | undefined, toId: string | undefi
 
 // ───────────── 现场部署规划、工程参数、预检、现网台账 ─────────────
 
-export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
+export const useSitePlan = (
+  env: string,
+  product: string,
+  versionId: string,
+  project?: DeliveryProject,
+) =>
   useQuery({
-    queryKey: deliveryKeys.sitePlan(env, product, versionId),
+    queryKey: [
+      ...deliveryKeys.sitePlan(env, product, versionId, project?.id),
+      ...(project
+        ? [
+            project.selectedServices ?? [],
+            project.planFrozen || projectReadOnly(project)
+              ? (project.paramSnapshotId ?? null)
+              : 'planning',
+          ]
+        : []),
+    ],
     queryFn: ({ signal }) =>
-      api.get<SitePlanView>(envApi(env, '/site/plan'), { query: { product, versionId }, signal }),
-    enabled: enabled && !!env && (!!product || !!versionId),
+      api.get<SitePlanView>(envApi(env, '/site/plan'), {
+        query: { product, versionId, projectId: project?.id },
+        signal,
+      }),
+    enabled: !!env && !!versionId,
   })
+
+// 两个入口修改同一份规划，核对结果和工程可执行动作也要同步刷新。
+export function planInvalidations(env: string, product: string, projectId?: string) {
+  return [
+    ...manifestInvalidations(env),
+    [env, 'delivery', 'site-plan', product],
+    [env, 'delivery', 'param-history'],
+    ...(projectId
+      ? [deliveryKeys.project(env, projectId), deliveryKeys.prechecks(env, projectId)]
+      : []),
+  ] as const
+}
 
 export const saveSitePlan = (env: string, body: SavePlanRequest) =>
   api.put<SitePlanView>(envApi(env, '/site/plan'), body, { idempotent: true })
@@ -578,19 +583,25 @@ export const acknowledgeInventoryExternalEvents = (
     idempotent: true,
   })
 
-export const runK8sDriftCheck = (env: string, serviceName?: string) =>
-  api.post<K8sDriftReport>(envApi(env, '/k8s/drift-check'), serviceName ? { serviceName } : {}, {
-    idempotent: true,
-  })
+export const runK8sDriftCheck = (env: string, product: string, serviceName: string) =>
+  api.post<K8sDriftReport>(
+    envApi(env, '/k8s/drift-check'),
+    { product, serviceName },
+    {
+      idempotent: true,
+    },
+  )
 
-export type WorkloadKind = 'Deployment' | 'StatefulSet'
-/** 直接从环境登记的容器集群读一个工作负载的运行规格（P6-04）；命名空间留空用集群的默认命名空间。 */
-export const readLiveWorkload = (
-  env: string,
-  name: string,
-  kind: WorkloadKind,
-  namespace?: string,
-) =>
-  api.get<LiveWorkloadSpec>(envApi(env, `/k8s/workloads/${enc(name)}/live-spec`), {
-    query: { kind, namespace: namespace || undefined },
+export const useServiceWorkloads = (env: string, product: string, service: string) =>
+  useQuery({
+    queryKey: deliveryKeys.workloads(env, product, service),
+    queryFn: ({ signal }) =>
+      api.get<ServiceWorkloads>(
+        envApi(env, `/k8s/workloads/${enc(product)}/${enc(service)}/live-spec`),
+        { signal },
+      ),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnMount: 'always',
   })

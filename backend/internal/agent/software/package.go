@@ -26,7 +26,6 @@ import (
 const (
 	SoftwareExecutable  = "executable"
 	SoftwareElasticTar  = "elasticsearch-tar"
-	maxSoftwareArchive  = 1 << 30
 	maxSoftwareExpanded = 4 << 30
 	maxSoftwareEntries  = 20000
 )
@@ -217,7 +216,7 @@ func verifyElasticConfiguration(stage string, size int64, digest string) error {
 }
 
 func copyExecutable(ctx context.Context, source, destination string) error {
-	input, err := transport.OpenManagedFile(source, transport.MaxArtifact)
+	input, err := transport.OpenManagedFile(source, agentproto.MaxArtifactBytes)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -226,7 +225,7 @@ func copyExecutable(ctx context.Context, source, destination string) error {
 }
 
 func verifyLinuxELF(name string) error {
-	input, err := transport.OpenManagedFile(name, transport.MaxArtifact)
+	input, err := transport.OpenManagedFile(name, agentproto.MaxArtifactBytes)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -292,7 +291,7 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 	if err != nil || resolved != filePath {
 		return entry, ErrSoftwareTree
 	}
-	file, err := transport.OpenManagedFile(filePath, maxSoftwareArchive)
+	file, err := transport.OpenManagedFile(filePath, agentproto.MaxSoftwareArchive)
 	if err != nil {
 		return entry, ErrSoftwareTree
 	}
@@ -302,7 +301,7 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 		return entry, ErrSoftwareTree
 	}
 	digest := sha256.New()
-	n, err := io.Copy(digest, io.LimitReader(file, maxSoftwareArchive+1))
+	n, err := io.Copy(digest, io.LimitReader(file, agentproto.MaxSoftwareArchive+1))
 	if err != nil || n != stat.Size() {
 		return entry, ErrSoftwareTree
 	}
@@ -318,7 +317,7 @@ func openSoftwareCache(dir, digest string) (*os.File, error) {
 	if err != nil || !info.IsDir() || !trustedSoftwareFile(info) {
 		return nil, errSoftwareCache
 	}
-	file, err := transport.OpenManagedFile(filepath.Join(dir, digest+".tar.gz"), maxSoftwareArchive)
+	file, err := transport.OpenManagedFile(filepath.Join(dir, digest+".tar.gz"), agentproto.MaxSoftwareArchive)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
 	}
@@ -353,18 +352,6 @@ func trustedSoftwareFile(info os.FileInfo) bool {
 	return ok && (metadata.Uid == 0 || metadata.Uid == uint32(os.Geteuid())) && info.Mode().Perm()&0022 == 0
 }
 
-type softwareReader struct {
-	ctx    context.Context
-	source io.Reader
-}
-
-func (r softwareReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.source.Read(p)
-}
-
 func unpackElasticPackage(ctx context.Context, cache, output string, info agentproto.SoftwareManifest) error {
 	file, err := openSoftwareCache(cache, info.SHA512)
 	if err != nil {
@@ -372,7 +359,7 @@ func unpackElasticPackage(ctx context.Context, cache, output string, info agentp
 	}
 	defer file.Close()
 	digest := sha512.New()
-	content := &io.LimitedReader{R: softwareReader{ctx, file}, N: maxSoftwareArchive + 1}
+	content := &io.LimitedReader{R: agentproto.PayloadReader(ctx, file), N: agentproto.MaxSoftwareArchive + 1}
 	source := bufio.NewReader(io.TeeReader(content, digest))
 	if err := untarElasticPackage(ctx, output, info.Version, source); err != nil {
 		return err
@@ -388,7 +375,7 @@ func writeSoftwareFile(ctx context.Context, destination string, content io.Reade
 	if err != nil {
 		return ErrSoftwareTree
 	}
-	_, writeErr := io.Copy(file, softwareReader{ctx, content})
+	_, writeErr := io.Copy(file, agentproto.PayloadReader(ctx, content))
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if writeErr != nil || syncErr != nil || closeErr != nil {

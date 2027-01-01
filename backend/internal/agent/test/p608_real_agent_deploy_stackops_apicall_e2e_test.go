@@ -35,6 +35,7 @@ import (
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/execution"
 	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
@@ -103,7 +104,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -409,10 +409,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		agentWG.Wait()
 	})
 
-	mainEnvDB, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mainEnvDB := srv.DB
 
 	// Upload the config file to the software repository, then pick it from the template editor's candidates.
 	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
@@ -440,7 +437,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 			t.Fatalf("register script %s failed: status=%d", name, r.StatusCode)
 		}
 		var rec ops.ScriptRecord
-		if err := json.Unmarshal(b, &rec); err != nil || rec.ID == "" || rec.Status != ops.ScriptStatusApproved {
+		if err := json.Unmarshal(b, &rec); err != nil || rec.ID == "" || rec.Status != scriptread.Approved {
 			t.Fatalf("decode script %s failed: err=%v status=%s", name, err, rec.Status)
 		}
 		return rec
@@ -534,7 +531,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 					"hosts":            "${targetHosts}",
 					"repositoryFileId": configID, "repositoryFileSha256": configSHA,
 					"targetPath": "/opt/hiops/files/p608/app-config.conf",
-					"execUser":   currentUser.Username,
+					"user":       currentUser.Username,
 					"mode":       0600,
 				},
 			},

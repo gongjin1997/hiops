@@ -7,28 +7,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
-import type { OpsScriptInput } from '../../api'
+import type { OpsScriptInput } from '@/domain/Scripts/registry'
 import { ScriptsPage } from '../../pages/ScriptsPage'
 
-vi.mock('@/domain/Code/Code', () => ({
-  CodeEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (v: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} />
-  ),
-}))
+vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const S = msg.ops.scripts
 const T = msg.ops.accountChoice
 const rights = ['ops.record:read', 'ops.script:write']
 const baseScript = {
   id: 'script-1',
+  revision: 1,
   envId: 'main',
   scriptName: '检查服务',
   scriptDesc: '说明',
@@ -85,21 +74,20 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
       })
       return candidates(u, env, init.signal!)
     }
-    if (method === 'GET' && u.pathname === '/api/v1/environments/main/ops/scripts') {
-      return Response.json({ items: [currentMain] })
-    }
-    if (method === 'GET' && u.pathname === '/api/v1/environments/lab/ops/scripts') {
-      return Response.json({
-        items: [
-          {
+    if (method === 'GET') {
+      const lab = u.pathname.startsWith('/api/v1/environments/lab/')
+      const script = lab
+        ? {
             ...baseScript,
             id: 'script-lab',
             envId: 'lab',
             scriptName: '乙区脚本',
             executeUser: 'lab_user',
-          },
-        ],
-      })
+          }
+        : currentMain
+      if (u.pathname.endsWith('/ops/scripts'))
+        return Response.json({ items: [{ ...script, content: undefined }] })
+      if (u.pathname.endsWith('/ops/scripts/' + script.id)) return Response.json(script)
     }
     if ((method === 'POST' || method === 'PUT') && u.pathname.includes('/ops/scripts')) {
       const body = JSON.parse(String(init.body)) as OpsScriptInput
@@ -192,6 +180,7 @@ it('编辑脚本回显原用户名、支持按搜索换选超 200 条账号，�
   })
 
   fireEvent.click(await screen.findByRole('button', { name: S.edit }))
+  await screen.findByLabelText(S.name)
   const dialog = await screen.findByRole('dialog')
   // 编辑初始值直接回显，不额外拉候选
   expect(within(dialog).getByText('bound_user')).toBeTruthy()
@@ -208,6 +197,7 @@ it('编辑脚本回显原用户名、支持按搜索换选超 200 条账号，�
 
   // 再次编辑并清除默认执行账号，保存为空字符串
   fireEvent.click(await screen.findByRole('button', { name: S.edit }))
+  await screen.findByLabelText(S.name)
   const dialog2 = await screen.findByRole('dialog')
   expect(within(dialog2).getByText('ops_220')).toBeTruthy()
   const clearBtn = dialog2.querySelector("[data-select] button[aria-label='清除']") as HTMLElement

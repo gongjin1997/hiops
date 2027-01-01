@@ -53,6 +53,11 @@ const services = {
     },
   ]),
 }
+it('主机没有可核对的当前安装时不提供服务控制', async () => {
+  mount('services', [...READ, 'node.agent:read', 'node.service:control'], { [software]: list([]) })
+  expect(await screen.findByText('暂无已确认安装且可管理的软件服务')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: D.services.status })).toBeNull()
+})
 it('软件列表只请求当前节点，只有服务控制权限才显示操作', async () => {
   const perms = [...READ, 'node.agent:read']
   const view = mount('services', [...perms, 'node.agent:write', 'ops.command:execute'], services)

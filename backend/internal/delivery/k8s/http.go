@@ -3,13 +3,10 @@ package k8s
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"hiops/internal/delivery/site"
-	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -19,21 +16,22 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_k8s",
 		Operations: map[string]openapi.OperationOverride{
-			"GET " + previewSnapshotsPath:                                        previewSnapshotOperation(),
-			"GET " + previewVersionsPath:                                         previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
-			"POST /environments/{environment}/k8s/manifests/{service}/revisions": {SuccessStatus: "201"},
+			"GET " + previewSnapshotsPath: previewSnapshotOperation(),
+			"GET " + previewVersionsPath:  previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
+			"POST /environments/{environment}/k8s/manifests/{product}/{service}/revisions": {SuccessStatus: "201"},
 		},
 	})
 }
 
 // SaveManifestRevisionRequest is the request body for creating a new manual container manifest revision.
 type SaveManifestRevisionRequest struct {
-	Content string `json:"content" label:"容器清单 YAML 内容"`
-	Summary string `json:"summary,omitempty" label:"变更说明"`
+	BaseRevisionID string `json:"baseRevisionId" label:"开始编辑的修订" required:"true"`
+	Content        string `json:"content" label:"容器清单 YAML 内容" required:"true"`
 }
 
 // K8sDriftCheckRequest is the optional filter for Kubernetes cluster drift check.
 type K8sDriftCheckRequest struct {
+	Product     string `json:"product,omitempty" label:"所属产品"`
 	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
 }
 
@@ -55,7 +53,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/preview",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/preview",
 		Permission:  perm.PermConfigFileRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -76,14 +74,14 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.previewCatalogHandler(previewSnapshotsPath, previewSnapshots))
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
-		Pattern:     "/environments/{environment}/k8s/workloads/{name}/live-spec",
+		Pattern:     "/environments/{environment}/k8s/workloads/{product}/{service}/live-spec",
 		Permission:  perm.PermDeliveryProjectRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "delivery",
-		OperationID: "getK8sLiveWorkloadSpec",
-		Summary:     "直接从环境 Kubernetes 集群读取运行中工作负载副本数与资源规格",
-		Response:    LiveWorkloadSpec{},
-	}, a.handleGetLiveWorkload)
+		OperationID: "getServiceWorkloads",
+		Summary:     "按实际部署清单读取本产品服务的工作负载和运行规格",
+		Response:    ServiceWorkloads{},
+	}, a.handleServiceWorkloads)
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
@@ -98,7 +96,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/revisions",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/revisions",
 		Permission:  perm.PermConfigFileRead,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -109,19 +107,19 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
-		Pattern:     "/environments/{environment}/k8s/manifests/{service}/revisions",
+		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/revisions",
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
 		OperationID: "createServiceK8sManifestRevision",
-		Summary:     "保存容器服务的新清单修订（仅允许命名空间级白名单对象）",
+		Summary:     "从当前修订或第一份待确认提议修改现场清单",
 		Request:     SaveManifestRevisionRequest{},
 		Response:    ManifestRevision{},
 	}, a.handleCreateRevision)
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/adopt", NoRequestBody: true,
+		Pattern: "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/adopt", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -132,7 +130,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/ignore", NoRequestBody: true,
+		Pattern: "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
@@ -154,56 +152,22 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleDriftCheck)
 }
 
-var (
-	k8sObjectName    = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
-	k8sNamespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-)
-
-func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
+func (a API) handleServiceWorkloads(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	envID, name := r.PathValue("environment"), strings.TrimSpace(r.PathValue("name"))
-	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
-	ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
-	if kind == "" {
-		kind = "Deployment"
-	}
-	// 名称和命名空间直接拼进集群地址，先按 Kubernetes 的命名规则拦住，只读工作负载两种类型。
-	var invalid httpx.FieldErrors
-	if kind != "Deployment" && kind != "StatefulSet" {
-		invalid.Add("kind", "只能读取 Deployment 或 StatefulSet")
-	}
-	if len(name) > 253 || !k8sObjectName.MatchString(name) {
-		invalid.Add("name", "工作负载名称只能用小写字母、数字、连字符和点，不超过 253 个字符")
-	}
-	if ns != "" && (len(ns) > 63 || !k8sNamespaceName.MatchString(ns)) {
-		invalid.Add("namespace", "命名空间只能用小写字母、数字和连字符，不超过 63 个字符")
-	}
-	if invalid.Any() {
-		httpx.FailFields(w, invalid.List())
-		return
-	}
-	cluster, ok, err := environment.ResolveK8sCluster(r.Context(), a.DB, a.CredentialKey, envID)
+	w.Header().Set("Cache-Control", "no-store")
+	source := WorkloadSource{EnvID: r.PathValue("environment"), Product: r.PathValue("product"), Service: r.PathValue("service")}
+	result, err := source.Read(r.Context(), a.DB, a.CredentialKey, "")
 	if err != nil {
-		httpx.InternalError(w, err)
+		status := http.StatusBadGateway
+		if _, ok := errors.AsType[httpx.Rejection](err); ok {
+			status = http.StatusUnprocessableEntity
+		}
+		httpx.Fail(w, status, httpx.PublicMessage(w, err, "读取集群工作负载失败，请检查集群连接和读取权限"))
 		return
 	}
-	if !ok {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
-		return
-	}
-	live, err := ReadLiveWorkload(r.Context(), cluster, kind, ns, name)
-	if errors.Is(err, ErrLiveWorkloadNotFound) {
-		// 只拼已校验过的类型、命名空间和名称，不把错误原文写进响应（TestE03NoRawInternalErrors）
-		httpx.Fail(w, http.StatusNotFound, fmt.Sprintf("%s %s/%s/%s", ErrLiveWorkloadNotFound.Error(), kind, LiveWorkloadNamespace(cluster, ns), name))
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusBadGateway, httpx.PublicMessage(w, err, "读取集群工作负载失败，请检查集群连接和读取权限"))
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, live)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +188,7 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")))
+	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -254,15 +218,23 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "content", "容器清单内容不能为空")
 		return
 	}
-	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor)
+	if strings.TrimSpace(req.BaseRevisionID) == "" {
+		httpx.FailField(w, "baseRevisionId", "请从当前清单修订开始编辑")
+		return
+	}
+	rev, err := saveRevision(r.Context(), a.DB, envID, r.PathValue("product"), svc, req, actor)
 	if err != nil {
 		switch {
+		case errors.Is(err, errRevisionChanged):
+			httpx.Fail(w, http.StatusConflict, errRevisionChanged.Error())
+		case errors.Is(err, errRevisionSame):
+			httpx.FailField(w, "content", errRevisionSame.Error())
 		case errors.Is(err, errManifestService):
 			httpx.FailField(w, "service", errManifestService.Error())
 		case errors.Is(err, errManifestContent):
 			httpx.FailField(w, "content", errManifestContent.Error())
 		default:
-			httpx.Fail(w, http.StatusInternalServerError, "保存清单失败，请稍后重试")
+			httpx.InternalError(w, err)
 		}
 		return
 	}
@@ -275,7 +247,7 @@ func (a API) revisionDecision(status string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
+		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
 		switch {
 		case err == nil:
 			writeRevision(w, http.StatusOK, rev)
@@ -303,7 +275,12 @@ func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	report, err := runDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor)
+	product, service := strings.TrimSpace(req.Product), strings.TrimSpace(req.ServiceName)
+	if (service == "") != (product == "") {
+		httpx.FailField(w, "serviceName", "请选择产品下的容器服务")
+		return
+	}
+	report, err := runDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, product, service, actor)
 	var invalid httpx.Rejection
 	switch {
 	case err == nil:

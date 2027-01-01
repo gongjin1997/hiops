@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -28,11 +29,11 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	var other string
 	for _, sv := range pv.Services {
-		if sv.Name != "cfg-core" && sv.DeployMode != "none" && sv.DeployMode != "container" {
+		if sv.Name != "cfg-core" && sv.Supports("host") {
 			other = sv.Name
 			break
 		}
@@ -40,7 +41,7 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	if other == "" {
 		t.Fatalf("sample version needs a second host service: %+v", pv.Services)
 	}
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
@@ -68,6 +69,18 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 		}
 	}
 	return h, pv, other
+}
+
+func TestPrecheckScopeBeforePlanPostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	if _, err := h.DB.Exec(`DELETE FROM delivery_v2_plan_items WHERE project_id='d05-proj';
+     UPDATE delivery_v2_projects SET status='draft',selected_services=ARRAY['cfg-core'] WHERE id='d05-proj'`); err != nil {
+		t.Fatal(err)
+	}
+	run := runScopedPrecheck(t, h, pv.ID)
+	if !run.GateSatisfied || !slices.Equal(run.Services, []string{"cfg-core"}) {
+		t.Fatalf("unexpected draft scope: %v, failed=%d", run.Services, run.FailedCount)
+	}
 }
 
 // D-05: a precheck for one delivery project checks only the services that
@@ -193,9 +206,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	h.API(http.MethodPut, api+"plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{previous}}, http.StatusConflict, nil)
 	h.API(http.MethodPut, api+"plan", site.SavePlanRequest{Product: "different-product", VersionID: pv.ID, Bindings: []site.ServiceBinding{previous}}, http.StatusUnprocessableEntity, nil)
 	checkStale(true, "capacity change")
-	var hist struct {
-		Items []struct{ ID, OldValue, NewValue, Scope, ServiceName string }
-	}
+	var hist site.ParamHistoryPage
 	path := "/api/v1/environments/" + h.EnvID + "/site/plan/history?"
 	for _, q := range []string{"category=spec&category=app", "serviceName=cfg-core&serviceName=other", "before=&before=x", "key=%zz", "limit=1&pageSize=20", "cursor=x"} {
 		h.API(http.MethodGet, path+q, nil, http.StatusBadRequest, nil)
@@ -204,7 +215,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	if len(hist.Items) != 3 {
 		t.Fatalf("need 3 distinct capacity/spec revisions, got %d", len(hist.Items))
 	}
-	if hist.Items[0].Scope != pv.Product || hist.Items[0].OldValue != hist.Items[1].NewValue || !strings.Contains(hist.Items[0].NewValue, `"replicas":3`) || !strings.Contains(hist.Items[0].NewValue, `"cpu":"250m"`) {
+	if hist.Items[0].Product != pv.Product || hist.Items[0].Scope != "service" || hist.Items[0].OldValue != hist.Items[1].NewValue || !strings.Contains(hist.Items[0].NewValue, `"replicas":3`) || !strings.Contains(hist.Items[0].NewValue, `"cpu":"250m"`) {
 		t.Fatal("unexpected specification history")
 	}
 }
@@ -222,6 +233,7 @@ func hasFailedNode(run site.PrecheckRun, host string) bool {
 // Coverage, not a fixed page of recent runs, determines which one applies.
 func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	h, pv, other := scopedPrecheckPlan(t)
+	testkit.AddEnvironment(t, h.DB, "different")
 	ctx, svc := t.Context(), h.Server.Sites
 	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
 	if err != nil {
@@ -237,7 +249,7 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	}
 	exec("UPDATE delivery_precheck_runs SET created_at=now()-interval '5 min' WHERE id=$1", run.ID)
 	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,services,created_at)
- SELECT 'narrow-'||n,$1,$2,jsonb_build_array($3::text),now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
+ SELECT 'narrow-'||n,$1,$2,ARRAY[$3::text],now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
 	latest := func(project, want string) {
 		t.Helper()
 		got, err := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, project)
@@ -257,8 +269,8 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	// A more recent failed run covering both services supersedes the
 	// older result even though it belongs to another project.
 	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,project_id,services,created_at)
- VALUES('wider',$1,$2,'other',jsonb_build_array($3::text,'cfg-core'),now()),
-       ('other-env','different',$2,'other','[]',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
+ VALUES('wider',$1,$2,'other',ARRAY[$3::text,'cfg-core'],now()),
+       ('other-env','different',$2,'other','{}',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
 	latest("d05-proj", "wider")
 	if _, violations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); len(violations) != 1 || violations[0].Code != "precheck_stale" {
 		t.Error("a newer stale run must not be bypassed")
@@ -365,6 +377,7 @@ func TestPrecheckGateProjectionPostgres(t *testing.T) {
 
 func TestPrecheckProjectIdentityPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
+	testkit.AddEnvironment(t, h.DB, "another")
 	ctx := t.Context()
 	root := "/api/v1/environments/" + h.EnvID + "/site/prechecks"
 	var whole site.PrecheckRun
@@ -420,5 +433,188 @@ func TestPrecheckQueryScopePostgres(t *testing.T) {
 	}
 	for _, q := range []string{"projectId=d05-proj", "projectId=d05-proj&versionId=%20", "versionId=" + pv.ID + "&projectId=d05-proj&projectId=missing"} {
 		h.API(http.MethodGet, root+"prechecks/latest?"+q, nil, http.StatusBadRequest, nil)
+	}
+}
+
+func TestPrecheckIgnoresUnrelatedTargetsPostgres(t *testing.T) {
+	h, pv, other := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	s := h.Server.Sites
+	host := h.Agents[0].Name
+	save := func(name, target string, port, replicas int) {
+		t.Helper()
+		_, err := s.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{{ServiceName: name, Hosts: []string{target}, Port: port, Replicas: replicas}}}, "planner", "planner", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() site.PrecheckRun {
+		t.Helper()
+		run, err := s.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	gate := func(want bool) {
+		t.Helper()
+		ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
+		if ok != want {
+			t.Errorf("allowed=%t want=%t issues=%v", ok, want, issues)
+		}
+	}
+	save("cfg-core", host, 8123, 1)
+	first := check()
+	if !first.GateSatisfied {
+		t.Fatal("planned service should pass")
+	}
+	save(other, host, 8100, 2)
+	gate(true)
+	save(other, "different-host", 8123, 3)
+	gate(true)
+	if second := check(); !second.GateSatisfied || second.InputDigest != first.InputDigest {
+		t.Error("unrelated target or port invalidated selected service")
+	}
+	save(other, host, 8123, 2)
+	gate(false)
+	clash := check()
+	if clash.GateSatisfied || !slices.ContainsFunc(clash.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "port_check" && it.ServiceName == "cfg-core" && it.TargetHost == host && strings.Contains(it.Message, other)
+	}) {
+		t.Fatal("port conflict must name the in-scope service and its peer")
+	}
+	save(other, host, 8124, 2)
+	if next := check(); !next.GateSatisfied || next.InputDigest != first.InputDigest {
+		t.Fatal("clearing a conflict should restore effective inputs")
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,port)
+ VALUES($1,'gateway',$2,'another',8123)`, h.EnvID, host); err != nil {
+		t.Fatal(err)
+	}
+	gate(false)
+	if next := check(); next.GateSatisfied || !slices.ContainsFunc(next.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "port_check" && strings.Contains(it.Message, "another/gateway")
+	}) {
+		t.Fatal("active port owner should be visible")
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_live_inventory SET port=8000 WHERE environment_id=$1 AND product='another'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if next := check(); !next.GateSatisfied || next.InputDigest != first.InputDigest {
+		t.Fatal("unrelated live service invalidated precheck")
+	}
+}
+
+func TestPrecheckUsesOnlyProjectInputsPostgres(t *testing.T) {
+	h, pv, unused := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	svc := h.Server.Sites
+	check := func() site.PrecheckRun {
+		t.Helper()
+		r, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+		if err != nil || !r.GateSatisfied {
+			t.Fatalf("check should pass for cfg-core, error %v", err)
+		}
+		for _, it := range r.Items {
+			if it.Category == "database_registration" || it.Category == "connectivity_db" {
+				t.Errorf("queried a database only used by a different service (%s)", it.Category)
+			}
+		}
+		return r
+	}
+	first := check()
+	put := func(service string) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
+      VALUES($3,$1,$2,'service',$3,'LOG_LEVEL','info')`, h.EnvID, pv.Product, service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gate := func(want bool) {
+		t.Helper()
+		if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"}); ok != want || !ok && (len(issues) == 0 || issues[0].Code != "precheck_stale") {
+			t.Errorf("scope changed gate, allowed=%t want=%t issues=%v", ok, want, issues)
+		}
+	}
+	put(unused)
+	gate(true)
+	if check().InputDigest != first.InputDigest {
+		t.Error("unselected service changed the project digest")
+	}
+	put("cfg-core")
+	gate(false)
+	if check().InputDigest == first.InputDigest {
+		t.Error("selected service did not change digest")
+	}
+	// db-init 专用登记连接不影响 cfg-core，未指定服务的共用连接必须检查。
+	connections := func(raw string) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET connections=$2 WHERE id=$1`, pv.ID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connections(`[{"name":"erp"}]`)
+	gate(true)
+	check()
+	connections(`[{"name":"erp"},{"name":"common"}]`)
+	gate(false)
+	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+	if err != nil || run.GateSatisfied || !slices.ContainsFunc(run.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "database_registration" && strings.Contains(it.Message, "common")
+	}) {
+		t.Fatal("missing shared connection did not block the project")
+	}
+}
+
+func TestServiceParametersMatchSelectedTargetsPostgres(t *testing.T) {
+	h, pv, other := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,default_value)
+   VALUES ('cfg-default',$1,'service','cfg-core','LIMIT','int','15'),
+          ('unrelated-default',$1,'service',$2,'ONLY_OTHER','string','not-needed')`, pv.ID, other)
+	exec(`INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text,sensitive)
+  VALUES('cfg',$1,$2,'service','cfg-core','LEVEL','info',false),
+        ('other',$1,$2,'service',$3,'OTHER','not-needed',false),
+        ('broken',$1,$2,'service',$3,'UNUSED','invalid-ciphertext',true)`, h.EnvID, pv.Product, other)
+	svc := h.Server.Sites
+	r, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+	if err != nil || !r.GateSatisfied {
+		t.Fatalf("unrelated parameter blocked a scoped check: %v", err)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	targets := map[site.ParameterTarget]bool{{VersionID: pv.ID, ServiceName: "cfg-core", TargetKind: "host"}: true}
+	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, pv.Product, []string{pv.ID}, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := site.ParamsForService(frozen.Plain, pv.ID, "cfg-core", "host")
+	if cfg["LIMIT"] != "15" || cfg["LEVEL"] != "info" || cfg["SERVICE_PORT_BASE"] == "" {
+		t.Fatal("selected inputs were lost")
+	}
+	if got := site.ParamsForService(frozen.Plain, pv.ID, other, "host"); got["ONLY_OTHER"] != "" || got["OTHER"] != "" {
+		t.Fatal("other service's parameters leaked into frozen values")
+	}
+	for _, entry := range frozen.Entries {
+		if entry.ServiceName != "" && entry.ServiceName != "cfg-core" {
+			t.Fatal("other service in report")
+		}
+	}
+	ready, source, issues := svc.ReviewProjectInputs(ctx, tx, h.EnvID, pv.Product, pv.ID, []string{"cfg-core"}, site.ProjectTargets{})
+	if !ready || len(issues) != 0 || source != frozen.SourceDigest {
+		t.Fatalf("review and execution did not use the same inputs: %v", issues)
+	}
+	targets[site.ParameterTarget{VersionID: pv.ID, ServiceName: other, TargetKind: "host"}] = true
+	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, pv.Product, []string{pv.ID}, targets); err == nil {
+		t.Fatal("invalid selected parameters were silently ignored")
 	}
 }

@@ -5,7 +5,9 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it } from 'vitest'
 import type { NavNode } from '@/lib/auth'
 import { allPages, type NavPage } from '../nav'
-import { recentPages, recordVisit } from '../shell/SearchPalette'
+import { TestShell } from '@/testing/shell'
+import { quickReleasePermissions } from '@/lib/env/sections'
+import { SearchPalette, recentPages, recordVisit } from '../shell/SearchPalette'
 import { Sidebar, visibleNav } from '../shell/Sidebar'
 
 const node = (
@@ -84,7 +86,7 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
   const delivery = {
     ...node('delivery', [
       { ...node('delivery.projects'), name: '交付工程', showOrder: 10 },
-      { ...node('delivery.ledger'), name: '交付台账', showOrder: 20 },
+      { ...node('delivery.versions'), name: '产品版本', showOrder: 20 },
     ]),
     name: '交付管理',
     showOrder: 20,
@@ -131,15 +133,15 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
   fireEvent.focus(deliveryBtn)
   expect(deliveryBtn.getAttribute('aria-expanded')).toBe('true')
   const projectsLink = await screen.findByRole('link', { name: '交付工程' })
-  const ledgerLink = screen.getByRole('link', { name: '交付台账' })
+  const versionLink = screen.getByRole('link', { name: '产品版本' })
 
   fireEvent.keyDown(deliveryBtn, { key: 'Tab' })
   expect(document.activeElement).toBe(projectsLink)
 
   // 2. 浮层内方向键移动
   fireEvent.keyDown(projectsLink, { key: 'ArrowDown' })
-  expect(document.activeElement).toBe(ledgerLink)
-  fireEvent.keyDown(ledgerLink, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(versionLink)
+  fireEvent.keyDown(versionLink, { key: 'ArrowUp' })
   expect(document.activeElement).toBe(projectsLink)
 
   // 3. 按 Esc 收起浮层并回焦到“交付管理”触发器，且不立即重新弹出
@@ -164,9 +166,9 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
 
   // 6. 从末项按 Tab 正常离开当前浮层并切往下一个侧栏项“运维作业”
   fireEvent.keyDown(deliveryBtn, { key: 'Enter' })
-  const ledgerAgain = await screen.findByRole('link', { name: '交付台账' })
-  ledgerAgain.focus()
-  fireEvent.keyDown(ledgerAgain, { key: 'Tab' })
+  const versionAgain = await screen.findByRole('link', { name: '产品版本' })
+  versionAgain.focus()
+  fireEvent.keyDown(versionAgain, { key: 'Tab' })
   expect(document.activeElement).toBe(opsBtn)
 
   // 7. “运维作业”只列出有权的“执行记录”（不含无权的“命令执行”），末项按 Tab 离开侧栏进入主区按钮
@@ -180,10 +182,102 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
 
   // 8. 点击浮层子链正常导航并收起浮层
   fireEvent.focus(deliveryBtn)
-  const target = await screen.findByRole('link', { name: '交付台账' })
+  const target = await screen.findByRole('link', { name: '产品版本' })
   fireEvent.click(target)
   await waitFor(() =>
-    expect(router.state.location.pathname).toBe('/console/env/main/delivery/ledger'),
+    expect(router.state.location.pathname).toBe('/console/env/main/delivery/versions'),
   )
   expect(deliveryBtn.getAttribute('aria-expanded')).toBe('false')
+})
+
+const deliverPages = ['delivery.projects', 'apps.templates', 'apps.records', 'apps.workflows'].map(
+  page,
+)
+function openPalette(perms: string[], pages = deliverPages) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <TestShell>
+            <SearchPalette
+              owner="me"
+              open
+              onClose={() => {}}
+              env="lab"
+              pages={pages}
+              permissions={new Set(perms)}
+            />
+          </TestShell>
+        ),
+      },
+    ],
+    { initialEntries: ['/console/env/lab/home'] },
+  )
+  render(<RouterProvider router={router} />)
+  return router
+}
+it.each([
+  ['jar', '产品版本', 'delivery/versions'],
+  ['JAR部署', '产品版本', 'delivery/versions'],
+  ['jar 部署', '产品版本', 'delivery/versions'],
+  ['容器化部署', '产品版本', 'delivery/versions'],
+  ['安装数据库', '模板管理', 'apps/templates'],
+  ['安装消息队列', '模板管理', 'apps/templates'],
+  ['搭建 k8s', '模板管理', 'apps/templates'],
+  ['搭建K8s', '模板管理', 'apps/templates'],
+  ['接入主机', '主机资产', 'assets/hosts'],
+])('按业务关键词 %s 定位当前页面 %s', async (term, name, target) => {
+  const router = openPalette([], allPages())
+  const input = await screen.findByRole('combobox')
+  fireEvent.change(input, { target: { value: term } })
+  const result = screen.getByRole('option')
+  expect(result.textContent).toContain(name)
+  expect(result.textContent?.toLowerCase().replaceAll(' ', '')).toContain(
+    term.toLowerCase().replaceAll(' ', ''),
+  )
+  expect(result.textContent).not.toContain('原名')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/lab/' + target))
+})
+
+it.each([
+  ['新建模板', 'apps/templates/new'],
+  ['新建工程', 'delivery/projects/new'],
+  ['新建部署', 'apps/records/new'],
+  ['组合模板', 'apps/templates/groups'],
+  ['步骤组件', 'apps/templates/components'],
+  ['定时任务', 'apps/workflows/schedules'],
+  ['快速发布', 'apps/records?publish=1'],
+])('直接搜索 %s 打开任务的表单或页签', async (term, target) => {
+  const router = openPalette([
+    'deploy.stack:execute',
+    'deploy.template:write',
+    'deploy.template:read',
+    'delivery.project:write',
+    ...quickReleasePermissions,
+  ])
+  const input = await screen.findByRole('combobox')
+  fireEvent.change(input, { target: { value: term } })
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() =>
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      '/console/env/lab/' + target,
+    ),
+  )
+})
+it('最近访问和快捷操作同时检查菜单及当前权限', async () => {
+  const path = '/console/env/lab/apps/records?q=x&publish=1'
+  recordVisit({ owner: 'me', env: 'lab', path, label: '快速发布' })
+  const permitted = new Set(quickReleasePermissions)
+  expect(recentPages('me', 'lab', deliverPages, permitted).map((p) => p.path)).toEqual([path])
+  expect(recentPages('me', 'lab', deliverPages, new Set(['release.release:execute']))).toEqual([])
+  expect(recentPages('me', 'lab', [page('apps.templates')], permitted)).toEqual([])
+  openPalette(['release.release:execute', 'deploy.template:write'], [page('apps.records')])
+  const input = await screen.findByRole('combobox')
+  for (const term of ['快速发布', '新建模板', '组合模板', '新建部署', 'JAR', '安装数据库']) {
+    fireEvent.change(input, { target: { value: term } })
+    expect(screen.queryByRole('option')).toBeNull()
+  }
 })

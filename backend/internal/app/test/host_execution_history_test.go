@@ -10,7 +10,7 @@ import (
 
 func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	s, h, admin, _ := enrollmentFixture(t)
-	db := mainEnvDB(t, s)
+	db := s.DB
 	seed := func(sql string) {
 		t.Helper()
 		if _, err := db.Exec(sql); err != nil {
@@ -19,10 +19,10 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	}
 	// The new machine has taken the name and IP. Both machines keep their
 	// own node IDs, including the old node which has been renamed by enrollment.
-	seed(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
- ('old','web','192.0.2.1','retired',now()),
- ('new','web','192.0.2.1','active',NULL),
- ('alone','other','192.0.2.2','active',NULL);
+	seed(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle,retired_at) VALUES
+ ('main','old','web','192.0.2.1','retired',now()),
+ ('main','new','web','192.0.2.1','active',NULL),
+ ('main','alone','other','192.0.2.2','active',NULL);
  INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id)
  VALUES ('node-old','main','web-retired','192.0.2.1','a','old'),
         ('node-new','main','web','192.0.2.1','b','new'),
@@ -32,13 +32,13 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
   artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
  SELECT 'release-'||k,'main',k,k,'pkg','app','1','file',repeat('a',64),1,'cfg',repeat('b',64),'succeeded','deploy','initial-admin'
  FROM unnest(ARRAY['old','new','alone']) k;
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
- SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
-	seed(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline,run_id)
- SELECT job,job,'runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ SELECT 'main','rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
+	seed(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,deadline,run_id)
+ SELECT 'main', job,job,'runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
  FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','job-alone','release-old']) job;
-INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT 'target-'||id,id,
+INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
+SELECT 'main', 'target-'||id,id,
  CASE WHEN id='job-new' THEN 'node-new' WHEN id IN ('job-old','transport') THEN 'node-old' ELSE 'node-alone' END,
  CASE WHEN id IN ('job-alone','release-old') THEN 'other' ELSE 'web' END,'192.0.2.1','hash','success'
  FROM ops_jobs WHERE id<>'ambiguous';

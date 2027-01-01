@@ -42,7 +42,6 @@ function planItem(seq: number, versionId: string, options: Partial<PlanItem> = {
     targetKind: 'host',
     tier: 'M2',
     action: 'rollback',
-    deployMode: 'template',
     replicas: 1,
     waived: false,
     attemptCount: 0,
@@ -88,7 +87,7 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     status: 'planned',
     targetVersion: '',
     targetVersionId: '',
-    currentStep: 'prepare',
+    currentStep: 'precheck',
     createdBy: 'tester',
     createdAt: '',
     updatedAt: '',
@@ -97,8 +96,8 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     planDigest: 'digest',
     summary,
     planItems: items,
-    allowedActions: ['plan', 'replan', 'next'],
-    stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
+    allowedActions: ['plan', 'replan'],
+    stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify', 'accept'].map((key) => ({
       key,
       label: key,
       description: '',
@@ -141,7 +140,7 @@ function failure(category: string, options: Partial<PrecheckItem> = {}): Prechec
   }
 }
 
-function mount(data: DeliveryProject, step = 'prepare', perms = permissions, prod = false) {
+function mount(data: DeliveryProject, step = 'precheck', perms = permissions, prod = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -156,8 +155,8 @@ function mount(data: DeliveryProject, step = 'prepare', perms = permissions, pro
     <TestShell>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/console/env/lab/delivery/projects/p1/' + step]}>
-          <Link to="/console/env/lab/delivery/projects/p2/prepare">切工程</Link>
-          <Link to="/console/env/second/delivery/projects/p2/prepare">切环境</Link>
+          <Link to="/console/env/lab/delivery/projects/p2/precheck">切工程</Link>
+          <Link to="/console/env/second/delivery/projects/p2/precheck">切环境</Link>
           <Routes>
             <Route
               path="/console/env/:env/delivery/projects/:id/:step"
@@ -202,6 +201,17 @@ afterEach(() => {
 })
 
 describe('工作台按版本检查', () => {
+  it.each(['host', 'container', 'database'] as const)(
+    '仅主机操作说明端口冲突和机器资源检查的边界 %s',
+    async (targetKind) => {
+      vi.mocked(fetch).mockImplementation(async () => noCheck())
+      mount(project({ planItems: [planItem(1, versionA, { targetKind })] }))
+      await screen.findByText('还没有执行部署前检查')
+      expect(!!screen.queryByText(/实际端口占用/)).toBe(targetKind === 'host')
+      expect(screen.queryByText(/规划中）/)).toBeNull()
+    },
+  )
+
   it('按计划顺序、当前工程与环境、有效动作筛选，版本同名也分别检查', () => {
     const selected = projectPrechecks(
       project({
@@ -380,7 +390,7 @@ describe('工作台按版本检查', () => {
       expect(screen.getByRole('alert').textContent).toMatch(/web.*host-1.*版本编号.*重新规划/)
       expect(button('重新规划')).toBeTruthy()
       expect(
-        screen.queryByRole('button', { name: /开始执行|重试失败项|执行检查|重新检查/ }),
+        screen.queryByRole('button', { name: /开始执行|重试未完成项|执行检查|重新检查/ }),
       ).toBeNull()
       expect(fetch).not.toHaveBeenCalled()
     },
@@ -419,6 +429,61 @@ describe('工作台按版本检查', () => {
   )
 })
 
+describe('限定服务的版本部署', () => {
+  it('多服务只汇总数量，查看其他工程的失败记录不能替它豁免', async () => {
+    const last = { ...run(versionB, [failure('port')]), projectId: 'p0' }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(last))
+    const selectedServices = ['api', 'web', 'worker']
+    mount(
+      project({
+        scenario: 'deploy',
+        scenarioLabel: '版本部署',
+        targetVersionId: versionB,
+        targetVersion: '1.1',
+        selectedServices,
+        planItems: selectedServices.map((serviceName, i) =>
+          planItem(i + 1, versionB, { action: 'install', serviceName }),
+        ),
+        precheckPassed: { [versionB]: false },
+      }),
+      `precheck?versionId=${versionB}&precheckId=${last.id}`,
+    )
+    expect(await screen.findByText('异常port')).toBeTruthy()
+    expect(screen.getByText('已选 3 个服务')).toBeTruthy()
+    expect(screen.getByText('来自同版本的其他工程')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '豁免' })).toBeNull()
+  })
+
+  it.each([
+    { passed: false, inspect: false, visible: false },
+    { passed: true, inspect: false, visible: true },
+    { passed: false, inspect: true, visible: true },
+  ])('复用其他工程预检 $passed，按原记录查看 $inspect', async ({ passed, inspect, visible }) => {
+    const last = { ...run(versionA), projectId: 'p0' }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(last))
+    mount(
+      project({
+        scenario: 'deploy',
+        scenarioLabel: '版本部署',
+        targetVersionId: versionA,
+        targetVersion: '1.0',
+        selectedServices: ['web'],
+        planItems: [planItem(1, versionA, { action: 'install' })],
+        precheckPassed: { [versionA]: passed },
+      }),
+      inspect ? `precheck?versionId=${versionA}&precheckId=${last.id}` : 'precheck',
+    )
+    expect(
+      await screen.findByRole('button', { name: visible ? '重新检查' : '执行检查' }),
+    ).toBeTruthy()
+    expect(screen.getByText('版本部署')).toBeTruthy()
+    expect(screen.getByText('已选 web')).toBeTruthy()
+    expect(!!screen.queryByText('来自同版本的其他工程')).toBe(visible)
+    expect(!!screen.queryByText('上次结果未满足当前执行条件')).toBe(visible && !passed)
+    expect(!!screen.queryByRole('img', { name: /通过 1/ })).toBe(visible)
+  })
+})
+
 describe('预检的独立状态和豁免', () => {
   it('等待第一版时第二版可操作，读取失败保留原因，仅重读失败版本', async () => {
     let failed!: (res: Response) => void
@@ -450,18 +515,58 @@ describe('预检的独立状态和豁免', () => {
       Response.json(run(versionB, [failure('port_check')])),
     )
     const data = project({ planItems: [items[2]] })
-    const client = mount(data, 'prepare', ['delivery.project:read'])
+    const client = mount(data, 'precheck', ['delivery.project:read'])
     await screen.findByText('异常port_check')
     expect(
       screen.queryByRole('button', { name: /豁免|执行检查|重新检查|生成计划|重新规划/ }),
     ).toBeNull()
     await act(async () => {
-      client.setQueryData(deliveryKeys.project('lab', 'p1'), { ...data, allowedActions: ['next'] })
+      client.setQueryData(deliveryKeys.project('lab', 'p1'), { ...data, allowedActions: [] })
       client.setQueryData(authKeys.navigation('lab'), { permissions })
     })
     expect(
       screen.queryByRole('button', { name: /豁免|执行检查|重新检查|生成计划|重新规划/ }),
     ).toBeNull()
+  })
+
+  it('预检蜂窝的豁免保留实际结论并单独计数', async () => {
+    const records = [
+      failure('port_check', { status: 'waived', targetHost: 'waived-host' }),
+      failure('node_online', { status: 'passed', targetHost: 'passed-host' }),
+    ]
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, records)))
+    mount(project())
+    const b = panel(/1\.1/)
+    fireEvent.click(await b.findByRole('radio', { name: '蜂窝视图' }))
+    expect(b.getByRole('gridcell', { name: /waived-host，已豁免/ })).toBeTruthy()
+    expect(b.getByRole('button', { name: /^通过\s*1/ })).toBeTruthy()
+    expect(b.getByRole('button', { name: /已豁免\s*1/ })).toBeTruthy()
+  })
+
+  it('预检点击蜂窝里的成功项，离开仅异常筛选并定位到该记录所在页', async () => {
+    const passed = Array.from({ length: 22 }, (_, i) =>
+      failure('port_check', {
+        id: 'pass-' + i,
+        status: 'passed',
+        message: '通过记录' + i,
+        targetHost: 'probe-' + i,
+      }),
+    )
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, [failure('port_check'), ...passed])))
+    mount(project())
+    const b = panel(/1\.1/)
+    await b.findByText('异常port_check')
+    expect(b.queryByText('通过记录21')).toBeNull()
+    fireEvent.click(b.getByRole('radio', { name: '蜂窝视图' }))
+    fireEvent.click(b.getByRole('gridcell', { name: /probe-21，/ }))
+    const active = (await b.findByText('通过记录21')).closest('tr')
+    expect(active?.getAttribute('aria-current')).toBe('true')
+    expect(document.activeElement).toBe(active)
+    expect(b.queryByText('通过记录0')).toBeNull()
   })
 
   it('维护提醒只出现在对应版本，显示目标主机并保留重新检查入口，不要求豁免', async () => {
@@ -598,8 +703,8 @@ describe('工程命令拒绝与服务端状态', () => {
   it.each([
     { status: 409, action: 'start', name: '开始执行', reason: '计划项已变化，请重新规划' },
     { status: 422, action: 'start', name: '开始执行', reason: '预检结果已超过有效期，请重新预检' },
-    { status: 409, action: 'retry', name: '重试失败项', reason: '现场版本已变更' },
-    { status: 422, action: 'retry', name: '重试失败项', reason: '请先修正超时上限' },
+    { status: 409, action: 'retry', name: '重试未完成项', reason: '现场版本已变更' },
+    { status: 422, action: 'retry', name: '重试未完成项', reason: '请先修正超时上限' },
   ])(
     '$action 被拒绝 $status 时显示具体原因、重读详情且无未处理拒绝',
     async ({ status, action, name, reason }) => {
@@ -625,7 +730,7 @@ describe('工程命令拒绝与服务端状态', () => {
 
   it.each([
     { name: '开始执行', action: 'start' },
-    { name: '重试失败项', action: 'retry' },
+    { name: '重试未完成项', action: 'retry' },
   ])('$action 带上工程详情的执行版本，重读变化后须重新确认', async ({ name, action }) => {
     const data = project({ allowedActions: [action], executionRevision: 'revision-a' })
     const client = mount(data, 'deploy_run')
@@ -661,7 +766,7 @@ describe('工程命令拒绝与服务端状态', () => {
       executionRevision: 'revision-a',
     })
     const client = mount(data, 'deploy_run', permissions, true)
-    const name = '重试失败项'
+    const name = '重试未完成项'
     fireEvent.click(button(name))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }))
     await screen.findByText('生产 · 演示环境')
@@ -758,6 +863,15 @@ describe('工程命令拒绝与服务端状态', () => {
     expect(calls('GET')).toEqual([latest(versionB), latest(versionB), detail])
   })
 
+  it('旧目标失效后只显示一次生成计划，不让旧计划启动', () => {
+    mount(
+      project({ needsReplan: true, allowedActions: ['plan', 'replan', 'start'], planItems: [] }),
+    )
+    expect(screen.getByText(/部署目标、规格或生效清单已变化/)).toBeTruthy()
+    expect(button('生成计划')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /开始执行|重新规划/ })).toBeNull()
+  })
+
   it('生成计划冲突时展示原因并重读详情', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(error(409, '计划已冻结，请重新规划'))
@@ -776,6 +890,7 @@ describe('工程命令拒绝与服务端状态', () => {
     const manual = planItem(4, versionA, {
       action: 'remove',
       executionStatus: 'pending_manual_confirm',
+      allowedActions: ['confirm-removed'],
     })
     const reason = '仍有服务待人工确认下线'
     const data = project({
@@ -792,7 +907,7 @@ describe('工程命令拒绝与服务端状态', () => {
         checksSkipped: 1,
         acceptBlocker: reason,
       },
-      allowedActions: ['stop', 'next'],
+      allowedActions: ['stop'],
       planItems: [planItem(1, '', { action: 'skip', executionStatus: 'skipped' }), manual],
     })
     const child = { ...data.stepTree![2], gateReason: reason }
@@ -804,7 +919,7 @@ describe('工程命令拒绝与服务端状态', () => {
           ...data,
           status: 'pending_acceptance',
           allowedActions: ['accept'],
-          planItems: [{ ...manual, executionStatus: 'succeeded' }],
+          planItems: [{ ...manual, executionStatus: 'succeeded', allowedActions: [] }],
         }),
       )
     mount(data, 'deploy_run')
@@ -828,6 +943,7 @@ describe('工程命令拒绝与服务端状态', () => {
 describe('已验收回滚和封存报告', () => {
   const report = {
     id: 'report-id',
+    planDigest: 'digest',
     projectId: 'p1',
     envId: 'lab',
     version: '1.0.0',
@@ -846,7 +962,7 @@ describe('已验收回滚和封存报告', () => {
   })
   const reportURL = detail + '/acceptance-report'
   const checkClosed = () => {
-    expect(screen.getByRole('link', { name: /prepare.*已完成/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /precheck.*已完成/ })).toBeTruthy()
     expect(
       screen.queryByRole('button', {
         name: /执行检查|重新检查|重试|重新规划|生成计划|开始执行|^验收$/,
@@ -874,7 +990,7 @@ describe('已验收回滚和封存报告', () => {
     expect(calls('POST')).toEqual([detail + '/actions/accept'])
     expect(calls('GET')).toEqual([detail, reportURL])
     cleanup()
-    const reloaded = mount(sealed, 'prepare')
+    const reloaded = mount(sealed, 'precheck')
     reloaded.setQueryData(deliveryKeys.inventory('lab', 'demo'), [{ version: '9.9.9' }])
     checkClosed()
     fireEvent.click(screen.getByRole('link', { name: /accept/ }))
@@ -910,17 +1026,31 @@ describe('已验收回滚和封存报告', () => {
 
   it('验收后被服务端标为跳过的步骤保留跳过语义', () => {
     const stepTree = sealed.stepTree!.map((step) =>
-      step.key === 'prepare' ? { ...step, status: 'skipped' } : step,
+      step.key === 'precheck' ? { ...step, status: 'skipped' } : step,
     )
     mount({ ...sealed, stepTree })
-    expect(screen.getByRole('link', { name: /prepare.*已跳过/ })).toBeTruthy()
-    expect(screen.queryByRole('link', { name: /prepare.*已完成/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /precheck.*已跳过/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /precheck.*已完成/ })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it('已验收工程切到部署层级和场景确认时不提示重试或查询当前台账', async () => {
-    mount(sealed, 'deploy_run')
+    mount(
+      {
+        ...sealed,
+        planItems: [
+          ...sealed.planItems!,
+          planItem(2, versionB, {
+            tier: 'M1',
+            executionStatus: 'succeeded',
+            checkStatus: 'passed',
+          }),
+        ],
+      },
+      'deploy_run',
+    )
     fireEvent.click(screen.getByText('M2 核心'))
+    expect(screen.queryByRole('row', { name: /host-2/ })).toBeNull()
     expect(document.body.textContent).not.toContain('重试')
     fireEvent.click(screen.getByRole('link', { name: /scene_confirm/ }))
     await screen.findByRole('columnheader', { name: '回滚到' })
@@ -938,7 +1068,7 @@ describe('已验收回滚和封存报告', () => {
     })
     data.stepTree![1].gateReason = '预检尚未通过'
     mount(data)
-    expect(screen.getByRole('link', { name: /prepare.*进行中/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /precheck.*进行中/ })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(
       /执行检查|重新检查|重试|预检尚未通过|先按部署规划/,
     )

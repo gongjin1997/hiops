@@ -6,13 +6,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
-	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // The plan digest deliberately survives a replan with equivalent inputs.
@@ -25,15 +26,15 @@ func executionRevision(p Project, items []PlanItem) string {
 		p.PlanDigest, p.ExecutionRunID, p.VerifyRunID, p.ParamSnapshotID})
 	_ = out.Encode(p.PlanFrozen)
 	type itemState struct {
-		ID, Service, Target, Version, Action, Run, Step, Status, Check, Issue string
-		Attempt                                                               int
-		Waived                                                                bool
+		ID, Service, Target, Version, Action, Run, Step, Snapshot, Status, Check, Issue string
+		Attempt                                                                         int
+		Waived                                                                          bool
 	}
 	var state itemState
 	for i := range items {
 		it := &items[i]
 		state = itemState{
-			it.ID, it.ServiceName, it.TargetKey, it.ToVersionID, it.Action, it.ExecutionID, it.ExecutionStepID,
+			it.ID, it.ServiceName, it.TargetKey, it.ToVersionID, it.Action, it.ExecutionID, it.ExecutionStepID, it.ParamSnapshotID,
 			it.ExecutionStatus, it.CheckStatus, it.PlanIssue, it.AttemptCount, it.Waived,
 		}
 		_ = out.Encode(&state)
@@ -70,7 +71,7 @@ func (s *Service) planSnapshot(ctx context.Context, envID, projectID, command st
 		return Project{}, nil, err
 	}
 	if command != "" {
-		if err := ValidateProjectCommandState(command, p.Status, p.PlanFrozen); err != nil {
+		if err := p.ValidateCommand(command); err != nil {
 			return Project{}, nil, err
 		}
 	}
@@ -98,21 +99,20 @@ func checkedPlanDigest(proj Project, items []PlanItem) (string, error) {
 	return liveDigest, nil
 }
 
-// GeneratePlan replaces the draft before execution begins.
-func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	return s.changePlan(ctx, envID, projectID, "plan", req, actorID, actorName, actorType)
-}
-
-// ReplanProject retains successful instances and their original receipts,
-// then appends new work derived from live inventory and site planning.
-func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	return s.changePlan(ctx, envID, projectID, "replan", req, actorID, actorName, actorType)
-}
-
-func (s *Service) changePlan(ctx context.Context, envID, projectID, command string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	before, old, err := s.planSnapshot(ctx, envID, projectID, command)
+// GeneratePlan always uses the persisted selection. Once execution has
+// started, a reviewed revision and execution rights are required to replace
+// the unfinished part. Completed instances and their receipts stay intact.
+func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req ProjectPlanRequest, actor httpx.Actor) (DeliveryPlan, error) {
+	before, old, err := s.planSnapshot(ctx, envID, projectID, "")
 	if err != nil {
 		return DeliveryPlan{}, err
+	}
+	command := before.planCommand(old)
+	if err := before.ValidateCommand(command); err != nil {
+		return DeliveryPlan{}, err
+	}
+	if command == "replan" && (req.ExpectedProjectUpdatedAt == nil || before.PlanDigest == "") {
+		return DeliveryPlan{}, &GateError{Status: http.StatusConflict, Message: "请核对最新工程和已完成的实例后再重新规划"}
 	}
 	if err := before.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
 		return DeliveryPlan{}, err
@@ -122,47 +122,64 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	}
 	var kept []PlanItem
 	for _, it := range old {
-		if it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings {
-			if command == "plan" {
-				return DeliveryPlan{}, &GateError{Status: http.StatusConflict, Message: "已有成功记录，请使用重新规划保留历史"}
-			}
+		if receiptSucceeded(it.ExecutionStatus) {
 			kept = append(kept, it)
 		}
 	}
 	p := before
-	if forceReinstall := req.ForceReinstall; forceReinstall != nil {
-		p.ForceReinstall, err = reinstallSelection(forceReinstall, p.SelectedServices)
-		if err != nil {
-			return DeliveryPlan{}, err
-		}
+	if s.VersionService == nil || s.SiteService == nil {
+		return DeliveryPlan{}, errors.New("未挂载产品版本或现场服务")
 	}
-	items, pv, err := s.buildPlanItems(ctx, p)
+
+	live, bindings, err := s.SiteService.LoadPlanningTargets(ctx, p.EnvID, p.Product)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
+	items, versions, err := s.buildPlanItems(ctx, p, live, bindings)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
+	pv := versions[p.TargetVersionID]
 	if len(kept) > 0 {
 		items = retainPlanHistory(kept, items)
 	}
-	if p.TargetVersionID == "" && pv.ID != "" && p.Scenario != ScenarioRollback && p.Scenario != ScenarioDialingTest {
-		p.TargetVersionID, p.TargetVersion = pv.ID, pv.Version
+	containers, err := s.planContainers(ctx, p, items[len(kept):], versions)
+	if err != nil {
+		return DeliveryPlan{}, err
 	}
-	p.CurrentStep = "prepare"
-	if p.Scenario == ScenarioDialingTest {
-		p.CurrentStep = "execute"
+	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
+	def, ok := GetScenarioDefinition(p.Scenario)
+	if !ok {
+		return DeliveryPlan{}, planWriteError()
 	}
+	p.CurrentStep = def.Steps[1].Key
 	p.PlanFrozen = false
 	// Keep the parameters of retained successes, never those of a discarded run.
 	if len(kept) == 0 {
 		p.ParamSnapshotID = ""
 	}
-	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
+	if p.plansTargets() {
+		p.planningDigest = site.PlanningRevision(pv.Services, bindings, p.SelectedServices)
+	}
 
-	tx, batch, err := s.beginPlanChange(ctx, before, old, command, actorID, actorName, actorType)
+	tx, batch, err := s.beginPlanChange(ctx, before, old, items, command, actor)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
 	if err := lockTerminalProjectRuns(ctx, tx, before, false); err != nil {
+		return DeliveryPlan{}, err
+	}
+	if p.plansTargets() {
+		revision, err := s.SiteService.PlanningRevisionTx(ctx, tx, p.EnvID, pv, p.SelectedServices)
+		if err != nil {
+			return DeliveryPlan{}, err
+		}
+		if revision != p.planningDigest {
+			return DeliveryPlan{}, planChanged()
+		}
+	}
+	if err := containers.proposeTx(ctx, tx, p, actor.ID); err != nil {
 		return DeliveryPlan{}, err
 	}
 	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
@@ -177,32 +194,30 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9, updated_at=now()
- WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, store.TextList(p.ForceReinstall), p.ParamSnapshotID); err != nil {
+     plan_digest=$7, execution_run_id='', verify_run_id='', param_snapshot_id=$8,planning_digest=$9, updated_at=now()
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, p.ParamSnapshotID, p.planningDigest); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)
-	event, step, action := "plan.generated", "scene_confirm", "delivery.plan.generate"
+	event, action := "plan.generated", "delivery.plan.generate"
 	message := fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(p.PlanDigest))
 	detail := map[string]any{"planDigest": p.PlanDigest, "executable": execCount, "skipped": skipCount}
-	if command == "replan" {
-		event, step, action = "plan.replanned", p.CurrentStep, "delivery.plan.replan"
+	if before.PlanDigest != "" {
+		event, action = "plan.replanned", "delivery.plan.replan"
 		message = fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(kept), execCount, shortDigest(p.PlanDigest))
 		detail["keptSucceeded"] = len(kept)
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, event, step, StatusPlanned, message, actorID, detail); err != nil {
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, p.CurrentStep, StatusPlanned, message, actor.ID, detail); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
-	if command == "plan" {
-		detail["scenario"] = p.Scenario
-	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, action, projectID, detail); err != nil {
+	detail["scenario"] = p.Scenario
+	if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, action, projectID, detail); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	if err := tx.Commit(); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
-	return s.planView(ctx, p, items, map[string]version.ProductVersion{pv.ID: pv}), nil
+	return s.planView(ctx, p, items, versions), nil
 }
 
 // Retain the original order and sequence of successful rows, including
@@ -228,15 +243,15 @@ func retainPlanHistory(kept, fresh []PlanItem) []PlanItem {
 func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) error {
 	err := store.CopyRows(ctx, tx, "delivery_v2_plan_items", []string{
 		"id", "project_id", "environment_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
-		"from_version", "to_version", "to_version_id", "tier", "depends_on", "deploy_mode", "template_ref", "script_name",
-		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "replicas", "spec", "execution_status",
+		"from_version", "from_revision", "to_version", "to_version_id", "tier", "depends_on", "template_ref", "template_digest", "script_name",
+		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "port", "replicas", "spec", "execution_status",
 		"check_status", "reason", "manual_rollback", "plan_warning", "template_version", "plan_issue", "rollback_timeout_seconds",
 	}, items, func(_ int, it PlanItem) ([]any, error) {
 		spec, err := json.Marshal(nonNilMap(it.Spec))
 		return []any{
 			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, store.TextList(it.DiffCategories),
-			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, store.TextList(it.DependsOn), it.DeployMode, it.TemplateRef, it.ScriptName,
-			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, string(spec), it.ExecutionStatus,
+			it.FromVersion, it.FromRevision, it.ToVersion, it.ToVersionID, it.Tier, store.TextList(it.DependsOn), it.TemplateRef, it.TemplateDigest, it.ScriptName,
+			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Port, it.Replicas, string(spec), it.ExecutionStatus,
 			it.CheckStatus, it.Reason, it.ManualRollback, it.Warning, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds,
 		}, err
 	})

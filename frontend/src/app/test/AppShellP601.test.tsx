@@ -522,7 +522,7 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
   let activeUser = { id: 'u1', name: '甲只读', username: 'reader1', ver: 'v-u1-read' }
   let sessionExpired = false
   let releaseLateProbe: ((r: Response) => void) | null = null
-  let meHits = 0
+  const methods: string[] = []
 
   const navRead: Navigation = {
     environmentId: 'main',
@@ -552,7 +552,7 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
 
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string) => {
+    vi.fn(async (input: string, init?: RequestInit) => {
       const u = new URL(input, 'https://fixture.invalid')
       if (u.pathname === '/api/v1/bootstrap')
         return jsonWithVersion(
@@ -560,10 +560,10 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
           activeUser.ver,
         )
       if (u.pathname === '/api/v1/me') {
-        meHits += 1
-        if (sessionExpired) return new Response('{}', { status: 401 })
-        // 第 2 次 /me（首次 focus 探针）人为挂起，验证后续切换发生时旧响应被丢弃
-        if (meHits === 2) {
+        methods.push(init?.method ?? 'GET')
+        if (sessionExpired) return new Response(null, { status: 401 })
+        // 挂起首次静默核对，切换后再返回旧版本。
+        if (init?.method === 'HEAD' && !releaseLateProbe) {
           return new Promise<Response>((resolve) => {
             releaseLateProbe = resolve
           })
@@ -621,6 +621,8 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
     window.dispatchEvent(new Event('focus'))
   })
   await waitFor(() => expect(releaseLateProbe).not.toBeNull())
+  expect(methods[0]).toBe('GET')
+  expect(methods).toContain('HEAD')
 
   // 同权限换号（u1 -> u2，都是 main 的只读成员，仅主体不同导致版本指纹不同），通过一次业务响应或新探针切号
   activeUser = { id: 'u2', name: '乙只读', username: 'reader2', ver: 'v-u2-read' }
@@ -632,12 +634,7 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
 
   // 此时释放早先挂起的 u1 过期探针响应：必须被单调序号丢弃，不能把版本或账号回滚
   await act(async () => {
-    releaseLateProbe?.(
-      jsonWithVersion(
-        { user: { id: 'u1', name: '甲只读', username: 'reader1', isAdmin: false } },
-        'v-u1-read',
-      ),
-    )
+    releaseLateProbe?.(new Response(null, { headers: { [PERM_VERSION_HEADER]: 'v-u1-read' } }))
   })
   await new Promise((r) => setTimeout(r, 50))
   expect(screen.getByRole('button', { name: '账号' }).textContent).toContain('乙只读')
@@ -649,6 +646,7 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
     window.dispatchEvent(new Event('focus'))
   })
   await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  expect(methods.at(-1)).toBe('HEAD')
   expect(router.state.location.search).toContain('returnTo=')
 })
 
@@ -718,7 +716,7 @@ it('帮助菜单提供新标签页“使用手册”本地入口，/console/help
   expect(manualLink.getAttribute('rel')).toContain('noopener')
 })
 
-it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器，关闭帮助三弹窗后回焦帮助按钮，正常跳转不抢焦', async () => {
+it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器，关闭帮助弹窗后回焦帮助按钮，正常跳转不抢焦', async () => {
   stubMatchMedia(() => false)
   const me: Me = {
     user: { id: 'u1', name: '测试员', username: 'u1', isAdmin: false, subjectType: 'user' },
@@ -789,10 +787,11 @@ it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器�
   await waitFor(() => expect(helpBtn.getAttribute('aria-expanded')).toBe('false'))
   expect(document.activeElement).toBe(helpBtn)
 
-  // 2. 帮助三弹窗（键盘快捷键 / 改了什么 / 版本信息）关闭后回焦帮助按钮
-  for (const label of ['键盘快捷键', '改了什么', '版本信息']) {
+  // 2. 帮助弹窗（键盘快捷键、版本信息）关闭后回焦帮助按钮
+  for (const label of ['键盘快捷键', '版本信息']) {
     fireEvent.click(helpBtn)
     const item = await screen.findByRole('menuitem', { name: label })
+    expect(screen.queryByRole('menuitem', { name: '改了什么' })).toBeNull()
     fireEvent.click(item)
     const closeBtn = await screen.findByRole('button', { name: '关闭窗口' })
     fireEvent.click(closeBtn)

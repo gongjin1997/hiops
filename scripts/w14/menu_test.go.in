@@ -55,7 +55,6 @@ func TestW14FreshMenus(t *testing.T) {
 	if e != nil {
 		t.Fatal("W14_APP_INIT")
 	}
-	defer srv.Envs.Close()
 	handler := srv.Handler(web.Handler())
 	// Provision exactly one read-only member in the installation's own environment.
 	cookie := identityCookie(identityRequest(t, handler, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": pass}, nil, 200, nil))

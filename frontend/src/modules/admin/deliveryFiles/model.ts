@@ -3,7 +3,7 @@ import type { DeliveryFilePage } from '@/api/schema'
 export type Position = Pick<DeliveryFilePage, 'prefix' | 'page'>
 export const parentOf = (key: string) => key.slice(0, key.lastIndexOf('/') + 1)
 
-/** 和服务端（internal/delivery/library ValidKey）同样的规则。 */
+/** 和服务端（internal/environment/library ValidKey）同样的规则。 */
 export const validKey = (key: string) =>
   !/[\\\p{Cc}\p{Cf}\p{Cs}]/u.test(key) &&
   new TextEncoder().encode(key).length <= 4096 &&

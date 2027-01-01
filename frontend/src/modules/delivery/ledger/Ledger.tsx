@@ -1,20 +1,15 @@
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
-import { envHref, useEnvironments, useRequiredEnvId } from '@/lib/env'
+import { useEnvironments, useRequiredEnvId } from '@/lib/env'
 import { useDisplayedPage, useListState } from '@/lib/list'
-import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import { useLedger, useLedgerReport, useLedgerSystemEnvironments, type LedgerEntry } from '../api'
-import {
-  acceptanceSignoffItems,
-  AcceptanceReportExportButton,
-  AcceptanceReportSnapshot,
-} from '../sections/AcceptanceReportSnapshot'
-import { acceptanceVersion } from '../util'
+import { AcceptanceReportView } from '../sections/AcceptanceReportSnapshot'
 import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from './model'
 import M from './messages.json'
 import s from '../delivery.module.css'
@@ -23,7 +18,6 @@ import {
   type Column,
   CopyText,
   DataTable,
-  DescriptionList,
   Digits,
   ErrorState,
   FormDrawer,
@@ -35,7 +29,6 @@ import {
   Person,
   StatusDot,
   Tag,
-  TextLink,
   Time,
   TIME_WIDTH,
   Toolbar,
@@ -51,8 +44,9 @@ const denied = (error: unknown) =>
 /** 交付台账（页面设计「交付台账」）：交付管理下单独的菜单项，一张填满的列表卡片。 */
 export function LedgerPage() {
   const env = useRequiredEnvId()
+  const panel = useSectionPanel(env, 'delivery.projects', 'ledger')
   return (
-    <Panel padding="none">
+    <Panel padding="none" {...panel}>
       <Ledger env={env} />
     </Panel>
   )
@@ -371,60 +365,23 @@ function LedgerReport({
       ) : !report ? (
         <Loading />
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <TextLink
-                to={envHref(report.envId, `delivery/projects/${enc(report.projectId)}/accept`)}
-              >
-                {D.accept.openProject}
-              </TextLink>
-              <TextLink to={envHref(report.envId, 'delivery/service-catalog')}>
-                {D.accept.openCatalog}
-              </TextLink>
-            </div>
-            <AcceptanceReportExportButton env={report.envId} projectId={report.projectId} />
-          </div>
-          <DescriptionList
-            columns={2}
-            items={[
-              { label: G.cols.env, value: renderEnvironmentCell(report.envId, envMap, envLoading) },
-              {
-                label: G.cols.project,
-                value: row.projectName || report.snapshot?.projectName || report.projectId,
-              },
-              { label: M.projectId, value: <CopyText value={report.projectId} /> },
-              { label: M.reportId, value: <CopyText value={report.id} /> },
-              { label: G.cols.product, value: report.product },
-              {
-                label: G.cols.scenario,
-                value: labelOf(D.scenario, report.scenario, 'delivery.scenario'),
-              },
-              {
-                label: D.accept.reportVersion,
-                value: <Digits>{acceptanceVersion(report)}</Digits>,
-                span: 'all',
-              },
-              report.manifestDigest
-                ? {
-                    label: D.accept.manifestDigest,
-                    value: <CopyText value={report.manifestDigest} />,
-                  }
-                : false,
-              report.planDigest
-                ? { label: D.accept.planDigest, value: <CopyText value={report.planDigest} /> }
-                : false,
-              { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
-              report.executor
-                ? { label: D.accept.executor, value: <Person name={report.executor} /> }
-                : false,
-              { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
-              { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
-              ...acceptanceSignoffItems(report),
-            ]}
-          />
-          <AcceptanceReportSnapshot env={report.envId} report={report} showWaivers />
-        </div>
+        <AcceptanceReportView
+          report={report}
+          context={[
+            { label: G.cols.env, value: renderEnvironmentCell(report.envId, envMap, envLoading) },
+            {
+              label: G.cols.project,
+              value: row.projectName || report.snapshot?.projectName || report.projectId,
+            },
+            { label: M.projectId, value: <CopyText value={report.projectId} /> },
+            { label: M.reportId, value: <CopyText value={report.id} /> },
+            { label: G.cols.product, value: report.product },
+            {
+              label: G.cols.scenario,
+              value: labelOf(D.scenario, report.scenario, 'delivery.scenario'),
+            },
+          ]}
+        />
       )}
     </FormDrawer>
   )

@@ -10,6 +10,8 @@ import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { appsKeys } from '../api'
 import L from '../versions/messages.json'
+import Picker from '../templatePicker/messages.json'
+import Param from '../parameterMessages.json'
 import { FormNavigation } from '@/kit'
 
 const root = '/console/env/a/apps/'
@@ -28,7 +30,6 @@ const data = (version: string, revision: string, name: string) => ({
   revision,
   name,
   description: name + '说明',
-  readOnly: false,
   parameters: [
     { key: 'flag', label: name + '选项', type: 'bool', defaultValue: 'false' },
     { key: 'mode', label: name + '模式', type: 'string', defaultValue: version },
@@ -76,12 +77,7 @@ function delayedResponse() {
 }
 const writes = () => calls.filter((r) => r.method !== 'GET')
 const read = (path: string) => calls.filter((r) => r.method === 'GET' && r.path === path)
-function mount(
-  entry = edit,
-  reply?: Reply,
-  permissions = access,
-  head: typeof current & { sourceVersionId?: string } = current,
-) {
+function mount(entry = edit, reply?: Reply, permissions = access, head: typeof current = current) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   qc.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
   qc.setQueryData(envKeys.list, [{ id: 'a', name: '甲区', class: 'staging' }])
@@ -103,7 +99,7 @@ function mount(
     if (path === '/step-types')
       return json({ items: [{ type: 'startStep', available: true, displayName: '启动' }] })
     if (path === '/templates') {
-      const { id, name, version, revision, readOnly, sourceVersionId } = head
+      const { id, name, version, revision } = head
       return json({
         items: [
           {
@@ -111,8 +107,6 @@ function mount(
             name,
             version,
             revision,
-            readOnly,
-            sourceVersionId,
             stepCount: head.steps.length,
             parameterCount: head.parameters.length,
             runnable: true,
@@ -220,7 +214,6 @@ it('按真实版本列出引用、计数和更新人，历史只读，按版本�
   await choose('选择模板版本', 'v1')
   expect((await field(original.name)).disabled).toBe(true)
   expect(screen.queryByText('保存模板')).toBeNull()
-  expect(screen.queryByText(/该模板归属产品/)).toBeNull()
   await tab(/堆栈运维/)
   expect(read(tpl + '/stack-ops').map((c) => c.url.searchParams.get('version'))).toEqual([
     'v2',
@@ -349,19 +342,14 @@ it('保存返回 500 时显示请求短号，隐藏内部原因并保留草稿',
   expect(screen.queryByText('模板已保存')).toBeNull()
   expect(writes()).toHaveLength(1)
 })
-it('产品只能另存独立环境模板，精确指定源版本及修订', async () => {
-  mount(edit, (r) => (r.method === 'POST' ? fail(409, '未复制') : undefined), access, {
-    ...current,
-    readOnly: true,
-    sourceVersionId: 'product',
-  })
-  await field(current.name)
-  expect(screen.queryByText('保存模板') || screen.queryByText('另存为新版本')).toBeNull()
+it('历史模板另存独立副本，精确指定源版本及修订', async () => {
+  mount(history, (r) => (r.method === 'POST' ? fail(409, '未复制') : undefined))
+  await field(original.name)
   await click('另存为')
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0].path).toBe(tpl + '/save-as')
-  expect(writes()[0].url.searchParams.get('version')).toBe('v2')
-  expect(writes()[0].url.searchParams.get('revision')).toBe(current.revision)
+  expect(writes()[0].url.searchParams.get('version')).toBe('v1')
+  expect(writes()[0].url.searchParams.get('revision')).toBe(original.revision)
 })
 it('无写权不显示新版本与副本入口', async () => {
   mount(history, undefined, ['deploy.template:read'])
@@ -418,6 +406,14 @@ it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async (
   expect(screen.queryByRole('link')).toBeNull()
   expect(calls.some((c) => c.path.startsWith('/templates'))).toBe(false)
 })
+it('再次部署的关联服务是可修改的，按当前模板读取参数', async () => {
+  mount('records/new?templateId=t&templateVersion=v1&serviceName=orders-api')
+  await field('v1')
+  const input = await screen.findByDisplayValue('orders-api')
+  change(input, 'stock-api')
+  expect(screen.getByDisplayValue('stock-api')).toBe(input)
+})
+
 it('建栈按所选版本读取参数，防连点，网络不明时同意图复用幂等键', async () => {
   const pending = delayedResponse()
   mount('records/new?templateId=t', (r) =>
@@ -447,6 +443,9 @@ it('建栈按所选版本读取参数，防连点，网络不明时同意图复�
 })
 it.each([
   'templateVersion=',
+  'sourceRevision=r',
+  'templateVersion=v1&sourceRevision=',
+  'templateVersion=v1&sourceRevision=r&sourceRevision=r2',
   'templateVersion=v1&templateVersion=v2',
   'templateId=t&templateVersion=v1',
 ])('建栈版本选择有歧义时拒绝自动套用 %s', async (search) => {
@@ -480,7 +479,7 @@ it.each([
 it('建栈按地址切换版本保留名称并清除旧版覆盖', async () => {
   const { router } = mount('records/new?templateId=t&templateVersion=v1')
   change(await field('v1'), '临时选项')
-  change(screen.getByLabelText('堆栈名称'), '门户-演练')
+  change(screen.getByLabelText('部署名称'), '门户-演练')
   await act(async () => {
     await router.navigate(root + 'records/new?templateId=t&templateVersion=v2')
   })
@@ -495,20 +494,36 @@ it('建栈显式未知版本禁止提交', async () => {
   expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
   expect(read(tpl)).toHaveLength(0)
 })
+const groupDeploy = {
+  revision: 'resolved',
+  members: [
+    {
+      key: 'a',
+      templateId: 't',
+      templateName: '甲模板',
+      templateVersion: 'v1',
+      templateRevision: 'rev',
+    },
+  ],
+  parameters: [],
+  parameterMembers: {},
+  steps: [{ key: 'a:start', name: '第一版启动', type: 'startStep', disable: false }],
+}
 it('成员引用的版本不存在时写明，不拿别的版本顶替', async () => {
-  const group = { id: 'g', name: '运行组甲', version: 'g1', revision: 'r1' }
-  mount('run-groups', (r) => {
+  const group = { id: 'g', name: '组合模板甲', version: 'g1', revision: 'r1' }
+  mount('templates/groups', (r) => {
     if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 2 }] })
     if (r.path === '/run-groups/g')
       return json({
         ...group,
+        deployment: { ...groupDeploy, issues: ['找不到成员模板，请刷新后重新选择'] },
         members: [
           { key: 'a', templateId: 't', templateVersion: 'v1' },
           { key: 'c', templateId: 't', templateVersion: 'gone' },
         ],
       })
   })
-  await click('运行组甲')
+  await click('组合模板甲')
   await screen.findByText('第一版启动')
   await screen.findByText(/找不到成员模板/)
   expect(screen.queryByText('第二版启动')).toBeNull()
@@ -668,24 +683,34 @@ it('当前草稿另存新号不重复确认，参数和步骤与修改一并提�
     baseVersion: 'v2',
   })
 })
-it('运行组提交选定组版本，失败保留输入', async () => {
-  const group = { id: 'g', name: '指定运行组', version: 'g1', revision: 'r1' }
-  mount('run-groups', (r) => {
-    if (r.method === 'POST') return fail(409, '运行组已更改')
+it('组合模板提交选定组版本，失败保留输入', async () => {
+  const group = { id: 'g', name: '指定组合模板', version: 'g1', revision: 'r1' }
+  mount('templates/groups', (r) => {
+    if (r.method === 'POST') return fail(409, '组合模板已更改')
     if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 1 }] })
     if (r.path === '/run-groups/g')
-      return json({ ...group, members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }] })
+      return json({
+        ...group,
+        deployment: groupDeploy,
+        members: [{ key: 'a', templateId: 't', templateVersion: 'v1' }],
+      })
   })
-  await click('启动执行')
-  const d = within((await screen.findByText('第一版启动')).closest<HTMLElement>('[role=dialog]')!)
-  change(d.getByLabelText('堆栈名称'), '不重复执行')
-  fireEvent.click(d.getByRole('button', { name: '启动执行' }))
-  await d.findByText('运行组已更改')
-  expect(d.getByDisplayValue('不重复执行')).toBeTruthy()
+  await click('部署')
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: '开始部署' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
+  change(screen.getByLabelText('部署名称'), '不重复执行')
+  await click('开始部署')
+  await screen.findByText(/配置或模板已经变化/)
+  expect(screen.getByDisplayValue('不重复执行')).toBeTruthy()
   expect(writes()).toHaveLength(1)
   expect(writes()[0].body).toEqual({
-    version: 'g1',
-    expectedRevision: 'r1',
+    templateKind: 'group',
+    templateId: 'g',
+    templateVersion: 'g1',
+    templateRevision: 'resolved',
     name: '不重复执行',
     parameters: {},
   })
@@ -751,7 +776,7 @@ function mountVersions(refuse: { value: boolean }) {
         })),
       })
     if (r.method !== 'DELETE') return undefined
-    if (refuse.value) return fail(409, '模板或运行组已更改，请刷新后重试')
+    if (refuse.value) return fail(409, '模板或组合模板已更改，请刷新后重试')
     rows = rows.filter((row) => row !== zero)
     return json({ deleted: true, version: 'v0' })
   })
@@ -765,7 +790,7 @@ const versionRow = async (version: string) =>
 const openMore = async (version: string) =>
   fireEvent.click((await versionRow(version)).getByRole('button', { name: /更多/ }))
 
-it('版本页签删除：当前版本和被运行组引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框', async () => {
+it('版本页签删除：当前版本和被组合模板引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框', async () => {
   const refuse = { value: true }
   mountVersions(refuse)
   await field(current.name)
@@ -781,7 +806,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
     expect(
       screen
         .getAllByRole('menuitem')
-        .find((i) => i.textContent?.includes('被运行组引用：灰度组 · g1'))
+        .find((i) => i.textContent?.includes('被组合模板引用：灰度组 · g1'))
         ?.getAttribute('aria-disabled'),
     ).toBe('true'),
   )
@@ -792,7 +817,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
   expect(ask.getByText(/仍能查看创建时的修订/)).toBeTruthy()
   expect(ask.queryByRole('textbox')).toBeNull()
   fireEvent.click(ask.getByRole('button', { name: '删除' }))
-  expect(await ask.findByText('模板或运行组已更改，请刷新后重试')).toBeTruthy()
+  expect(await ask.findByText('模板或组合模板已更改，请刷新后重试')).toBeTruthy()
   refuse.value = false
   fireEvent.click(ask.getByRole('button', { name: '删除' }))
   expect(await screen.findByText('版本已删除')).toBeTruthy()
@@ -831,4 +856,52 @@ it('没有模板写权限时版本行只有查看和导出', async () => {
   expect(row.getByRole('button', { name: '查看' })).toBeTruthy()
   expect(row.getByRole('button', { name: '导出' })).toBeTruthy()
   expect(row.queryByRole('button', { name: /更多/ })).toBeNull()
+})
+
+it('从保存过的模板直接进入部署，保留所选修订，只在表单确认后执行', async () => {
+  const { router } = mount()
+  await click(L.deploy)
+  await field(current.version)
+  expect(router.state.location.search).toBe(
+    '?templateId=t&templateVersion=v2&sourceRevision=rev-read',
+  )
+  expect(writes()).toEqual([])
+})
+it('修改未保存的步骤不能跳过保存直接部署', async () => {
+  mount()
+  change(await field(current.name), '未保存')
+  expect(screen.queryByRole('button', { name: L.deploy })).toBeNull()
+})
+it('所选版本被别人改过时必须先读取新修订，不能按有变化的内容直接执行', async () => {
+  const { router } = mount('records/new?templateId=t&templateVersion=v2&sourceRevision=before')
+  await screen.findByText(Picker.changed)
+  expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByText(current.steps[0].name)).toBeNull()
+  await click(Picker.loadRevision)
+  await field(current.version)
+  expect(router.state.location.search).toContain('sourceRevision=rev-read')
+  expect(writes()).toEqual([])
+})
+
+it('刷新时所选修订已变化，先确认再清除手填值和切换修订', async () => {
+  let modified = false
+  const { router } = mount(
+    'records/new?templateId=t&templateVersion=v2&sourceRevision=rev-read',
+    (r) =>
+      modified && r.path === tpl + '/versions/v2'
+        ? json({ ...current, revision: 'rev-changed' })
+        : undefined,
+  )
+  change(await field('v2'), '手工设置')
+  modified = true
+  await click(Param.refresh)
+  await screen.findByText(Picker.changed)
+  await click(Picker.loadRevision)
+  const d = within(await screen.findByRole('dialog'))
+  expect(d.getByText(Param.replace)).toBeTruthy()
+  expect(router.state.location.search).toContain('sourceRevision=rev-read')
+  fireEvent.click(d.getByRole('button', { name: Param.switchTemplate }))
+  await field('v2')
+  expect(router.state.location.search).toContain('sourceRevision=rev-changed')
+  expect(writes()).toEqual([])
 })

@@ -1,16 +1,17 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
@@ -43,43 +44,47 @@ func paramsUnavailableError(err error) error {
 	}
 }
 
-// The same decrypted values are used to validate the frozen snapshot and
-// to re-render any container plans. Only the snapshot ID enters the run.
-func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Project) (map[string]string, error) {
-	var enc, digest string
-	if err := tx.QueryRowContext(ctx, `SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`,
-		proj.ParamSnapshotID, proj.ID).Scan(&enc, &digest); err != nil {
-		return nil, paramsUnavailableError(err)
-	}
-	plain, err := site.OpenSnapshotValues(s.CredentialKey, proj.ParamSnapshotID, enc, digest)
-	if err != nil {
-		return nil, paramsUnavailableError(err)
-	}
-	return plain, nil
+// 只调测、不下发的目标沿用工程快照。实际下发过的目标各自保留部署时的参数。
+func (it PlanItem) snapshotID(p Project) string {
+	return cmp.Or(it.ParamSnapshotID, p.ParamSnapshotID)
 }
 
-// LoadParamSnapshotByID loads and decrypts a delivery parameter snapshot by ID.
-// Used by execution adapters (sqlTool, script) at dispatch time so plaintext secrets never live in exec_steps.input_json.
-func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID string) (ParamSnapshot, error) {
-	snapshotID = strings.TrimSpace(snapshotID)
-	if snapshotID == "" {
-		return ParamSnapshot{}, errors.New("缺少参数快照编号（paramSnapshotId）")
+func snapshotIDs(p Project, items []PlanItem) pq.StringArray {
+	ids := map[string]bool{p.ParamSnapshotID: true}
+	for _, it := range items {
+		ids[it.snapshotID(p)] = true
 	}
-	var snap ParamSnapshot
-	var valuesEnc string
-	// Display metadata is only needed for acceptance and preview. Do not
-	// fetch it again for each execution target.
-	err := db.QueryRowContext(ctx, `SELECT id,digest,values_enc
- FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(&snap.ID, &snap.Digest, &valuesEnc)
+	return slices.Sorted(maps.Keys(ids))
+}
+
+// 重试只读取本次要重试的参数。调测一次锁住所有相关快照，逐份验证，不合并明文。
+func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (map[string]string, error) {
+	ids := snapshotIDs(proj, items)
+	var current map[string]string
+	read := 0
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var id, enc, digest string
+		if err := row.Scan(&id, &enc, &digest); err != nil {
+			return err
+		}
+		plain, err := site.OpenSnapshotValues(s.CredentialKey, id, enc, digest)
+		if err != nil {
+			return err
+		}
+		if id == proj.ParamSnapshotID {
+			current = plain
+		}
+		read++
+		return nil
+	}, `SELECT id,values_enc,digest FROM delivery_v2_param_snapshots
+ WHERE project_id=$1 AND id=ANY($2) ORDER BY id FOR SHARE`, proj.ID, ids)
 	if err != nil {
-		return ParamSnapshot{}, fmt.Errorf("读取参数快照 %s 失败: %w", snapshotID, err)
+		return nil, paramsUnavailableError(err)
 	}
-	plain, err := site.OpenSnapshotValues(credKey, snap.ID, valuesEnc, snap.Digest)
-	if err != nil {
-		return ParamSnapshot{}, err
+	if read != len(ids) || current == nil {
+		return nil, paramsUnavailableError(sql.ErrNoRows)
 	}
-	snap.Plain = plain
-	return snap, nil
+	return current, nil
 }
 
 // A label alone cannot identify a version's defaults or its masking rules.
@@ -103,12 +108,17 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err != nil {
 		return ParamSnapshot{}, err
 	}
-	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids)
+	targets := map[site.ParameterTarget]bool{}
+	for _, it := range items {
+		if it.Action != ActionSkip {
+			targets[site.ParameterTarget{VersionID: it.ToVersionID, ServiceName: it.ServiceName, TargetKind: it.TargetKind}] = true
+		}
+	}
+	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids, targets)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
 	snapID := store.UID()
-	now := time.Now().UTC()
 	valuesEnc, digest, err := site.SealSnapshotValues(s.CredentialKey, snapID, frozen.Plain)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
@@ -119,8 +129,8 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	}
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
-) VALUES($1,$2,$3,$4,$5,$6)`,
-		snapID, proj.ID, now, digest, valuesEnc, redJSON,
+) VALUES($1,$2,clock_timestamp(),$3,$4,$5)`,
+		snapID, proj.ID, digest, valuesEnc, redJSON,
 	); err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
@@ -139,7 +149,7 @@ func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
 
 // Only the bound snapshot can describe the parameters used for execution.
 // An unexecuted plan (for example, all skipped) has no parameters to report.
-func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]site.RedactedParamEntry, error) {
+func snapshotParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, lock bool) ([]site.RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
 			return nil, reportEvidenceError()
@@ -149,25 +159,65 @@ func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanI
 		}
 		return []site.RedactedParamEntry{}, nil
 	}
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots
- WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&raw)
-	var params []site.RedactedParamEntry
-	if err == nil {
-		err = json.Unmarshal(raw, &params)
-	}
-	if err == nil && params != nil {
-		ids, err := projectParameterVersions(proj, items)
-		if err != nil {
-			return nil, err
+	ids := snapshotIDs(proj, items)
+	// 同一份快照可能还包含其他目标的参数。部分重试后只显示本批仍在使用的版本和服务。
+	type scope struct{ snapshot, version, service, kind string }
+	active := map[scope]bool{}
+	if len(ids) > 1 {
+		for _, it := range items {
+			if it.Action == ActionSkip {
+				continue
+			}
+			id := it.snapshotID(proj)
+			for _, v := range []string{"", it.ToVersionID} {
+				active[scope{id, v, "", ""}] = true
+				active[scope{id, v, it.ServiceName, ""}] = true
+				active[scope{id, v, it.ServiceName, it.TargetKind}] = true
+			}
 		}
-		if err := site.MaskSnapshotParamsTx(ctx, tx, proj.Product, ids, params); err != nil {
-			return nil, paramsUnavailableError(err)
+	}
+	query := `SELECT id,redacted_json FROM delivery_v2_param_snapshots
+ WHERE project_id=$1 AND id=ANY($2) AND btrim(digest)<>'' ORDER BY created_at,id`
+	if lock {
+		query += " FOR SHARE"
+	}
+	params := []site.RedactedParamEntry{}
+	read := 0
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var id string
+		var raw []byte
+		if err := row.Scan(&id, &raw); err != nil {
+			return err
 		}
-		return params, nil
+		var entries []site.RedactedParamEntry
+		if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+			return sql.ErrNoRows
+		}
+		read++
+		for _, e := range entries {
+			if len(ids) > 1 && !active[scope{id, e.VersionID, e.ServiceName, e.TargetKind}] {
+				continue
+			}
+			e.SnapshotID = id
+			params = append(params, e)
+		}
+		return nil
+	}, query, proj.ID, ids)
+	if err != nil || read != len(ids) {
+		if proj.Scenario == ScenarioRollback {
+			return nil, reportEvidenceError()
+		}
+		if err == nil {
+			err = sql.ErrNoRows
+		}
+		return nil, paramsUnavailableError(err)
 	}
-	if proj.Scenario == ScenarioRollback {
-		return nil, reportEvidenceError()
+	versions, err := projectParameterVersions(proj, items)
+	if err != nil {
+		return nil, err
 	}
-	return nil, paramsUnavailableError(err)
+	if err := site.MaskSnapshotParamsTx(ctx, tx, proj.Product, versions, params); err != nil {
+		return nil, paramsUnavailableError(err)
+	}
+	return params, nil
 }

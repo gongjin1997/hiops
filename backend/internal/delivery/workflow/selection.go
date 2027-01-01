@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 )
 
@@ -161,8 +163,53 @@ func (p Project) checkUpdatedAt(expected *time.Time) error {
 // A replan can be unfrozen and still carry successful work from a previous
 // run. Only proposals without execution evidence can be replaced by an edit.
 func (p Project) editablePlan() bool {
-	return commandAllowedStatuses["plan"][p.Status] && !p.PlanFrozen &&
+	return p.supports("plan") &&
 		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
+}
+
+func (p Project) planCommand(items []PlanItem) string {
+	if p.editablePlan() && !slices.ContainsFunc(items, func(it PlanItem) bool { return receiptSucceeded(it.ExecutionStatus) }) {
+		return "plan"
+	}
+	return "replan"
+}
+
+// PlanningScopeTx 固定工程所属的产品、版本和服务范围。已冻结的工程只读本次快照。
+func PlanningScopeTx(ctx context.Context, tx *sql.Tx, env string, selection site.PlanSelection, write bool) (site.ProjectScope, error) {
+	query := selectProject
+	if write {
+		query += " FOR SHARE"
+	}
+	p, err := scanProjectRow(tx.QueryRowContext(ctx, query, env, selection.ProjectID))
+	if err != nil {
+		return site.ProjectScope{}, err
+	}
+	if (selection.Product != "" && p.Product != selection.Product) || p.TargetVersionID != selection.VersionID || write && !p.editablePlan() {
+		return site.ProjectScope{}, sql.ErrNoRows
+	}
+	scope := site.ProjectScope{Product: p.Product, Services: p.SelectedServices}
+	if !p.PlanFrozen && !p.closed() {
+		return scope, nil
+	}
+	scope.Snapshot = &site.ParameterSnapshotView{ID: p.ParamSnapshotID, Entries: []site.RedactedParamEntry{}}
+	if p.ParamSnapshotID == "" {
+		return scope, nil
+	}
+	items, err := loadPlanItemsWith(ctx, tx, env, p.ID)
+	if err != nil {
+		return site.ProjectScope{}, err
+	}
+	entries, err := snapshotParamsTx(ctx, tx, p, items, false)
+	if err != nil {
+		return site.ProjectScope{}, site.ErrPlanSnapshot
+	}
+	// 现场可以提前配置本次没有选择的服务。工程只呈现本次范围。
+	for _, e := range entries {
+		if e.ServiceName == "" || len(p.SelectedServices) == 0 || slices.Contains(p.SelectedServices, e.ServiceName) {
+			scope.Snapshot.Entries = append(scope.Snapshot.Entries, e)
+		}
+	}
+	return scope, nil
 }
 
 // Caller holds the project lock. Examine only the evidence columns, without
@@ -183,7 +230,7 @@ func (s *Service) invalidatePlanTx(ctx context.Context, tx *sql.Tx, p Project, a
 	if err := writePlanRows(ctx, tx, total, `DELETE FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2`, p.EnvID, p.ID); err != nil {
 		return planWriteError()
 	}
-	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", "scene_confirm", StatusDraft,
+	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", p.CurrentStep, StatusDraft,
 		"服务范围或强制重装选择已更改，请重新生成计划", actorID,
 		map[string]any{"previousPlanDigest": p.PlanDigest, "itemCount": total})
 }

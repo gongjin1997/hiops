@@ -1,8 +1,9 @@
+import { useStepTypes } from '@/lib/query/steps'
 import { hostIssues } from '../hostOperations/validate'
 import { useEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
+import { envHref } from '@/lib/env'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { remainingIssues } from '../stepInputs'
@@ -11,7 +12,6 @@ import {
   appsKeys,
   saveComponent,
   useComponent,
-  useStepTypes,
   type ComponentTemplate,
   type TemplateStep,
 } from '../api'
@@ -78,7 +78,7 @@ export function ComponentDetails({
               },
               { label: C.category, value: item.category || T.empty },
               { label: C.cols.steps, value: item.stepCount },
-              { label: C.updatedBy, value: <Person name={formatActorName(item.updatedBy)} /> },
+              { label: C.updatedBy, value: <Person name={item.updatedBy} /> },
               { label: C.cols.updatedAt, value: <Time value={item.updatedAt} /> },
               { label: C.description, value: item.description || T.empty, span: 'all' },
             ]}
@@ -102,14 +102,11 @@ type EditorProps = { env: string; id?: string; copy?: boolean; close: () => void
 
 export function ComponentEditor(props: EditorProps) {
   const query = useComponent(props.env, props.id ?? '')
-  usePageCrumbs(
-    props.id
-      ? [
-          query.data && { label: query.data.name },
-          { label: props.copy ? C.copyTitle : C.editTitle },
-        ]
-      : [{ label: C.addTitle }],
-  )
+  const action = props.id ? (props.copy ? C.copyTitle : C.editTitle) : C.addTitle
+  usePageCrumbs([
+    { label: msg.apps.sections.components, to: envHref(props.env, 'apps/templates/components') },
+    { label: query.data ? [action, query.data.name].join(T.titleSep) : action },
+  ])
   if (props.id && (query.error || !query.data)) {
     return (
       <Panel

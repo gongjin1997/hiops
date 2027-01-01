@@ -20,8 +20,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-var reportColumns = `id, project_id, environment_id, product, scenario, version_id, version,
- manifest_digest, plan_digest, report_digest, snapshot_json, executor, ` + store.PersonName("accepted_by") + `, accepted_at,
+const reportColumns = `id, project_id, environment_id, product, scenario, version_id, version,
+ manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
  signed_by, signed_at, signoff_note`
 
 // GetAcceptanceReport loads the immutable acceptance report for a project.
@@ -172,18 +172,18 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	add("签收时间", r.signoffTime())
 
 	start("服务部署与检查明细")
-	add("序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要")
+	add("序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要", "实例端口", "参数快照编号")
 	for _, it := range r.Snapshot.Items {
-		add(it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest)
+		add(it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest, it.reportPort(), it.ParamSnapshotID)
 	}
 	start("参数与制品快照")
-	add("类别", "作用域/服务", "名称/键", "值/版本", "密文/摘要")
+	add("类别", "作用域/服务", "名称/键", "值/版本", "密文/摘要", "参数快照编号", "版本编号", "部署方式")
 	for _, p := range r.Snapshot.RedactedParams {
 		scope := p.Scope
 		if p.ServiceName != "" {
 			scope += ":" + p.ServiceName
 		}
-		add("参数", scope, p.Key, p.Value, "sensitive="+strconv.FormatBool(p.Sensitive))
+		add("参数", scope, p.Key, p.Value, "sensitive="+strconv.FormatBool(p.Sensitive), p.SnapshotID, p.VersionID, p.TargetKind)
 	}
 	for _, a := range r.Snapshot.Artifacts {
 		add("制品", a.ServiceName, a.Name, a.Version, a.SHA256)
@@ -247,7 +247,7 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 		lines = append(lines, fmt.Sprintf("  [%02d] %s  %s  动作 %s  执行 %s  检查 %s（%s -> %s）",
 			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
 		for _, field := range []struct{ name, value string }{
-			{"模板版本", it.TemplateVersion}, {"执行编号", it.ExecutionID},
+			{"实例端口", it.reportPort()}, {"模板版本", it.TemplateVersion}, {"执行编号", it.ExecutionID}, {"参数快照编号", it.ParamSnapshotID},
 			{"制品摘要", it.ArtifactDigest}, {"渲染摘要", it.RenderDigest},
 		} {
 			if field.value != "" {
@@ -367,7 +367,7 @@ func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedge
 			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt)
 	}, func(last *LedgerEntry) string { return q.cursor(last.ID, last.AcceptedAt) }, `SELECT r.id, r.environment_id, r.project_id, p.name,
  r.product, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
- `+store.PersonName("r.accepted_by")+`, r.accepted_at, r.signed_by, r.signed_at
+ r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 JOIN delivery_v2_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
 WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
@@ -413,4 +413,11 @@ func wrapPDFLine(line string, limit int) []string {
 		w += rw
 	}
 	return append(out, cur.String())
+}
+
+func (it PlanItem) reportPort() string {
+	if it.Port == 0 {
+		return ""
+	}
+	return strconv.Itoa(it.Port)
 }

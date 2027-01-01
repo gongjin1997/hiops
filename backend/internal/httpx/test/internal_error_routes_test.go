@@ -108,11 +108,11 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
 		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm",
-			"", now, now, "{}", "{}", "", c.mode == "frozen", "", "", "", "", nil)
+			"", now, now, "{}", "{}", "", "", c.mode == "frozen", "", "", "", "", nil)
 	case "terminal":
 		if strings.Contains(q, "FROM exec_runs ") {
 			b := []byte("{}")
-			return e03Row("run", "lab", "template", "fixture", "", "tpl", "", "u", "user", "succeeded", b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
+			return e03Row("run", "lab", execution.KindOpsJob, "fixture", "", "", "", "u", "user", "succeeded", b, b, b, b, "", int64(0), "", "", nil, now, nil, nil, now)
 		}
 		return &e03Rows{n: 1}, nil
 	}
@@ -139,7 +139,8 @@ func TestE03BusinessResponses(t *testing.T) {
 		{"config-begin", "PATCH", p, `{}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"config-read", "PATCH", p, `{}`, "read", 422, validation, "", ""},
 		{"stream-read", "GET", p + "/events", "", "query", 500, httpx.ErrCodeInternal, "", ""},
-		{"report-read", "GET", report, "", "query", 422, validation, "", ""},
+		{"report-format", "GET", report + "?format=csv", "", "input", 400, httpx.ErrCodeBadRequest, "报告格式", ""},
+		{"report-read", "GET", report, "", "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-begin", "POST", "executions", validRun, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-create", "POST", "executions", validRun, "admit", 400, validation, "", ""},
@@ -172,7 +173,7 @@ func TestE03BusinessResponses(t *testing.T) {
 			mux := http.NewServeMux()
 			ex := execution.NewService(execution.Options{DB: db, Routes: reg, ProjectAuth: auth})
 			ex.RegisterRoutes(mux)
-			jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
+			jobsapi.NewService(jobsapi.Options{DB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
 			workflow.NewService(workflow.Options{DB: db, Routes: reg, ProjectAuth: auth, ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, perm.LevelRead) }}).RegisterRoutes(mux)
 			path := "/api/v1/environments/lab/" + tc.path
 
@@ -183,7 +184,13 @@ func TestE03BusinessResponses(t *testing.T) {
 			audit.RequestContextMiddleware(mux).ServeHTTP(rec, req)
 			var env httpx.ErrorEnvelope
 			if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &env) != nil || env.Error.Code != tc.code || rec.Header().Get(httpx.RequestIDHeader) != id {
-				t.Fatalf("unexpected response %d", rec.Code)
+				t.Fatalf("unexpected response %d, want %d (%s)", rec.Code, tc.status, tc.code)
+			}
+			if tc.code == httpx.ErrCodeInternal && env.Error.Details["requestId"] != id {
+				t.Fatal("request ID missing from internal error")
+			}
+			if tc.mode == "input" && c.hits != 0 {
+				t.Fatal("invalid input reached the database")
 			}
 			if tc.label == "run-create" && (env.Error.Details != nil || c.hits != 1) {
 				t.Fatal("internal transaction failure incorrectly classified as editable input")

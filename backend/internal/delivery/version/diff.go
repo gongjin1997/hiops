@@ -2,15 +2,54 @@ package version
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
+
+// 主机按文件名接收内容。产品库中的上层目录和包的版本标签不会发到节点。
+// 镜像还会按服务、名称和版本参与目标地址重写。
+func (a ArtifactEntry) definition() string {
+	fields := []string{path.Base(a.Path), strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
+	if a.Type == "image" {
+		fields = append(fields, a.ServiceName, a.Name, a.Version)
+	}
+	return strings.Join(fields, "\x00")
+}
+
+func (a ArtifactEntry) detail() string {
+	if a.Type == "image" {
+		return strings.TrimSpace(a.Name + " " + a.Version)
+	}
+	return path.Base(a.Path)
+}
 
 // 执行方式与参数声明也是脚本的一部分。参数按集合传给节点，顺序和重复项不影响执行。
 func scriptDefinition(sc ScriptEntry) string {
 	params := slices.Clone(sc.Params)
 	slices.Sort(params)
 	return strings.Join([]string{sc.Name, manifestScriptAction(sc.Action), scriptKind(sc.Type), strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
+}
+
+// 同一份双模式产品交付时只用其中一种方式。镜像、参数与实际规格由渲染后的清单核对。
+func (d ServiceComponentDigests) forTarget(kind string) ServiceComponentDigests {
+	if d.DeployMode == "dual" {
+		switch kind {
+		case "host":
+			d.DeployMode, d.ChecksDigest, d.ContainerManifestDigest = kind, d.hostChecks, ""
+		case "container":
+			d.DeployMode, d.ChecksDigest = kind, d.containerChecks
+		}
+	}
+	if d.DeployMode == "container" {
+		d.ArtifactsDigest, d.ScriptsDigest, d.TemplateDigest = "", "", ""
+	}
+	return d
+}
+
+// UpgradeChanges 用本次选定的交付方式解释版本差异。
+func (to ServiceComponentDigests) UpgradeChanges(old ServiceComponentDigests, kind string) []ServiceFieldDiff {
+	return to.forTarget(kind).ChangesFrom(old.forTarget(kind))
 }
 
 // ChangesFrom 是版本对比和升级规划共用的服务变更规则。只在对比页补充文件名等说明。
@@ -49,10 +88,14 @@ func compareEntries[T any, K comparable](from, to []T, key func(T) K, display fu
 	for _, v := range to {
 		item := display(v)
 		if old, ok := left[key(v)]; ok {
-			item.FromDigest = display(old).ToDigest
+			previous := display(old)
+			item.FromDigest = previous.ToDigest
 			item.Action = "unchanged"
 			if !same(old, v) {
 				item.Action = "changed"
+				if previous.Detail != "" && item.Detail != "" && previous.Detail != item.Detail {
+					item.Detail = previous.Detail + " → " + item.Detail
+				}
 			}
 			delete(left, key(v))
 		} else {
@@ -76,9 +119,9 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 	diff.Artifacts = compareEntries(from.Artifacts, to.Artifacts,
 		func(a ArtifactEntry) string { return a.ID },
 		func(a ArtifactEntry) NamedDiffItem {
-			return NamedDiffItem{Key: a.ID, Service: a.ServiceName, ToDigest: a.ChecksumSHA256}
+			return NamedDiffItem{Key: a.ID, Service: a.ServiceName, ToDigest: a.ChecksumSHA256, Detail: a.detail()}
 		},
-		func(a, b ArtifactEntry) bool { return a.ChecksumSHA256 == b.ChecksumSHA256 })
+		func(a, b ArtifactEntry) bool { return a.definition() == b.definition() })
 	diff.Scripts = compareEntries(from.Scripts, to.Scripts,
 		func(s ScriptEntry) string { return s.Name },
 		func(s ScriptEntry) NamedDiffItem {
@@ -93,7 +136,7 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 			return NamedDiffItem{Key: p.Key, Service: p.Service, Detail: p.Type}
 		},
 		func(a, b ParamDefinition) bool {
-			return a.Type == b.Type && a.Required == b.Required && a.DefaultValue == b.DefaultValue && a.IsSensitive() == b.IsSensitive()
+			return a.TargetKind == b.TargetKind && a.Type == b.Type && a.Required == b.Required && a.DefaultValue == b.DefaultValue && a.IsSensitive() == b.IsSensitive()
 		})
 
 	artifacts := map[string]bool{}

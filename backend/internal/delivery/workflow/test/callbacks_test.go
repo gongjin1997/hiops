@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,8 +19,8 @@ func oneReceipt(step execution.Step, target execution.Target) []execution.Termin
 func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run, execution.Step) {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id)
-    VALUES ('p',$1,'p','sample','deploy','running','deploy_run','r','v')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id,param_snapshot_id)
+    VALUES ('p',$1,'p','sample','deploy','running','deploy_run','r','v','checks')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
     VALUES ('i','p',$1,'svc','host:h','check','r','s')`, h.EnvID)
 	run := execution.Run{ID: "r", EnvID: h.EnvID, SourceRef: "p", Kind: execution.KindDeliveryPlan, Status: execution.StatusSucceeded}
@@ -39,7 +40,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 	for _, run := range []execution.Run{plan, verify} {
 		t.Run(run.Kind, func(t *testing.T) {
 			ctx := t.Context()
-			for _, status := range []string{workflow.StatusStopped, workflow.StatusAbandoned, workflow.StatusAccepted, workflow.StatusPendingAcceptance} {
+			for _, status := range []string{workflow.StatusStopped, workflow.StatusAbandoned, workflow.StatusAccepted, workflow.StatusPendingVerification, workflow.StatusPendingAcceptance} {
 				planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, status)
 				tx, err := h.DB.BeginTx(ctx, nil)
 				if err != nil {
@@ -103,15 +104,14 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 	}
 }
 
-// Host and container receipts are never interchangeable. SQL bindings are
-// special: the executor names the step while the plan names the database.
+// Match a single concrete target and the exact SQL service, even on a shared database.
 func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
-	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "SQL plan key", "matching SQL"} {
+	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "wrong SQL target", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -138,7 +138,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			case "other run":
 				target.RunID = "old-run"
 			case "other environment":
-				setup = "UPDATE delivery_v2_plan_items SET environment_id='another-env' WHERE id='i'"
+				r.EnvID = "main"
 			case "no owner":
 				r.SourceRef = ""
 			case "padded owner":
@@ -146,16 +146,16 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			case "other artifact host":
 				st.StepKey, st.ExecutorType = "artsvc:svc:svc:install:two:bundle", "sendArtifact"
 				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
-			case "wrong SQL service", "SQL plan key", "matching SQL":
-				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc',action='check' WHERE id='i'"
+			case "wrong SQL service", "wrong SQL target", "matching SQL":
+				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test',action='check' WHERE id='i'"
 				st.StepKey, st.ExecutorType = "database", "sqlTool"
-				st.Input = []byte(`{"serviceName":"svc"}`)
+				st.Input = []byte(`{"serviceName":"svc","targetKey":"database:sample/test"}`)
 				if test == "wrong SQL service" {
-					st.Input = []byte(`{"serviceName":"other"}`)
+					st.Input = []byte(`{"serviceName":"other","targetKey":"database:sample/test"}`)
 				}
-				target.TargetKind, target.TargetKey = "external", "sqlTool:database"
-				if test == "SQL plan key" {
-					target.TargetKey = "database:svc"
+				target.TargetKind, target.TargetKey = "database", "database:sample/test"
+				if test == "wrong SQL target" {
+					target.TargetKey = "database:sample/other"
 				}
 				target.Output = []byte(`{"summary":"applied","durationMs":33}`)
 			}
@@ -221,9 +221,11 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending';
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t2','r','s','host','host:also-other','succeeded')`)
 	check("pending", 0)
-	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running' WHERE id='t2';
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running',service_name='wrong' WHERE id='t2';
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','artsvc:svc:svc:install:two:bundle','sendArtifact','failed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
+	check("pending", 0)
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='svc' WHERE id='t2'`)
 	check("running", 0)
 	h.BindReceiptSnapshot("p")
 	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='t2'`)
@@ -231,11 +233,11 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	// A poll that beats the callback must retain the SQL summary and
 	// executor duration as well as the final status.
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending',execution_step_id='sql',
-     action='check',target_kind='database',target_key='database:svc' WHERE id='i';
+     action='check',target_kind='database',target_key='database:sample/test' WHERE id='i';
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,input_json,status)
- VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc"}','succeeded');
- INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,output_json)
- VALUES ('db','r','sql','external','sqlTool:setup','succeeded','{"summary":" applied ","durationMs":33}')`)
+ VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc","targetKey":"database:sample/test"}','succeeded');
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,output_json)
+ VALUES ('db','r','sql','database','database:sample/test','svc','succeeded','{"summary":" applied ","durationMs":33}')`)
 	check("succeeded", 1)
 	var reason string
 	var duration int
@@ -261,6 +263,9 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 			t.Fatalf("project: items=%d err=%v", len(p.PlanItems), err)
 		}
 		attempts := p.PlanItems[0].Attempts
+		if got := p.PlanItems[0].LogTargetID; want == 0 && got != "" || want > 0 && got != "t" {
+			t.Errorf("linked log to %q for %d matching attempts", got, want)
+		}
 		if len(attempts) != want || (want == 1 && attempts[0].Message != "test-attempt") {
 			t.Errorf("attempts=%d want %d", len(attempts), want)
 		}
@@ -278,22 +283,26 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	}
 	reject()
 	planExec(t, h.DB, "UPDATE exec_targets SET target_key='host:h'")
+	reject()
+	planExec(t, h.DB, "UPDATE exec_targets SET service_name='other'")
+	reject()
+	planExec(t, h.DB, "UPDATE exec_targets SET service_name='svc'")
 	read(1)
 	planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other'")
 	reject()
 	planExec(t, h.DB, "UPDATE exec_runs SET source_ref=' p '")
 	reject()
 	planExec(t, h.DB, `UPDATE exec_runs SET source_ref='p';
-    UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other"}';
-    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc';
-    UPDATE exec_targets SET target_kind='external',target_key='sqlTool:install'`)
+    UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other","targetKey":"database:sample/test"}';
+    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test';
+    UPDATE exec_targets SET target_kind='database',target_key='database:sample/test',service_name='svc'`)
 	reject()
-	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}';
- UPDATE exec_targets SET target_key='database:svc'`)
+	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc","targetKey":"database:sample/test"}';
+ UPDATE exec_targets SET target_key='database:sample/other'`)
 	reject()
-	planExec(t, h.DB, `UPDATE exec_targets SET target_key='sqlTool:install'`)
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='database:sample/test'`)
 	read(1)
-	// A second, even unattempted, target makes the SQL alias ambiguous.
+	// A second, even unattempted, target makes the database step ambiguous.
 	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('extra','r','s','external','sqlTool:another')`)
 	reject()
 	planExec(t, h.DB, `DELETE FROM exec_targets WHERE id='extra'`)
@@ -520,7 +529,7 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 	}
 }
 
-func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
+func seedPendingPrerequisites(t *testing.T) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	const id = "stage-1"
@@ -542,7 +551,7 @@ func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
 }
 
 func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	// 重试前的绑定仍指向同一主机和步骤，不能盖掉当前批次的待核对制品和尝试记录。
 	planExec(t, h.DB, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message)
  VALUES('script-attempt','stage-1','deploy','script',1,'failed','first attempt');
@@ -556,10 +565,10 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 		}
 		for _, it := range p.PlanItems {
 			if it.ID == "stage-1" {
-				if it.PendingTransfer == nil || it.PendingTransfer.Count != 2 || it.PendingTransfer.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
-					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingTransfer, len(it.Attempts))
+				if it.LogTargetID != "stage-1" || it.PendingPrerequisite == nil || it.PendingPrerequisite.Count != 2 || it.PendingPrerequisite.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
+					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingPrerequisite, len(it.Attempts))
 				}
-			} else if it.PendingTransfer != nil || len(it.Attempts) != 0 {
+			} else if it.LogTargetID != "" || it.PendingPrerequisite != nil || len(it.Attempts) != 0 {
 				t.Fatal("stale run inherited a receipt")
 			}
 		}
@@ -567,11 +576,19 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 }
 
 func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	for _, mode := range []string{"skip", "waive"} {
 		t.Run(mode, func(t *testing.T) {
 			// A different file can fail before this file has a receipt.
 			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='stage-1'")
+			detail, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := detail.PlanItems[0].AllowedActions
+			if !slices.Equal(got, []string{"reconcile", "confirm-succeeded", "abandon-item"}) || slices.Contains(detail.AllowedActions, "retry") {
+				t.Errorf("unresolved transfer offered unrelated commands: %v %v", got, detail.AllowedActions)
+			}
 			before := planState(t, h)
 			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/stage-1/actions/" + mode
 			resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": "stage-1", "reason": "另一个文件失败"}, nil)
@@ -585,8 +602,59 @@ func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
 
 // The script hasn't run yet. Only the explicitly selected artifact
 // transfer can be confirmed. The second transfer must get a new decision.
+func TestDeliveryPreparationResolutionPostgres(t *testing.T) {
+	h := seedPendingPrerequisites(t)
+	planExec(t, h.DB, `UPDATE exec_steps SET step_key='prepare:1:svc:svc:install:two',name='准备目录',executor_type='script',input_json='{}' WHERE id='stage-1';
+    UPDATE exec_steps SET depends_on='["prepare:1:svc:svc:install:two","artsvc:svc:svc:install:two:two"]' WHERE id='deploy'`)
+	url := "/api/v1/environments/" + h.EnvID + "/delivery/projects/stage-1"
+	var detail workflow.Project
+	h.API(http.MethodGet, url, nil, 200, &detail)
+	p := detail.PlanItems[0].PendingPrerequisite
+	if p == nil || p.Kind != "script" || p.Name != "准备目录" || p.Count != 2 {
+		t.Fatalf("wrong prerequisite: %+v", p)
+	}
+	body := map[string]any{"planItemId": "stage-1", "reason": "已核对准备目录", "stepKey": "deploy_run", "expectedExecutionRunId": "stage-1", "expectedAttemptCount": 1,
+		"expectedPrerequisiteTargetId": p.TargetID, "expectedPrerequisiteAttemptCount": p.AttemptCount}
+	h.API(http.MethodPost, url+"/actions/confirm-succeeded", body, 200, nil)
+	h.API(http.MethodPost, url+"/actions/confirm-succeeded", body, 409, nil)
+	var updated workflow.Project
+	h.API(http.MethodGet, url, nil, 200, &updated)
+	next := updated.PlanItems[0].PendingPrerequisite
+	if next == nil || next.Kind != "sendArtifact" || next.Filename != "last.tgz" || next.Count != 1 {
+		t.Fatalf("wrong next step: %+v", next)
+	}
+	var live bool
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE last_execution_id='stage-1')`).Scan(&live); err != nil || live {
+		t.Fatalf("preparation updated inventory: %v", err)
+	}
+}
+
+func TestDeliveryTransferLogTargetPostgres(t *testing.T) {
+	h := seedPendingPrerequisites(t)
+	check := func(want string) {
+		t.Helper()
+		p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
+		if err != nil || len(p.PlanItems) != 1 || p.PlanItems[0].LogTargetID != want || len(p.PlanItems[0].Attempts) != 0 {
+			t.Fatalf("expected log for %s without a script attempt, items=%+v err=%v", want, p.PlanItems, err)
+		}
+	}
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed';
+        UPDATE exec_targets SET status='failed' WHERE id='stage-1'`)
+	check("target-2") // 另一份文件尚待核对。
+	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='target-2'`)
+	check("stage-1")
+	planExec(t, h.DB, `UPDATE exec_targets SET status='running' WHERE id='stage-1';
+        UPDATE delivery_v2_plan_items SET execution_status='running'`)
+	check("stage-1")
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='other' WHERE id='stage-1'`)
+	check("script")
+	planExec(t, h.DB, `UPDATE exec_targets SET service_name='svc' WHERE id='stage-1';
+        UPDATE exec_steps SET depends_on='[]' WHERE id='deploy'`)
+	check("script")
+}
+
 func TestDeliveryTransferResolutionPostgres(t *testing.T) {
-	h := seedPendingTransfers(t)
+	h := seedPendingPrerequisites(t)
 	const id = "stage-1"
 	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id
 	target := func(wantID, name string, remaining int) {
@@ -596,7 +664,10 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 		if len(detail.PlanItems) != 1 {
 			t.Fatal("plan item missing")
 		}
-		got := detail.PlanItems[0].PendingTransfer
+		got := detail.PlanItems[0].PendingPrerequisite
+		if wantID != "" && detail.PlanItems[0].LogTargetID != wantID {
+			t.Fatalf("linked wrong prerequisite log, expected %s", wantID)
+		}
 		if wantID == "" && got == nil {
 			return
 		}
@@ -616,23 +687,23 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 	}
 	before := planState(t, h)
 	post("confirm-succeeded", 409)
-	body["expectedTransferTargetId"] = id
+	body["expectedPrerequisiteTargetId"] = id
 	post("confirm-succeeded", 422)
-	body["expectedTransferAttemptCount"] = 0
+	body["expectedPrerequisiteAttemptCount"] = 0
 	post("abandon-item", 409)
-	body["expectedTransferAttemptCount"] = 1
-	body["expectedTransferTargetId"] = "script"
+	body["expectedPrerequisiteAttemptCount"] = 1
+	body["expectedPrerequisiteTargetId"] = "script"
 	post("reconcile", 409)
 	if before != planState(t, h) {
 		t.Fatal("stale choice changed state")
 	}
-	body["expectedTransferTargetId"] = id
+	body["expectedPrerequisiteTargetId"] = id
 	post("reconcile", 200)
 	target(id, "first.tgz", 2)
 	post("confirm-succeeded", 200)
 	target("target-2", "last.tgz", 1)
 	post("confirm-succeeded", 409)
-	body["expectedTransferTargetId"] = "target-2"
+	body["expectedPrerequisiteTargetId"] = "target-2"
 	post("confirm-succeeded", 200)
 	target("", "", 0)
 	post("confirm-succeeded", 409)
@@ -660,11 +731,11 @@ func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
     ('a','r','artsvc:svc:svc:install:two:one','sendArtifact','running','[]'),
     ('b','r','artsvc:svc:svc:install:two:two','sendArtifact','running','[]'),
     ('s','r','svc:svc:install:two','script','pending','["artsvc:svc:svc:install:two:one","artsvc:svc:svc:install:two:two"]');
-    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,started_at) VALUES
-    ('other','r','a','host','host:other','running','2026-01-02 09:00Z'),
-    ('one','r','a','host','host:h','running','2026-01-02 10:01Z'),
-    ('two','r','b','host','host:h','running','2026-01-02 10:00Z'),
-    ('install','r','s','host','host:h','pending',NULL)`)
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,started_at,service_name) VALUES
+    ('other','r','a','host','host:other','running','2026-01-02 09:00Z','svc'),
+    ('one','r','a','host','host:h','running','2026-01-02 10:01Z','svc'),
+    ('two','r','b','host','host:h','running','2026-01-02 10:00Z','svc'),
+    ('install','r','s','host','host:h','pending',NULL,'svc')`)
 	check := func(minute int) {
 		t.Helper()
 		if err := svc.SyncExecution(t.Context(), h.EnvID, "p"); err != nil {

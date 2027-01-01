@@ -56,14 +56,13 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	const secret = "provision-fixture-node-token"
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES('provision-fixture','main','provision-node','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	asset := testkit.SeedHost(t, envDB, "provision-node", "127.0.0.8")
+	asset := testkit.SeedHost(t, s.DB, "main", "provision-node", "127.0.0.8")
 	router := s.Handler(nil)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -312,7 +311,6 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
  ('peer-target','main','target','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -611,7 +609,6 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	delegate := loginProjectionUser(t, h, delegated.Username)
 	foreign := createProjectionEnvironment(t, h, admin, "主机服务隔离环境")
 
-	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.Exec(query, args...); err != nil {
@@ -620,7 +617,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	envExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(query, args...); err != nil {
+		if _, err := s.DB.Exec(query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -631,9 +628,9 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,file_name,current_version) VALUES('svc-config','config',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
+	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','svc-config','config',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES('main','svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
 	for _, artifact := range []struct {
 		ID, Version string
@@ -643,7 +640,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
 		t.Helper()
@@ -724,7 +721,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		receipt.Lease = work.Lease
 		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.LifecycleResultPath+work.ID, node, token, receipt), want)
 	}
-	assertLatest := func(id, status, state, health, reason string) {
+	assertHistory := func(id, status, state, health, reason string) installedServiceOperation {
 		t.Helper()
 		items := history()
 		if len(items) == 0 {
@@ -735,6 +732,11 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			item.CreatedAt.IsZero() || (item.FinishedAt == nil) != (status == "queued" || status == "leased") {
 			t.Fatalf("unexpected latest operation: %+v", item)
 		}
+		return item
+	}
+	assertLatest := func(id, status, state, health, reason string) {
+		t.Helper()
+		item := assertHistory(id, status, state, health, reason)
 		// 软件列表只取当前节点，每个应用附带最近一次操作，包含上一次安装留下的最终回执。
 		selected := list(testInstalledServices+"?nodeId="+host, viewer, 200)
 		if len(selected) != 1 || selected[0].LastOperation == nil || !reflect.DeepEqual(*selected[0].LastOperation, item) {
@@ -749,6 +751,14 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	input := installedServiceInput{Application: "search", ReleaseID: v1.ID, TaskID: v1.Nodes[0].ID, Action: "status"}
 	expectEnrollmentCode(t, request(servicePath, "unconfirmed", input, admin), 409)
 	installFinish(host, v1, installClaim(host))
+	newer := release(host, "search", "search-v2", "elasticsearch-tar")
+	exec("UPDATE release_tasks SET status='failed',result_uncertain=true WHERE release_id=$1", newer.ID)
+	exec("UPDATE release_records SET status='failed' WHERE id=$1", newer.ID)
+	if selected := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(selected) != 0 {
+		t.Errorf("uncertain update left an actionable installation: %+v", selected)
+	}
+	expectEnrollmentCode(t, request(servicePath, "unknown-version", input, admin), 409)
+	exec("UPDATE release_tasks SET result_uncertain=false WHERE release_id=$1", newer.ID)
 	ordinary := release(spare, "ordinary", "elf-fixture", "")
 	installFinish(spare, ordinary, installClaim(spare))
 	expectEnrollmentCode(t, request(testInstalledServices+"/"+spare+"/operations", "ordinary", installedServiceInput{
@@ -887,12 +897,15 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	// Model a head change outside the normal release queue, which honors the service lease.
 	setHead := func(task string) {
 		t.Helper()
-		exec(`UPDATE release_installations i SET release_id=t.release_id,task_id=t.id,queue_seq=t.queue_seq
+		exec(`UPDATE release_installations i SET task_id=t.id,queue_seq=t.queue_seq
  FROM release_tasks t WHERE i.node_id=$1 AND i.application='search' AND t.id=$2`, host, task)
 	}
 	setHead(v2.Nodes[0].ID)
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
-	assertLatest(drift, "leased", "", "", "")
+	assertHistory(drift, "leased", "", "", "")
+	if selected := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(selected) != 0 {
+		t.Fatalf("stale pointer offered a service control: %+v", selected)
+	}
 	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", drift)
 	setHead(v3.Nodes[0].ID)
 	assertLatest(drift, "unknown", "", "unknown", "action-unconfirmed")
@@ -929,8 +942,30 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 200)
 	assertLatest(last, "succeeded", "inactive", "not-running", "")
 	items := history()
-	if len(items) != 8 || items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID || items[7].ID != id {
+	if len(items) != 8 || items[7].ID != id {
+		t.Fatalf("unexpected operation history: %+v", items)
+	}
+	byTask := map[string]string{v1.Nodes[0].ID: v1.ID, v2.Nodes[0].ID: v2.ID, v3.Nodes[0].ID: v3.ID}
+	for _, op := range items {
+		if op.ReleaseID == "" || op.ReleaseID != byTask[op.TaskID] {
+			t.Fatalf("history lost original release for task %q: %+v", op.TaskID, op)
+		}
+	}
+	if items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID {
 		t.Fatalf("history lost an operation or its installation version: %+v", items)
+	}
+	// 旧安装不确定时可以明确发起新安装，但不能把会话开始前的旧记录留作自动回滚目标。
+	unclear := release(host, "search", "search-v2", "elasticsearch-tar")
+	exec("UPDATE release_tasks SET status='failed',result_uncertain=true WHERE release_id=$1", unclear.ID)
+	exec("UPDATE release_records SET status='failed' WHERE id=$1", unclear.ID)
+	fresh := release(host, "search", "search-v2", "elasticsearch-tar")
+	installFinish(host, fresh, installClaim(host))
+	var prior string
+	if err := s.DB.QueryRow(`SELECT coalesce(previous_release_id,'') FROM release_tasks WHERE id=$1`, fresh.Nodes[0].ID).Scan(&prior); err != nil || prior != "" {
+		t.Fatalf("recorded uncertain rollback source %q: %v", prior, err)
+	}
+	if current := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(current) != 1 || current[0].TaskID != fresh.Nodes[0].ID {
+		t.Fatalf("confirmed update missing: %+v", current)
 	}
 }
 

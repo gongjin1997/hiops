@@ -30,7 +30,6 @@ func newWeeklyAPI(t *testing.T) weeklyAPI {
 	if dsn == "" {
 		t.Skip("set " + testkit.DatabaseEnv + " to run PostgreSQL tests")
 	}
-	// New also creates an environment schema, which FreshDB cleans up.
 	db := testkit.FreshDB(t, dsn)
 	ctx := t.Context()
 	s, err := app.New(ctx, db, app.Options{AdminPassword: store.UID(), DSN: dsn})
@@ -38,7 +37,6 @@ func newWeeklyAPI(t *testing.T) weeklyAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = s.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})

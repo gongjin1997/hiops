@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -56,14 +55,14 @@ func (a API) listUses(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, id := r.Context(), r.PathValue("id")
 	var found int
-	if err := scope.DB.QueryRowContext(ctx, `SELECT 1 FROM cmdb_hosts WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&found); err != nil {
-		envapi.Fail(w, err, missing)
+	if err := scope.DB.QueryRowContext(ctx, `SELECT 1 FROM cmdb_hosts WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, scope.Env, id).Scan(&found); err != nil {
+		httpx.ReadOneError(w, r, err, missing)
 		return
 	}
 	uses, err := store.Rows(ctx, scope.DB, func(row *sql.Rows, u *HostUse) error { return u.scan(row) },
-		selectUse+`cmdb_host_uses`+joinUser+` WHERE u.host_id=$1 ORDER BY u.started_at DESC,u.id`, id)
+		selectUse+`cmdb_host_uses`+joinUser+` WHERE u.environment_id=$1 AND u.host_id=$2 ORDER BY u.started_at DESC,u.id`, scope.Env, id)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, HostUseList{Items: uses})
@@ -84,7 +83,7 @@ func (a API) startUse(w http.ResponseWriter, r *http.Request) {
 		if host.ActiveUse != nil {
 			return httpx.ReleaseConflict(host.ActiveUse.UserName + "正在使用这台主机，归还后才能再登记")
 		}
-		if err := e.writeUse(&use, `INSERT INTO cmdb_host_uses(id,host_id,user_id,purpose) VALUES($1,$2,$3,$4)`, store.UID(), host.ID, e.scope.Actor.ID, in.Purpose); err != nil {
+		if err := e.writeUse(&use, `INSERT INTO cmdb_host_uses(environment_id,id,host_id,user_id,purpose) VALUES($1,$2,$3,$4,$5)`, e.scope.Env, store.UID(), host.ID, e.scope.Actor.ID, in.Purpose); err != nil {
 			return err
 		}
 		return e.audit("cmdb.host.usage.register", host, map[string]any{"name": host.HostName, "reason": in.Purpose})
@@ -105,7 +104,7 @@ func (a API) returnUse(w http.ResponseWriter, r *http.Request) {
 		if host.ActiveUse == nil || host.ActiveUse.ID != r.PathValue("use") {
 			return httpx.ReleaseConflict("这条使用登记不存在或已归还")
 		}
-		if err := e.writeUse(&use, `UPDATE cmdb_host_uses SET returned_at=now(),return_note=$3 WHERE id=$1 AND host_id=$2 AND returned_at IS NULL`,
+		if err := e.writeUse(&use, `UPDATE cmdb_host_uses SET returned_at=now(),return_note=$4 WHERE environment_id=$1 AND id=$2 AND host_id=$3 AND returned_at IS NULL`, e.scope.Env,
 			host.ActiveUse.ID, host.ID, in.Note); err != nil {
 			return err
 		}

@@ -245,9 +245,10 @@ depends_on=jsonb_build_array('artsvc:svc:'||$1||':install:two:bundle:code','arts
 SELECT 'stage-'||n, $2, 'artsvc:svc:'||$1||':'||suffix, 'sendArtifact', n, 'failed' FROM (VALUES
 (1,'install:one:bundle:code'), (2,'remove:two:bundle:code'), (3,'install:two:bundle:code'),
 (4,'install:two:unused'),(5,'install:two:extra')) t(n,suffix)`, service, id)
-			planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,error_message,started_at,finished_at)
- SELECT 'art-'||n,$1,'stage-'||n,'host','node-'||n,'failed','failed-'||n,'2026-02-01 12:00:00Z','2026-02-01 12:00:03Z'
- FROM generate_series(1,5) n`, id)
+			planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,error_message,started_at,finished_at)
+ SELECT 'art-'||n,$1,'stage-'||n,'host','node-'||n,$2,'failed','failed-'||n,'2026-02-01 12:00:00Z','2026-02-01 12:00:03Z'
+ FROM generate_series(1,5) n`, id, service)
+			planExec(t, h.DB, `UPDATE exec_targets SET service_name=$1 WHERE run_id=$2 AND step_id=$2`, service, id)
 			run, err := h.Server.Execution.GetRun(ctx, h.EnvID, id)
 			if err != nil {
 				t.Fatal(err)

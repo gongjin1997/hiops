@@ -134,16 +134,11 @@ func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	db, err := s.OpenEnvDB(ctx, env)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
 	options := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
 	if save {
 		options = nil
 	}
-	tx, err := db.BeginTx(ctx, options)
+	tx, err := s.DB.BeginTx(ctx, options)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -151,9 +146,9 @@ func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var cfg deploy.StackOpsConfig
 	if save {
-		cfg, err = s.SaveTemplateStackOpsTx(ctx, tx, actor.ID, deploy.StackOpsConfig{TemplateID: id, TemplateVersion: version, Revision: body.ExpectedRevision, Commands: body.Commands, StatusChecks: body.StatusChecks})
+		cfg, err = s.SaveTemplateStackOpsTx(ctx, tx, env, actor.ID, deploy.StackOpsConfig{TemplateID: id, TemplateVersion: version, Revision: body.ExpectedRevision, Commands: body.Commands, StatusChecks: body.StatusChecks})
 	} else {
-		cfg, err = s.GetTemplateStackOpsTx(ctx, tx, id, version)
+		cfg, err = s.GetTemplateStackOpsTx(ctx, tx, env, id, version)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "找不到可以配置运维的部署模板版本")
@@ -205,12 +200,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	db, err := s.OpenEnvDB(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), nil)
+	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

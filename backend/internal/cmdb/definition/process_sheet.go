@@ -105,7 +105,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 	}
 	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx, input []sheet.Row) (sheet.Writer, error) {
 		// 没有编号时按名称认，两个人同时导入同一份表格会各建一条，所以排队。
-		if _, err := tx.ExecContext(r.Context(), `LOCK TABLE cmdb_processes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		if err := store.LockCatalog(r.Context(), tx, scope.Env, "processes"); err != nil {
 			return sheet.Writer{}, err
 		}
 		in := processImporter{byID: map[string]CMDBProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
@@ -121,7 +121,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, processHostNames(text)...)
 		}
 		var err error
-		in.hosts, _, err = host.SheetHosts(r.Context(), tx, hosts, nil)
+		in.hosts, _, err = host.SheetHosts(r.Context(), tx, scope.Env, hosts, nil)
 		if err != nil {
 			return sheet.Writer{}, err
 		}

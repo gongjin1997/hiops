@@ -21,7 +21,7 @@ import {
 } from '@/kit'
 
 const D = msg.release.releases.detailPage
-const progressLabels = { ...T.progress, warn: msg.status.release.uncertain }
+const progressLabels = { ...T.progress, warn: msg.status.release.unconfirmed }
 export function NodeProgress({
   nodes,
   active,
@@ -41,7 +41,12 @@ export function NodeProgress({
     id: n.id,
     name: nodeName(n),
     state: progressState(taskStatus(n)),
-    why: [statusOf('release', taskStatus(n)).label, n.progress + '%', n.message]
+    why: [
+      statusOf('release', taskStatus(n)).label,
+      n.progress + '%',
+      n.message,
+      n.releaseBlockedReason,
+    ]
       .filter(Boolean)
       .join(' · '),
   }))
@@ -147,6 +152,8 @@ export function TaskFacts({ task, told }: { task: ReleaseNodeTask; told: boolean
         { label: D.nodeCols.updatedAt, value: <Time value={task.updatedAt} /> },
         { label: T.task, value: <CopyText value={task.id} /> },
         !!task.message && !told && { label: D.nodeCols.message, value: task.message },
+        !!task.releaseBlockedReason && { label: T.blocked, value: task.releaseBlockedReason },
+        !!task.rollbackVersion && { label: T.previous, value: task.rollbackVersion },
       ]}
     />
   )

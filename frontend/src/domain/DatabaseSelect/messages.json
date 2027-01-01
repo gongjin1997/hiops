@@ -1,0 +1,5 @@
+{
+  "connection": "搜索本环境登记的连接",
+  "noConnection": "本环境还没有登记数据库连接。",
+  "declared": "登记同名连接"
+}

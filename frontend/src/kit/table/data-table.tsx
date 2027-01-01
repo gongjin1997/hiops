@@ -258,8 +258,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     ) : (
       <EmptyState
         compact={small || undefined}
-        action={createInBody ? <CreateButton {...createInBody} /> : undefined}
         {...empty}
+        action={
+          createInBody ? (
+            <>
+              {empty.action}
+              <CreateButton {...createInBody} />
+            </>
+          ) : (
+            empty.action
+          )
+        }
       />
     )
   }

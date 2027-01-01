@@ -18,8 +18,12 @@ it.each([
 })
 
 it.each([
-  ['delivery/params/spec', 'delivery/params'],
+  ['apps/templates/groups', 'apps/templates'],
+  ['apps/templates/components', 'apps/templates'],
+  ['apps/workflows/schedules', 'apps/workflows'],
   ['assets/nodes/inspection', 'assets/nodes'],
+  ['delivery/projects/planning/service', 'delivery/projects'],
+  ['delivery/projects/ledger', 'delivery/projects'],
   ['assets/topology/region', 'assets/topology'],
   ['config/manifests', 'config/manifests'],
 ])('切换环境保留分区 %s 和重复筛选', (path, list) => {
@@ -34,11 +38,16 @@ it.each([
   ['assets/hosts', 'treeEnv=a&node'],
   ['assets/topology', 'treeEnv=a&node'],
   ['config/items', 'label'],
+  ['delivery/projects/planning', 'versionId'],
+  ['delivery/projects/planning/environment', 'versionId'],
+  ['delivery/versions', 'service'],
   ['monitor/alerts', 'checkId'],
   ['monitor/checks', 'check'],
   ['monitor/metrics', 'route'],
   ['ops/commands', 'scriptId'],
   ['apps/records', 'application'],
+  ['apps/records', 'serviceName'],
+  ['apps/records', 'publish'],
 ])('切换环境只去掉 %s 的对象筛选和旧位置', (path, key) => {
   expect(next(path, '?' + key + '=lab&status=running&before=old&page=2')).toBe(
     '/console/env/b/' + path + '?status=running',
@@ -46,11 +55,17 @@ it.each([
 })
 
 it('切换环境后服务清单详情回到清单列表，数字页码和只含游标的地址都回到首页', () => {
-  expect(next('config/manifests/orders', '?rev=7', 'config/manifests')).toBe(
+  expect(next('config/manifests/erp/orders', '?rev=7', 'config/manifests')).toBe(
     '/console/env/b/config/manifests',
   )
   expect(next('delivery/projects', '?page=4')).toBe('/console/env/b/delivery/projects')
   expect(next('apps/records', '?before=x')).toBe('/console/env/b/apps/records')
   const path = '/console/env/b/monitor/checks'
   expect(switchEnvPath(path, '?check=one', 'b', 'monitor/checks')).toBe(path + '?check=one')
+})
+
+it('编辑步骤组件时切换环境回到组件列表，不携带原环境的编号', () => {
+  expect(next('apps/templates/components/c1/edit', '?from=c2', 'apps/templates')).toBe(
+    '/console/env/b/apps/templates/components',
+  )
 })

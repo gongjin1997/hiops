@@ -7,7 +7,7 @@ import { TestShell } from '@/testing/shell'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import { Component } from '../routes'
-import D from '../databaseMessages.json'
+import D from '@/domain/DatabaseSelect/databaseMessages.json'
 import {
   databases,
   fieldName,
@@ -19,7 +19,7 @@ import {
   type Fields,
   type Receipt,
   type Summary,
-} from '../databaseConnections'
+} from '@/domain/DatabaseSelect/databaseConnections'
 
 const saved: Receipt = {
   status: 'success',

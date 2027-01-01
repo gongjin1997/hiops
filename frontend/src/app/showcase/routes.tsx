@@ -12,10 +12,12 @@ import {
   Avatar,
   Button,
   ActorTime,
+  Person,
   Bytes,
   Checkbox,
   type Column,
   CopyText,
+  CreateButton,
   DataTable,
   DateTimePicker,
   DescriptionList,
@@ -41,8 +43,10 @@ import {
   PanelReason,
   PasswordInput,
   RowActions,
+  rowExpansion,
   SectionNav,
   SideList,
+  SplitPanel,
   Segmented,
   Select,
   StatusDot,
@@ -205,7 +209,15 @@ function Overlays() {
         />
       </Drawer>
       <EditorSample />
-      <Button variant="outline" onClick={() => void toast.success(O.saved)}>
+      <Button
+        variant="outline"
+        onClick={() =>
+          toast.success({
+            content: O.saved,
+            action: { label: T.buttons.ghost, onClick: () => setOpen('modal') },
+          })
+        }
+      >
         {O.toast}
       </Button>
       <Modal
@@ -276,28 +288,39 @@ function NavigationSample() {
             groups={[{ items: items.slice(0, 3) }, { items: items.slice(3) }]}
           />
         </div>
-        <div className="flex w-full min-w-0 flex-col md:h-44 md:max-w-72">
-          <SideList
-            label={T.hostList}
-            search={{
-              value: hostSearch,
-              onChange: setHostSearch,
-              placeholder: T.hostSearch,
-              filter: (item) => item.key.toLowerCase().includes(hostSearch.trim().toLowerCase()),
-            }}
-            groups={[
-              {
-                label: T.hostList,
-                items: HOSTS,
-              },
-            ]}
-            selected={picked}
-            onSelect={(key) => {
-              setPicked(key)
-              setHostSearch('')
-            }}
-          />
-        </div>
+        <SplitPanel
+          variant="plain"
+          height="auto"
+          className="w-full min-w-0 md:h-44 md:grow md:basis-96"
+          side={
+            <SideList
+              label={T.hostList}
+              search={{
+                value: hostSearch,
+                onChange: setHostSearch,
+                placeholder: T.hostSearch,
+                filter: (item) => item.key.toLowerCase().includes(hostSearch.trim().toLowerCase()),
+              }}
+              groups={[
+                {
+                  label: T.hostList,
+                  items: HOSTS,
+                },
+              ]}
+              selected={picked}
+              onSelect={(key) => {
+                setPicked(key)
+                setHostSearch('')
+              }}
+            />
+          }
+        >
+          <div className="p-4">
+            <Field label={T.fields.remark} help={T.splitHelp}>
+              <Input key={picked} aria-label={T.hostNote} placeholder={picked} />
+            </Field>
+          </div>
+        </SplitPanel>
       </div>
     </>
   )
@@ -557,6 +580,7 @@ export function Component() {
       <Section title={T.sections.data}>
         <DescriptionList
           items={[
+            { label: T.table.owner, value: <Person name="initial-admin" /> },
             { label: T.table.updated, value: <Time value={AT} /> },
             { label: T.table.updated, value: <Time value={AT} relative /> },
             {
@@ -632,6 +656,14 @@ export function Component() {
           ariaLabel={T.sections.inset}
           noFoot
           columns={columns.slice(0, 3)}
+          expansion={rowExpansion<Row>({
+            show: msg.common.expandDetail,
+            hide: msg.common.collapseDetail,
+            name: (r) => r.id,
+            render: () => (
+              <DescriptionList items={[{ label: T.table.updated, value: <Time value={AT} /> }]} />
+            ),
+          })}
           data={ROWS.slice(0, 2)}
           rowKey={(r) => r.id}
           query={LOADED}
@@ -648,7 +680,15 @@ export function Component() {
           <EmptyState
             title={T.states.empty}
             description={T.states.emptyDesc}
-            action={<Button>{T.buttons.primary}</Button>}
+            action={
+              <>
+                <Button variant="outline">{msg.delivery.list.prepare}</Button>
+                <CreateButton
+                  label={T.buttons.primary}
+                  onClick={() => toast.info(T.buttons.primary)}
+                />
+              </>
+            }
           />
           <NoMatchState title={T.states.noMatch} onClear={() => undefined} />
           <ErrorState error={new Error(T.states.error)} onRetry={() => undefined} />

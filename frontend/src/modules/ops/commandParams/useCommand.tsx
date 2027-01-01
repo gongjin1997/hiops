@@ -6,11 +6,13 @@ import { msg } from '@/i18n'
 import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { AccountSelect, verifyAccount, type Choice } from '../JobAccount'
+import { verifyAccount, type Choice } from '@/domain/AccountSelect/candidates'
+import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
 import { submitJob, type JobIntent, type OpsScript } from '../api'
-import { parameters, type Declaration, type Problem } from './model'
+import type { Declaration } from '@/domain/Scripts/binding'
+import { parameters, type Problem } from './model'
 import { authorized, failure } from './request'
-import type { ScriptScope } from '../scriptParams/registry'
+import type { ScriptScope } from '@/domain/Scripts/registry'
 import { Hint, Input, toast, useConfirm, useUnsavedGuard } from '@/kit'
 
 const M = msg.ops.commands
@@ -141,7 +143,7 @@ export function useCommand(
       <Hint>{T.bound}</Hint>
     </div>
   ) : (
-    <AccountSelect
+    <JobAccountField
       env={env}
       value={choice}
       busy={busy}

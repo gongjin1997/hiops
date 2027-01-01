@@ -31,7 +31,7 @@ export function readPage(s: Access, value: DeploymentPage, { filters, before }: 
     )
   )
     throw new Error(L.invalid)
-  // 运行组与模板共用堆栈编号空间，软件发布单独编号。
+  // 组合模板与模板共用堆栈编号空间，软件发布单独编号。
   unique(value.items, (r) => (r.kind === 'release' ? 'release:' : 'stack:') + r.id)
   return value
 }

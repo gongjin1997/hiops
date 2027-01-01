@@ -25,9 +25,9 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, 200, &runtime)
 	checkServiceCountContract(t, runtime)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
  VALUES ('another','different','v2','ready','sample')`)
-	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET created_at='2026-01-01 00:00:00+00',
+	execVersionFixture(t, h.DB, `UPDATE delivery_product_versions SET created_at='2026-01-01 00:00:00+00',
   upgrade_from=ARRAY['v0'],description='kept',signature_alg='test',signed_verified=true;
  INSERT INTO delivery_version_services(id,version_id,service_name,position,template_ref)
  SELECT v.id||n, v.id, 'service-'||n,n,'private-service-marker'
@@ -102,7 +102,7 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	// Only the service foreign key is available. List queries must not load definitions.
-	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(
+	execVersionFixture(t, db, `CREATE TABLE delivery_product_versions(
  id text PRIMARY KEY,product text,name text,version text,
  description text,manifest_sha256 text,upgrade_from text[],signed_verified boolean,signature_alg text,
  created_by text,created_at timestamptz,status text,disabled_at timestamptz);
@@ -159,7 +159,7 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 			}
 		}
 	}
-	execFilesFixture(t, db, "DROP TABLE delivery_version_services")
+	execVersionFixture(t, db, "DROP TABLE delivery_version_services")
 	for _, path := range paths {
 		w := get(path)
 		var body httpx.ErrorEnvelope

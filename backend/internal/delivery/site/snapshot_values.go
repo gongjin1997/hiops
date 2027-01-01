@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"hiops/internal/execution"
 )
 
 // 参数的作用域和值都允许包含业务文本。使用快照自身的 JSON，
@@ -16,10 +18,6 @@ import (
 func parameterDigest(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
-}
-func computeParamDigest(values map[string]string) string {
-	raw, _ := json.Marshal(values)
-	return parameterDigest(raw)
 }
 
 // SnapshotSecretOwner identifies the snapshot for storage, reads and key rotation.
@@ -72,8 +70,10 @@ type FrozenParameters struct {
 	SourceDigest string
 }
 
-// A multi-version plan needs a version prefix only for defaults. Encode
-// version IDs so separators cannot create key aliases.
+// ParameterTarget 以计划中的版本、服务和实际部署方式为准，重试不再查当前绑定。
+type ParameterTarget struct{ VersionID, ServiceName, TargetKind string }
+
+// Encode version IDs so separators cannot create key aliases.
 func versionPrefix(id string) string {
 	if id == "" {
 		return ""
@@ -82,12 +82,19 @@ func versionPrefix(id string) string {
 }
 
 func (p RedactedParamEntry) SnapshotKey() string {
-	return versionPrefix(p.VersionID) + paramLookupKey(p.Scope, p.ServiceName, p.Key)
+	return versionPrefix(p.VersionID) + targetPrefix(p.TargetKind) + paramLookupKey(p.Scope, p.ServiceName, p.Key)
+}
+
+func targetPrefix(kind string) string {
+	if kind == "" {
+		return ""
+	}
+	return "target|" + kind + "|"
 }
 
 // ParamsForService selects the exact frozen version. Within a scope the
 // frozen default replaces a blank site value. Service values take priority.
-func ParamsForService(plain map[string]string, versionID, service string) map[string]string {
+func ParamsForService(plain map[string]string, versionID, service, kind string) map[string]string {
 	out := make(map[string]string)
 	versionKey := versionPrefix(versionID)
 	apply := func(prefix string) {
@@ -105,22 +112,69 @@ func ParamsForService(plain map[string]string, versionID, service string) map[st
 	}
 	scope("environment||")
 	if name := strings.TrimSpace(service); name != "" {
-		scope("service|" + name + "|")
+		prefix := "service|" + name + "|"
+		scope(prefix)
+		if kind != "" {
+			apply(versionKey + targetPrefix(kind) + prefix)
+		}
 	}
 	return out
 }
 
 // Resolve new runs and previews from the same site values and version
 // defaults. Never consult current defaults when opening a previous run.
-func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string) (FrozenParameters, error) {
-	entries := []RedactedParamEntry{}
-	plain, err := s.loadPlainParamMapTx(ctx, tx, envID, product, &entries)
+func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string, targets map[ParameterTarget]bool) (FrozenParameters, error) {
+	var selected serviceScope
+	if targets != nil {
+		selected = serviceScope{}
+		for t, active := range targets {
+			if active {
+				selected[t.ServiceName] = true
+			}
+		}
+	}
+	frozen, err := s.parameterInputsTx(ctx, tx, envID, product, selected, true)
 	if err != nil {
 		return FrozenParameters{}, err
 	}
-	frozen := FrozenParameters{Plain: plain, Entries: entries, SourceDigest: computeParamDigest(plain)}
-	if err := frozen.applyDefinitions(ctx, tx, product, ids); err != nil {
+	if err := frozen.applyDefinitions(ctx, tx, product, ids, targets); err != nil {
 		return FrozenParameters{}, err
 	}
 	return frozen, nil
+}
+
+// ParameterSource identifies the service whose parameters are frozen for the step.
+// Verification can also run on a plan that has never deployed.
+type ParameterSource struct {
+	Product, VersionID, Version, ServiceName, SnapshotID string
+	VerifyProjectID                                      string
+}
+
+// StepParameters also covers preparation scripts: they have a different step
+// ID from the terminal action, but share the same run and planned target.
+func (s *Service) StepParameters(ctx context.Context, req execution.DispatchRequest, src ParameterSource) (map[string]string, error) {
+	if req.EnvID == "" || req.RunID == "" || req.TargetKey == "" || src.Product == "" || src.ServiceName == "" || src.VersionID == "" || src.Version == "" || src.SnapshotID == "" {
+		return nil, errors.New("缺少交付计划项或参数快照信息")
+	}
+	var enc, digest string
+	err := s.DB.QueryRowContext(ctx, `SELECT s.values_enc, s.digest
+ FROM delivery_v2_param_snapshots s
+ JOIN delivery_v2_projects p ON p.id=s.project_id
+ JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ WHERE p.environment_id=$1 AND s.id=$2 AND p.product=$3 AND i.service_name=$4
+ AND i.target_kind=$5 AND i.target_key=$6 AND i.to_version_id=$7 AND i.to_version=$8
+ AND (($9='' AND p.execution_run_id=$10 AND i.execution_id=$10 AND i.param_snapshot_id=s.id AND p.param_snapshot_id=s.id)
+   OR ($9<>'' AND p.id=$9 AND p.verify_run_id=$10 AND coalesce(i.param_snapshot_id,p.param_snapshot_id)=s.id))`,
+		req.EnvID, src.SnapshotID, src.Product, src.ServiceName, req.TargetKind, req.TargetKey, src.VersionID, src.Version, src.VerifyProjectID, req.RunID).Scan(&enc, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("参数快照与本次执行的交付计划不一致，请重新核对计划")
+	}
+	if err != nil {
+		return nil, err
+	}
+	plain, err := OpenSnapshotValues(s.CredentialKey, src.SnapshotID, enc, digest)
+	if err != nil {
+		return nil, err
+	}
+	return ParamsForService(plain, src.VersionID, src.ServiceName, req.TargetKind), nil
 }

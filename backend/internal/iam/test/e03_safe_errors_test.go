@@ -607,7 +607,7 @@ func TestIAME03SSOAndLDAPEndToEndPostgres(t *testing.T) {
 		t.Fatalf("app.New: %v", err)
 	}
 	t.Cleanup(func() {
-		srv.Envs.Close()
+
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		sso.ResetJWKSCacheForTest()

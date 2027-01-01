@@ -120,7 +120,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
               name: DEPLOY_TPL.name,
               revision: 1,
               stepCount: 1,
-              hasDeliveryPlan: false,
+              waitsForAcceptance: false,
             },
           ],
         })
@@ -134,7 +134,6 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
               name: DEPLOY_TPL.name,
               revision: 1,
               stepCount: DEPLOY_TPL.spec.steps.length,
-              deployRevision: 1,
               createdAt: DEPLOY_TPL.createdAt,
             },
           ],
@@ -211,7 +210,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     '定时任务保留绑定错误和草稿，任务名称错误优先聚焦 %s',
     async (nameInvalid) => {
       const writes: unknown[] = []
-      mountRoutes('/console/env/lab/apps/schedules', (pathname, body) => {
+      mountRoutes('/console/env/lab/apps/workflows/schedules', (pathname, body) => {
         writes.push({ pathname, body })
         return Response.json(
           {
@@ -286,7 +285,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     const dialog = within(await screen.findByRole('dialog'))
     const tplName = dialog.getByLabelText('模板名称') as HTMLInputElement
     fireEvent.change(tplName, { target: { value: '嵌套编排草稿' } })
-    await pickOption(dialog, /步骤类型/, /应用发布/)
+    await pickOption(dialog, /步骤类型/, /软件发布/)
 
     const stepGroup = dialog.getByRole('group', { name: /step-1/ })
     expect(stepGroup.tagName).toBe('SECTION')
@@ -337,7 +336,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     await waitFor(() => expect(document.activeElement).toBe(tplName))
   })
 
-  it('编排流程 R-08 带参数启动收到 bindings.deploy.nodeIds 422 时在步骤字段下标红、聚焦并保留草稿', async () => {
+  it('编排流程 R-08 启动运行收到 bindings.deploy.nodeIds 422 时在步骤字段下标红、聚焦并保留草稿', async () => {
     const writes: unknown[] = []
     mountRoutes('/console/env/lab/apps/workflows', (pathname, body) => {
       writes.push({ pathname, body })
@@ -360,7 +359,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     })
 
     await screen.findByText('发布编排模板')
-    fireEvent.click(screen.getByRole('button', { name: '带参数启动' }))
+    fireEvent.click(screen.getByRole('button', { name: '启动运行' }))
     const dialog = within(await screen.findByRole('dialog'))
     const deployBox = await dialog.findByRole('group', { name: 'deploy' })
     await waitFor(() =>
@@ -446,7 +445,15 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
       })
       return (
         <DeployFields
-          session={{ env: 'lab', key: 'k1', write: true, read: true, deploy: true, schedule: true }}
+          session={{
+            env: 'lab',
+            key: 'k1',
+            write: true,
+            execute: true,
+            read: true,
+            deploy: true,
+            schedule: true,
+          }}
           value={val}
           busy={false}
           change={(next) => {

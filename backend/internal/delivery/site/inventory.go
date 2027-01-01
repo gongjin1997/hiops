@@ -20,46 +20,48 @@ import (
 const inventoryInsert = `INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  template_ref, template_version, artifact_digest, param_snapshot_digest,
- running_replicas, running_spec, last_execution_id, updated_at
+ running_replicas, running_spec, last_execution_id, port, updated_at
 ) `
 
 // A standalone manifest has no version. Keep the last known rollback pair
 // within this product, even across repeated unversioned deployments.
-const inventorySourceChanged = `(EXCLUDED.target_kind<>delivery_live_inventory.target_kind
- OR (EXCLUDED.product<>'' AND EXCLUDED.product<>delivery_live_inventory.product))`
 const inventoryVersionChanged = `(delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>delivery_live_inventory.version_id)`
-const replaceInventoryCheck = `(` + inventorySourceChanged + `
- OR EXCLUDED.version_id<>delivery_live_inventory.version_id
+const replaceInventoryCheck = `(EXCLUDED.version_id<>delivery_live_inventory.version_id
+ OR EXCLUDED.port<>delivery_live_inventory.port
  OR EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)`
 
 const inventoryConflict = `
 ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
- target_kind=EXCLUDED.target_kind,
- product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
- previous_version=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
- previous_version_id=CASE WHEN ` + inventorySourceChanged + ` THEN '' WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
+ previous_version=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
+ previous_version_id=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
  version=EXCLUDED.version,
  version_id=EXCLUDED.version_id,
  template_ref=EXCLUDED.template_ref,
  template_version=EXCLUDED.template_version,
  artifact_digest=EXCLUDED.artifact_digest,
  param_snapshot_digest=EXCLUDED.param_snapshot_digest,
+ port=EXCLUDED.port,
  running_replicas=EXCLUDED.running_replicas,
  running_spec=EXCLUDED.running_spec,
  last_execution_id=EXCLUDED.last_execution_id,
  last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN '' ELSE delivery_live_inventory.last_check_status END,
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN NULL ELSE delivery_live_inventory.last_check_at END,
- updated_at=now()`
+ updated_at=now()
+WHERE delivery_live_inventory.product=EXCLUDED.product AND delivery_live_inventory.target_kind=EXCLUDED.target_kind`
 
 func prepareInventoryEntry(entry *LiveInventoryEntry) error {
-	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
-		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
+	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.Product) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
+		return errors.New("现网台账记录缺少 envId / product / serviceName / targetKey")
 	}
 	if (entry.Version != "" || entry.VersionID != "") && (strings.TrimSpace(entry.Version) == "" || strings.TrimSpace(entry.VersionID) == "") {
 		return errors.New("现网台账的版本与版本编号必须同时填写")
 	}
-	if entry.TargetKind != "container" {
+	switch entry.TargetKind {
+	case "":
 		entry.TargetKind = "host"
+	case "host", "container", "database":
+	default:
+		return errors.New("现网台账目标类型无效")
 	}
 	if entry.RunningReplicas <= 0 {
 		entry.RunningReplicas = 1
@@ -75,11 +77,11 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 	}
 	// Avoid encoding one-element PostgreSQL arrays for a single receipt.
 	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
- $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,now())`+inventoryConflict,
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,now())`+inventoryConflict,
 		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
 		entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec),
-		entry.LastExecutionID)
+		entry.LastExecutionID, entry.Port)
 	return store.RequireOne(result, err)
 }
 
@@ -98,6 +100,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	products, versions, versionIDs := column(), column(), column()
 	templates, templateVersions := column(), column()
 	artifacts, params, specs, runs := column(), column(), column(), column()
+	ports := make(pq.Int64Array, len(entries))
 	replicas := make(pq.Int64Array, len(entries))
 	for i, entry := range entries {
 		if err := prepareInventoryEntry(&entry); err != nil {
@@ -107,16 +110,17 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		products[i], versions[i], versionIDs[i] = entry.Product, entry.Version, entry.VersionID
 		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
 		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
+		ports[i] = int64(entry.Port)
 		replicas[i] = int64(entry.RunningReplicas)
 		specs[i], runs[i] = inventoryMapJSON(entry.RunningSpec), entry.LastExecutionID
 	}
 
 	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
  $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
- $8::text[],$9::text[],$10::text[],$11::text[],$12::int[],$13::jsonb[],$14::text[]
+ $8::text[],$9::text[],$10::text[],$11::text[],$12::int[],$13::jsonb[],$14::text[],$15::int[]
 ) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
-		templates, templateVersions, artifacts, params, replicas, specs, runs)
+		templates, templateVersions, artifacts, params, replicas, specs, runs, ports)
 	return store.RequireRows(result, err, len(entries))
 }
 
@@ -136,7 +140,7 @@ func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
 		if err := rows.Scan(
 			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
 			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
-			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw,
+			&e.ParamSnapshotDigest, &e.Port, &e.RunningReplicas, &specRaw,
 			&e.LastExecutionID, &e.LastCheckStatus, &e.LastCheckAt, &e.UpdatedAt,
 		); err != nil {
 			return err
@@ -145,7 +149,7 @@ func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
 	}, `SELECT
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec,
+ param_snapshot_digest, port,running_replicas, running_spec,
  last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
 WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
@@ -200,8 +204,8 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 )
 SELECT s.ord,COALESCE(h.n,0)+COALESCE(e.n,0),
  COALESCE(p.id,''),COALESCE(p.name,''),COALESCE(p.status,''),a.accepted_at,a.signed_at,
- COALESCE(r.id,''),COALESCE(r.application,''),COALESCE(r.artifact_name,''),COALESCE(r.artifact_version,''),
- COALESCE(r.artifact_sha256,''),COALESCE(r.config_version_id,''),COALESCE(r.config_sha256,''),t.updated_at
+ COALESCE(j.release_id,''),COALESCE(j.application,''),COALESCE(j.artifact_name,''),COALESCE(j.artifact_version,''),
+ COALESCE(j.artifact_sha256,''),COALESCE(j.config_version_id,''),COALESCE(j.config_sha256,''),j.installed_at
 FROM unnest($2::text[],$3::text[]) WITH ORDINALITY s(target_key,service_name,ord)
 JOIN delivery_live_inventory i ON i.environment_id=$1 AND i.target_key=s.target_key AND i.service_name=s.service_name
 LEFT JOIN pending h ON h.target_key=i.target_key AND h.service_name=''
@@ -211,9 +215,7 @@ LEFT JOIN delivery_v2_projects p ON p.id=x.source_ref AND p.execution_run_id=x.i
 LEFT JOIN delivery_acceptance_reports a ON a.project_id=p.id AND a.environment_id=$1 AND a.product=p.product
 LEFT JOIN apps ON apps.target_key=i.target_key AND apps.service_name=i.service_name
 LEFT JOIN node_agents n ON n.environment_id=$1 AND n.name=i.target_key AND n.retired_at IS NULL AND i.target_kind='host'
-LEFT JOIN release_installations j ON j.node_id=n.id AND j.application=apps.app
-LEFT JOIN release_records r ON r.id=j.release_id AND r.environment_id=$1 AND r.application=j.application
-LEFT JOIN release_tasks t ON t.id=j.task_id AND t.release_id=r.id AND t.node_id=n.id AND t.status='succeeded' AND t.queue_seq=j.queue_seq`,
+LEFT JOIN release_current_installations j ON j.node_id=n.id AND j.environment_id=$1 AND j.application=apps.app`,
 			envID, pq.Array(keys), pq.Array(names))
 	})
 	if err != nil {

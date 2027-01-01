@@ -4,7 +4,7 @@ import { msg } from '@/i18n'
 import { parsePage } from '../references'
 import L from '../messages.json'
 
-import registryMessages from '../../scriptParams/messages.json'
+import registryMessages from '@/domain/Scripts/messages.json'
 import {
   click,
   cursor,

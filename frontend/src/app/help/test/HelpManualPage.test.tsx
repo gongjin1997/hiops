@@ -60,14 +60,14 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     )
   })
 
-  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 10 个一级菜单和 44 个二级菜单（含上游服务）', () => {
+  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 10 个一级菜单和 38 个二级菜单（含上游服务）', () => {
     const backendDefs = Array.from(
       navGo.matchAll(
         /Key:\s*"([^"]+)",(?:\s*ParentKey:\s*"([^"]+)",)?\s*DefaultName:\s*"([^"]+)"/g,
       ),
       (m) => ({ key: m[1], parent: m[2] ?? '', name: m[3] }),
     )
-    expect(backendDefs).toHaveLength(54)
+    expect(backendDefs).toHaveLength(48)
 
     const groupTitles = new Set(MANUAL_DOC.groups.map((g) => g.title))
     const sectionTitles = new Set(MANUAL_DOC.sections.map((s) => s.title))
@@ -106,6 +106,19 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     expect(MANUAL_DOC.groups.some((g) => g.title.includes('典型场景'))).toBe(true)
   })
 
+  it.each([
+    ['从脚本生成 消息队列', '用模板准备缺少的基础服务'],
+    ['orders.jar deployment.yaml', '引入产品版本'],
+    ['采用配置建议 Kubernetes', '选择交付目标并确认参数'],
+    ['未配置检查 验收', '预检、执行与验收'],
+    ['数据库回退 回退脚本', '版本升级与回滚'],
+  ])('可从离线帮助检索产品交付示例 %s', (query, title) => {
+    const titles = filterManual(MANUAL_DOC, query).flatMap((g) =>
+      g.sections.map((s) => s.section.title),
+    )
+    expect(titles.some((t) => t.endsWith(title))).toBe(true)
+  })
+
   it('用户手册不含外链、原始 HTML、内部工单号、本地实例端口或已退役入口', () => {
     expect(diskManual).not.toMatch(/\[[^\]]+\]\(https?:\/\/[^)]+\)/)
     expect(diskManual).not.toMatch(/<(?:script|iframe|img|div|span|table|br|a\s)[^>]*>/i)
@@ -124,9 +137,14 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     }
   })
 
-  it('支持按旧菜单别名与多关键字检索章节', () => {
-    const byOldName = filterManual(MANUAL_DOC, '拨测')
-    expect(byOldName.flatMap((g) => g.sections.map((s) => s.section.title))).toContain('服务检查')
+  it('支持按业务关键词与多关键字检索章节', () => {
+    const byKeyword = filterManual(MANUAL_DOC, '拨测')
+    expect(byKeyword.flatMap((g) => g.sections.map((s) => s.section.title))).toContain('服务检查')
+
+    const products = filterManual(MANUAL_DOC, 'jar部署')
+    expect(products.flatMap((g) => g.sections.map((s) => s.section.navKey))).toContain(
+      'delivery.versions',
+    )
 
     const byUpstream = filterManual(MANUAL_DOC, '上游服务 HTTPS')
     expect(byUpstream.flatMap((g) => g.sections.map((s) => s.section.navKey))).toContain(
@@ -144,7 +162,7 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
 })
 
 describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
-  it('桌面端支持目录切换、实时搜索（含旧菜单名）、空态重置与上下章跳转，且无外部链接', async () => {
+  it('桌面端支持目录切换、实时搜索（含业务关键词）、空态重置与上下章跳转，且无外部链接', async () => {
     stubMatchMedia(() => false)
     const { router } = renderManual('/console/help')
 
@@ -158,8 +176,8 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
     expect(screen.getAllByText('/console/env/{env}/api/upstreams').length).toBeGreaterThanOrEqual(1)
     expect(router.state.location.search).toContain('section=api.upstreams')
 
-    // 搜索旧菜单名“拨测”可命中“服务检查”（SearchInput 带防抖，使用 findBy* 等待生效）
-    const searchInput = screen.getByPlaceholderText('搜索菜单名、旧菜单名或关键字')
+    // 搜索关键词“拨测”可命中“服务检查”（SearchInput 带防抖，使用 findBy* 等待生效）
+    const searchInput = screen.getByPlaceholderText('搜索菜单名或关键词')
     fireEvent.change(searchInput, { target: { value: '拨测' } })
     expect(await screen.findByText(/共匹配/)).toBeTruthy()
     fireEvent.click(await screen.findByTitle('服务检查'))
@@ -185,7 +203,7 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
   it('支持合法中文与键名深链接，遇到不完整百分号编码锚点时安全回退且搜索保持可用', async () => {
     stubMatchMedia(() => false)
     renderManual('/console/help?section=apps.templates')
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('部署模板')
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('模板管理')
     expect(screen.getAllByText('/console/env/{env}/apps/templates').length).toBeGreaterThanOrEqual(
       1,
     )
@@ -201,7 +219,7 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
     // 不完整百分号编码锚点：不抛 URIError，安全回退到首章且搜索仍可用
     renderManual('/console/help#%E0%A4%A')
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('登录与首次改密')
-    const searchInput = screen.getByPlaceholderText('搜索菜单名、旧菜单名或关键字')
+    const searchInput = screen.getByPlaceholderText('搜索菜单名或关键词')
     fireEvent.change(searchInput, { target: { value: '上游服务' } })
     expect(await screen.findByText(/共匹配/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: /上游服务/ }))
@@ -210,9 +228,9 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
 
   it('窄屏保留完整的长章节名，并能从页尾翻页和返回', () => {
     stubMatchMedia((q) => q.includes('max-width: 767px') || q.includes('max-width: 991px'))
-    renderManual(`/console/help?section=${encodeURIComponent('个人账号')}`)
-    const first = '第一步：准备环境与基础集成（平台管理员）'
-    const second = '第二步：添加主机并接入执行节点（管理 / 实施）'
+    renderManual(`/console/help?section=${encodeURIComponent('先选入口')}`)
+    const first = '第一步　建环境并核对接入条件'
+    const second = '第二步　用模板准备缺少的基础服务'
     fireEvent.click(screen.getByRole('button', { name: `下一章：${first}` }))
     fireEvent.click(screen.getByRole('button', { name: `下一章：${second}` }))
     expect(screen.getByRole('article', { name: second })).toBeTruthy()
@@ -231,7 +249,7 @@ describe('离线帮助页交互、搜索与窄屏抽屉显示', () => {
 
     // 抽屉内支持空搜索与清除，再点击“执行节点”切换正文并回到正文区域
     const dialog = await screen.findByRole('dialog')
-    const mobileSearch = within(dialog).getByPlaceholderText('搜索菜单名、旧菜单名或关键字')
+    const mobileSearch = within(dialog).getByPlaceholderText('搜索菜单名或关键词')
     fireEvent.change(mobileSearch, { target: { value: '不存在的关键字xyz' } })
     expect(await within(dialog).findByText('未找到匹配的章节')).toBeTruthy()
     fireEvent.change(mobileSearch, { target: { value: '' } })

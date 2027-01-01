@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 func missingServiceWarning(name string) string {
@@ -29,16 +29,90 @@ func staleSource(it PlanItem, reason string) error {
 	return &GateError{Status: http.StatusConflict, Message: fmt.Sprintf("%s [%s] %s，请重新规划", it.ServiceName, it.TargetKey, reason)}
 }
 
+// 只比较交付结果。健康检查和外部变更确认也会写台账，不应让工程失效。
+func deploymentRevision(e site.LiveInventoryEntry) string {
+	data, _ := json.Marshal([]any{e.TargetKind, e.VersionID, e.Version, e.ArtifactDigest, e.ParamSnapshotDigest, e.Port, e.RunningReplicas, e.RunningSpec, e.LastExecutionID})
+	return store.SHA256Hex(data)
+}
+
+// 新增、重装、升级和扩容的判断都依赖当时的台账。按本次目标批量查，空摘要表示实例应当不存在。
+// 预览不加锁。受理时内核已取得执行目标锁，再核对一次以覆盖等待期间完成的其他工程。
+func (p Project) changedSource(ctx context.Context, tx *sql.Tx, items []PlanItem, lock bool) (*PlanItem, error) {
+	if !p.plansTargets() {
+		return nil, nil
+	}
+	var selected []*PlanItem
+	for i := range items {
+		it := &items[i]
+		if it.TargetKind == "external" || it.Action == ActionRemove || it.Waived {
+			continue
+		}
+		if !needsExecution(*it) && !(it.Action == ActionSkip && !it.Warning && !p.PlanFrozen) {
+			continue
+		}
+		selected = append(selected, it)
+	}
+	live, err := p.planSources(ctx, tx, selected, lock)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range selected {
+		var revision string
+		if v := live[instanceKey{it.ServiceName, it.TargetKey}]; v != nil {
+			revision = deploymentRevision(*v)
+		}
+		if revision != it.FromRevision {
+			return it, nil
+		}
+	}
+	return nil, nil
+}
+
+// 安装、升级、扩容和回滚都按实例核对，同一顺序取得行锁。
+func (p Project) planSources(ctx context.Context, tx *sql.Tx, items []*PlanItem, lock bool) (map[instanceKey]*site.LiveInventoryEntry, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	services, targets := make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
+	for i, it := range items {
+		services[i], targets[i] = it.ServiceName, it.TargetKey
+	}
+	query := `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version,artifact_digest,param_snapshot_digest,port,running_replicas,running_spec,last_execution_id
+ FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
+ AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[],$4::text[]))
+ ORDER BY service_name,target_key`
+	if lock {
+		query += " FOR SHARE"
+	}
+	live := make(map[instanceKey]*site.LiveInventoryEntry, len(items))
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var e site.LiveInventoryEntry
+		var spec []byte
+		if err := row.Scan(&e.ServiceName, &e.TargetKey, &e.TargetKind, &e.VersionID, &e.Version, &e.PreviousVersionID, &e.PreviousVersion, &e.ArtifactDigest, &e.ParamSnapshotDigest, &e.Port, &e.RunningReplicas, &spec, &e.LastExecutionID); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(spec, &e.RunningSpec); err != nil {
+			return err
+		}
+		live[instanceKey{e.ServiceName, e.TargetKey}] = &e
+		return nil
+	}, query, p.EnvID, p.Product, services, targets)
+	if err != nil {
+		return nil, err
+	}
+	return live, nil
+}
+
 // For removal the item's version denotes the version being uninstalled.
 // The project retains its upgrade target. This also keeps B11 groups, script
 // registration, artifact staging and retries partitioned by live version ID.
 func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductVersion, digests versionDigests) error {
 	sv, ok := serviceSpec(pv, it.ServiceName)
 	if !ok || pv.ID == "" || pv.ID != live.VersionID || pv.Version != live.Version || pv.Product != live.Product ||
-		sv.DeployMode == "container" || sv.DeployMode == "none" || sv.ContainerManifest != "" || sv.SQLFile != "" {
+		!sv.Supports("host") {
 		return staleSource(*it, "无法核实现网主机版本")
 	}
-	it.Tier, it.DeployMode, it.TemplateRef = normalizeTier(sv.Tier), sv.DeployMode, sv.TemplateRef
+	it.Tier, it.TemplateRef = normalizeTier(sv.Tier), sv.TemplateRef
 	it.ArtifactRef = firstArtifact(sv)
 	it.ArtifactDigest = digests.of(pv)[it.ServiceName].Combined
 	if live.ArtifactDigest != "" && live.ArtifactDigest != it.ArtifactDigest {
@@ -68,10 +142,10 @@ func isDatabaseRollback(it PlanItem) bool {
 
 func (s *Service) readLiveSource(ctx context.Context, proj Project, it PlanItem) (site.LiveInventoryEntry, error) {
 	live := site.LiveInventoryEntry{EnvID: proj.EnvID, Product: proj.Product, ServiceName: it.ServiceName, TargetKey: it.TargetKey}
-	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id
+	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id,port
  FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).
-		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "") {
+		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID, &live.Port)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "" || live.Port != it.Port) {
 		return live, staleSource(it, "现网实例版本已改变")
 	}
 	return live, err
@@ -118,12 +192,13 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 // must both match: labels can be shared by platform and environment versions.
 func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id, digest string) error {
 	var currentID, ver, kind, art string
-	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest FROM delivery_live_inventory
- WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art)
+	var port int
+	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest,port FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art, &port)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if id == "" || currentID != id || ver != it.FromVersion || art != "" && art != digest ||
+	if id == "" || currentID != id || ver != it.FromVersion || port != it.Port || art != "" && art != digest ||
 		it.Action == ActionRemove && (kind != "host" || ver != it.ToVersion) {
 		return staleSource(it, "现网实例已变更")
 	}
@@ -133,7 +208,7 @@ func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id
 func lockPlanSourcesTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, chains map[string][]SQLRollbackStep) error {
 	for _, it := range items {
 		switch {
-		case it.Action == ActionRemove:
+		case it.Action == ActionRemove && !it.manualRemoval():
 			if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
 				return err
 			}
@@ -171,15 +246,19 @@ func planChanged() error {
 	return &GateError{Status: http.StatusConflict, Message: "工程或计划项已改变，请刷新后重试"}
 }
 
+func (it *PlanItem) manualRemoval() bool { return it.Action == ActionRemove && it.ScriptName == "" }
+
 // Acquire the registry lock before locking the project. A waiter must see
 // both authorization changes and edits made while it was waiting.
-func (s *Service) beginPlanChange(ctx context.Context, before Project, old []PlanItem, command, actorID, actorName, actorType string) (*sql.Tx, *version.PlanRegistration, error) {
+func (s *Service) beginPlanChange(ctx context.Context, before Project, old, work []PlanItem, command string, actor httpx.Actor) (*sql.Tx, *version.PlanRegistration, error) {
 	if s.VersionService == nil {
 		return nil, nil, registrationGate(nil)
 	}
-	batch, err := s.VersionService.PreparePlanRegistration(ctx, before.EnvID, actorID, actorName, actorType)
-	if err != nil {
-		return nil, nil, registrationGate(err)
+	hosts := map[version.ServiceKey]bool{}
+	for _, it := range work {
+		if it.TargetKind == "host" && needsExecution(it) && it.PlanIssue == "" && !it.manualRemoval() {
+			hosts[version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}] = true
+		}
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -191,14 +270,15 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 			tx.Rollback()
 		}
 	}()
-	if err := batch.LockTx(ctx, tx, command != "plan"); err != nil {
+	batch, err := version.LockPlanVersions(ctx, tx, before.EnvID, actor, command != "plan", hosts)
+	if err != nil {
 		return nil, nil, registrationGate(err)
 	}
 	locked, err := s.lockProjectRowTx(ctx, tx, before.EnvID, before.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := ValidateProjectCommandState(command, locked.Status, locked.PlanFrozen); err != nil {
+	if err := locked.ValidateCommand(command); err != nil {
 		return nil, nil, err
 	}
 	current, err := loadPlanItemsForUpdate(ctx, tx, locked.EnvID, locked.ID)
@@ -207,6 +287,20 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 	}
 	if !sameCheckedPlan(before, old, locked, current) {
 		return nil, nil, planChanged()
+	}
+	if locked.plansTargets() {
+		if err := site.LockPlanning(ctx, tx, locked.EnvID, locked.Product); err != nil {
+			return nil, nil, err
+		}
+		if command == "start" || command == "retry" {
+			deps, err := locked.reviewDependencies(ctx, tx, current, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			if issues := missingDependencies(deps); len(issues) > 0 {
+				return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "缺少本次交付需要的前置服务", Violations: issues}
+			}
+		}
 	}
 	ok = true
 	return tx, batch, nil
@@ -227,7 +321,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		if it.EnvID != p.EnvID || it.ProjectID != p.ID || it.ToVersionID == "" {
 			return planChanged()
 		}
-		if it.Action == ActionRemove && it.ScriptName == "" {
+		if it.manualRemoval() {
 			// Manual removal is evidence only. Validate the live source even
 			// though it has no executable script to register.
 			if err := lockSourceTx(ctx, tx, p, *it, it.ToVersionID, it.ArtifactDigest); err != nil {
@@ -251,11 +345,28 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	if err != nil {
 		return registrationGate(err)
 	}
-	for _, it := range items {
-		if !needsExecution(it) || it.PlanIssue != "" || it.Action == ActionRemove && it.ScriptName == "" {
+	type serviceSource struct {
+		template string
+		checks   []version.CheckSpec
+	}
+	sources := make(map[version.ServiceKey]serviceSource)
+	for _, pv := range versions {
+		for _, svc := range pv.Services {
+			if svc.Checks == nil {
+				return planChanged()
+			}
+			sources[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = serviceSource{svc.TemplateDigest(), svc.Checks}
+		}
+	}
+	for i, it := range items {
+		if !needsExecution(it) || it.PlanIssue != "" || it.manualRemoval() {
 			continue
 		}
 		pv := versions[it.ToVersionID]
+		src, ok := sources[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}]
+		if !ok || it.TargetKind != "container" && src.template != it.TemplateDigest {
+			return planChanged()
+		}
 		if pv.Version != it.ToVersion {
 			return planChanged()
 		}
@@ -272,6 +383,14 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		}
 		if cache != nil {
 			cache[it.ToVersionID] = pv
+			switch {
+			case it.Action == ActionRemove:
+				items[i].CheckStatus = "skipped"
+			case slices.ContainsFunc(src.checks, func(c version.CheckSpec) bool { return c.AppliesTo(it.TargetKind) }):
+				items[i].CheckStatus = "pending"
+			default:
+				items[i].CheckStatus = "unconfigured"
+			}
 		}
 	}
 	return checkRollbackSources(ctx, tx, batch, p, rollback)
@@ -284,44 +403,28 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	if len(items) == 0 {
 		return nil
 	}
-	services, targets := make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
-	for i, it := range items {
-		services[i], targets[i] = it.ServiceName, it.TargetKey
-	}
-	type source struct {
-		kind              string
-		current, previous planVersionRef
-	}
-	locked := make(map[instanceKey]source, len(items))
-	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var k instanceKey
-		var v source
-		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label); err != nil {
-			return err
-		}
-		locked[k] = v
-		return nil
-	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version
- FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
- AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
- ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
+	locked, err := p.planSources(ctx, tx, items, true)
 	if err != nil {
 		return planWriteError()
 	}
 	sources := version.Labels{}
 	for _, it := range items {
 		v, ok := locked[instanceKey{it.ServiceName, it.TargetKey}]
-		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
+		if !ok || v.Version != it.FromVersion || v.TargetKind != it.TargetKind {
 			return staleSource(*it, "回滚来源已改变")
 		}
-		sources.Add(v.current.id, v.current.label)
+		delete(v.RunningSpec, "image")
+		if v.Port != it.Port || max(1, v.RunningReplicas) != it.Replicas || len(v.RunningSpec) != len(it.Spec) || !version.ResourceSpecMatches(v.RunningSpec, it.Spec) {
+			return staleSource(*it, "回滚前现网副本数或资源规格已变化")
+		}
+		sources.Add(v.VersionID, v.Version)
 		if p.TargetVersionID != "" {
 			if it.ToVersionID != p.TargetVersionID {
 				return planChanged()
 			}
 			continue
 		}
-		if v.previous != (planVersionRef{it.ToVersionID, it.ToVersion}) {
+		if v.PreviousVersionID != it.ToVersionID || v.PreviousVersion != it.ToVersion {
 			return staleSource(*it, "上一版本已改变")
 		}
 	}
@@ -335,8 +438,8 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 // automatic kernel retries. It runs before either staging or sending a script.
 func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.DispatchRequest) error {
 	var in struct {
-		ScriptSourceVersions
-		ServiceName, Version, VersionID, Product, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
+		ScriptTargets
+		ServiceName, Version, VersionID, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return err
@@ -344,10 +447,10 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	var product string
 	var snapshotID string
 	it := PlanItem{PlanInput: PlanInput{ServiceName: in.ServiceName, TargetKey: req.TargetKey, Action: ActionRemove}}
-	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
+	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.port,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
- WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id`,
-		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
+ WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id AND i.param_snapshot_id=p.param_snapshot_id`,
+		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.Port, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
 	if err != nil {
 		return fmt.Errorf("找不到已绑定的下线计划项：%w", err)
 	}
@@ -371,8 +474,8 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	}
 	if req.StepID == it.ExecutionStepID {
 		sc := pv.ScriptForPlan(in.ServiceName, ActionRemove)
-		source, ok := in.VersionForHost(req.TargetKey)
-		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != live.Version || in.ParamSnapshotID != snapshotID {
+		source, ok := in.Sources[req.TargetKey]
+		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != it.hostSource() || in.Product != product || in.ParamSnapshotID != snapshotID {
 			return staleSource(it, "卸载脚本与现网版本不符")
 		}
 	} else {
@@ -408,36 +511,17 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 	return versions, err
 }
 
-// ScriptSourceVersions is part of the frozen script input. Uniform groups
-// carry a single value, including an explicit empty value for fresh installs.
-// A mixed rolling group must select the old version by its exact target key.
-type ScriptSourceVersions struct {
-	FromVersion *string           `json:"fromVersion"`
-	ByHost      map[string]string `json:"fromVersionByHost"`
+// HostSource 将一个滚动批次中每台主机的来源和端口绑定在一起。
+type HostSource struct {
+	FromVersion string `json:"fromVersion"`
+	Port        int    `json:"port"`
 }
 
-func (s ScriptSourceVersions) VersionForHost(host string) (string, bool) {
-	if s.ByHost != nil {
-		version, ok := s.ByHost[host]
-		return version, ok && s.FromVersion == nil
-	}
-	if s.FromVersion == nil {
-		return "", false
-	}
-	return *s.FromVersion, true
+type ScriptTargets struct {
+	Product string                `json:"product"`
+	Sources map[string]HostSource `json:"sources"`
 }
 
-func bindScriptSources(input map[string]any, items []*PlanItem) {
-	for i := 1; i < len(items); i++ {
-		if items[i].FromVersion == items[0].FromVersion {
-			continue
-		}
-		sources := make(map[string]string, len(items))
-		for j := range items {
-			sources[items[j].TargetKey] = items[j].FromVersion
-		}
-		delete(input, "fromVersion")
-		input["fromVersionByHost"] = sources
-		return
-	}
+func (it PlanItem) hostSource() HostSource {
+	return HostSource{FromVersion: it.FromVersion, Port: it.Port}
 }

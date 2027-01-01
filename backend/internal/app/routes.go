@@ -3,6 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
@@ -15,6 +20,7 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/envapi"
 	"hiops/internal/environment"
+	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/inspect"
@@ -23,10 +29,6 @@ import (
 	"hiops/internal/ops/executions"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/schema"
-	"net/http"
-	"net/url"
-	"strings"
-	"time"
 )
 
 // OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
@@ -121,7 +123,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.NotificationService().RegisterRoutes(m, s.Routes)
 	s.registerSchedulerRoutes(m)
 	s.UpgradeService().RegisterV1Routes(m, s.Routes)
-	assets := envapi.API{Routes: s.Routes, ProjectAuth: iamSvc.Project, OpenEnvDB: s.Envs.Open, Tag: "cmdb"}
+	assets := envapi.API{Routes: s.Routes, ProjectAuth: iamSvc.Project, DB: s.DB, Tag: "cmdb"}
 	host.API{API: assets}.Register(m)
 	topology.API{API: assets}.Register(m)
 	region.API{API: assets}.Register(m)
@@ -133,7 +135,7 @@ func (s *Server) buildHandler() http.Handler {
 	configcenter.DictionaryAPI{API: configs}.Register(m)
 	nodes := assets
 	nodes.Tag = "node"
-	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)
+	inspect.API{API: nodes, CheckFiles: exec.CheckNodeFiles}.Register(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.Execution
 	execSvc.RegisterRoutes(m)
@@ -154,29 +156,23 @@ func (s *Server) buildHandler() http.Handler {
 		ExecutionService: execSvc,
 		Routes:           s.Routes,
 		ProjectAuth:      iamSvc.Project,
-		KitRoot:          s.options.Delivery.VersionSourceDir,
-		OpenEnvDB:        s.Envs.Open,
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
-		OpenEnvDB:        s.Envs.Open,
-		ControlDB:        s.DB,
+		DB:               s.DB,
 		CredentialKey:    s.options.Delivery.CredentialKey,
 		ExecutionService: execSvc,
 		Routes:           s.Routes,
 		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		Trends:       observeSvc.Trends,
-		DB:           s.DB,
-		Routes:       s.Routes,
-		ProjectAuth:  iamSvc.Project,
-		KernelEvents: execSvc.ServeEventsSSE,
+		DB:          s.DB,
+		Routes:      s.Routes,
+		ProjectAuth: iamSvc.Project,
 	}.RegisterRoutes(m)
 	ops.ScriptRegistryAPI{
 		Ops:         s.OpsService(),
 		Routes:      s.Routes,
 		ProjectAuth: iamSvc.Project,
-		OpenEnvDB:   s.Envs.Open,
 	}.RegisterRoutes(m)
 	deploys := assets
 	deploys.Tag = "deploy"

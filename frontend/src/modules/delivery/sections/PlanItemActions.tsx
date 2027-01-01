@@ -3,10 +3,11 @@ import { projectReadOnly } from '@/lib/overview/projectStage'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { Notice, ReasonModal, type RowActionDef } from '@/kit'
 import { deliveryKeys, executeProjectAction, type DeliveryProject, type PlanItem } from '../api'
 import { useProjectAction } from '../projectActions'
-import { findDownstreamServices, projectAllows } from '../util'
+import { findDownstreamServices } from '../util'
 
 const D = msg.delivery.detail
 type ItemAction =
@@ -20,8 +21,9 @@ interface Selection {
 }
 
 function title({ action, item }: Selection) {
-  const { serviceName: name, targetKey: target } = item
-  if (item.pendingTransfer) return D.transferTitle(D.actions[action], name, target)
+  const name = item.serviceName
+  const target = formatTarget(item, item.serviceName)
+  if (item.pendingPrerequisite) return D.prerequisiteTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':
       return item.action === 'check' ? D.skipCheckTitle(name, target) : D.skipTitle(name, target)
@@ -42,14 +44,14 @@ function title({ action, item }: Selection) {
 
 function Explanation({ selection, items }: { selection: Selection; items: PlanItem[] }) {
   const { action, item } = selection
-  const transfer = item.pendingTransfer
-  if (transfer) {
+  const prerequisite = item.pendingPrerequisite
+  if (prerequisite) {
     return (
       <div className="flex flex-col gap-2">
-        <p className="[overflow-wrap:anywhere]">
-          {D.transferFile(transfer.filename || transfer.artifactId, transfer.attemptCount)}
-        </p>
-        <Notice type="warning">{D.transferDecision(transfer.count, action)}</Notice>
+        <p className="[overflow-wrap:anywhere]">{D.prerequisiteName(prerequisite)}</p>
+        <Notice type="warning">
+          {D.prerequisiteDecision(prerequisite.count, action, prerequisite.kind)}
+        </Notice>
       </div>
     )
   }
@@ -80,7 +82,6 @@ export function usePlanItemActions(
   project: DeliveryProject,
   canExec: boolean,
   items: PlanItem[],
-  canConfirmRemoval?: (item: PlanItem) => boolean,
 ) {
   const [requested, select] = useState<Selection | null>(null)
   const client = useQueryClient()
@@ -97,8 +98,8 @@ export function usePlanItemActions(
         expectedExecutionRunId: selection.executionRunId,
         expectedVerifyRunId: selection.verifyRunId,
         expectedAttemptCount: selection.item.attemptCount,
-        expectedTransferTargetId: selection.item.pendingTransfer?.targetId,
-        expectedTransferAttemptCount: selection.item.pendingTransfer?.attemptCount,
+        expectedPrerequisiteTargetId: selection.item.pendingPrerequisite?.targetId,
+        expectedPrerequisiteAttemptCount: selection.item.pendingPrerequisite?.attemptCount,
       }),
     { onSuccess: () => select(null) },
   )
@@ -113,37 +114,7 @@ export function usePlanItemActions(
     )
       return false
 
-    if (
-      item.pendingTransfer &&
-      !['reconcile', 'confirm-succeeded', 'abandon-item'].includes(action)
-    )
-      return false
-    if (action === 'waive') {
-      if (
-        !projectAllows(project, action) ||
-        item.action === 'skip' ||
-        item.executionStatus === 'running'
-      )
-        return false
-      return (!item.waived && item.executionStatus === 'failed') || item.checkStatus === 'failed'
-    }
-    if (item.waived) return false
-    switch (action) {
-      case 'skip':
-        if (!projectAllows(project, action) || item.action === 'skip') return false
-        if (item.action === 'check')
-          return (
-            item.checkStatus === 'pending' && ['pending', 'skipped'].includes(item.executionStatus)
-          )
-        return ['pending', 'failed', 'cancelled'].includes(item.executionStatus)
-      // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
-      case 'confirm-removed':
-        return !!canConfirmRemoval?.(item)
-      default:
-        return (
-          item.executionStatus === 'unconfirmed' || item.executionStatus === 'manual_intervention'
-        )
-    }
+    return item.allowedActions?.includes(action) === true
   }
 
   // 重读时不把打开确认框后的新一轮结果当成原来的决定。
@@ -159,8 +130,9 @@ export function usePlanItemActions(
         item.targetKey === requested.item.targetKey &&
         item.executionId === requested.item.executionId &&
         item.attemptCount === requested.item.attemptCount &&
-        item.pendingTransfer?.targetId === requested.item.pendingTransfer?.targetId &&
-        item.pendingTransfer?.attemptCount === requested.item.pendingTransfer?.attemptCount &&
+        item.pendingPrerequisite?.targetId === requested.item.pendingPrerequisite?.targetId &&
+        item.pendingPrerequisite?.attemptCount ===
+          requested.item.pendingPrerequisite?.attemptCount &&
         item.executionStatus === requested.item.executionStatus &&
         item.action === requested.item.action &&
         item.checkStatus === requested.item.checkStatus &&
@@ -212,5 +184,5 @@ export function usePlanItemActions(
       {selection && <Explanation selection={selection} items={items} />}
     </ReasonModal>
   )
-  return { actionFor, dialog }
+  return { actionFor, dialog, allowed }
 }

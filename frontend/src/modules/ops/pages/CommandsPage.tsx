@@ -1,21 +1,21 @@
+import D from '@/domain/Scripts/messages.json'
 // 命令执行（页面设计「命令执行」，整页表单模式）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
-import { CodeViewer } from '@/domain/Code/Code'
+import { ScriptPreview } from '@/domain/Scripts/ScriptContent'
 import { HostPicker, TargetHostList } from '@/domain/HostPicker/HostPicker'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { errorText, useAction } from '@/lib/query/action'
 import { precheckOpsScript, type OpsScript } from '../api'
-import { useRegistry, type ScriptScope } from '../scriptParams/registry'
-import { declaration, identity } from '../commandParams/model'
+import { useRegistry, type ScriptScope } from '@/domain/Scripts/registry'
+import { declaration, identity } from '@/domain/Scripts/binding'
 import { ParameterFields } from '../commandParams/ParameterFields'
 import { useCommand } from '../commandParams/useCommand'
 import L from '../commandParams/messages.json'
-import { scriptCodeLanguage } from '../util'
 import {
   AsideSection,
   Button,
@@ -252,13 +252,13 @@ function CommandsForm({
               <span className="text-13 text-muted-foreground">{M.asideNoScript}</span>
             )}
           </AsideSection>
-          {!rules.error && selectedScript?.content && (
+          {!rules.error && selectedScript && (
             <AsideSection title={M.asideContent}>
-              <CodeViewer
-                value={selectedScript.content}
-                language={scriptCodeLanguage(selectedScript.type)}
-                ariaLabel={M.asideContent}
-                minHeight={160}
+              <ScriptPreview
+                key={selectedScript.id}
+                env={env}
+                script={selectedScript}
+                title={M.asideContent}
               />
             </AsideSection>
           )}
@@ -342,7 +342,7 @@ function CommandsForm({
             </Button>
           }
         >
-          <span>{job.problem.message || rules.error || L.invalid}</span>
+          <span>{job.problem.message || rules.error || D.invalid}</span>
         </Notice>
       )}
       {!job.problem.reload &&

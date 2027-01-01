@@ -6,15 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os/user"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"hiops/internal/delivery/k8s"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/step"
@@ -44,14 +41,14 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 	}
 
 	// Internal types and those without an executor must not appear.
-	for _, excluded := range []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"} {
+	for _, excluded := range []string{"sendAPI", "sendArtifact", "serviceCheck"} {
 		if _, found := byType[excluded]; found {
 			t.Fatalf("step type %q must not appear in template step library", excluded)
 		}
 	}
 
-	// Implemented control steps should be present and available.
-	for _, want := range []string{"startStep", "sleepStep"} {
+	// Control steps and publishing environment parameters work without an existing item.
+	for _, want := range []string{"startStep", "sleepStep", "updateConfig"} {
 		d, ok := byType[want]
 		if !ok {
 			t.Fatalf("expected implemented step type %q in step-types, got %+v", want, resp.Items)
@@ -73,95 +70,6 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		if d.UnavailableReason == "" || d.FixPath == "" {
 			t.Fatalf("expected %q to include non-empty unavailableReason and fixPath, got %+v", wantUnavail, d)
 		}
-	}
-}
-
-type w05FakeK8s struct {
-	mu           sync.Mutex
-	token        string
-	objects      map[string]map[string]any
-	patchCount   int
-	fieldManager string
-	srv          *httptest.Server
-}
-
-func newW05FakeK8s(token string) *w05FakeK8s {
-	f := &w05FakeK8s{token: token, objects: map[string]map[string]any{}}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
-	return f
-}
-
-func (f *w05FakeK8s) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer "+f.token {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if r.URL.Path == "/version" {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"major":"1","minor":"30","gitVersion":"v1.30.4"}`))
-		return
-	}
-	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	nsIdx := slices.Index(parts, "namespaces")
-	if nsIdx < 0 || nsIdx+3 >= len(parts) {
-		http.NotFound(w, r)
-		return
-	}
-	ns, res, name := parts[nsIdx+1], parts[nsIdx+2], parts[nsIdx+3]
-	kindMap := map[string]string{"deployments": "Deployment", "configmaps": "ConfigMap", "services": "Service"}
-	kind, ok := kindMap[res]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	key := kind + "/" + ns + "/" + name
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	switch r.Method {
-	case http.MethodGet:
-		doc, exists := f.objects[key]
-		if !exists {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(doc)
-	case http.MethodPatch:
-		var incoming map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		meta, _ := incoming["metadata"].(map[string]any)
-		if meta == nil {
-			meta = map[string]any{}
-			incoming["metadata"] = meta
-		}
-		meta["name"] = name
-		meta["namespace"] = ns
-		meta["generation"] = float64(1)
-		incoming["kind"] = kind
-		if kind == "Deployment" {
-			desired := 1
-			if sp, ok := incoming["spec"].(map[string]any); ok {
-				if rep, ok := sp["replicas"].(float64); ok && rep > 0 {
-					desired = int(rep)
-				}
-			}
-			incoming["status"] = map[string]any{
-				"observedGeneration": float64(1),
-				"replicas":           desired,
-				"updatedReplicas":    desired,
-				"readyReplicas":      desired,
-			}
-		}
-		f.objects[key] = incoming
-		f.patchCount++
-		f.fieldManager = r.URL.Query().Get("fieldManager")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(incoming)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
@@ -255,7 +163,6 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 //     duplicate active node_agents rejected fail-closed; script_risk_patterns blocks both hostaction and script;
 //     tampered ops_scripts content/digest mismatch fails closed with zero ops_job_targets.
 func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testing.T) {
-	ctx := context.Background()
 	curUser, err := user.Current()
 	if err != nil {
 		t.Fatalf("user.Current: %v", err)
@@ -263,14 +170,13 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	execUser := curUser.Username
 
 	const k8sToken = "w05-k8s-bearer-secret-9988"
-	fakeK8s := newW05FakeK8s(k8sToken)
-	defer fakeK8s.srv.Close()
+	fakeK8s := sampleproduct.NewKubernetes(t, k8sToken)
 
 	// =========================================================================
 	// PART 1: Complete 18-type step library matrix & backend<->frontend contract
 	// =========================================================================
 	h := sampleproduct.NewClusterHarness(t, 2)
-	db := h.EnvDB()
+	db := h.DB
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
@@ -289,16 +195,16 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	h.API(http.MethodPut, envBase+"/integrations/k8s_cluster", stepMap{
 		"enabled":     true,
-		"config":      stepMap{"apiServer": fakeK8s.srv.URL, "namespace": "w05-ns", "rolloutTimeoutSeconds": 15},
+		"config":      stepMap{"apiServer": fakeK8s.URL(), "namespace": "w05-ns", "rolloutTimeoutSeconds": 15},
 		"credentials": stepMap{"bearerToken": k8sToken},
 	}, http.StatusOK, nil)
 
-	// 1d. Register an api-call-rule (sendAPI prerequisite) & normal config item (updateConfig prerequisite).
+	// 1d. Register an api-call-rule (sendAPI prerequisite) and an ordinary item for updateConfig.
 	h.API(http.MethodPost, envBase+"/api-call-rules", stepMap{
 		"name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
 		"authType": "bearer", "credentials": stepMap{"token": "w05-api-bearer-secret-4455"},
 	}, http.StatusCreated, nil)
-	writeFixture(t, db, `INSERT INTO config_items(id,key,value) VALUES('w05-cfg','w05-cfg','init')`)
+	writeFixture(t, db, `INSERT INTO config_items(environment_id,id,key,value) VALUES($1,'w05-cfg','w05-cfg','init')`, h.EnvID)
 
 	// Query GET /deploy/step-types on fully configured environment.
 	var stepLib struct {
@@ -315,11 +221,11 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	}{
 		"startStep":         {"control", false, "", nil},
 		"sleepStep":         {"control", false, "seconds millis", nil},
-		"script":            {"host", true, "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params", []string{"host_channel", "registered_script"}},
-		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
-		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
-		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
-		"updateConfig":      {"config", false, "configs", []string{"configuration_item"}},
+		"script":            {"host", true, "scriptId scriptDigest execUser hosts params", []string{"host_channel", "registered_script"}},
+		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath hosts user group mode", []string{"host_channel"}},
+		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
+		"containerDeploy":   {"container", false, "product serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
+		"updateConfig":      {"config", false, "configs", nil},
 		"sendAPI":           {"external", false, "apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},
 		"copyFile":          {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
 		"deleteFile":        {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
@@ -410,10 +316,7 @@ spec:
         - name: w05-web
           image: w05-web:1.0.0
 `
-	manifestRev, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "w05-web", w05Manifest, "", httpx.Actor{ID: "w05-test"})
-	if err != nil {
-		t.Fatalf("CreateManualRevision: %v", err)
-	}
+	manifestRev := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "w05-web", "w05-pv-1", "1.0.0", w05Manifest)
 	var cTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
 		"name":    "w05-container-tpl",
@@ -423,7 +326,7 @@ spec:
 			{
 				"key": "k-k8s", "name": "容器发布", "type": "containerDeploy",
 				"config": stepMap{
-					"serviceName":           "w05-web",
+					"product": "w05-prod", "serviceName": "w05-web",
 					"manifestRevisionId":    manifestRev.ID,
 					"namespace":             "w05-ns",
 					"replicas":              2,
@@ -445,15 +348,13 @@ spec:
 	if cDetail.Status != execution.StatusSucceeded || cDetail.ExecutionRunID != cStack.ExecutionRunID {
 		t.Fatalf("containerDeploy stack failed or runId mismatch: %+v", cDetail)
 	}
-	// Verify fake K8s server actually received Server-Side Apply PATCH with replicas=2!
-	fakeK8s.mu.Lock()
-	patchCount := fakeK8s.patchCount
-	fm := fakeK8s.fieldManager
-	depDoc := fakeK8s.objects["Deployment/w05-ns/w05-web"]
-	cmDoc := fakeK8s.objects["ConfigMap/w05-ns/w05-web-cfg"]
-	fakeK8s.mu.Unlock()
-	if patchCount < 2 || fm == "" || depDoc == nil || cmDoc == nil {
-		t.Fatalf("fake K8s did not receive expected SSA patches: patches=%d fm=%q dep=%v cm=%v", patchCount, fm, depDoc != nil, cmDoc != nil)
+	// 核对模板步骤写入的实际对象。
+	writes := fakeK8s.Writes()
+	managers := fakeK8s.FieldManagers()
+	depDoc, exists := fakeK8s.Object("Deployment", "w05-ns", "w05-web")
+	_, config := fakeK8s.Object("ConfigMap", "w05-ns", "w05-web-cfg")
+	if writes != 2 || len(managers) != writes || managers[0] != "hiops" || !exists || !config {
+		t.Fatalf("containerDeploy writes=%d managers=%v deployment=%t config=%t", writes, managers, exists, config)
 	}
 	if sp, _ := depDoc["spec"].(map[string]any); sp["replicas"] != float64(2) {
 		t.Fatalf("containerDeploy applied replicas=%v, want 2", sp["replicas"])
@@ -488,17 +389,17 @@ spec:
 	if strings.Contains(string(rawDetail), k8sToken) || strings.Contains(string(rawLogs), k8sToken) {
 		t.Fatal("K8s bearer token leaked in stack detail or logs")
 	}
-	t.Logf("W05 Part 2 passed: containerDeploy SSA applied %d objects (fieldManager=%s, replicas=2) and closed same-run-ID readback (runId=%s events=%d)", patchCount, fm, cStack.ExecutionRunID, len(cLogs.Events))
+	t.Logf("W05 Part 2 passed: containerDeploy applied %d objects (fieldManager=%s, replicas=2) and closed same-run-ID readback (runId=%s events=%d)", writes, managers[0], cStack.ExecutionRunID, len(cLogs.Events))
 
 	// =========================================================================
 	// PART 3A: an environment without hiops-agent
 	// =========================================================================
 	hBare := sampleproduct.NewClusterHarness(t, 0)
-	bareDB := hBare.EnvDB()
+	bareDB := hBare.DB
 	bareEnvBase := "/api/v1/environments/" + hBare.EnvID
 	bareBase := bareEnvBase + "/deploy"
 
-	testkit.SeedHost(t, bareDB, "bare-node", "192.0.2.51")
+	testkit.SeedHost(t, bareDB, hBare.EnvID, "bare-node", "192.0.2.51")
 	var bareScript ops.ScriptRecord
 	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-bare-env-script",
@@ -528,7 +429,7 @@ spec:
 	for i, config := range []stepMap{
 		{"type": "copyFile", "config": stepMap{"hosts": []string{"bare-node"}, "execUser": execUser, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		{"type": "script", "config": stepMap{"scriptId": bareScript.ID, "execUser": execUser, "hosts": []string{"bare-node"}}},
-		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-att.conf", "repositoryFileSha256": bareFile, "targetPath": "/opt/hiops/files/bare-att.conf", "execUser": execUser, "hosts": []string{"bare-node"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-att.conf", "repositoryFileSha256": bareFile, "targetPath": "/opt/hiops/files/bare-att.conf", "hosts": []string{"bare-node"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord
@@ -543,7 +444,7 @@ spec:
 			"name":    fmt.Sprintf("w05-bare-rg-%d", i),
 			"members": []stepMap{{"key": "m1", "templateId": tpl.ID, "templateVersion": "1.0.0"}},
 		}, http.StatusCreated, &group)
-		badStep(t, hBare, http.MethodPost, bareBase+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[0].type")
+		badStep(t, hBare, http.MethodPost, bareBase+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID}, "members[0].steps[0].type")
 	}
 	for _, table := range []string{"exec_runs", "ops_jobs", "ops_job_targets"} {
 		if n := w05CountTable(t, bareDB, `SELECT count(*) FROM `+table); n != 0 {
@@ -555,7 +456,7 @@ spec:
 	// =========================================================================
 	// PART 3B: one host without hiops-agent next to enrolled hosts
 	// =========================================================================
-	testkit.SeedHost(t, db, "bare-mixed", "192.0.2.61")
+	testkit.SeedHost(t, db, h.EnvID, "bare-mixed", "192.0.2.61")
 
 	// Compile & register a copyFile action script and sync to both real agents.
 	copyInput := stepMap{
@@ -603,7 +504,7 @@ spec:
 	mixedFile := seedRepositoryFile(t, h, "bare.conf", []byte("SAMPLE=NO\n"), "")
 	for i, config := range []stepMap{
 		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
-		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "hosts": []string{"bare-mixed"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord
@@ -627,7 +528,7 @@ spec:
 	//    Use an isolated 0-agent harness with a synthetic online node_agents row (so no real agent races to claim it),
 	//    admit a copyFile stack, rewrite its target with a synthetic success receipt, and verify Query fails it.
 	hTamper := sampleproduct.NewClusterHarness(t, 0)
-	tDB := hTamper.EnvDB()
+	tDB := hTamper.DB
 	tEnvBase := "/api/v1/environments/" + hTamper.EnvID
 	tBase := tEnvBase + "/deploy"
 	writeFixture(t, hTamper.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
@@ -682,7 +583,7 @@ spec:
 		"name": "w05-n2-file",
 		"steps": []stepMap{{
 			"key": "k-sf", "name": "分发", "type": "sendFile",
-			"config": stepMap{"repositoryFileId": "w05-guard.conf", "repositoryFileSha256": guardFile, "targetPath": "/opt/hiops/files/w05-guard.conf", "execUser": execUser, "hosts": []string{node2}},
+			"config": stepMap{"repositoryFileId": "w05-guard.conf", "repositoryFileSha256": guardFile, "targetPath": "/opt/hiops/files/w05-guard.conf", "hosts": []string{node2}},
 		}},
 	}, http.StatusCreated, &n2FileTpl)
 	h.API(http.MethodPost, base+"/templates", stepMap{
@@ -694,8 +595,8 @@ spec:
 	}, http.StatusCreated, &n2CopyTpl)
 
 	// 3C-1. CMDB retired host must block script, sendFile, AND host-action (zero new ops_job_targets).
-	retired := testkit.SeedHost(t, db, node2, h.Agents[1].Address)
-	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id=$1`, retired)
+	retired := testkit.SeedHost(t, db, h.EnvID, node2, h.Agents[1].Address)
+	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE environment_id=$1 AND id=$2`, h.EnvID, retired)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action fails at admission (422).
 	stRetHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
@@ -738,10 +639,10 @@ spec:
 		}},
 	}, http.StatusCreated, &riskyTpl)
 
-	writeFixture(t, db, `INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
-		VALUES('w05-risk-root','platform',NULL,'script_risk_patterns','脚本高危规则','true','true',1),
-		      ('w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
-		      ('w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`)
+	writeFixture(t, db, `INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,ext_value1,order_num)
+		VALUES($1,'w05-risk-root','platform',NULL,'script_risk_patterns','脚本高危规则','true','true',1),
+		      ($1,'w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
+		      ($1,'w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`, h.EnvID)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action matching compiled script content blocked at admission (422).
 	stRiskHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
@@ -763,17 +664,21 @@ spec:
 	}
 	writeFixture(t, db, `DELETE FROM config_dictionaries WHERE id IN ('w05-risk-root','w05-risk-rule-1','w05-risk-rule-2')`)
 
-	// 3C-4. Tampered ops_scripts content/sha256 mismatch fails closed in dispatchKernelHostScript with zero ops_job_targets.
-	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1`, baseScript.ID)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
-	var tamperScriptStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, http.StatusAccepted, &tamperScriptStack)
-	tamperScriptFinal := w05WaitStack(t, h, base, tamperScriptStack.ID, 10*time.Second)
-	if tamperScriptFinal.Status != execution.StatusFailed {
-		t.Fatalf("tampered ops_scripts digest expected failed, got %s", tamperScriptFinal.Status)
+	// 脚本内容与登记摘要不符时，创建堆栈和派发已生成的计划都须拒绝。
+	frozen, err := json.Marshal(stepMap{"scriptId": baseScript.ID, "scriptName": baseScript.Name, "scriptType": baseScript.Type,
+		"scriptDigest": baseScript.Digest, "executeUser": execUser, "hosts": []string{node2}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if raw, _ := json.Marshal(tamperScriptFinal); !strings.Contains(string(raw), "摘要不一致") {
-		t.Fatalf("tampered ops_scripts expected digest mismatch error, got %s", raw)
+	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1 AND environment_id=$2`, baseScript.ID, h.EnvID)
+	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
+	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, "steps[0].config.scriptDigest")
+	executor, ok := h.Server.Execution.Registry.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	if _, err := executor.Dispatch(t.Context(), execution.DispatchRequest{EnvID: h.EnvID, TargetKey: node2, StepInput: frozen}); err == nil || !strings.Contains(err.Error(), "摘要已变化") {
+		t.Fatal("stale execution did not recheck the registered content", err)
 	}
 	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
 		t.Fatal("tampered ops_scripts dispatched ops_job_targets")

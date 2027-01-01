@@ -1,4 +1,4 @@
-// Package configupdate 是部署里“更新配置”这一步：把一批普通配置项改成新值，整批一起成功或失败。
+// Package configupdate 执行部署中的普通配置更新与环境参数登记，一批一起提交。
 package configupdate
 
 import (
@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
-	"github.com/lib/pq"
-
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
@@ -24,9 +25,10 @@ const (
 
 // Item 是模板步骤里写的一行：改哪个配置项、改成什么。
 type Item struct {
-	ItemID string `json:"itemId"`
-	Key    string `json:"key"`
-	Value  string `json:"value"`
+	Parameter string `json:"parameter,omitempty"`
+	ItemID    string `json:"itemId"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
 }
 
 // Row 多记一个建栈时的修订号，执行前配置项又改过就不再改。
@@ -36,6 +38,8 @@ type Row struct {
 }
 
 var (
+	ErrDifferent   = errors.New("同名环境参数已有不同值或受保护，请先核对参数配置")
+	ErrDuplicate   = errors.New("同一配置项只能写一行")
 	ErrUnavailable = errors.New("配置项已删除、改名或变成敏感项")
 	ErrConflict    = errors.New("配置项已经改过，请重新核对后建栈")
 	ErrPermission  = errors.New("原执行人的部署或配置写入权限已失效")
@@ -57,15 +61,32 @@ func Parse(input map[string]any, path string, fields *httpx.FieldErrors, resolve
 		row, at := &rows[i], fmt.Sprintf("%s[%d]", path, i)
 		raw, _ := json.Marshal(raws[i])
 		if httpx.StrictJSON(strings.NewReader(string(raw)), &row.Item) != nil {
-			bad.Add(at, "配置行只能有配置项编号、键和新值")
+			bad.Add(at, "请选择已有配置项和新值，或登记一个普通参数")
+			continue
+		}
+		obj, _ := raws[i].(map[string]any)
+		if _, register := obj["parameter"]; register || row.Parameter != "" {
+			key := configcenter.ParameterName(&bad, at+".parameter", row.Parameter)
+			value, ok := resolve(key)
+			switch {
+			case !register || len(obj) != 1 || key != row.Parameter || !ok:
+				bad.Add(at+".parameter", "登记行只能指定一个非敏感文本或开关参数")
+			case seen["env:"+key]:
+				bad.Add(at+".parameter", ErrDuplicate.Error())
+			case value != "" && (badValue(value) != "" || configcenter.Protected(value)):
+				bad.Add(at+".parameter", "请核对参数值，受保护的内容不能登记")
+			default:
+				row.Key, row.Value = key, value
+				seen["env:"+key] = true
+			}
 			continue
 		}
 		if strings.TrimSpace(row.ItemID) == "" || strings.TrimSpace(row.Key) == "" {
 			bad.Add(at+".itemId", "请选择配置项")
-		} else if seen[row.ItemID] {
+		} else if seen["id:"+row.ItemID] {
 			bad.Add(at+".itemId", "同一个配置项只能写一行")
 		}
-		seen[row.ItemID] = true
+		seen["id:"+row.ItemID] = true
 		if name, isRef := strings.CutPrefix(row.Value, "${"); isRef && strings.HasSuffix(name, "}") {
 			value, known := resolve(strings.TrimSuffix(name, "}"))
 			if !known {
@@ -104,56 +125,77 @@ func badValue(value string) string {
 	return ""
 }
 
-// Available 表示这个环境有没有能更新的配置项。
-func Available(ctx context.Context, db *sql.DB) (ready bool, err error) {
-	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM config_items WHERE NOT sensitive)`).Scan(&ready)
-	return ready, err
-}
-
-// current 读出这些配置项现在的键和修订号。敏感的当作不存在，lock 时锁到事务结束，等不到锁就报错。
-func current(ctx context.Context, q store.Queryer, rows []Row, lock bool) (map[string]Row, error) {
-	ids := make([]string, len(rows))
+// current 按配置编号或同名环境键读取，返回顺序与输入行一致。
+func current(ctx context.Context, q store.Queryer, env string, rows []Row, lock bool) ([]configcenter.Parameter, error) {
+	ids, keys := make(map[string]int), make(map[string]int)
 	for i, row := range rows {
-		ids[i] = row.ItemID
+		if row.Parameter != "" {
+			keys[row.Parameter] = i
+		} else {
+			ids[row.ItemID] = i
+		}
 	}
-	query := `SELECT id,key,revision FROM config_items WHERE id=ANY($1) AND NOT sensitive ORDER BY id`
-	if lock {
-		query += ` FOR UPDATE NOWAIT`
+	found, err := configcenter.ChangeTargets(ctx, q, env, slices.Collect(maps.Keys(ids)), slices.Collect(maps.Keys(keys)), lock)
+	if err != nil {
+		return nil, err
 	}
-	found, err := store.Rows(ctx, q, func(row *sql.Rows, r *Row) error { return row.Scan(&r.ItemID, &r.Key, &r.Revision) }, query, pq.Array(ids))
-	out := make(map[string]Row, len(found))
-	for _, row := range found {
-		out[row.ItemID] = row
+	now := make([]configcenter.Parameter, len(rows))
+	for _, item := range found {
+		if i, ok := ids[item.ID]; ok {
+			now[i] = item
+		}
+		if i, ok := keys[item.Key]; ok && item.LabelID == "" && item.Service == "" {
+			now[i] = item
+		}
 	}
-	return out, err
+	return now, nil
 }
 
-// verify 对照现状核对每一行，一行一个结果，没问题的是 nil。
-func verify(rows []Row, now map[string]Row) []error {
+// verify 对照建栈时的目标。登记只补缺，同值不重复写入。
+func verify(rows []Row, now []configcenter.Parameter) []error {
 	out := make([]error, len(rows))
+	seen := map[string]bool{}
 	for i, row := range rows {
-		item, ok := now[row.ItemID]
-		if !ok || item.Key != row.Key {
+		item := now[i]
+		switch {
+		case item.ID != "" && seen[item.ID]:
+			out[i] = ErrDuplicate
+		case row.Parameter != "" && item.ID != "" && (item.Protected || row.Value != "" && item.Value != row.Value):
+			out[i] = ErrDifferent
+		case row.Parameter == "" && (item.ID == "" || item.Key != row.Key || item.Protected):
 			out[i] = ErrUnavailable
-		} else if row.Revision != 0 && row.Revision != item.Revision {
+		case row.Revision != 0 && (row.Revision != item.Revision || row.ItemID != item.ID):
 			out[i] = ErrConflict
 		}
+		seen[item.ID] = true
 	}
 	return out
 }
 
-// Check 核对配置项还在、没改名，并把现在的修订号记到每一行。
-func Check(ctx context.Context, db *sql.DB, rows []Row, path string, fields *httpx.FieldErrors) error {
-	now, err := current(ctx, db, rows, false)
+// 同一部署中每个配置只能由一个步骤写入。组合模板按成员共享登记表。
+func Check(ctx context.Context, db *sql.DB, env string, rows []Row, path string, fields *httpx.FieldErrors, claimed map[string]bool) error {
+	now, err := current(ctx, db, env, rows, false)
 	if err != nil {
 		return err
 	}
 	for i, problem := range verify(rows, now) {
+		target := "id:" + now[i].ID
+		if now[i].ID == "" {
+			target = "env:" + rows[i].Parameter
+		}
+		if problem == nil && claimed[target] {
+			problem = ErrDuplicate
+		}
 		if problem != nil {
-			fields.Add(fmt.Sprintf("%s[%d].itemId", path, i), problem.Error())
+			field := "itemId"
+			if rows[i].Parameter != "" {
+				field = "parameter"
+			}
+			fields.Add(fmt.Sprintf("%s[%d].%s", path, i, field), problem.Error())
 			continue
 		}
-		rows[i].Revision = now[rows[i].ItemID].Revision
+		claimed[target] = true
+		rows[i].ItemID, rows[i].Revision = now[i].ID, now[i].Revision
 	}
 	return nil
 }

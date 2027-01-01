@@ -5,8 +5,7 @@ import "testing"
 // 执行记录的列表里就写出为什么失败：取第一个出错目标，没有目标报错的用整次执行的说明；成功的不写。
 func TestExecutionListFailureReasonPostgres(t *testing.T) {
 	s, h, admin, _ := enrollmentFixture(t)
-	db := mainEnvDB(t, s)
-	if _, err := db.Exec(`INSERT INTO exec_runs(id,environment_id,kind,parent_run_id,name,status,error_message,created_at) VALUES
+	if _, err := s.DB.Exec(`INSERT INTO exec_runs(id,environment_id,kind,parent_run_id,name,status,error_message,created_at) VALUES
  ('script','main','operation','','脚本','failed','第 2 步失败','2026-12-01T10:00:00Z'),
  ('refused','main','operation','','拒绝','failed','执行账号不存在','2026-12-01T09:00:00Z'),
  ('fine','main','operation','','正常','succeeded','','2026-12-01T08:00:00Z');

@@ -31,7 +31,7 @@ type dispatchWork struct {
 
 func prepareDispatch(run *Run, st *Step, tgt *Target, exec StepExecutor) dispatchWork {
 	req := DispatchRequest{
-		EnvID: run.EnvID, RunID: run.ID, StepID: st.ID, StepKey: st.StepKey,
+		RunKind: run.Kind, EnvID: run.EnvID, RunID: run.ID, StepID: st.ID, StepKey: st.StepKey,
 		TargetID: tgt.ID, TargetKind: tgt.TargetKind, TargetKey: tgt.TargetKey,
 		Actor: run.Actor, AttemptNo: tgt.AttemptCount + 1, StepInput: st.Input,
 	}

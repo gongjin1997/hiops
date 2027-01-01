@@ -1,42 +1,30 @@
-import { useIntent } from '../../intent'
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 // 编排流程（页面设计「编排流程」，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@/lib/router'
 
-import type { WorkflowTemplateSummary, WorkflowRevisionOption } from '@/api/schema'
-import { readWorkflowRevision, useRevisionOptions, useWorkflowRevision } from '../revisions'
+import type { WorkflowTemplateSummary } from '@/api/schema'
+import { readWorkflowRevision, useWorkflowRevision } from '../revisions'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { useQueryClient } from '@tanstack/react-query'
-import { useMe, useNavigation, usePermissions } from '@/lib/auth'
+import { useMe, useNavigation } from '@/lib/auth'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { useEnvironments } from '@/lib/env'
-import { context, current, reason, resolveProject, type Session } from '../flowProjects/lookup'
-import { ProjectSelect } from '../flowProjects/ProjectSelect'
+import { context, current, type Session } from '../workflowSession'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
-import { WorkflowSteps } from '../WorkflowSteps'
-import {
-  blank,
-  graphOK,
-  issue as releaseIssue,
-  recheck,
-  sameSteps,
-  type Bindings,
-} from '../deploySteps/model'
-import { ScheduleBindings } from '../deploySteps/ScheduleBindings'
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { StartWorkflow } from '../StartWorkflow'
+import { WorkflowSteps, RevisionNotice } from '../WorkflowSteps'
+import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from '../deploySteps/model'
+import { useRequiredEnvId } from '@/lib/env'
 import { useCursorPager, useDisplayedPage, useListState, localPage } from '@/lib/list'
-import { errorText, useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
+import { workflowRunHref } from '@/lib/executions/links'
 import { compact } from '@/lib/utils'
 import {
   releaseKeys,
   saveWorkflowTemplate,
-  startWorkflowRun,
   useWorkflows,
   useWorkflowRunPage,
   type FlowNode,
@@ -61,75 +49,15 @@ import {
   Notice,
   PaneSection,
   Person,
-  RemoteSelect,
   RowActions,
   Select,
   Status,
   Time,
   TIME_WIDTH,
   toast,
-  useConfirm,
 } from '@/kit'
 
 const W = msg.release.workflows
-
-function RevisionPick({
-  session,
-  row,
-  deploy,
-  disabled,
-  onChange,
-}: {
-  session: Session
-  row: WorkflowTemplateSummary
-  deploy?: boolean
-  disabled?: boolean
-  onChange: (revision: number) => void
-}) {
-  const options = useRevisionOptions(session, { template: row.id, deploy })
-  const [value, setValue] = useState(deploy ? row.deployRevision! : row.revision)
-  const key = row.id + ':' + value
-  return (
-    <Field label={W.selectRevision}>
-      <RemoteSelect<WorkflowRevisionOption>
-        {...options}
-        aria-label={W.selectRevision}
-        placeholder={W.searchRevision}
-        disabled={disabled}
-        value={key}
-        labels={{
-          [key]:
-            value === row.revision ? W.revisionOption(value, row.stepCount, true) : 'v' + value,
-        }}
-        itemLabel={(item) =>
-          W.revisionOption(item.revision, item.stepCount, item.revision === row.revision)
-        }
-        onChange={(_, item) => {
-          if (!item || item.template !== row.id || value === item.revision) return
-          setValue(item.revision)
-          onChange(item.revision)
-        }}
-      />
-    </Field>
-  )
-}
-
-function RevisionNotice({ query }: { query: ReturnType<typeof useWorkflowRevision> }) {
-  return query.isFetching ? (
-    <Hint>{msg.common.loading}</Hint>
-  ) : (
-    <Notice
-      type="error"
-      action={
-        <Button variant="outline" onClick={() => void query.refetch()}>
-          {msg.common.retry}
-        </Button>
-      }
-    >
-      {W.revisionFailed}
-    </Notice>
-  )
-}
 
 export function WorkflowsPage() {
   const env = useRequiredEnvId()
@@ -156,14 +84,13 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
   const page = useDisplayedPage(scope, current, query.isFetching && !query.error)
   const pager = useCursorPager({ before: before ?? '', setBefore }, current?.nextCursor)
   const stale = !current
-  const runHref = (id: string) => envHref(env, `apps/workflows/runs/${enc(id)}`)
   const runCols: Column<FlowRunRow>[] = [
     {
       key: 'at',
       title: W.runCols.createdAt,
       width: TIME_WIDTH,
       render: (_, r) => (
-        <NameLink disabled={stale} to={runHref(r.id)}>
+        <NameLink disabled={stale} to={workflowRunHref(env, r.id)}>
           <Time value={r.createdAt} />
         </NameLink>
       ),
@@ -183,7 +110,7 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
     {
       key: 'own',
       title: W.runCols.owner,
-      render: (_, r) => <Person name={formatActorName(r.owner)} />,
+      render: (_, r) => <Person name={r.owner} />,
     },
     {
       key: 'dur',
@@ -219,16 +146,11 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
 
 function Workspace({ session }: { session: Session }) {
   const { env } = session
+  const panelHeader = useSectionPanel(env, 'apps.workflows', 'workflows')
   const client = useQueryClient()
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
-  const navigate = useNavigate()
-  const perms = usePermissions(env)
-  const confirm = useConfirm()
   const list = useListState()
 
-  const canWrite = perms.has('flow.workflow:write')
-  const canExec = perms.has('flow.workflow:execute')
+  const { write: canWrite, execute: canExec } = session
 
   const query = useWorkflows(env, session.key)
   const [issue, setIssue] = useState<{ index?: number; text: string }>()
@@ -270,11 +192,6 @@ function Workspace({ session }: { session: Session }) {
                 panel.current.querySelector<HTMLElement>(`[data-deploy="${idx}"]`) ??
                 stepFallback ??
                 undefined
-            } else if (sub === 'deliveryProjectId') {
-              container =
-                panel.current.querySelector<HTMLElement>(`[data-project="${idx}"]`) ??
-                stepFallback ??
-                undefined
             } else if (sub) {
               container =
                 Array.from(
@@ -302,13 +219,7 @@ function Workspace({ session }: { session: Session }) {
     }
     if (issue?.index !== undefined) {
       panel.current
-        .querySelector<HTMLInputElement>(
-          '[data-project="' +
-            issue.index +
-            '"] input, [data-deploy="' +
-            issue.index +
-            '"] input:not(:disabled)',
-        )
+        .querySelector<HTMLInputElement>(`[data-deploy="${issue.index}"] input:not(:disabled)`)
         ?.focus()
     }
   }, [issue, serverErrors, busy])
@@ -324,38 +235,6 @@ function Workspace({ session }: { session: Session }) {
   const nextStepUid = useRef(1)
   const [stepUids, setStepUids] = useState<number[]>([])
 
-  const intent = useIntent()
-  const startRun = useAction(
-    ({
-      template,
-      revision,
-      confirmEnvironment,
-      bindings,
-    }: {
-      template: string
-      revision: number
-      confirmEnvironment?: string
-      bindings?: Bindings
-    }) => {
-      const body = {
-        template,
-        revision,
-        confirmEnvironment,
-        ...(bindings && Object.keys(bindings).length ? { bindings } : {}),
-      }
-      return startWorkflowRun(env, body, intent.key(env, body))
-    },
-    {
-      invalidate: [releaseKeys.workflows(env)],
-      errorToast: false,
-      success: W.started,
-      onSuccess: (res) => {
-        intent.reset()
-        navigate(envHref(env, `apps/workflows/runs/${enc(res.id)}`))
-      },
-    },
-  )
-
   const filteredTemplates = useMemo(() => {
     const kw = list.q.trim().toLowerCase()
     return (query.data?.templates ?? []).filter((t) => !kw || t.name.toLowerCase().includes(kw))
@@ -367,41 +246,7 @@ function Workspace({ session }: { session: Session }) {
   )
   const [runsOf, setRunsOf] = useState<WorkflowTemplateSummary | null>(null)
   const historyRevision = useWorkflowRevision(session, runsOf?.id, runsOf?.revision)
-  // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
-  const [boundOf, setBoundOf] = useState<{ row: WorkflowTemplateSummary; revision: number } | null>(
-    null,
-  )
-  const revision = useWorkflowRevision(session, boundOf?.row.id, boundOf?.revision)
-  const selected =
-    !revision.error &&
-    !revision.isFetching &&
-    revision.data?.spec.steps.some((step) => step.kind === 'deploy')
-      ? revision.data
-      : undefined
-  const [bound, setBound] = useState<Bindings>({})
-  const submitBound = () => {
-    if (
-      !boundOf ||
-      !selected ||
-      selected.id !== boundOf.row.id ||
-      selected.revision !== boundOf.revision ||
-      startRun.isPending ||
-      !current(client, session)
-    )
-      return
-    const run = { template: selected.id, revision: selected.revision, bindings: bound }
-    if (prod.isProd) {
-      void confirm({
-        title: W.startTitle(boundOf.row.name, boundOf.revision),
-        content: W.prodStartBody,
-        okText: W.startConfirm,
-        ...prod.confirmProps,
-        onOk: () => startRun.mutateAsync({ ...run, confirmEnvironment: prod.confirmEnvironment }),
-      })
-      return
-    }
-    void startRun.mutateAsync(run).catch(() => undefined)
-  }
+  const [starting, setStarting] = useState<WorkflowTemplateSummary>()
   const hasCycle = useMemo(() => hasDependencyCycle(steps, (s) => s.after), [steps])
 
   const clearValidation = () => {
@@ -498,13 +343,6 @@ function Workspace({ session }: { session: Session }) {
       }
       deployments.push({ release: step.release })
     }
-    const missing = steps.findIndex(
-      (st) => st.kind === 'delivery_plan' && (!session.read || !st.deliveryProjectId),
-    )
-    if (missing >= 0) {
-      setIssue({ index: missing, text: session.read ? W.needDeliveryProject : M.denied })
-      return
-    }
     if (hasCycle) {
       void toast.error(W.cycleError)
       return
@@ -515,24 +353,6 @@ function Workspace({ session }: { session: Session }) {
     setBusy(true)
     let sent = false
     try {
-      const verified = new Set<string>()
-      for (const [index, step] of steps.entries()) {
-        if (
-          step.kind !== 'delivery_plan' ||
-          !step.deliveryProjectId ||
-          verified.has(step.deliveryProjectId)
-        )
-          continue
-        try {
-          await resolveProject(env, step.deliveryProjectId, c.signal)
-        } catch (e) {
-          if (valid()) setIssue({ index, text: reason(e) })
-          return
-        }
-        if (!valid()) return
-        verified.add(step.deliveryProjectId)
-      }
-      if (!valid()) return
       if (deployments.length) {
         const reason = await recheck(env, deployments, c.signal)
         if (!valid()) return
@@ -643,7 +463,7 @@ function Workspace({ session }: { session: Session }) {
         return run ? (
           <span className="inline-flex items-center gap-2">
             <Status domain="workflowRun" value={run.state} />
-            <NameLink to={envHref(env, `apps/workflows/runs/${enc(run.id)}`)}>
+            <NameLink to={workflowRunHref(env, run.id)}>
               <Time value={run.createdAt} />
             </NameLink>
           </span>
@@ -671,50 +491,7 @@ function Workspace({ session }: { session: Session }) {
                 ? {
                     key: 'run',
                     label: W.startRun,
-                    onClick: () => {
-                      let pickedRevision = r.revision
-                      const content =
-                        r.revision > 1 ? (
-                          <div className="flex flex-col gap-3">
-                            {prod.isProd && <div>{W.prodStartBody}</div>}
-                            <RevisionPick
-                              session={session}
-                              row={r}
-                              onChange={(rev) => {
-                                pickedRevision = rev
-                              }}
-                            />
-                          </div>
-                        ) : prod.isProd ? (
-                          W.prodStartBody
-                        ) : undefined
-                      void confirm({
-                        title:
-                          r.revision > 1
-                            ? W.startChooseTitle(r.name)
-                            : W.startTitle(r.name, r.revision),
-                        content,
-                        okText: W.startConfirm,
-                        ...prod.confirmProps,
-                        onOk: () =>
-                          startRun.mutateAsync({
-                            template: r.id,
-                            revision: pickedRevision,
-                            confirmEnvironment: prod.confirmEnvironment,
-                          }),
-                      })
-                    },
-                  }
-                : false,
-              canExec && session.deploy && r.deployRevision
-                ? {
-                    key: 'bound',
-                    label: W.startBound,
-                    onClick: () => {
-                      setBound({})
-                      startRun.reset()
-                      setBoundOf({ row: r, revision: r.deployRevision! })
-                    },
+                    onClick: () => setStarting(r),
                   }
                 : false,
               canWrite
@@ -755,58 +532,12 @@ function Workspace({ session }: { session: Session }) {
 
   return (
     <>
-      <FormDrawer
-        open={boundOf !== null}
-        dirty={Object.keys(bound).length > 0}
-        size={720}
-        title={boundOf ? W.startBoundTitle(boundOf.row.name, boundOf.revision) : ''}
-        submitText={W.startConfirm}
-        submitting={startRun.isPending}
-        submitDisabled={!selected}
-        error={
-          startRun.error && !(isApiError(startRun.error) && startRun.error.fieldErrors.length)
-            ? errorText(startRun.error)
-            : undefined
-        }
-        onClose={() => {
-          if (!startRun.isPending) setBoundOf(null)
-        }}
-        onSubmit={submitBound}
-      >
-        <div className="flex flex-col gap-4">
-          {boundOf && boundOf.row.deployRevision! > 1 && (
-            <RevisionPick
-              session={session}
-              row={boundOf.row}
-              deploy
-              disabled={startRun.isPending}
-              onChange={(revision) => {
-                setBound({})
-                startRun.reset()
-                setBoundOf({ row: boundOf.row, revision })
-              }}
-            />
-          )}
-          <Hint>{W.startBoundHint}</Hint>
-          {boundOf && !selected && <RevisionNotice query={revision} />}
-          {selected && (
-            <ScheduleBindings
-              anyTemplate
-              session={session}
-              template={selected}
-              busy={startRun.isPending}
-              errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
-              value={bound}
-              update={(next) => {
-                setBound(next)
-                startRun.reset()
-              }}
-            />
-          )}
-        </div>
-      </FormDrawer>
+      {starting && canExec && (
+        <StartWorkflow row={starting} session={session} close={() => setStarting(undefined)} />
+      )}
       <DataTable<WorkflowTemplateSummary>
         id="deploy.workflows"
+        panel={panelHeader}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: W.search },
           filtered: list.filtered,
@@ -954,25 +685,17 @@ function Workspace({ session }: { session: Session }) {
                                       ...x,
                                       kind,
                                       release: kind === 'deploy' ? blank() : undefined,
-                                      deliveryProjectId: undefined,
                                     }
                                   : x,
                               ),
                             )
                           }}
-                          options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map(
+                          options={(['checkpoint', 'wait_acceptance', 'deploy'] as const).map(
                             (k) => ({
                               value: k,
                               label: W.stepKinds[k],
-                              disabled:
-                                (k === 'delivery_plan' && !session.read) ||
-                                (k === 'deploy' && !session.deploy),
-                              title:
-                                k === 'delivery_plan' && !session.read
-                                  ? M.denied
-                                  : k === 'deploy' && !session.deploy
-                                    ? D.denied
-                                    : undefined,
+                              disabled: k === 'deploy' && !session.deploy,
+                              title: k === 'deploy' && !session.deploy ? D.denied : undefined,
                             }),
                           )}
                         />
@@ -997,23 +720,7 @@ function Workspace({ session }: { session: Session }) {
                       />
                     </div>
                   )}
-                  {drawer && st.kind === 'delivery_plan' && (
-                    <ProjectSelect
-                      session={session}
-                      id={st.deliveryProjectId}
-                      index={idx}
-                      error={
-                        stepFieldError(idx, 'deliveryProjectId') ??
-                        (issue?.index === idx ? issue.text : undefined)
-                      }
-                      change={(id) => {
-                        clearValidation()
-                        setSteps((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
-                        )
-                      }}
-                    />
-                  )}
+                  {st.kind === 'wait_acceptance' && <Hint>{W.acceptanceHint}</Hint>}
                   <Field
                     data-step={String(idx)}
                     data-field="after"

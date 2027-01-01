@@ -79,7 +79,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, n *CMDBTopologyNode) error { return n.scan(row) },
-		`SELECT `+columns+` FROM cmdb_topology_nodes ORDER BY name,id`)
+		`SELECT `+columns+` FROM cmdb_topology_nodes WHERE environment_id=$1 ORDER BY name,id`, scope.Env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -98,12 +98,12 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 		if err := in.check(); err != nil {
 			return err
 		}
-		if err := in.checkParent(ctx, tx, scope.ID); err != nil {
+		if err := in.checkParent(ctx, tx, scope.Env, scope.ID); err != nil {
 			return err
 		}
 		if !scope.Creating {
 			var current time.Time
-			if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, scope.ID).Scan(&current); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM cmdb_topology_nodes WHERE environment_id=$1 AND id=$2 FOR UPDATE`, scope.Env, scope.ID).Scan(&current); err != nil {
 				return err
 			}
 			if in.ExpectedUpdatedAt.IsZero() {
@@ -113,13 +113,13 @@ func (a API) save(w http.ResponseWriter, r *http.Request) {
 				return httpx.ReleaseConflict("业务节点已被修改，请刷新后重新编辑")
 			}
 		}
-		statement := `UPDATE cmdb_topology_nodes SET parent_id=nullif($2,''),level=$3,name=$4,description=$5,
- updated_by=$6,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1 RETURNING ` + columns
+		statement := `UPDATE cmdb_topology_nodes SET parent_id=nullif($3,''),level=$4,name=$5,description=$6,
+ updated_by=$7,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE environment_id=$1 AND id=$2 RETURNING ` + columns
 		if scope.Creating {
-			statement = `INSERT INTO cmdb_topology_nodes(id,parent_id,level,name,description,updated_by)
- VALUES($1,nullif($2,''),$3,$4,$5,$6) RETURNING ` + columns
+			statement = `INSERT INTO cmdb_topology_nodes(environment_id,id,parent_id,level,name,description,updated_by)
+ VALUES($1,$2,nullif($3,''),$4,$5,$6,$7) RETURNING ` + columns
 		}
-		err := node.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.ParentID, in.Level, in.Name, in.Description, scope.Actor.ID))
+		err := node.scan(tx.QueryRowContext(ctx, statement, scope.Env, scope.ID, in.ParentID, in.Level, in.Name, in.Description, scope.Actor.ID))
 		var p *pq.Error
 		if errors.As(err, &p) && p.Constraint == "cmdb_topology_nodes_name" {
 			return httpx.OneField("name", "同一个上级下已有这个名称")
@@ -143,15 +143,15 @@ func (in *CMDBTopologyNodeInput) check() error {
 }
 
 // checkParent 检查上级存在，并且不是自己或自己的下级。
-func (in *CMDBTopologyNodeInput) checkParent(ctx context.Context, tx *sql.Tx, id string) error {
+func (in *CMDBTopologyNodeInput) checkParent(ctx context.Context, tx *sql.Tx, env, id string) error {
 	if in.ParentID == "" {
 		return nil
 	}
 	// 移动节点要排队：两个人同时把 A 放到 B 下、B 放到 A 下，各看各的都没有错。
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE cmdb_topology_nodes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	if err := store.LockCatalog(ctx, tx, env, "topology"); err != nil {
 		return err
 	}
-	tree, err := Load(ctx, tx)
+	tree, err := Load(ctx, tx, env)
 	if err != nil {
 		return err
 	}
@@ -164,17 +164,17 @@ func (in *CMDBTopologyNodeInput) checkParent(ctx context.Context, tx *sql.Tx, id
 	return nil
 }
 
-func checkDelete(ctx context.Context, tx *sql.Tx, _, id string, _ map[string]any) error {
+func checkDelete(ctx context.Context, tx *sql.Tx, env, id string, _ map[string]any) error {
 	// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
 	var name string
-	if err := tx.QueryRowContext(ctx, `SELECT name FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, id).Scan(&name); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM cmdb_topology_nodes WHERE environment_id=$1 AND id=$2 FOR UPDATE`, env, id).Scan(&name); err != nil {
 		return err
 	}
 	var children, hosts, rules, groups int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_topology_nodes WHERE parent_id=$1),
- (SELECT count(*) FROM cmdb_hosts WHERE topology_node_id=$1 AND deleted_at IS NULL),
- (SELECT count(*) FROM cmdb_region_rules WHERE topology_node_id=$1),
- (SELECT count(*) FROM cmdb_dynamic_groups WHERE conditions @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$1::text)))`, id).
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_topology_nodes WHERE environment_id=$1 AND parent_id=$2),
+ (SELECT count(*) FROM cmdb_hosts WHERE environment_id=$1 AND topology_node_id=$2 AND deleted_at IS NULL),
+ (SELECT count(*) FROM cmdb_region_rules WHERE environment_id=$1 AND topology_node_id=$2),
+ (SELECT count(*) FROM cmdb_dynamic_groups WHERE environment_id=$1 AND conditions @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$2::text)))`, env, id).
 		Scan(&children, &hosts, &rules, &groups); err != nil {
 		return err
 	}

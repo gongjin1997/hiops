@@ -17,7 +17,7 @@ import (
 	"hiops/internal/store"
 )
 
-const previewRoot = "/environments/{environment}/k8s/manifests/{service}/preview"
+const previewRoot = "/environments/{environment}/k8s/manifests/{product}/{service}/preview"
 
 func previewCatalogOperation(search string) openapi.OperationOverride {
 	return openapi.OperationOverride{
@@ -57,7 +57,11 @@ func previewBadQuery(w http.ResponseWriter, field string) {
 }
 
 func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, route string) (previewQuery, bool) {
-	q := previewQuery{env: r.PathValue("environment"), service: r.PathValue("service")}
+	q := previewQuery{env: r.PathValue("environment"), product: r.PathValue("product"), service: r.PathValue("service")}
+	if !catalogText(q.product) {
+		previewBadQuery(w, "product")
+		return q, false
+	}
 	if !catalogText(q.service) {
 		previewBadQuery(w, "service")
 		return q, false
@@ -83,7 +87,7 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		return q, false
 	}
 	q.search, q.limit = pg.Query, pg.Limit
-	scope := []string{route, actor.SubjectType, actor.ID, q.env, q.service, q.revision, q.search}
+	scope := []string{route, actor.SubjectType, actor.ID, q.env, q.product, q.service, q.revision, q.search}
 	if q.version != "" {
 		scope = append(scope, q.version)
 	}
@@ -130,18 +134,12 @@ func (q previewQuery) authorize(ctx context.Context, tx *sql.Tx, actor httpx.Act
 // The source itself need not have this service or appear on the requested page.
 const previewVersionScope = `v.status='ready' AND v.product<>'' AND v.product=btrim(v.product) AND v.product !~ '[[:cntrl:]]'`
 
-func (q *previewQuery) revisionProduct(ctx context.Context, tx *sql.Tx) error {
-	var source string
-	err := tx.QueryRowContext(ctx, `SELECT source_version_id FROM delivery_k8s_manifest_revisions
- WHERE environment_id=$1 AND service_name=$2 AND id=$3 AND status IN ($4,$5)
- AND EXISTS(SELECT FROM env_environments WHERE id=$1)`, q.env, q.service, q.revision, RevisionStatusActive, RevisionStatusSuperseded).Scan(&source)
-	if err != nil || source == "" {
-		return err
-	}
-	if !catalogText(source) {
-		return sql.ErrNoRows
-	}
-	return tx.QueryRowContext(ctx, `SELECT v.product FROM delivery_product_versions v WHERE v.id=$1 AND `+previewVersionScope, source).Scan(&q.product)
+func (q previewQuery) checkRevision(ctx context.Context, tx *sql.Tx) error {
+	var present int
+	return tx.QueryRowContext(ctx, `SELECT 1 FROM delivery_k8s_manifest_revisions r
+ JOIN delivery_product_versions v ON v.id=r.source_version_id AND v.product=r.product
+ WHERE r.environment_id=$1 AND r.product=$2 AND r.service_name=$3 AND r.id=$4 AND r.status IN ('active','superseded')
+ AND EXISTS(SELECT FROM env_environments WHERE id=$1) AND `+previewVersionScope, q.env, q.product, q.service, q.revision).Scan(&present)
 }
 
 type previewPage func(context.Context, *sql.Tx, previewQuery) (any, error)
@@ -180,7 +178,7 @@ func (a API) readPreviewCatalog(ctx context.Context, actor httpx.Actor, q previe
 	if err = q.authorize(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	if err = q.revisionProduct(ctx, tx); err != nil {
+	if err = q.checkRevision(ctx, tx); err != nil {
 		return nil, err
 	}
 	return page(ctx, tx, q)

@@ -6,7 +6,6 @@ import { ClipboardPaste } from 'lucide-react'
 import type { ConfigItem, ConfigLabel, ConfigLabelInput } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import {
@@ -141,7 +140,7 @@ export function ConfigCenterPage() {
       title: T.items.cols.updatedBy,
       width: 116,
       showFrom: 900,
-      render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
+      render: (_, r) => <Person name={r.updatedBy} />,
     },
     {
       key: 'updatedAt',

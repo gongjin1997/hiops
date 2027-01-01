@@ -1,3 +1,4 @@
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台（页面设计「工程详情」，分阶段流程模式）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from 'react'
@@ -7,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ActionRequest } from '@/api/schema'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { statusOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { StepTree } from '@/domain/StepTree/StepTree'
@@ -24,8 +26,9 @@ import { enc } from '@/lib/request/client'
 import { openStream } from '@/lib/request/stream'
 import { deliveryKeys, executeProjectAction, useProject } from '../api'
 import { useProjectAction } from '../projectActions'
-import { useProjectScope, outsideDependencies, selectionMatches } from '../projectScope'
+import { useProjectScope, selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
+import { DependencyNotice } from '../sections/ServiceScope'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
 import {
@@ -106,9 +109,12 @@ function ProjectWorkspace({
   const perms = usePermissions(env)
   const confirm = useConfirm()
 
+  // 明确浏览某一步时保留链接。生成计划或执行后重新跟随服务端的当前步骤。
+  function followProject() {
+    if (step) navigate(envHref(env, `delivery/projects/${enc(id)}`), { replace: true })
+  }
   const canWrite = perms.has('delivery.project:write')
   const canExec = perms.has('delivery.project:execute')
-  const canRegisterScript = perms.has('ops.script:write')
 
   const query = useProject(env, id, item)
   const project = query.data
@@ -162,7 +168,11 @@ function ProjectWorkspace({
       return executeProjectAction(env, id, action, body)
     },
     {
-      invalidate: [deliveryKeys.projects(env), deliveryKeys.prechecks(env, id)],
+      invalidate: [
+        deliveryKeys.projects(env),
+        deliveryKeys.prechecks(env, id),
+        ...manifestInvalidations(env),
+      ],
       errorToast: false,
       onSuccess: () => setChoice(null),
     },
@@ -179,40 +189,43 @@ function ProjectWorkspace({
   const requested = step === 'precheck' && search.has('precheckId')
   const version = requested ? search.get('versionId') : undefined
   const activeNode =
-    tree.byKey.get(step ?? '') ??
-    (requested ? tree.byKey.get('prepare') : undefined) ??
-    tree.byKey.get(project?.currentStep ?? '') ??
-    tree.byKey.get(tree.leaves[0] ?? '')
-  const activeKey = activeNode?.key ?? 'scene_confirm'
+    tree.destinations.get(step ?? '') ??
+    tree.destinations.get(project?.currentStep ?? '') ??
+    tree.destinations.get(tree.leaves[0] ?? '')
+  const activeKey = activeNode?.key ?? ''
   const neighbors = tree.neighbors(activeKey)
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
-  // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
+  // 目录中移除的服务只作提示，不参加范围比较。
   const rows = useMemo(
     () => (project ? planRows(project).filter((row) => !row.missingService) : []),
     [project],
   )
-  const dependencies = useMemo(() => outsideDependencies(rows), [rows])
   const outsideSelection =
     !!project?.selectedServices?.length &&
     !!project.planDigest &&
     ['deploy', 'upgrade', 'scaleOut'].includes(project.scenario) &&
     !selectionMatches(project.selectedServices, [...new Set(rows.map((r) => r.serviceName))])
   const canRun =
+    !project?.needsReplan &&
     !scope.blocked &&
     !outsideSelection &&
-    !dependencies.length &&
     canExec &&
     !!project &&
     !checks?.missing.length &&
     !executionPlan(project).manualOnly
-  const canStart = canRun && projectAllows(project, 'start')
-  const canRetry = canRun && projectAllows(project, 'retry')
+  const dispatchAction = !canRun
+    ? null
+    : projectAllows(project, 'retry')
+      ? 'retry'
+      : projectAllows(project, 'start') && ['precheck', 'execute', 'deploy_run'].includes(activeKey)
+        ? 'start'
+        : null
   const requestedExecution = choice === 'expired' ? null : choice
   const changed =
     !!requestedExecution &&
     (requestedExecution.revision !== project?.executionRevision ||
       requestedExecution.confirmEnvironment !== prod.confirmEnvironment)
-  const permitted = requestedExecution?.action === 'start' ? canStart : canRetry
+  const permitted = !!dispatchAction && requestedExecution?.action === dispatchAction
   const active = !changed && permitted ? requestedExecution : null
   useEffect(() => {
     if (changed) setChoice('expired')
@@ -240,6 +253,32 @@ function ProjectWorkspace({
     act.isError && typeof act.variables !== 'string' && (!prod.isProd || !active)
       ? errorText(act.error)
       : undefined
+  const planEditable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
+  const replan = !planEditable && canExec && canWrite && projectAllows(project, 'replan')
+  const planning = activeKey === 'site_plan_params' || activeKey === 'scene_confirm'
+  const showPlan =
+    planEditable &&
+    (planning ||
+      project.needsReplan ||
+      outsideSelection ||
+      (activeKey === 'precheck' && !rows.length))
+  const dialing = project.scenario === 'dialingTest'
+  const canVerify =
+    canExec && projectAllows(project, 'verify') && activeKey === (dialing ? 'execute' : 'verify')
+  const startCheck = () => {
+    const request = { action: 'verify', expectedExecutionRevision: project.executionRevision }
+    if (!dialing || project.planFrozen || !prod.isProd) {
+      act.mutate(request)
+      return
+    }
+    void confirm({
+      title: DT.verifyTitle(project.name),
+      content: DT.verifyBody,
+      okText: DT.actions.verify,
+      ...prod.confirmProps,
+      onOk: () => act.mutateAsync({ ...request, confirmEnvironment: prod.confirmEnvironment }),
+    })
+  }
   const primaryActions = (
     <div className="flex flex-wrap items-center gap-2">
       {canExec && projectAllows(project, 'stop') && (
@@ -259,42 +298,42 @@ function ProjectWorkspace({
           {DT.actions.stop}
         </Button>
       )}
-      {canExec && canWrite && projectAllows(project, 'replan') && (
-        <Button
-          variant="outline"
-          loading={act.isPending}
-          disabled={scope.blocked}
-          onClick={() =>
-            void confirm({
-              title: DT.replanTitle(project.name),
-              content: DT.replanBody,
-              okText: DT.actions.replan,
-              warning: true,
-              onOk: () =>
-                act.mutateAsync({
-                  action: 'replan',
-                  expectedProjectUpdatedAt: project.updatedAt || undefined,
-                }),
-            })
-          }
-        >
-          {DT.actions.replan}
-        </Button>
-      )}
       {/* 步骤自己的提交动作送到这里：主按钮始终在最右 */}
       <span ref={setSlot} className="contents" />
-      {canRetry && (
-        <Button loading={act.isPending} onClick={() => openExecution('retry')}>
-          {DT.actions.retry}
+      {(showPlan || replan) && (
+        <Button
+          variant={replan || scope.draft || dispatchAction ? 'outline' : 'default'}
+          loading={scope.generating}
+          disabled={scope.blocked || act.isPending || (replan && !project.updatedAt)}
+          onClick={() => {
+            if (replan) {
+              void confirm({
+                title: DT.replanTitle(project.name),
+                content: DT.replanBody,
+                okText: DT.actions.replan,
+                warning: true,
+                onOk: () => scope.plan(followProject, true),
+              })
+            } else {
+              scope.plan(followProject)
+            }
+          }}
+        >
+          {replan ? DT.actions.replan : DT.actions.plan}
         </Button>
       )}
-      {canStart && (
+      {canVerify && (
         <Button
-          variant={canRetry ? 'outline' : 'default'}
+          variant={dispatchAction ? 'outline' : 'default'}
           loading={act.isPending}
-          onClick={() => openExecution('start')}
+          onClick={startCheck}
         >
-          {DT.actions.start}
+          {DT.actions.verify}
+        </Button>
+      )}
+      {dispatchAction && (
+        <Button loading={act.isPending} onClick={() => openExecution(dispatchAction)}>
+          {DT.actions[dispatchAction]}
         </Button>
       )}
     </div>
@@ -328,6 +367,9 @@ function ProjectWorkspace({
                     msg.common.empty
                   ),
                 },
+                ...(project.selectedServices?.length
+                  ? [{ label: DT.facts.scope, value: DT.facts.selected(project.selectedServices) }]
+                  : []),
                 ...(project.paramSnapshotId
                   ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }]
                   : []),
@@ -341,7 +383,7 @@ function ProjectWorkspace({
           </>
         }
       >
-        {/* 一个视图一个主按钮（DESIGN.md「步骤树」）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
+        {/* 一个视图一个主按钮（DESIGN.md「步骤树」）：工程级的“重试未完成项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
             工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
         <Panel
           variant="plain"
@@ -395,35 +437,32 @@ function ProjectWorkspace({
             {!readOnly && missing.length > 0 && (
               <Notice type="error">
                 {D.precheck.missingVersion(
-                  missing.map((it) => msg.common.withNote(it.serviceName, it.targetKey)),
+                  missing.map((it) =>
+                    msg.common.withNote(it.serviceName, formatTarget(it, it.serviceName)),
+                  ),
                 )}
               </Notice>
             )}
             {requested &&
               (projectReadOnly(project) ||
-                !['precheck', 'prepare'].includes(activeKey) ||
+                activeKey !== 'precheck' ||
                 !checks?.targets.some((target) => target.versionId === version)) && (
                 <Notice type="warning">{D.precheck.wrongRun}</Notice>
               )}
             {item !== undefined && activeKey !== 'deploy_run' && (
               <Notice type="warning">{D.run.itemGone}</Notice>
             )}
-            {activeKey !== 'scene_confirm' && scope.draft !== null && (
+            {!planning && scope.draft !== null && (
               <Notice type={scope.error ? 'error' : 'warning'}>
                 {scope.saving ? L.checking : L.returnToScene}
               </Notice>
             )}
-            {outsideSelection && !readOnly && <Notice type="error">{L.planChanged}</Notice>}
-            {dependencies.length > 0 && (
-              <Notice type="error" title={L.missingTitle}>
-                {dependencies.map(({ name, deps }) => (
-                  <div key={name}>
-                    {name} {L.requires} {deps.join(msg.common.listSep)}
-                  </div>
-                ))}
-                {!readOnly && <div>{L.missingHelp}</div>}
-              </Notice>
+            {(outsideSelection || project.needsReplan) && !readOnly && (
+              <Notice type="error">{L.planChanged}</Notice>
             )}
+            {!planning && project.outsideDependencies?.length ? (
+              <DependencyNotice checks={project.outsideDependencies} help={planEditable} />
+            ) : null}
             <StepActionSlot value={slot}>
               <ProjectStepBody
                 scope={scope}
@@ -434,8 +473,7 @@ function ProjectWorkspace({
                 requestedItem={activeKey === 'deploy_run' ? item : undefined}
                 canWrite={canWrite}
                 canExec={canExec}
-                canRegisterScript={canRegisterScript}
-                primaryFree={!canRetry && !canStart}
+                primaryFree={!dispatchAction && !showPlan}
               />
             </StepActionSlot>
           </div>
@@ -449,7 +487,11 @@ function ProjectWorkspace({
             prod={prod}
             error={formError}
             submitting={act.isPending}
-            onExecute={(payload) => (prod.isProd ? act.mutateAsync(payload) : act.mutate(payload))}
+            onExecute={(payload) =>
+              prod.isProd
+                ? act.mutateAsync(payload, { onSuccess: followProject })
+                : act.mutate(payload, { onSuccess: followProject })
+            }
             onClose={() => {
               setChoice(null)
               act.reset()

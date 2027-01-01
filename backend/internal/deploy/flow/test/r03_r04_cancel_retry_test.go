@@ -31,7 +31,7 @@ func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []st
 	}
 	payload := []byte("r04-payload")
 	artID := store.UID()
-	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
+	testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
@@ -71,21 +71,26 @@ func TestManualFlowBindingsUseTargetSetPostgres(t *testing.T) {
 		}
 		return result.ID
 	}
-	in.Bindings = map[string]flow.FlowScheduleBinding{"d1": {NodeIDs: []string{ids[1], ids[0]}}}
+	in.Bindings = map[string]flow.FlowStepBinding{"d1": {NodeIDs: []string{ids[1], ids[0]}}}
 	original := submit("two-nodes", in, 201)
-	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: ids}
+	in.Bindings["d1"] = flow.FlowStepBinding{NodeIDs: ids}
 	if again := submit("two-nodes", in, 200); again != original {
 		t.Fatal("different order created another workflow")
 	}
-	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: []string{" " + ids[0] + " ", ids[1], ids[0]}}
+	in.Bindings["d1"] = flow.FlowStepBinding{NodeIDs: []string{" " + ids[0] + " ", ids[1], ids[0]}}
 	if again := submit("two-nodes", in, 200); again != original {
 		t.Fatal("retried intent created another workflow")
 	}
-	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: ids[:1]}
+	in.Bindings["d1"] = flow.FlowStepBinding{NodeIDs: ids[:1]}
 	submit("two-nodes", in, 409)
-	in.Bindings["d1"] = flow.FlowScheduleBinding{}
+	in.Bindings["d1"] = flow.FlowStepBinding{}
 	submit("empty", in, 422)
-	in.Bindings = map[string]flow.FlowScheduleBinding{"missing": {NodeIDs: ids}}
+	project := "not-a-publish-input"
+	in.Bindings["d1"] = flow.FlowStepBinding{DeliveryProjectID: &project}
+	submit("wrong-kind", in, 422)
+	in.Bindings["d1"] = flow.FlowStepBinding{DeliveryProjectID: &project, NodeIDs: ids}
+	submit("mixed", in, 422)
+	in.Bindings = map[string]flow.FlowStepBinding{"missing": {NodeIDs: ids}}
 	submit("other-step", in, 422)
 	var count int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM flow_runs WHERE environment_id=$1 AND template=$2`, h.EnvID, in.Template).Scan(&count); err != nil || count != 1 {

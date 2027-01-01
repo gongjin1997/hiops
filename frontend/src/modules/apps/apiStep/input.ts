@@ -72,7 +72,7 @@ const pairs = (rows: unknown) =>
         Object.keys(r).every((k) => k === 'key' || k === 'value'),
     ))
 
-// 产品版本带来的模板没有逐项校验过。内容不合要求时不渲染编辑框，由调用方提示。
+// 内容不合要求时不渲染编辑框，由调用方提示。
 export function requestData(step: TemplateStep, component = false): RequestData | undefined {
   const v = step.config
   if (

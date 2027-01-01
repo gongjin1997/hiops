@@ -213,12 +213,10 @@ func TestGatewayManageRuntimeOpenAPIPostgres(t *testing.T) {
 
 func TestGatewayWriteAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env := h.EnvDB()
+	env := h.DB
 	base := "/api/v1/environments/" + h.EnvID + "/gateway/"
-	if _, err := env.Exec(`INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('route','router','route','https','demo.invalid');
- INSERT INTO gateway_upstreams(id,alias,name,base_url) VALUES('up','orders','orders','https://demo.invalid')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.ExecEnv(t, h.DB, h.EnvID, `INSERT INTO gateway_rules(environment_id,id,rule_kind,name,url_type,domain_name) VALUES($1,'route','router','route','https','demo.invalid')`,
+		`INSERT INTO gateway_upstreams(environment_id,id,alias,name,base_url) VALUES($1,'up','orders','orders','https://demo.invalid')`)
 	body := map[string]any{"name": "订单查询", "method": "GET", "routerId": "route", "path": "/orders", "isLimit": false, "enabled": true}
 	check := func(db *sql.DB, event, table, method, path string, input any) {
 		t.Helper()
@@ -242,7 +240,7 @@ func TestGatewayWriteAtomicPostgres(t *testing.T) {
 func TestGatewayRoutersManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	_, hostPort := newLoopbackHTTPSUpstream(t)
-	db := h.EnvDB()
+	db := h.DB
 	routersPath := "/api/v1/environments/" + h.EnvID + "/gateway/routers"
 
 	countRouters := func() int {
@@ -451,7 +449,7 @@ func TestGatewayRoutersManagementPG16(t *testing.T) {
 func TestGatewayUpstreamsManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
-	db := h.EnvDB()
+	db := h.DB
 	upstreamsPath := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
 	rulesPath := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
 
@@ -785,7 +783,7 @@ func TestGatewayManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	}
 
 	// Confirm envA rows remained completely intact (0 unauthorized/cross-env writes).
-	db := h.EnvDB()
+	db := h.DB
 	var routerCount, upstreamCount int
 	if err := db.QueryRow(`SELECT count(*) FROM gateway_rules WHERE rule_kind='router'`).Scan(&routerCount); err != nil || routerCount != 1 {
 		t.Fatalf("envA routerCount = %d (err=%v), want 1", routerCount, err)

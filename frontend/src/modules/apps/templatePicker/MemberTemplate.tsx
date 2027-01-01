@@ -11,7 +11,7 @@ import { Button, ErrorState, Field } from '@/kit'
 
 const T = msg.apps.templates
 
-/** 运行组成员的模板和版本：一行两个字段，左边是所选模板和“更换模板”，右边是版本下拉。 */
+/** 组合模板成员的模板和版本：一行两个字段，左边是所选模板和“更换模板”，右边是版本下拉。 */
 export function MemberTemplate({
   env,
   member,

@@ -20,12 +20,12 @@ type WorkflowRevision struct {
 }
 
 type WorkflowRevisionOption struct {
-	ID              string `json:"id" label:"修订候选标识"`
-	Template        string `json:"template" label:"模板编号"`
-	Name            string `json:"name" label:"模板名称"`
-	Revision        int    `json:"revision" label:"修订号"`
-	StepCount       int    `json:"stepCount" label:"步骤数"`
-	HasDeliveryPlan bool   `json:"hasDeliveryPlan" label:"包含交付工程计划"`
+	ID                 string `json:"id" label:"修订候选标识"`
+	Template           string `json:"template" label:"模板编号"`
+	Name               string `json:"name" label:"模板名称"`
+	Revision           int    `json:"revision" label:"修订号"`
+	StepCount          int    `json:"stepCount" label:"步骤数"`
+	WaitsForAcceptance bool   `json:"waitsForAcceptance" label:"需要等待工程验收"`
 }
 
 type WorkflowRevisionOptions struct {
@@ -37,7 +37,6 @@ func revisionParams() []map[string]any {
 	return []map[string]any{
 		openapi.StringParameter("query", "q", "模板名称或修订号", false),
 		openapi.StringParameter("query", "template", "限定模板编号", false),
-		openapi.StringParameter("query", "deploy", "仅列出有应用发布步骤的修订时传 1", false),
 		{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 20}},
 		openapi.StringParameter("query", "cursor", "上一页返回的游标", false),
 	}
@@ -48,7 +47,6 @@ type revisionFilter struct {
 	Actor       string `json:"a"`
 	Search      string `json:"q"`
 	Template    string `json:"t"`
-	Deploy      bool   `json:"d"`
 }
 type revisionCursor struct {
 	Filter   revisionFilter `json:"filter"`
@@ -64,21 +62,17 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 	invalid := func(field string) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "模板修订查询条件无效", map[string]any{"field": field})
 	}
-	p, ok := httpx.ReadCursorParams(w, r, "cursor", 20, 100, "q", "template", "deploy")
+	p, ok := httpx.ReadCursorParams(w, r, "cursor", 20, 100, "q", "template")
 	if !ok {
 		return
 	}
-	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: p.Values.Get("template"), Deploy: p.Values.Get("deploy") == "1"}
+	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: p.Values.Get("template")}
 	if len(filter.Search) > 512 {
 		invalid("q")
 		return
 	}
 	if len(filter.Template) > 128 {
 		invalid("template")
-		return
-	}
-	if p.Values.Get("deploy") != "" && !filter.Deploy {
-		invalid("deploy")
 		return
 	}
 	cursor := revisionCursor{Filter: filter}
@@ -93,17 +87,16 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 	// Template names are unique within an environment and remain fixed across revisions.
 	// The cursor is exclusive. Inserting a newer revision does not move the next page.
 	rows, err := s.DB.QueryContext(r.Context(), `
-SELECT t.id,t.name,v.revision,COALESCE(v.step_count,0),v.has_delivery_plan
+SELECT t.id,t.name,v.revision,COALESCE(v.step_count,0),v.waits_for_acceptance
 FROM flow_templates t JOIN flow_versions v
  ON (t.environment_id,t.id)=(v.environment_id,v.template)
 WHERE t.environment_id=$1
  AND ($2::text='' OR t.id=$2)
  AND ($3::text='' OR strpos(lower(t.name),lower($3))>0 OR v.revision::text=$4)
  AND ($5::text='' OR t.name>$5 OR (t.name=$5 AND v.revision<$6))
- AND (NOT $7 OR v.has_deploy)
-ORDER BY t.name,v.revision DESC LIMIT $8`,
+ORDER BY t.name,v.revision DESC LIMIT $7`,
 		filter.Environment, filter.Template, filter.Search, strings.TrimPrefix(strings.ToLower(filter.Search), "v"),
-		cursor.Name, cursor.Revision, filter.Deploy, p.Limit+1)
+		cursor.Name, cursor.Revision, p.Limit+1)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
@@ -117,7 +110,7 @@ ORDER BY t.name,v.revision DESC LIMIT $8`,
 			break
 		}
 		var option WorkflowRevisionOption
-		if err := rows.Scan(&option.Template, &option.Name, &option.Revision, &option.StepCount, &option.HasDeliveryPlan); err != nil {
+		if err := rows.Scan(&option.Template, &option.Name, &option.Revision, &option.StepCount, &option.WaitsForAcceptance); err != nil {
 			httpx.StoreError(w, err)
 			return
 		}

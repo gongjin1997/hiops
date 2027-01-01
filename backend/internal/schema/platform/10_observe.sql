@@ -35,7 +35,8 @@ CREATE INDEX ON observe_checks (environment_id, scope_type, scope_id, stage);
 CREATE TABLE observe_check_runs (
  id text PRIMARY KEY,
  environment_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
- check_id text REFERENCES observe_checks ON DELETE SET NULL,
+ check_id text,
+ FOREIGN KEY (environment_id, check_id) REFERENCES observe_checks (environment_id, id) ON DELETE SET NULL (check_id),
  trigger_type text NOT NULL CHECK (trigger_type IN ('manual','periodic','stack')),
  trigger_ref text NOT NULL DEFAULT '',
  status text NOT NULL CHECK (status IN ('running','passed','failed','timeout','pending_config')),

@@ -10,6 +10,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/iam"
+	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -18,17 +19,19 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES('container-v','container-product','1.0','sample')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
- SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
-	planExec(t, h.DB, `INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256('kind: ConfigMap'::bytea),'hex'),'kind: ConfigMap'
- FROM delivery_version_services WHERE version_id='container-v'`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'active-'||n,$1,'svc-'||n,1,'active',
+ SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','config.yaml' FROM generate_series(1,$1::int) n`, count)
+	// 版本基线与已有修订完全相同，不能因重新生成计划而多出提议。
+	planExec(t, h.DB, `WITH files AS (SELECT id,version_id,service_name,container_manifest,
  'apiVersion: v1
 kind: ConfigMap
-metadata: {name: config-'||n||'}
+metadata: {name: config-'||position||'}
 data:
-  title: "${TITLE}"','fixture' FROM generate_series(1,$2::int) n`, h.EnvID, count)
+  title: "${TITLE}"' AS content FROM delivery_version_services WHERE version_id='container-v')
+ INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256(content::bytea),'hex'),content FROM files`)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
+ SELECT 'container-product','container-v','manual',replace(service_name,'svc-','active-'),$1,service_name,1,'active',content,sha256
+ FROM delivery_version_files WHERE version_id='container-v'`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
 	var p workflow.Project
@@ -38,16 +41,35 @@ data:
 	return p
 }
 
+func TestPlanContainerWithoutScriptLockPostgres(t *testing.T) {
+	h, _ := containerPlanHarness(t)
+	p := seedContainerProject(t, h, 1)
+	lock, err := h.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if err := store.LockScripts(t.Context(), lock, h.EnvID, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
+	if err != nil || len(plan.Items) != 1 || plan.Items[0].RenderDigest == "" {
+		t.Fatalf("container plan blocked by unrelated script writer: items=%d err=%v", len(plan.Items), err)
+	}
+}
+
 func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	p := seedContainerProject(t, h, 3)
 	planExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='pending' WHERE id='active-3'`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'pending-'||n,$1,'svc-1',n,'pending','unused','fixture' FROM generate_series(2,3) n`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
+ SELECT 'container-product','container-v','manual','pending-'||n,$1,'svc-1',n,'pending','unused','fixture' FROM generate_series(2,3) n`, h.EnvID)
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
 	generate := func() (workflow.DeliveryPlan, error) {
-		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, iam.FirstAdminID, "admin", "user")
+		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 	}
 	before, err := generate()
 	if err != nil || len(before.Items) != 3 {
@@ -77,8 +99,8 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	go func() { plan, err := generate(); done <- result{plan, err} }()
 	waitForLockWaiterOnTable(t, h.DB, "env_integrations", 10*time.Second)
 	if _, err := edit.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded' WHERE id='active-2';
- INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'adopted-2',environment_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
+ INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
+ SELECT 'container-product','container-v','manual','adopted-2',environment_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
  UPDATE delivery_site_param_values SET value_text='edited' WHERE id='title'`); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +127,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
  VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
 	generate := func() workflow.DeliveryPlan {
 		t.Helper()
-		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, iam.FirstAdminID, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 		if err != nil || len(plan.Items) != 2 {
 			t.Fatalf("plan inputs: %v", err)
 		}
@@ -121,7 +143,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Error("substituting the same version defaults changed the rendered plan")
 	}
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='sealed:unreadable',sensitive=true WHERE id='title'`)
-	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, iam.FirstAdminID, "admin", "user")
+	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ProjectPlanRequest{}, planOperator(iam.FirstAdminID))
 	if err == nil || strings.Contains(err.Error(), "sealed:") {
 		t.Error("an unreadable site parameter should reject planning before replacing the previous plan")
 	}
@@ -137,9 +159,9 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}
-	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.Workflows.CredentialKey, queued.ParamSnapshotID)
-	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1")["TITLE"] != "initial" ||
-		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2")["TITLE"] != "service-default" {
+	snap, err := readStoredSnapshot(t.Context(), h.DB, h.Server.Workflows.CredentialKey, h.EnvID, queued.ParamSnapshotID)
+	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1", "container")["TITLE"] != "initial" ||
+		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2", "container")["TITLE"] != "service-default" {
 		t.Fatal("execution lost the approved container parameters")
 	}
 	var metadata []byte

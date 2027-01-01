@@ -26,13 +26,13 @@ type resolutionTarget struct {
 // A query of an external executor may take time. Resolve once without a
 // lock, then verify the same binding again inside the kernel transaction.
 func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool) (resolutionTarget, error) {
-	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingTransferTargets + `)
+	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingPrerequisiteTargets + `)
  SELECT coalesce(x.id,t.id),coalesce(x.stage_id,t.step_id),i.attempt_count,coalesce(x.attempt_count,t.attempt_count)
  FROM delivery_v2_plan_items i
  JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
-    AND t.target_kind=i.target_kind AND t.target_key=i.target_key
+    AND t.target_kind=i.target_kind AND t.target_key=i.target_key AND t.service_name=i.service_name
  LEFT JOIN pending x ON x.script_id=t.step_id AND x.run_id=t.run_id
-    AND x.target_kind=t.target_kind AND x.target_key=t.target_key
+    AND x.target_kind=t.target_kind AND x.target_key=t.target_key AND x.service_name=t.service_name
  JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id AND p.execution_run_id=i.execution_id
  WHERE i.id=$4 AND i.environment_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND i.target_kind=$8 AND p.status NOT IN ('accepted','abandoned','verifying')`
@@ -88,7 +88,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 	if err := req.checkProjectSnapshot(before); err != nil {
 		return Project{}, err
 	}
-	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
+	if before.closed() {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能处理待核对项"}
 	}
 	if item.run == "" || item.step == "" || item.run != before.ExecutionRunID {
@@ -99,11 +99,11 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 		return Project{}, err
 	}
 	if target.step != item.step {
-		if target.id != req.ExpectedTransferTargetID || req.ExpectedTransferAttemptCount == nil || target.targetAttempt != *req.ExpectedTransferAttemptCount {
-			return Project{}, &GateError{Status: http.StatusConflict, Message: "当前待核对的是制品分发，请刷新后核对目标和尝试次数"}
+		if target.id != req.ExpectedPrerequisiteTargetID || req.ExpectedPrerequisiteAttemptCount == nil || target.targetAttempt != *req.ExpectedPrerequisiteAttemptCount {
+			return Project{}, &GateError{Status: http.StatusConflict, Message: "当前待核对的是前置步骤，请刷新后核对目标和尝试次数"}
 		}
-	} else if req.ExpectedTransferTargetID != "" || req.ExpectedTransferAttemptCount != nil {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "制品分发已处理，请刷新后核对当前执行"}
+	} else if req.ExpectedPrerequisiteTargetID != "" || req.ExpectedPrerequisiteAttemptCount != nil {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "前置步骤已处理，请刷新后核对当前执行"}
 	}
 	if err := req.checkItemAttempt(target.itemAttempt); err != nil {
 		return Project{}, err
@@ -186,15 +186,15 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 		(run.Status != execution.StatusSucceeded && run.Status != execution.StatusSucceededWithWarnings) {
 		return nil
 	}
-	var ready bool
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_and(waived OR execution_status IN ('succeeded','succeeded_with_warnings')),false)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND action NOT IN ('skip','check')`, proj.EnvID, proj.ID).Scan(&ready); err != nil || !ready {
+	summary, err := projectSummaryTx(ctx, tx, proj.EnvID, proj.ID)
+	if err != nil || summary.ExecutableItems == 0 || !summary.deploymentComplete() {
 		return err
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='verify',updated_at=now()
- WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusPendingAcceptance, proj.Status, run.ID); err != nil {
+	status, step := summary.afterDeployment()
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step=$6,updated_at=now()
+ WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, status, proj.Status, run.ID, step); err != nil {
 		return err
 	}
-	proj.Status = StatusPendingAcceptance
+	proj.Status, proj.CurrentStep = status, step
 	return nil
 }

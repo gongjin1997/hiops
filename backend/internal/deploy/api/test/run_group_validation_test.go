@@ -131,7 +131,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/run-groups", aliasGroupReq, http.StatusCreated, &createdAlias)
 
 	var aliasStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/run-groups/"+createdAlias.ID+"/execute", stepMap{"name": "别名执行"}, http.StatusAccepted, &aliasStack)
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateKind": "group", "templateId": createdAlias.ID, "name": "别名执行"}, http.StatusAccepted, &aliasStack)
 	for i := 0; i < 6; i++ {
 		_, _ = h.Server.Execution.AdvanceRun(t.Context(), aliasStack.ExecutionRunID)
 	}
@@ -145,7 +145,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	}
 
 	diamondReq := deployapi.DeployRunGroupCreateRequest{
-		Name: "菱形可执行运行组",
+		Name: "菱形可执行组合模板",
 		Members: []deployapi.RunGroupMember{
 			{Key: "", TemplateID: tplA.ID},
 			{Key: "db", TemplateID: tplB.ID, DependsOn: []string{"m1"}},
@@ -156,7 +156,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	var createdDiamond deployapi.RunGroupRecord
 	h.API(http.MethodPost, base+"/run-groups", diamondReq, http.StatusCreated, &createdDiamond)
 	var diamondStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/run-groups/"+createdDiamond.ID+"/execute", stepMap{"name": "菱形执行"}, http.StatusAccepted, &diamondStack)
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateKind": "group", "templateId": createdDiamond.ID, "name": "菱形执行"}, http.StatusAccepted, &diamondStack)
 	for i := 0; i < 8; i++ {
 		_, _ = h.Server.Execution.AdvanceRun(t.Context(), diamondStack.ExecutionRunID)
 	}
@@ -188,7 +188,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 		{Key: "after", TemplateID: tplTail.ID, DependsOn: []string{"ends"}},
 	}}, http.StatusCreated, &fanGroup)
 	var fanStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/run-groups/"+fanGroup.ID+"/execute", stepMap{"name": "并行分支"}, http.StatusAccepted, &fanStack)
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateKind": "group", "templateId": fanGroup.ID, "name": "并行分支"}, http.StatusAccepted, &fanStack)
 	fanRun, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, fanStack.ExecutionRunID)
 	if err != nil {
 		t.Fatal(err)

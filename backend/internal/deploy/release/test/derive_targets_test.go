@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,12 +23,9 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	seedReleaseConfig(t, s)
-	env, err := s.Envs.Open(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := s.DB
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at,host_asset_id)
  SELECT n,'main',n,'192.0.2.1',CASE WHEN n='pending' THEN '' ELSE 'hash-'||n END,
  CASE WHEN n='disabled' THEN now() END, CASE WHEN n='retired' THEN now() END,
@@ -37,17 +35,17 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by,max_concurrent_downloads,max_concurrent_installs)
  SELECT id,'main',id,app,'pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg',encode(sha256('x=1'),'hex'),state,'deploy','initial-admin',3,1
  FROM (VALUES ('previous','service','1','succeeded'),('current','service','2','succeeded'),('failed','other','2','failed')) r(id,app,v,state);
- INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
- SELECT r.id||'-'||n,r.id,n,n,r.state,r.prior
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id)
+ SELECT 'main',r.id||'-'||n,r.id,n,n,r.state,r.prior
  FROM (VALUES (1,'previous','succeeded',NULL),(2,'current','succeeded','previous'),(3,'failed','failed',NULL)) r(seq,id,state,prior)
  CROSS JOIN unnest(ARRAY['ready-z','disabled','retired','pending','maint-a','maint-b','ready-a']) WITH ORDINALITY AS a(n,ord)
  ORDER BY r.seq,ord;
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'service',id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
- ('maint-a','maint-a','192.0.2.1','maintenance'),('maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
+ ('main','maint-a','maint-a','192.0.2.1','maintenance'),('main','maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := s.ReleaseService()
@@ -147,4 +145,68 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 		t.Fatal("current host state overwrote the historical maintenance warning")
 	}
 
+}
+
+func TestRollbackGroupsByPreviousReleasePostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Postgres(t)
+	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedReleaseConfig(t, s)
+	env := s.DB
+	if _, err = env.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','second','other.properties',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','second',1,'x=2','other','utf8')`); err != nil {
+		t.Fatal(err)
+	}
+	// 制品相同，配置不同。不能按版本字符串合组或默认拿第一台节点的配置。
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ SELECT n,'main',n,'192.0.2.1','hash-'||n FROM unnest(ARRAY['a','b','c']) n;
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
+ artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,status,operation,requested_by)
+ SELECT id,'main',id,'service','pkg-'||v,'pkg',v,'file',repeat('a',64),1,cfg,encode(sha256(c::bytea),'hex'),'succeeded','deploy','initial-admin'
+ FROM (VALUES ('prior-a','1','cfg','x=1'),('prior-b','1','other','x=2'),('current','2','cfg','x=1')) r(id,v,cfg,c);
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status)
+ SELECT 'main','old-'||n,CASE WHEN n='b' THEN 'prior-b' ELSE 'prior-a' END,n,n,'succeeded' FROM unnest(ARRAY['a','b','c']) n;
+ INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,previous_release_id)
+ SELECT 'main','current-'||node_id,'current',node_id,node_id,'succeeded',release_id FROM release_tasks;
+ INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'service',id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+		t.Fatal(err)
+	}
+	service := s.ReleaseService()
+	derive := func(key string, nodes ...string) (string, bool, error) {
+		return service.DeriveReleaseTransaction(ctx, "main", "current", "initial-admin", "rollback", key, release.ReleaseActionConfirmRequest{NodeIDs: nodes})
+	}
+	for _, which := range [][]string{nil, {"a", "b"}, {"b", "c"}} {
+		_, created, err := derive("mixed", which...)
+		var reason *httpx.ReleaseError
+		if created || !errors.As(err, &reason) || reason.Status != 409 || !strings.Contains(reason.Message, "上一发布") {
+			t.Fatalf("mixed %v: created=%v err=%v", which, created, err)
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE operation='rollback'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unexpected rollback %d %v", n, err)
+	}
+	for _, tc := range []struct {
+		cfg   string
+		nodes []string
+	}{{"other", []string{"b"}}, {"cfg", []string{"c", "a"}}} {
+		id, created, err := derive(tc.cfg, tc.nodes...)
+		if !created || err != nil {
+			t.Fatalf("group %v: %v", tc.nodes, err)
+		}
+		detail, err := service.ReadReleaseDetail(ctx, "main", id)
+		if err != nil || detail.ConfigVersionID != tc.cfg || len(detail.Nodes) != len(tc.nodes) || detail.ArtifactVersion != "1" {
+			t.Fatalf("wrong rollback %+v %v", detail, err)
+		}
+		for _, node := range detail.Nodes {
+			if !slices.Contains(tc.nodes, node.NodeID) {
+				t.Errorf("unexpected node %s", node.NodeID)
+			}
+		}
+	}
 }

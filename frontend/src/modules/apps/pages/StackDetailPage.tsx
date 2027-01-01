@@ -1,20 +1,24 @@
-// 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
+// 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、可见参数。
 import type { Target } from '@/api/schema'
-import { useMemo, useState } from 'react'
-import { useParams } from '@/lib/router'
+import { useQueryClient } from '@tanstack/react-query'
+import { configChangeKeys } from '@/lib/query/config'
+import { projectLink } from '@/domain/Project/projectEntry'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
-import { useRequiredEnvId } from '@/lib/env'
-import { formatActorName, middleEllipsis } from '@/lib/format'
+import { envHref, useRequiredEnvId } from '@/lib/env'
+import { formatTarget, middleEllipsis } from '@/lib/format'
 import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
 import { labelOf, statusOf } from '@/lib/status'
 import G from '../groupText.json'
 import { StackOperations } from '../stackOps/StackOperations'
 import { Bindings } from '../versions/Bindings'
+import { redeployHref } from '../versions/requests'
 import L from '../versions/messages.json'
 import { useStack, useStackLogs } from '../api'
 import { eventsToLogLines, hasTargetReadback, readTargetReadback } from '../util'
@@ -35,6 +39,7 @@ import {
   Loading,
   LongValue,
   Mono,
+  Notice,
   ObjectSummary,
   PageLoading,
   Panel,
@@ -72,7 +77,7 @@ const failedTargets = (steps: Step[]) =>
       .filter((t) => statusOf('execution', t.status).tone === 'error')
       .map((t) => ({
         id: t.id,
-        name: `${st.name} · ${t.targetKey}`,
+        name: `${st.name} · ${formatTarget(t)}`,
         reason: t.errorReason || t.errorMessage,
       })),
   )
@@ -84,13 +89,35 @@ export function StackDetailPage() {
 
   const canExec = perms.has('deploy.stack:execute')
 
-  const [tab, setTab] = useState('execution')
+  const [choice, setTab] = useState('execution')
   const [selectedStepId, setSelectedStepId] = useState('')
 
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
+  const client = useQueryClient()
+  const changes =
+    !stackQuery.error && stack?.id === id && stack?.run?.id === stack?.executionRunId
+      ? stack?.configChanges
+      : undefined
+  const changed = changes?.changed
+  useEffect(() => {
+    if (changed)
+      for (const queryKey of configChangeKeys(env)) void client.invalidateQueries({ queryKey })
+  }, [client, env, id, stack?.executionRunId, changed])
   usePageCrumbs([stack && { label: stack.name }])
   const running = isRunning(stack?.status)
+  const paramEntries = useMemo(
+    () => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })),
+    [stack?.parameters],
+  )
+  const tabs = [
+    { key: 'execution', label: D.tabs.execution },
+    ...(!stack?.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
+    ...(paramEntries.length
+      ? [{ key: 'params', label: D.tabs.params, count: paramEntries.length }]
+      : []),
+  ]
+  const tab = tabs.find((item) => item.key === choice)?.key ?? 'execution'
   const logsQuery = useStackLogs(env, !stackQuery.error && tab === 'execution' ? stack : undefined)
 
   const act = useStackActions(env, canExec && !stackQuery.error && stack ? [stack] : undefined)
@@ -113,21 +140,18 @@ export function StackDetailPage() {
     [logsQuery.data, steps],
   )
   const settle = canExec && request?.stack === stack ? request?.action : undefined
-  const paramEntries = useMemo(
-    () =>
-      Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({
-        key,
-        value: String(value),
-      })),
-    [stack?.parameters],
-  )
-
   if (stackQuery.isLoading) {
     return <PageLoading split />
   }
   if (stackQuery.error || !stack) {
     return <ErrorState error={stackQuery.error} onRetry={() => void stackQuery.refetch()} />
   }
+
+  const again =
+    canExec &&
+    perms.has('deploy.template:read') &&
+    ['succeeded', 'succeeded_with_warnings', 'failed', 'cancelled'].includes(stack.status) &&
+    redeployHref(env, stack)
 
   const formatTargetSummary = (target: Target): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
@@ -162,7 +186,7 @@ export function StackDetailPage() {
     ? rowExpansion<Target>({
         show: D.targetReadback.showDetail,
         hide: D.targetReadback.hideDetail,
-        name: (r) => r.targetKey,
+        name: formatTarget,
         can: hasDetail,
         render: (r) => {
           const rb = readTargetReadback(r, activeStep?.executorType)
@@ -200,7 +224,7 @@ export function StackDetailPage() {
               : []),
           ]
           return (
-            <div role="group" aria-label={`${D.targetReadback.detailTitle} · ${r.targetKey}`}>
+            <div role="group" aria-label={`${D.targetReadback.detailTitle} · ${formatTarget(r)}`}>
               <DescriptionList columns={2} items={items} />
             </div>
           )
@@ -214,13 +238,13 @@ export function StackDetailPage() {
       title: D.targetCols.target,
       width: 148,
       ellipsis: true,
-      render: (_, r) => <span title={r.targetKey}>{r.targetKey}</span>,
+      render: (_, r) => <span title={r.targetKey}>{formatTarget(r)}</span>,
     },
     {
       key: 'kind',
       title: D.targetCols.kind,
       width: 84,
-      render: (_, r) => labelOf(D.targetKinds, r.targetKind, 'apps.targetKind'),
+      render: (_, r) => labelOf(msg.common.targetKinds, r.targetKind, 'apps.targetKind'),
     },
     {
       key: 'st',
@@ -261,7 +285,7 @@ export function StackDetailPage() {
               { label: D.facts.service, value: stack.serviceName || msg.common.empty },
               {
                 label: D.facts.creator,
-                value: <Person name={formatActorName(stack.createdBy)} />,
+                value: <Person name={stack.createdBy} />,
               },
               { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
               { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
@@ -287,63 +311,79 @@ export function StackDetailPage() {
     >
       <Panel
         variant="plain"
+        title={D.runTitle}
+        extra={
+          <div className="flex flex-wrap items-center gap-2">
+            {again && (
+              <Button variant="outline" asChild>
+                <Link to={again}>{S.deployAgain}</Link>
+              </Button>
+            )}
+            {stack.status === 'succeeded' && projectLink(env, perms, { label: D.deliver })}
+            {canExec && stack.canReconcile && (
+              <Button
+                variant="outline"
+                loading={act.isPending}
+                onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
+              >
+                {S.reconcile}
+              </Button>
+            )}
+            {canExec && stack.canConfirm && (
+              <Button
+                variant="outline"
+                loading={act.isPending}
+                onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
+              >
+                {S.confirmSucceeded}
+              </Button>
+            )}
+            {canExec && stack.canAbandon && (
+              <Button
+                variant="destructive-outline"
+                loading={act.isPending}
+                onClick={() => setRequest({ stack, action: 'abandon' })}
+              >
+                {S.confirmFailed}
+              </Button>
+            )}
+            {canExec && stack.canRetry && (
+              <Button loading={act.isPending} onClick={() => act.retry(stack)}>
+                {retryLabel(stack)}
+              </Button>
+            )}
+            {canExec && running && (
+              <Button
+                variant="destructive-outline"
+                loading={act.isPending}
+                onClick={() => act.cancel(stack)}
+              >
+                {S.cancel}
+              </Button>
+            )}
+          </div>
+        }
         tabs={{
           active: tab,
           onChange: setTab,
-          items: [
-            { key: 'execution', label: D.tabs.execution },
-            ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
-            { key: 'params', label: D.tabs.params, count: paramEntries.length },
-          ],
-          extra: (
-            <div className="flex flex-wrap items-center gap-2">
-              {canExec && stack.canReconcile && (
-                <Button
-                  variant="outline"
-                  loading={act.isPending}
-                  onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
-                >
-                  {S.reconcile}
-                </Button>
-              )}
-              {canExec && stack.canConfirm && (
-                <Button
-                  variant="outline"
-                  loading={act.isPending}
-                  onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
-                >
-                  {S.confirmSucceeded}
-                </Button>
-              )}
-              {canExec && stack.canAbandon && (
-                <Button
-                  variant="destructive-outline"
-                  loading={act.isPending}
-                  onClick={() => setRequest({ stack, action: 'abandon' })}
-                >
-                  {S.confirmFailed}
-                </Button>
-              )}
-              {canExec && stack.canRetry && (
-                <Button loading={act.isPending} onClick={() => act.retry(stack)}>
-                  {retryLabel(stack)}
-                </Button>
-              )}
-              {canExec && running && (
-                <Button
-                  variant="destructive-outline"
-                  loading={act.isPending}
-                  onClick={() => act.cancel(stack)}
-                >
-                  {S.cancel}
-                </Button>
-              )}
-            </div>
-          ),
+          items: tabs,
         }}
       >
         {tab === 'execution' && (
           <div className="flex flex-col gap-4">
+            {changes && (
+              <Notice
+                type="info"
+                title={D.configSummary(changes.count, changes.changed)}
+                action={
+                  !perms.error && perms.has('config.item:read') ? (
+                    <Link to={envHref(env, 'config/items')}>{D.viewConfig}</Link>
+                  ) : undefined
+                }
+              >
+                {!!changes.parameterNames?.length && D.configNames(changes.parameterNames)}
+              </Notice>
+            )}
             {stack.runGroupId && (
               <>
                 <SectionTitle>{L.members}</SectionTitle>
@@ -420,10 +460,10 @@ export function StackDetailPage() {
               { key: 'k', title: D.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
               { key: 'v', title: D.paramCols.value, render: (_, r) => <Mono>{r.value}</Mono> },
             ]}
+            empty={{ title: D.noParams }}
             data={paramEntries}
             rowKey={(r) => r.key}
             query={LOADED}
-            empty={{ title: D.noParams }}
           />
         )}
       </Panel>

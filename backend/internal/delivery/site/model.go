@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"hiops/internal/delivery/version"
 )
 
 const (
@@ -18,6 +20,8 @@ const (
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
 // replica count and resource specs.
 type ServiceBinding struct {
+	CreateOnly     bool              `json:"createOnly,omitempty" label:"仅新增未设置的服务" desc:"保存时核对该服务尚无部署绑定"`
+	TargetKind     string            `json:"targetKind,omitempty" enum:"host,container" label:"部署目标类型"`
 	ID             string            `json:"id" label:"绑定编号"`
 	EnvID          string            `json:"envId" label:"环境编号"`
 	Product        string            `json:"product" label:"产品名称"`
@@ -29,7 +33,6 @@ type ServiceBinding struct {
 	Replicas       int               `json:"replicas" label:"期望副本数"`
 	Spec           map[string]string `json:"spec,omitempty" label:"资源规格"`
 	Port           int               `json:"port,omitempty" label:"服务端口"`
-	WorkPath       string            `json:"workPath,omitempty" label:"工作目录"`
 	UpdatedBy      string            `json:"updatedBy,omitempty" label:"更新人"`
 	UpdatedAt      time.Time         `json:"updatedAt" label:"更新时间"`
 }
@@ -49,13 +52,21 @@ func (b ServiceBinding) TargetHosts() []string {
 	return hosts
 }
 
+// ConfigSource 标识用户在确认时看到的配置，不包含参数值。
+type ConfigSource struct {
+	ID       string `json:"id" label:"配置项编号" required:"true"`
+	Revision int    `json:"revision" label:"配置项修订号" required:"true" minimum:"1"`
+	Service  string `json:"service,omitempty" label:"配置所属服务"`
+}
+
 // ParamValueInput is submitted when saving environment or service parameter values.
 type ParamValueInput struct {
-	Key       string `json:"key" label:"参数名" required:"true"`
-	Scope     string `json:"scope" label:"作用域" enum:"environment,service"` // "environment" or "service"
-	Service   string `json:"service,omitempty" label:"服务名称"`
-	Value     string `json:"value" label:"参数值"`
-	Sensitive bool   `json:"sensitive,omitempty" label:"是否敏感"`
+	Key          string        `json:"key" label:"参数名" required:"true"`
+	Scope        string        `json:"scope" label:"作用域" enum:"environment,service"` // "environment" or "service"
+	Service      string        `json:"service,omitempty" label:"服务名称"`
+	Value        string        `json:"value,omitempty" label:"手填参数值"`
+	ConfigSource *ConfigSource `json:"configSource,omitempty" label:"采用的配置来源"`
+	Sensitive    bool          `json:"sensitive,omitempty" label:"是否敏感"`
 }
 
 // ParamValueView is returned in API responses; sensitive values are writeOnly (redacted!).
@@ -69,14 +80,25 @@ type ParamValueView struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// SitePlanView 只返回所选产品的服务规划和参数。
+// ParameterSnapshotView 以最近一次快照标识工程，明细按实际下发的快照区分。敏感值不解密。
+type ParameterSnapshotView struct {
+	ID      string               `json:"id" label:"参数快照编号"`
+	Entries []RedactedParamEntry `json:"entries" label:"脱敏参数"`
+}
+
+// SitePlanView 返回可编辑的现场规划，或只读的工程参数快照。
 type SitePlanView struct {
-	EnvID            string           `json:"envId"`
-	Product          string           `json:"product"`
-	VersionID        string           `json:"versionId,omitempty"`
-	Bindings         []ServiceBinding `json:"bindings"`
-	Parameters       []ParamValueView `json:"parameters"`
-	ValidationErrors []string         `json:"validationErrors,omitempty"`
+	Databases        []DatabasePlan            `json:"databases,omitempty" label:"本次需要的数据库连接"`
+	Snapshot         *ParameterSnapshotView    `json:"snapshot,omitempty" label:"已冻结的工程参数"`
+	ProjectID        string                    `json:"projectId,omitempty" label:"限定服务范围的工程"`
+	Services         []version.PlanningService `json:"services,omitempty" label:"部署规划服务"`
+	Definitions      []version.ParamDefinition `json:"definitions,omitempty" label:"生效的参数定义"`
+	EnvID            string                    `json:"envId"`
+	Product          string                    `json:"product"`
+	VersionID        string                    `json:"versionId,omitempty"`
+	Bindings         []ServiceBinding          `json:"bindings"`
+	Parameters       []ParamValueView          `json:"parameters"`
+	ValidationErrors []string                  `json:"validationErrors,omitempty"`
 	// 配置中心只为未绑定的参数提供预填建议。
 	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
 	// 参数或规格改过、还没重新部署的服务，只有查询时返回。
@@ -85,14 +107,17 @@ type SitePlanView struct {
 
 // ParamSuggestion is a prefill value for an unsaved, non-sensitive parameter.
 type ParamSuggestion struct {
-	Key     string `json:"key"`
-	Scope   string `json:"scope" enum:"environment,service"`
-	Service string `json:"service,omitempty"`
-	Value   string `json:"value"`
+	ConfigSource ConfigSource `json:"configSource" label:"配置来源"`
+	Key          string       `json:"key"`
+	Scope        string       `json:"scope" enum:"environment,service"`
+	Service      string       `json:"service,omitempty"`
+	Value        string       `json:"value"`
 }
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
 type SavePlanRequest struct {
+	Databases  []DatabaseChoice  `json:"databases,omitempty" label:"为产品选择现场数据库"`
+	ProjectID  string            `json:"projectId,omitempty" label:"限定服务范围的工程" maxLength:"128"`
 	Product    string            `json:"product" label:"产品名称" maxLength:"128"`
 	VersionID  string            `json:"versionId,omitempty" label:"产品版本编号"`
 	Bindings   []ServiceBinding  `json:"bindings,omitempty" label:"服务部署绑定"`
@@ -200,7 +225,7 @@ type LiveInventoryEntry struct {
 	EnvID               string                 `json:"envId"`
 	ServiceName         string                 `json:"serviceName"`
 	TargetKey           string                 `json:"targetKey"`
-	TargetKind          string                 `json:"targetKind"` // host or container
+	TargetKind          string                 `json:"targetKind"` // host / database / container
 	Product             string                 `json:"product"`
 	Version             string                 `json:"version"`
 	VersionID           string                 `json:"versionId,omitempty"`
@@ -210,6 +235,7 @@ type LiveInventoryEntry struct {
 	TemplateVersion     string                 `json:"templateVersion,omitempty"`
 	ArtifactDigest      string                 `json:"artifactDigest,omitempty"`
 	ParamSnapshotDigest string                 `json:"paramSnapshotDigest,omitempty"`
+	Port                int                    `json:"port,omitempty" label:"实例端口"`
 	RunningReplicas     int                    `json:"runningReplicas"`
 	RunningSpec         map[string]string      `json:"runningSpec,omitempty"`
 	LastExecutionID     string                 `json:"lastExecutionId,omitempty"`

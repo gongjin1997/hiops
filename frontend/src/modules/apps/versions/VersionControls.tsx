@@ -5,7 +5,7 @@ import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import { product, validVersion, type useVersions } from './requests'
+import { validVersion, type useVersions } from './requests'
 import L from './messages.json'
 import {
   type Column,
@@ -28,6 +28,9 @@ import {
 } from '@/kit'
 
 type Versions = ReturnType<typeof useVersions>
+export type VersionChoices = Pick<Versions, 'isFetching' | 'isError'> & {
+  data?: { revision?: string; items: { version: string; current: boolean; revision?: string }[] }
+}
 const T = msg.apps.templates
 /** 模板版本下拉。放在卡片头、页签栏里时按内容定宽（block 不写）；放在表单字段里写 block，和别的输入框一样撑满所在的列。 */
 export function VersionSelect({
@@ -39,7 +42,7 @@ export function VersionSelect({
   frozen,
   block,
 }: {
-  list: Versions
+  list: VersionChoices
   version?: string
   onChange: (version: string) => void
   label?: string
@@ -70,10 +73,9 @@ export function VersionSelect({
 const groupNames = (r: TemplateVersionRow) =>
   r.runGroups.map((g) => g.name + ' · ' + g.version).join(msg.common.listSep)
 
-/** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计「部署模板」）。 */
+/** 删除禁用的原因：当前版本和被组合模板引用的版本不能删（页面设计「部署模板」）。 */
 function deleteBlocked(r: TemplateVersionRow) {
   if (r.current) return L.deleteCurrent
-  if (product(r)) return L.deleteProduct
   return r.runGroups.length ? L.deleteReferenced + groupNames(r) : undefined
 }
 
@@ -96,7 +98,6 @@ export function VersionTable({
       <DescriptionList
         columns={2}
         items={[
-          { label: T.cols.source, value: product(r) ? T.sourceVersion : T.sourceLocal },
           { label: L.revision, value: <CopyText value={r.revision} /> },
           {
             label: msg.apps.editor.description,
@@ -158,7 +159,7 @@ export function VersionTable({
       ellipsis: true,
       render: (_, r) => (
         <span title={formatActorName(r.updatedBy)}>
-          <Person name={formatActorName(r.updatedBy)} />
+          <Person name={r.updatedBy} />
         </span>
       ),
     },
@@ -207,7 +208,7 @@ export function VersionTable({
 }
 
 export type VersionFields = { version: string; description: string }
-/** 另存为新版本：模板和运行组共用，只用版本表查重名 */
+/** 另存为新版本：模板和组合模板共用，只用版本表查重名 */
 export function VersionDialog({
   description,
   previous,

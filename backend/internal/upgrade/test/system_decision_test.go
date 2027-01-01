@@ -20,7 +20,6 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := e06LoginUser(t, h, "admin", e06TestPassword)
 	member := e06CreateNonAdminUser(t, h, admin, "upgrade-member")

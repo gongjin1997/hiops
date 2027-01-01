@@ -155,6 +155,7 @@ func TestAdvanceBatchSkipsBusyPostgres(t *testing.T) {
 			s := admissionService(t)
 			locked := dueProbe(t, s, "blocked", "main", 5)
 			ready := dueProbe(t, s, "ready", "main", 3)
+			retrySQL(t, s, "INSERT INTO env_environments(id,name) VALUES ('other','另一个环境')")
 			other := dueProbe(t, s, "other", "other", 4)
 			later := dueProbe(t, s, "later", "main", -60)
 			tx, err := s.DB.BeginTx(t.Context(), nil)
@@ -295,6 +296,8 @@ func TestAdvanceBatchConcurrentPostgres(t *testing.T) {
 func TestExecutionPollerBacklogPostgres(t *testing.T) {
 	s, count := countedExecution(t)
 	retrySQL(t, s, `
+ INSERT INTO env_environments(id,name) SELECT 'busy-'||i,'busy-'||i FROM generate_series(1,128) AS i;
+ INSERT INTO env_environments(id,name) VALUES ('z-ready','就绪'),('z-later','等候');
  INSERT INTO exec_runs(id,environment_id,kind)
  SELECT 'run-'||i,'busy-'||i,'template' FROM generate_series(1,128) AS i;
  INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state)

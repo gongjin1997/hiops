@@ -21,8 +21,3 @@
   align-self: flex-start;
   margin-top: 0.25rem;
 }
-
-/* 通知渠道名称允许 128 个字符；回执编号和复制按钮保持在一起。 */
-.clusterSecret {
-  -webkit-text-security: disc;
-}

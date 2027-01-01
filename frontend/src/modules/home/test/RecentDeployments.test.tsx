@@ -25,12 +25,12 @@ const response = { envId: env, hasDeployments: true, items: [sample('a')] }
 const rows = (...items: Parameters<typeof recentDeployments>[1]['items']) =>
   recentDeployments(env, { ...response, items }).rows
 describe('最近部署摘要', () => {
-  it('保留服务端微秒和同刻顺序、运行组和执行状态，只缓存展示字段', () => {
+  it('保留服务端微秒和同刻顺序、组合模板和执行状态，只缓存展示字段', () => {
     const first = sample('a', '2026-06-15T09:23:45.123457+08:00')
     const list = rows({ ...first, kind: 'run-group', status: 'failed' }, sample('z'), sample('b'))
     expect(list.map((i) => i.key)).toEqual(['stack:a', 'stack:z', 'stack:b'])
     expect(list[0]).toMatchObject({
-      kind: '运行分组',
+      kind: '组合模板',
       label: '失败',
       tone: 'error',
       at: first.startedAt,
@@ -38,8 +38,9 @@ describe('最近部署摘要', () => {
     expect(JSON.stringify(list)).not.toContain('private')
   })
   it('同编号的堆栈和软件发布都保留，各自打开详情', () => {
-    const list = rows(sample('a'), { ...sample('a'), kind: 'release', status: 'running' })
+    const list = rows(sample('a'), { ...sample('a'), kind: 'release', status: 'unconfirmed' })
     expect(list.map((r) => r.key)).toEqual(['stack:a', 'release:a'])
+    expect(list[1].label).toBe('待核对')
     expect(list[1].to).toBe('/console/env/lab/apps/records/releases/a')
     expect(list[1].kind).toBe('软件发布')
   })
@@ -143,8 +144,14 @@ describe('运维总览按环境授权', () => {
     [false, '本环境还没有部署记录'],
     [true, '没有可核实开始时间的部署'],
   ] as const)('按可见堆栈呈现空状态 %s', async (hasDeployments, label) => {
-    mount([stackRead], () => Response.json({ envId: env, hasDeployments, items: [] }))
+    mount([stackRead, 'deploy.template:read', 'deploy.stack:execute'], () =>
+      Response.json({ envId: env, hasDeployments, items: [] }),
+    )
     await screen.findByText(label)
+    expect(screen.queryByRole('link', { name: '准备基础环境' })?.getAttribute('href')).toBe(
+      hasDeployments ? undefined : '/console/env/lab/apps/templates',
+    )
+    expect(screen.queryByRole('link', { name: '新建工程' })).toBeNull()
     expect(calls()).toHaveLength(1)
   })
   it('无权时不出现部署入口也不取数', () => {
@@ -223,7 +230,7 @@ describe('运维总览按环境授权', () => {
         )
         fireEvent.click(deployment())
         expect(await screen.findByText('2026-12-15 16:12:42')).toBeTruthy()
-        expect(screen.getByText('运行分组')).toBeTruthy()
+        expect(screen.getByText('组合模板')).toBeTruthy()
         const region = screen.getByRole('region', { name: '最近活动' })
         const cols = Array.from(region.querySelectorAll('[data-table-scroll] colgroup col')).map(
           (c) => (c as HTMLElement).style.width,

@@ -5,15 +5,18 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/lib/pq"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 func needsExecution(it PlanItem) bool {
@@ -36,6 +39,77 @@ func precheckServices(items []PlanItem) map[string]map[string]struct{} {
 	return scopes
 }
 
+// 依赖按服务判断。重试时仍以完整计划确定范围，不能把未重试的前置项误认为计划外服务。
+// 仅执行时锁定实际采用的台账记录。工程详情只读同一快照，后续调测和验收不重新解释过去的选择。
+func (p Project) reviewDependencies(ctx context.Context, tx *sql.Tx, items []PlanItem, lock bool) ([]OutsideDependency, error) {
+	if !p.plansTargets() || (!p.supports("start") && !p.supports("retry")) {
+		return nil, nil
+	}
+	planned := make(map[string]bool, len(items))
+	for i := range items {
+		it := &items[i]
+		if it.Action != ActionRemove && !(it.TargetKind == "external" && it.TargetKey == "service:"+it.ServiceName) {
+			planned[it.ServiceName] = true
+		}
+	}
+	clients := make(map[string]map[string]bool)
+	for _, it := range items {
+		if !needsExecution(it) || it.Action == ActionRemove {
+			continue
+		}
+		for _, name := range it.DependsOn {
+			if planned[name] {
+				continue
+			}
+			if clients[name] == nil {
+				clients[name] = map[string]bool{}
+			}
+			clients[name][it.ServiceName] = true
+		}
+	}
+	if len(clients) == 0 {
+		return nil, nil
+	}
+	names := slices.Sorted(maps.Keys(clients))
+	sqlText := `SELECT service_name FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3::text[])
+ AND version_id<>'' AND version<>'' AND running_replicas>0 ORDER BY service_name,target_key`
+	if lock {
+		sqlText += " FOR SHARE NOWAIT"
+	}
+	found := make(map[string]bool, len(names))
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		found[name] = true
+		return nil
+	}, sqlText, p.EnvID, p.Product, pq.Array(names))
+	if err != nil {
+		return nil, executionLockError(err)
+	}
+	checks := make([]OutsideDependency, 0, len(names))
+	for _, name := range names {
+		checks = append(checks, OutsideDependency{ServiceName: name, RequiredBy: slices.Sorted(maps.Keys(clients[name])), InInventory: found[name]})
+	}
+	return checks, nil
+}
+
+func (p Project) dependenciesReady() bool {
+	return !slices.ContainsFunc(p.OutsideDependencies, func(d OutsideDependency) bool { return !d.InInventory })
+}
+
+func missingDependencies(checked []OutsideDependency) []httpx.GateViolation {
+	var issues []httpx.GateViolation
+	for _, d := range checked {
+		if !d.InInventory {
+			issues = append(issues, httpx.GateViolation{Gate: "plan", Code: "dependency_missing", Target: d.ServiceName, Message: fmt.Sprintf("%s 依赖 %s。本环境的产品台账没有该服务的在用版本，请补齐前置服务", strings.Join(d.RequiredBy, "、"), d.ServiceName)})
+		}
+	}
+	return issues
+}
+
 func precheckReadError() []httpx.GateViolation {
 	return []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
 }
@@ -53,6 +127,7 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 	if p.Scenario == ScenarioDialingTest || p.Scenario == ScenarioRollback && p.Status == StatusAccepted {
 		return projectGate{paramsValid: true}
 	}
+	lock := tx != nil && !reviewParams
 	if tx == nil {
 		var err error
 		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -84,12 +159,24 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
 			services := slices.Sorted(maps.Keys(scopes[id]))
+			// 在第一次生成计划前，也只检查工程明确选择的服务。
+			if len(services) == 0 && p.plansTargets() {
+				services = p.SelectedServices
+			}
 			var digest string
 			var details []httpx.GateViolation
-			if reviewParams && p.Scenario != ScenarioRollback {
-				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services)
+			if p.plansTargets() && (reviewParams || p.planningDigest != "") {
+				targets := site.ProjectTargets{Selected: p.SelectedServices}
+				if !p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped {
+					targets.Revision = p.planningDigest
+				}
+				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services, targets)
 			} else {
-				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, services)
+				scope := site.PrecheckScope{Services: services}
+				if p.Scenario == ScenarioRollback {
+					scope.RollbackProject = p.ID
+				}
+				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, scope)
 			}
 			if digest != "" && len(details) == 0 {
 				if result.digest == "" || result.digest == digest {
@@ -120,6 +207,35 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			return projectGate{issues: []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}}
 		}
 		check(p.TargetVersionID, p.TargetVersion)
+		// 前面读取参数或预检失败会使当前事务失效，不能用接下来的查询错误覆盖原始原因。
+		readFailure := func() projectGate {
+			if len(result.issues) == 0 {
+				result.issues = precheckReadError()
+			}
+			return result
+		}
+		reviewPlan := !p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped
+		if !lock && reviewPlan {
+			if it, err := p.changedSource(ctx, tx, items, false); err != nil {
+				return readFailure()
+			} else if it != nil {
+				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Target: it.ServiceName, Message: fmt.Sprintf("%s [%s] 的现网实例已变化，请重新生成计划", it.ServiceName, it.TargetKey)})
+			}
+		}
+		if p.Scenario == ScenarioUpgrade && !p.PlanFrozen {
+			if changed, err := s.changedSkippedContainers(ctx, tx, p, items, lock); err != nil {
+				return readFailure()
+			} else if changed {
+				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Message: "原计划跳过的容器清单或参数已变化，请重新生成计划"})
+			}
+		}
+		if reviewParams && reviewPlan {
+			if changed, err := changedManifest(ctx, tx, p); err != nil {
+				return readFailure()
+			} else if changed {
+				result.issues = append(result.issues, httpx.GateViolation{Gate: "plan", Code: "plan_stale", Message: "生效容器清单已变化，请重新生成计划"})
+			}
+		}
 		return result
 	}
 	refs := version.Labels{}
@@ -201,4 +317,30 @@ func sameCheckedPlan(before Project, old []PlanItem, locked Project, current []P
 	// Compare the whole stored projection, including execution bindings,
 	// selection, script names and outcomes absent from the canonical digest.
 	return reflect.DeepEqual(before, locked) && reflect.DeepEqual(old, current)
+}
+
+func checkUnconfirmedItems(items []PlanItem) error {
+	var labels []string
+	var violations []httpx.GateViolation
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
+			continue
+		}
+		if it.ExecutionStatus == execution.StatusUnconfirmed || it.ExecutionStatus == execution.StatusManualIntervention {
+			lbl := fmt.Sprintf("%s [%s]", it.ServiceName, it.TargetKey)
+			labels = append(labels, lbl)
+			violations = append(violations, httpx.GateViolation{
+				Code:    "unconfirmed_item",
+				Message: lbl + " 处于待核对状态",
+			})
+		}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return &GateError{
+		Status:     http.StatusConflict,
+		Message:    fmt.Sprintf("存在待核对项（%s），先对待核对项做核对、确认成功或放弃", strings.Join(labels, "、")),
+		Violations: violations,
+	}
 }

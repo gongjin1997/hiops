@@ -28,6 +28,7 @@ type Props = {
   env: string
   actor: string
   canDelivery: boolean
+  prepare: ReactNode
   refresh?: ReactNode
   children: ReactNode
 }
@@ -55,7 +56,14 @@ export function RecentCard(props: Props) {
   return <WithDeployments key={JSON.stringify([env, actor])} {...props} all={all} />
 }
 
-function WithDeployments({ env, actor, canDelivery, children, all }: Props & { all: ReactNode }) {
+function WithDeployments({
+  env,
+  actor,
+  canDelivery,
+  children,
+  prepare,
+  all,
+}: Props & { all: ReactNode }) {
   const [tab, setTab] = useState('projects')
   const narrow = useMedia('(max-width: 1359px)')
   const active = !canDelivery || tab === 'deployments'
@@ -145,6 +153,7 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
             compact: true,
             title: query.data?.hasDeployments ? M.missing : M.empty,
             description: query.data?.hasDeployments ? M.scope : undefined,
+            action: query.data?.hasDeployments === false && prepare,
           }}
         />
       )}

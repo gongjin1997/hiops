@@ -39,7 +39,6 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	bundle := []byte("synthetic software repository content for transfer verification")
 	sum := sha512.Sum512(bundle)
 	digest := hex.EncodeToString(sum[:])
-	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.Exec(q, args...); err != nil {
@@ -48,7 +47,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	envExec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := envDB.Exec(q, args...); err != nil {
+		if _, err := s.DB.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,8 +105,8 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	if err != nil || len(files) != 1 || files[0].Name() != digest+".tar.gz" {
 		t.Fatal("partial or duplicate software package", err)
 	}
-	envExec("INSERT INTO config_files(id,file_name,current_version) VALUES ('sw-config','config',1)")
-	envExec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
+	envExec("INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','sw-config','config',1)")
+	envExec("INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	input := releaseInput{Name: "host installation", Application: "search", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
 	job, fresh, err := s.ReleaseService().CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {
@@ -180,8 +179,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -190,13 +188,13 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	envExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('r-n1','main','node one','fixture',$1),('r-n2','main','node two','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
-	envExec(`INSERT INTO config_files(id,file_name,current_version) VALUES ('r-cfg','settings',1)`)
-	envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
+	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','r-cfg','settings',1)`)
+	envExec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
 		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
@@ -287,7 +285,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	// D-19: a finished release on a host tracked in the delivery inventory is
 	// recorded through the inventory's single entry point, once per report.
-	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key) VALUES('main','demo','node one')`)
+	exec(`INSERT INTO delivery_live_inventory(product,environment_id,service_name,target_key) VALUES('example','main','demo','node one')`)
 	requireReport(a, "succeeded", 100)
 	requireReport(a, "succeeded", 100)
 	var recorded int
@@ -355,8 +353,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	run := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -365,13 +362,13 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 	envRun := func(query string, args ...any) {
 		t.Helper()
-		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	run(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('d-n1','main','node one','fixture',$1),('d-n2','main','node two','fixture',$2)`, releaseHash([]byte("d1")), releaseHash([]byte("d2")))
-	envRun(`INSERT INTO config_files(id,file_name,current_version) VALUES ('d-cfg','settings',1)`)
-	envRun(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
+	envRun(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','d-cfg','settings',1)`)
+	envRun(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("derive payload " + version)
 		envRun(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "d-"+version, version, releaseHash(body), body)
@@ -477,7 +474,7 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES
  ('t-ok','main','good node','fixture',$1),('t-off','main','off node','fixture',$2)`,
 		releaseHash([]byte("t1")), releaseHash([]byte("t3"))); err != nil {
@@ -490,10 +487,9 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('t-maint','main','maint node','fixture',$1)`, releaseHash([]byte("t4"))); err != nil {
 		t.Fatal(err)
 	}
-	envDB := mainEnvDB(t, s)
-	asset := testkit.SeedHost(t, envDB, "maint", "10.0.0.9")
+	asset := testkit.SeedHost(t, s.DB, "main", "maint", "10.0.0.9")
 	for _, statement := range []string{`UPDATE cmdb_hosts SET lifecycle='maintenance' WHERE id=$1`, `UPDATE node_agents SET host_asset_id=$1 WHERE id='t-maint'`} {
-		if _, err := envDB.ExecContext(ctx, statement, asset); err != nil {
+		if _, err := s.DB.ExecContext(ctx, statement, asset); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -577,10 +573,9 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 	}
 	upload("big-app", "again.bin", large, http.StatusConflict)
 
-	envDB := mainEnvDB(t, s)
 	var kind, location string
 	var hasBody bool
-	if err := envDB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, big["id"]).Scan(&kind, &location, &hasBody); err != nil {
+	if err := s.DB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, big["id"]).Scan(&kind, &location, &hasBody); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := os.ReadFile(location)
@@ -593,7 +588,7 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 		t.Fatalf("release artifact directory holds %v and temporary files %v", files, hidden)
 	}
 	var inlineLocation string
-	if err := envDB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &inlineLocation, &hasBody); err != nil || kind != "inline" || inlineLocation != "" || !hasBody {
+	if err := s.DB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &inlineLocation, &hasBody); err != nil || kind != "inline" || inlineLocation != "" || !hasBody {
 		t.Fatalf("small artifact should stay inline: kind=%s body=%v err=%v", kind, hasBody, err)
 	}
 
@@ -658,8 +653,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
-	envDB := mainEnvDB(t, s)
+
 	run := func(target *sql.DB, query string, args ...any) {
 		t.Helper()
 		if _, err := target.ExecContext(ctx, query, args...); err != nil {
@@ -667,11 +661,11 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		}
 	}
 	run(db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('o-n1','main','node one','fixture',$1),('o-n2','main','node two','fixture',$2)`, releaseHash([]byte("o1")), releaseHash([]byte("o2")))
-	run(envDB, `INSERT INTO config_files(id,file_name,current_version) VALUES ('o-cfg','settings',1)`)
-	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
+	run(s.DB, `INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','o-cfg','settings',1)`)
+	run(s.DB, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("optional payload " + version)
-		run(envDB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
+		run(s.DB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
 	}
 	n1 := release.ReleaseAgentIdentity{ID: "o-n1", Project: "main"}
 	n2 := release.ReleaseAgentIdentity{ID: "o-n2", Project: "main"}
@@ -777,8 +771,8 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 
 	// 两批互不重叠的节点允许并行。先发起的批次最后成功，下一批应沿用该次成功时的配置。
-	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES ('o-cfg',2,'o-config-2',convert_to('x=2','UTF8'),'utf8'); UPDATE config_files SET current_version=2 WHERE id='o-cfg'`)
+	run(s.DB, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
+ VALUES ('main','o-cfg',2,'o-config-2',convert_to('x=2','UTF8'),'utf8'); UPDATE config_files SET current_version=2 WHERE id='o-cfg'`)
 	slow := claim(n2)
 	if slow == nil || slow.ReleaseID != next {
 		t.Fatal("missing first batch")

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 
+import { useResultPage } from './ResultView'
+import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { msg } from '@/i18n'
 import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from '@/domain/Hex/HexGrid'
-import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
+import { CheckGrid } from './CheckGrid'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import {
@@ -28,8 +29,8 @@ import {
   ReasonModal,
   RowActions,
   SectionTitle,
-  SegmentBar,
   Segmented,
+  SegmentBar,
   Status,
   StatusDot,
   Time,
@@ -37,19 +38,8 @@ import {
 
 const D = msg.delivery
 
-function countHexStates(groups: HexGroup[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const g of groups) {
-    for (const it of g.items) counts[it.state] = (counts[it.state] ?? 0) + 1
-  }
-  return counts
-}
-
 const resultOrder = (item: PrecheckItem) =>
   item.status === 'failed' ? 0 : item.status === 'warning' ? 1 : 2
-
-/** 没通过又不能豁免的：只能修好再查，话写在原因下面，不放进操作列。 */
-const locked = (item: PrecheckItem) => item.status === 'failed' && !item.waivable
 
 interface VersionPrecheckProps {
   env: string
@@ -73,17 +63,17 @@ export function VersionPrecheck({
 }: VersionPrecheckProps) {
   const client = useQueryClient()
   const precheck = useLatestPrecheck(env, projectId, versionId)
-  const run = precheck.data
   const [params] = useSearchParams()
   const inspect = params.has('precheckId') && params.get('versionId') === versionId
-  const exact =
-    inspect &&
-    !precheck.isFetching &&
-    !precheck.error &&
-    !!run &&
-    params.getAll('precheckId').length === 1 &&
-    params.getAll('versionId').length === 1 &&
-    run.id === params.get('precheckId')
+  const requestedId =
+    inspect && params.getAll('precheckId').length === 1 && params.getAll('versionId').length === 1
+      ? params.get('precheckId')
+      : null
+  // 同版本的预检允许跨工程复用。已不适用的其他工程记录只按明确指向它的链接显示。
+  const result = precheck.data
+  const otherProject = !!result?.projectId && result.projectId !== projectId
+  const run = otherProject && blocked && result.id !== requestedId ? null : result
+  const exact = !!run && run.id === requestedId && !precheck.isFetching && !precheck.error
   const marker = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (exact) {
@@ -91,7 +81,8 @@ export function VersionPrecheck({
       marker.current?.scrollIntoView?.({ block: 'center' })
     }
   }, [exact, run?.id])
-  const [view, setView] = useState<'table' | 'hex'>('table')
+  const [hex, setHex] = useState(false)
+  const [focused, focus] = useState<string>()
   const [hidden, setHidden] = useState<string[]>([])
   const [requested, setRequested] = useState<PrecheckItem | null>(null)
   const key = deliveryKeys.precheck(env, projectId, versionId)
@@ -136,6 +127,11 @@ export function VersionPrecheck({
   // 有要处理的时候先只列要处理的，几十条“通过”不盖住两条“不通过”
   const partial = issues.length > 0 && issues.length < items.length
   const shown = partial && !everything ? issues : items
+  const table = useResultPage(
+    shown,
+    JSON.stringify([run?.id, shown === items]),
+    !hex ? focused : undefined,
+  )
   const maintenance = useMemo(
     () => [
       ...new Set(
@@ -151,9 +147,11 @@ export function VersionPrecheck({
     ],
     [items, run?.id],
   )
+  const locked = (item: PrecheckItem) => item.status === 'failed' && !item.waivable
   const waivable = (item: PrecheckItem) =>
     canExec &&
     !!run &&
+    !otherProject &&
     item.runId === run.id &&
     !!item.id &&
     !precheck.error &&
@@ -163,37 +161,6 @@ export function VersionPrecheck({
   const waiveItem =
     requested &&
     items.find((it) => it.id === requested.id && it.runId === requested.runId && waivable(it))
-  const hexGroups = useMemo<HexGroup[]>(() => {
-    const map = new Map<string, HexGroup>()
-    for (const it of items) {
-      const cat = labelOf(D.precheck.category, it.category, 'delivery.precheckCategory')
-      const g = map.get(cat) ?? { key: it.category, name: cat, items: [] }
-      const st =
-        it.status === 'passed' || it.status === 'waived'
-          ? 'ok'
-          : it.status === 'warning'
-            ? 'warn'
-            : it.status === 'failed'
-              ? 'err'
-              : 'idle'
-      g.items.push({
-        id: it.id,
-        state: st,
-        name: it.targetHost || it.serviceName || it.checkName,
-        why: it.message,
-      })
-      map.set(cat, g)
-    }
-    return [...map.values()]
-  }, [items])
-
-  const checkLabels = {
-    ok: D.precheck.status.passed,
-    warn: D.precheck.status.warning,
-    err: D.precheck.status.failed,
-    idle: D.precheck.status.pending,
-  }
-
   return (
     <div className="flex flex-col gap-4" role="region" aria-label={label} aria-busy={busy}>
       {inspect &&
@@ -231,13 +198,17 @@ export function VersionPrecheck({
         <>
           <SegmentBar
             parts={[
-              { label: D.precheck.status.failed, count: run.failedCount, tone: 'error' as const },
+              { label: msg.status.precheck.failed, count: run.failedCount, tone: 'error' as const },
               {
-                label: D.precheck.status.warning,
+                label: msg.status.precheck.warning,
                 count: run.warningCount,
                 tone: 'warning' as const,
               },
-              { label: D.precheck.status.passed, count: run.passedCount, tone: 'success' as const },
+              {
+                label: msg.status.precheck.passed,
+                count: run.passedCount,
+                tone: 'success' as const,
+              },
               { label: D.precheck.waived, count: run.waivedCount, tone: 'neutral' as const },
             ].filter((part) => part.count > 0)}
           />
@@ -247,12 +218,13 @@ export function VersionPrecheck({
               <span>
                 {D.precheck.lastRun} <Time value={run.createdAt} />
               </span>
+              {otherProject && <span>{D.precheck.otherProject}</span>}
               {blocked && run.gateSatisfied && (
                 <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
               )}
             </div>
             <div className="flex items-center gap-2">
-              {partial && view === 'table' && (
+              {partial && !hex && (
                 <Segmented
                   size="sm"
                   value={everything ? 'all' : 'issues'}
@@ -263,7 +235,7 @@ export function VersionPrecheck({
                   ]}
                 />
               )}
-              <ViewSwitch hex={view === 'hex'} onChange={(on) => setView(on ? 'hex' : 'table')} />
+              <ViewSwitch hex={hex} onChange={setHex} />
             </div>
           </div>
         </>
@@ -281,28 +253,18 @@ export function VersionPrecheck({
           title={D.precheck.noRun}
           description={canExec ? D.precheck.noRunDesc : undefined}
         />
-      ) : view === 'hex' ? (
-        <div className="flex flex-col gap-3">
-          <HexLegend
-            mode="check"
-            counts={countHexStates(hexGroups)}
-            hidden={hidden}
-            labels={checkLabels}
-            onToggle={(st) =>
-              setHidden((prev) =>
-                prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st],
-              )
-            }
-          />
-          <HexGrid
-            mode="check"
-            groups={hexGroups}
-            hidden={hidden}
-            labels={checkLabels}
-            ariaLabel={label}
-            size={hexSizeFor(items.length)}
-          />
-        </div>
+      ) : hex ? (
+        <CheckGrid
+          items={items}
+          hidden={hidden}
+          onHidden={setHidden}
+          ariaLabel={label}
+          onOpen={({ id }) => {
+            if (!shown.some((it) => it.id === id)) setEverything(true)
+            focus(id)
+            setHex(false)
+          }}
+        />
       ) : (
         <DataTable<PrecheckItem>
           columns={[
@@ -367,12 +329,10 @@ export function VersionPrecheck({
               ),
             },
           ]}
-          data={shown}
-          rowKey={(r) => r.id}
+          {...table}
           query={precheck}
           ariaLabel={label}
           variant="inset"
-          noFoot
           empty={{ title: D.precheck.noItems }}
         />
       )}

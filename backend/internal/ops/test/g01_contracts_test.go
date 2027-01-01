@@ -2,8 +2,6 @@ package ops_test
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/iam/perm"
 	"net/http"
@@ -26,14 +24,32 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	doc.Operation("GET /environments/{environment}/executions")
-	doc.Operation("GET /environments/{environment}/executions/{type}/{id}")
+	doc.Operation("GET /environments/{environment}/ops/jobs/{id}")
+	events := doc.Operation("GET /environments/{environment}/executions/{id}/events")
+	feed := events["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	if len(feed) != 1 || feed["text/event-stream"] == nil {
+		t.Fatal("execution events have a JSON response")
+	}
+	for route, code := range map[string]string{
+		"GET /environments/{environment}/executions/{id}":    "200",
+		"POST /environments/{environment}/executions":        "202",
+		"POST /environments/{environment}/ops/commands":      "202",
+		"POST /environments/{environment}/ops/file-dispatch": "202",
+		"POST /environments/{environment}/ops/file-collect":  "202",
+	} {
+		resp := doc.Operation(route)["responses"].(map[string]any)[code].(map[string]any)
+		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if schema["$ref"] != "#/components/schemas/Run" {
+			t.Errorf("%s: divergent receipt: %v", route, schema)
+		}
+	}
 	doc.Operation("GET /environments/{environment}/ops/scripts")
 	doc.Operation("GET /environments/{environment}/ops/scripts/candidates")
 	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}/node-status")
-	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
-	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", false)
+	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptUpdateRequest", true, "scriptName", "type", "content", "revision")
+	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", true, "revision")
 	props := doc.Request("POST /environments/{environment}/ops/scripts/precheck", "OpsScriptPrecheckRequest", true, "scriptId", "targetHosts")
 	if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
 		t.Fatalf("unexpected script precheck fields: %+v", props)
@@ -54,10 +70,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op"}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
-			t.Fatal("invalid input opened environment database")
-			return nil, nil
-		},
+		Ops: &ops.Service{},
 	}
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux)
@@ -70,7 +83,11 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 	}{
 		{http.MethodPost, revoke, `{"comment":`, 400},
 		{http.MethodPost, revoke, `{} {}`, 400},
-		{http.MethodPost, revoke, `{"comment":false}`, 422},
+		{http.MethodPost, revoke, `{"revision":1,"comment":false}`, 422},
+		{http.MethodPost, revoke, `{"comment":"reload"}`, 422},
+		{http.MethodPost, revoke, `{"revision":1,"revision":2}`, 422},
+		{http.MethodPost, revoke, `{"revision":-1}`, 422},
+		{http.MethodPut, base + "/script-1", `{"scriptName":"demo","type":"shell","content":"echo ok"}`, 422},
 		{http.MethodPost, revoke, `{"comment":null}`, 422},
 		{http.MethodPost, revoke, `{"comment":"first","comment":"second"}`, 422},
 		{http.MethodPost, revoke, `{"reason":"other"}`, 422},

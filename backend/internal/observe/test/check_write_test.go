@@ -360,7 +360,10 @@ func TestCheckRunTargetOverridesPostgres(t *testing.T) {
 
 func TestServiceCheckScriptLabelsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	var script struct{ ID string }
+	var script struct {
+		ID       string
+		Revision int64
+	}
 	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", checkBody{"scriptName": "probe", "type": "shell", "content": "echo private-marker"}, 201, &script)
 	testURL := checksURL(h.EnvID)
 	item := savedCheck(t, h, "", checkBody{"name": "探活", "checkType": "script", "config": checkBody{"scriptId": script.ID}})
@@ -379,6 +382,6 @@ func TestServiceCheckScriptLabelsPostgres(t *testing.T) {
 		t.Fatal("check lost its registration")
 	}
 	assertLabel("probe")
-	h.API("PUT", "/api/v1/environments/"+h.EnvID+"/ops/scripts/"+script.ID, checkBody{"scriptName": "probe-renamed", "type": "shell", "content": "echo private-marker"}, 200, nil)
+	h.API("PUT", "/api/v1/environments/"+h.EnvID+"/ops/scripts/"+script.ID, checkBody{"revision": script.Revision, "scriptName": "probe-renamed", "type": "shell", "content": "echo private-marker"}, 200, nil)
 	assertLabel("probe-renamed")
 }

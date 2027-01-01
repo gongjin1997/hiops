@@ -13,7 +13,7 @@ import (
 
 func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "组合检查", "version": "1.0", "steps": []stepMap{{"type": "startStep", "name": "初始", "key": "one"}}}, 201, &tpl)
@@ -53,7 +53,7 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 // deleted, while stacks already started keep running from their snapshot.
 func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
+	db := h.DB
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	var first, second deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "版本一", "version": "1.0", "steps": []stepMap{{"type": "startStep", "name": "初始", "key": "one"}}}, 201, &first)
@@ -66,6 +66,10 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	path := base + "/run-groups/" + rg.ID
 	var got deployapi.RunGroupRecord
 	h.API("GET", path, nil, 200, &got)
+	if got.Deployment == nil || got.Deployment.Revision == "" || len(got.Deployment.Steps) != 1 || got.Deployment.Steps[0].Key != "a:one" {
+		t.Fatalf("missing deployment in group detail: %+v", got.Deployment)
+	}
+	got.Deployment = nil
 	if !reflect.DeepEqual(got, rg) || got.UpdatedAt == "" || got.UpdatedBy == "" || got.Version != "v1" || got.Name != "组" {
 		t.Fatalf("get: %+v", got)
 	}
@@ -94,15 +98,19 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h.API("POST", path+"/versions", branch, 201, &v2)
 	var reread deployapi.RunGroupRecord
 	h.API("GET", path, nil, 200, &reread)
+	if reread.Deployment == nil || len(reread.Deployment.Members) != 1 || reread.Deployment.Members[0].TemplateID != second.ID {
+		t.Fatalf("expected new member: %+v", reread.Deployment)
+	}
+	reread.Deployment = nil
 	if !reflect.DeepEqual(reread, v2) {
-		t.Fatal("保存的运行组与详情不一致")
+		t.Fatal("保存的组合模板与详情不一致")
 	}
 	if v2.Version != "v2" || len(v2.Members) != 1 || v2.Members[0].TemplateID != second.ID || v2.Revision == edited.Revision {
 		t.Fatalf("branch: %+v", v2)
 	}
 	var old deployapi.RunGroupRecord
 	h.API("GET", path+"?version=v1", nil, 200, &old)
-	if old.Version != "v1" || len(old.Members) != 2 || old.Description != "改说明" || old.Revision != v2.Revision {
+	if old.Deployment == nil || old.Deployment.Revision == "" || len(old.Deployment.Members) != 2 || old.Version != "v1" || len(old.Members) != 2 || old.Description != "改说明" || old.Revision != v2.Revision {
 		t.Fatalf("old version: %+v", old)
 	}
 	var list deployapi.DeployRunGroupList
@@ -115,22 +123,22 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	}
 
 	before := versionState(t, h)
-	badStep(t, h, "POST", path+"/execute", stepMap{"version": "v9"}, "version")
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "templateVersion": "v9"}, "templateVersion")
 	for _, value := range []any{nil, "", " ", false, 2} {
-		badStep(t, h, "POST", path+"/execute", stepMap{"version": value}, "version")
-		badStep(t, h, "POST", path+"/execute", stepMap{"expectedRevision": value}, "expectedRevision")
+		badStep(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "templateVersion": value}, "templateVersion")
+		badStep(t, h, "POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "templateRevision": value}, "templateRevision")
 	}
 	for _, v := range []string{"v1", "v2"} {
-		h.API("POST", path+"/execute", stepMap{"version": v, "expectedRevision": edited.Revision}, 409, nil)
+		h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "templateVersion": v, "templateRevision": edited.Revision}, 409, nil)
 	}
 	unchangedVersions(t, h, before)
 	var stack deployapi.StackRecord
-	h.API("POST", path+"/execute", stepMap{"version": "v1", "expectedRevision": v2.Revision, "name": "按旧版本"}, 202, &stack)
+	h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "templateVersion": "v1", "templateRevision": old.Deployment.Revision, "name": "按旧版本"}, 202, &stack)
 	if stack.RunGroupVersion != "v1" || len(stack.Members) != 2 {
 		t.Fatalf("execute v1: version=%q members=%d", stack.RunGroupVersion, len(stack.Members))
 	}
 	var current deployapi.StackRecord
-	h.API("POST", path+"/execute", stepMap{"name": "按当前版本"}, 202, &current)
+	h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID, "name": "按当前版本"}, 202, &current)
 	if current.RunGroupVersion != "v2" || len(current.Members) != 1 {
 		t.Fatalf("execute current: version=%q members=%d", current.RunGroupVersion, len(current.Members))
 	}
@@ -164,7 +172,7 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h.API("DELETE", path+"?revision="+v2.Revision, nil, 200, nil)
 	h.API("GET", path, nil, 404, nil)
 	h.API("GET", path+"/versions", nil, 404, nil)
-	h.API("POST", path+"/execute", stepMap{}, 404, nil)
+	h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": rg.ID}, 404, nil)
 	h.API("DELETE", path, nil, 404, nil)
 	// D61: the group and both versions stay, with who removed it; the list no
 	// longer shows it.
@@ -227,7 +235,7 @@ func TestRunGroupSensitiveParameterPostgres(t *testing.T) {
 		t.Fatalf("member keys: %+v", group.Members)
 	}
 	var st, detail deployapi.StackRecord
-	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"shared": "isolated-marker", "ordinary": "visible"}}, 202, &st)
+	h.API("POST", base+"/stacks", stepMap{"templateKind": "group", "templateId": group.ID, "parameters": stepMap{"shared": "isolated-marker", "ordinary": "visible"}}, 202, &st)
 	h.API("GET", base+"/stacks/"+st.ID, nil, 200, &detail)
 	for _, record := range []deployapi.StackRecord{st, detail} {
 		if _, ok := record.Parameters["shared"]; ok || record.Parameters["ordinary"] != "visible" {
@@ -235,7 +243,7 @@ func TestRunGroupSensitiveParameterPostgres(t *testing.T) {
 		}
 	}
 	var saved bool
-	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%isolated-marker%' FROM deploy_stacks s WHERE id=$1`, st.ID).Scan(&saved); err != nil || saved {
+	if err := h.DB.QueryRow(`SELECT row_to_json(s)::text LIKE '%isolated-marker%' FROM deploy_stacks s WHERE id=$1`, st.ID).Scan(&saved); err != nil || saved {
 		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }
@@ -257,7 +265,7 @@ func TestStackKeepsSensitiveParametersOutPostgres(t *testing.T) {
 		}
 	}
 	var saved bool
-	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%new-marker%' FROM deploy_stacks s WHERE id=$1`, stack.ID).Scan(&saved); err != nil || saved {
+	if err := h.DB.QueryRow(`SELECT row_to_json(s)::text LIKE '%new-marker%' FROM deploy_stacks s WHERE id=$1`, stack.ID).Scan(&saved); err != nil || saved {
 		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }

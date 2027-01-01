@@ -53,7 +53,6 @@ func newHarness(t *testing.T) *testHarness {
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	t.Cleanup(func() { srv.Envs.Close() })
 
 	h := srv.Handler(nil)
 	th := &testHarness{t: t, db: db, srv: srv, handler: h}

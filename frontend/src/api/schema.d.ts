@@ -122,12 +122,11 @@ export interface ActionRequest {
   expectedAttemptCount?: number;
   expectedExecutionRevision?: string;
   expectedExecutionRunId?: string;
+  expectedPrerequisiteAttemptCount?: number;
+  expectedPrerequisiteTargetId?: string;
   expectedProjectUpdatedAt?: string;
-  expectedTransferAttemptCount?: number;
-  expectedTransferTargetId?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;
-  forceReinstallServices?: string[];
   maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;
@@ -183,11 +182,8 @@ export interface ArtifactEntry {
   id: string;
   name: string;
   path: string;
-  pathname?: string;
   service_name: string;
-  size?: number;
-  tag_info?: string;
-  transferred?: boolean;
+  size: number;
   type: string;
   version: string;
 }
@@ -407,6 +403,7 @@ export interface CandidateItem {
   disabledReason: string;
   id: string;
   name: string;
+  revision?: number;
 }
 
 export interface CandidateListResponse {
@@ -639,15 +636,16 @@ export interface CheckRunList {
 }
 
 export interface CheckSpec {
-  execution: string;
+  execution: "platform" | "node";
   expectedCode?: number;
   expectedContent?: string;
   intervalSeconds?: number;
-  kind: string;
+  kind: "http" | "tcp" | "process" | "script" | "workload" | "connection";
   name: string;
   retries?: number;
   startupWaitSeconds?: number;
   target: string;
+  targetKind?: "host" | "container";
   timeoutSeconds?: number;
 }
 
@@ -767,6 +765,12 @@ export interface Components {
   securitySchemes?: Record<string, unknown>;
 }
 
+export interface ConfigChanges {
+  changed: number;
+  count: number;
+  parameterNames?: string[];
+}
+
 export interface ConfigDictionaryCreateRequest {
   code: string;
   description?: string;
@@ -799,6 +803,7 @@ export interface ConfigDictionaryUpdateRequest {
 
 export interface ConfigFile {
   application?: string;
+  applicationName?: string;
   content: string;
   id: string;
   name: string;
@@ -814,6 +819,7 @@ export interface ConfigFileCreateRequest {
 
 export interface ConfigFileEntry {
   application?: string;
+  applicationName?: string;
   content?: string;
   id: string;
   name: string;
@@ -831,6 +837,7 @@ export interface ConfigFileList {
 
 export interface ConfigFileRevision {
   application?: string;
+  applicationName?: string;
   id: string;
   name: string;
   version: number;
@@ -946,13 +953,15 @@ export interface ConfigLabelList {
   serviceCount: number;
 }
 
+export interface ConfigSource {
+  id: string;
+  revision: number;
+  service?: string;
+}
+
 export interface ConnectionSpec {
   name: string;
-  /** @writeOnly */
-  passwordParam?: string;
   type: string;
-  urlParam: string;
-  userParam?: string;
 }
 
 export interface CreateChannelRequest {
@@ -1010,6 +1019,12 @@ export interface DailyCallMetrics {
   successCount: number;
 }
 
+export interface DatabaseChoice {
+  connection: string;
+  name: string;
+  revision: number;
+}
+
 export interface DatabaseConnectionDetail {
   dbname: string;
   hasPassword: boolean;
@@ -1058,6 +1073,13 @@ export interface DatabaseConnectionTest {
 }
 
 export interface DatabaseConnectionTestInput {
+  revision: number;
+}
+
+export interface DatabasePlan {
+  connection: string;
+  name: string;
+  registered: boolean;
   revision: number;
 }
 
@@ -1153,15 +1175,6 @@ export interface DeployRunGroupCreateRequest {
   name: string;
 }
 
-export interface DeployRunGroupExecuteRequest {
-  confirmEnvironment?: string;
-  expectedRevision?: string;
-  name?: string;
-  parameters?: Record<string, unknown>;
-  serviceName?: string;
-  version?: string;
-}
-
 export interface DeployRunGroupList {
   items: RunGroupSummary[];
   page: number;
@@ -1193,6 +1206,7 @@ export interface DeployStackCreateRequest {
   parameters?: Record<string, unknown>;
   serviceName?: string;
   templateId: string;
+  templateKind?: "template" | "group";
   templateRevision?: string;
   templateVersion?: string;
 }
@@ -1247,11 +1261,6 @@ export interface DeployTemplateCreateRequest {
   version?: string;
 }
 
-export interface DeployTemplateImportRequest {
-  formatVersion: number;
-  template: DeployTemplateCreateRequest;
-}
-
 export interface DeployTemplateList {
   items: DeployTemplateListItem[];
   page: number;
@@ -1266,10 +1275,8 @@ export interface DeployTemplateListItem {
   id: string;
   name: string;
   parameterCount: number;
-  readOnly: boolean;
   revision: string;
   runnable: boolean;
-  sourceVersionId?: string;
   stepCount: number;
   updatedAt: string;
   updatedByName?: string;
@@ -1312,6 +1319,7 @@ export interface DeploymentPage {
 export interface DeploymentRecord {
   application?: string;
   canRetry: boolean;
+  canRollback: boolean;
   configVersionId?: string;
   createdAt: string;
   createdBy: string;
@@ -1442,6 +1450,7 @@ export interface EnvServiceManifestSummary {
   activeId?: string;
   activeNumber?: number;
   pendingCount: number;
+  product: string;
   serviceName: string;
 }
 
@@ -1483,10 +1492,6 @@ export interface EnvironmentOverview {
   online: number;
   timezone: string;
   total: number;
-}
-
-export interface EnvironmentSettings {
-  applications?: Application[];
 }
 
 export interface EnvironmentView {
@@ -1560,35 +1565,12 @@ export interface ExecutionCreateStep {
   stepKey: string;
 }
 
-export interface ExecutionRecordDetail {
-  actor: string;
-  endedAt?: string;
-  id: string;
-  jobGroup?: string;
-  name: string;
-  revision?: number;
-  runningLog?: string;
-  startedAt: string;
-  status: string;
-  steps?: ExecutionRecordStep[];
-  template?: string;
-  type: string;
-}
-
 export interface ExecutionRecordPage {
   countsByType?: Record<string, number>;
   items?: ExecutionRecordView[];
   limit: number;
   offset: number;
   total: number;
-}
-
-export interface ExecutionRecordStep {
-  key: string;
-  kind: string;
-  reason: string;
-  releaseId?: string;
-  status: string;
 }
 
 export interface ExecutionRecordView {
@@ -1599,28 +1581,12 @@ export interface ExecutionRecordView {
   name: string;
   object: string;
   reason?: string;
+  stackId?: string;
   startedAt: string;
   status: string;
   summary?: string;
   type: string;
   typeLabel: string;
-}
-
-export interface ExecutionRun {
-  actor?: string;
-  actorType?: string;
-  createdAt: string;
-  envId: string;
-  errorMessage?: string;
-  finishedAt?: string;
-  id: string;
-  kind: string;
-  manualReason?: string;
-  name?: string;
-  serviceName?: string;
-  sourceRef?: string;
-  startedAt?: string;
-  status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
 }
 
 export interface FailedPrecheckSummary {
@@ -1659,6 +1625,11 @@ export interface Field {
   required: boolean;
   type: string;
   unavailableReason?: string;
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
 }
 
 export interface FileCollectRequest {
@@ -1748,20 +1719,14 @@ export interface FlowRunActionRequest {
 }
 
 export interface FlowRunStartRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: { [key: string]: FlowStepBinding };
   confirmEnvironment?: string;
   revision: number;
   template: string;
 }
 
-export interface FlowScheduleBinding {
-  artifactId?: string;
-  configVersionId?: string;
-  nodeIds?: string[];
-}
-
 export interface FlowScheduleCreateRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: { [key: string]: FlowStepBinding };
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
@@ -1771,11 +1736,17 @@ export interface FlowScheduleCreateRequest {
   timezone: string;
 }
 
+export interface FlowStepBinding {
+  artifactId?: string;
+  configVersionId?: string;
+  deliveryProjectId?: string;
+  nodeIds?: string[];
+}
+
 export interface FlowStepSpec {
   after?: string[];
-  deliveryProjectId?: string;
   key: string;
-  kind: "deploy" | "delivery_plan" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint";
   release?: ReleaseInput;
 }
 
@@ -1820,6 +1791,15 @@ export interface GatewayRuleList {
 export interface GatewayUpstreamList {
   items?: Upstream[];
   total: number;
+}
+
+export interface GroupDeployment {
+  issues?: string[];
+  members: StackMember[];
+  parameterMembers?: Record<string, string[]>;
+  parameters: TemplateParam[];
+  revision: string;
+  steps: TemplateStep[];
 }
 
 export interface HistoryChange {
@@ -2021,15 +2001,9 @@ export interface IAMTokenCreateRequest {
 }
 
 export interface ImportRequest {
-  manifestRelPath: string;
   publicKeyBase64?: string;
   requireSignature?: boolean;
-  scriptRegistration?: ImportScriptRegistration;
-}
-
-export interface ImportScriptRegistration {
-  environmentId: string;
-  executeUser: string;
+  sourcePath: string;
 }
 
 export interface IncidentActionRequest {
@@ -2205,7 +2179,21 @@ export interface InventoryProject {
   status: string;
 }
 
+export interface JobRecordDetail {
+  actor: string;
+  endedAt?: string;
+  envId: string;
+  id: string;
+  jobGroup?: string;
+  name: string;
+  runningLog?: string;
+  startedAt: string;
+  status: string;
+  type: string;
+}
+
 export interface K8sDriftCheckRequest {
+  product?: string;
   serviceName?: string;
 }
 
@@ -2216,6 +2204,7 @@ export interface K8sDriftFinding {
   message: string;
   name: string;
   namespace: string;
+  product: string;
   serviceName: string;
 }
 
@@ -2244,13 +2233,6 @@ export interface KindStatus {
   runningCount: number;
 }
 
-export interface KittingSQLFile {
-  relPath: string;
-  sha256: string;
-  sizeBytes: number;
-  versionId: string;
-}
-
 export interface LedgerEntry {
   acceptedAt: string;
   acceptedBy?: string;
@@ -2277,6 +2259,7 @@ export interface LiveInventoryEntry {
   lastCheckStatus?: string;
   lastExecutionId?: string;
   paramSnapshotDigest?: string;
+  port?: number;
   previousVersion?: string;
   previousVersionId?: string;
   product: string;
@@ -2368,11 +2351,12 @@ export interface ManifestRevision {
   decidedBy?: string;
   envId: string;
   id: string;
+  product: string;
   revision: number;
   serviceName: string;
   sourceKind: string;
-  sourceVersion?: string;
-  sourceVersionId?: string;
+  sourceVersion: string;
+  sourceVersionId: string;
   status: "active" | "pending" | "superseded" | "ignored";
   summary?: string;
 }
@@ -2631,12 +2615,30 @@ export interface OpsScriptPrecheckRequest {
 
 export interface OpsScriptRevokeRequest {
   comment?: string;
+  revision: number;
+}
+
+export interface OpsScriptUpdateRequest {
+  content: string;
+  executeUser?: string;
+  grade?: "ordinary" | "danger" | "update";
+  paramRules?: Record<string, string>;
+  revision: number;
+  scriptDesc?: string;
+  scriptName: string;
+  type: "shell" | "python";
 }
 
 export interface OutdatedService {
   changed: string[];
   service: string;
   versionId?: string;
+}
+
+export interface OutsideDependency {
+  inInventory: boolean;
+  requiredBy?: string[];
+  serviceName: string;
 }
 
 export interface OverviewAttention {
@@ -2656,6 +2658,7 @@ export interface ParamDefinition {
   scope: "environment" | "service";
   sensitive?: boolean;
   service?: string;
+  targetKind?: "host" | "container";
   type: "string" | "int" | "bool" | "port" | "host_list" | "secret" | "jdbc";
 }
 
@@ -2665,12 +2668,12 @@ export interface ParamHistoryItem {
   actorName?: string;
   category: string;
   createdAt: string;
-  description?: string;
   envId: string;
   id: string;
   newValue?: string;
   oldValue?: string;
   paramKey: string;
+  product: string;
   scope: string;
   sensitive: boolean;
   serviceName?: string;
@@ -2682,6 +2685,7 @@ export interface ParamHistoryPage {
 }
 
 export interface ParamSuggestion {
+  configSource: ConfigSource;
   key: string;
   scope: "environment" | "service";
   service?: string;
@@ -2689,6 +2693,7 @@ export interface ParamSuggestion {
 }
 
 export interface ParamValueInput {
+  configSource?: ConfigSource;
   key: string;
   scope?: "environment" | "service";
   sensitive?: boolean;
@@ -2712,6 +2717,11 @@ export interface Parameter {
   targetIn: "query" | "header" | "body";
   type: "query" | "header" | "body" | "static";
   value?: string;
+}
+
+export interface ParameterSnapshotView {
+  entries?: RedactedParamEntry[];
+  id: string;
 }
 
 export interface PasswordStatus {
@@ -2760,11 +2770,13 @@ export interface PeerProbeStatusView {
   targetNode: string;
 }
 
-export interface PendingTransfer {
+export interface PendingPrerequisite {
   artifactId: string;
   attemptCount: number;
   count: number;
   filename: string;
+  kind: "script" | "sendArtifact";
+  name: string;
   targetId: string;
 }
 
@@ -2796,6 +2808,7 @@ export interface PlaceNames {
 
 export interface PlanItem {
   action: string;
+  allowedActions?: string[];
   artifactDigest?: string;
   artifactRef?: string;
   attemptCount: number;
@@ -2803,7 +2816,6 @@ export interface PlanItem {
   checkDetails?: VerificationDetails;
   checkStatus: string;
   dependsOn?: string[];
-  deployMode: string;
   diffCategories?: string[];
   durationMs: number;
   envId: string;
@@ -2812,13 +2824,17 @@ export interface PlanItem {
   executionStatus: string;
   executionStepId?: string;
   finishedAt?: string;
+  fromRevision?: string;
   fromVersion?: string;
   id: string;
   lastError?: string;
+  logTargetId?: string;
   manifestRevisionId?: string;
   manualRollback?: boolean;
-  pendingTransfer?: PendingTransfer;
+  paramSnapshotId?: string;
+  pendingPrerequisite?: PendingPrerequisite;
   planIssue?: string;
+  port?: number;
   projectId: string;
   reason?: string;
   reinstall?: boolean;
@@ -2831,6 +2847,7 @@ export interface PlanItem {
   startedAt?: string;
   targetKey: string;
   targetKind: string;
+  templateDigest?: string;
   templateRef?: string;
   templateVersion?: string;
   tier: string;
@@ -2850,6 +2867,19 @@ export interface PlanItemAttempt {
   message?: string;
   startedAt: string;
   status: string;
+}
+
+export interface PlanningService {
+  connection?: string;
+  containerManifest?: string;
+  defaultReplicas: number;
+  defaultSpec?: Record<string, string>;
+  name: string;
+  selectable: boolean;
+  sqlFile?: string;
+  targetIssue?: string;
+  targetKind: "host" | "container" | "database" | "external";
+  tier: string;
 }
 
 export interface PlatformUpgradeDetail {
@@ -2992,20 +3022,9 @@ export interface ProductVersion {
   services?: ServiceSpec[];
   signatureAlgorithm?: string;
   signedVerified: boolean;
+  templates?: { [key: string]: TemplateSummary };
   upgradeFrom?: string[];
   version: string;
-}
-
-export interface ProductVersionCandidate {
-  id: string;
-  name: string;
-  product: string;
-  version: string;
-}
-
-export interface ProductVersionCandidates {
-  items: ProductVersionCandidate[];
-  nextCursor?: string;
 }
 
 export interface ProductVersionList {
@@ -3047,6 +3066,8 @@ export interface Project {
   forceReinstallServices?: string[];
   id: string;
   name: string;
+  needsReplan?: boolean;
+  outsideDependencies?: OutsideDependency[];
   paramSnapshotId?: string;
   planDigest?: string;
   planFrozen: boolean;
@@ -3073,6 +3094,10 @@ export interface Project {
   verifyRunId?: string;
   waivers?: StepWaiver[];
   warnings?: string[];
+}
+
+export interface ProjectPlanRequest {
+  expectedProjectUpdatedAt?: string;
 }
 
 export interface ProjectSummary {
@@ -3148,6 +3173,8 @@ export interface RedactedParamEntry {
   scope: string;
   sensitive: boolean;
   serviceName?: string;
+  snapshotId?: string;
+  targetKind?: "host" | "container";
   value: string;
   versionId?: string;
 }
@@ -3192,7 +3219,6 @@ export interface RegisterArtifactsRequest {
 export interface RegisterVersionScriptsRequest {
   comment?: string;
   executeUser?: string;
-  syncOnly?: boolean;
 }
 
 export interface RegisteredArtifact {
@@ -3272,6 +3298,8 @@ export interface ReleaseNode {
   progress: number;
   releaseBlockedReason?: string;
   resultUncertain: boolean;
+  rollbackReleaseId?: string;
+  rollbackVersion?: string;
   status: string;
   updatedAt: string;
 }
@@ -3286,6 +3314,8 @@ export interface ReleaseRecord {
   artifactId: string;
   artifactName: string;
   artifactVersion: string;
+  canRetry: boolean;
+  canRollback: boolean;
   cancelRequested: boolean;
   configVersionId: string;
   createdAt: string;
@@ -3419,13 +3449,13 @@ export interface Run {
   kind: string;
   manualReason?: string;
   name: string;
+  owner?: RunOwner;
   parentRunId?: string;
   policy: RunPolicy;
   serviceName?: string;
   sourceRef?: string;
-  stackId?: string;
   startedAt?: string;
-  status: string;
+  status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
   steps?: Step[];
   summary?: Record<string, unknown>;
   updatedAt: string;
@@ -3438,7 +3468,12 @@ export interface RunGroupMember {
   templateVersion?: string;
 }
 
+export interface RunGroupPreviewRequest {
+  members: RunGroupMember[];
+}
+
 export interface RunGroupRecord {
+  deployment?: GroupDeployment;
   description?: string;
   id: string;
   members: RunGroupMember[];
@@ -3480,6 +3515,11 @@ export interface RunGroupVersionRow {
   updatedAt: string;
   updatedBy: string;
   version: string;
+}
+
+export interface RunOwner {
+  id?: string;
+  kind: "stack" | "project";
 }
 
 export interface RunPolicy {
@@ -3534,14 +3574,16 @@ export interface SSOProviderView {
 }
 
 export interface SaveManifestRevisionRequest {
-  content?: string;
-  summary?: string;
+  baseRevisionId: string;
+  content: string;
 }
 
 export interface SavePlanRequest {
   bindings?: ServiceBinding[];
+  databases?: DatabaseChoice[];
   parameters?: ParamValueInput[];
   product?: string;
+  projectId?: string;
   versionId?: string;
 }
 
@@ -3561,7 +3603,7 @@ export interface ScheduleDetailPage {
 }
 
 export interface ScheduleListItem {
-  bindings: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowStepBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3602,7 +3644,7 @@ export interface SchedulePage {
 }
 
 export interface ScheduleRecord {
-  bindings: { [key: string]: FlowScheduleBinding };
+  bindings: { [key: string]: FlowStepBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3656,7 +3698,7 @@ export interface ScriptEntry {
 }
 
 export interface ScriptList {
-  items: ScriptRecord[];
+  items: ScriptSummary[];
 }
 
 export interface ScriptNodeConfirmation {
@@ -3706,7 +3748,38 @@ export interface ScriptRecord {
   executeUser?: string;
   grade: string;
   id: string;
+  optionalParams?: string[];
   paramRules?: Record<string, string>;
+  platformParams?: string[];
+  revision: number;
+  revokeComment?: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  scriptDesc: string;
+  scriptName: string;
+  sha256: string;
+  status: string;
+  statusLabel: string;
+  type: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  warning?: string;
+}
+
+export interface ScriptSummary {
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedSha256?: string;
+  createdAt?: string;
+  createdBy?: string;
+  digestMismatch?: boolean;
+  envId: string;
+  executeUser?: string;
+  grade: string;
+  id: string;
+  optionalParams?: string[];
+  paramRules?: Record<string, string>;
+  platformParams?: string[];
   revision: number;
   revokeComment?: string;
   revokedAt?: string;
@@ -3757,6 +3830,7 @@ export interface Server {
 }
 
 export interface ServiceBinding {
+  createOnly?: boolean;
   dynamicGroupId?: string;
   envId?: string;
   groupHosts?: string[];
@@ -3768,9 +3842,9 @@ export interface ServiceBinding {
   replicas?: number;
   serviceName: string;
   spec?: Record<string, string>;
+  targetKind?: "host" | "container";
   updatedAt?: string;
   updatedBy?: string;
-  workPath?: string;
 }
 
 export interface ServiceDiffItem {
@@ -3797,6 +3871,7 @@ export interface ServiceRolloutSummary {
   instanceCount: number;
   maxConcurrency: number;
   serviceName: string;
+  steps?: string[];
   summary: string;
   tier: string;
   toVersionId: string;
@@ -3811,7 +3886,7 @@ export interface ServiceSpec {
   defaultReplicas: number;
   defaultSpec?: Record<string, string>;
   dependsOn?: string[];
-  deployMode: "template" | "release" | "container" | "none";
+  deployMode: "host" | "database" | "container" | "dual" | "none";
   deployTimeoutSeconds: number;
   failurePolicy?: FailurePolicySpec;
   name: string;
@@ -3820,6 +3895,11 @@ export interface ServiceSpec {
   sqlVersion?: string;
   templateRef: string;
   tier: string;
+}
+
+export interface ServiceWorkloads {
+  appliedRunId: string;
+  items?: WorkloadStatus[];
 }
 
 export interface SessionResponse {
@@ -3896,10 +3976,15 @@ export interface SignoffRequest {
 
 export interface SitePlanView {
   bindings?: ServiceBinding[];
+  databases?: DatabasePlan[];
+  definitions?: ParamDefinition[];
   envId: string;
   outdated?: OutdatedService[];
   parameters?: ParamValueView[];
   product: string;
+  projectId?: string;
+  services?: PlanningService[];
+  snapshot?: ParameterSnapshotView;
   suggestions?: ParamSuggestion[];
   validationErrors?: string[];
   versionId?: string;
@@ -3974,7 +4059,6 @@ export interface StackLogs {
 
 export interface StackMember {
   key: string;
-  sourceVersionId?: string;
   templateId: string;
   templateName: string;
   templateRevision: string;
@@ -4063,6 +4147,7 @@ export interface StackParameterPreviewRequest {
   manualKeys: string[];
   serviceName?: string;
   templateId: string;
+  templateKind?: "template" | "group";
   templateRevision: string;
   templateVersion: string;
 }
@@ -4072,6 +4157,7 @@ export interface StackRecord {
   canConfirm: boolean;
   canReconcile: boolean;
   canRetry: boolean;
+  configChanges?: ConfigChanges;
   createdAt: string;
   createdBy?: string;
   executionRunId: string;
@@ -4084,7 +4170,6 @@ export interface StackRecord {
   runGroupName?: string;
   runGroupVersion?: string;
   serviceName?: string;
-  sourceVersionId?: string;
   startedAt?: string;
   status: string;
   templateId?: string;
@@ -4258,6 +4343,11 @@ export interface TelemetryRoute {
   serverErrors: number;
 }
 
+export interface TemplateArchive {
+  formatVersion: number;
+  template: DeployTemplateCreateRequest;
+}
+
 export interface TemplateParam {
   defaultValue?: string;
   description?: string;
@@ -4268,15 +4358,18 @@ export interface TemplateParam {
   type: "string" | "host" | "bool";
 }
 
+export interface TemplatePreview {
+  issues?: FieldError[];
+  template: DeployTemplateCreateRequest;
+}
+
 export interface TemplateRecord {
   createdBy?: string;
   description?: string;
   id: string;
   name: string;
   parameters: TemplateParam[];
-  readOnly: boolean;
   revision: string;
-  sourceVersionId?: string;
   steps: TemplateStep[];
   updatedAt: string;
   version: string;
@@ -4293,6 +4386,12 @@ export interface TemplateStep {
   type: string;
 }
 
+export interface TemplateSummary {
+  name: string;
+  steps: string[];
+  version?: string;
+}
+
 export interface TemplateVersionList {
   currentVersion: string;
   items: TemplateVersionRow[];
@@ -4304,10 +4403,8 @@ export interface TemplateVersionRow {
   current: boolean;
   deployCount: number;
   description: string;
-  readOnly: boolean;
   revision: string;
   runGroups: RunGroupReference[];
-  sourceVersionId?: string;
   stepCount: number;
   updatedAt: string;
   updatedBy: string;
@@ -4529,7 +4626,7 @@ export interface VerificationDetails {
 }
 
 export interface VersionDeployment {
-  deployedServiceCount?: number;
+  deployedServiceCount: number;
   deploying?: boolean;
 }
 
@@ -4568,22 +4665,6 @@ export interface VersionFile {
   versionId?: string;
 }
 
-export interface VersionFileCandidate {
-  description: string;
-  disabled: boolean;
-  disabledReason: string;
-  id: string;
-  name: string;
-  relPath: string;
-  sha256: string;
-  sizeBytes?: number;
-}
-
-export interface VersionFileCandidates {
-  items: VersionFileCandidate[];
-  nextCursor: string;
-}
-
 export interface VersionScriptStatus {
   changedFromPrev: boolean;
   executeUser: string;
@@ -4607,6 +4688,10 @@ export interface VersionScriptsView {
   reusedCount: number;
   version: string;
   versionId: string;
+}
+
+export interface VersionSources {
+  items?: string[];
 }
 
 export interface WaivePrecheckRequest {
@@ -4636,12 +4721,12 @@ export interface WorkflowRevision {
 }
 
 export interface WorkflowRevisionOption {
-  hasDeliveryPlan: boolean;
   id: string;
   name: string;
   revision: number;
   stepCount: number;
   template: string;
+  waitsForAcceptance: boolean;
 }
 
 export interface WorkflowRevisionOptions {
@@ -4686,9 +4771,10 @@ export interface WorkflowRunSnapshot {
 }
 
 export interface WorkflowStep {
+  deliveryProjectId?: string;
   endedAt?: string;
   key: string;
-  kind: "deploy" | "delivery_plan" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint";
   reason: string;
   releaseId?: string;
   startedAt?: string;
@@ -4697,11 +4783,17 @@ export interface WorkflowStep {
 
 export interface WorkflowTemplateSummary {
   createdAt: string;
-  deployRevision?: number;
   id: string;
   name: string;
   revision: number;
   stepCount: number;
+}
+
+export interface WorkloadStatus {
+  applied: LiveWorkloadSpec;
+  current?: LiveWorkloadSpec;
+  failed: boolean;
+  ready: boolean;
 }
 
 export interface accountListView {
@@ -4980,13 +5072,13 @@ export interface APIPaths {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/deploy/run-groups/preview": {
+    post: { operationId: "previewDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/deploy/run-groups/{id}": {
     delete: { operationId: "deleteDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/deploy/run-groups/{id}/execute": {
-    post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/run-groups/{id}/versions": {
     get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };
@@ -4997,9 +5089,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/sql-files/candidates": {
     get: { operationId: "listDeploySQLFileCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/deploy/sql-files/kitting-check": {
-    get: { operationId: "checkDeployKittingSQLFile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/stacks": {
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
@@ -5035,8 +5124,8 @@ export interface APIPaths {
     get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/deploy/templates/import": {
-    post: { operationId: "importDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/templates/preview": {
+    post: { operationId: "previewDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/templates/{id}": {
     get: { operationId: "getDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
@@ -5084,8 +5173,8 @@ export interface APIPaths {
   "/environments/{environment}/executions/{id}/actions/{action}": {
     post: { operationId: "postEnvironmentsEnvironmentExecutionsIdActionsAction"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/executions/{type}/{id}": {
-    get: { operationId: "getEnvironmentsEnvironmentExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions/{id}/events": {
+    get: { operationId: "getEnvironmentsEnvironmentExecutionsIdEvents"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/gateway/calls": {
     get: { operationId: "getEnvironmentsEnvironmentGatewayCalls"; scope: "environment"; error: ErrorEnvelope };
@@ -5207,27 +5296,27 @@ export interface APIPaths {
   "/environments/{environment}/k8s/manifests": {
     get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview": {
     post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview/snapshots": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview/snapshots": {
     get: { operationId: "listManifestPreviewSnapshots"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/preview/versions": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/preview/versions": {
     get: { operationId: "listManifestPreviewVersions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions": {
     get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/adopt": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/adopt": {
     post: { operationId: "adoptServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/ignore": {
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore": {
     post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/k8s/workloads/{name}/live-spec": {
-    get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/k8s/workloads/{product}/{service}/live-spec": {
+    get: { operationId: "getServiceWorkloads"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/master-data": {
     get: { operationId: "getEnvironmentsEnvironmentMasterData"; scope: "environment"; error: ErrorEnvelope };
@@ -5341,6 +5430,9 @@ export interface APIPaths {
   "/environments/{environment}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/ops/jobs/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentOpsJobsId"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/ops/scripts": {
     get: { operationId: "getEnvironmentsEnvironmentOpsScripts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentOpsScripts"; scope: "environment"; error: ErrorEnvelope };
@@ -5378,12 +5470,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/product-versions": {
     get: { operationId: "getEnvironmentsEnvironmentProductVersions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/product-versions/candidates": {
-    get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/product-versions/{id}/files": {
-    get: { operationId: "listEnvironmentProductVersionFiles"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/product-versions/{id}/register-artifacts": {
     post: { operationId: "postEnvironmentsEnvironmentProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };
@@ -5452,9 +5538,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/schedules/{schedule}/runs/{occurrence}/replay": {
     post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleRunsOccurrenceReplay"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/settings": {
-    get: { operationId: "getEnvironmentsEnvironmentSettings"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/site/inventory": {
     get: { operationId: "getEnvironmentsEnvironmentSiteInventory"; scope: "environment"; error: ErrorEnvelope };
@@ -5672,6 +5755,9 @@ export interface APIPaths {
   };
   "/system/product-versions/import": {
     post: { operationId: "postSystemProductVersionsImport"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/sources": {
+    get: { operationId: "getSystemProductVersionsSources"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/product-versions/{id}": {
     get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };

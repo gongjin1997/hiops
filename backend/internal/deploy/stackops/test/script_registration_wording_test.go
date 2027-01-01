@@ -17,10 +17,10 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 	// 1. stack.SaveTemplateStackOpsTx: missing scriptId / non-existent script / non-approved script
 	//    all return registration wording ("已登记"/"保存登记") without legacy "批准".
 	seed(t, f.db, `ALTER TABLE ops_scripts ADD COLUMN IF NOT EXISTS created_date timestamptz DEFAULT now();
- INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+ INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
  VALUES
-   ('script-revoked','revoked-demo','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3),
-   ('script-tampered','tampered-demo','shell','echo modified',encode(sha256('echo original'::bytea),'hex'),'approved','runner','{}'::jsonb,4)`)
+   ('main','script-revoked','revoked-demo','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3),
+   ('main','script-tampered','tampered-demo','shell','echo modified',encode(sha256('echo original'::bytea),'hex'),'approved','runner','{}'::jsonb,4)`)
 
 	saveCases := []struct {
 		name     string
@@ -38,11 +38,11 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			current, err := stack.GetTemplateStackOpsTx(ctx, tx, "tpl-demo", "v1")
+			current, err := stack.GetTemplateStackOpsTx(ctx, tx, "main", "tpl-demo", "v1")
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "operator", contract.StackOpsConfig{Revision: current.Revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "main", "operator", contract.StackOpsConfig{Revision: current.Revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 				CommandName: "restart",
 				ScriptID:    tc.scriptID,
 			}}})

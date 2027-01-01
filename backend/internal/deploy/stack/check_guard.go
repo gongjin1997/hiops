@@ -27,9 +27,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, mode OpsRead) err
 	grants := []string{perm.PermDeployRecordRead}
 	if mode.locks() {
 		var name, class string
-		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e JOIN env_storages b
-            ON b.environment_id=e.id AND b.namespace=current_schema()
-            WHERE e.id=$1 FOR SHARE OF e,b`, s.Env).Scan(&name, &class)
+		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e WHERE e.id=$1 AND e.deleted_at IS NULL FOR SHARE`, s.Env).Scan(&name, &class)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrCheckDenied
 		}
@@ -86,7 +84,7 @@ func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error
 	if !d.Allowed {
 		return "", ErrCheckDenied
 	}
-	scripts, err := scriptRegistry(ctx, tx, b.Config, true)
+	scripts, err := scriptRegistry(ctx, tx, b.Env, b.Config, true)
 	if err != nil {
 		return "", err
 	}
@@ -99,7 +97,7 @@ func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error
 		if !ok || s.User != "" && s.User != c.ExecuteUser || len(ScriptParamProblems(s.Rules, c.ScriptArgs, false)) > 0 {
 			return "", ErrCheckConfig
 		}
-		if !(agentproto.ServiceCheckWork{CheckType: observe.CheckTypeScript, ScriptType: s.Kind, ScriptUser: c.ExecuteUser, ScriptDigest: s.Digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
+		if !(agentproto.ServiceCheckWork{CheckType: observe.CheckTypeScript, ScriptBinding: agentproto.BindScript(c.ScriptID, s.Revision, s.Kind, s.Digest), ScriptUser: c.ExecuteUser, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
 			return "", ErrCheckConfig
 		}
 	}
@@ -156,16 +154,6 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 func checkDefinition(chk contract.StackOpsCheck) observe.CheckDefinition {
 	return observe.CheckDefinition{ID: chk.ID, ScopeType: observe.ScopeStack, Name: chk.Name, CheckType: chk.CheckType,
 		Executor: observe.ExecutorNode, Config: chk.Config, TimeoutSeconds: chk.TimeoutSeconds, Attempts: 1, IntervalSeconds: 1, PassThresholdPercent: 100, Status: observe.CheckStatusActive}
-}
-
-type checkKey struct{}
-
-func (b *OpsBinding) Context(ctx context.Context) context.Context {
-	return context.WithValue(ctx, checkKey{}, b)
-}
-func ActiveCheck(ctx context.Context) *OpsBinding {
-	b, _ := ctx.Value(checkKey{}).(*OpsBinding)
-	return b
 }
 
 // validateDispatch runs under the dispatch transaction's project lock,

@@ -2,7 +2,6 @@ package observe_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -38,7 +37,7 @@ type u01OverviewResp struct {
 	Timezone string           `json:"timezone"`
 }
 
-func u01CreateEnv(t *testing.T, h *sampleproduct.ClusterHarness, name string) (string, *sql.DB) {
+func u01CreateEnv(t *testing.T, h *sampleproduct.ClusterHarness, name string) string {
 	t.Helper()
 	var envResp struct {
 		ID string `json:"id"`
@@ -51,11 +50,7 @@ func u01CreateEnv(t *testing.T, h *sampleproduct.ClusterHarness, name string) (s
 	if envResp.ID == "" {
 		t.Fatalf("create environment %s returned empty id", name)
 	}
-	envDB, err := h.Server.Envs.Open(context.Background(), envResp.ID)
-	if err != nil {
-		t.Fatalf("OpenEnvironmentDB(%s): %v", envResp.ID, err)
-	}
-	return envResp.ID, envDB
+	return envResp.ID
 }
 
 func u01GetOverview(t *testing.T, h *sampleproduct.ClusterHarness, envID, query string) (u01OverviewResp, map[string]any) {
@@ -182,11 +177,11 @@ func u01SeedDeliveryProject(t *testing.T, db *sql.DB, envID, projID, status, exe
 	}
 }
 
-func u01SeedKernelOpsSubJob(t *testing.T, envDB *sql.DB, jobID, runID, status string, at time.Time) {
+func u01SeedKernelOpsSubJob(t *testing.T, db *sql.DB, envID, jobID, runID, status string, at time.Time) {
 	t.Helper()
 	ts := at.UTC()
-	if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline,finished_at)
-VALUES($1,$2,'runscript',$3,'{}','execution-kernel',$4,$1,$5,$5,$5)`,
+	if _, err := db.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline,finished_at)
+VALUES($1,$2,$3,'runscript',$4,'{}','execution-kernel',$5,$2,$6,$6,$6)`, envID,
 		jobID, "kernel:"+jobID, status, runID, ts); err != nil {
 		t.Fatalf("seed kernel ops_jobs %s: %v", jobID, err)
 	}
@@ -203,7 +198,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 	// 1. Core canonical 4 execution types (succeeded + failed), existing response contract,
 	//    and 7d / 14d window boundaries in Asia/Shanghai.
 	t.Run("AllFourExecutionTypesAndExistingContract", func(t *testing.T) {
-		envID, _ := u01CreateEnv(t, h, "u01-core")
+		envID := u01CreateEnv(t, h, "u01-core")
 		const zone = "Asia/Shanghai"
 		today := u01DBTodayDate(t, h.DB, zone)
 
@@ -313,7 +308,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 
 	// 2. Timezone rollover & exact inclusive/exclusive lower-bound checks on non-release executions.
 	t.Run("TimezoneRolloverAndWindowBoundary", func(t *testing.T) {
-		envID, _ := u01CreateEnv(t, h, "u01-tz")
+		envID := u01CreateEnv(t, h, "u01-tz")
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 
 		// 20:00:00 UTC on (utcToday - 2d) == 04:00:00 Asia/Shanghai on (utcToday - 1d).
@@ -354,11 +349,11 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01AssertDay(t, "Asia/Shanghai-7d(rollover-d1-shifted)", bySH7, utcD1.Format("2006-01-02"), 4, 2, 2)
 	})
 
-	// 3. Cross-environment isolation across both control-plane tables and env-scoped schemas.
+	// 3. Cross-environment isolation for projects, nodes and jobs.
 	t.Run("CrossEnvironmentIsolation", func(t *testing.T) {
-		envAlpha, _ := u01CreateEnv(t, h, "u01-iso-alpha")
-		envBeta, _ := u01CreateEnv(t, h, "u01-iso-beta")
-		envGamma, envDBGamma := u01CreateEnv(t, h, "u01-iso-gamma")
+		envAlpha := u01CreateEnv(t, h, "u01-iso-alpha")
+		envBeta := u01CreateEnv(t, h, "u01-iso-beta")
+		envGamma := u01CreateEnv(t, h, "u01-iso-gamma")
 
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
@@ -381,8 +376,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, envBeta, "u01-beta-ops-fail", execution.KindOpsJob, "", execution.StatusFailed, ts)
 
 		// envGamma: env-scoped standalone tables must never leak into envAlpha or envBeta.
-		if _, err := envDBGamma.Exec(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
- VALUES('u01-gamma-ops','他环境作业','runscript','fail','{}','initial-admin','gamma',$1,$1,$1)`, ts); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES($1,'u01-gamma-ops','他环境作业','runscript','fail','{}','initial-admin','gamma',$2,$2,$2)`, envGamma, ts); err != nil {
 			t.Fatalf("seed gamma ops_jobs: %v", err)
 		}
 
@@ -403,7 +398,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 
 	// 4. Same execution linked across multiple tables / steps / targets / retry attempts must be counted exactly once.
 	t.Run("NoDoubleCountSameExecution", func(t *testing.T) {
-		envID, envDB := u01CreateEnv(t, h, "u01-dedup")
+		envID := u01CreateEnv(t, h, "u01-dedup")
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
 		dayKey := ts.Format("2006-01-02")
@@ -428,11 +423,11 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
        ('u01-at-2',$1,'u01-st-1','u01-tg-1',2,'succeeded',$2,$2)`, stackRunID, ts); err != nil {
 			t.Fatalf("seed exec_attempts: %v", err)
 		}
-		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at)
- VALUES('u01-dedup-stack-rec','去重验证堆栈','tpl-dedup',$1,$2)`, stackRunID, ts); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO deploy_stacks(environment_id,id,name,template_id,execution_run_id,created_at)
+ VALUES($1,'u01-dedup-stack-rec','去重验证堆栈','tpl-dedup',$2,$3)`, envID, stackRunID, ts); err != nil {
 			t.Fatalf("seed deploy_stacks: %v", err)
 		}
-		u01SeedKernelOpsSubJob(t, envDB, "u01-kjob-stack", stackRunID, "success", ts)
+		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-stack", stackRunID, "success", ts)
 
 		// Execution #2: delivery project (failed) with 2 plan items pointing at the same execution_id
 		// plus 2 execution-kernel ops_jobs sub-jobs (1 success, 1 fail).
@@ -444,14 +439,14 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
        ('u01-pi-2','u01-dedup-proj',$1,2,'svc-b','host-b','host','install','failed',$2)`, envID, delivRunID); err != nil {
 			t.Fatalf("seed delivery_v2_plan_items: %v", err)
 		}
-		u01SeedKernelOpsSubJob(t, envDB, "u01-kjob-deliv-1", delivRunID, "success", ts)
-		u01SeedKernelOpsSubJob(t, envDB, "u01-kjob-deliv-2", delivRunID, "fail", ts)
+		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-deliv-1", delivRunID, "success", ts)
+		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-deliv-2", delivRunID, "fail", ts)
 
 		// Execution #3: v1 ops job (succeeded) dispatching 2 execution-kernel host sub-jobs into ops_jobs.
 		const opsRunID = "u01-dedup-ops-run"
 		u01SeedExecRun(t, h.DB, envID, opsRunID, execution.KindOpsJob, "", execution.StatusSucceeded, ts)
-		u01SeedKernelOpsSubJob(t, envDB, "u01-kjob-ops-1", opsRunID, "success", ts)
-		u01SeedKernelOpsSubJob(t, envDB, "u01-kjob-ops-2", opsRunID, "success", ts)
+		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-ops-1", opsRunID, "success", ts)
+		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-ops-2", opsRunID, "success", ts)
 
 		// 独立发布直接取发布记录。
 		u01SeedRelease(t, h.DB, envID, "u01-dedup-rel", "failed", "", ts)
@@ -465,7 +460,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 
 	// 5. Real /api/v1 stack + ops job creation path (writes exec_runs and deploy_stacks through the handlers).
 	t.Run("RealAPIStackAndOpsJobCountedOnce", func(t *testing.T) {
-		envID, envDB := u01CreateEnv(t, h, "u01-live-api")
+		envID := u01CreateEnv(t, h, "u01-live-api")
 
 		var tpl struct {
 			ID string `json:"id"`
@@ -490,7 +485,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Fatalf("unexpected real stack response: %+v", stack)
 		}
 
-		opsRun := u01CollectWithReceipt(t, h, envID, envDB)
+		opsRun := u01CollectWithReceipt(t, h, envID)
 		// Re-read both terminal executions after the actual file receipt.
 		for id, kind := range map[string]string{stack.ExecutionRunID: execution.KindTemplate, opsRun.ID: execution.KindOpsJob} {
 			var run execution.Run
@@ -502,7 +497,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Logf("%s persisted run and step succeeded with completion timestamps", kind)
 		}
 		var storedID string
-		if err := envDB.QueryRow(`SELECT execution_run_id FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&storedID); err != nil || storedID != stack.ExecutionRunID {
+		if err := h.DB.QueryRow(`SELECT execution_run_id FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&storedID); err != nil || storedID != stack.ExecutionRunID {
 			t.Fatalf("expected the stack to reference its execution, err=%v", err)
 		}
 
@@ -514,15 +509,15 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		}
 	})
 
-	// 6. Jobs that only live in the environment database count as well.
+	// 6. Standalone jobs count as well.
 	t.Run("StandaloneOpsJobs", func(t *testing.T) {
-		envID, envDB := u01CreateEnv(t, h, "u01-env-scoped")
+		envID := u01CreateEnv(t, h, "u01-env-scoped")
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
 		dayKey := ts.Format("2006-01-02")
-		if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at) VALUES
- ('u01-ops-ok','堆栈运维:重启','runscript','success','{}','initial-admin','ok',$1,$1,$1),
- ('u01-ops-fail','堆栈运维:巡检','runscript','fail','{}','initial-admin','fail',$1,$1,$1)`, ts); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at) VALUES
+ ($1,'u01-ops-ok','堆栈运维:重启','runscript','success','{}','initial-admin','ok',$2,$2,$2),
+ ($1,'u01-ops-fail','堆栈运维:巡检','runscript','fail','{}','initial-admin','fail',$2,$2,$2)`, envID, ts); err != nil {
 			t.Fatalf("seed standalone ops_jobs: %v", err)
 		}
 
@@ -536,7 +531,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 
 // Keep the original stack, environment and counts. The transport job is
 // evidence of the same operation, not an extra standalone execution.
-func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID string, envDB *sql.DB) execution.Run {
+func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID string) execution.Run {
 	t.Helper()
 	local := *h
 	local.T = t
@@ -603,9 +598,9 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 		t.Fatal("target or receipt mismatch")
 	}
 	var linked bool
-	if err := envDB.QueryRow(`SELECT count(*)=1 AND bool_and(j.kind='pushfile' AND t.id=$2 AND t.node_id=$3 AND t.status='success'
+	if err := h.DB.QueryRow(`SELECT count(*)=1 AND bool_and(j.kind='pushfile' AND t.id=$2 AND t.node_id=$3 AND t.status='success'
  AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NULL AND j.parameters->>'archivePin'<>'' AND j.requester=$6)
- FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE j.run_id=$1`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor).Scan(&linked); err != nil || !linked {
+ FROM ops_jobs j JOIN ops_job_targets t ON (t.environment_id,t.job)=(j.environment_id,j.id) WHERE j.run_id=$1 AND j.environment_id=$7`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor, envID).Scan(&linked); err != nil || !linked {
 		t.Fatal("missing kernel transport or live node receipt")
 	}
 	response := local.DoRaw("GET", url, nil, nil)

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
+import { blobBytes } from '@/testing/download'
 import { mountEnv, refuse, type Call } from '@/testing/env'
 import L from '../versions/messages.json'
 import { Component } from '../routes'
@@ -33,7 +34,11 @@ const expansion = (n: number) => [
 ]
 const conflict = () => refuse(409, '过期', { revision: '旧版' })
 
-const mount = (perms: string[], routes: Record<string, unknown> = {}, at = 'apps/components') =>
+const mount = (
+  perms: string[],
+  routes: Record<string, unknown> = {},
+  at = 'apps/templates/components',
+) =>
   mountEnv({
     page: Component,
     at,
@@ -79,7 +84,7 @@ const insert = async () => {
 }
 
 it('只读成员能看步骤，不能维护；搜索与分页由服务端做', async () => {
-  const { calls, writes } = mount([write], {}, 'apps/components?q=pair&pageSize=10')
+  const { calls, writes } = mount([write], {}, 'apps/templates/components?q=pair&pageSize=10')
   await screen.findByText('两步组件')
   expect(Object.fromEntries(calls.find((c) => c.path === base)!.query)).toEqual({
     q: 'pair',
@@ -142,14 +147,14 @@ it('编辑带读到的修订；别人先改过时草稿留着，不能覆盖', a
 })
 
 it('组件编辑和复制可以直达，取消时保留列表条件', async () => {
-  const { at, go } = mount([maintain], {}, 'apps/components?q=pair')
+  const { at, go } = mount([maintain], {}, 'apps/templates/components?q=pair')
   await click(T.edit)
   await screen.findByDisplayValue(item.code)
-  expect(at()).toBe('apps/components/c%201/edit')
+  expect(at()).toBe('apps/templates/components/c%201/edit')
   await click(T.cancel)
   await screen.findByText(C.add)
-  expect(at()).toBe('apps/components?q=pair')
-  await go('apps/components/new?from=c%201')
+  expect(at()).toBe('apps/templates/components?q=pair')
+  await go('apps/templates/components/new?from=c%201')
   await screen.findByText(C.copyHint)
   expect(screen.getByLabelText<HTMLInputElement>(C.code).value).toBe('')
 })
@@ -186,10 +191,14 @@ it('导入：不是组件文件时说明原因；服务端指出的字段写出�
   await dialog.findByText(C.invalidFile)
   expect(writes()).toEqual([])
   const component = { code: 'pair', name: '两步组件', steps: item.steps }
-  upload(JSON.stringify({ formatVersion: 1, component }))
+  const raw = JSON.stringify({ formatVersion: 1, component }).replace(
+    '"pair"',
+    '"pair","revision":9007199254740993',
+  )
+  upload(raw)
   submit()
   await dialog.findByText(/steps\[0\]\.name · 请填写/)
-  expect(writes()[0].body).toEqual({ formatVersion: 1, component })
+  expect(new TextDecoder().decode(await blobBytes(writes()[0].body as Blob))).toBe(raw)
 })
 
 it('能维护组件的人没有模板写权限时，模板里不能插入', async () => {

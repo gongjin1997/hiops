@@ -55,8 +55,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	plan, scope, targets := in.plan, in.scope, in.hosts
-	inScope := func(svc string) bool { return len(scope) == 0 || slices.Contains(scope, svc) }
+	plan, scope, targets := in.plan, in.scope.Services, in.hosts
 
 	runID := store.UID()
 	now := time.Now().UTC()
@@ -85,7 +84,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if problems, _ := validateParamValues(pv.Parameters, plan.params, nil); len(problems) > 0 {
+	if problems, _ := validateParamValues(plan.definitions, plan.params, nil); len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
 			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
@@ -93,7 +92,22 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	deployModeFailed := 0
-	for _, sv := range in.services {
+	for _, sv := range plan.services {
+		target := plan.targets[sv.Name]
+		if problem := target.Problem; problem != "" {
+			addItem("planning_hosts", "", sv.Name, "部署规划主机检查", PrecheckFailed, problem, nil)
+		}
+		if len(target.Hosts) > 0 && target.Port == 0 && pv.RequiresHostPort(sv, target.HostPorts != nil) {
+			for _, host := range target.Hosts {
+				if target.portFor(host) == 0 {
+					msg := fmt.Sprintf("服务 %s 的模板或检查地址引用了 HIOPS_PORT，请在部署规划中填写服务端口", sv.Name)
+					if target.HostPorts != nil {
+						msg = fmt.Sprintf("主机 %s 的 %s 实例没有端口记录，请核对现网实例或选择无需端口的回滚版本", host, sv.Name)
+					}
+					addItem("planning_hosts", host, sv.Name, "服务端口检查", PrecheckFailed, msg, nil)
+				}
+			}
+		}
 		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
@@ -102,7 +116,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 	if deployModeFailed == 0 {
-		addItem("deploy_mode", "", "", "部署方式检查", PrecheckPassed, "版本内全部服务均具备可执行部署方式或已声明无需部署", nil)
+		addItem("deploy_mode", "", "", "部署方式检查", PrecheckPassed, "所选服务均具备可执行部署方式或已声明无需部署", nil)
 	}
 
 	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
@@ -119,15 +133,17 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckPassed, fmt.Sprintf("Kubernetes 集群直连探活通过（命名空间 %s）", cluster.Namespace), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
 		}
 
-		// P5-20 #4: Every container service MUST have an active environment manifest revision (non-waivable).
+		// 每项容器交付必须有已采用修订。回滚可使用曾经采用的历史修订。
 		for _, name := range plan.containers {
 			check := in.manifests[name]
-			activeRev, pendingCnt := check.active, check.pending
+			activeRev, pendingCnt := check.Revision, check.Pending
 			// D-12: a pending proposal is a warning while an adopted revision exists.
-			if activeRev == 0 {
+			if check.Historical && activeRev > 0 {
+				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckPassed, fmt.Sprintf("容器服务 %s 按回滚计划使用清单修订 R%d", name, activeRev), map[string]any{"rollbackRevision": activeRev})
+			} else if activeRev == 0 {
 				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
 				if pendingCnt > 0 {
-					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)
+					msg += fmt.Sprintf("，请先在容器清单中采用 %d 条待确认提议中的一条", pendingCnt)
 				}
 				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckFailed, msg,
 					map[string]any{"pendingCount": pendingCnt})
@@ -143,33 +159,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	portOwners := map[string]string{} // host:port -> serviceName
-	for _, b := range plan.bindings {
-		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
-			reason := "没有匹配到在用的主机"
-			if b.GroupMissing {
-				reason = "已被删除"
-			}
-			addItem("planning_hosts", "", b.ServiceName, "部署规划主机检查", PrecheckFailed,
-				fmt.Sprintf("服务 %s 选的动态分组%s，请在部署参数里改选", b.ServiceName, reason), nil)
-		}
-		for _, host := range b.TargetHosts() {
-			if b.Port > 0 {
-				pk := fmt.Sprintf("%s:%d", host, b.Port)
-				// A clash with a service outside the scope still blocks this one.
-				if prev, dup := portOwners[pk]; dup && prev != b.ServiceName && (inScope(prev) || inScope(b.ServiceName)) {
-					addItem("port_check", host, b.ServiceName, "端口冲突检查", PrecheckFailed,
-						fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", host, b.Port, prev, b.ServiceName), nil)
-				} else {
-					portOwners[pk] = b.ServiceName
-				}
-			}
-		}
+	for _, c := range plan.conflicts {
+		addItem("port_check", c.Host, c.Service, "端口冲突检查", PrecheckFailed, fmt.Sprintf("主机 %s 的端口 %d 存在冲突，请核对 %s 与 %s 的规划和现网实例", c.Host, c.Port, c.Service, c.Other), nil)
 	}
-	if in.hasHosts && len(targets.names) == 0 {
-		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
-	}
-
 	targets.check(addItem)
 
 	// 4. Check database connections for the exact service inputs.
@@ -212,17 +204,18 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	defer tx.Rollback()
 
-	if err := lockPrecheckConnections(ctx, tx, envID, pv.Connections, plan.databases); err != nil {
+	if same, err := plan.databases.Lock(ctx, tx, envID, plan.connections); err != nil {
 		return PrecheckRun{}, err
+	} else if !same {
+		return PrecheckRun{}, httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
 	}
-	scopeJSON, _ := json.Marshal(store.TextList(run.Services))
 	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
 		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
-		run.ProjectID, scopeJSON,
+		run.ProjectID, pq.Array(store.TextList(run.Services)),
 	)); err != nil {
 		return PrecheckRun{}, err
 	}
@@ -294,7 +287,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	}
 	defer tx.Rollback()
 
-	row := tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1 AND environment_id=$2 FOR UPDATE", runID, envID)
+	row := tx.QueryRowContext(ctx, precheckSelect+"FROM delivery_precheck_runs WHERE id=$1 AND environment_id=$2 FOR UPDATE", runID, envID)
 	run, err := readPrecheckRun(ctx, tx, row, false)
 	if err != nil {
 		return PrecheckRun{}, err
@@ -335,22 +328,22 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	return run, nil
 }
 
+// PrecheckScope 固定服务范围。回滚按工程中每个目标版本的实际实例检查。
+type PrecheckScope struct {
+	Services        []string
+	RollbackProject string
+}
+
 // 先匹配工程和版本，再取服务范围。没有匹配行与合法的空范围（整版）含义不同。
 // 自动回滚没有固定目标，只能选计划中实际回滚到的版本。
-func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
+func projectPrecheckScope(ctx context.Context, q siteQueryer, envID, projectID, versionID string) (PrecheckScope, error) {
+	var scope PrecheckScope
 	var services pq.StringArray
-	err := q.QueryRowContext(ctx, `SELECT ARRAY(
-  SELECT DISTINCT service_name FROM delivery_v2_plan_items
-  WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action NOT IN ('skip','check')
-  ORDER BY service_name
- )
- FROM delivery_v2_projects p JOIN delivery_product_versions v ON v.id=$3 AND v.product=p.product
- WHERE p.environment_id=$1 AND p.id=$2 AND (p.target_version_id=$3 OR
-  (p.scenario='rollback' AND p.target_version_id='' AND EXISTS (
-    SELECT FROM delivery_v2_plan_items
-    WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action='rollback'
-  )))`, envID, projectID, versionID).Scan(&services)
-	return services, err
+	err := q.QueryRowContext(ctx, `SELECT t.services,t.rollback_project
+ FROM delivery_project_precheck_targets t JOIN delivery_product_versions v ON v.id=t.version_id AND v.product=t.product
+ WHERE t.environment_id=$1 AND t.project_id=$2 AND t.version_id=$3`, envID, projectID, versionID).Scan(&services, &scope.RollbackProject)
+	scope.Services = services
+	return scope, err
 }
 
 // A project needs the latest precheck covering all of its deployed services.
@@ -363,11 +356,11 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 	}
 	defer tx.Rollback()
 	if projectID == "" {
-		row := tx.QueryRowContext(ctx, precheckSelect+`
+		row := tx.QueryRowContext(ctx, precheckSelect+`FROM delivery_precheck_runs
  WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
 		return readPrecheckRun(ctx, tx, row, false)
 	}
-	need, err := projectPrecheckServices(ctx, tx, envID, projectID, versionID)
+	need, err := projectPrecheckScope(ctx, tx, envID, projectID, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -376,12 +369,11 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 
 // [] covers the whole version. It is the only acceptable scope for a
 // whole-version check. A narrower, unrelated run does not supersede it.
-func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need []string, gate bool) (PrecheckRun, error) {
-	scope, _ := json.Marshal(store.TextList(need))
-	row := tx.QueryRowContext(ctx, precheckSelect+`
+func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need PrecheckScope, gate bool) (PrecheckRun, error) {
+	row := tx.QueryRowContext(ctx, precheckSelect+`FROM delivery_precheck_scopes
  WHERE environment_id=$1 AND version_id=$2
- AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
- ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope)
+ AND rollback_project=$3 AND delivery_precheck_covers(services,$4)
+ ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, need.RollbackProject, pq.Array(store.TextList(need.Services)))
 	return readPrecheckRun(ctx, tx, row, gate)
 }
 
@@ -394,34 +386,49 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 		return false, []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
 	}
 	defer tx.Rollback()
-	approved, issues := s.ApprovedPrecheckParams(ctx, tx, envID, versionID, services)
+	approved, issues := s.ApprovedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services})
 	return approved != "" && len(issues) == 0, issues
 }
 
 // ApprovedPrecheckParams matches the parameter digest, latest covering
 // precheck and all current inputs on the caller's connection.
-func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string) (string, []httpx.GateViolation) {
-	return s.approvedPrecheckParams(ctx, tx, envID, versionID, services, nil)
+func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope) (string, []httpx.GateViolation) {
+	return s.approvedPrecheckParams(ctx, tx, envID, versionID, scope, nil)
+}
+
+// ProjectTargets 比较的是生成计划的完整服务范围。预检可只包含实际需要执行的服务。
+type ProjectTargets struct {
+	Selected []string
+	Revision string
 }
 
 // ReviewProjectInputs checks the two independent preparation steps on
 // one snapshot. Optional form suggestions never affect project readiness.
-func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, product, versionID string, services []string) (bool, string, []httpx.GateViolation) {
+func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, product, versionID string, services []string, targets ProjectTargets) (bool, string, []httpx.GateViolation) {
 	v, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
 	if err != nil || v.Product != product {
 		return false, "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR", Message: "无法核实工程目标版本，请重新规划"}}
 	}
-	values, err := s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+	names := servicesIn(services)
+	inputs, err := s.parameterInputsTx(ctx, tx, envID, product, names, false)
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
 	}
-	problems, _ := validateParamValues(v.Parameters, values, nil)
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, values)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
+	if err != nil {
+		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
+	}
+	active := selectParameters(v.Parameters, resolvedTargets(v.Services, bindings, names), names)
+	problems, _ := validateParamValues(active.definitions, inputs.Plain, nil)
+	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
+		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
+	}
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services}, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, serviceNames: services})
 	return len(problems) == 0, digest, issues
 }
 
-func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, params map[string]string) (string, []httpx.GateViolation) {
-	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, services, true)
+func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope, prior *precheckPlan) (string, []httpx.GateViolation) {
+	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, scope, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -446,7 +453,8 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services, params)
+	scope.Services = run.Services
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, scope, prior)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return "", []httpx.GateViolation{{
 			Gate:    "params",
@@ -499,20 +507,16 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 
 const precheckSelect = `SELECT id, environment_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
-FROM delivery_precheck_runs`
+`
 
 func readPrecheckRun(ctx context.Context, tx *sql.Tx, row *sql.Row, gate bool) (PrecheckRun, error) {
 	var run PrecheckRun
-	var scopeRaw []byte
 	err := row.Scan(
 		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,
 		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
-		&run.ProjectID, &scopeRaw,
+		&run.ProjectID, pq.Array(&run.Services),
 	)
 	if err != nil {
-		return PrecheckRun{}, err
-	}
-	if err := json.Unmarshal(scopeRaw, &run.Services); err != nil {
 		return PrecheckRun{}, err
 	}
 	if gate && run.GateSatisfied {

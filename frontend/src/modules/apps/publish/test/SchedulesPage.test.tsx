@@ -124,7 +124,7 @@ function mount({
               name: row.name,
               revision: row.revision,
               stepCount: row.spec.steps.length,
-              hasDeliveryPlan: row.spec.steps.some((s) => s.kind === 'delivery_plan'),
+              waitsForAcceptance: row.spec.steps.some((s) => s.kind === 'wait_acceptance'),
             })),
         })
       }
@@ -198,7 +198,7 @@ function mount({
   )
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
-    { initialEntries: ['/console/env/lab/apps/schedules'] },
+    { initialEntries: ['/console/env/lab/apps/workflows/schedules'] },
   )
   render(
     <TestShell>
@@ -1086,7 +1086,8 @@ it('选择修订时只取所选版本，先选的详情迟到也不能覆盖新�
   await select(dialog, '编排模板', '节点检查 · 修订 6')
   await dialog.findByText('正在读取所选修订…')
   expect((dialog.getByRole('button', { name: '创建' }) as HTMLButtonElement).disabled).toBe(true)
-  expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6])
+  // 读取提示可先于查询发出。确认第一次请求确实在途，才切换修订。
+  await waitFor(() => expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6]))
   await select(dialog, '编排模板', '节点检查 · 修订 5')
   await dialog.findByText('共 1 步（人工确认）')
   await act(async () => late.resolve(Response.json(newer)))
@@ -1119,13 +1120,13 @@ it('详情回错版本时保留草稿，必须重读同一修订才能提交', a
   expect(read).toHaveBeenCalledTimes(2)
 })
 
-it('含交付工程计划的修订在候选里说明限制并禁止选择', async () => {
+it('含等待工程验收的修订在候选里说明限制并禁止选择', async () => {
   const read = vi.fn()
   mount({
     templates: [
       {
         ...template,
-        spec: { ...template.spec, steps: [{ key: 'plan', kind: 'delivery_plan', after: [] }] },
+        spec: { ...template.spec, steps: [{ key: 'plan', kind: 'wait_acceptance', after: [] }] },
       },
     ],
     readRevision: read,
@@ -1133,7 +1134,7 @@ it('含交付工程计划的修订在候选里说明限制并禁止选择', asyn
   const dialog = await openForm()
   fireEvent.mouseDown(dialog.getByRole('combobox', { name: /编排模板/ }))
   const row = await screen.findByText('节点检查 · 修订 5')
-  await screen.findByText(/含交付工程计划，无法定时执行/)
+  await screen.findByText(/需在启动时选择交付工程，无法定时执行/)
   fireEvent.click(row)
   expect(read).not.toHaveBeenCalled()
   expect(writes).toHaveLength(0)

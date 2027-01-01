@@ -60,7 +60,7 @@ func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
 			continue
 		}
 		seen[target.Key] = true
-		if target.Kind != TargetHost && target.Kind != TargetContainer {
+		if target.Kind != TargetHost && target.Kind != TargetContainer && target.Kind != TargetDatabase {
 			target.Kind = TargetExternal
 		}
 		target.ServiceName = strings.TrimSpace(target.ServiceName)
@@ -80,10 +80,10 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunReq
 	deadline := deadlineAfter(time.Now().UTC(), req.Policy.OverallTimeoutSeconds)
 	run, err := scanRun(tx.QueryRowContext(ctx, `INSERT INTO exec_runs(
  id, environment_id, kind, name, service_name, source_ref, parent_run_id,
- actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()) RETURNING `+runColumns,
+ actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, database_revisions, due
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now()) RETURNING `+runColumns,
 		runID, req.EnvID, req.Kind, req.Name, req.ServiceName, req.SourceRef, req.ParentRunID,
-		req.Actor, req.ActorType, StatusPending, policyJSON, defaultJSON(req.Inputs, "{}"), req.IdempotencyKey, deadline,
+		req.Actor, req.ActorType, StatusPending, policyJSON, defaultJSON(req.Inputs, "{}"), req.IdempotencyKey, deadline, defaultJSON(req.DatabaseRevisions, "{}"),
 	))
 	if err != nil {
 		return Run{}, err

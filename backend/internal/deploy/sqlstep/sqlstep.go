@@ -7,8 +7,6 @@
 //     transaction serialized by pg_advisory_xact_lock with explicit lock_timeout
 //     and statement_timeout so concurrent runs execute a version strictly once
 //     and locked tables fail in bounded time.
-//   - Reads local SQL files exclusively through os.Root so symlinks cannot escape
-//     the mounted kit directory.
 package sqlstep
 
 import (
@@ -18,255 +16,240 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lib/pq"
 )
 
-// DefaultVersionTable records executed SQL versions in the target database.
-const DefaultVersionTable = "hiops_sql_versions"
-
 var (
-	ErrDigestChanged      = errors.New("该版本已执行过，但脚本摘要不同；确认后用“强制执行”重跑")
+	ErrDigestChanged      = errors.New("已执行的 SQL 与当前脚本内容不一致")
 	ErrLockTimeout        = errors.New("目标库对象被锁住，在设定时间内没有等到")
 	ErrStatementTimeout   = errors.New("脚本执行超过设定时间，已取消并回滚")
 	ErrTransactionControl = errors.New("SQL 脚本不允许包含事务控制语句（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 等），执行器已自动在单事务内执行")
 )
 
-var (
-	riskyJDBCProps = []string{"allowloadlocalinfile", "allowurlinlocalinfile", "socketfactory"}
-)
-
-func deepURLDecode(input string) string {
-	decoded := input
-	for range 5 {
-		next, err := url.QueryUnescape(decoded)
-		if err != nil || next == decoded {
-			break
-		}
-		decoded = next
-	}
-	return decoded
+// Scope separates version histories within one schema. Product and service
+// are both empty for environment templates.
+type Scope struct {
+	Environment string
+	Product     string
+	Service     string
 }
 
-// TargetDSN turns a jdbc:postgresql:// or postgres:// data source into a lib/pq DSN.
-// A source without sslmode is connected with verify-full.
-func TargetDSN(raw, username, password string) (string, error) {
-	decoded := strings.TrimSpace(deepURLDecode(raw))
-	if decoded == "" {
-		return "", errors.New("连接串不能为空")
-	}
-	lower := strings.ToLower(decoded)
-	for _, prop := range riskyJDBCProps {
-		if strings.Contains(lower, prop) {
-			return "", errors.New("连接地址包含不安全的属性")
-		}
-	}
-	var pgURL string
-	switch {
-	case strings.HasPrefix(lower, "jdbc:postgresql://"):
-		pgURL = "postgres://" + decoded[len("jdbc:postgresql://"):]
-	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
-		pgURL = decoded
-	default:
-		return "", errors.New("只支持 PostgreSQL 协议的数据源")
-	}
-	u, err := url.Parse(pgURL)
-	if err != nil || u.Host == "" {
-		return "", errors.New("数据库连接串格式无效")
-	}
-	if u.User == nil || username != "" {
-		u.User = url.UserPassword(username, password)
-	}
-	q := u.Query()
-	if cs := strings.TrimSpace(q.Get("currentSchema")); cs != "" {
-		q.Del("currentSchema")
-		if q.Get("search_path") == "" {
-			q.Set("search_path", cs)
-		}
-	}
-	switch mode := strings.ToLower(strings.TrimSpace(q.Get("sslmode"))); mode {
-	case "":
-		q.Set("sslmode", "verify-full")
-	case "verify-full", "verify-ca", "require", "disable":
-	default:
-		return "", fmt.Errorf("不支持的 sslmode：%s", mode)
-	}
-	if q.Get("connect_timeout") == "" {
-		q.Set("connect_timeout", "10")
-	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
-}
-
-// HasParentPathSegment reports whether any slash-delimited path segment equals "..".
-func HasParentPathSegment(p string) bool {
-	if strings.ContainsRune(p, '\x00') {
-		return true
-	}
-	norm := strings.ReplaceAll(p, "\\", "/")
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
-}
-
-// ReadKitFile reads a regular file confined strictly inside kitRoot via os.Root,
-// blocking path traversal and symlinks escaping the kit mount.
-func ReadKitFile(kitRoot, relPath string, maxBytes int64) ([]byte, error) {
-	if strings.TrimSpace(kitRoot) == "" {
-		return nil, errors.New("齐套挂载目录未配置")
-	}
-	if HasParentPathSegment(relPath) {
-		return nil, errors.New("SQL 文件路径包含非法目录跳转")
-	}
-	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
-	if rel == "" {
-		return nil, errors.New("SQL 文件路径为空")
-	}
-	root, err := os.OpenRoot(kitRoot)
-	if err != nil {
-		return nil, fmt.Errorf("无法打开齐套挂载目录：%w", err)
-	}
-	defer root.Close()
-	f, err := root.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return nil, fmt.Errorf("本地 SQL 文件不可读或越界：%w", err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("SQL 文件不是普通文件")
-	}
-	if maxBytes <= 0 {
-		maxBytes = 4 << 20
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, errors.New("SQL 文件超过大小上限")
-	}
-	return data, nil
-}
-
-// Step configures one execution against a target PostgreSQL database.
 type Step struct {
-	Version    string
-	File       string
-	Script     string
-	Statements []string // optional pre-split statements; falls back to []string{Script}
-	Force      bool
-
-	LockTimeout      time.Duration // DDL/DML waiting for a table lock; default 5 seconds
-	StatementTimeout time.Duration // statement execution limit; default 10 minutes
+	Version, File, Script         string
+	Force                         bool
+	LockTimeout, StatementTimeout time.Duration
 }
 
-// Outcome describes what Apply did.
-type Outcome int
+type Result struct {
+	Digest                   string
+	Skipped                  bool
+	Statements               int
+	RowsAffected, DurationMS int64
+}
 
-const (
-	Applied Outcome = iota + 1
-	AlreadyApplied
-)
+type ledger struct {
+	*sql.Tx
+	Scope
+	table string
+}
 
-// Apply executes s inside one advisory-locked transaction with bounded lock and
-// statement timeouts.
-func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
-	const table = DefaultVersionTable
-	stmts := s.Statements
-	if len(stmts) == 0 && strings.TrimSpace(s.Script) != "" {
-		stmts = []string{s.Script}
+// Both templates and product migrations serialize on the destination schema.
+// Pin the qualified table before running scripts that may set search_path.
+func (s Scope) begin(ctx context.Context, db *sql.DB, lock, statement time.Duration) (*ledger, error) {
+	if s.Environment == "" || (s.Product == "") != (s.Service == "") {
+		return nil, errors.New("数据库脚本缺少环境或产品服务")
 	}
-	if len(stmts) == 0 {
-		return 0, "", errors.New("SQL 脚本内容为空")
-	}
-	if err := RejectTransactionControlStatements(stmts); err != nil {
-		return 0, "", err
-	}
-
-	sum := sha256.Sum256([]byte(s.Script))
-	digest := hex.EncodeToString(sum[:])
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, "", fmt.Errorf("开启目标库事务失败：%w", err)
+		return nil, errors.New("无法连接已登记的数据库，请核对连接设置")
 	}
-	defer tx.Rollback()
-
+	ready := false
+	defer func() {
+		if !ready {
+			_ = tx.Rollback()
+		}
+	}()
+	var schema string
 	if err := setLocal(ctx, tx, "lock_timeout", time.Minute); err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sqlstep:' || current_schema() || '.' || $1, 0))`, table); err != nil {
-		return 0, "", classify(err)
+	if err := tx.QueryRowContext(ctx, `SELECT current_schema() FROM pg_advisory_xact_lock(hashtextextended('sqlstep:' || current_schema() || '.hiops_sql_versions',0))`).Scan(&schema); err != nil {
+		return nil, classify(err, "无法锁定目标库的 SQL 版本记录")
 	}
-	if err := setLocal(ctx, tx, "lock_timeout", orDuration(s.LockTimeout, 5*time.Second)); err != nil {
-		return 0, "", err
+	if err := setLocal(ctx, tx, "lock_timeout", orDuration(lock, 5*time.Second)); err != nil {
+		return nil, err
 	}
-	if err := setLocal(ctx, tx, "statement_timeout", orDuration(s.StatementTimeout, 10*time.Minute)); err != nil {
-		return 0, "", err
+	if err := setLocal(ctx, tx, "statement_timeout", orDuration(statement, 10*time.Minute)); err != nil {
+		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
- sql_version text PRIMARY KEY,
- file_name text NOT NULL DEFAULT '',
- shasum text NOT NULL DEFAULT '',
- execute_type text NOT NULL DEFAULT '',
- execute_date text NOT NULL DEFAULT '')`); err != nil {
-		return 0, "", fmt.Errorf("初始化 SQL 版本表失败：%w", classify(err))
-	}
+	ready = true
+	return &ledger{tx, s, pq.QuoteIdentifier(schema) + ".hiops_sql_versions"}, nil
+}
 
-	version := strings.TrimSpace(s.Version)
-	found := false
-	if version != "" {
-		var recorded string
-		err = tx.QueryRowContext(ctx, `SELECT shasum FROM `+table+` WHERE sql_version=$1`, version).Scan(&recorded)
-		if err == nil {
-			found = true
-			if !s.Force {
-				if recorded == digest {
-					return AlreadyApplied, digest, classify(tx.Commit())
-				}
-				return 0, digest, ErrDigestChanged
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return 0, "", classify(err)
-		}
-	}
+const rowScope = "environment_id=$1 AND product=$2 AND service_name=$3 AND sql_version=$4"
 
+func (l *ledger) recorded(ctx context.Context, version string) (string, error) {
+	var digest string
+	err := l.QueryRowContext(ctx, `SELECT shasum FROM `+l.table+` WHERE `+rowScope+` FOR UPDATE`, l.Environment, l.Product, l.Service, version).Scan(&digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if raw, e := hex.DecodeString(digest); err != nil || e != nil || len(raw) != sha256.Size {
+		return "", errors.New("无法核实目标库的 SQL 版本记录")
+	}
+	return digest, nil
+}
+
+func (l *ledger) execute(ctx context.Context, stmts []string, r *Result) error {
 	for i, stmt := range stmts {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return 0, "", fmt.Errorf("执行第 %d 条 SQL 失败：%w", i+1, classify(err))
+		res, err := l.ExecContext(ctx, stmt)
+		if err != nil {
+			return classify(err, fmt.Sprintf("第 %d 条 SQL 执行失败，已回滚", i+1))
 		}
+		n, _ := res.RowsAffected()
+		r.RowsAffected += n
+		r.Statements++
 	}
+	return nil
+}
 
+func (l *ledger) finish(start time.Time, r Result) (Result, error) {
+	if err := l.Commit(); err != nil {
+		return Result{}, errors.New("提交 SQL 事务失败，请核对数据库执行结果")
+	}
+	r.DurationMS = time.Since(start).Milliseconds()
+	return r, nil
+}
+
+// Apply executes and records one script in a single transaction. Inline
+// template SQL has no version and runs every time without creating a table.
+func Apply(ctx context.Context, db *sql.DB, scope Scope, s Step) (Result, error) {
+	start := time.Now()
+	version := strings.TrimSpace(s.Version)
+	if scope.Product != "" && (version == "" || s.Force) {
+		return Result{}, errors.New("产品 SQL 需要明确版本且不能强制重复执行")
+	}
+	stmts, err := statements(s.Script)
+	if err != nil {
+		return Result{}, err
+	}
+	l, err := scope.begin(ctx, db, s.LockTimeout, s.StatementTimeout)
+	if err != nil {
+		return Result{}, err
+	}
+	defer l.Rollback()
+	sum := sha256.Sum256([]byte(s.Script))
+	r := Result{Digest: hex.EncodeToString(sum[:])}
+	kind := "normal"
+	if scope.Product != "" {
+		kind = "delivery"
+	}
 	if version != "" {
-		kind := "normal"
-		if found {
+		_, err = l.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+l.table+` (
+ environment_id text, product text, service_name text, sql_version text,
+ file_name text NOT NULL, shasum text NOT NULL, execute_type text NOT NULL,
+ execute_date timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(environment_id,product,service_name,sql_version))`)
+		if err != nil {
+			return Result{}, classify(err, "建立 SQL 版本记录失败")
+		}
+		prev, err := l.recorded(ctx, version)
+		if err != nil {
+			return Result{}, err
+		}
+		switch {
+		case prev == "":
+		case s.Force:
 			kind = "force"
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` (sql_version, file_name, shasum, execute_type, execute_date)
- VALUES ($1, $2, $3, $4, to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
- ON CONFLICT (sql_version) DO UPDATE SET file_name=excluded.file_name, shasum=excluded.shasum,
-  execute_type=excluded.execute_type, execute_date=excluded.execute_date`, version, s.File, digest, kind); err != nil {
-			return 0, "", fmt.Errorf("写入 SQL 版本记录失败：%w", classify(err))
+		case prev == r.Digest:
+			r.Skipped = true
+			return l.finish(start, r)
+		case scope.Product != "":
+			return Result{}, fmt.Errorf("%w。SQL 版本 %s 已执行过且内容不同，已执行摘要 %s，本次摘要 %s", ErrDigestChanged, version, prev, r.Digest)
+		default:
+			return Result{}, ErrDigestChanged
 		}
 	}
+	if err := l.execute(ctx, stmts, &r); err != nil {
+		return Result{}, err
+	}
+	if version != "" {
+		_, err = l.ExecContext(ctx, `INSERT INTO `+l.table+`(environment_id,product,service_name,sql_version,file_name,shasum,execute_type)
+ VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(environment_id,product,service_name,sql_version) DO UPDATE SET
+ file_name=excluded.file_name,shasum=excluded.shasum,execute_type=excluded.execute_type,execute_date=excluded.execute_date`,
+			scope.Environment, scope.Product, scope.Service, version, s.File, r.Digest, kind)
+		if err != nil {
+			return Result{}, classify(err, "写入 SQL 版本记录失败")
+		}
+	}
+	return l.finish(start, r)
+}
 
-	if err := tx.Commit(); err != nil {
-		return 0, "", classify(err)
+type AppliedVersion struct{ Version, Digest string }
+type Undo struct {
+	From    AppliedVersion
+	Script  string
+	Timeout time.Duration
+}
+
+// Rollback checks the entire chain, including the retained version, before
+// undoing any step. Removing the markers commits together with every script.
+func Rollback(ctx context.Context, db *sql.DB, scope Scope, steps []Undo, keep AppliedVersion) (Result, error) {
+	start := time.Now()
+	if len(steps) == 0 || scope.Product == "" {
+		return Result{}, errors.New("缺少产品数据库回退链")
 	}
-	return Applied, digest, nil
+	l, err := scope.begin(ctx, db, 0, 0)
+	if err != nil {
+		return Result{}, err
+	}
+	defer l.Rollback()
+	verify := func(v AppliedVersion) error {
+		got, err := l.recorded(ctx, v.Version)
+		if err != nil {
+			return err
+		}
+		if got == "" || got != v.Digest {
+			return fmt.Errorf("已执行 SQL 版本 %s 的摘要与回退链不符", v.Version)
+		}
+		return nil
+	}
+	if err := verify(keep); err != nil {
+		return Result{}, err
+	}
+	for _, s := range steps {
+		if err := verify(s.From); err != nil {
+			return Result{}, err
+		}
+	}
+	var r Result
+	for _, s := range steps {
+		stmts, err := statements(s.Script)
+		if err != nil {
+			return Result{}, err
+		}
+		timeout := orDuration(s.Timeout, 5*time.Minute)
+		if err := setLocal(ctx, l.Tx, "statement_timeout", timeout); err != nil {
+			return Result{}, err
+		}
+		stepCtx, cancel := context.WithTimeout(ctx, timeout)
+		err = l.execute(stepCtx, stmts, &r)
+		cancel()
+		if err != nil {
+			return Result{}, fmt.Errorf("回退 SQL 版本 %s 失败，%w", s.From.Version, err)
+		}
+		res, err := l.ExecContext(ctx, `DELETE FROM `+l.table+` WHERE `+rowScope+` AND shasum=$5`, scope.Environment, scope.Product, scope.Service, s.From.Version, s.From.Digest)
+		if err != nil {
+			return Result{}, classify(err, "更新 SQL 回退记录失败")
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return Result{}, fmt.Errorf("SQL 版本 %s 已变更", s.From.Version)
+		}
+	}
+	return l.finish(start, r)
 }
 
 func setLocal(ctx context.Context, tx *sql.Tx, name string, d time.Duration) error {
@@ -275,20 +258,27 @@ func setLocal(ctx context.Context, tx *sql.Tx, name string, d time.Duration) err
 		ms = 1
 	}
 	_, err := tx.ExecContext(ctx, `SELECT set_config($1, $2, true)`, name, fmt.Sprintf("%dms", ms))
-	return err
+	if err != nil {
+		return errors.New("无法设置 SQL 执行时限")
+	}
+	return nil
 }
 
-func classify(err error) error {
-	var pqErr *pq.Error
-	if errors.As(err, &pqErr) {
-		switch pqErr.Code {
+// Driver diagnostics may contain connection details and SQL text.
+func classify(err error, message string) error {
+	var e *pq.Error
+	if errors.As(err, &e) {
+		switch e.Code {
 		case "55P03":
-			return fmt.Errorf("%w：%s", ErrLockTimeout, pqErr.Message)
+			return ErrLockTimeout
 		case "57014":
-			return fmt.Errorf("%w：%s", ErrStatementTimeout, pqErr.Message)
+			return ErrStatementTimeout
 		}
 	}
-	return err
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ErrStatementTimeout
+	}
+	return errors.New(message)
 }
 
 func orDuration(d, fallback time.Duration) time.Duration {
@@ -296,88 +286,4 @@ func orDuration(d, fallback time.Duration) time.Duration {
 		return d
 	}
 	return fallback
-}
-
-// RejectTransactionControlStatements rejects top-level SQL transaction-control statements
-// (BEGIN, START TRANSACTION, COMMIT, END, ROLLBACK, ABORT, SAVEPOINT, RELEASE [SAVEPOINT],
-// PREPARE TRANSACTION, COMMIT PREPARED, ROLLBACK PREPARED) so scripts cannot silently break
-// out of the single advisory-locked transaction used by Apply.
-func RejectTransactionControlStatements(stmts []string) error {
-	for _, raw := range stmts {
-		w1, w2 := leadingSQLKeywords(raw)
-		if w1 == "" {
-			continue
-		}
-		switch w1 {
-		case "BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT":
-			return fmt.Errorf("%w（检测到 %s）", ErrTransactionControl, w1)
-		case "START":
-			if w2 == "TRANSACTION" {
-				return fmt.Errorf("%w（检测到 START TRANSACTION）", ErrTransactionControl)
-			}
-		case "RELEASE":
-			if w2 == "SAVEPOINT" || w2 != "" {
-				return fmt.Errorf("%w（检测到 RELEASE SAVEPOINT）", ErrTransactionControl)
-			}
-		case "PREPARE":
-			if w2 == "TRANSACTION" {
-				return fmt.Errorf("%w（检测到 PREPARE TRANSACTION）", ErrTransactionControl)
-			}
-		}
-	}
-	return nil
-}
-
-// leadingSQLKeywords strips leading whitespace and -- / /* */ comments and returns the
-// first two uppercase ASCII identifier words from stmt.
-func leadingSQLKeywords(stmt string) (string, string) {
-	i := 0
-	n := len(stmt)
-	skipSpaceAndComments := func() {
-		for i < n {
-			c := stmt[i]
-			if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-				i++
-				continue
-			}
-			if c == '-' && i+1 < n && stmt[i+1] == '-' {
-				i += 2
-				for i < n && stmt[i] != '\n' {
-					i++
-				}
-				continue
-			}
-			if c == '/' && i+1 < n && stmt[i+1] == '*' {
-				i += 2
-				depth := 1
-				for i < n && depth > 0 {
-					if stmt[i] == '/' && i+1 < n && stmt[i+1] == '*' {
-						depth++
-						i += 2
-					} else if stmt[i] == '*' && i+1 < n && stmt[i+1] == '/' {
-						depth--
-						i += 2
-					} else {
-						i++
-					}
-				}
-				continue
-			}
-			break
-		}
-	}
-	readWord := func() string {
-		skipSpaceAndComments()
-		start := i
-		for i < n {
-			c := stmt[i]
-			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
-				i++
-			} else {
-				break
-			}
-		}
-		return strings.ToUpper(stmt[start:i])
-	}
-	return readWord(), readWord()
 }

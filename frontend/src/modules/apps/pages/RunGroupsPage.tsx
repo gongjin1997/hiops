@@ -1,5 +1,6 @@
-// 运行分组（页面设计「运行分组」，列表模式，D51）：把几个部署模板的指定版本编在一起，作为一次组合执行启动。
-// 运行组有版本：详情看各个版本，编辑覆盖当前版本或另存为新版本，启动时可以选历史版本。
+// 组合模板（页面设计「组合模板」，列表模式，D125）：把几个部署模板的指定版本编在一起，作为一次组合执行启动。
+// 组合模板有版本：详情看各个版本，编辑覆盖当前版本或另存为新版本，启动时可以选历史版本。
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import type { RunGroupSummary } from '@/api/schema'
 import { useState } from 'react'
 
@@ -11,7 +12,8 @@ import { useAction } from '@/lib/query/action'
 import { appsKeys, usePagedRunGroups } from '../api'
 import { GroupDetail } from '../runGroups/GroupDetail'
 import { GroupEditor } from '../runGroups/GroupEditor'
-import { GroupStart } from '../runGroups/GroupStart'
+import { useNavigate } from '@/lib/router'
+import { deployHref } from '../versions/requests'
 import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
   type Column,
@@ -29,7 +31,7 @@ import {
 
 const T = msg.apps.templates
 
-type Selected = { kind: 'detail' | 'edit' | 'start'; group: RunGroupSummary }
+type Selected = { kind: 'detail' | 'edit'; group: RunGroupSummary }
 
 export function RunGroupsPage() {
   const env = useRequiredEnvId()
@@ -37,6 +39,8 @@ export function RunGroupsPage() {
 }
 
 function RunGroups({ env }: { env: string }) {
+  const panelHeader = useSectionPanel(env, 'apps.templates', 'groups')
+  const navigate = useNavigate()
   const perms = usePermissions(env)
   const confirm = useConfirm()
   const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
@@ -107,8 +111,8 @@ function RunGroups({ env }: { env: string }) {
           actions={[
             canExec && {
               key: 'exec',
-              label: T.execute,
-              onClick: () => setOpen({ kind: 'start', group }),
+              label: T.deploy,
+              onClick: () => navigate(deployHref(env, { ...group, kind: 'group' })),
             },
             canWrite && {
               key: 'edit',
@@ -138,6 +142,7 @@ function RunGroups({ env }: { env: string }) {
     <>
       <DataTable<RunGroupSummary>
         id="apps.runGroups"
+        panel={panelHeader}
         toolbar={{
           search: { value: q, onChange: list.setQ, placeholder: T.searchGroup },
           filtered: list.filtered,
@@ -181,7 +186,6 @@ function GroupPanel({
   const group = detail.data
   if (group && !detail.error) {
     if (selected.kind === 'edit') return <GroupEditor env={env} group={group} onClose={onClose} />
-    if (selected.kind === 'start') return <GroupStart env={env} group={group} onClose={onClose} />
   }
   return (
     <FormDrawer

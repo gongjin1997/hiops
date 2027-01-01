@@ -27,8 +27,9 @@ export function useStackSources(
   env: string,
   template: DeployTemplate | undefined,
   permissions: string[],
-  inputs: Record<string, string>,
+  manualKeys: string[],
   serviceName: string,
+  templateKind?: 'group',
 ) {
   const config = permissions.includes('config.item:read')
   const [mode, setMode] = useState<Mode>(config ? 'config' : 'template')
@@ -36,13 +37,15 @@ export function useStackSources(
   const [attempt, refresh] = useState(0)
   const [locked, setLocked] = useState<string>()
   const [reply, setReply] = useState<Reply>()
+  const [previewService, setPreviewService] = useState(serviceName || undefined)
   const enabled = mode !== 'template' && !!template?.parameters.length
   const empty = mode === 'labels' && !labels.length
   // 键集不变时不因每个输入字符重新预览，手填值只留在表单中。
-  const keys = JSON.stringify(Object.keys(inputs).sort())
+  const keys = JSON.stringify(manualKeys)
   const request = useMemo<StackParameterPreviewRequest | undefined>(() => {
     if (!template || !enabled || !config || empty || locked) return undefined
     return {
+      templateKind,
       templateId: template.id,
       templateVersion: template.version,
       templateRevision: template.revision,
@@ -50,12 +53,16 @@ export function useStackSources(
       configLabelIds: labels,
       manualKeys: JSON.parse(keys),
     }
-  }, [template, enabled, config, serviceName, empty, locked, labels, keys])
+  }, [templateKind, template, enabled, config, serviceName, empty, locked, labels, keys])
 
   // 不让预览进入查询缓存。身份、权限、模板、来源或键集变化后旧响应不可见。
   useEffect(() => {
     setReply(undefined)
     if (!request) return
+    if (request.serviceName !== previewService) {
+      const timer = window.setTimeout(() => setPreviewService(request.serviceName), 300)
+      return () => window.clearTimeout(timer)
+    }
     const controller = new AbortController()
     const { signal } = controller
     api
@@ -70,7 +77,7 @@ export function useStackSources(
         if (!signal.aborted) setReply({ attempt, request, failure: failure(err) })
       })
     return () => controller.abort()
-  }, [env, request, attempt])
+  }, [env, request, attempt, previewService])
 
   const latest =
     request && reply?.request === request && reply.attempt === attempt ? reply : undefined
@@ -78,7 +85,7 @@ export function useStackSources(
   const problem = !config ? M.denied : locked || latest?.failure?.message
   const loading = !!request && !latest
   const blocked =
-    (!!template && locked === M.changed) ||
+    locked === M.changed ||
     (enabled && (!preview || [...preview.items.values()].some((item) => item.issue)))
   const submission =
     request && preview && !blocked
@@ -114,7 +121,10 @@ export function useStackSources(
       refresh((n) => n + 1)
     },
     reject: (error: unknown) => {
-      if (enabled && isApiError(error) && [401, 403, 404, 409].includes(error.status))
+      if (
+        isApiError(error) &&
+        (error.status === 409 || (enabled && [401, 403, 404].includes(error.status)))
+      )
         setLocked(failure(error).message)
     },
   }

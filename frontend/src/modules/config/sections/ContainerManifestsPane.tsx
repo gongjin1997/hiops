@@ -1,25 +1,33 @@
 // 容器清单（页面设计「容器清单」，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
-// 左栏按服务列出，地址 config/manifests/{服务}，没选服务时打开第一个。
+// 左栏按服务列出，地址 config/manifests/{产品}/{服务}，没选服务时打开第一个。
 // 右栏顶部是“内容、预览、修订历史”三个页签：内容铺满右栏（PaneFill），修订历史是一张表。
 import { useMemo, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
-import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
-import { envHref } from '@/lib/env'
+import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { errorText, useAction } from '@/lib/query/action'
+import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
-import { manifestKeys, useManifestRevisions, useManifests } from '@/domain/Manifests/requests'
-import type { ManifestRevision } from '@/api/schema'
-import { k8sManifestApi } from '../api'
-import { isApiError } from '@/lib/request/errors'
-import { containsMask } from '../util'
-import { CreateManifestDrawer } from './CreateManifestDrawer'
 import {
-  Loading,
+  manifestChangeKeys,
+  k8sManifestApi,
+  useAdoptManifest,
+  useManifestRevisions,
+  useManifests,
+} from '@/domain/Manifests/requests'
+import type { ManifestRevision } from '@/api/schema'
+import { useRevisionEditor } from './useRevisionEditor'
+import {
+  manifestHref,
+  manifestLabel,
+  manifestKey,
+  type ManifestRef,
+  planHref,
+} from '@/lib/env/product'
+import {
   BlockState,
   Button,
   type Column,
@@ -29,9 +37,12 @@ import {
   ErrorState,
   Field,
   FormModal,
+  Loading,
   Notice,
+  PageLoading,
   PaneFill,
   PaneSection,
+  Panel,
   RowActions,
   SectionTitle,
   Select,
@@ -42,10 +53,7 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
-  toast,
-  useCloseGuard,
   useConfirm,
-  useUnsavedGuard,
 } from '@/kit'
 
 const F = msg.config.files
@@ -59,155 +67,120 @@ interface ManifestAccess {
   canWrite: boolean
   canReadCatalog: boolean
   canReadParams: boolean
-  namespace: string
-  failedTest: boolean
 }
 
 export function ContainerManifestsPane(access: ManifestAccess) {
-  const { env, canWrite, canReadCatalog } = access
-  const { service } = useParams()
+  const { env, canReadCatalog, canReadParams } = access
+  const { product, service } = useParams()
   const navigate = useNavigate()
   const list = useManifests(env)
   const [q, setQ] = useState('')
-  const [creating, setCreating] = useState(false)
-  const canCreate = canWrite && canReadCatalog && !!list.data && !list.error
-
-  const all = useMemo(
-    () => (list.isError ? [] : (list.data?.items ?? [])),
-    [list.data, list.isError],
-  )
+  const all = useMemo(() => list.data?.items ?? [], [list.data])
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase()
-    return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw))
+    return all.filter((item) => !kw || manifestLabel(item).toLowerCase().includes(kw))
   }, [all, q])
-  const active = all.find((x) => x.serviceName === service)
-  usePageCrumbs([active && { label: active.serviceName }])
-  const open = (svc: string) =>
-    navigate(envHref(env, 'config/manifests/' + encodeURIComponent(svc)))
+  const active = all.find((x) => x.product === product && x.serviceName === service)
+  usePageCrumbs([active && { label: manifestLabel(active) }])
+  const open = (key: string) => {
+    const ref = all.find((item) => manifestKey(item) === key)
+    if (ref) navigate(manifestHref(env, ref))
+  }
   // 没选服务时打开左栏的第一个，右栏不留一块“请选择”的空白
   const first = !q && !service ? filtered[0] : undefined
-  if (first)
-    return (
-      <Navigate
-        replace
-        to={envHref(env, 'config/manifests/' + encodeURIComponent(first.serviceName))}
-      />
-    )
+  if (first) return <Navigate replace to={manifestHref(env, first)} />
 
-  let right
-  if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />
-  else if (list.isLoading)
-    right = (
-      <PaneSection>
-        <Loading rows={8} />
-      </PaneSection>
+  if (list.isLoading) return <PageLoading split />
+  if (!all.length || (list.error && !active))
+    return (
+      <Panel>
+        {list.error ? (
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        ) : (
+          <EmptyState
+            title={M.emptyTitle}
+            description={M.emptyDesc}
+            action={
+              canReadCatalog && canReadParams ? (
+                <Button onClick={() => navigate(planHref(env))}>{M.plan}</Button>
+              ) : undefined
+            }
+          />
+        )}
+      </Panel>
     )
-  else if (!all.length) {
-    right = (
-      <EmptyState
-        title={M.emptyTitle}
-        description={M.emptyDesc}
-        action={
-          canCreate ? <Button onClick={() => setCreating(true)}>{M.create}</Button> : undefined
-        }
-      />
-    )
-  } else if (!active) {
-    right = (
-      <BlockState
-        icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
-        title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick}
-      />
-    )
-  } else {
-    right = (
-      <ConfirmProvider key={active.serviceName}>
-        <ManifestServiceDetail {...access} service={active.serviceName} />
-      </ConfirmProvider>
-    )
-  }
+  const right = !active ? (
+    <BlockState
+      icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
+      title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick}
+    />
+  ) : (
+    <ConfirmProvider key={manifestKey(active)}>
+      <ManifestServiceDetail {...access} scope={active} />
+    </ConfirmProvider>
+  )
 
   return (
-    <>
-      <SplitPanel
-        side={
-          <SideList
-            label={M.listLabel}
-            search={{ value: q, onChange: setQ, placeholder: M.search }}
-            groups={
-              filtered.length > 0
-                ? [
-                    {
-                      items: filtered.map((item) => ({
-                        key: item.serviceName,
-                        label: item.serviceName,
-                        count:
-                          item.pendingCount > 0
-                            ? M.pendingBadge(item.pendingCount)
-                            : item.activeNumber
-                              ? M.revLabel(item.activeNumber)
-                              : undefined,
-                        title: item.serviceName,
-                      })),
-                    },
-                  ]
-                : []
-            }
-            selected={active?.serviceName}
-            onSelect={open}
-            empty={list.isSuccess ? (all.length > 0 ? M.noMatch : M.emptyTitle) : undefined}
-            create={canCreate ? { label: M.create, onClick: () => setCreating(true) } : undefined}
-          />
-        }
-      >
-        {right}
-      </SplitPanel>
-      {canCreate && creating && (
-        <CreateManifestDrawer
-          env={env}
-          existing={all.map((item) => item.serviceName)}
-          onClose={() => setCreating(false)}
-          onOpen={(svc) => {
-            setCreating(false)
-            setQ('')
-            open(svc)
-          }}
+    <SplitPanel
+      side={
+        <SideList
+          label={M.listLabel}
+          search={{ value: q, onChange: setQ, placeholder: M.search }}
+          groups={
+            filtered.length > 0
+              ? [
+                  {
+                    items: filtered.map((item) => ({
+                      key: manifestKey(item),
+                      label: manifestLabel(item),
+                      count:
+                        item.pendingCount > 0
+                          ? M.pendingBadge(item.pendingCount)
+                          : item.activeNumber
+                            ? M.revLabel(item.activeNumber)
+                            : undefined,
+                      title: manifestLabel(item),
+                    })),
+                  },
+                ]
+              : []
+          }
+          selected={active && manifestKey(active)}
+          onSelect={open}
+          empty={M.noMatch}
         />
-      )}
-    </>
+      }
+    >
+      {right}
+    </SplitPanel>
   )
 }
 
 function ManifestServiceDetail({
   env,
-  service,
+  scope,
   canWrite,
   canReadCatalog,
   canReadParams,
-  namespace,
-  failedTest,
-}: ManifestAccess & { service: string }) {
-  const revs = useManifestRevisions(env, service)
+}: ManifestAccess & { scope: ManifestRef }) {
+  const service = scope.serviceName
+  const revs = useManifestRevisions(env, scope)
   const confirm = useConfirm()
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [reviewing, setReviewing] = useState(false)
   const [tab, setTab] = useState('content')
   const [sp, setSp] = useSearchParams()
   const revId = sp.get('rev')
   // 详情只使用同一批修订。目录读取后可能已有提议被采用或忽略。
-  const { revisions, active, base, pendingCount } = useMemo(() => {
+  const { revisions, active, target, pendingCount } = useMemo(() => {
     const revisions = revs.data?.items ?? []
     const active = revisions.find((r) => r.status === 'active')
     const pending = revisions.filter((r) => r.status === 'pending')
     return {
       revisions,
       active,
-      base: active ?? pending[0] ?? revisions[0],
+      target: active ?? pending[0],
       pendingCount: pending.length,
     }
   }, [revs.data])
-  const activeContent = base?.content ?? ''
   const viewing = revisions.find((r) => r.id === revId)
   const setViewing = (r: ManifestRevision | null) =>
     setSp(
@@ -220,49 +193,41 @@ function ManifestServiceDetail({
     )
   const [compare, setCompare] = useState<ManifestRevision | null>(null)
 
-  const dirty = editing && draft !== activeContent
-  useUnsavedGuard(dirty)
-  const cancelEdit = useCloseGuard(dirty, () => {
-    setEditing(false)
-    setDraft('')
-    save.reset()
-  })
-  const masked = containsMask(draft)
-  const canSave = dirty && !masked && !!draft.trim()
-
-  const invalidate = [manifestKeys.list(env)]
-  const save = useAction(() => k8sManifestApi.create(env, service, { content: draft }), {
-    invalidate,
-    errorToast: false,
-    onSuccess: (r) => {
-      void toast.success(M.saved(r.revision))
-      setEditing(false)
-      setDraft('')
-      setReviewing(false)
-      setViewing(null)
+  const edit = useRevisionEditor({
+    current: target && {
+      id: target.id,
+      label: M.revLabel(target.revision),
+      content: target.content,
+      revision: target,
     },
+    name: service,
+    language: 'yaml',
+    editable: canWrite && !viewing,
+    manifest: true,
+    invalidate: manifestChangeKeys(env),
+    save: async (base, content) =>
+      M.saved(
+        (await k8sManifestApi.save(env, scope, { baseRevisionId: base.id, content })).revision,
+      ),
+    onSaved: () => setViewing(null),
+    error: revs.error,
+    retry: () => void revs.refetch(),
   })
-  const adopt = useAction((id: string) => k8sManifestApi.adopt(env, service, id), {
-    invalidate,
-    success: M.adopted,
-    onSuccess: () => {
-      setViewing(null)
-      setTab('content')
-    },
-  })
-  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, service, id), {
-    invalidate,
+  const showActive = () => {
+    setViewing(null)
+    setTab('content')
+  }
+  const adopt = useAdoptManifest(env, scope, showActive)
+  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, scope, id), {
+    invalidate: manifestChangeKeys(env),
     success: M.ignored,
-    onSuccess: () => {
-      setViewing(null)
-      setTab('content')
-    },
+    onSuccess: showActive,
   })
 
   const confirmAdopt = (r: ManifestRevision) =>
     void confirm({
       title: M.adoptTitle(r.revision),
-      content: `${service} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
+      content: `${manifestLabel(scope)} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
       okText: M.adopt,
       onOk: () => adopt.mutateAsync(r.id),
     })
@@ -270,14 +235,20 @@ function ManifestServiceDetail({
   const confirmIgnore = (r: ManifestRevision) =>
     void confirm({
       title: M.ignoreTitle(r.revision),
-      content: `${service} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
+      content: `${manifestLabel(scope)} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
       okText: M.ignore,
       onOk: () => ignore.mutateAsync(r.id),
     })
 
-  const currentRev = viewing ?? base
-  if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
-  if (revs.isLoading) return <BlockState title={M.revision} />
+  const currentRev = edit.base?.revision ?? viewing ?? target ?? revisions[0]
+  if (revs.error && !edit.base)
+    return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
+  if (revs.isLoading)
+    return (
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
+    )
   if (!currentRev || (revId && !viewing))
     return (
       <BlockState
@@ -342,12 +313,11 @@ function ManifestServiceDetail({
                 label: F.compare,
                 onClick: () => setCompare(r),
               },
-              canWrite &&
-                r.status !== 'ignored' && {
-                  key: 'adopt',
-                  label: M.adopt,
-                  onClick: () => confirmAdopt(r),
-                },
+              canWrite && {
+                key: 'adopt',
+                label: M.adopt,
+                onClick: () => confirmAdopt(r),
+              },
               canWrite &&
                 r.status === 'pending' && {
                   key: 'ignore',
@@ -362,7 +332,7 @@ function ManifestServiceDetail({
 
   return (
     <>
-      {!editing && (
+      {!edit.base && (
         <SubTabs
           aria-label={service}
           active={tab}
@@ -380,31 +350,9 @@ function ManifestServiceDetail({
             <SectionTitle
               extra={
                 <>
-                  {canWrite && !editing && !viewing && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setDraft(activeContent)
-                        setEditing(true)
-                        save.reset()
-                      }}
-                    >
-                      {F.edit}
-                    </Button>
-                  )}
-                  {editing && (
-                    <>
-                      <Button
-                        variant="outline"
-                        onClick={() => void cancelEdit()}
-                        disabled={save.isPending}
-                      >
-                        {F.cancelEdit}
-                      </Button>
-                      <Button disabled={!canSave} onClick={() => setReviewing(true)}>
-                        {F.save}
-                      </Button>
-                    </>
+                  {edit.actions}
+                  {canWrite && !edit.base && currentRev.status !== 'active' && (
+                    <Button onClick={() => confirmAdopt(currentRev)}>{M.adopt}</Button>
                   )}
                 </>
               }
@@ -416,8 +364,21 @@ function ManifestServiceDetail({
                 </Tag>
               </span>
             </SectionTitle>
-            {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
-            {pendingCount > 0 && <Notice type="warning">{M.pendingNotice(pendingCount)}</Notice>}
+            {edit.notice}
+            {!edit.base && (!active || pendingCount > 0) && (
+              <Notice
+                type={active ? 'info' : 'warning'}
+                action={
+                  active && !viewing ? (
+                    <Button variant="link" onClick={() => setTab('history')}>
+                      {M.reviewProposals}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {active ? M.pendingNotice(active.revision) : M.needsAdoption}
+              </Notice>
+            )}
             {viewing && (
               <Notice
                 type="info"
@@ -432,16 +393,7 @@ function ManifestServiceDetail({
             )}
           </PaneSection>
           <PaneFill>
-            {editing ? (
-              <CodeEditor
-                value={draft}
-                onChange={setDraft}
-                language="yaml"
-                ariaLabel={service}
-                fill
-                onSave={() => canSave && setReviewing(true)}
-              />
-            ) : (
+            {edit.editor ?? (
               <CodeViewer value={currentRev.content} language="yaml" ariaLabel={service} fill />
             )}
           </PaneFill>
@@ -453,11 +405,9 @@ function ManifestServiceDetail({
             <ManifestPreview
               key={currentRev.id}
               env={env}
-              service={service}
+              service={scope}
               revisionId={currentRev.id}
               sourceVersionId={currentRev.sourceVersionId}
-              defaultNamespace={namespace}
-              notice={failedTest && <Notice type="warning">{M.clusterFailed}</Notice>}
               before={
                 <Field label={M.revision} required>
                   <Select
@@ -499,25 +449,7 @@ function ManifestServiceDetail({
           ariaLabel={F.revisions}
         />
       )}
-      <FormModal
-        open={reviewing}
-        title={F.diffTitle}
-        width={800}
-        onClose={() => setReviewing(false)}
-        onSubmit={() => canSave && save.mutate()}
-        submitting={save.isPending}
-        submitText={F.save}
-        error={save.error ? manifestError(save.error) : undefined}
-      >
-        {draft.includes('Secret') ? (
-          <Notice type="warning">{M.secretReview}</Notice>
-        ) : (
-          <>
-            <Notice type="info">{F.diffBody}</Notice>
-            <DiffViewer before={activeContent} after={draft} language="yaml" />
-          </>
-        )}
-      </FormModal>
+      {edit.modal}
       <FormModal
         open={!!compare}
         title={
@@ -535,11 +467,5 @@ function ManifestServiceDetail({
         )}
       </FormModal>
     </>
-  )
-}
-
-function manifestError(error: unknown) {
-  return (
-    (isApiError(error) && error.fieldErrors.map((f) => f.message).join(' · ')) || errorText(error)
   )
 }

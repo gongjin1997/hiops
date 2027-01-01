@@ -20,7 +20,7 @@ import (
 )
 
 type hostBatch struct {
-	db, env *sql.DB
+	db      *sql.DB
 	svc     *release.Service
 	input   release.ReleaseInput
 	payload release.ReleasePayload
@@ -30,12 +30,8 @@ type hostBatch struct {
 
 func seedReleaseConfig(t testing.TB, s *app.Server) {
 	t.Helper()
-	env, err := s.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.ExecContext(t.Context(), `INSERT INTO config_files(id,file_name,current_version) VALUES('file','test.properties',1);
- INSERT INTO config_file_revisions(file_id,revision,contents,version_id,content_encoding) VALUES('file',1,'x=1','cfg','utf8')`); err != nil {
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','file','test.properties',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','file',1,'x=1','cfg','utf8')`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -48,18 +44,13 @@ func newHostBatch(t testing.TB, size int) hostBatch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	if _, err := db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
  SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now(),'host-'||i FROM generate_series(1,%d) i;
  ANALYZE node_agents`, size)); err != nil {
 		t.Fatal(err)
 	}
-	env, err := s.Envs.Open(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.ExecContext(ctx, fmt.Sprintf(`INSERT INTO cmdb_hosts(id,name,address,lifecycle)
- SELECT 'host-'||i,'host-'||i,'addr-'||i,'active' FROM generate_series(1,%d) i; ANALYZE cmdb_hosts`, size)); err != nil {
+	if _, err := s.DB.ExecContext(ctx, fmt.Sprintf(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle)
+ SELECT 'main', 'host-'||i,'host-'||i,'addr-'||i,'active' FROM generate_series(1,%d) i; ANALYZE cmdb_hosts`, size)); err != nil {
 		t.Fatal(err)
 	}
 	seedReleaseConfig(t, s)
@@ -71,7 +62,7 @@ func newHostBatch(t testing.TB, size int) hostBatch {
 		ids = append(ids, fmt.Sprintf("node-%d", i))
 		hosts = append(hosts, exec.Target{HostName: fmt.Sprintf("host-%d", i), Address: fmt.Sprintf("addr-%d", i)})
 	}
-	return hostBatch{db, env, s.ReleaseService(), input, payload, ids, hosts}
+	return hostBatch{db, s.ReleaseService(), input, payload, ids, hosts}
 }
 
 func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
@@ -167,8 +158,8 @@ func TestReleaseCancelAtomicPostgres(t *testing.T) {
 	var ok bool
 	err := batch.db.QueryRowContext(t.Context(), `SELECT cancel_requested AND status='cancelled'
     AND (SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='cancelled')=2
-    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='task.cancelled')=2
-    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='release.cancel_requested')=1
+    AND (SELECT count(*) FROM release_event_log WHERE release_id=$1 AND kind='task.cancelled' AND task_id IS NOT NULL)=2
+    AND (SELECT count(*) FROM release_event_log WHERE release_id=$1 AND kind='release.cancel_requested' AND task_id IS NULL)=1
     FROM release_records WHERE id=$1`, id).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("cancel or duplicate changed history: %v", err)
@@ -180,7 +171,7 @@ func TestClaimPinsOriginalConfigAndReconcilesMissingReceiptPostgres(t *testing.T
 	ctx := t.Context()
 	id, _ := b.enqueue(t)
 	node := release.ReleaseAgentIdentity{ID: b.ids[0], Project: "main"}
-	if _, err := b.env.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents,version_id,content_encoding) VALUES('file',2,'x=2','cfg-next','utf8');
+	if _, err := b.db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','file',2,'x=2','cfg-next','utf8');
  UPDATE config_files SET current_version=2 WHERE id='file'`); err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +266,8 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 		newer, _ := b.enqueue(t)
 		tx := b.begin(t)
 		defer tx.Rollback()
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
-        SELECT node_id,'test',release_id,id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+        SELECT node_id,'test',id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
@@ -284,7 +275,7 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 			t.Fatal("late receipt was rejected", err)
 		}
 		var got string
-		if err := tx.QueryRowContext(ctx, `SELECT release_id FROM release_installations WHERE node_id=$1 AND application='test'`, node.ID).Scan(&got); err != nil || got != newer {
+		if err := tx.QueryRowContext(ctx, `SELECT t.release_id FROM release_installations i JOIN release_tasks t ON t.id=i.task_id WHERE i.node_id=$1 AND i.application='test'`, node.ID).Scan(&got); err != nil || got != newer {
 			t.Fatal("late report overwrote newer installation", err)
 		}
 	})
@@ -304,7 +295,7 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 	err = b.db.QueryRowContext(ctx, `SELECT status='succeeded' AND attempt=1
       AND (SELECT count(*) FROM release_installations WHERE task_id=$1)=1
       AND (SELECT count(*) FROM release_receipts WHERE task_id=$1)=1
-      AND (SELECT count(*) FROM release_events WHERE task_id=$1 AND kind='task.succeeded')=1
+      AND (SELECT count(*) FROM release_event_log WHERE task_id=$1 AND kind='task.succeeded')=1
       FROM release_tasks WHERE id=$1`, work.TaskID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("receipt history after retry: %v", err)
@@ -366,7 +357,7 @@ func BenchmarkHostBatchPostgres(b *testing.B) {
 			_, _, err := batch.insert(ctx, tx, batch.ids[:size], false)
 			return err
 		})
-		measure("resolve", batch.env, func(tx *sql.Tx) error {
+		measure("resolve", batch.db, func(tx *sql.Tx) error {
 			_, err := exec.ResolveTargetsTx(ctx, tx, "main", batch.hosts[:size])
 			return err
 		})

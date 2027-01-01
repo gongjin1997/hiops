@@ -37,7 +37,6 @@ func newP606Harness(t *testing.T) (*app.Server, *httptest.Server, *http.Client, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Envs.Close() })
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 

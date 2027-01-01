@@ -67,10 +67,10 @@ var selectProcessHosts = `SELECT x.process_id,h.id,h.name,h.address,h.lifecycle,
  WHEN c.name='' OR r.observed_at IS NULL OR r.observed_at<now()-interval '10 minutes' THEN 'unknown'
  WHEN r.processes ? c.name THEN 'running'
  WHEN jsonb_array_length(r.processes) IN (0,` + strconv.Itoa(agentproto.MaxInventoryEntries) + `) THEN 'unknown' ELSE 'missing' END AS state,r.observed_at
- FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.id=x.process_id JOIN cmdb_hosts h ON h.id=x.host_id AND h.deleted_at IS NULL
+ FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.environment_id=x.environment_id AND p.id=x.process_id JOIN cmdb_hosts h ON h.environment_id=x.environment_id AND h.id=x.host_id AND h.deleted_at IS NULL
  CROSS JOIN LATERAL (SELECT left(substring(split_part(p.process_name,' ',1) FROM '[^/]*$'),15) AS name) c
  LEFT JOIN node_agents n ON n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL LEFT JOIN node_reports r ON r.node_id=n.id
-`
+ WHERE x.environment_id=$1`
 
 type processQuery struct {
 	text, host, state string
@@ -108,10 +108,10 @@ func (f processQuery) page(ctx context.Context, scope envapi.Scope) (out CMDBPro
 // 主机和运行状态必须在同一台主机上命中。列表按进程计数，展开当前页的全部关联主机。
 func (f processQuery) read(ctx context.Context, tx *sql.Tx, env string) (out CMDBProcessList, err error) {
 	from := ` FROM cmdb_processes p
- WHERE ($2::text[] IS NULL OR p.id=ANY($2) OR p.name=ANY($6))
+ WHERE p.environment_id=$1 AND ($2::text[] IS NULL OR p.id=ANY($2) OR p.name=ANY($6))
  AND ($3='' OR strpos(lower(p.name),lower($3))>0 OR strpos(lower(p.process_name),lower($3))>0
- OR EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_hosts h ON h.id=x.host_id
- WHERE x.process_id=p.id AND h.deleted_at IS NULL AND strpos(lower(h.name),lower($3))>0))
+ OR EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_hosts h ON h.environment_id=x.environment_id AND h.id=x.host_id
+ WHERE x.environment_id=p.environment_id AND x.process_id=p.id AND h.deleted_at IS NULL AND strpos(lower(h.name),lower($3))>0))
  AND (($4='' AND $5='') OR EXISTS(SELECT 1 FROM (` + selectProcessHosts + `) s
  WHERE s.process_id=p.id AND ($4='' OR s.id=$4) AND ($5='' OR s.state=$5)))`
 	args := []any{env, pq.Array(f.ids), f.text, f.host, f.state, pq.Array(f.names)}
@@ -142,7 +142,7 @@ func (f processQuery) read(ctx context.Context, tx *sql.Tx, env string) (out CMD
 	}
 	hosts, err := store.Rows(ctx, tx, func(row *sql.Rows, h *CMDBProcessHost) error {
 		return row.Scan(&h.process, &h.ID, &h.HostName, &h.Address, &h.LifecycleStatus, &h.State, &h.ObservedAt)
-	}, selectProcessHosts+` WHERE x.process_id=ANY($2) ORDER BY h.name,h.id`, env, pq.Array(ids))
+	}, selectProcessHosts+` AND x.process_id=ANY($2) ORDER BY h.name,h.id`, env, pq.Array(ids))
 	for _, h := range hosts {
 		p := index[h.process]
 		p.Hosts = append(p.Hosts, h)
@@ -180,24 +180,24 @@ func writeProcesses(ctx context.Context, tx *sql.Tx, scope envapi.Scope, changes
 	var written, missing int
 	var complete bool
 	err = tx.QueryRowContext(ctx, `WITH inputs AS (
- SELECT * FROM jsonb_to_recordset($1) AS s(id text,creating boolean,name text,"processName" text,port integer,"workDir" text,"hostIds" text[])
+ SELECT * FROM jsonb_to_recordset($2) AS s(id text,creating boolean,name text,"processName" text,port integer,"workDir" text,"hostIds" text[])
  ), created AS (
- INSERT INTO cmdb_processes(id,name,process_name,port,work_dir,updated_by)
- SELECT id,name,"processName",port,"workDir",$2 FROM inputs WHERE creating RETURNING id
+ INSERT INTO cmdb_processes(environment_id,id,name,process_name,port,work_dir,updated_by)
+ SELECT $1,id,name,"processName",port,"workDir",$3 FROM inputs WHERE creating RETURNING id
  ), edited AS (
- UPDATE cmdb_processes p SET name=s.name,process_name=s."processName",port=s.port,work_dir=s."workDir",updated_by=$2,updated_at=now()
- FROM inputs s WHERE NOT s.creating AND s.id=p.id RETURNING p.id
+ UPDATE cmdb_processes p SET name=s.name,process_name=s."processName",port=s.port,work_dir=s."workDir",updated_by=$3,updated_at=now()
+ FROM inputs s WHERE p.environment_id=$1 AND NOT s.creating AND s.id=p.id RETURNING p.id
  ), saved AS (SELECT id FROM created UNION ALL SELECT id FROM edited),
  wanted AS (SELECT id,unnest("hostIds") AS host_id FROM inputs JOIN saved USING(id)),
- valid AS (SELECT w.* FROM wanted w JOIN cmdb_hosts h ON h.id=w.host_id AND h.deleted_at IS NULL FOR SHARE OF h),
+ valid AS (SELECT w.* FROM wanted w JOIN cmdb_hosts h ON h.environment_id=$1 AND h.id=w.host_id AND h.deleted_at IS NULL FOR SHARE OF h),
  prior AS (SELECT x.process_id,x.host_id,x.host_id=ANY(s."hostIds") AS keep
- FROM cmdb_process_hosts x JOIN inputs s ON x.process_id=s.id),
+ FROM cmdb_process_hosts x JOIN inputs s ON x.environment_id=$1 AND x.process_id=s.id),
  removed AS (DELETE FROM cmdb_process_hosts x USING prior p
- WHERE NOT p.keep AND x.process_id=p.process_id AND x.host_id=p.host_id RETURNING 1),
- added AS (INSERT INTO cmdb_process_hosts(process_id,host_id) SELECT id,host_id FROM valid ON CONFLICT DO NOTHING RETURNING 1)
+ WHERE x.environment_id=$1 AND NOT p.keep AND x.process_id=p.process_id AND x.host_id=p.host_id RETURNING 1),
+ added AS (INSERT INTO cmdb_process_hosts(environment_id,process_id,host_id) SELECT $1,id,host_id FROM valid ON CONFLICT DO NOTHING RETURNING 1)
  SELECT (SELECT count(*) FROM saved),(SELECT count(*) FROM wanted)-(SELECT count(*) FROM valid),
  (SELECT count(*) FROM prior WHERE NOT keep)=(SELECT count(*) FROM removed)
- AND (SELECT count(*) FROM prior WHERE keep)+(SELECT count(*) FROM added)=(SELECT count(*) FROM valid)`, data, scope.Actor.ID).Scan(&written, &missing, &complete)
+ AND (SELECT count(*) FROM prior WHERE keep)+(SELECT count(*) FROM added)=(SELECT count(*) FROM valid)`, scope.Env, data, scope.Actor.ID).Scan(&written, &missing, &complete)
 	if err != nil {
 		return err
 	}
@@ -228,6 +228,9 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 		var fields httpx.FieldErrors
 		if in.check(&fields); fields.Any() {
 			return &fields
+		}
+		if err := store.LockCatalog(ctx, tx, scope.Env, "processes"); err != nil {
+			return err
 		}
 		if err := writeProcesses(ctx, tx, scope.Scope, []processWrite{{CMDBProcessInput: in, ID: scope.ID, Creating: scope.Creating}}); err != nil {
 			return err

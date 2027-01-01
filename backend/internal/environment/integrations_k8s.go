@@ -32,6 +32,21 @@ type K8sClusterConfig struct {
 	AllowInsecureTLS      bool   `json:"allowInsecureTls,omitempty"`
 }
 
+// 保存和读取使用相同的命名空间与滚动等待上限。
+func (cfg *K8sClusterConfig) normalizeRollout() error {
+	cfg.Namespace = strings.TrimSpace(cfg.Namespace)
+	if cfg.Namespace == "" {
+		cfg.Namespace = "default"
+	}
+	if cfg.RolloutTimeoutSeconds < 0 || cfg.RolloutTimeoutSeconds > 86400 {
+		return newEnvValidationError("config.rolloutTimeoutSeconds", "滚动发布等待上限须为 1 至 86400 秒")
+	}
+	if cfg.RolloutTimeoutSeconds == 0 {
+		cfg.RolloutTimeoutSeconds = 600
+	}
+	return nil
+}
+
 // K8sClusterSecret stores encrypted Kubernetes cluster credentials in env_integrations.secret_enc (writeOnly).
 type K8sClusterSecret struct {
 	BearerToken   string `json:"bearerToken,omitempty"`
@@ -182,11 +197,8 @@ func validateK8sClusterIntegration(
 		}
 	}
 
-	if cfg.Namespace == "" {
-		cfg.Namespace = "default"
-	}
-	if cfg.RolloutTimeoutSeconds <= 0 {
-		cfg.RolloutTimeoutSeconds = 180
+	if err := cfg.normalizeRollout(); err != nil {
+		return nil, nil, err
 	}
 	if cfg.CACertPEM != "" {
 		pool := x509.NewCertPool()
@@ -244,22 +256,16 @@ func validateK8sClusterIntegration(
 
 func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, error) {
 	var cfg K8sClusterConfig
-	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
+	if err := json.Unmarshal(row.configRaw, &cfg); err != nil || cfg.normalizeRollout() != nil {
 		return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群配置损坏")
 	}
 	res := ResolvedK8sCluster{
 		APIServer:             strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/"),
-		Namespace:             strings.TrimSpace(cfg.Namespace),
+		Namespace:             cfg.Namespace,
 		CACertPEM:             cfg.CACertPEM,
 		ImageRegistryHost:     strings.TrimSpace(cfg.ImageRegistryHost),
 		RolloutTimeoutSeconds: cfg.RolloutTimeoutSeconds,
 		AllowInsecureTLS:      cfg.AllowInsecureTLS,
-	}
-	if res.Namespace == "" {
-		res.Namespace = "default"
-	}
-	if res.RolloutTimeoutSeconds <= 0 {
-		res.RolloutTimeoutSeconds = 180
 	}
 	if len(row.secretEnc) > 0 {
 		plain, err := keyring.OpenCredential(credKey, IntegrationSecretOwner(row.scope, row.kind), row.secretEnc)
@@ -298,17 +304,30 @@ func ResolveK8sCluster(ctx context.Context, db IntegrationQuerier, credKey, envI
 	if resolved.APIServer == "" {
 		return ResolvedK8sCluster{}, false, nil
 	}
-	if resolved.ImageRegistryHost == "" {
-		if resolved.ImageRegistryHost, err = environmentRegistryHost(ctx, db, env); err != nil {
-			return ResolvedK8sCluster{}, false, err
-		}
+	resolved.ImageRegistryHost, err = effectiveRegistryHost(ctx, db, env, resolved.ImageRegistryHost)
+	if err != nil {
+		return ResolvedK8sCluster{}, false, err
 	}
 	return resolved, true, nil
 }
 
-// environmentRegistryHost is where a cluster without an image address of its own pulls from:
-// the registry of the environment, else the default registry of the integrations.
-func environmentRegistryHost(ctx context.Context, db IntegrationQuerier, env string) (string, error) {
+// K8sRenderDefaults reads only public render settings. Previewing a product
+// before cluster registration must neither request nor open cluster credentials.
+func K8sRenderDefaults(ctx context.Context, tx *sql.Tx, env string) (namespace, registry string, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(config->>'namespace',''), COALESCE(config->>'imageRegistryHost','')
+FROM env_integrations WHERE scope=$1 AND kind=$2 AND enabled`, env, IntegrationKindK8sCluster).Scan(&namespace, &registry)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	registry, err = effectiveRegistryHost(ctx, tx, env, registry)
+	return strings.TrimSpace(namespace), registry, err
+}
+
+// Preview and execution apply the same cluster, environment and platform precedence.
+func effectiveRegistryHost(ctx context.Context, db IntegrationQuerier, env, override string) (string, error) {
+	if host := strings.TrimSpace(override); host != "" {
+		return host, nil
+	}
 	row, err := readRegisteredRegistry(db.QueryRowContext(ctx, selectEnvironmentRegistry, env))
 	if err == nil {
 		return normalizeRegistryHost(row.URL, row.Namespace), nil

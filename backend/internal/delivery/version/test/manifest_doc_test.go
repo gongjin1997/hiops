@@ -72,7 +72,7 @@ func TestManifestFormatDocument(t *testing.T) {
 		seen[typ] = true
 		for i := range typ.NumField() {
 			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
-			if name == "-" || (typ.Name() == "ArtifactEntry" && (name == "size" || name == "transferred")) {
+			if name == "-" || (typ.Name() == "ArtifactEntry" && name == "size") {
 				continue
 			}
 			if !strings.Contains(rules, "`"+name+"`") {
@@ -99,7 +99,7 @@ func TestResourceSpecMatchesQuantities(t *testing.T) {
 }
 
 func TestDeclaredServiceConnections(t *testing.T) {
-	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","deployMode":"template","sqlFile":"/init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
+	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","sqlFile":"init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders"}]}`
 	for _, tc := range []struct {
 		name, from, to string
 		ok             bool
@@ -109,10 +109,11 @@ func TestDeclaredServiceConnections(t *testing.T) {
 		{"timeout boundary", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86400`, true},
 		{"timeout exceeds SQL executor", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86401`, false},
 		{"unknown", `"name":"db"`, `"name":"db","connection":"other"`, false},
-		{"ambiguous", `"connections":[`, `"connections":[{"name":"second","urlParam":"SECOND"},`, false},
-		{"not declared", `{"name":"orders","urlParam":"DSN"}`, ``, false},
+		{"ambiguous", `"connections":[`, `"connections":[{"name":"second"},`, false},
+		{"removed parameter connection", `{"name":"orders"}`, `{"name":"orders","urlParam":"JDBC"}`, false},
+		{"not declared", `{"name":"orders"}`, ``, false},
 		{"typo", `"name":"db"`, `"name":"db","connction":"orders"`, false},
-		{"not a single document", `"DSN"}]}`, `"DSN"}]} {}`, false},
+		{"not a single document", `"orders"}]}`, `"orders"}]} {}`, false},
 	} {
 		raw := strings.Replace(sql, tc.from, tc.to, 1)
 		_, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
@@ -120,7 +121,7 @@ func TestDeclaredServiceConnections(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
-	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders", URLParam: "DSN"}}}
+	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders"}}}
 	for _, name := range []string{"", "other"} {
 		if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: name}); ok || c != (version.ConnectionSpec{}) {
 			t.Fatalf("unexpected substitution for %q", name)
@@ -268,5 +269,121 @@ func TestExpandParams(t *testing.T) {
 	got, missing = version.ExpandParams("${Z}-${B}-${SPACE}-${Z}", values)
 	if got != "" || !reflect.DeepEqual(missing, []string{"SPACE", "Z"}) {
 		t.Fatalf("partial result or unsorted missing keys: %q %v", got, missing)
+	}
+}
+
+func modeManifest(svc version.ServiceSpec) version.ManifestV2 {
+	m := version.ManifestV2{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
+	if svc.TemplateRef != "" {
+		m.Artifactory = []version.ArtifactEntry{{ID: "art-" + svc.TemplateRef, Type: "template", Path: "template.json", ChecksumSHA256: strings.Repeat("a", 64)}}
+	}
+	return m
+}
+
+func TestDeploymentModesFollowVersionInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, file, sql, ref, want string
+		bad                              bool
+	}{
+		{"host", "", "", "", "app", "host", false},
+		{"database", "", "", "db.sql", "", "database", false},
+		{"container", "", "app.yaml", "", "", "container", false},
+		{"both", "", "app.yaml", "", "app", "dual", false},
+		{"explicit", "dual", "app.yaml", "", "app", "dual", false},
+		{"incomplete", "dual", "app.yaml", "", "", "", true},
+		{"mixed", "host", "app.yaml", "", "app", "", true},
+		{"legacy template", "template", "", "", "app", "", true},
+		{"legacy release", "release", "", "", "app", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := version.ServiceSpec{Name: "api", DeployMode: tc.mode, SQLFile: tc.sql, ContainerManifest: tc.file, TemplateRef: tc.ref}
+			m := modeManifest(svc)
+			if tc.sql != "" {
+				m.Services[0].Connection = "db"
+				m.Connections = []version.ConnectionSpec{{Name: "db", Type: "postgres"}}
+			}
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false)
+			if tc.bad {
+				if err == nil {
+					t.Fatal("invalid service accepted")
+				}
+				return
+			}
+			if err != nil || len(got.Services) != 1 || got.Services[0].DeployMode != tc.want {
+				t.Fatalf("expected %q: %v", tc.want, err)
+			}
+			s := got.Services[0]
+			if (s.Supports("host") && s.Supports("container")) != (tc.want == "dual") {
+				t.Fatalf("wrong choices for %s", tc.want)
+			}
+		})
+	}
+}
+
+func TestDeploymentModesParameterScope(t *testing.T) {
+	for _, tc := range []struct {
+		service, kind string
+		dual, valid   bool
+	}{
+		{"api", "host", true, true}, {"api", "container", true, true}, {"api", "container", false, false},
+		{"api", "shell", true, false}, {"", "host", true, false}, {"", "", false, true},
+	} {
+		p := version.ParamDefinition{Key: "ENDPOINT", Type: "string", Scope: "service", Service: tc.service, TargetKind: tc.kind}
+		if tc.service == "" {
+			p.Scope = "environment"
+		}
+		svc := version.ServiceSpec{Name: "api", TemplateRef: "install"}
+		if tc.dual {
+			svc.ContainerManifest = "api.yaml"
+		}
+		m := modeManifest(svc)
+		m.Parameters = []version.ParamDefinition{p}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestKitPaths(t *testing.T) {
+	const name = "src/v1..2/订单"
+	digest := strings.Repeat("a", 64)
+	for _, field := range []string{"package", "script", "sqlFile", "sqlRollbackFile", "containerManifest"} {
+		t.Run(field, func(t *testing.T) {
+			m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "1", Connections: []version.ConnectionSpec{{Name: "orders"}},
+				Services:    []version.ServiceSpec{{Name: "web", ArtifactRefs: []string{"jar"}}, {Name: "db", Connection: "orders", SQLFile: "init.sql", SQLVersion: "1"}},
+				Artifactory: []version.ArtifactEntry{{ID: "jar", Type: "package", Path: "package.jar", ChecksumSHA256: digest}},
+				Scripts:     []version.ScriptEntry{{Name: "start", Service: "web", Path: "start.sh", Type: "shell", SHA256: digest}},
+			}
+			for _, path := range []string{name, "/x", "x/../y", "./x", "x/./y", "x//y", "x\\y", "x\ty", "x/\u200by", "x:/y", "x/ y"} {
+				switch field {
+				case "package":
+					m.Artifactory[0].Path = path
+				case "script":
+					m.Scripts[0].Path = path
+				case "sqlFile":
+					m.Services[1].SQLFile = path
+				case "sqlRollbackFile":
+					m.Services[1].SQLRollbackFile = path
+				case "containerManifest":
+					m.Services[0].ContainerManifest = path
+				}
+				body, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, _, err = version.ParseAndValidateManifestV2(body, nil, false)
+				if (err == nil) != (path == name) {
+					t.Errorf("path %q, err=%v", path, err)
+				}
+			}
+		})
 	}
 }

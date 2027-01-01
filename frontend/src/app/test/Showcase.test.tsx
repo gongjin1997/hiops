@@ -56,6 +56,9 @@ describe('组件总览', () => {
     expect(rows).toHaveLength(24)
     expect(rows.at(-1)?.textContent).toContain('web-24')
     expect(rows.at(-1)?.getAttribute('aria-current')).toBe('true')
+    const note = screen.getByRole('textbox', { name: T.hostNote })
+    expect(note.getAttribute('placeholder')).toBe('web-24')
+    fireEvent.change(note, { target: { value: 'one' } })
     const search = screen.getByPlaceholderText(T.hostSearch)
     fireEvent.change(search, { target: { value: 'WEB-01' } })
     await waitFor(() => expect(list.getAllByRole('button')).toHaveLength(1))
@@ -64,6 +67,7 @@ describe('组件总览', () => {
     const all = list.getAllByRole('button')
     expect(all).toHaveLength(rows.length)
     expect(all[0].getAttribute('aria-current')).toBe('true')
+    expect((screen.getByPlaceholderText('web-01') as HTMLInputElement).value).toBe('')
     expect(all.at(-1)?.hasAttribute('aria-current')).toBe(false)
   })
 
@@ -177,6 +181,10 @@ it('内嵌表格示例保留表头和全部目标行', () => {
   mount()
   const inset = screen.getByRole('table', { name: T.sections.inset })
   expect(within(inset).getAllByRole('row')).toHaveLength(3)
+  fireEvent.click(within(inset).getByRole('button', { name: /展开详情 · web-01/ }))
+  expect(within(inset).getByText(T.table.updated)).toBeTruthy()
+  fireEvent.click(within(inset).getByRole('button', { name: /收起详情 · web-01/ }))
+  expect(within(inset).queryByText(T.table.updated)).toBeNull()
 })
 
 it('演示刷新时只在表体显示进度，表行和外部操作仍在原处', () => {

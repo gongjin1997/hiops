@@ -34,7 +34,7 @@ func TestCallHistoryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
@@ -50,15 +50,12 @@ func TestCallHistoryPostgres(t *testing.T) {
 			t.Fatalf("GET %s status %d want %d", path, w.Code, status)
 		}
 	}
-	env, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const fixture = `INSERT INTO gateway_calls(id,rule_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms)
- SELECT 'id-'||i,'orders','GET','/orders/'||i,200,'success','2026-12-01T10:00:00.000001Z','2026-12-01T10:00:00.000001Z',0
+	env := srv.DB
+	const fixture = `INSERT INTO gateway_calls(environment_id,id,rule_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms)
+ SELECT 'main', 'id-'||i,'orders','GET','/orders/'||i,200,'success','2026-12-01T10:00:00.000001Z','2026-12-01T10:00:00.000001Z',0
  FROM generate_series(1,4) i;
- INSERT INTO gateway_calls(id,rule_id,rule_name,caller_id,request_path,status,outcome,ended_at,created_at)
- VALUES ('z','orders','调用时名称','older_1%','https://example.invalid/orders/5?token=private#note',429,'fail','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`
+ INSERT INTO gateway_calls(environment_id,id,rule_id,rule_name,caller_id,request_path,status,outcome,ended_at,created_at)
+ VALUES ('main','z','orders','调用时名称','older_1%','https://example.invalid/orders/5?token=private#note',429,'fail','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`
 	if _, err = env.Exec(fixture); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +78,7 @@ func TestCallHistoryPostgres(t *testing.T) {
 	if c := first.Items[0]; first.Limit != 2 || c.ElapsedMs == nil || *c.ElapsedMs != 0 || c.Status != 200 {
 		t.Fatal("page size, zero elapsed or status", first)
 	}
-	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at) VALUES ('next','orders','2026-12-01T10:00:00.000001Z'),('new','orders','2026-12-01T10:00:00.000002Z')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,created_at) VALUES ('main','next','orders','2026-12-01T10:00:00.000001Z'),('main','new','orders','2026-12-01T10:00:00.000002Z')`); err != nil {
 		t.Fatal(err)
 	}
 	after := "&before=" + url.QueryEscape(first.Next)
@@ -112,13 +109,14 @@ func TestCallHistoryPostgres(t *testing.T) {
 			t.Fatalf("status %s: %+v", group, search)
 		}
 	}
-	// 还没结束的没有耗时，两个方向都排在最后。
-	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,status,elapsed_ms,ended_at,created_at) VALUES
- ('slow','timing',200,900,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),('quick','timing',200,5,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
- ('same','timing',500,900,'2026-12-01T09:00:00Z','2026-12-01T09:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at) VALUES ('open','timing','2026-12-01T11:00:00Z')`); err != nil {
+	// 同名接口在别的环境也有同号记录。未结束的调用没有耗时，两个方向都排在最后。
+	testkit.AddEnvironment(t, db, "other")
+	if _, err = env.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,status,elapsed_ms,ended_at,created_at) VALUES
+ ('main','slow','timing',200,900,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
+ ('main','quick','timing',200,5,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'),
+ ('main','same','timing',500,900,'2026-12-01T09:00:00Z','2026-12-01T09:00:00Z'),
+ ('main','open','timing',NULL,NULL,NULL,'2026-12-01T11:00:00Z'),
+ ('other','quick','timing',200,20,'2026-12-01T10:30:00Z','2026-12-01T10:30:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	for order, want := range map[string]string{"-duration": "slow same quick open", "duration": "quick same slow open", "createdAt": "same quick slow open", "-createdAt": "open slow quick same"} {
@@ -199,7 +197,7 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	session := rand.Text()
 	csrf := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,csrf_token,user_id,expires_at) VALUES($1,$2,'initial-admin',now()+interval '1 hour')`,
@@ -387,7 +385,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
+
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(q, args...); err != nil {
@@ -428,27 +426,20 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
  VALUES ('pat-a','reader-a-pat','user','reader-a','hiops_pat_',$1,now()+interval '1 hour','initial-admin')`,
 		store.TokenDigest(patA))
 
-	mainDB, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherDB, err := srv.Envs.Open(t.Context(), "other")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mainDB := srv.DB
 	if _, err := mainDB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','main','api','订单查询')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := otherDB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
+	if _, err := srv.DB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
 		t.Fatal(err)
 	}
 	// Include the +08:00 day boundary, a call outside the window and sensitive paths.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms) VALUES
- ('c-out','orders','u1','GET','/v1/old',200,'success','2025-01-31T15:59:59Z','2025-01-31T15:59:59Z',5),
- ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','2025-01-31T16:00:00Z','2025-01-31T16:00:00Z',10),
- ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',20),
- ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',30),
- ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','2025-01-31T16:00:02Z','2025-01-31T16:00:02Z',0)`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms) VALUES
+ ('main','c-out','orders','u1','GET','/v1/old',200,'success','2025-01-31T15:59:59Z','2025-01-31T15:59:59Z',5),
+ ('main','c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','2025-01-31T16:00:00Z','2025-01-31T16:00:00Z',10),
+ ('main','c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',20),
+ ('main','c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',30),
+ ('main','c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','2025-01-31T16:00:02Z','2025-01-31T16:00:02Z',0)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -497,8 +488,8 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		t.Fatalf("unexpected page 1: %+v err=%v", p1, err)
 	}
 	// Insert newer head inside the same window between page 1 and page 2.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at)
- VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','2025-01-31T16:00:05Z','2025-01-31T16:00:05Z')`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(environment_id,id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at)
+ VALUES ('main','c-head','orders','u1','GET','/v1/new',200,'success','2025-01-31T16:00:05Z','2025-01-31T16:00:05Z')`); err != nil {
 		t.Fatal(err)
 	}
 	// Resume with equivalent UTC timestamps and next cursor.

@@ -44,7 +44,7 @@ func (a API) history(w http.ResponseWriter, r *http.Request) {
 	}, `SELECT p.id,p.action,p.occurred_at,coalesce(nullif(u.name,''),u.username,nullif(p.actor_name,''),p.actor_id),coalesce(p.detail->>'reason',''),p.detail->'changes'
  FROM audit_env_events p LEFT JOIN iam_users u ON u.id=p.actor_id WHERE p.environment_id=$1 AND p.resource_id=$2 ORDER BY p.id DESC`, scope.Env, r.PathValue("id"))
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, HistoryList{Items: entries})

@@ -109,7 +109,7 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 	}
 
 	// Verify nested schemas exist and all fields have Chinese titles.
-	for _, nested := range []string{"FlowTemplateSpec", "FlowStepSpec", "ReleaseInput", "FlowScheduleBinding"} {
+	for _, nested := range []string{"FlowTemplateSpec", "FlowStepSpec", "ReleaseInput", "FlowStepBinding"} {
 		s, ok := doc.Components.Schemas[nested].(map[string]any)
 		if !ok {
 			t.Fatalf("missing nested schema %q", nested)
@@ -198,8 +198,8 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		})
 	}
 
-	t.Run("templateMissingDeliveryProjectReturns422FieldError", func(t *testing.T) {
-		body := `{"expectedRevision":0,"spec":{"name":"tpl-1","steps":[{"key":"dp1","kind":"delivery_plan","after":[],"deliveryProjectId":""}]}}`
+	t.Run("templateAcceptanceWithReleaseReturns422FieldError", func(t *testing.T) {
+		body := `{"expectedRevision":0,"spec":{"name":"tpl-1","steps":[{"key":"dp1","kind":"wait_acceptance","after":[],"release":{}}]}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/workflows/templates", strings.NewReader(body))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -210,8 +210,8 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Error.Code != httpx.ErrCodeValidationFailed || len(env.Error.Details.Fields) != 1 || env.Error.Details.Fields[0].Field != "spec.steps[0].deliveryProjectId" {
-			t.Fatalf("unexpected delivery_plan 422 payload: %+v", env)
+		if env.Error.Code != httpx.ErrCodeValidationFailed || len(env.Error.Details.Fields) != 1 || env.Error.Details.Fields[0].Field != "spec.steps[0].release" {
+			t.Fatalf("unexpected wait_acceptance 422 payload: %+v", env)
 		}
 	})
 

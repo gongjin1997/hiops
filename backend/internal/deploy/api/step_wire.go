@@ -210,7 +210,7 @@ func (s *Service) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx 
 				return false
 			}
 			st.passwordRef = store.UID()
-			if _, err := tx.ExecContext(r.Context(), `INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES($1,$2,$3,$4)`,
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO deploy_template_passwords(environment_id,id,template_id,step_digest,sealed) VALUES($1,$2,$3,$4,$5)`, scope.env,
 				st.passwordRef, req.ID, digest, sealed); err != nil {
 				writeFailure(w, r, err)
 				return false

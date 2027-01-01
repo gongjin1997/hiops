@@ -4,30 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/store"
 )
 
-type verifyStepInputMeta struct {
-	EnvID       string            `json:"envId"`
-	ProjectID   string            `json:"projectId"`
-	VersionID   string            `json:"versionId"`
-	Version     string            `json:"version"`
-	ServiceName string            `json:"serviceName"`
-	Check       version.CheckSpec `json:"check"`
-	CheckIndex  *int              `json:"checkIndex"`
-	TotalChecks int               `json:"totalChecks"`
-}
-
-func verifyStepMeta(step *execution.Step) *verifyStepInputMeta {
-	var meta verifyStepInputMeta
+func verifyStepMeta(step *execution.Step) *VerificationInput {
+	var meta VerificationInput
 	if json.Unmarshal(step.Input, &meta) != nil || meta.CheckIndex == nil ||
 		*meta.CheckIndex < 0 || *meta.CheckIndex >= meta.TotalChecks ||
 		meta.VersionID == "" || meta.Version == "" || meta.ServiceName == "" {
@@ -42,7 +31,7 @@ func receiptSucceeded(status string) bool {
 	return status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings
 }
 
-func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome {
+func (meta *VerificationInput) outcome(target *execution.Target) CheckOutcome {
 	var out CheckOutcome
 	if len(target.Output) > 0 {
 		_ = json.Unmarshal(target.Output, &out)
@@ -76,6 +65,44 @@ func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome 
 	}
 
 	return out
+}
+
+// 检查没通过的原因。检查的原始消息里可能有地址和脚本输出，页面不显示它；
+// 这里只认平台和节点自己写的几种说法，拿出其中的数字，换成一句固定的话。认不出来时不写原因。
+var checkReasons = []struct {
+	pattern *regexp.Regexp
+	text    string
+}{
+	{regexp.MustCompile(`^检查脚本退出码 (-?\d+)（期望 (\d+)）`), "脚本退出码 $1，应为 $2"},
+	{regexp.MustCompile(`^HTTP 状态码 (\d+) 不在期望范围 \[(\d+), (\d+)\] 内$`), "返回 $1，应在 $2 到 $3 之间"},
+	{regexp.MustCompile(`^HTTP 状态码 (\d+) 不等于预期 (\d+)$`), "返回 $1，应为 $2"},
+	{regexp.MustCompile(`^HTTP 响应内容未包含期望关键字$|^HTTP 响应体未包含预期内容$`), "返回的内容里没有要求的文字"},
+	{regexp.MustCompile(`^进程实例数不足（匹配 (\d+)，要求至少 (\d+)）$`), "找到 $1 个进程，至少要 $2 个"},
+	{regexp.MustCompile(`^容器工作负载 .* 就绪副本数 (\d+) 不等于期望值 (\d+)$`), "就绪 $1 个副本，应为 $2 个"},
+	{regexp.MustCompile(`^当前环境未配置已启用的 Kubernetes 集群集成$`), "环境没有启用容器集群"},
+	{regexp.MustCompile(`^(读取 Kubernetes 集群配置|查询容器工作负载状态)失败: `), "读不到容器集群里的状态"},
+	{regexp.MustCompile(`^数据库连接检查失败，`), "数据库连不上"},
+	{regexp.MustCompile(`^节点检查脚本 .* 未在当前环境登记$`), "检查脚本没有在这个环境登记"},
+	{regexp.MustCompile(`^内核跳过了本项检查，`), "这次没有执行，请重新调测"},
+	// 下面几种来自网络库，前面都有平台写的开头。
+	{regexp.MustCompile(`^(HTTP|TCP) .*(超时|timeout|deadline exceeded)`), "等不到回应，超时了"},
+	{regexp.MustCompile(`^(HTTP|TCP) .*connection refused`), "连接被拒绝，服务可能没有启动"},
+	{regexp.MustCompile(`^(HTTP|TCP) .*no such host`), "域名解析不到"},
+	{regexp.MustCompile(`^(HTTP|TCP) .*(no route to host|network is unreachable)`), "网络不通"},
+	{regexp.MustCompile(`^(HTTP|TCP) .*(x509|certificate)`), "证书没有通过校验"},
+	{regexp.MustCompile(`^(HTTP|TCP) .*(connection reset|EOF)`), "连接被对方断开"},
+	{regexp.MustCompile(`^(进程检查|节点检查脚本执行|读取 HTTP 响应体)超时$`), "超时没有完成"},
+}
+
+// CheckReason 把一条没通过的检查消息换成可以直接显示的原因，认不出来时返回空。
+func CheckReason(message string) string {
+	message = strings.TrimSpace(message)
+	for _, r := range checkReasons {
+		if m := r.pattern.FindStringSubmatchIndex(message); m != nil {
+			return string(r.pattern.ExpandString(nil, r.text, message, m))
+		}
+	}
+	return ""
 }
 
 // RecordedCheck keeps the manifest position even when check names repeat.
@@ -118,7 +145,7 @@ func (d *VerificationDetails) prepare() bool {
 	return true
 }
 
-func (d *VerificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
+func (d *VerificationDetails) record(meta *VerificationInput, out CheckOutcome, attempt int) bool {
 	idx, found := slices.BinarySearchFunc(d.Checks, *meta.CheckIndex, func(c RecordedCheck, position int) int {
 		return *c.CheckIndex - position
 	})
@@ -156,13 +183,13 @@ func (d VerificationDetails) status() string {
 
 type verifyItem struct {
 	instanceKey
-	id, kind, versionID, version, status string
-	details                              VerificationDetails
+	id, kind, versionID, version, status, snapshotID string
+	details                                          VerificationDetails
 }
 
 type verifyRecord struct {
 	item   *verifyItem
-	meta   *verifyStepInputMeta
+	meta   *VerificationInput
 	target *execution.Target
 }
 
@@ -181,7 +208,7 @@ type verifyEvent struct {
 func verificationInputs(proj Project, run *execution.Run, items []execution.TerminalTarget) ([]verifyRecord, map[instanceKey]*verifyItem) {
 	records := make([]verifyRecord, 0, len(items))
 	plans := make(map[instanceKey]*verifyItem, len(items))
-	metas := make(map[*execution.Step]*verifyStepInputMeta)
+	metas := make(map[*execution.Step]*VerificationInput)
 	for _, it := range items {
 		step, tgt := it.Step, it.Target
 		if !ownsTarget(run, step, tgt) || step.ExecutorType != "serviceCheck" || !execution.IsTerminalStatus(tgt.Status) {
@@ -192,10 +219,11 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 			meta = verifyStepMeta(step)
 			metas[step] = meta
 		}
-		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID {
+		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID ||
+			meta.Product != proj.Product || meta.ParamSnapshotID == "" {
 			continue
 		}
-		if tgt.ServiceName != meta.ServiceName {
+		if tgt.ServiceName != meta.ServiceName || tgt.TargetKind != meta.TargetKind || !meta.Check.AppliesTo(meta.TargetKind) {
 			continue
 		}
 		key := instanceKey{meta.ServiceName, tgt.TargetKey}
@@ -217,7 +245,7 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var v verifyItem
 		var raw []byte
-		if err := rows.Scan(&v.service, &v.target, &v.id, &v.kind, &v.versionID, &v.version, &raw); err != nil {
+		if err := rows.Scan(&v.service, &v.target, &v.id, &v.kind, &v.versionID, &v.version, &v.snapshotID, &raw); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(raw, &v.details); err != nil {
@@ -226,20 +254,17 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		if !v.details.prepare() {
 			return nil
 		}
-		if v.kind == "database" {
-			v.kind = execution.TargetExternal
-		}
 		*plans[v.instanceKey] = v
 		return nil
-	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
+	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,coalesce(i.param_snapshot_id,$5),i.check_details
  FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
  AND i.check_status NOT IN ('waived','skipped')
  AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`,
-		proj.EnvID, proj.ID, services, targets)
+		proj.EnvID, proj.ID, services, targets, proj.ParamSnapshotID)
 }
 
-func (v *verifyItem) matches(meta *verifyStepInputMeta, tgt *execution.Target) bool {
-	return v.id != "" && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
+func (v *verifyItem) matches(meta *VerificationInput, tgt *execution.Target) bool {
+	return v.id != "" && v.snapshotID == meta.ParamSnapshotID && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
 		v.versionID == meta.VersionID && v.version == meta.Version
 }
 
@@ -307,14 +332,13 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  FROM unnest($4::text[],$5::text[],$6::jsonb[]) AS q(id,state,details)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id
  RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,i.to_version_id AS version_id,i.to_version AS version,
- -- Keep the two inventory kinds used by site.prepareInventoryEntry.
- CASE WHEN i.target_kind='container' THEN 'container' ELSE 'host' END AS target_kind
+ i.target_kind,i.port
  ), tracked AS MATERIALIZED (
  SELECT l.environment_id,l.service_name,l.target_key,c.check_status FROM changed c
  JOIN delivery_live_inventory l USING (environment_id,service_name,target_key,target_kind)
  WHERE c.check_status IN ('passed','failed') AND l.product=$3
  AND (c.execution_id='' OR c.execution_id=l.last_execution_id)
- AND l.version_id=c.version_id AND l.version=c.version
+ AND l.version_id=c.version_id AND l.version=c.version AND l.port=c.port
  ORDER BY l.service_name,l.target_key FOR UPDATE OF l
  ), stamped AS (
  UPDATE delivery_live_inventory l SET last_check_status=t.check_status,last_check_at=now(),updated_at=now()

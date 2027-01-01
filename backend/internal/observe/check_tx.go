@@ -7,10 +7,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // LockNotificationCheck serializes subscription changes with check finalization
@@ -20,8 +20,8 @@ func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) 
 	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
 }
 
-// CreateCheckRunTx 登记一次运行。节点回执分批写入，平台检查可直接登记终态。
-func CreateCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (CheckRun, error) {
+// createCheckRunTx 登记一次运行。节点回执分批写入，平台检查可直接登记终态。
+func createCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (CheckRun, error) {
 	if run.ID == "" {
 		run.ID = "run_" + store.UID()[:16]
 	}
@@ -121,7 +121,7 @@ func recordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, def CheckDe
 	if run.FinishedAt == nil {
 		return CheckRun{}, errors.New("服务检查缺少结束时间")
 	}
-	run, err := CreateCheckRunTx(ctx, tx, run)
+	run, err := createCheckRunTx(ctx, tx, run)
 	if err != nil {
 		return CheckRun{}, err
 	}

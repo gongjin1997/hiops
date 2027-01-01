@@ -1,18 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 
-import type { ImportScriptRegistration, VersionScriptStatus } from '@/api/schema'
+import type { VersionScriptStatus } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { labelOf, statusOf } from '@/lib/status'
-import { StepActions } from './StepActions'
-import {
-  deliveryKeys,
-  registerVersionScripts,
-  useVersionScripts,
-  versionSyncKeys,
-  type ScriptEntry,
-} from '../api'
+import { deliveryKeys, registerVersionScripts, useVersionScripts, type ScriptEntry } from '../api'
 import R from '../registrationMessages.json'
 import { RegistrationAccount, registrationError, useRegistrationCheck } from './RegistrationAccount'
 import {
@@ -31,22 +24,17 @@ import {
 } from '@/kit'
 
 const D = msg.delivery.scripts
-type Scope = { env: string; versionId: string; projectId?: string }
+type Scope = { env: string; versionId: string }
 
-function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClose: () => void }) {
-  const [form] = Form.useForm<{ executeUser?: ImportScriptRegistration }>()
-  const check = useRegistrationCheck(env, 'executeUser')
+function RegisterDialog({ env, versionId, onClose }: Scope & { onClose: () => void }) {
+  const [form] = Form.useForm<{ executeUser?: string }>()
+  const check = useRegistrationCheck(env)
   const scripts = deliveryKeys.versionScripts(env, versionId)
-  const project = projectId ? [deliveryKeys.project(env, projectId)] : []
-  const invalidate = [scripts, ...project, ...versionSyncKeys(env), [env, 'ops', 'scripts']]
+  const invalidate = [scripts, [env, 'ops', 'scripts']]
   const action = useAction(
-    async (value?: ImportScriptRegistration) => {
+    async (value?: string) => {
       const choice = await check(value)
-      return registerVersionScripts(
-        env,
-        versionId,
-        choice ? { executeUser: choice.executeUser } : {},
-      )
+      return registerVersionScripts(env, versionId, choice ? { executeUser: choice } : {})
     },
     {
       invalidate,
@@ -66,7 +54,7 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
       submitting={action.isPending}
       onClose={onClose}
       onSubmit={() => form.submit()}
-      error={registrationError(action.error, 'executeUser')}
+      error={registrationError(action.error)}
     >
       <Form
         form={form}
@@ -76,35 +64,21 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
           if (!action.isPending) action.mutate(v.executeUser)
         }}
       >
-        <RegistrationAccount env={env} field="executeUser" />
+        <RegistrationAccount env={env} />
       </Form>
     </FormModal>
   )
 }
 
-function RegisterButton({ primary, ...props }: Scope & { primary: boolean }) {
+function RegisterButton(props: Scope) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button variant={primary ? 'default' : 'outline'} onClick={() => setOpen(true)}>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         {D.registerAll}
       </Button>
       {open && <RegisterDialog {...props} onClose={() => setOpen(false)} />}
     </>
-  )
-}
-
-function SyncButton({ env, versionId }: Scope) {
-  const invalidate = [deliveryKeys.versionScripts(env, versionId), ...versionSyncKeys(env)]
-  const action = useAction(() => registerVersionScripts(env, versionId, { syncOnly: true }), {
-    invalidate,
-    refreshOnError: true,
-    success: R.syncComplete,
-  })
-  return (
-    <Button variant="outline" loading={action.isPending} onClick={() => action.mutate()}>
-      {R.retrySync}
-    </Button>
   )
 }
 
@@ -209,25 +183,10 @@ const columns: Column<Row>[] = [
   },
 ]
 
-export function VersionScripts({
-  env,
-  versionId,
-  projectId,
-  manifest,
-  canRegister = true,
-  artifacts,
-  primary = true,
-}: Scope & {
-  manifest?: ScriptEntry[]
-  canRegister?: boolean
-  artifacts?: ReactNode
-  /** 登记按钮用主按钮；所在视图已经有主按钮时传 false */
-  primary?: boolean
-}) {
+export function VersionScripts({ env, versionId, manifest }: Scope & { manifest: ScriptEntry[] }) {
   const perms = usePermissions(env)
   const canRead = !perms.error && perms.has('ops.record:read')
   const scripts = useVersionScripts(env, versionId, canRead)
-  if (!canRead && !manifest) return <Notice type="info">{R.noRead}</Notice>
   if (canRead && scripts.error)
     return <ErrorState error={scripts.error} onRetry={() => void scripts.refetch()} />
 
@@ -236,66 +195,34 @@ export function VersionScripts({
       ? scripts.data
       : undefined
   const byName = new Map(view?.items.map((r) => [r.scriptName, r]))
-  const rows = manifest
-    ? manifest.map((script) => {
-        const item = byName.get(script.name)
-        return {
-          ...script,
-          registration:
-            item &&
-            item.service === script.service &&
-            item.type === script.type &&
-            item.sha256 === script.sha256
-              ? item
-              : undefined,
-        }
-      })
-    : view?.items.map((registration) => ({
-        ...registration,
-        name: registration.scriptName,
-        path: '',
-        registration,
-      }))
-  const writable = canRegister && canRead && perms.has('ops.script:write')
+  const rows = manifest.map((script) => {
+    const item = byName.get(script.name)
+    return {
+      ...script,
+      registration:
+        item &&
+        item.service === script.service &&
+        item.type === script.type &&
+        item.sha256 === script.sha256
+          ? item
+          : undefined,
+    }
+  })
+  const writable = canRead && perms.has('ops.script:write')
   const matches =
-    view?.items.length === rows?.length && rows?.every((row) => knownRegistration(row.registration))
+    view?.items.length === rows.length && rows.every((row) => knownRegistration(row.registration))
   const pending =
     view?.allApproved === false &&
     matches &&
-    rows?.some((row) => row.registration?.status === 'unregistered')
-  const canSync =
-    writable &&
-    !projectId &&
-    !!manifest &&
-    view?.allApproved === true &&
-    matches &&
-    rows?.every((row) => row.registration?.status === 'approved')
-  const noScripts = !!view && !view.items.length && !rows?.length
+    rows.some((row) => row.registration?.status === 'unregistered')
+  const noScripts = manifest.length === 0
   return (
     <div className="flex flex-col gap-4">
-      {(!noScripts || canSync) && (
-        <Notice type="info">
-          {!noScripts && (canRead ? R.intro : R.noRead)}
-          {pending && artifacts && R.artifactHelp}
-          {canSync && R.retryHelp}
-        </Notice>
-      )}
-      {view && (artifacts || (writable && pending) || canSync) && (
-        <StepActions>
-          {artifacts}
-          {canSync && (
-            <SyncButton key={JSON.stringify([env, versionId])} env={env} versionId={versionId} />
-          )}
-          {writable && pending && (
-            <RegisterButton
-              key={JSON.stringify([env, versionId, projectId])}
-              env={env}
-              versionId={versionId}
-              projectId={projectId}
-              primary={primary}
-            />
-          )}
-        </StepActions>
+      {!noScripts && <Notice type="info">{canRead ? R.intro : R.noRead}</Notice>}
+      {writable && pending && (
+        <div className="flex justify-end">
+          <RegisterButton key={JSON.stringify([env, versionId])} env={env} versionId={versionId} />
+        </div>
       )}
       <DataTable<Row>
         variant="inset"

@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
+	"hiops/internal/deploy/step"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -21,6 +21,7 @@ import (
 
 // K8sDriftFinding reports one missing or modified managed Kubernetes object.
 type K8sDriftFinding struct {
+	Product     string `json:"product" label:"产品" required:"true"`
 	ServiceName string `json:"serviceName" label:"服务名称"`
 	Kind        string `json:"kind" label:"资源类型"`
 	Namespace   string `json:"namespace" label:"命名空间"`
@@ -44,7 +45,7 @@ type K8sDriftReport struct {
 var errSnapshotChanged = errors.New("检查期间服务的应用快照已变化，请重新检查")
 
 // 集群读取不占用数据库事务。只有全部对象成功比对，才写待核对记录与审计。
-func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service string, actor httpx.Actor) (K8sDriftReport, error) {
+func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, product, service string, actor httpx.Actor) (K8sDriftReport, error) {
 	cluster, ok, err := environment.ResolveK8sCluster(ctx, db, credKey, envID)
 	if err != nil {
 		return K8sDriftReport{}, err
@@ -52,12 +53,12 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 	if !ok {
 		return K8sDriftReport{}, httpx.Rejection("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
-	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	client, err := newResourceClient(cluster, 20*time.Second)
 	if err != nil {
 		return K8sDriftReport{}, err
 	}
 
-	snaps, err := appliedSnapshots(ctx, db, envID, service)
+	snaps, err := appliedSnapshots(ctx, db, envID, product, service)
 	if err != nil {
 		return K8sDriftReport{}, httpx.Rejection("无法读取已应用的容器快照，请核对部署记录后重试")
 	}
@@ -65,19 +66,18 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		return K8sDriftReport{}, httpx.Rejection("没有可供比对的容器应用快照，请确认服务已部署")
 	}
 	report := K8sDriftReport{EnvID: envID, CheckedServices: len(snaps), Findings: []K8sDriftFinding{}, CheckedAt: time.Now().UTC()}
-	var ids, services, summaries pq.StringArray
+	var ids, targets, services, summaries pq.StringArray
 	for _, snap := range snaps {
 		var messages []string
 		for _, expected := range snap.RenderedDocs {
 			kind, ns, name := docIdentity(expected, snap.Namespace)
-			live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-			gotKind, gotNS, gotName := docIdentity(live, ns)
-			if err != nil || exists && (gotKind != kind || gotNS != ns || gotName != name) {
+			live, err := client.get(ctx, kind, ns, name)
+			if err != nil {
 				return K8sDriftReport{}, httpx.Rejection("读取集群对象失败，漂移检查未完成，请检查集群连接和读取权限")
 			}
 			report.CheckedObjects++
-			f := K8sDriftFinding{ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name}
-			if !exists {
+			f := K8sDriftFinding{Product: snap.Product, ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name}
+			if live == nil {
 				f.DriftType = "object_missing"
 				f.Message = fmt.Sprintf("集群中缺少受管对象 %s/%s/%s", kind, ns, name)
 			} else if path, diff := diffManagedObject(expected, live); path != "" {
@@ -92,6 +92,7 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		if len(messages) > 0 {
 			ids = append(ids, store.UID())
 			services = append(services, snap.ServiceName)
+			targets = append(targets, step.ContainerTargetKey(snap.Product, snap.ServiceName))
 			summaries = append(summaries, strings.Join(messages, "；"))
 		}
 	}
@@ -103,17 +104,17 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 		return K8sDriftReport{}, err
 	}
 	defer tx.Rollback()
-	if err := confirmSnapshots(ctx, tx, envID, service, snaps); err != nil {
+	if err := confirmSnapshots(ctx, tx, envID, product, service, snaps); err != nil {
 		return K8sDriftReport{}, err
 	}
 	if len(ids) > 0 {
 		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,service_name,source_kind,run_id,summary,actor)
- SELECT id,$1,'container:'||service,service,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[]) AS event(id,service,summary)`, envID, actor.ID, ids, services, summaries)
+ SELECT id,$1,target,service,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[],$6::text[]) AS event(id,target,service,summary)`, envID, actor.ID, ids, targets, services, summaries)
 		if err := store.RequireRows(result, err, len(ids)); err != nil {
 			return K8sDriftReport{}, err
 		}
 	}
-	ev := manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{"serviceName": service, "checkedObjects": report.CheckedObjects, "driftedCount": report.DriftedCount})
+	ev := manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{"product": product, "serviceName": service, "checkedObjects": report.CheckedObjects, "driftedCount": report.DriftedCount})
 	if err := audit.RecordEnv(ctx, tx, ev); err != nil {
 		return K8sDriftReport{}, err
 	}
@@ -124,24 +125,24 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 }
 
 // 复核快照时只锁定版本信息。服务新增、删除、重新应用都需要重新比对。
-func confirmSnapshots(ctx context.Context, tx *sql.Tx, envID, service string, snaps []AppliedSnapshot) error {
+func confirmSnapshots(ctx context.Context, tx *sql.Tx, envID, product, service string, snaps []AppliedSnapshot) error {
 	n := 0
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var now AppliedSnapshot
-		if err := rows.Scan(&now.ServiceName, &now.RevisionID, &now.RenderDigest, &now.AppliedRunID, &now.UpdatedAt); err != nil {
+		if err := rows.Scan(&now.Product, &now.ServiceName, &now.RevisionID, &now.RenderDigest, &now.AppliedRunID, &now.UpdatedAt); err != nil {
 			return err
 		}
 		if n >= len(snaps) {
 			return errSnapshotChanged
 		}
 		was := snaps[n]
-		if now.ServiceName != was.ServiceName || now.RevisionID != was.RevisionID || now.RenderDigest != was.RenderDigest || now.AppliedRunID != was.AppliedRunID || !now.UpdatedAt.Equal(was.UpdatedAt) {
+		if now.Product != was.Product || now.ServiceName != was.ServiceName || now.RevisionID != was.RevisionID || now.RenderDigest != was.RenderDigest || now.AppliedRunID != was.AppliedRunID || !now.UpdatedAt.Equal(was.UpdatedAt) {
 			return errSnapshotChanged
 		}
 		n++
 		return nil
-	}, `SELECT service_name,revision_id,render_digest,applied_run_id,updated_at FROM delivery_k8s_applied_snapshots
- WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name FOR SHARE`, envID, service)
+	}, `SELECT product,service_name,revision_id,render_digest,applied_run_id,updated_at FROM delivery_k8s_applied_snapshots
+ WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3) ORDER BY product,service_name FOR SHARE`, envID, product, service)
 	if err == nil && n != len(snaps) {
 		return errSnapshotChanged
 	}
@@ -262,7 +263,7 @@ func subsetDiff(path string, expected, actual any) (string, string) {
 		}
 		return "", ""
 	default:
-		if fmt.Sprint(ev) == fmt.Sprint(actual) || reflect.DeepEqual(ev, actual) {
+		if ev == actual {
 			return "", ""
 		}
 		return path, fmt.Sprintf("期望 %v，实际 %v", ev, actual)

@@ -4,7 +4,8 @@ import { useState, type ComponentType } from 'react'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
-import { useRegisteredScripts, type TemplateStep } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
+import type { TemplateStep } from '../api'
 import {
   changed,
   fieldError,
@@ -210,11 +211,14 @@ function OctalMode({
 }
 
 // 这几类步骤的来源由几个字段一起决定，用一个组件选。
-const sources: Record<string, { keys: string[]; Field: ComponentType<SourceProps> }> = {
+const sources: Record<string, { keys: readonly string[]; Field: ComponentType<SourceProps> }> = {
   script: { keys: [...scriptSource, 'params'], Field: ScriptSource },
   sendFile: { keys: fileSource, Field: RepositoryFile },
   sqlTool: { keys: sqlSource, Field: SqlSource },
-  containerDeploy: { keys: ['serviceName', 'manifestRevisionId'], Field: ManifestSource },
+  containerDeploy: {
+    keys: ['product', 'serviceName', 'manifestRevisionId'],
+    Field: ManifestSource,
+  },
 }
 
 export function StepFields({
@@ -243,7 +247,7 @@ export function StepFields({
         const { key, type } = field
         if (source?.keys.includes(key)) {
           if (field !== fields.find((f) => source.keys.includes(f.key))) return null
-          return <source.Field key={step.key + key} {...props} />
+          return <source.Field key={step.key + key} {...props} params={params} />
         }
         // 直接编写的 SQL 没有版本号，也不会跳过执行。
         if ('sqlContent' in config && (key === 'sqlVersion' || key === 'forceExecute')) return null
@@ -293,6 +297,7 @@ export function StepFields({
               ) : key === 'connectionRef' ? (
                 <Connection
                   env={env}
+                  params={params}
                   value={text(val)}
                   disabled={locked}
                   invalid={!!error}

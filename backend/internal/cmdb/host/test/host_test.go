@@ -239,7 +239,7 @@ func TestHostBatchPostgres(t *testing.T) {
 	skipUse := func(op, suffix string, body map[string]any) {
 		t.Helper()
 		before := assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%")
-		resume := testkit.SkipWrite(t, s.EnvDB(), op, "cmdb_host_uses")
+		resume := testkit.SkipWrite(t, s.DB, op, "cmdb_host_uses")
 		status, _ := assettest.JSON(t, s.ClusterHarness, http.MethodPost, s.env+"/hosts"+path+suffix, body)
 		resume()
 		if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%") != before {
@@ -300,8 +300,10 @@ func TestReportLinksUnchangedInventoryPostgres(t *testing.T) {
 	var node struct{ ID string }
 	s.API(http.MethodPost, s.env+"/cmdb/topology", map[string]any{"name": "订单", "level": "business"}, http.StatusCreated, &node)
 	s.API(http.MethodPost, s.env+"/region-rules", map[string]any{"name": "内网", "enabled": true, "priority": 1, "cidrs": []string{"10.2.0.0/16"}, "topologyNodeId": node.ID}, http.StatusCreated, nil)
-	if _, err := s.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES ('pending','orders','192.0.2.1','active');
- CREATE FUNCTION unchanged_report() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'rewritten'; END $$;
+	if _, err := s.DB.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES ($1,'pending','orders','192.0.2.1','active')`, s.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`CREATE FUNCTION unchanged_report() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'rewritten'; END $$;
  CREATE TRIGGER unchanged_report BEFORE UPDATE OF digest ON node_reports FOR EACH ROW WHEN (NEW.digest=OLD.digest) EXECUTE FUNCTION unchanged_report()`); err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +385,7 @@ func TestHostNodePostgres(t *testing.T) {
 	s.refuse(http.MethodGet, "/"+a.ID+"/uses", nil, http.StatusNotFound)
 	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: a.ID, Revision: 1}}}, http.StatusNotFound)
 	var kept bool
-	if err := s.EnvDB().QueryRow(`SELECT deleted_at IS NOT NULL FROM cmdb_hosts WHERE id=$1`, a.ID).Scan(&kept); err != nil || !kept {
+	if err := s.DB.QueryRow(`SELECT deleted_at IS NOT NULL FROM cmdb_hosts WHERE environment_id=$1 AND id=$2`, s.EnvID, a.ID).Scan(&kept); err != nil || !kept {
 		t.Fatalf("删除的主机没有留着：%v", err)
 	}
 	var history host.HistoryList
@@ -425,7 +427,7 @@ func TestHostWriteAtomicPostgres(t *testing.T) {
 			case "retire":
 				body["status"] = "retired"
 			}
-			db := s.EnvDB()
+			db := s.DB
 			if test.table == "node_agents" {
 				db = s.DB
 			}
@@ -440,5 +442,24 @@ func TestHostWriteAtomicPostgres(t *testing.T) {
 				t.Fatalf("partial host or node change after %s", test.action)
 			}
 		})
+	}
+}
+
+func TestSharedSchemaHostDirectoryPostgres(t *testing.T) {
+	s := newSetup(t)
+	a := s.add("orders", "192.0.2.35")
+	// 同编号、同地址、不同拓扑。另一环境的登记不能出现在本环境的列表、关联和停用判断中。
+	other := setup{t, s.ClusterHarness, "/api/v1/environments/main"}
+	if _, err := s.DB.Exec("INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES('main',$1,$2,$3,'maintenance')", a.ID, a.HostName, a.Address); err != nil {
+		t.Fatal(err)
+	}
+	isolated := other.add("foreign", "192.0.2.36")
+	s.refuse(http.MethodGet, "/"+isolated.ID, nil, http.StatusNotFound)
+	if v := s.get(a.ID); v.LifecycleStatus != "active" {
+		t.Fatalf("current host: %+v", v)
+	}
+	s.API(http.MethodPost, s.env+"/hosts/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: a.ID, Revision: a.Revision}}}, http.StatusOK, nil)
+	if v := other.get(a.ID); v.LifecycleStatus != "maintenance" {
+		t.Fatalf("other host: %+v", v)
 	}
 }

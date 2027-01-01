@@ -1,16 +1,17 @@
-// 选一个脚本仓库里的已登记脚本，并能查看正文。部署步骤、堆栈命令和状态检查共用。
-import type { ScriptRecord } from '@/api/schema'
 import { useState } from 'react'
+import { ScriptEditor } from '@/domain/Scripts/ScriptEditor'
+import type { ScriptSummary } from '@/api/schema'
 
-import { CodeViewer } from '@/domain/Code/Code'
+import { ScriptPreview } from '@/domain/Scripts/ScriptContent'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
-import { useRegisteredScripts } from '../api'
+import { useRegisteredScripts, useScriptRegistration } from '@/domain/Scripts/registry'
 import L from './messages.json'
-import { Button, Drawer, Hint, Notice, Select } from '@/kit'
+import { Button, Notice, Select } from '@/kit'
 
-const usable = (script: ScriptRecord) => script.status === 'approved' && !script.digestMismatch
+const usable = (script: ScriptSummary) => script.status === 'approved' && !script.digestMismatch
 
+// 环境准备、部署步骤、堆栈命令和状态检查共用选择与登记。
 export function ScriptSelect({
   env,
   label,
@@ -24,10 +25,10 @@ export function ScriptSelect({
   value?: string
   disabled?: boolean
   invalid?: boolean
-  onSelect: (script: ScriptRecord) => void
+  onSelect: (script: ScriptSummary) => void
 }) {
   const scripts = useRegisteredScripts(env)
-  const [open, setOpen] = useState(false)
+  const registration = useScriptRegistration(env)
   const current = scripts.data?.find((script) => script.id === value)
   const choices = (scripts.data ?? []).filter((script) => usable(script) || script === current)
   return (
@@ -52,11 +53,10 @@ export function ScriptSelect({
             }))}
           />
         </div>
-        {current && (
-          <Button variant="outline" onClick={() => setOpen(true)}>
-            {msg.common.view}
-          </Button>
+        {!disabled && registration && (
+          <NewScript key={registration} env={env} label={label} onSelect={onSelect} />
         )}
+        {current && <ScriptPreview key={current.id} env={env} script={current} title={L.title} />}
       </div>
       {scripts.isError && (
         <Notice
@@ -70,23 +70,32 @@ export function ScriptSelect({
           {errorText(scripts.error)}
         </Notice>
       )}
-      {current && open && (
-        <Drawer open title={L.title} size={720} onClose={() => setOpen(false)}>
-          <div className="flex h-full flex-col gap-3 [overflow-wrap:anywhere]">
-            <strong>{current.scriptName}</strong>
-            <Hint>
-              {L.digest} · {current.sha256}
-            </Hint>
-            <CodeViewer
-              ariaLabel={L.title}
-              language={current.type.startsWith('python') ? 'python' : 'shell'}
-              value={current.content}
-              minHeight={240}
-              fill
-            />
-          </div>
-        </Drawer>
-      )}
     </div>
+  )
+}
+
+// 切换环境、账号或失去写权限时卸载整个草稿，权限恢复后不会再次打开。
+function NewScript({
+  env,
+  label,
+  onSelect,
+}: {
+  env: string
+  label: string
+  onSelect: (script: ScriptSummary) => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="link"
+        aria-label={L.add.replace('{label}', label)}
+        onClick={() => setOpen(true)}
+      >
+        {msg.ops.scripts.add}
+      </Button>
+      {open && <ScriptEditor env={env} close={() => setOpen(false)} onSaved={onSelect} />}
+    </>
   )
 }

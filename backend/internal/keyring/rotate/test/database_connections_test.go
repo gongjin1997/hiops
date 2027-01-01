@@ -108,15 +108,15 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 		if id == "c" {
 			env = "west"
 		}
-		row, err := dbconn.Lookup(ctx, db, after, env, id, "")
+		row, err := dbconn.Lookup(ctx, db, after, env, id)
 		if err != nil || row.Revision != 7 || row.LastTest == nil || row.LastTest.Status != "success" || row.Config.Username == "" {
 			t.Fatal("post-rotation lookup or metadata failed")
 		}
-		if _, err := dbconn.Lookup(ctx, db, before, env, id, ""); err == nil {
+		if _, err := dbconn.Lookup(ctx, db, before, env, id); err == nil {
 			t.Fatal("old key still sufficient")
 		}
 	}
-	if _, err := dbconn.Lookup(ctx, db, after, "west", "a", ""); err != sql.ErrNoRows {
+	if _, err := dbconn.Lookup(ctx, db, after, "west", "a"); err != sql.ErrNoRows {
 		t.Fatal("cross-environment lookup")
 	}
 	if r, err := rotate.RotateAll(ctx, db, fresh, 1); err != nil || r.TotalRotated != 0 {

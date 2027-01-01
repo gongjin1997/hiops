@@ -101,8 +101,8 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 		return err
 	}
 	// Keep the real requester for collection and link it to its parent run.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,kind,run_id,parameters,requester,fingerprint,deadline)
- VALUES($1,'kernel:collect','pushfile',$2,$3,$4,$5,clock_timestamp()+interval '150 seconds')`,
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,requester,fingerprint,deadline)
+ VALUES($1,$2,'kernel:collect','pushfile',$3,$4,$5,$6,clock_timestamp()+interval '150 seconds')`, run.EnvID,
 		job, run.ID, work, run.Actor, Prefix+t.ID); err != nil {
 		return err
 	}
@@ -110,13 +110,13 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	// the lease. A verified receipt extends retention to 24 hours from completion.
 	var reserved string
 	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(environment_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
- SELECT $1,id,$3,$4,$5,$6,$7,deadline+interval '3 minutes' FROM ops_jobs WHERE id=$2 RETURNING job`,
+ SELECT $1,id,$3,$4,$5,$6,$7,deadline+interval '3 minutes' FROM ops_jobs WHERE environment_id=$1 AND id=$2 RETURNING job`,
 		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT $1,$2,id,name,address,token_hash,'queued' FROM node_agents
+	return tx.QueryRowContext(ctx, `INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
+SELECT environment_id,$1,$2,id,name,address,token_hash,'queued' FROM node_agents
 WHERE environment_id=$3 AND name=$4 AND id=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, run.EnvID, t.TargetKey, nodeID).Scan(&id)
 }
 
@@ -135,13 +135,8 @@ type Result struct {
 
 func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (execution.QueryResult, error) {
 	fail := execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "未获得当前主机已核验的文件"}
-	tx, err := e.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return execution.QueryResult{}, err
-	}
-	defer tx.Rollback()
 	out := fail
-	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
+	err := store.Write(ctx, e.DB, func(tx *sql.Tx) error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err
@@ -152,15 +147,13 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 		switch b.Status {
 		case "queued", "running":
 			if b.Cancel || !b.Timely || b.Current != "running" || !b.Valid {
-				return stop(ctx, tx, b.Job)
+				return stop(ctx, tx, b.Env, b.Job)
 			}
-			if b.Status == "queued" {
-				if available(r.EnvID, b.Node, b.Credential) != b.User {
-					return stop(ctx, tx, b.Job)
-				}
+			if b.Status == "queued" && available(r.EnvID, b.Node, b.Credential) != b.User {
+				return stop(ctx, tx, b.Env, b.Job)
 			}
 			if err := authorized(ctx, tx, r.EnvID, b.Actor, b.Plan); err != nil {
-				return stop(ctx, tx, b.Job)
+				return stop(ctx, tx, b.Env, b.Job)
 			}
 			out = execution.QueryResult{Status: execution.StatusRunning}
 		case "canceled":
@@ -187,26 +180,18 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 	if err != nil {
 		return execution.QueryResult{}, err
 	}
-	if err = tx.Commit(); err != nil {
-		return execution.QueryResult{}, err
-	}
 	return out, nil
 }
 
-func stop(ctx context.Context, tx *sql.Tx, job string) error {
+func stop(ctx context.Context, tx *sql.Tx, env, job string) error {
 	_, err := tx.ExecContext(ctx, `WITH stopped AS (UPDATE ops_job_targets SET status='canceled',cancel_requested_at=now(),finished_at=now()
-WHERE job=$1 AND status IN ('queued','running') RETURNING id)
- UPDATE ops_jobs SET status='fail',finished_at=now() WHERE id=$1 AND EXISTS(SELECT 1 FROM stopped)`, job)
+WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running') RETURNING id)
+ UPDATE ops_jobs SET status='fail',finished_at=now() WHERE environment_id=$1 AND id=$2 AND EXISTS(SELECT 1 FROM stopped)`, env, job)
 	return err
 }
 
 func (e Executor) Cancel(ctx context.Context, r execution.CancelRequest) error {
-	tx, err := e.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
+	return store.Write(ctx, e.DB, func(tx *sql.Tx) error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err
@@ -214,10 +199,6 @@ func (e Executor) Cancel(ctx context.Context, r execution.CancelRequest) error {
 		if b.Run != r.RunID || b.Step != r.StepID {
 			return ErrDenied
 		}
-		return stop(ctx, tx, b.Job)
+		return stop(ctx, tx, b.Env, b.Job)
 	})
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
 }

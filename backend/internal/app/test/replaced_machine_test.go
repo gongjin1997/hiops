@@ -13,7 +13,6 @@ import (
 // 旧机器退役后，名称和 IP 给了新机器。接入、执行、部署、发布都要认新机器，旧机器的记录不能挡路。
 func TestReplacedMachinePostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
-	envDB := mainEnvDB(t, s)
 	const hosts = "/api/v1/environments/main/hosts"
 	const name, address = "app-01", "192.0.2.91"
 	register := func() (v host.HostAssetView) {
@@ -36,7 +35,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	}
 	resolve := func() ([]exec.Target, error) {
 		t.Helper()
-		tx, err := envDB.BeginTx(t.Context(), nil)
+		tx, err := s.DB.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +43,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 		return exec.ResolveTargetsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}})
 	}
 	scope := func(ref string) error {
-		return node.RequireHostsInEnvironment(t.Context(), envDB, "main", []string{ref})
+		return node.RequireHostsInEnvironment(t.Context(), s.DB, "main", []string{ref})
 	}
 
 	old := register()

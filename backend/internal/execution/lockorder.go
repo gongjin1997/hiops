@@ -43,7 +43,18 @@ func (c TargetLockConflict) Error() string {
 	if c.HolderRunID == "" {
 		return fmt.Sprintf("服务实例 %s@%s 的占用状态已变化，请重试", c.ServiceName, c.TargetKey)
 	}
-	return fmt.Sprintf("服务实例 %s@%s 正由执行 %s（%s）占用，请等待完成后再提交", c.ServiceName, c.TargetKey, c.HolderRunID, c.OwnerKind)
+	kind := "任务"
+	switch c.OwnerKind {
+	case KindTemplate:
+		kind = "模板部署"
+	case KindDeliveryPlan:
+		kind = "产品交付"
+	case KindDeliveryVerify:
+		kind = "服务调测"
+	case KindOpsJob:
+		kind = "运维作业"
+	}
+	return fmt.Sprintf("服务实例 %s@%s 正由%s %s 占用，请等待完成后再提交", c.ServiceName, c.TargetKey, kind, c.HolderRunID)
 }
 
 func (c TargetLockConflict) Unwrap() error { return ErrTargetLocked }
@@ -76,10 +87,9 @@ func NormalizeTargetLocks(keys []TargetLockKey) []TargetLockKey {
 	seen := make(map[TargetLockKey]struct{}, len(keys))
 	out := make([]TargetLockKey, 0, len(keys))
 	for _, k := range keys {
-		k.EnvID = strings.TrimSpace(k.EnvID)
 		k.ServiceName = strings.TrimSpace(k.ServiceName)
 		k.TargetKey = strings.TrimSpace(k.TargetKey)
-		if k.EnvID == "" || k.ServiceName == "" || k.TargetKey == "" {
+		if k.ServiceName == "" || k.TargetKey == "" {
 			continue
 		}
 		if _, dup := seen[k]; dup {
@@ -89,9 +99,6 @@ func NormalizeTargetLocks(keys []TargetLockKey) []TargetLockKey {
 		out = append(out, k)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].EnvID != out[j].EnvID {
-			return out[i].EnvID < out[j].EnvID
-		}
 		if out[i].ServiceName != out[j].ServiceName {
 			return out[i].ServiceName < out[j].ServiceName
 		}
@@ -103,25 +110,22 @@ func NormalizeTargetLocks(keys []TargetLockKey) []TargetLockKey {
 // AcquireTargetLocksTx acquires Level-2 service-instance target locks inside the
 // admission transaction using exec_target_locks PRIMARY KEY uniqueness.
 // Returns TargetLockConflict (wrapping ErrTargetLocked) if any target is held by another run.
-func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind string, keys []TargetLockKey) error {
+func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, envID, runID string, keys []TargetLockKey) error {
 	sorted := NormalizeTargetLocks(keys)
 	if len(sorted) == 0 {
 		return nil
 	}
-	if ownerKind == "" {
-		ownerKind = "kernel"
-	}
 	// One INSERT ... ON CONFLICT DO NOTHING is already atomic for one
 	// instance. Avoid two savepoint round trips on the common single host path.
 	if len(sorted) == 1 {
-		return insertTargetLocksTx(ctx, tx, runID, ownerKind, sorted)
+		return insertTargetLocksTx(ctx, tx, envID, runID, sorted)
 	}
 	// A single savepoint keeps the whole batch atomic even when the caller
 	// handles a business conflict and continues using the outer transaction.
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT exec_lock_acquire`); err != nil {
 		return err
 	}
-	err := insertTargetLocksTx(ctx, tx, runID, ownerKind, sorted)
+	err := insertTargetLocksTx(ctx, tx, envID, runID, sorted)
 	if err != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT exec_lock_acquire`); rollbackErr != nil {
 			return errors.Join(err, rollbackErr)
@@ -133,19 +137,18 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 	return err
 }
 
-func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind string, sorted []TargetLockKey) error {
-	envs := make([]string, len(sorted))
+func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, envID, runID string, sorted []TargetLockKey) error {
 	services := make([]string, len(sorted))
 	targets := make([]string, len(sorted))
 	for i, k := range sorted {
-		envs[i], services[i], targets[i] = k.EnvID, k.ServiceName, k.TargetKey
+		services[i], targets[i] = k.ServiceName, k.TargetKey
 	}
 	// Preserve Go's canonical lock order independently of database collation.
-	const requested = `unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS k(environment_id, service_name, target_key, ord)`
-	args := []any{pq.Array(envs), pq.Array(services), pq.Array(targets), runID}
-	res, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(environment_id, service_name, target_key, run_id, owner_kind)
- SELECT environment_id, service_name, target_key, $4, $5 FROM `+requested+`
- ORDER BY k.ord ON CONFLICT (environment_id, service_name, target_key) DO NOTHING`, append(args, ownerKind)...)
+	const requested = `unnest($1::text[], $2::text[]) WITH ORDINALITY AS k(service_name, target_key, ord)`
+	args := []any{pq.Array(services), pq.Array(targets), envID, runID}
+	res, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(environment_id, service_name, target_key, run_id)
+ SELECT $3, service_name, target_key, $4 FROM `+requested+`
+ ORDER BY k.ord ON CONFLICT (environment_id, service_name, target_key) DO NOTHING`, args...)
 	if err != nil {
 		return err
 	}
@@ -158,8 +161,10 @@ func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind strin
 	// A lock already held by this run is valid. A concurrent release is not
 	// ownership: keep the conflict even if its holder has since disappeared.
 	var conflict TargetLockConflict
-	err = tx.QueryRowContext(ctx, `SELECT k.service_name, k.target_key, coalesce(l.run_id,''), coalesce(l.owner_kind,'')
- FROM `+requested+` LEFT JOIN exec_target_locks l USING (environment_id, service_name, target_key)
+	err = tx.QueryRowContext(ctx, `SELECT k.service_name, k.target_key, coalesce(l.run_id,''), coalesce(r.kind,'')
+ FROM `+requested+`
+ LEFT JOIN exec_target_locks l ON l.environment_id=$3 AND l.service_name=k.service_name AND l.target_key=k.target_key
+ LEFT JOIN exec_runs r ON r.environment_id=l.environment_id AND r.id=l.run_id
  WHERE l.run_id IS DISTINCT FROM $4 ORDER BY k.ord LIMIT 1`, args...).Scan(
 		&conflict.ServiceName, &conflict.TargetKey, &conflict.HolderRunID, &conflict.OwnerKind)
 	if errors.Is(err, sql.ErrNoRows) {

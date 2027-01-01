@@ -172,7 +172,7 @@ func TestReclassifyPostgres(t *testing.T) {
 		t.Fatal("预览失效不能改主机或记成功审计")
 	}
 	// 模拟一行归属未写入。其他主机和整批审计都要回滚，原预览仍可使用。
-	db := h.EnvDB()
+	db := h.DB
 	if _, err := db.Exec(`CREATE FUNCTION reject_placement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
 	CREATE TRIGGER reject_placement BEFORE UPDATE ON cmdb_hosts FOR EACH ROW WHEN (OLD.name='gw-0') EXECUTE FUNCTION reject_placement()`); err != nil {
 		t.Fatal(err)

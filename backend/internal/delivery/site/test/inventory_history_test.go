@@ -14,6 +14,8 @@ import (
 func inventoryWithHistory(t testing.TB, entries int) *site.Service {
 	t.Helper()
 	db := testkit.Platform(t)
+	testkit.AddEnvironment(t, db, "env")
+	testkit.AddEnvironment(t, db, "other")
 	if _, err := db.ExecContext(t.Context(), `
  INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product)
  VALUES('env','app','host-1','sample'),('env','db','host-1','sample'),
@@ -161,8 +163,11 @@ func TestInventoryProductScopePostgres(t *testing.T) {
 		t.Fatalf("ledger: %+v", all)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,running_spec)
- VALUES($1,'alpha','worker','host','{"unused":1}'),($1,'','unset','host','{}'),('other','outside','app','host','{}')`, h.EnvID); err != nil {
+ VALUES($1,'alpha','worker','host','{"unused":1}'),('main','outside','app','host','{}')`, h.EnvID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key) VALUES($1,'','unset','host')`, h.EnvID); err == nil {
+		t.Fatal("台账允许缺少产品")
 	}
 	var products struct {
 		Items []string
@@ -215,9 +220,9 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('n',$1,'app-01','192.0.2.1','n-hash')`, h.EnvID)
 	exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by,status)
  VALUES('release',$1,'hotfix','store','art','billing','1.7','pkg',repeat('a',64),2,'cfg-42',repeat('b',64),'admin','failed')`, h.EnvID)
-	exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES ('task','release','n','app-01','succeeded');
- INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
- SELECT node_id,'store',release_id,id,queue_seq FROM release_tasks WHERE id='task'`)
+	exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status) VALUES ($1,'task','release','n','app-01','succeeded')`, h.EnvID)
+	exec(`INSERT INTO release_installations(node_id,application,task_id,queue_seq)
+ SELECT node_id,'store',id,queue_seq FROM release_tasks WHERE id='task'`)
 	record := func(source site.ExternalSource) {
 		t.Helper()
 		tx, err := h.DB.BeginTx(t.Context(), nil)
@@ -246,16 +251,39 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	if api.Version != "1.0" || api.Project == nil || api.Project.ID != "project" || api.Project.AcceptedAt == nil || api.Project.SignedAt != nil || api.Installation == nil || api.Installation.ReleaseID != "release" || api.Installation.ArtifactVersion != "1.7" || api.Installation.ConfigVersionID != "cfg-42" || api.ExternalChanges != 1 {
 		t.Fatalf("wrong delivery and release evidence: %+v", api)
 	}
+	exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by,status)
+ VALUES('newer',$1,'hotfix','store','art','billing','2','pkg',repeat('a',64),2,'cfg-43',repeat('b',64),'admin','failed')`, h.EnvID)
+	exec(`INSERT INTO release_tasks(environment_id,id,release_id,node_id,node_name,status,result_uncertain) VALUES ($1,'newer','newer','n','app-01','failed',true)`, h.EnvID)
+	if api = row("api"); api.Installation != nil || api.Project == nil {
+		t.Errorf("uncertain newer task confused acceptance with installation: %+v", api)
+	}
+	exec(`UPDATE release_tasks SET result_uncertain=false WHERE id='newer'`)
+	if api = row("api"); api.Installation == nil || api.Installation.ReleaseID != "release" {
+		t.Error("confirmed failure replaced installed version")
+	}
+	exec(`UPDATE release_tasks SET status='succeeded' WHERE id='newer'`)
+	if api = row("api"); api.Installation != nil {
+		t.Errorf("stale installation: %+v", api.Installation)
+	}
+	exec(`UPDATE release_tasks SET status='failed' WHERE id='newer'`)
 	if db := row("database"); db.Project != nil || db.Installation != nil || db.ExternalChanges != 0 {
 		t.Fatalf("other service attributed to same host: %+v", db)
 	}
-	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at) VALUES('stack','instance','tpl','run',now())`); err != nil {
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status,inputs_json)
+ VALUES('run',$1,'template','tpl','initial-admin','succeeded','{"templateId":"tpl","templateVersion":"1","templateRevision":"rev"}')`, h.EnvID)
+	if _, err := h.DB.Exec(`INSERT INTO deploy_stacks(environment_id,id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
+ VALUES($1,'stack','instance','tpl','1','rev','run','initial-admin',now())`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	record(site.ExternalSource{Kind: "deploy_stack", RunID: "run", ServiceName: "database"})
 	page, err := h.Server.Sites.ListInventoryChanges(t.Context(), h.EnvID, "database", "app-01", false, httpx.PageParams{Page: 1, PageSize: 20})
 	if err != nil || page.Total != 1 || page.Items[0].StackID != "stack" {
 		t.Fatalf("wrong stack link: %+v %v", page, err)
+	}
+	exec(`UPDATE exec_runs SET actor='other' WHERE id='run'`)
+	page, err = h.Server.Sites.ListInventoryChanges(t.Context(), h.EnvID, "database", "app-01", false, httpx.PageParams{Page: 1, PageSize: 20})
+	if err != nil || len(page.Items) != 1 || page.Items[0].StackID != "" {
+		t.Fatalf("unverified association exposed: %+v %v", page, err)
 	}
 	// 查询显式过滤到单一服务也不能让共用应用被误认为归属唯一。
 	entry.ServiceName = "sync"

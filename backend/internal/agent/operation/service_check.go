@@ -21,10 +21,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-const (
-	maxNodeHTTPCheckBodyBytes = 256 << 10
-	maxNodeHTTPCheckRedirects = 3
-)
+const maxNodeHTTPCheckRedirects = 3
 
 func (a *Runner) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	spec := w.ServiceCheck
@@ -39,7 +36,7 @@ func (a *Runner) RunServiceCheck(ctx context.Context, w *agentproto.OperationWor
 		CheckType: spec.CheckType,
 		Verdict:   agentproto.CheckVerdictFailed,
 	}
-	if w.Kind != "check" || !spec.Valid() {
+	if w.Kind != agentproto.CheckKind || !spec.Valid() {
 		res.Message = "节点服务检查任务参数无效"
 		return agentproto.OperationResult{Success: false, Message: res.Message, ServiceCheck: res}
 	}
@@ -161,7 +158,7 @@ func runNodeHTTPCheck(ctx context.Context, spec *agentproto.ServiceCheckWork, re
 		return
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxNodeHTTPCheckBodyBytes))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, agentproto.MaxHTTPCheckBodyBytes))
 	if readErr != nil {
 		if isTimeoutError(ctx, readErr) {
 			res.Verdict = agentproto.CheckVerdictTimeout
@@ -303,7 +300,7 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	if wantUser == "" {
 		wantUser = w.User
 	}
-	signed, source, policyErr := a.resolveSignedScript(ctx, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
+	signed, source, policyErr := a.resolveSignedScript(ctx, w.Environment, wantUser, spec.ScriptBinding)
 	if policyErr != nil {
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = policyErr.Error()
@@ -381,7 +378,7 @@ func validServiceCheckWireFields(fields map[string]json.RawMessage) bool {
 		case "checkId", "checkName", "checkType", "method", "url", "headers",
 			"expectStatusMin", "expectStatusMax", "expectBodyContains",
 			"host", "port", "processName", "processPattern", "minInstances",
-			"scriptType", "scriptDigest", "scriptUser", "scriptArgs", "expectExitCode",
+			"scriptId", "scriptRevision", "scriptType", "scriptDigest", "scriptUser", "scriptArgs", "expectExitCode",
 			"filePath", "fileSha256", "timeoutSeconds", "deadline":
 		default:
 			return false

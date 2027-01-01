@@ -103,46 +103,36 @@ func sealReportVersion(ctx context.Context, tx *sql.Tx, p Project, snapshot *Acc
 // A receipt must belong to the same run, step, service, instance and delivered
 // version. SQL starts from the original version and ends at the target ID.
 func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []*PlanItem) error {
-	n := len(targets)
-	runs, steps := make(pq.StringArray, n), make(pq.StringArray, n)
-	keys, hosts := make(pq.StringArray, n), make(pq.StringArray, n)
-	kinds, services := make(pq.StringArray, n), make(pq.StringArray, n)
-	ids, versions := make(pq.StringArray, n), make(pq.StringArray, n)
+	ids, keys := make(pq.StringArray, len(targets)), make(pq.StringArray, len(targets))
 	for i, it := range targets {
-		key := it.executionStepKey()
-		host := it.TargetKey
-		if isDatabaseRollback(*it) {
-			host = "sqlTool:" + key
-		}
-		runs[i], steps[i] = it.ExecutionID, it.ExecutionStepID
-		keys[i], hosts[i] = key, host
-		kinds[i], services[i] = it.TargetKind, it.ServiceName
-		ids[i], versions[i] = it.ToVersionID, it.ToVersion
+		ids[i], keys[i] = it.ID, it.executionStepKey()
 	}
 
-	// exec_targets is unique on (step_id, target_key). Each input row can
-	// match at most once, so a missing receipt cannot hide behind another.
+	// 一条计划项最多匹配一条 (step_id, target_key) 回执。环境一律以工程和执行记录为准。
+	// 主机及 SQL 步骤还携带环境，容器执行器从执行上下文取环境，实际应用结果保存在 output_json。
 	var matched int
 	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (
- SELECT t.id FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::text[])
- AS i(run_id,step_id,step_key,target_key,kind,service_name,version_id,version_name)
- JOIN exec_runs r ON r.id=i.run_id
- JOIN exec_steps s ON s.id=i.step_id AND s.run_id=r.id AND s.step_key=i.step_key
- JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id AND t.target_key=i.target_key
- WHERE r.environment_id=$9 AND r.source_ref=$10 AND r.kind=$11 AND r.service_name=$12
+ SELECT t.id FROM unnest($1::text[],$2::text[]) AS planned(id,step_key)
+ JOIN delivery_v2_plan_items i ON i.id=planned.id AND i.environment_id=$3 AND i.project_id=$4
+ JOIN exec_runs r ON r.id=i.execution_id AND r.environment_id=i.environment_id AND r.source_ref=i.project_id
+ JOIN exec_steps s ON s.id=i.execution_step_id AND s.run_id=r.id AND s.step_key=planned.step_key
+ JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id
+   AND t.target_key=i.target_key AND t.target_kind=i.target_kind AND t.service_name=i.service_name
+ WHERE r.kind=$5 AND r.service_name=$6 AND i.action='rollback'
  AND r.status IN ('succeeded','succeeded_with_warnings','failed','cancelled')
  AND t.status IN ('succeeded','succeeded_with_warnings')
- AND s.input_json->>'envId'=r.environment_id AND s.input_json->>'serviceName'=i.service_name
- AND ((i.kind='database' AND t.target_kind='external' AND s.executor_type='sqlTool'
-       AND s.input_json->'isRollback'='true'::jsonb
-       AND s.input_json#>>'{rollbackChain,-1,toVersionId}'=i.version_id)
-   OR (t.target_kind=i.kind AND s.input_json->>'versionId'=i.version_id
-       AND s.input_json->>'version'=i.version_name
-       AND ((i.kind='host' AND s.executor_type='script' AND s.input_json->>'action'='rollback')
-          OR (i.kind='container' AND s.executor_type='containerDeploy'))))
- ORDER BY r.id,s.id,t.id FOR SHARE OF r,s,t NOWAIT
-) AS receipts`, runs, steps, keys, hosts, kinds, services, ids, versions,
-		p.EnvID, p.ID, execution.KindDeliveryPlan, p.Product).Scan(&matched)
+ AND s.input_json->>'serviceName'=i.service_name
+ AND CASE i.target_kind
+   WHEN 'database' THEN s.executor_type='sqlTool' AND s.input_json->>'targetKey'=i.target_key
+     AND s.input_json->>'envId'=r.environment_id AND s.input_json->'isRollback'='true'::jsonb
+     AND s.input_json#>>'{rollbackChain,-1,toVersionId}'=i.to_version_id
+   WHEN 'host' THEN s.executor_type='script'
+     AND s.input_json->>'envId'=r.environment_id AND s.input_json->>'action'='rollback'
+     AND s.input_json->>'versionId'=i.to_version_id AND s.input_json->>'version'=i.to_version
+   WHEN 'container' THEN `+containerReceiptSQL+`
+   ELSE false END
+ ORDER BY r.id,s.id,t.id FOR SHARE OF i,r,s,t NOWAIT
+) AS receipts`, ids, keys, p.EnvID, p.ID, execution.KindDeliveryPlan, p.Product).Scan(&matched)
 	if err != nil {
 		return executionLockError(err)
 	}

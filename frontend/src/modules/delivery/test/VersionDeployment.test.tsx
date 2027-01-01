@@ -81,19 +81,18 @@ it('从当前页直接读各版部署证据，正在部署优先，服务状态�
       version('complete', { deployedServiceCount: 3 }),
       version('none', live(0)),
       version('running', live(0, true)),
-      version('only-active', { deploying: true }),
       version('some-active', live(1, true)),
       version('one', live(1)),
       version('big', live(1200), { serviceCount: 1234 }),
     ),
   )
   await screen.findByText('partial')
-  expect(deployment('partial')).toBe('已部署 2 / 3')
-  expect(deployment('complete')).toBe('已部署')
-  expect(deployment('one')).toBe('已部署 1 / 3')
-  expect(deployment('none')).toBe(L.none)
-  for (const id of ['running', 'only-active', 'some-active']) expect(deployment(id)).toBe(L.active)
-  expect(deployment('big')).toBe('已部署 1,200 / 1,234')
+  expect(deployment('partial')).toBe('2 / 3 个服务')
+  expect(deployment('complete')).toBe('3 / 3 个服务')
+  expect(deployment('one')).toBe('1 / 3 个服务')
+  expect(deployment('none')).toBe('暂无现网记录')
+  for (const id of ['running', 'some-active']) expect(deployment(id)).toBe(L.active)
+  expect(deployment('big')).toBe('1,200 / 1,234 个服务')
   expect(requests).toEqual([list('a')])
 })
 
@@ -105,6 +104,7 @@ it('无证据、越界和其他台账都不推断部署情况', async () => {
     'none',
     {},
     { deploying: false },
+    { deploying: true },
     { deployedServiceCount: 0 },
     { deployedServiceCount: 1, deploying: 'true' },
     { deploying: 1 },
@@ -142,7 +142,7 @@ it('搜索和刷新按当前条件读取，缺字段时不残留原部署数', a
   await screen.findByText('demo-b')
   await act(() => router.navigate(page('a') + '?q=demo-a'))
   await screen.findByText('demo-a')
-  expect(deployment('demo-a')).toBe('已部署 1 / 3')
+  expect(deployment('demo-a')).toBe('1 / 3 个服务')
   expect(screen.queryByText('demo-b')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   await waitFor(() => expect(deployment('demo-a')).toBe(L.unknown))
@@ -161,12 +161,12 @@ it('同编号跨环境切换，旧环境迟回和失权不显示当前环境部�
   await act(() => router.navigate(page('b')))
   await screen.findByText('same')
   await act(async () => release(result(version('same', live(0)))))
-  expect(deployment('same')).toBe('已部署 2 / 3')
+  expect(deployment('same')).toBe('2 / 3 个服务')
   await act(async () => {
     client.setQueryData(authKeys.navigation('b'), { permissions: [] })
   })
   await screen.findByText('没有权限访问此页面')
-  expect(screen.queryByText('已部署 2 / 3')).toBeNull()
+  expect(screen.queryByText('2 / 3 个服务')).toBeNull()
   expect(requests).toEqual([list('a'), list('b')])
 })
 

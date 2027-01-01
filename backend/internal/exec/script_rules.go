@@ -21,14 +21,14 @@ type scriptRule struct {
 	match *regexp.Regexp
 }
 
-func ReadScriptRules(ctx context.Context, tx *sql.Tx) (ScriptRules, error) {
+func ReadScriptRules(ctx context.Context, tx *sql.Tx, env string) (ScriptRules, error) {
 	var result ScriptRules
 	rows, err := tx.QueryContext(ctx, `
 SELECT name,value FROM config_dictionaries
-WHERE namespace='platform' AND parent_code='script_risk_patterns' AND value<>''
+WHERE environment_id=$1 AND namespace='platform' AND parent_code='script_risk_patterns' AND value<>''
   AND NOT EXISTS (SELECT 1 FROM config_dictionaries
-                  WHERE namespace='platform' AND code='script_risk_patterns' AND lower(value)='false')
-ORDER BY order_num DESC NULLS LAST,created_at,code`)
+                  WHERE environment_id=$1 AND namespace='platform' AND code='script_risk_patterns' AND lower(value)='false')
+ORDER BY order_num DESC NULLS LAST,created_at,code`, env)
 	if err != nil {
 		return result, err
 	}

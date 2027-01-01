@@ -21,12 +21,6 @@ CREATE TABLE env_environments (
 );
 CREATE UNIQUE INDEX env_environments_name_key ON env_environments (name) WHERE deleted_at IS NULL;
 
--- 每个环境的业务数据放在哪个 schema。
-CREATE TABLE env_storages (
- environment_id text PRIMARY KEY REFERENCES env_environments,
- namespace text NOT NULL UNIQUE
-);
-
 -- 环境里的应用。
 CREATE TABLE env_apps (
  environment_id text REFERENCES env_environments,
@@ -48,7 +42,8 @@ CREATE TABLE env_database_connections (
  revision bigint NOT NULL CHECK (revision > 0),
  last_test jsonb,
  updated_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL
+ updated_by text NOT NULL,
+ UNIQUE (environment_id,id)
 );
 CREATE UNIQUE INDEX env_database_connections_name_idx ON env_database_connections (environment_id, lower(name));
 
@@ -121,7 +116,7 @@ CREATE INDEX ON system_settings (category, key);
 -- 现场证书的到期时间。
 CREATE TABLE config_certificates (
  id text PRIMARY KEY,
- environment_id text NOT NULL,
+ environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
  service_name text NOT NULL DEFAULT '',
  subject text NOT NULL DEFAULT '',

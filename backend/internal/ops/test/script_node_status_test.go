@@ -1,7 +1,6 @@
 package ops_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -37,9 +36,9 @@ func statusSQL(t *testing.T, db *sql.DB, text string, args ...any) {
 
 func insertAcks(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(revision) VALUES (9);
-      INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,registry_revision,approved_at)
-      VALUES ('script-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
+	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(environment_id,revision) VALUES ('main',9);
+      INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,registry_revision,approved_at)
+      VALUES ('main','script-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
       INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
       SELECT id,'main',name,CASE WHEN id='node-003' THEN 6 ELSE 7 END,'2026-10-02 03:04:05+00',
           CASE WHEN id='node-002' THEN jsonb_build_array(repeat('b',64))
@@ -53,8 +52,9 @@ const nodesSelect = ` SELECT 'node-'||lpad(i::text,3,'0'),'main',
 func newStatusFixture(t *testing.T) *statusFixture {
 	t.Helper()
 	platform := testkit.Platform(t)
-	f := &statusFixture{db: testkit.AddEnvironment(t, platform, "main"), who: "viewer", mux: http.NewServeMux()}
-	envs := map[string]*sql.DB{"main": f.db, "foreign": testkit.AddEnvironment(t, platform, "foreign")}
+	testkit.AddEnvironment(t, platform, "main")
+	f := &statusFixture{db: platform, who: "viewer", mux: http.NewServeMux()}
+	testkit.AddEnvironment(t, platform, "foreign")
 	f.db.SetMaxOpenConns(1)
 	testkit.AddUser(t, platform, "viewer", "main", perm.LevelRead)
 	testkit.AddUser(t, platform, "other", "main", perm.LevelRead)
@@ -75,7 +75,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
 				return httpx.Actor{}, false
 			}
 			return httpx.Actor{ID: f.who, SubjectType: "user"}, true
-		}, OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil }}
+		}, Ops: &ops.Service{DB: f.db}}
 	a.RegisterRoutes(f.mux)
 	return f
 }

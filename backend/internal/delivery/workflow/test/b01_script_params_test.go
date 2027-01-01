@@ -28,33 +28,32 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 
 	// ---- Case 3: Reserved env key PATH rejected on import ----
 	artBody := "cfg=1\n"
-	artSHA := sha256Hex(artBody)
+	artSHA := sampleproduct.Checksum(artBody)
 	scBody := "#!/bin/sh\nset -eu\necho ok\n"
-	scSHA := sha256Hex(scBody)
-	relBadKey := writeManifestFixture(t, h.KitRoot, "b01-bad-key/1.0.0", map[string]any{
+	scSHA := sampleproduct.Checksum(scBody)
+	relBadKey := sampleproduct.WriteManifest(t, h.KitRoot, "b01-bad-key/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b01-bad-key",
 		"name":          "非法参数名测试",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "a.conf", "service_name": "app-a", "version": "1.0.0",
-			"path": "/a.conf", "checksum_sha256": artSHA, "size": len(artBody),
+			"path": "a.conf", "checksum_sha256": artSHA, "size": len(artBody),
 		}},
 		"services": []map[string]any{{
-			"name": "app-a", "app": "b01-bad-key", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "app-a", "app": "b01-bad-key", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{{
 			"key": "PATH", "scope": "environment", "type": "string", "required": true, "description": "非法保留键",
 		}},
 		"scripts": []map[string]any{{
-			"name": "app-a-deploy", "service": "app-a", "type": "shell", "path": "/deploy.sh", "sha256": scSHA,
+			"name": "app-a-deploy", "service": "app-a", "type": "shell", "path": "deploy.sh", "sha256": scSHA,
 			"params": []string{"PATH"},
 		}},
-	}, map[string]string{"/a.conf": artBody, "/deploy.sh": scBody})
+	}, map[string]string{"a.conf": artBody, "deploy.sh": scBody})
 
 	badKeyResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relBadKey,
+		"sourcePath": relBadKey,
 	}, nil)
 	badKeyBody, _ := io.ReadAll(badKeyResp.Body)
 	_ = badKeyResp.Body.Close()
@@ -71,11 +70,10 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
-	// Z5: version scripts auto-register on import with B01 param_rules.
 
-	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
+	jdbcURL, pgUser, pgPass, _ := h.RegisterSampleERP()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": v110.ID,
@@ -111,8 +109,8 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 	settled1 := waitProjectSettled(t, h, proj1.ID, 30*time.Second)
-	if settled1.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("Case 1: expected pending_acceptance, got %s (%+v)", settled1.Status, settled1.Summary)
+	if settled1.Status != workflow.StatusPendingVerification {
+		t.Fatalf("Case 1: expected pending_verification, got %s (%+v)", settled1.Status, settled1.Summary)
 	}
 
 	var orderOut string
@@ -129,34 +127,33 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	// ---- Case 2 & 4: Spaces + Chinese value verbatim, AND same script digest upgraded with an added param ----
 	// Use the EXACT SAME script file & SHA-256 in v1.0.0 and v1.1.0!
 	sameScript := "#!/bin/sh\nset -eu\nprintf 'site=[%s] extra=[%s] tag=[%s] act=[%s] svc=[%s] ver=[%s] host=[%s]\\n' \"${SITE_LABEL}\" \"${EXTRA_TAG-unset}\" \"${RELEASE_TAG-unset}\" \"${HIOPS_ACTION}\" \"${HIOPS_SERVICE}\" \"${HIOPS_VERSION}\" \"${HIOPS_HOST}\"\n"
-	sameScriptSHA := sha256Hex(sameScript)
+	sameScriptSHA := sampleproduct.Checksum(sameScript)
 	artV1 := "payload-v1\n"
 	artV2 := "payload-v2\n"
 
-	relUpg1 := writeManifestFixture(t, h.KitRoot, "b01-upg/1.0.0", map[string]any{
+	relUpg1 := sampleproduct.WriteManifest(t, h.KitRoot, "b01-upg/1.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b01-upg",
 		"name":          "同摘要加参数产品",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "svc.conf", "service_name": "echo-svc", "version": "1.0.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artV1), "size": len(artV1),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artV1), "size": len(artV1),
 		}},
 		"services": []map[string]any{{
-			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{{
 			"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback",
 		}},
 		"scripts": []map[string]any{{
-			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "/deploy.sh", "sha256": sameScriptSHA,
+			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "deploy.sh", "sha256": sameScriptSHA,
 			"params": []string{"SITE_LABEL"},
 		}},
-	}, map[string]string{"/svc.conf": artV1, "/deploy.sh": sameScript})
+	}, map[string]string{"svc.conf": artV1, "deploy.sh": sameScript})
 
 	var upgV1 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg1}, http.StatusCreated, &upgV1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relUpg1}, http.StatusCreated, &upgV1)
 
 	chineseVal := "华东 生产 集群-01"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -193,7 +190,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	}
 
 	// Now import v1.1.0 with the EXACT SAME script SHA-256, adding EXTRA_TAG parameter!
-	relUpg2 := writeManifestFixture(t, h.KitRoot, "b01-upg/1.1.0", map[string]any{
+	relUpg2 := sampleproduct.WriteManifest(t, h.KitRoot, "b01-upg/1.1.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b01-upg",
 		"name":          "同摘要加参数产品",
@@ -201,11 +198,10 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 		"upgradeFrom":   []string{"1.0.0"},
 		"artifactory": []map[string]any{{
 			"id": "art-1", "type": "package", "name": "svc.conf", "service_name": "echo-svc", "version": "1.1.0",
-			"path": "/svc.conf", "checksum_sha256": sha256Hex(artV2), "size": len(artV2),
+			"path": "svc.conf", "checksum_sha256": sampleproduct.Checksum(artV2), "size": len(artV2),
 		}},
 		"services": []map[string]any{{
-			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
+			"name": "echo-svc", "app": "b01-upg", "tier": "M1", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{
 			{"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback"},
@@ -213,13 +209,13 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			{"key": "RELEASE_TAG", "scope": "service", "service": "echo-svc", "type": "string", "required": true, "defaultValue": "release 1.1.0"},
 		},
 		"scripts": []map[string]any{{
-			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "/deploy.sh", "sha256": sameScriptSHA,
+			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "deploy.sh", "sha256": sameScriptSHA,
 			"params": []string{"SITE_LABEL", "EXTRA_TAG", "RELEASE_TAG"},
 		}},
-	}, map[string]string{"/svc.conf": artV2, "/deploy.sh": sameScript})
+	}, map[string]string{"svc.conf": artV2, "deploy.sh": sameScript})
 
 	var upgV2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg2}, http.StatusCreated, &upgV2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relUpg2}, http.StatusCreated, &upgV2)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b01-upg",

@@ -4,7 +4,8 @@ import { isApiError } from '@/lib/request/errors'
 import type { CheckRun } from '@/api/schema'
 import { useCheckRuns, type CheckDefinition, type useChecks } from '../api'
 import T from '../incidentMessages.json'
-import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useRequiredEnvId } from '@/lib/env'
+import { serviceHref } from '@/lib/env/product'
 import { formatActorName, formatDuration, secondsBetween } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
 import L from './detailMessages.json'
@@ -164,7 +165,11 @@ function Facts({
           !permission.error &&
           permission.has('delivery.project:read') && {
             label: T.source,
-            value: <NameLink to={envHref(env, 'delivery/service-catalog')}>{T.catalog}</NameLink>,
+            value: (
+              <NameLink to={serviceHref(env, undefined, 'checks', check.scopeId)}>
+                {T.delivery}
+              </NameLink>
+            ),
           },
         Array.isArray(check.config?.targetHosts) &&
           !!check.config.targetHosts.length &&

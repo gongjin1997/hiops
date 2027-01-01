@@ -66,7 +66,7 @@ func (s API) Detail(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelManage); !ok {
 		return
 	}
-	c, err := Lookup(r.Context(), s.DB, s.Key, r.PathValue("environment"), r.PathValue("id"), "")
+	c, err := Lookup(r.Context(), s.DB, s.Key, r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		RespondError(w, err)
 		return
@@ -143,7 +143,7 @@ func (s API) Save(w http.ResponseWriter, r *http.Request) {
 		c.ID = store.UID()
 	} else {
 		status, action = 200, "update"
-		old, err := Lookup(ctx, tx, key, c.Env, c.ID, "")
+		old, err := Lookup(ctx, tx, key, c.Env, c.ID)
 		if err != nil {
 			RespondError(w, err)
 			return
@@ -222,7 +222,7 @@ func (s API) Test(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, errDatabaseConflict)
 		return
 	}
-	c, err := Lookup(ctx, tx, s.Key, env, id, "")
+	c, err := Lookup(ctx, tx, s.Key, env, id)
 	if err != nil {
 		RespondError(w, err)
 		return

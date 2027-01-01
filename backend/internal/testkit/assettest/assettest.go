@@ -255,7 +255,7 @@ func Report(t *testing.T, h *sampleproduct.ClusterHarness, id, token string, sna
 // the locked row intact. The caller retries normally after this check.
 func RefuseSkippedDelete(t *testing.T, h *sampleproduct.ClusterHarness, path, table, action string) {
 	t.Helper()
-	db := h.EnvDB()
+	db := h.DB
 	before := Audits(t, h, action)
 	resume := testkit.SkipWrite(t, db, "DELETE", table)
 	status, _ := JSON(t, h, http.MethodDelete, path, nil)

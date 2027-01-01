@@ -3,12 +3,14 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
-import { formatActorName, middleEllipsis } from '@/lib/format'
+import { middleEllipsis } from '@/lib/format'
 import { usePhone } from '@/lib/compat/useMedia'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { envHref, productionConfirmMeta, useRequiredEnvId } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
+import { validSegment } from '@/lib/request/identifiers'
 import { enc } from '@/lib/request/client'
 import type { FlowStepRow } from '../api'
 import { useRunAccess, type RunAccess } from '../checkpoint/access'
@@ -98,19 +100,31 @@ function RunDetail({ access }: { access: RunAccess }) {
   const hasRetryable = steps.some((st) => st.state === 'failed' || st.state === 'skipped')
 
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined
-  const hasLink = steps.some((row) => !!row.releaseId)
-  // 标识、类型、状态、耗时和说明共 544 像素。没有对应任务时不占列。
-  const baseWidth = 544 + (hasLink ? 128 : 0)
   const kind = (row: FlowStepRow) => labelOf(W.stepKinds, row.kind, 'release.stepKind')
   const releaseLink = (id: string) => {
     const shown = middleEllipsis(id, 8, 4)
-    const link = (
-      <Link to={envHref(env, `apps/records/releases/${enc(id)}`)}>
+    const link =
+      access.deploy && validSegment(id) ? (
+        <Link to={deploymentRecordHref(env, 'release', id)}>
+          <Mono>{shown}</Mono>
+        </Link>
+      ) : (
         <Mono>{shown}</Mono>
-      </Link>
-    )
+      )
     return shown !== id ? <Tooltip content={id}>{link}</Tooltip> : link
   }
+  const reference = (step: FlowStepRow) => {
+    if (step.kind === 'deploy' && step.releaseId) return releaseLink(step.releaseId)
+    if (step.kind === 'wait_acceptance' && access.project && validSegment(step.deliveryProjectId))
+      return (
+        <Link to={envHref(env, `delivery/projects/${enc(step.deliveryProjectId)}`)}>
+          {W.openProject}
+        </Link>
+      )
+  }
+  const links = new Map(steps.map((row) => [row.key, reference(row)]))
+  const hasLink = steps.some((row) => links.get(row.key))
+  const baseWidth = 544 + (hasLink ? 128 : 0)
   const stepCols: Column<FlowStepRow>[] = [
     {
       key: 'k',
@@ -123,7 +137,7 @@ function RunDetail({ access }: { access: RunAccess }) {
           <span className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 break-all">{key}</span>
             <Tag hue={hueOf('flowStep', r.kind)}>{kind(r)}</Tag>
-            {r.releaseId && releaseLink(r.releaseId)}
+            {links.get(r.key)}
           </span>
         ) : (
           <span title={r.key + msg.common.titleSep + kind(r)}>{key}</span>
@@ -160,7 +174,9 @@ function RunDetail({ access }: { access: RunAccess }) {
         <WorkflowDuration
           start={r.startedAt}
           end={r.endedAt}
-          active={running && (r.state === 'running' || r.state === 'waiting')}
+          active={
+            running && (r.state === 'running' || r.state === 'waiting' || r.state === 'unconfirmed')
+          }
         />
       ),
     },
@@ -168,7 +184,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       key: 'ref',
       title: D.stepCols.ref,
       width: 128,
-      render: (_, r) => (r.releaseId ? releaseLink(r.releaseId) : msg.common.empty),
+      render: (_, r) => links.get(r.key) ?? msg.common.empty,
     },
     {
       key: 'reason',
@@ -190,7 +206,7 @@ function RunDetail({ access }: { access: RunAccess }) {
             facts={[
               { label: W.runCols.id, value: <CopyText value={run.id} /> },
               { label: D.facts.revision, value: <Digits>v{run.revision}</Digits> },
-              { label: D.facts.owner, value: <Person name={formatActorName(run.owner)} /> },
+              { label: D.facts.owner, value: <Person name={run.owner} /> },
               { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
               {
                 label: W.runCols.duration,

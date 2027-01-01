@@ -11,10 +11,10 @@ import (
 // KindExpireJobs ends node jobs whose node sent no result before the deadline.
 const KindExpireJobs = "ops.expire"
 
-// ScheduledTasksDeps gives the workers each environment's database.
+// 轮询器用同一连接池，按环境领取过期作业。
 type ScheduledTasksDeps struct {
-	ListEnvs  func(context.Context) []string
-	OpenEnvDB func(ctx context.Context, envID string) (*sql.DB, error)
+	ListEnvs func(context.Context) []string
+	DB       *sql.DB
 }
 
 // RegisterScheduledTasks registers the node job workers with the unified scheduler.
@@ -25,15 +25,8 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 		Lease:        60 * time.Second,
 		ListEnvs:     deps.ListEnvs,
 		HasWork: func(ctx context.Context, envID string) bool {
-			db, err := deps.OpenEnvDB(ctx, envID)
-			return err == nil && scheduler.QueryExists(ctx, db, `SELECT 1 FROM ops_jobs WHERE status='running' AND deadline<=statement_timestamp()`)
+			return scheduler.QueryExists(ctx, deps.DB, `SELECT 1 FROM ops_jobs WHERE environment_id=$1 AND status='running' AND deadline<=statement_timestamp()`, envID)
 		},
-		Run: func(ctx context.Context, envID string) (bool, error) {
-			db, err := deps.OpenEnvDB(ctx, envID)
-			if err != nil {
-				return false, err
-			}
-			return ExpireBasicJob(ctx, db)
-		},
+		Run: func(ctx context.Context, envID string) (bool, error) { return ExpireBasicJob(ctx, deps.DB, envID) },
 	})
 }

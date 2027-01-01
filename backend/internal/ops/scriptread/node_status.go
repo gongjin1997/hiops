@@ -64,8 +64,8 @@ func (q scriptQuery) registered(ctx context.Context, tx *sql.Tx) (registration, 
 	var valid bool
 	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(s.sha256),s.registry_revision,
 		coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,`+registrationIssue+`=''
-		FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
-		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &valid)
+		FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.environment_id=s.environment_id WHERE s.environment_id=$1 AND s.id=$2`,
+		q.env, q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &valid)
 	if err != nil {
 		return s, "", err
 	}

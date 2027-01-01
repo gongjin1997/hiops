@@ -83,7 +83,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 		return nil, nil, sql.ErrNoRows
 	}
 	if scriptID != "" && !all[target].waived {
-		if err := requireResolvedTransfers(ctx, tx, envID, projectID, scriptID, host); err != nil {
+		if err := requireResolvedPrerequisites(ctx, tx, envID, projectID, scriptID, host, all[target].service); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -163,7 +163,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if err := req.checkProjectSnapshot(proj); err != nil {
 		return Project{}, err
 	}
-	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
+	if err := proj.ValidateCommand(mode); err != nil {
 		return Project{}, err
 	}
 	allItems, target, err := lockWaiverItemsTx(ctx, tx, envID, projectID, planItemID, mode == "skip" && proj.Scenario != ScenarioDialingTest)

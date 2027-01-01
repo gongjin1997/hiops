@@ -5,21 +5,27 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/store"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/ops/scriptread"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 const jobBase = "/api/v1/environments/main"
@@ -28,10 +34,10 @@ const sampleCommand = `{"name":"参数核对","hosts":["node-demo"],"scriptId":"
 const sampleRules = `{"zone":"east|west","enabled":"true|false","HIOPS_HOST":".+"}`
 
 type jobFixture struct {
-	db, env, other *sql.DB
-	mux            *http.ServeMux
-	kernel         *execution.Service
-	actor          string
+	db     *sql.DB
+	mux    *http.ServeMux
+	kernel *execution.Service
+	actor  string
 }
 
 func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -41,14 +47,14 @@ func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
 	}
 }
 
-// Isolated schemas, no workers, transport tables or node clients. Pending
+// Two environments on one connection, no workers or node clients. Pending
 // rows are only inspected inside this test database.
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
-	db := testkit.Platform(t)
-	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), actor: "alice"}
-	f.env.SetMaxOpenConns(1)
-	f.other = testkit.AddEnvironment(t, db, "other")
+	db := testkit.Environment(t)
+	f := &jobFixture{db: db, mux: http.NewServeMux(), actor: "alice"}
+	f.db.SetMaxOpenConns(1)
+	testkit.AddEnvironment(t, db, "other")
 	testkit.AddAdmin(t, db, "admin")
 	testkit.AddUser(t, db, "alice", "main", perm.LevelOperate)
 	testkit.AddUser(t, db, "bob", "main", perm.LevelOperate)
@@ -71,18 +77,16 @@ func newJobFixture(t *testing.T) *jobFixture {
 	}})
 	f.kernel = execution.NewService(execution.Options{DB: f.db, Registry: reg, Routes: routes, ProjectAuth: auth})
 	f.kernel.RegisterRoutes(f.mux)
-	jobsapi.NewService(jobsapi.Options{ControlDB: f.db, ExecutionService: f.kernel, Routes: routes, ProjectAuth: auth,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.env, nil },
-	}).RegisterRoutes(f.mux)
+	jobsapi.NewService(jobsapi.Options{DB: f.db, ExecutionService: f.kernel, Routes: routes, ProjectAuth: auth}).RegisterRoutes(f.mux)
 	return f
 }
 
 func commandFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','demo-300','shell','runner','synthetic-script-300',
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('main','script-300','demo-300','shell','runner','synthetic-script-300',
         $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules)
-	jobSQL(t, f.other, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
- VALUES ('foreign','demo-300','shell','runner','synthetic-script-300',$1,$2,'approved',99,now())`, commandRequest().ScriptDigest, sampleRules)
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
+ VALUES ('other','foreign','demo-300','shell','runner','synthetic-script-300',$1,$2,'approved',99,now())`, commandRequest().ScriptDigest, sampleRules)
 	return f
 }
 
@@ -96,15 +100,28 @@ func commandRequest() jobsapi.OpsCommandRequest {
 
 func plainCommand(t *testing.T, srv *app.Server, env string) jobsapi.OpsCommandRequest {
 	t.Helper()
-	db, err := srv.Envs.Open(t.Context(), env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := srv.DB
 	req := commandRequest()
 	req.Name, req.ExecuteUser, req.Params = "测试命令", "", nil
-	jobSQL(t, db, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
- VALUES ($1,$2,$3,'','synthetic-script-300',$4,'{}','approved',1,now())`, req.ScriptID, req.ScriptName, req.ScriptType, req.ScriptDigest)
+	jobSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
+ VALUES ($1,$2,$3,$4,'','synthetic-script-300',$5,'{}','approved',1,now())`, env, req.ScriptID, req.ScriptName, req.ScriptType, req.ScriptDigest)
 	return req
+}
+
+func TestScriptPlatformParamsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/ops/scripts"
+	rules := scriptread.PlatformRules()
+	rules["PORT"] = "[0-9]+"
+	rules["HIOPS_REGION"] = ".+"
+	rules["ZONE"] = "west|east|"
+	rules["DIR"] = ".*"
+	var rec ops.ScriptRecord
+	h.API("POST", path, map[string]any{"scriptName": "platform-params", "type": "shell", "content": "echo ready", "paramRules": rules}, 201, &rec)
+	want := []string{"HIOPS_ACTION", "HIOPS_ARTIFACT_DIR", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_PORT", "HIOPS_PRODUCT", "HIOPS_SERVICE", "HIOPS_VERSION"}
+	if !slices.Equal(rec.PlatformParams, want) || !slices.Equal(rec.OptionalParams, []string{"DIR", "ZONE"}) || !maps.Equal(rec.ParamRules, rules) {
+		t.Errorf("parameter declaration lost its sources: %v", rec.PlatformParams)
+	}
 }
 
 func TestCommandNoParamsPostgres(t *testing.T) {
@@ -117,7 +134,7 @@ func TestCommandNoParamsPostgres(t *testing.T) {
 	}
 	// Omitting params must not bypass the rules of a parameterized script.
 	f.expect(t, commandURL, "plain", string(raw), 422, "params.zone")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{}' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET param_rules='{}' WHERE id='script-300'`)
 	f.expect(t, commandURL, "plain", sampleCommand, 422, "params")
 	stale := strings.Replace(string(raw), req.ScriptID, "old-registration", 1)
 	f.expect(t, commandURL, "plain", stale, 409, "")
@@ -191,7 +208,7 @@ func (f *jobFixture) inspect(t *testing.T, w *httptest.ResponseRecorder) executi
 		t.Fatal("unsafe detail")
 	}
 	events := httptest.NewRecorder()
-	f.kernel.ServeEventsSSE(events, httptest.NewRequest("GET", url+"/events?follow=false", nil), "main", ack.ID)
+	f.mux.ServeHTTP(events, httptest.NewRequest("GET", url+"/events?follow=false", nil))
 	if !strings.Contains(events.Body.String(), "run.created") || strings.Contains(events.Body.String(), "PRIVATE_MARK") {
 		t.Fatal("unsafe event")
 	}
@@ -213,7 +230,7 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 	f := commandFixture(t)
 	req := commandRequest()
 	req.Params = map[string]string{"zone": " PRIVATE_MARK  ", "enabled": "false", "empty": "", "count": "0"}
-	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":"true|false","count":"0","empty":".*","HIOPS_HOST":".+"}'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":"true|false","count":"0","empty":".*","HIOPS_HOST":".+"}'`)
 	raw, _ := json.Marshal(req)
 	w := f.expect(t, commandURL, "key", string(raw), 202, "")
 	st := f.inspect(t, w)
@@ -235,7 +252,7 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 
 	// A-11: a declared parameter whose rule accepts an empty value may be left
 	// out; it is sent empty. One whose rule needs a value is still required.
-	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","note":".*"}'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":".+","note":".*"}'`)
 	optional := commandRequest()
 	optional.Params = map[string]string{"zone": "east"}
 	raw, _ = json.Marshal(optional)
@@ -273,25 +290,25 @@ func TestCommandParamsValidationPostgres(t *testing.T) {
 	}
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":"east",`, "", 1), 422, "params.zone")
 	f.expect(t, commandURL, "", sampleCommand, 400, "")
-	for _, key := range []string{"HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"} {
+	for _, key := range []string{"HIOPS_ACTION", "HIOPS_PRODUCT", "HIOPS_PORT", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"} {
 		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":`, `"`+key+`":"PRIVATE_MARK","zone":`, 1), 422, "params")
 	}
 	for _, expr := range []string{`{}`, `{"HIOPS_HOST":".*"}`, `{"zone":"("}`, `{"zone":null}`, `{"zone":34}`, `{"zone":"[a-z]+","enabled":"true|false","PATH":".*"}`} {
-		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", expr)
+		jobSQL(t, f.db, "UPDATE ops_scripts SET param_rules=$1", expr)
 		f.expect(t, commandURL, "key", sampleCommand, 422, "params")
 	}
 	for _, k := range []string{"PATH", "LD_DEBUG", "PYTHONPATH", "BASH_ENV", "TMPDIR", "access_token", "Password"} {
-		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", `{"`+k+`":".*","enabled":".*"}`)
+		jobSQL(t, f.db, "UPDATE ops_scripts SET param_rules=$1", `{"`+k+`":".*","enabled":".*"}`)
 		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "zone", k, 1), 422, "")
 	}
-	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":".*"}'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":".*"}'`)
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "east", "Bearer PRIVATE_MARK", 1), 422, "params.zone")
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "east", `a\u0000b`, 1), 422, "params.zone")
 	f.counts(t, 0)
-	jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", sampleRules)
+	jobSQL(t, f.db, "UPDATE ops_scripts SET param_rules=$1", sampleRules)
 	f.expect(t, commandURL, "key", sampleCommand, 202, "")
 	f.counts(t, 1)
-	t.Log("evidence malformed and duplicate fields, hidden input, non-string, undeclared, reserved and all six fixed key overrides rejected, zero admission until corrected")
+	t.Log("evidence malformed and duplicate fields, hidden input, non-string, undeclared, reserved and all eight fixed key overrides rejected, zero admission until corrected")
 }
 
 func TestCommandParamsLimitsPostgres(t *testing.T) {
@@ -307,7 +324,7 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 	try := func(status int, field string) {
 		t.Helper()
 		raw, _ := json.Marshal(rules)
-		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", raw)
+		jobSQL(t, f.db, "UPDATE ops_scripts SET param_rules=$1", raw)
 		body, _ := json.Marshal(req)
 		f.expect(t, commandURL, "limit", string(body), status, field)
 	}
@@ -326,26 +343,37 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 
 func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'second','demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
- FROM ops_scripts WHERE id='script-300'`)
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'main', 'second','demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+ FROM ops_scripts WHERE environment_id='main' AND id='script-300'`)
 	f.expect(t, commandURL, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
 	f.expect(t, commandURL, "first", sampleCommand, 202, "")
 	second := strings.NewReplacer("script-300", "second", "demo-300", "demo-second", "runner", "other").Replace(sampleCommand)
 	f.expect(t, commandURL, "second", second, 202, "")
 	f.counts(t, 2)
-	tx, err := f.env.BeginTx(t.Context(), nil)
+	tx, err := f.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	for _, tc := range []struct{ id, user, name string }{{"script-300", "runner", "demo-300"}, {"second", "other", "demo-second"}} {
-		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, commandRequest().ScriptDigest, tc.id, tc.name, "shell", tc.user)
+		r, err := scriptread.ResolveCommand(t.Context(), tx, "main", commandRequest().ScriptDigest, tc.id, tc.name, "shell", tc.user)
 		if err != nil || r.User != tc.user {
 			t.Fatal("plain command resolved the wrong account", err)
 		}
 	}
-	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+	if _, err := scriptread.ResolveCommand(t.Context(), tx, "main", commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
 		t.Fatal("ambiguous command should require a selection")
+	}
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision)
+ SELECT environment_id,'updated','updated',type,execute_user,content,sha256,'{}',script_status,5 FROM ops_scripts WHERE environment_id='main' AND id='script-300'`); err != nil {
+		t.Fatal(err)
+	}
+	digest := commandRequest().ScriptDigest
+	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "script-300", "demo-300", "shell", "runner"); err != nil || row.ScriptID != "script-300" || !strings.Contains(string(row.Rules), "zone") {
+		t.Fatal("lost original parameter rules", err)
+	}
+	if row, err := scriptread.ResolveCommand(t.Context(), tx, "main", digest, "second", "demo-second", "shell", "other"); err != nil || row.User != "other" {
+		t.Fatal("another account was affected", err)
 	}
 }
 
@@ -354,33 +382,28 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
 		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, s, "other", 1), 409, "")
 	}
-	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='revoked' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='revoked' WHERE id='script-300'`)
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='approved' WHERE id='script-300'`)
-	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 403, "")
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer','second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
- FROM ops_scripts WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved' WHERE id='script-300'`)
+	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 409, "")
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='revoked'`)
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved',content='changed' WHERE id='script-300'`)
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='revoked'`)
-	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='approved',content='changed' WHERE id='script-300'`)
-	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.env, `UPDATE ops_scripts SET content='synthetic-script-300',execute_user='' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET content='synthetic-script-300',execute_user='' WHERE id='script-300'`)
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "away", 1), 422, "executeUser")
 	f.counts(t, 0)
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
 	f.expect(t, commandURL, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
-	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign registration and environment, actual content drift, bound and unbound accounts")
+	t.Log("evidence selected registration, foreign registration and environment, actual content drift, bound and unbound accounts")
 }
 
 // D61: a deleted execution account no longer admits commands; the row is
 // still in the table, only the admission check skips it.
 func TestCommandDeletedAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.env, `UPDATE ops_scripts SET execute_user='' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET execute_user='' WHERE id='script-300'`)
 	local := strings.Replace(sampleCommand, "runner", "local", 1)
 	f.expect(t, commandURL, "live", local, 202, "")
 	jobSQL(t, f.db, `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a'`)
@@ -412,13 +435,13 @@ func TestCommandParamsAccessPostgres(t *testing.T) {
 
 func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 	f := commandFixture(t)
-	f.env.SetMaxOpenConns(2)
-	tx, err := f.env.Begin()
+	f.db.SetMaxOpenConns(2)
+	tx, err := f.db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = store.LockScripts(t.Context(), tx, false); err != nil {
+	if err = store.LockScripts(t.Context(), tx, "main", false); err != nil {
 		t.Fatal(err)
 	}
 	ch := make(chan int, 1)
@@ -450,14 +473,19 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 	t.Log("evidence membership removed while waiting for registry lock, zero writes")
 }
 
-func TestCommandParamsWrongConnectionPostgres(t *testing.T) {
+func TestCommandRegistrationByEnvironmentPostgres(t *testing.T) {
 	f := commandFixture(t)
-	f.env = testkit.AddEnvironment(t, f.db, "third")
-	f.expect(t, commandURL, "key", sampleCommand, 403, "")
-	f.env = f.db
-	f.expect(t, commandURL, "key", sampleCommand, 500, "")
+	// The same ID and name in another environment must not supply a missing registration or supersede the local one.
+	jobSQL(t, f.db, `UPDATE ops_scripts SET id='script-300',registry_revision=100 WHERE environment_id='other'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id='main'`)
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	f.counts(t, 0)
-	t.Log("evidence connection to another environment and to the platform tables rejected")
+	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 202, "")
+	var env string
+	if err := f.db.QueryRow("SELECT environment_id FROM exec_runs").Scan(&env); err != nil || env != "other" {
+		t.Fatalf("job environment %q: %v", env, err)
+	}
+	f.counts(t, 1)
 }
 
 func TestCommandParamsRollbackPostgres(t *testing.T) {
@@ -509,11 +537,73 @@ func TestCommandParamsContract(t *testing.T) {
 	for _, v := range []struct {
 		key, typ string
 		hide     bool
-	}{{execution.StepOpsCommand, "script", true}, {"other", "script", false}, {execution.StepOpsCommand, "sendFile", false}} {
+	}{{execution.StepOpsCommand, "script", true}, {"other", "script", false}, {execution.StepOpsCommand, "sendFile", true}} {
 		step := execution.Step{StepKey: v.key, ExecutorType: v.typ, Input: json.RawMessage(`{"a":"value"}`)}
 		data, err := json.Marshal(step)
 		if err != nil || strings.Contains(string(data), "value") == v.hide || len(step.Input) == 0 {
 			t.Fatal("projection")
 		}
 	}
+}
+
+// 排队到领取之间换了登记规则或撤销脚本，旧任务都不能被节点取走。
+func TestScriptClaimRegistrationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	peer := newPeer(t, h, "queued-script")
+	env := h.EnvID
+	var script ops.ScriptRecord
+	h.API("POST", "/api/v1/environments/"+env+"/ops/scripts", map[string]string{"scriptName": "queued", "type": "shell", "content": "echo ok"}, 201, &script)
+	dispatcher, ok := h.Server.Execution.Registry.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	input, err := json.Marshal(map[string]string{"scriptId": script.ID, "scriptDigest": script.Digest, "scriptName": "queued", "scriptType": "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := func(run string) {
+		t.Helper()
+		res, err := dispatcher.Dispatch(ctx, execution.DispatchRequest{RunID: run, EnvID: env, TargetKey: peer.host, StepKey: execution.StepOpsCommand, StepInput: input})
+		if err != nil || res.Done || res.ExternalRef == "" {
+			t.Fatalf("queue failed: %+v %v", res, err)
+		}
+	}
+	rejected := func(expected int) {
+		t.Helper()
+		if peer.claimAs(t, peer.headers()) != nil {
+			t.Fatal("outdated registration reached the node")
+		}
+		var count int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets WHERE environment_id=$1 AND status='fail' AND receipt->>'message' LIKE '%登记已变化%'`, env).Scan(&count); err != nil || count != expected {
+			t.Fatalf("missing failure receipt: count=%d err=%v", count, err)
+		}
+	}
+	dispatch("stale")
+	jobSQL(t, h.DB, `UPDATE ops_scripts SET registry_revision=registry_revision+1 WHERE environment_id=$1 AND id=$2`, env, script.ID)
+	rejected(1)
+	dispatch("current")
+	work := peer.claimAs(t, peer.headers())
+	if work == nil || work.ScriptID != script.ID || work.ScriptRevision != script.Revision+1 || work.ScriptDigest != script.Digest {
+		t.Fatalf("unexpected script registration on claim, initial revision %d", script.Revision)
+	}
+
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	nodes, err := execpkg.ResolveTargetsTx(ctx, tx, env, []execpkg.Target{{HostName: peer.host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &agentproto.ServiceCheckWork{CheckType: "script", ScriptBinding: work.ScriptBinding, TimeoutSeconds: 15}
+	if _, err := execpkg.QueueNodeChecksTx(ctx, tx, env, execpkg.NodeCheck{Name: "version check", Actor: "test", Origin: "claim", Spec: spec}, nodes); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	jobSQL(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND id=$2`, env, script.ID)
+	rejected(2)
 }

@@ -41,8 +41,6 @@ def make_release_row(
     artifact_id: str,
     data: bytes,
     *,
-    schema: str = "env_main",
-    storage_env_id: str | None = None,
     storage_prefix: str = "/host-software",
     digest_override: str | None = None,
     size_override: int | None = None,
@@ -51,8 +49,6 @@ def make_release_row(
 ) -> dict:
     env_hash = hashlib.sha256(environment_id.encode("utf-8")).hexdigest()
     return {
-        "schema": schema,
-        "storageEnvId": environment_id if storage_env_id is None else storage_env_id,
         "environmentId": environment_id,
         "id": artifact_id,
         "digest": digest_override if digest_override is not None else hashlib.sha256(data).hexdigest(),
@@ -534,21 +530,21 @@ class RestoreHostContentTest(unittest.TestCase):
         h_main = hashlib.sha256(b"main").hexdigest()
         h_other = hashlib.sha256(b"env-prod").hexdigest()
         rel_rows = [
-            make_release_row("main", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_main, schema="env_main", storage_prefix="/srv/old-root/packages"),
-            make_release_row("env-prod", "0f1e2d3c4b5a69788796a5b4c3d2e1f0", rel_other, schema="env_prod", storage_prefix="/host-software"),
+            make_release_row("main", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_main, storage_prefix="/srv/old-root/packages"),
+            make_release_row("env-prod", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_other, storage_prefix="/host-software"),
         ]
         (src / "release-artifacts" / h_main).mkdir(parents=True, mode=0o700)
         (src / "release-artifacts" / h_main / "a1b2c3d4e5f60718293a4b5c6d7e8f90").write_bytes(rel_main)
         (src / "release-artifacts" / h_main / ".incoming-inflight").write_bytes(b"temp-bytes")
         (src / "release-artifacts" / h_other).mkdir(parents=True, mode=0o700)
-        (src / "release-artifacts" / h_other / "0f1e2d3c4b5a69788796a5b4c3d2e1f0").write_bytes(rel_other)
+        (src / "release-artifacts" / h_other / "a1b2c3d4e5f60718293a4b5c6d7e8f90").write_bytes(rel_other)
 
         archive = self.tmp / "all-three.tar"
         MOD["backup_software_content"](src, archive, version_artifacts=[ver_row], release_artifacts=rel_rows)
         with tarfile.open(archive) as tar:
             names = tar.getnames()
         self.assertIn(f"release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90", names)
-        self.assertIn(f"release-artifacts/{h_other}/0f1e2d3c4b5a69788796a5b4c3d2e1f0", names)
+        self.assertIn(f"release-artifacts/{h_other}/a1b2c3d4e5f60718293a4b5c6d7e8f90", names)
         self.assertFalse(any(".incoming-" in n for n in names))
 
         # Two-phase restore matching scripts/restore.
@@ -564,7 +560,7 @@ class RestoreHostContentTest(unittest.TestCase):
         self.assertFalse((dst / "release-artifacts").exists())
         MOD["db_verified_software_content"](archive, dst, version_artifacts=[ver_row], release_artifacts=rel_rows)
         rf1 = dst / "release-artifacts" / h_main / "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-        rf2 = dst / "release-artifacts" / h_other / "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+        rf2 = dst / "release-artifacts" / h_other / "a1b2c3d4e5f60718293a4b5c6d7e8f90"
         self.assertEqual(rf1.read_bytes(), rel_main)
         self.assertEqual(rf2.read_bytes(), rel_other)
         self.assertEqual(stat.S_IMODE(rf1.stat().st_mode), 0o400)
@@ -579,7 +575,7 @@ class RestoreHostContentTest(unittest.TestCase):
         special_prefix = "/srv/ops's-host/$hiops_release_rewrite$/测试 \"100%\" ;--/pkg"
         special_row = make_release_row(
             "main", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_main,
-            schema="env_main", storage_prefix=special_prefix,
+            storage_prefix=special_prefix,
         )
         rewrite_sql = MOD["build_release_location_rewrite_sql"]([special_row, rel_rows[1]], target_root="/host-software")
         # External values MUST NOT appear as raw literals in generated SQL script.
@@ -587,10 +583,11 @@ class RestoreHostContentTest(unittest.TestCase):
         self.assertNotIn("ops's-host", rewrite_sql)
         self.assertNotIn("测试", rewrite_sql)
         self.assertNotIn("a1b2c3d4e5f60718293a4b5c6d7e8f90", rewrite_sql)
-        self.assertNotIn("0f1e2d3c4b5a69788796a5b4c3d2e1f0", rewrite_sql)
         # Static parameterized DO block + trigger state preservation checks.
         self.assertIn("COPY _hiops_release_rewrite_chunks (seq, chunk) FROM STDIN;", rewrite_sql)
-        self.assertIn("USING rrec.new_location, rrec.id, rrec.environment_id, rrec.size_bytes, rrec.sha256, rrec.old_location;", rewrite_sql)
+        self.assertIn('a.environment_id = r."environmentId" AND a.id = r.id', rewrite_sql)
+        self.assertIn("updated_rows <> jsonb_array_length(payload_json)", rewrite_sql)
+        self.assertNotIn("EXECUTE", rewrite_sql)
         self.assertIn("orig_tgenabled NOT IN ('O', 'A', 'R')", rewrite_sql)
         self.assertIn("ENABLE TRIGGER immutable_release_software_artifacts", rewrite_sql)
         self.assertIn("ENABLE ALWAYS TRIGGER immutable_release_software_artifacts", rewrite_sql)
@@ -602,7 +599,7 @@ class RestoreHostContentTest(unittest.TestCase):
         chunks = [line.split("\t", 1)[1] for line in copy_body.splitlines()]
         decoded = json.loads(base64.b64decode("".join(chunks)).decode("utf-8"))
         self.assertEqual(len(decoded), 1)
-        self.assertEqual(decoded[0]["schema"], "env_main")
+        self.assertEqual(decoded[0]["environmentId"], "main")
         self.assertEqual(decoded[0]["id"], "a1b2c3d4e5f60718293a4b5c6d7e8f90")
         self.assertEqual(decoded[0]["oldLocation"], f"{special_prefix}/release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90")
         self.assertEqual(decoded[0]["newLocation"], f"/host-software/release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90")
@@ -698,9 +695,9 @@ class RestoreHostContentTest(unittest.TestCase):
             MOD["environment_packages"](sym_rel_tar, dst_sym)
         self.assertFalse(os.path.lexists(dst_sym))
 
-        # DB row ownership mismatch (storageEnvId != environmentId), hasBody=True, or storageLocation escape / non-canonical rejected.
+        # DB row environment conflicts with its storage path, hasBody=True, or storageLocation escape / non-canonical rejected.
         for bad_row in (
-            make_release_row("main", aid, rel_data, storage_env_id="other"),
+            {**make_release_row("main", aid, rel_data), "environmentId": "other"},
             make_release_row("main", aid, rel_data, has_body=True),
             make_release_row("main", aid, rel_data, storage_override=f"/host-software/release-artifacts/{h_other}/{aid}"),
             make_release_row("main", aid, rel_data, storage_override="/etc/passwd"),

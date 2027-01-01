@@ -27,7 +27,8 @@ export function sourceName(item?: StackParameterItem) {
 type Rows = ReturnType<typeof stackValues>['rows']
 export function displayRows(rows: Rows, preview?: Preview): Rows {
   return rows.map((row) => {
-    if (row.override) return row
+    if (row.override === '') return { ...row, resolved: undefined, missing: true, invalid: true }
+    if (row.override !== undefined) return row
     const item = preview?.items.get(row.param.key)
     return {
       ...row,

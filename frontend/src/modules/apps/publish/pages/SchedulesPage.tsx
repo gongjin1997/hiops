@@ -1,4 +1,5 @@
 // 修改计划会建立新的任务，触发记录仍归原来的计划。
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import type { ScheduleListItem, WorkflowRevisionOption } from '@/api/schema'
 import { useRevisionOptions, useWorkflowRevision } from '../revisions'
@@ -44,7 +45,7 @@ import {
   type ScheduleFormValues,
 } from '../schedule'
 import { useQueryClient } from '@tanstack/react-query'
-import { current as sameActor, type Session } from '../flowProjects/lookup'
+import { current as sameActor, type Session } from '../workflowSession'
 import {
   effective,
   receipt,
@@ -53,7 +54,7 @@ import {
   schedulable,
   type Bindings,
 } from '../deploySteps/model'
-import { ScheduleBindings, useBindingScope } from '../deploySteps/ScheduleBindings'
+import { StepBindings, useBindingScope } from '../deploySteps/StepBindings'
 import D from '../deploySteps/messages.json'
 import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
 import {
@@ -105,6 +106,7 @@ function EnvironmentSchedules({
   session?: Session
   readScope: string
 }) {
+  const panelHeader = useSectionPanel(env, 'apps.workflows', 'schedules')
   const queryClient = useQueryClient()
   const perms = usePermissions(env)
   const user = useMe().data?.user
@@ -374,6 +376,7 @@ function EnvironmentSchedules({
       <DataTable<ScheduleListItem>
         flexMinWidth={132}
         id="deploy.schedules"
+        panel={panelHeader}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: S.search },
           filtered: list.filtered,
@@ -687,7 +690,7 @@ function ScheduleDrawer({
               labels={labels}
               placeholder={msg.release.workflows.searchRevision}
               itemLabel={(t) => S.fixedRevision(t.name, t.revision)}
-              itemDisabled={(t) => (t.hasDeliveryPlan ? S.noDeliveryPlans : undefined)}
+              itemDisabled={(t) => (t.waitsForAcceptance ? S.manualProjectRequired : undefined)}
               emptyHint={
                 <>
                   {S.templateMissing}
@@ -795,7 +798,7 @@ function ScheduleDrawer({
             />
           </Form.Item>
           {selected && (
-            <ScheduleBindings
+            <StepBindings
               session={session}
               template={selected}
               busy={create.isPending}

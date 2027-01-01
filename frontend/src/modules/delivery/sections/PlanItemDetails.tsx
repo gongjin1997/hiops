@@ -1,5 +1,7 @@
 import { msg } from '@/i18n'
-import type { PlanRow } from '../util'
+import { formatTarget } from '@/lib/format'
+import type { PlanItem } from '../api'
+import { tierLabel, type PlanRow } from '../util'
 import M from './planItemMessages.json'
 import L from '../planMessages.json'
 import { resourceSummary } from '../specFields'
@@ -17,18 +19,19 @@ const valueOf = (v?: string) => (typeof v === 'string' ? v.trim() : '')
 const missing = (applicable = true) => (
   <span className="text-muted-foreground">{applicable ? M.unknown : M.notApplicable}</span>
 )
-const identity = (row: PlanRow) =>
-  [row.seq, row.serviceName, row.target].filter(Boolean).join(' · ')
+type Snapshot = PlanItem & { target?: string }
+const identity = (row: Snapshot) =>
+  [row.seq, row.serviceName, row.target ?? formatTarget(row, row.serviceName)]
+    .filter(Boolean)
+    .join(' · ')
 
 // 只取当前计划行的快照。历史计划不能用当前模板、产品版本或总计划摘要补值。
-function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[] }) {
+export function PlanItemDetails({ row, extra = [] }: { row: Snapshot; extra?: DescItem[] }) {
   const template = valueOf(row.templateVersion)
   const artifact = valueOf(row.artifactDigest)
   const render = valueOf(row.renderDigest)
-  const container = row.targetKind === 'container' || row.deployMode === 'container'
-  const nonContainer = !container && ['host', 'database', 'external'].includes(row.targetKind)
-  const usesTemplate =
-    !!valueOf(row.templateRef) || !['container', 'release', 'none'].includes(row.deployMode)
+  const container = row.targetKind === 'container'
+  const ref = valueOf(row.templateRef)
 
   return (
     <div role="group" aria-label={M.detail + ' · ' + identity(row)}>
@@ -38,18 +41,25 @@ function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[]
             label: M.sequence,
             value: (
               <Digits>
-                {row.seq} · {row.tier}
+                {row.seq} · {tierLabel(row.tier)}
               </Digits>
             ),
           },
-          { label: M.template, value: template ? <Mono>{template}</Mono> : missing(usesTemplate) },
+          row.paramSnapshotId
+            ? {
+                label: msg.delivery.detail.facts.paramSnapshot,
+                value: <CopyText value={row.paramSnapshotId} />,
+              }
+            : false,
+          ref ? { label: M.templateRef, value: <Mono>{ref}</Mono> } : false,
+          { label: M.template, value: template ? <Mono>{template}</Mono> : missing(!!ref) },
           {
             label: msg.delivery.precheck.planCols.artifact,
             value: artifact ? <CopyText value={artifact} /> : missing(),
           },
           {
             label: M.renderDigest,
-            value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
+            value: !container ? missing(false) : render ? <CopyText value={render} /> : missing(),
           },
           { label: L.productVersion, value: row.toVersion || missing() },
           { label: L.snapshotReplicas, value: row.replicas || missing() },

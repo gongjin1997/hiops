@@ -1,8 +1,10 @@
 import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 import { type Key, useState } from 'react'
 import { msg } from '@/i18n'
+import { formatTarget } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
+import { deploymentRecordHref } from '@/lib/executions/links'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
@@ -72,6 +74,10 @@ function Evidence({
           },
           { label: C.instanceCols.version, value: <Digits>{entry.version || blank}</Digits> },
           {
+            label: C.instanceCols.previousVersion,
+            value: <Digits>{entry.previousVersion || blank}</Digits>,
+          },
+          {
             label: C.instanceCols.template,
             value: <Digits>{entry.templateVersion || entry.templateRef || blank}</Digits>,
           },
@@ -91,40 +97,36 @@ function Evidence({
           },
         ]}
       />
-      {entry.targetKind === 'host' && (
+      {entry.targetKind === 'host' && i && (
         <>
-          <SectionTitle hint={i ? C.installHint : C.emptyInstallation}>
-            {C.installEvidence}
-          </SectionTitle>
-          {i && (
-            <DescriptionList
-              columns={2}
-              items={[
-                { label: C.application, value: i.application },
-                {
-                  label: C.package,
-                  value: canDeploy ? (
-                    <NameLink to={envHref(env, `apps/records/releases/${enc(i.releaseId)}`)}>
-                      {i.artifactName} {i.artifactVersion}
-                    </NameLink>
-                  ) : (
-                    <Digits>
-                      {i.artifactName} {i.artifactVersion}
-                    </Digits>
-                  ),
-                },
-                { label: C.installationTime, value: <Time value={i.installedAt} /> },
-                { label: C.instanceCols.artifact, value: <CopyText value={i.artifactSha256} /> },
-                {
-                  label: C.configRevision,
-                  value: (
-                    <ConfigRevisionLink env={env} id={i.configVersionId} canRead={canReadConfig} />
-                  ),
-                },
-                { label: C.configDigest, value: <CopyText value={i.configSha256} /> },
-              ]}
-            />
-          )}
+          <SectionTitle hint={C.installHint}>{C.installEvidence}</SectionTitle>
+          <DescriptionList
+            columns={2}
+            items={[
+              { label: C.application, value: i.application },
+              {
+                label: C.package,
+                value: canDeploy ? (
+                  <NameLink to={deploymentRecordHref(env, 'release', i.releaseId)}>
+                    {i.artifactName} {i.artifactVersion}
+                  </NameLink>
+                ) : (
+                  <Digits>
+                    {i.artifactName} {i.artifactVersion}
+                  </Digits>
+                ),
+              },
+              { label: C.installationTime, value: <Time value={i.installedAt} /> },
+              { label: C.instanceCols.artifact, value: <CopyText value={i.artifactSha256} /> },
+              {
+                label: C.configRevision,
+                value: (
+                  <ConfigRevisionLink env={env} id={i.configVersionId} canRead={canReadConfig} />
+                ),
+              },
+              { label: C.configDigest, value: <CopyText value={i.configSha256} /> },
+            ]}
+          />
         </>
       )}
     </>
@@ -181,9 +183,9 @@ export function InventoryDrawer({
   const source = (e: InventoryExternalEvent) => {
     const text = labelOf(C.externalSource, e.sourceKind, 'delivery.externalSource')
     let path = ''
-    if (e.stackId && canDeploy) path = `apps/records/stacks/${enc(e.stackId)}`
+    if (e.stackId && canDeploy) path = deploymentRecordHref(env, 'stack', e.stackId)
     else if (e.sourceKind === 'release' && e.runId && canDeploy)
-      path = `apps/records/releases/${enc(e.runId)}`
+      path = deploymentRecordHref(env, 'release', e.runId)
     else if (
       (e.sourceKind === 'ops_job' ||
         e.sourceKind === 'deploy_stack' ||
@@ -191,8 +193,8 @@ export function InventoryDrawer({
       e.runId &&
       perms.has('ops.record:read')
     )
-      path = `ops/runs/${enc(e.runId)}`
-    return path ? <NameLink to={envHref(env, path)}>{text}</NameLink> : text
+      path = envHref(env, `ops/runs/${enc(e.runId)}`)
+    return path ? <NameLink to={path}>{text}</NameLink> : text
   }
   const columns: Column<InventoryExternalEvent>[] = [
     { key: 'src', title: C.eventSource, width: 108, render: (_, r) => source(r) },
@@ -231,7 +233,7 @@ export function InventoryDrawer({
       open
       readOnly
       size={960}
-      title={C.instanceTitle(entry.serviceName, entry.targetKey)}
+      title={C.instanceTitle(entry.serviceName, formatTarget(entry, entry.serviceName))}
       onClose={close}
       onSubmit={close}
     >

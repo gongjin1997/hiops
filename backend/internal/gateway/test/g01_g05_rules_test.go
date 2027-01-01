@@ -22,7 +22,7 @@ import (
 func TestGatewayRulesManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, hostPort := newLoopbackHTTPSUpstream(t)
-	db := h.EnvDB()
+	db := h.DB
 	rulesPath := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
 	routersPath := "/api/v1/environments/" + h.EnvID + "/gateway/routers"
 	upstreamsPath := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
@@ -334,7 +334,7 @@ func TestGatewayRulesManagementPG16(t *testing.T) {
 func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
-	db := h.EnvDB()
+	db := h.DB
 	rulesPath := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
 	upstreamsPath := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
 
@@ -579,7 +579,7 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 	}
 
 	// Verify envA's rule remained completely untouched.
-	db := h.EnvDB()
+	db := h.DB
 	var countA, revA int
 	var nameA string
 	var needAuthA bool

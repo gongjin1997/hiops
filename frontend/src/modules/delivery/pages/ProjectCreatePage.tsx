@@ -1,13 +1,16 @@
 // 新建交付工程（页面设计「新建工程」，整页表单模式）：选择场景、目标产品版本与工程信息，创建后进入步骤工作台。
 // 两栏（D25）：右边摘要栏写这个场景会经过哪些步骤、选中的版本里有什么（服务分层、制品、参数、签名）。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useVersionImport } from '../sections/useVersionImport'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
-import type { CreateProjectRequest } from '@/api/schema'
+import { VersionField } from '../sections/VersionField'
+import type { CreateProjectRequest, ProductVersionListItem } from '@/api/schema'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
+import { manifestInvalidations } from '@/domain/Manifests/requests'
 import { enc } from '@/lib/request/client'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
@@ -15,26 +18,27 @@ import {
   useScenarios,
   type ScenarioDef,
   deliveryKeys,
-  useEnvVersions,
+  useVersionPage,
   useLiveProducts,
   useProductVersion,
 } from '../api'
-import { tierOrder } from '../util'
+import { groupByTier, tierLabel } from '../util'
 import {
   AsideSection,
   Button,
   DescriptionList,
   ErrorState,
+  PageLoading,
   Form,
   FormPage,
   Input,
   NumberedSteps,
+  Notice,
+  Loading,
   OptionCards,
-  PageLoading,
   Select,
   StatusDot,
   Textarea,
-  TextLink,
 } from '@/kit'
 
 const D = msg.delivery
@@ -48,13 +52,11 @@ type CreateFormValues = Pick<
 export function ProjectCreatePage() {
   const env = useRequiredEnvId()
   usePageCrumbs([{ label: D.list.newProject }])
-  const scenarios = useScenarios(env)
-  // 从产品版本点过来时已经选好版本；停用了或者没有了就让人重新选
   const [search] = useSearchParams()
-  const wanted = search.get('versionId')
-  const versions = useEnvVersions(env, !!wanted)
-  const version = versions.data?.find((v) => v.id === wanted && !v.disabledAt)
-  if (scenarios.isLoading || versions.isLoading) return <PageLoading />
+  const initialVersion = search.get('versionId') || undefined
+  const initialServices = [...new Set(search.getAll('service'))]
+  const scenarios = useScenarios(env)
+  if (scenarios.isLoading) return <PageLoading />
   if (scenarios.error || !scenarios.data?.length)
     return (
       <ErrorState
@@ -64,11 +66,11 @@ export function ProjectCreatePage() {
     )
   return (
     <CreateForm
-      key={env}
+      key={JSON.stringify([env, initialVersion, initialServices])}
       env={env}
+      initialVersion={initialVersion}
+      initialServices={initialServices}
       scenarios={scenarios.data}
-      targetVersionId={version?.id}
-      services={search.getAll('service')}
     />
   )
 }
@@ -76,64 +78,90 @@ export function ProjectCreatePage() {
 function CreateForm({
   env,
   scenarios,
-  targetVersionId,
-  services,
+  initialVersion,
+  initialServices,
 }: {
   env: string
   scenarios: ScenarioDef[]
-  targetVersionId?: string
-  /** 只部署这几个服务；空的是全部 */
-  services: string[]
+  initialVersion?: string
+  initialServices: string[]
 }) {
   const navigate = useNavigate()
   const [form] = Form.useForm<CreateFormValues>()
   const [code, setCode] = useState<string>('deploy')
   const scenario = scenarios.find((entry) => entry.code === code)
   const needsVersion = !!scenario?.requiresVersion
-  const versions = useEnvVersions(env, needsVersion)
+  const watchedVersion = Form.useWatch('targetVersionId', form)
+  const targetId = needsVersion
+    ? watchedVersion || (code === 'deploy' ? initialVersion : undefined)
+    : undefined
+  const versions = useVersionPage(env, '', '', { enabled: needsVersion, versionId: targetId })
   const products = useLiveProducts(env, !!scenario && !needsVersion)
   const options = needsVersion ? versions : products
   const failed = options.error && options
-  const loading = options.isLoading
   const live = products.data ?? []
-  const versionOptions = (versions.data ?? [])
-    .filter((v) => !v.disabledAt)
-    .map((v) => ({
-      value: v.id,
-      label: `${v.product} · ${v.version} (${v.signedVerified ? C.signed : C.unsigned})`,
-      disabled: code === 'upgrade' && !v.upgradeAllowed,
-      meta: v,
-    }))
-  const versionById = new Map(versionOptions.map((option) => [option.value, option]))
-  const selected = versionById.get(Form.useWatch('targetVersionId', form) ?? '')
-  // 范围是按带过来的那个版本定的，换了版本就不再适用
-  const [scope, setScope] = useState(services)
-  const only = needsVersion && selected?.value === targetVersionId ? scope : []
-  const picked = useProductVersion(
-    needsVersion && !versions.error && !selected?.disabled ? selected?.value : undefined,
-  )
-  const tierCounts = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const sv of picked.data?.services ?? []) m.set(sv.tier, (m.get(sv.tier) ?? 0) + 1)
-    return [...m.entries()].sort(([a], [b]) => tierOrder(a) - tierOrder(b))
-  }, [picked.data])
+  const selected = versions.data?.items.find((v) => v.id === targetId)
+  const unavailable = (v: ProductVersionListItem) =>
+    v.disabledAt
+      ? C.unavailable
+      : code === 'upgrade' && !v.upgradeAllowed
+        ? C.cannotUpgrade
+        : undefined
+  const blocked =
+    targetId && versions.isSuccess ? (selected ? unavailable(selected) : C.unavailable) : undefined
+  const picked = useProductVersion(!versions.error && !blocked ? selected?.id : undefined)
+  const details = picked.data
+  const [scope, setScope] = useState(initialServices)
+  const only = code === 'deploy' && initialVersion && initialVersion === selected?.id ? scope : []
+  const invalidScope =
+    !!details && only.some((name) => !details.services?.some((s) => s.name === name))
+  const mismatch =
+    !!selected &&
+    !!details &&
+    (details.id !== selected.id ||
+      details.product !== selected.product ||
+      details.version !== selected.version ||
+      details.manifestSha256 !== selected.manifestSha256 ||
+      !!details.disabledAt)
+  const loading = options.isLoading || (!!selected && !blocked && picked.isLoading)
+  const invalid = needsVersion && (!!blocked || !!picked.error || mismatch || invalidScope)
+  const manualName = useRef(false)
+  const [startedAt] = useState(() => formatTime(new Date()))
+  const product = Form.useWatch('product', form)
+  const target = needsVersion
+    ? selected && !invalid
+      ? `${selected.product} · ${selected.version}`
+      : ''
+    : product
+  useEffect(() => {
+    if (!manualName.current && !failed) {
+      const name =
+        target && scenario
+          ? C.suggestedName([...target].slice(0, 102).join(''), scenario.label, startedAt)
+          : ''
+      form.setFieldValue('name', name)
+    }
+  }, [form, target, scenario, startedAt, failed])
+  const tierCounts = useMemo(() => groupByTier(picked.data?.services ?? []), [picked.data])
 
   const create = useAction((body: CreateProjectRequest) => createProject(env, body), {
-    invalidate: [deliveryKeys.projects(env)],
+    invalidate: [deliveryKeys.projects(env), ...manifestInvalidations(env)],
     success: C.created,
     form,
   })
 
+  const importer = useVersionImport(env, {
+    inline: true,
+    disabled: create.isPending,
+    onImported: (id) => {
+      setScope([])
+      form.setFieldValue('targetVersionId', id)
+    },
+  })
   const submit = (values: CreateFormValues) => {
-    if (!scenario || failed || loading || create.isPending) return
-    const choice = versionById.get(values.targetVersionId ?? '')
-    if (needsVersion && (!choice || choice.disabled)) {
-      form.setFields([
-        {
-          name: 'targetVersionId',
-          errors: [choice?.disabled ? C.cannotUpgrade : C.versionRequired],
-        },
-      ])
+    if (!scenario || failed || loading || invalid || create.isPending) return
+    if (needsVersion && (!selected || !details || selected.id !== values.targetVersionId)) {
+      form.setFields([{ name: 'targetVersionId', errors: [C.versionRequired] }])
       return
     }
     if (!needsVersion && !live.includes(values.product ?? '')) {
@@ -145,8 +173,8 @@ function CreateForm({
         name: values.name.trim(),
         scenario: scenario.code,
         description: values.description?.trim(),
-        ...(needsVersion ? { targetVersionId: choice?.value } : { product: values.product }),
         ...(only.length > 0 && { selectedServices: only }),
+        ...(needsVersion ? { targetVersionId: selected?.id } : { product: values.product }),
       },
       { onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)) },
     )
@@ -160,7 +188,7 @@ function CreateForm({
             {msg.common.cancel}
           </Button>
           <Button
-            disabled={!scenario || !!failed || loading}
+            disabled={!scenario || !!failed || loading || invalid}
             loading={create.isPending}
             onClick={() => form.submit()}
           >
@@ -180,11 +208,16 @@ function CreateForm({
                   stage.description,
               }))}
             />
-            <span className="text-13 text-muted-foreground">{C.flowNote}</span>
           </AsideSection>
           {needsVersion ? (
             <AsideSection title={C.versionTitle}>
-              {picked.data ? (
+              {picked.isLoading && !!selected && !blocked ? (
+                <Loading />
+              ) : picked.error ? (
+                <ErrorState compact error={picked.error} onRetry={() => void picked.refetch()} />
+              ) : mismatch ? (
+                <Notice type="warning">{D.catalog.versionChanged}</Notice>
+              ) : picked.data && selected && !blocked ? (
                 <DescriptionList
                   columns={2}
                   items={[
@@ -198,11 +231,18 @@ function CreateForm({
                         </StatusDot>
                       ),
                     },
-                    { label: C.versionFacts.importedAt, value: formatTime(picked.data.createdAt) },
+                    {
+                      label: C.versionFacts.importedAt,
+                      value: formatTime(picked.data.createdAt),
+                    },
                     {
                       label: C.versionFacts.services,
                       value: tierCounts.length
-                        ? tierCounts.map(([t, n]) => C.tierCount(t, n)).join(msg.common.listSep)
+                        ? tierCounts
+                            .map(([tier, services]) =>
+                              C.tierCount(tierLabel(tier), services.length),
+                            )
+                            .join(msg.common.listSep)
                         : msg.common.empty,
                       span: 'all',
                     },
@@ -232,7 +272,12 @@ function CreateForm({
     >
       <Form
         form={form}
-        initialValues={{ targetVersionId }}
+        initialValues={{ targetVersionId: initialVersion }}
+        onValuesChange={(changed) => {
+          if ('name' in changed) manualName.current = true
+          if ('targetVersionId' in changed && changed.targetVersionId !== initialVersion)
+            setScope([])
+        }}
         onFinish={submit}
         disabled={create.isPending}
       >
@@ -248,7 +293,11 @@ function CreateForm({
             }))}
             value={code}
             onChange={(next) => {
-              form.resetFields(['product', 'targetVersionId'])
+              form.setFieldsValue({
+                product: undefined,
+                targetVersionId: next === 'deploy' ? initialVersion : undefined,
+              })
+              if (next !== code) setScope([])
               setCode(next)
             }}
           />
@@ -258,7 +307,7 @@ function CreateForm({
           name="name"
           label={C.name}
           rules={[
-            { required: true, message: C.nameRequired },
+            { required: true, whitespace: true, message: C.nameRequired },
             { max: 256, message: C.nameTooLong },
           ]}
         >
@@ -274,35 +323,26 @@ function CreateForm({
             rules={[{ required: true, message: C.versionRequired }]}
             extra={
               <>
-                {C.versionHelp}{' '}
-                <TextLink to={envHref(env, 'delivery/versions')}>{C.importVersion}</TextLink>
+                {blocked && <Notice type="warning">{blocked}</Notice>}
+                {importer.button ? (
+                  <>
+                    {C.versionHelp} {importer.button}
+                  </>
+                ) : (
+                  C.askAdmin
+                )}
               </>
             }
           >
-            <Select
-              searchable
+            <VersionField
+              env={env}
+              aria-label={C.version}
               placeholder={C.versionPlaceholder}
-              loading={loading}
-              emptyText={C.noVersions}
-              options={versionOptions}
-              renderOption={(opt) => {
-                const item = versionById.get(opt.value)
-                if (!item) return opt.label
-                return (
-                  <div>
-                    <div className="font-semibold">
-                      {item.meta.product} · {item.meta.version}
-                    </div>
-                    <div className="text-13 text-muted-foreground">
-                      <StatusDot tone={item.meta.signedVerified ? 'success' : 'neutral'}>
-                        {item.meta.signedVerified ? C.signed : C.unsigned}
-                      </StatusDot>{' '}
-                      · {C.importedAt(formatTime(item.meta.createdAt))}
-                      {item.disabled && ` · ${C.cannotUpgrade}`}
-                    </div>
-                  </div>
-                )
-              }}
+              loading={versions.isLoading}
+              emptyHint={C.noVersions}
+              first={!targetId ? versions.data : undefined}
+              current={selected}
+              itemDisabled={unavailable}
             />
           </Form.Item>
         ) : (
@@ -322,7 +362,7 @@ function CreateForm({
         {only.length > 0 && (
           <Form.Item label={C.scope}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {C.scopeOnly(only)}
+              {invalidScope ? <Notice type="warning">{C.scopeInvalid}</Notice> : C.scopeOnly(only)}
               <Button variant="outline" size="sm" onClick={() => setScope([])}>
                 {C.scopeAll}
               </Button>
@@ -338,6 +378,7 @@ function CreateForm({
           <Textarea rows={3} />
         </Form.Item>
       </Form>
+      {needsVersion && importer.dialog}
     </FormPage>
   )
 }

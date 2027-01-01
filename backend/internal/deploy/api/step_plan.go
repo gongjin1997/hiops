@@ -1,23 +1,19 @@
 package api
 
 import (
-	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/agentproto"
 	"maps"
 	"net/http"
-	"slices"
 	"strings"
 
-	"hiops/internal/deploy/api/sqlfiles"
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -35,6 +31,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	}
 	fillStepKeys(steps)
 	c.ctx = r.Context()
+	c.db = s.DB
 	known := map[string]bool{}
 	for _, d := range s.ExecutionService.Registry.List() {
 		known[d.Type] = listedStep(d)
@@ -42,7 +39,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	var fields httpx.FieldErrors
 	env := r.PathValue("environment")
 	c.env = env
-	var databases map[string]bool
+	var databases dbconn.Revisions
 	seenKeys := make(map[string]bool, len(steps))
 	for i := range steps {
 		st := &steps[i]
@@ -77,26 +74,21 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		case execution.APICallType:
 			s.prepareAPI(r, e, c, "")
 		case "sqlTool":
+			cfg := c.databaseInput(e)
+			if cfg == nil {
+				continue
+			}
 			if databases == nil {
-				databases, err = databaseNames(c.ctx, s.DB, env)
+				databases, err = dbconn.Catalog(c.ctx, s.DB, env)
 				if err != nil {
 					return nil, err
 				}
 			}
-			if st.checkSQLShape(st.Config, e) {
-				raw, _ := json.Marshal(st.Config)
-				prefix := e.path + ".config"
-				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
-			}
+			raw, _ := json.Marshal(cfg)
+			checkDatabaseStep(&fields, e.path+".config", e.label, raw, databases)
 		case "script", "sendFile":
 			if st.Disable {
 				continue
-			}
-			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
-				c.db, err = s.OpenEnvDB(c.ctx, env)
-				if err != nil {
-					return nil, err
-				}
 			}
 			_, err = c.hostInput(e)
 			if err != nil {
@@ -114,7 +106,41 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	return append(fields.List(), extra...), err
 }
 
-func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
+// databaseInput 只在部署前展开连接名。模板仍保存引用，凭据始终留在环境中。
+func (c stepContext) databaseInput(e stepErrors) map[string]any {
+	st := e.st
+	if !st.checkSQLShape(e) {
+		return nil
+	}
+	name, _ := st.Config["connectionRef"].(string)
+	ref := contract.ParamReference.FindStringSubmatch(name)
+	if ref == nil {
+		if st.Config == nil {
+			return map[string]any{}
+		}
+		return st.Config
+	}
+	key := ref[1]
+	value, ok := c.scalarParam(key)
+	if !ok || !c.component && c.definitions[key].Type != contract.ParamTypeString {
+		e.config("connectionRef", "请引用已声明并有值的非敏感文本参数")
+		return nil
+	}
+	if !c.run {
+		// 保存草稿时尚未选择目标连接，文件、正文和版本也要检查。
+		var script step.DatabaseScript
+		if e.decode(&script) {
+			script.CheckSource(e.config)
+		}
+		return nil
+	}
+	cfg := maps.Clone(st.Config)
+	cfg["connectionRef"] = value
+	return cfg
+}
+
+func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
+	cfg := st.Config
 	// Validate scalar types here for precise field locations.
 	for _, f := range stepFields(st.Type) {
 		v, ok := cfg[f.Key]
@@ -160,98 +186,11 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 			}
 		}
 	}
-	if path, _ := cfg["kittingFile"].(string); path != "" && !sqlfiles.ValidKittingPath(path) {
-		e.config("kittingFile", "请选择齐套目录中的相对 SQL 路径")
-		return false
-	}
 	return true
 }
 
-func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
-	cfg := maps.Clone(src)
-	if cfg == nil {
-		cfg = map[string]any{}
-	}
-	if rawRef, ok := cfg["connectionRef"].(string); ok {
-		if m := contract.ParamReference.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
-			key := m[1]
-			def := c.definitions[key]
-			if def.Sensitive {
-				e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
-				return nil, false
-			}
-			if def.Type != contract.ParamTypeString {
-				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
-				return nil, false
-			}
-			cfg["connectionRef"] = strings.TrimSpace(c.values[key])
-		}
-	}
-	return cfg, true
-}
-
-type boundVersionSQL struct {
-	VersionID string `json:"versionId"`
-	SQLFile   string `json:"sqlFile"`
-	SHA256    string `json:"sha256"`
-}
-
-func loadVersionSQLDigest(ctx context.Context, controlDB *sql.DB, versionID, sqlFile string) (string, string, error) {
-	if controlDB == nil || strings.TrimSpace(versionID) == "" || strings.TrimSpace(sqlFile) == "" {
-		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
-	}
-	rows, err := controlDB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
-FROM delivery_version_files f
-JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready'
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($2, '/')
-LIMIT 2`, versionID, sqlFile)
-	if err != nil {
-		return "", "", err
-	}
-	defer rows.Close()
-	var storedSHA, content string
-	count := 0
-	for rows.Next() {
-		count++
-		if count > 1 {
-			return "", "来源产品版本中存在多个同名 SQL 文件，无法唯一确定", nil
-		}
-		if err := rows.Scan(&storedSHA, &content); err != nil {
-			return "", "", err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", "", err
-	}
-	if count != 1 {
-		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
-	}
-	sum := sha256.Sum256([]byte(content))
-	actual := hex.EncodeToString(sum[:])
-	if actual != storedSHA {
-		return "", "来源产品版本 SQL 文件摘要校验失败", nil
-	}
-	return actual, "", nil
-}
-
-func (c stepContext) verifyVersionSQLFile(e stepErrors, cfg map[string]any) {
-	sqlFile, _ := cfg["sqlFile"].(string)
-	if strings.TrimSpace(sqlFile) == "" || c.sourceVersionID == "" || c.controlDB == nil {
-		return
-	}
-	_, msg, err := loadVersionSQLDigest(c.ctx, c.controlDB, c.sourceVersionID, sqlFile)
-	if err != nil {
-		e.config("sqlFile", "无法核实来源产品版本中的已登记 SQL 文件")
-		return
-	}
-	if msg != "" {
-		e.config("sqlFile", msg)
-	}
-}
-
 func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
-	var out map[string]any
+	var out any
 	var err error
 	if e.st.Type == "script" {
 		out, err = c.script(e)
@@ -273,38 +212,12 @@ func fillStepKeys(steps []TemplateStep) {
 	}
 }
 
-// OpenEnds lists the steps no other step in specs depends on, in order: what a
-// later group member has to wait for.
-func OpenEnds(specs []execution.StepSpec) []string {
-	used := map[string]bool{}
-	for _, sp := range specs {
-		for _, d := range sp.DependsOn {
-			used[d] = true
-		}
-	}
-	var out []string
-	for _, sp := range specs {
-		if !used[sp.Key] {
-			out = append(out, sp.Key)
-		}
-	}
-	return out
-}
-
-// specs projects both stack and group members into the same execution input.
-// Disabled steps stay in the template. Explicit dependents inherit their
-// predecessors; a step without explicit dependencies waits for every open end
-// so far, so after parallel branches it waits for all of them (P-05), and in a
-// plain chain that is simply the previous enabled step.
-func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+// specs 将普通模板和组合中的每个模板转换成执行步骤。
+func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, graph *contract.StepGraph) ([]execution.StepSpec, error) {
 	// Templates that came with a product version are not checked when they are saved.
 	seenKeys := make(map[string]bool, len(tpl.Steps))
 	c.env = a.envID
-	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
-	depsByKey := map[string][]string{}
-	// tails holds the steps no later step depends on yet, in template order.
-	tails := append([]string(nil), base...)
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		e := atStep(fields, st, member, i)
@@ -316,57 +229,24 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			continue
 		}
 		e.common()
-		deps := append([]string(nil), tails...)
-		if len(st.DependsOn) > 0 {
-			deps = nil
-			seen := map[string]bool{}
-			for _, ref := range st.DependsOn {
-				for _, k := range depsByKey[ref] {
-					if !seen[k] {
-						deps = append(deps, k)
-						seen[k] = true
-					}
-				}
-			}
-		}
+		sk := prefix + st.Key
+		deps := graph.Add(st.Key, sk, st.DependsOn, st.Disable)
 		if st.Disable {
-			depsByKey[st.Key] = deps
 			continue
 		}
-		if st.Type == "sendFile" && c.sourceVersionID != "" {
-			e.config("repositoryFileId", "仓库文件仅适用于本环境的普通模板")
-			continue
-		}
-		var raw json.RawMessage
-		var err error
 		typ := st.Type
+		cfg := st.Config
 		if typ == "sqlTool" {
-			cfg := st.Config
-			if c.sourceVersionID != "" {
-				resolved, ok := c.resolveVersionSQLConfig(e, cfg)
-				if !ok {
-					continue
-				}
-				cfg = resolved
-			}
-			raw, err = json.Marshal(cfg)
-			if err != nil {
-				return nil, err
-			}
-			if !st.checkSQLShape(cfg, e) {
+			cfg = c.databaseInput(e)
+			if cfg == nil {
 				continue
 			}
-			a.checkStep(fields, member, i, typ, raw)
-			if c.sourceVersionID != "" {
-				c.verifyVersionSQLFile(e, cfg)
-			}
-		} else {
-			raw, err = json.Marshal(st.Config)
-			if err != nil {
-				return nil, err
-			}
-			a.checkStep(fields, member, i, typ, raw)
 		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		a.checkStep(fields, member, i, typ, raw)
 		switch typ {
 		case execution.APICallType:
 			raw = nil // only prepareAPISpecs can populate a sealed request
@@ -399,11 +279,8 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if member > 0 {
 			name = tpl.Name + "/" + name
 		}
-		sk := prefix + st.Key
 		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
-		tails = slices.DeleteFunc(tails, func(k string) bool { return slices.Contains(deps, k) })
-		tails = append(tails, sk)
-		depsByKey[st.Key] = []string{sk}
+
 	}
 	if len(out) == 0 && !fields.Any() {
 		key := "steps"
@@ -497,7 +374,7 @@ func (c stepContext) prepareHost(e stepErrors, tpl TemplateRecord, prefix string
 	if st.passwordRef != "" {
 		digest := stepDigest(*st)
 		p.CredentialOwner = PasswordOwner(c.env, tpl.ID, digest)
-		err := c.db.QueryRowContext(c.ctx, `SELECT sealed FROM deploy_template_passwords WHERE id=$1 AND template_id=$2 AND step_digest=$3`, st.passwordRef, tpl.ID, digest).Scan(&p.Password)
+		err := c.db.QueryRowContext(c.ctx, `SELECT sealed FROM deploy_template_passwords WHERE environment_id=$1 AND id=$2 AND template_id=$3 AND step_digest=$4`, c.env, st.passwordRef, tpl.ID, digest).Scan(&p.Password)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}

@@ -108,7 +108,11 @@ func TestD27ValidationPostgres(t *testing.T) {
 		}
 		f.api("", "PUT", path, doc{"steps": []any{st}, "baseVersion": "v1", "expectedRevision": saved["revision"]}, 422)
 	}
-	f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": saved}, 422)
+	preview := f.api("", "POST", "templates/preview", f.api("", "GET", path+"/export", nil, 200), 200)
+	if preview["issues"] == nil {
+		t.Fatal("must re-enter account password")
+	}
+	f.api("", "POST", "templates", preview["template"], 422)
 	f.api("", "PUT", path, doc{"steps": saved["steps"], "baseVersion": "v1", "expectedRevision": "stale"}, 409)
 	if f.api("", "GET", path, nil, 200)["revision"] != saved["revision"] {
 		t.Fatal("failed edit changed original")
@@ -126,11 +130,12 @@ func TestD27ParametersPostgres(t *testing.T) {
 	}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
 	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": copyStep("${dir}/a", "${dir}/b")}, 422)
-	item := f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 201)
+	preview := f.api("", "POST", "templates/preview", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 200)
+	item := f.api("", "POST", "templates", preview["template"], 201)
 	for _, p := range []string{"/srv/../demo", "relative", "${dir}", "/bad\npath"} {
 		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": p}}, 422)
 	}
-	raw, _ := json.Marshal(f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}}, 422))
+	raw, _ := json.Marshal(f.api("", "POST", "templates", doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}, 422))
 	if !strings.Contains(string(raw), "steps[0].config.fileParams[0].destPath") {
 		t.Fatalf("wrong field: %s", raw)
 	}
@@ -208,16 +213,16 @@ func TestD27ProductionPostgres(t *testing.T) {
 	f.register(list)
 	tpl := f.api("", "POST", "templates", doc{"name": "production", "version": "1", "steps": list}, 201)
 	group := f.api("", "POST", "run-groups", doc{"name": "group", "members": []doc{{"key": "app", "templateId": tpl["id"], "templateVersion": "1"}}}, 201)
-	path := "run-groups/" + group["id"].(string) + "/execute"
+	path := "stacks"
 	f.sql("UPDATE env_environments SET environment_class='production' WHERE id='main'")
 	var name string
 	if err := f.db.QueryRow("SELECT name FROM env_environments WHERE id='main'").Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 422)
-	f.api("", "POST", path, doc{"confirmEnvironment": "other"}, 422)
+	f.api("", "POST", path, doc{"templateKind": "group", "templateId": group["id"], "confirmEnvironment": "other"}, 422)
 	f.count("SELECT count(*) FROM exec_runs", 0)
-	st := f.api("", "POST", path, doc{"confirmEnvironment": name}, 202)
+	st := f.api("", "POST", path, doc{"templateKind": "group", "templateId": group["id"], "confirmEnvironment": name}, 202)
 	for _, host := range []string{"node-a", "node-b"} {
 		work := f.claim(host)
 		if work == nil {

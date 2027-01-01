@@ -14,7 +14,7 @@ func TestScriptRunsStatementByStatementPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	run := func(script string) string {
 		t.Helper()
-		message, skipped, err := step.ExecuteDatabaseScript(t.Context(), db, step.DatabaseScript{}, script)
+		message, skipped, err := step.ExecuteDatabaseScript(t.Context(), db, "lab", step.DatabaseScript{}, script)
 		if err != nil || skipped {
 			t.Fatalf("%s: %v (skipped %v)", script, err, skipped)
 		}
@@ -46,7 +46,7 @@ INSERT INTO notes SELECT plus(2), $$dollar; 'quoted'$$, "odd;name" FROM notes WH
 	}
 
 	// One failing statement takes the whole script back, and the answer names it.
-	_, _, err := step.ExecuteDatabaseScript(t.Context(), db, step.DatabaseScript{}, `DELETE FROM notes; INSERT INTO nowhere VALUES (1);`)
+	_, _, err := step.ExecuteDatabaseScript(t.Context(), db, "lab", step.DatabaseScript{}, `DELETE FROM notes; INSERT INTO nowhere VALUES (1);`)
 	if err == nil || err.Error() != "第 2 条 SQL 执行失败，已回滚" {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ INSERT INTO notes SELECT plus(2), $$dollar; 'quoted'$$, "odd;name" FROM notes WH
 	if err := db.QueryRow(`SELECT count(*) FROM notes`).Scan(&rows); err != nil || rows != 3 {
 		t.Fatal(rows, err)
 	}
-	if _, _, err := step.ExecuteDatabaseScript(t.Context(), db, step.DatabaseScript{}, "-- nothing\n;"); err == nil || err.Error() != "SQL 脚本内容为空" {
+	if _, _, err := step.ExecuteDatabaseScript(t.Context(), db, "lab", step.DatabaseScript{}, "-- nothing\n;"); err == nil || err.Error() != "SQL 脚本内容为空" {
 		t.Fatal(err)
 	}
 }
@@ -68,7 +68,7 @@ func TestScriptFileVersionPostgres(t *testing.T) {
 	config := step.DatabaseScript{SQLFile: "s3://delivery/sql/init.sql", SQLVersion: "v1"}
 	run := func() (string, bool, error) {
 		t.Helper()
-		return step.ExecuteDatabaseScript(t.Context(), db, config, body)
+		return step.ExecuteDatabaseScript(t.Context(), db, "lab", config, body)
 	}
 	config.Replace = append(config.Replace, struct {
 		Key   string `json:"key"`

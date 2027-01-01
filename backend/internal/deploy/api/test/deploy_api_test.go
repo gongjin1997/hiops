@@ -23,13 +23,13 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres verifies P5-04:
+// TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres verifies P5-04:
 //   - GET /deploy/step-types dynamically lists registered execution.StepExecutors
-//   - Version-owned templates are strictly read-only (PUT 409) and save-as creates an editable local copy
+//   - Save-as creates an independent template
 //   - Template export/import, graph, component CRUD
 //   - Run group executes as a composite Execution Kernel DAG run
 //   - Stack creates, queries logs, and supports kernel retry/cancel actions.
-func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.T) {
+func TestDeployAPIV1TemplatesSaveAsRunGroupAndStacksPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
@@ -42,28 +42,20 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		t.Fatalf("expected >=5 implemented template step types, got %d", len(stepTypes.Items))
 	}
 
-	// 2) A template of a product version is read-only; save-as makes an editable copy.
-	roTpl := sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{
-		ID: "pv-order", Name: "erp-order-tpl", Version: "1.0.0", SourceVersionID: "ver-sample-100",
+	// 2) A copy has its own revision.
+	original := sampleproduct.SaveTemplate(t, h.DB, h.EnvID, deployapi.TemplateRecord{
+		ID: "order", Name: "erp-order-tpl", Version: "1.0.0",
 		Steps: []deployapi.TemplateStep{
 			{Key: "s1", Name: "准备阶段", Type: "startStep"},
 			{Key: "s2", Name: "收尾阶段", Type: "startStep", DependsOn: []string{"s1"}},
 		},
 	})
 
-	badPut := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID, map[string]any{
-		"description": "试图原地修改版本只读模板",
-	}, nil)
-	_ = badPut.Body.Close()
-	if badPut.StatusCode != http.StatusConflict {
-		t.Fatalf("expected PUT on version-owned read-only template to return 409, got %d", badPut.StatusCode)
-	}
-
 	var localCopy deployapi.TemplateRecord
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID+"/save-as", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+original.ID+"/save-as", map[string]any{
 		"name": "erp-order-local",
 	}, http.StatusCreated, &localCopy)
-	if localCopy.ReadOnly || localCopy.SourceVersionID != "" || localCopy.ID == roTpl.ID {
+	if localCopy.ID == original.ID || localCopy.Revision == original.Revision {
 		t.Fatalf("expected editable env-local copy from save-as, got %+v", localCopy)
 	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID, map[string]any{
@@ -76,7 +68,12 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	// Export + Import + Components
 	var exported map[string]any
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID+"/export", nil, http.StatusOK, &exported)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/import", exported, http.StatusCreated, nil)
+	templateBase := configURL(h) + "/templates"
+	draft := previewTemplate(t, h, exported)
+	if draft.Name != localCopy.Name || len(draft.Steps) != 2 || draft.Version != localCopy.Version {
+		t.Fatal("definition changed")
+	}
+	h.API(http.MethodPost, templateBase, draft, http.StatusCreated, nil)
 	var comp deployapi.ComponentRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/components", map[string]any{
 		"name":     "通用预热组件",
@@ -89,15 +86,15 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	// 3) Run group composite execution on P5-15 Execution Kernel!
 	var rg deployapi.RunGroupRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups", map[string]any{
-		"name": "全链路运行组",
+		"name": "全链路组合模板",
 		"members": []map[string]any{
-			{"key": "m1", "templateId": roTpl.ID},
+			{"key": "m1", "templateId": original.ID},
 			{"key": "m2", "templateId": localCopy.ID, "dependsOn": []string{"m1"}},
 		},
 	}, http.StatusCreated, &rg)
 	var rgStack deployapi.StackRecord
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups/"+rg.ID+"/execute", map[string]any{
-		"name":        "组合运行组堆栈",
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks", map[string]any{"templateKind": "group", "templateId": rg.ID,
+		"name":        "组合组合模板堆栈",
 		"serviceName": "erp-suite",
 	}, http.StatusAccepted, &rgStack)
 	if rgStack.ExecutionRunID == "" {
@@ -193,9 +190,8 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		"PUT /environments/{environment}/deploy/templates/{id}":                {schema: "DeployTemplateUpdateRequest", required: true},
 		"POST /environments/{environment}/deploy/templates/{id}/versions":      {schema: "DeployTemplateVersionCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
-		"POST /environments/{environment}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
+		"POST /environments/{environment}/deploy/templates/preview":            {schema: "TemplateArchive", required: true},
 		"POST /environments/{environment}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
-		"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
 		"POST /environments/{environment}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "ResolutionInput", required: false},
 	}
@@ -256,12 +252,18 @@ func TestDeployBodyErrorsPostgres(t *testing.T) {
 		{"ambiguous policy", "templates", `{"name":"policy","steps":[{"type":"startStep","policy":{"retryCount":1,"retryCount":2,"TimeoutSeconds":1,"other":true}}]}`, 422, []string{"steps[0].policy.retryCount", "steps[0].policy.TimeoutSeconds", "steps[0].policy.other"}},
 		{"repeated step field", "templates", `{"name":"repeat","steps":[{"type":"startStep","name":"first","name":"second"}]}`, 422, []string{"steps[0].name"}},
 		{"repeated config entry", "templates", `{"name":"ambiguous","steps":[{"type":"sleepStep","config":{"seconds":5,"seconds":6}}]}`, 422, []string{"steps[0].config.seconds"}},
-		{"repeated version in import", "templates/import", `{"formatVersion":2,"formatVersion":1,"template":{"name":"file","steps":[{"type":"startStep"}]}}`, 422, []string{"formatVersion"}},
-		{"repeated template steps in import", "templates/import", `{"formatVersion":1,"template":{"name":"file","steps":[],"steps":[{"type":"startStep"}]}}`, 422, []string{"template.steps"}},
+		{"repeated version in import", "templates/preview", `{"formatVersion":2,"formatVersion":1,"template":{"name":"file","steps":[{"type":"startStep"}]}}`, 422, []string{"formatVersion"}},
+		{"repeated template steps in import", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[],"steps":[{"type":"startStep"}]}}`, 422, []string{"template.steps"}},
 		{"template without a name", "templates", `{"name":"  ","steps":[]}`, 422, []string{"name"}},
 		{"template not JSON", "templates", "{", 400, nil},
-		{"import without a template", "templates/import", `{"formatVersion":1}`, 422, []string{"template.name"}},
-		{"import with a wrong default", "templates/import", `{"formatVersion":1,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`, 422, []string{"parameters[0].defaultValue"}},
+		{"preview refuses template identity", "templates/preview", `{"formatVersion":1,"template":{"name":"file","id":"original","steps":[]}}`, 400, nil},
+		{"preview rejects ambiguous step", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"script","config":{"scriptId":"a","scriptId":"b"}}]}}`, 422, []string{"steps[0].config.scriptId"}},
+		{"preview requires pinned scripts", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"script","name":"run","config":{"scriptId":"original"}}]}}`, 422, []string{"steps[0].config.scriptDigest"}},
+		{"preview rejects passwords", "templates/preview", `{"formatVersion":1,"template":{"name":"file","steps":[{"type":"addUser","config":{"password":"sample"}}]}}`, 422, []string{"steps[0].config.password"}},
+		{"preview requires steps", "templates/preview", `{"formatVersion":1,"template":{"name":"file"}}`, 422, []string{"template.steps"}},
+		{"wrong file format", "templates/preview", `{"formatVersion":9,"template":{"name":"file","steps":[]}}`, 422, []string{"formatVersion"}},
+		{"import without a template", "templates/preview", `{"formatVersion":1}`, 422, []string{"template.name"}},
+		{"import with a wrong default", "templates/preview", `{"formatVersion":1,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`, 422, []string{"parameters[0].defaultValue"}},
 		{"empty run group", "run-groups", `{"name":"","members":[]}`, 422, []string{"name", "members"}},
 		{"run group not JSON", "run-groups", "{", 400, nil},
 	} {
@@ -303,7 +305,7 @@ func TestDeployStackActionErrorsPostgres(t *testing.T) {
 		{name: "retry running", action: "retry", status: "running", code: 409, want: "执行尚在运行中，不能重复重试"},
 		{name: "retry nothing", action: "retry", status: "succeeded", code: 409, want: "没有可重试的失败步骤"},
 		{name: "retry locked", action: "retry", status: "failed", prepare: "locked", code: 409, want: "holder-run-1"},
-		{name: "unknown", action: "unknown", status: "failed", code: 400, want: "不支持的堆栈操作"},
+		{name: "unknown", action: "unknown", status: "failed", code: 400, want: "不支持的执行命令"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAPIFixture(t)
@@ -320,6 +322,7 @@ func TestDeployStackActionErrorsPostgres(t *testing.T) {
 				f.exec(`ALTER TABLE exec_steps RENAME TO ` + private)
 			case "locked":
 				f.exec(`UPDATE exec_targets SET target_kind='host',service_name='order'`)
+				f.exec(`INSERT INTO exec_runs(id,environment_id,kind) VALUES ('holder-run-1',$1,'template')`, apiEnv)
 				f.exec(`INSERT INTO exec_target_locks(environment_id,service_name,target_key,run_id) VALUES($1,'order','control','holder-run-1')`, apiEnv)
 			}
 			logBuf.Reset()
@@ -394,4 +397,16 @@ func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
 			t.Fatalf("%s on a finished stack: got %d %s", action, resp.StatusCode, string(body))
 		}
 	}
+}
+
+func previewTemplate(t *testing.T, h *sampleproduct.ClusterHarness, archive any) deployapi.DeployTemplateCreateRequest {
+	t.Helper()
+	before := versionState(t, h)
+	var draft deployapi.TemplatePreview
+	h.API("POST", configURL(h)+"/templates/preview", archive, http.StatusOK, &draft)
+	if len(draft.Issues) > 0 {
+		t.Fatalf("unexpected issues %+v", draft.Issues)
+	}
+	unchangedVersions(t, h, before)
+	return draft.Template
 }

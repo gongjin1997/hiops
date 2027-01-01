@@ -28,7 +28,6 @@ const sampleBody = "-- fixture only\n"
 type fixture struct {
 	admin, member *sampleproduct.ClusterHarness
 	role          string
-	kits          string // the kit directory of the server
 }
 type document = map[string]any
 
@@ -66,15 +65,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	pass, kits := "Example!6b"+store.UID(), t.TempDir()
+	pass := "Example!6b" + store.UID()
 	opts := app.Options{AdminPassword: pass, DSN: dsn, SoftwareStageDir: t.TempDir(),
-		Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32), VersionSourceDir: kits}}
+		Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32)}}
 	srv, err := app.New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -114,12 +112,12 @@ func newFixture(t *testing.T) *fixture {
 	registerName(t, admin)
 	t.Cleanup(func() {
 		var clean bool
-		err := admin.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_jobs)`).Scan(&clean)
+		err := admin.DB.QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_jobs)`).Scan(&clean)
 		if err != nil || !clean {
 			t.Error("unexpected execution state")
 		}
 	})
-	return &fixture{admin: admin, member: &member, role: role, kits: kits}
+	return &fixture{admin: admin, member: &member, role: role}
 }
 
 func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
@@ -127,19 +125,10 @@ func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
  VALUES($1,$2,'demo-db','demo','unusable'::bytea,1,'fixture')`, store.UID(), h.EnvID)
 }
 
-// A second environment has its own tables, h.EnvDB() are those of the first.
-func environmentDB(t *testing.T, h *sampleproduct.ClusterHarness) *sql.DB {
-	t.Helper()
-	db, err := h.Server.Envs.Open(t.Context(), h.EnvID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
+// A second environment has its own tables, h.DB are those of the first.
 func file(t *testing.T, h *sampleproduct.ClusterHarness, key, value string) {
 	t.Helper()
-	testkit.SaveDeliveryFile(t, environmentDB(t, h), key, value)
+	testkit.SaveDeliveryFile(t, h.DB, h.EnvID, key, value)
 }
 func base(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -150,7 +139,7 @@ func template(file string) document {
 func state(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var hash string
-	if err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
+	if err := h.DB.QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM deploy_templates t),
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY seq) FROM deploy_template_versions t),
  (SELECT count(*) FROM audit_env_events WHERE action LIKE 'deploy.%' AND outcome='success'),
@@ -189,14 +178,14 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- replaced\n")
 	request(t, h, "POST", path+"/save-as", document{"name": "copy"}, 201, nil, nil)
-	request(t, h, "POST", url+"/import", document{"formatVersion": 1, "template": tpl}, 201, nil, nil)
+	request(t, h, "POST", url, tpl, 201, nil, nil)
 	file(t, h, sampleKey, "")
 	before = state(t, h)
 	for _, test := range []struct {
 		path string
 		body any
 	}{
-		{url, tpl}, {url + "/import", document{"formatVersion": 1, "template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
+		{url, tpl}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
 	} {
 		raw := request(t, h, "POST", test.path, test.body, 409, nil, nil)
 		if !bytes.Contains(raw, []byte("steps[0].config.sqlFile")) {
@@ -216,7 +205,7 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	file(t, h, "other.sql", sampleBody)
 	request(t, h, "PUT", path, template(sourcePrefix+"other.sql"), 200, nil, nil)
 	request(t, h, "POST", path+"/versions", document{"version": "two"}, 201, nil, nil)
-	t.Log("evidence create replay reopen edit import save-as branch, logical replacement accepted, unusable or missing references rejected, old unchanged value and revision guard preserved")
+	t.Log("evidence create replay reopen edit save-as branch, logical replacement accepted, unusable or missing references rejected, old unchanged value and revision guard preserved")
 }
 
 func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
@@ -225,7 +214,7 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 		status         int
 	}{
 		{"revoke", `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`, 403},
-		{"remove", `DELETE FROM delivery_files WHERE key='migrations/upgrade.sql'`, 409},
+		{"remove", `DELETE FROM delivery_files WHERE environment_id='main' AND key='migrations/upgrade.sql'`, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -233,12 +222,12 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 			file(t, h, sampleKey, sampleBody)
 			url := base(h) + "/templates"
 			before := state(t, h)
-			tx, err := h.EnvDB().BeginTx(t.Context(), nil)
+			tx, err := h.DB.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+			if err = contract.LockModelWrites(t.Context(), tx, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan int, 1)
@@ -282,12 +271,22 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
+	// A template cannot read a version's source directory, even as its only source.
+	request(t, h, "GET", base(h)+"/sql-files/kitting-check", nil, 404, nil, nil)
+	request(t, h, "GET", "/api/v1/environments/"+h.EnvID+"/product-versions/test/files", nil, 404, nil, nil)
+	retired := template("")
+	cfg := retired["steps"].([]document)[0]["config"].(document)
+	delete(cfg, "sqlFile")
+	cfg["kittingFile"] = sampleKey
+	if !bytes.Contains(request(t, h, "POST", base(h)+"/templates", retired, 422, nil, nil), []byte("steps[0].config.kittingFile")) {
+		t.Fatal("template accepted the retired kit path")
+	}
 	ref := sourcePrefix + sampleKey
 	path := base(h) + "/templates"
 	before := state(t, h)
 	for _, tc := range []struct{ key, value, field string }{
 		{"sqlVersion", "", "sqlVersion"}, {"sqlVersion", strings.Repeat("1", 65), "sqlVersion"},
-		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "sqlContent"},
+		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "kittingFile"},
 		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "SQLFILE"},
 		{"sqlFile", "object://delivery/" + sampleKey, "sqlFile"},
 		{"sqlFile", "size:S3File:" + sampleKey, "sqlFile"}, {"sqlFile", "s3://other/" + sampleKey, "sqlFile"},
@@ -308,18 +307,19 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	if !bytes.Contains(request(t, h, "POST", path, pair, 409, nil, nil), []byte("steps[1].config.sqlFile")) {
 		t.Fatal("mixed batch source")
 	}
-	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 1, "template": template(sourcePrefix + "missing.sql")}, 409, nil, nil), []byte("steps[0].config.sqlFile")) {
-		t.Fatal("imported source")
+	preview := document{"formatVersion": 1, "template": template(sourcePrefix + "missing.sql")}
+	if !bytes.Contains(request(t, h, "POST", path+"/preview", preview, 200, nil, nil), []byte("steps[0].config.sqlFile")) {
+		t.Fatal("missing source")
 	}
 	if before != state(t, h) {
 		t.Fatal("field validation wrote data")
 	}
-	t.Log("evidence original version and source validation, credential and alias rejection, import and disabled step rechecked")
+	t.Log("evidence original version and source validation, credential and alias rejection, missing file flagged during preview and disabled step rechecked")
 }
 
 func TestSQLDispatchSourcePostgres(t *testing.T) {
 	h := newFixture(t).member
-	db := h.EnvDB()
+	db := h.DB
 	s := sqlfiles.Source{DB: db, Env: h.EnvID}
 	ref := sourcePrefix + sampleKey
 	file(t, h, sampleKey, sampleBody)
@@ -337,7 +337,7 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- changed")
 	expect(ref, "-- changed")
-	execFixture(t, db, `UPDATE delivery_files SET sha256=sha256('other'::bytea) WHERE key=$1`, sampleKey)
+	execFixture(t, db, `UPDATE delivery_files SET sha256=sha256('other'::bytea) WHERE environment_id=$1 AND key=$2`, h.EnvID, sampleKey)
 	expect(ref, "")
 	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)+1)} {
 		file(t, h, sampleKey, body)
@@ -347,7 +347,9 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	expect(ref, sampleBody)
 	s.Env = "other"
 	expect(ref, "")
+	testkit.AddEnvironment(t, db, s.Env)
+	testkit.SaveDeliveryFile(t, db, s.Env, sampleKey, "select 2")
+	expect(ref, "select 2")
 	s.Env = h.EnvID
-	execFixture(t, h.DB, `DELETE FROM env_storages WHERE environment_id=$1`, h.EnvID)
-	expect(ref, "")
+	expect(ref, sampleBody)
 }

@@ -73,17 +73,17 @@ func (g *CMDBDynamicGroup) scan(row interface{ Scan(...any) error }) error {
 	return json.Unmarshal(conditions, &g.Conditions)
 }
 
-func loadGroups(ctx context.Context, q store.Queryer, ids []string, protect bool) ([]CMDBDynamicGroup, error) {
-	query := "SELECT " + groupColumns + " FROM cmdb_dynamic_groups WHERE $1::text[] IS NULL OR id=ANY($1) ORDER BY name,id"
+func loadGroups(ctx context.Context, q store.Queryer, env string, ids []string, protect bool) ([]CMDBDynamicGroup, error) {
+	query := "SELECT " + groupColumns + " FROM cmdb_dynamic_groups WHERE environment_id=$1 AND ($2::text[] IS NULL OR id=ANY($2)) ORDER BY name,id"
 	if protect {
 		query += " FOR SHARE"
 	}
-	return store.Rows(ctx, q, func(row *sql.Rows, g *CMDBDynamicGroup) error { return g.scan(row) }, query, pq.Array(ids))
+	return store.Rows(ctx, q, func(row *sql.Rows, g *CMDBDynamicGroup) error { return g.scan(row) }, query, env, pq.Array(ids))
 }
 
 var fromGroupHosts = ` FROM cmdb_hosts h LEFT JOIN node_agents n ON n.environment_id=$1
  AND n.host_asset_id=h.id AND n.retired_at IS NULL AND n.token_hash<>''
- WHERE ` + hostref.InUse("h")
+ WHERE h.environment_id=$1 AND ` + hostref.InUse("h")
 
 // 分组列表、规划和成员预览共用条件。字段只取固定表达式，标签名、比较值都用参数。
 type groupArgs struct {
@@ -130,8 +130,8 @@ func (a *groupArgs) match(conditions []CMDBGroupCondition) string {
 			field = "(h.labels->>" + a.bind(c.Key) + "::text)"
 		case "topologyNode":
 			clauses[i] = a.project(`h.topology_node_id IN (WITH RECURSIVE branch(id) AS (
-    SELECT id FROM cmdb_topology_nodes WHERE id=` + value + ` UNION
-    SELECT t.id FROM cmdb_topology_nodes t JOIN branch b ON t.parent_id=b.id)
+    SELECT id FROM cmdb_topology_nodes WHERE environment_id=$1 AND id=` + value + ` UNION
+    SELECT t.id FROM cmdb_topology_nodes t JOIN branch b ON t.parent_id=b.id WHERE t.environment_id=$1)
     SELECT id FROM branch)`)
 		}
 		if field != "" {
@@ -196,7 +196,7 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, env string, ids []string, prote
 	if len(ids) == 0 {
 		return hosts, nil
 	}
-	groups, err := loadGroups(ctx, tx, ids, protect)
+	groups, err := loadGroups(ctx, tx, env, ids, protect)
 	if err == nil {
 		err = summarizeGroups(ctx, tx, env, groups, hosts)
 	}
@@ -204,7 +204,7 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, env string, ids []string, prote
 }
 
 // checkConditions 检查并整理条件。填编号的，编号要真有；锁住它们，保存完之前删不掉。
-func checkConditions(ctx context.Context, tx *sql.Tx, fields *httpx.FieldErrors, conditions []CMDBGroupCondition) error {
+func checkConditions(ctx context.Context, tx *sql.Tx, env string, fields *httpx.FieldErrors, conditions []CMDBGroupCondition) error {
 	if conditions == nil {
 		fields.Add("conditions", "请写明条件，匹配全部在用主机时传空数组")
 		return fields
@@ -214,9 +214,9 @@ func checkConditions(ctx context.Context, tx *sql.Tx, fields *httpx.FieldErrors,
 		return fields
 	}
 	refs := map[string][2]string{
-		"region":       {`SELECT true FROM config_master_data WHERE id=$1 AND level='` + masterdata.Region + `' FOR KEY SHARE`, "区域不存在"},
-		"securityZone": {`SELECT true FROM config_master_data WHERE id=$1 AND level='` + masterdata.Zone + `' FOR KEY SHARE`, "安全域不存在"},
-		"topologyNode": {`SELECT true FROM cmdb_topology_nodes WHERE id=$1 FOR KEY SHARE`, "业务节点不存在"},
+		"region":       {`SELECT true FROM config_master_data WHERE environment_id=$1 AND id=$2 AND level='` + masterdata.Region + `' FOR KEY SHARE`, "区域不存在"},
+		"securityZone": {`SELECT true FROM config_master_data WHERE environment_id=$1 AND id=$2 AND level='` + masterdata.Zone + `' FOR KEY SHARE`, "安全域不存在"},
+		"topologyNode": {`SELECT true FROM cmdb_topology_nodes WHERE environment_id=$1 AND id=$2 FOR KEY SHARE`, "业务节点不存在"},
 	}
 	choices := map[string][]string{
 		"lifecycleStatus": {host.Planned, host.Active, host.Maintenance}, "access": {"connected", "none"},
@@ -248,7 +248,7 @@ func checkConditions(ctx context.Context, tx *sql.Tx, fields *httpx.FieldErrors,
 			fields.Add(at("value"), "请从可选值里选")
 		case ref[0] != "":
 			var found bool
-			err := tx.QueryRowContext(ctx, ref[0], c.Value).Scan(&found)
+			err := tx.QueryRowContext(ctx, ref[0], env, c.Value).Scan(&found)
 			if errors.Is(err, sql.ErrNoRows) {
 				fields.Add(at("value"), ref[1]+"，请刷新后重新选择")
 			} else if err != nil {
@@ -268,7 +268,7 @@ func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
 		var err error
-		groups, err = loadGroups(ctx, tx, nil, false)
+		groups, err = loadGroups(ctx, tx, scope.Env, nil, false)
 		if err != nil {
 			return err
 		}
@@ -290,7 +290,7 @@ func (a API) groupMembers(w http.ResponseWriter, r *http.Request) {
 	var out CMDBGroupMembers
 	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
 		var data []byte
-		if err := tx.QueryRowContext(ctx, `SELECT conditions FROM cmdb_dynamic_groups WHERE id=$1`, r.PathValue("id")).Scan(&data); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT conditions FROM cmdb_dynamic_groups WHERE environment_id=$1 AND id=$2`, scope.Env, r.PathValue("id")).Scan(&data); err != nil {
 			return err
 		}
 		var conditions []CMDBGroupCondition
@@ -320,7 +320,7 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	var out CMDBGroupMembers
 	if scope.Write(w, r, groupMissing, func(tx *sql.Tx) error {
 		var fields httpx.FieldErrors
-		if err := checkConditions(r.Context(), tx, &fields, in.Conditions); err != nil {
+		if err := checkConditions(r.Context(), tx, scope.Env, &fields, in.Conditions); err != nil {
 			return err
 		}
 		var err error
@@ -339,20 +339,20 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 		var fields httpx.FieldErrors
 		in.Name = fields.Name("name", "分组名称", in.Name, 128)
 		in.Description = fields.Note("description", "说明", in.Description, 500)
-		if err := checkConditions(ctx, tx, &fields, in.Conditions); err != nil {
+		if err := checkConditions(ctx, tx, scope.Env, &fields, in.Conditions); err != nil {
 			return err
 		}
 		conditions, err := json.Marshal(in.Conditions)
 		if err != nil {
 			return err
 		}
-		statement := `UPDATE cmdb_dynamic_groups SET name=$2,conditions=$3,description=$4,
- updated_by=$5,updated_at=now() WHERE id=$1 RETURNING ` + groupColumns
+		statement := `UPDATE cmdb_dynamic_groups SET name=$3,conditions=$4,description=$5,
+ updated_by=$6,updated_at=now() WHERE environment_id=$1 AND id=$2 RETURNING ` + groupColumns
 		if scope.Creating {
-			statement = `INSERT INTO cmdb_dynamic_groups(id,name,conditions,description,updated_by)
- VALUES($1,$2,$3,$4,$5) RETURNING ` + groupColumns
+			statement = `INSERT INTO cmdb_dynamic_groups(environment_id,id,name,conditions,description,updated_by)
+ VALUES($1,$2,$3,$4,$5,$6) RETURNING ` + groupColumns
 		}
-		if err = group.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.Name, conditions, in.Description, scope.Actor.ID)); err != nil {
+		if err = group.scan(tx.QueryRowContext(ctx, statement, scope.Env, scope.ID, in.Name, conditions, in.Description, scope.Actor.ID)); err != nil {
 			return err
 		}
 		if err = summarizeGroups(ctx, tx, scope.Env, saved[:], nil); err != nil {
@@ -364,7 +364,7 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 
 func checkGroupDelete(ctx context.Context, tx *sql.Tx, env, id string, _ map[string]any) error {
 	var lockedID, service string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM cmdb_dynamic_groups WHERE id=$1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM cmdb_dynamic_groups WHERE environment_id=$1 AND id=$2 FOR UPDATE`, env, id).Scan(&lockedID); err != nil {
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(service_name),'') FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2`,

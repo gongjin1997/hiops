@@ -1,46 +1,24 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"hiops/internal/iam/perm"
 	"net/http"
-	"strings"
-	"unicode"
 
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 )
 
-// Read only names. Both the deployment group and stack use one environment
-// snapshot, not one DB query per step. Runtime does a fresh exact lookup.
-func databaseNames(ctx context.Context, db *sql.DB, env string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM env_database_connections WHERE environment_id=$1", env)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	names := make(map[string]bool)
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names[name] = true
-	}
-	return names, rows.Err()
-}
-
-func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.RawMessage, names map[string]bool) {
+func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.RawMessage, names dbconn.Revisions) string {
 	script := step.ParseDatabaseScript(raw, path, label, fields)
-	if dbconn.ValidName(script.ConnectionRef) && !names[script.ConnectionRef] {
+	if dbconn.ValidName(script.ConnectionRef) && names[script.ConnectionRef].ID == "" {
 		fields.Add(path+".connectionRef", fmt.Sprintf("%s 的数据库连接「%s」未在本环境登记，请前往环境管理登记或重新选择", label, script.ConnectionRef))
 	}
+	return script.ConnectionRef
 }
 
 func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +32,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 
 // The locked version lets unchanged, valid references survive an unrelated
 // edit even if the selected file has been removed in the meantime.
-func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord) bool {
+func (scope envScope) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base, req TemplateRecord, preview *httpx.FieldErrors) bool {
 	old := map[string]string{}
 	if base.ID == req.ID && base.Version == req.Version {
 		for _, st := range base.Steps {
@@ -75,7 +53,12 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
 		key, ok := sqlfiles.Key(ref)
 		if !ok {
-			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")
+			const reason = "请选择本环境交付库中可用的 SQL 文件"
+			if preview != nil {
+				preview.Add(field, reason)
+				continue
+			}
+			httpx.FailField(w, field, reason)
 			return false
 		}
 		if ref == old[st.Key] {
@@ -88,50 +71,19 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		return true
 	}
 	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
-	index, err := source.CheckWrites(r.Context(), tx, keys)
+	available, err := source.Available(r.Context(), tx, keys, preview == nil)
 	if err != nil {
-		sqlfiles.Fail(w, err, fields[index])
+		sqlfiles.Fail(w, err, "")
 		return false
 	}
+	for i, key := range keys {
+		if !available[key] {
+			if preview == nil {
+				sqlfiles.Fail(w, sqlfiles.ErrUnavailable, fields[i])
+				return false
+			}
+			preview.Add(fields[i], sqlfiles.Unavailable)
+		}
+	}
 	return true
-}
-
-func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	invalid := func(field string) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请选择有效的齐套 SQL 文件", map[string]any{"field": field})
-	}
-	v, ok := httpx.ReadSingleQuery(w, r, "versionId", "relPath", "sha256")
-	if !ok {
-		return
-	}
-	item := sqlfiles.KittingSQLFile{VersionID: v.Get("versionId"), RelPath: v.Get("relPath"), SHA256: v.Get("sha256")}
-	id := item.VersionID
-	if id == "" || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-		invalid("versionId")
-		return
-	}
-	if !sqlfiles.ValidKittingPath(item.RelPath) {
-		invalid("relPath")
-		return
-	}
-	if !validDigest(item.SHA256) || strings.ToLower(item.SHA256) != item.SHA256 {
-		invalid("sha256")
-		return
-	}
-	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
-	err := source.VerifyKitting(r.Context(), &item, s.KitRoot)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")
-	case errors.Is(err, sqlfiles.ErrUnavailable):
-		httpx.Fail(w, 409, "齐套 SQL 文件不可用或已变化，请重新选择")
-	case err != nil:
-		sqlfiles.Fail(w, err, "")
-	default:
-		httpx.WriteJSON(w, http.StatusOK, item)
-	}
 }

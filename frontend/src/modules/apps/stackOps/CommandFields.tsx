@@ -2,7 +2,7 @@ import type { StackOpsCommand, TemplateParam } from '@/api/schema'
 
 import { Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
-import { useRegisteredScripts } from '../api'
+import { useRegisteredScripts } from '@/domain/Scripts/registry'
 import { blankParams, ScriptParams } from '../scripts/ScriptParams'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import S from '../scripts/messages.json'

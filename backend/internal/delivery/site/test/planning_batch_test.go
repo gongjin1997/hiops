@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestSitePlanBatchInputPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product='local')+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product='local')+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description='local' OR scope='local'))+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product='local')+
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id='local' AND action='site.plan.save')`, h.EnvID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("invalid batch left %d rows: %v", n, err)
 	}
@@ -100,13 +101,6 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
 	svc := *h.Server.Sites
-	var callbacks int
-	svc.OnSitePlanSaved = func(_ context.Context, env, product, _ string, bindings []site.ServiceBinding, _ string) {
-		callbacks++
-		if env != h.EnvID || product != "local" || len(bindings) != 1 || bindings[0].ServiceName != "api" || bindings[0].Replicas != 2 {
-			t.Error("callback must use the saved service identity and replica count")
-		}
-	}
 	req := site.SavePlanRequest{
 		Product:  " local ",
 		Bindings: []site.ServiceBinding{{ServiceName: " api ", Hosts: []string{"a", "b"}}},
@@ -123,8 +117,8 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	if req.Bindings[0].ServiceName != " api " || req.Bindings[0].Replicas != 0 || req.Parameters[0].Key != " PORT " || req.Parameters[1].Scope != " service " {
 		t.Fatal("save mutated input")
 	}
-	if callbacks != 1 || len(view.Bindings) != 1 || view.Bindings[0].ServiceName != "api" || view.Bindings[0].Replicas != 2 {
-		t.Fatalf("callbacks=%d bindings=%d", callbacks, len(view.Bindings))
+	if len(view.Bindings) != 1 || view.Bindings[0].ServiceName != "api" || view.Bindings[0].Replicas != 2 {
+		t.Fatalf("bindings=%v", view.Bindings)
 	}
 	values, err := readSavedValues(t, h, "local")
 	if err != nil || values["environment||PORT"] != "global" || values["service|api|PORT"] != "local-1" || values["service|worker|PORT"] != "local-2" {
@@ -132,10 +126,37 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	}
 }
 
+func TestSiteHistoryProductPagePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	for i, product := range []string{"erp", "erp", "other"} {
+		h.API("PUT", base, site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{{
+			ServiceName: "api", Hosts: []string{"node1"}, Replicas: i + 1,
+		}}}, 200, nil)
+	}
+	path := base + "/history?category=spec&serviceName=api&limit=1&product="
+	var page site.ParamHistoryPage
+	h.API("GET", path+"erp", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].Product != "erp" || page.Items[0].Scope != "service" || !strings.Contains(page.Items[0].NewValue, `"replicas":2`) || page.NextCursor == "" {
+		t.Fatalf("同名服务串了其他产品：%+v", page)
+	}
+	before := "&before=" + page.NextCursor
+	h.API("GET", path+"other"+before, nil, 400, nil)
+	h.API("GET", path+"erp&product=other", nil, 400, nil)
+	page.NextCursor = ""
+	h.API("GET", path+"erp"+before, nil, 200, &page)
+	if len(page.Items) != 1 || !strings.Contains(page.Items[0].NewValue, `"replicas":1`) || page.NextCursor != "" {
+		t.Fatalf("上一版规格丢失：%+v", page)
+	}
+	h.API("GET", base+"/history?q=other", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].Product != "other" {
+		t.Fatal("参数历史没有按产品检索")
+	}
+}
+
 func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	svc.OnSitePlanSaved = nil
 	seed := sitePlanInput("app")
 	initial, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
 	if err != nil {
@@ -152,7 +173,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	}
 	seed.Bindings[0] = initial.Bindings[0]
 	seed.Bindings[0].Replicas = 3
-	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpu": "500m"}}, site.ServiceBinding{ServiceName: "worker", WorkPath: " /tmp/work "})
+	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpu": "500m"}}, site.ServiceBinding{ServiceName: "worker", TargetKind: " container "})
 	seed.Parameters[0].Value = "9090"
 	seed.Parameters = append(seed.Parameters, site.ParamValueInput{Key: "PORT", Scope: "service", Service: "web", Value: "8081"}, site.ParamValueInput{Key: "LOGIN", Sensitive: true, Value: "synthetic-credential"}, site.ParamValueInput{Key: "OMITTED", Sensitive: true})
 	view, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
@@ -173,7 +194,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 				t.Error("batch lost service fields")
 			}
 		case "worker":
-			if b.WorkPath != "/tmp/work" || b.Replicas != 1 || len(b.Hosts) != 0 || len(b.Spec) != 0 {
+			if b.TargetKind != "container" || b.Replicas != 1 || len(b.Hosts) != 0 || len(b.Spec) != 0 {
 				t.Error("missing binding defaults")
 			}
 		default:
@@ -184,7 +205,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(DISTINCT tab) FROM planning_statements),
  (SELECT count(*) FROM planning_statements),count(*),count(*) FILTER (WHERE action='update'),
  count(*) FILTER (WHERE sensitive AND param_key='LOGIN' AND new_value='已设置' AND old_value='')
- FROM delivery_param_history WHERE environment_id=$1 AND (description='app' OR scope='app')`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
+ FROM delivery_param_history WHERE environment_id=$1 AND product='app'`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
 		t.Fatal(err)
 	}
 	if history != 8 || updates != 2 || hidden != 1 {
@@ -208,8 +229,6 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 func TestSitePlanBatchShortPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	calls := 0
-	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 	for _, check := range []struct{ name, event, table, condition string }{
 		{"bindings", "UPDATE", "delivery_site_service_bindings", "NEW.service_name='web'"},
 		{"params", "UPDATE", "delivery_site_param_values", "NEW.param_key='SECOND'"},
@@ -222,19 +241,18 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 			if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
 				t.Fatal(err)
 			}
-			before := calls
 			defer testkit.SkipWrite(t, h.DB, check.event, check.table, check.condition)()
 			req.Bindings[0].Replicas, req.Bindings[1].Replicas = 5, 6
 			req.Parameters[0].Value, req.Parameters[1].Value = "updated", "updated"
 			view, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
-			if err == nil || view.EnvID != "" || calls != before {
+			if err == nil || view.EnvID != "" {
 				t.Fatal("incomplete write reported as saved")
 			}
 			var changes, events int
 			if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 AND replicas>3)+
  (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 AND value_text='updated')+
- (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2) AND action='update'),
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND product=$2 AND action='update'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`, h.EnvID, req.Product).Scan(&changes, &events); err != nil || changes != 0 || events != 1 {
 				t.Fatalf("after rollback changes=%d events=%d err=%v", changes, events, err)
 			}
@@ -254,7 +272,6 @@ func waitForPlanWriter(t *testing.T, tx *sql.Tx) {
 func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.Sites
-	svc.OnSitePlanSaved = nil
 	req := sitePlanInput("waiting")
 	if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
 		t.Fatal(err)
@@ -301,7 +318,44 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		t.Fatal("save still blocked")
 	}
 	var n int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND description=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND product=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("history following prior save=%d err=%v", n, err)
 	}
+}
+
+func TestCreateBindingsOnlyWhenUnplannedPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	const product = "shared-hosts"
+	binding := func(name, host string) site.ServiceBinding {
+		return site.ServiceBinding{ServiceName: name, TargetKind: "host", Hosts: []string{host}, Replicas: 1, CreateOnly: true}
+	}
+	var initial site.SitePlanView
+	h.API("PUT", path, site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{binding("api", "node-a")}}, 200, &initial)
+	if len(initial.Bindings) != 1 || initial.Bindings[0].ID == "" || initial.Bindings[0].CreateOnly {
+		t.Fatal("write condition must not become part of the saved binding")
+	}
+	stale := site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{binding("orders", "node-b"), binding("api", "node-b")}, Parameters: []site.ParamValueInput{{Key: "REGION", Value: "east"}}}
+	h.API("PUT", path, stale, 409, nil)
+	var unchanged site.SitePlanView
+	h.API("GET", path+"?product="+product, nil, 200, &unchanged)
+	if len(unchanged.Bindings) != 1 || !unchanged.Bindings[0].UpdatedAt.Equal(initial.Bindings[0].UpdatedAt) || len(unchanged.Parameters) != 0 ||
+		!slices.Equal(unchanged.Bindings[0].Hosts, []string{"node-a"}) {
+		t.Fatal("partial batch written or existing assignment overwritten")
+	}
+	// 刷新后明确修改已存在的第一条，并追加两条。一次写完，服务端仍逐项核对。
+	primary := initial.Bindings[0]
+	primary.Hosts = []string{"node-c"}
+	req := site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{primary, binding("orders", "node-c"), binding("portal", "node-c")}}
+	var updated site.SitePlanView
+	h.API("PUT", path, req, 200, &updated)
+	if len(updated.Bindings) != 3 {
+		t.Fatal("expected all three bindings")
+	}
+	for _, item := range updated.Bindings {
+		if !slices.Equal(item.Hosts, []string{"node-c"}) || item.CreateOnly {
+			t.Fatal("wrong result")
+		}
+	}
+	h.API("PUT", path, req, 409, nil)
 }

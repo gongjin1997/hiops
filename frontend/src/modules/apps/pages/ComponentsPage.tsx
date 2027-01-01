@@ -1,15 +1,15 @@
-// 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
+// 步骤组件（页面设计「步骤组件」）。维护组件与将它展开到模板是两项独立权限。
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useState } from 'react'
 
 import { saveFile } from '@/lib/download'
-import type { ComponentArchive, ComponentRecord } from '@/api/schema'
+import type { ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
+import { enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { useLocation, useNavigate } from '@/lib/router'
 import { readArchive } from '../exportFile'
@@ -42,6 +42,7 @@ export function ComponentsPage() {
 }
 
 function Components({ env }: { env: string }) {
+  const panelHeader = useSectionPanel(env, 'apps.templates', 'components')
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('deploy.component:write')
   const confirm = useConfirm()
@@ -49,7 +50,7 @@ function Components({ env }: { env: string }) {
   const { search } = useLocation()
   // 带上列表的条件，保存或取消后回到原来那一页
   const edit = (path: string) =>
-    navigate(envHref(env, `apps/components/${path}`), { state: { list: search } })
+    navigate(envHref(env, `apps/templates/components/${path}`), { state: { list: search } })
   const list = useListState()
   const [view, setView] = useState('')
   const [importing, setImporting] = useState(false)
@@ -98,7 +99,7 @@ function Components({ env }: { env: string }) {
       title: C.updatedBy,
       width: 128,
       showFrom: 1160,
-      render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
+      render: (_, r) => <Person name={r.updatedBy} />,
     },
     {
       key: 'updated',
@@ -148,6 +149,7 @@ function Components({ env }: { env: string }) {
     <>
       <DataTable<ComponentRecord>
         id="apps.components"
+        panel={panelHeader}
         columns={cols}
         data={query.error ? undefined : query.data?.items}
         rowKey={(r) => r.id}
@@ -195,12 +197,15 @@ function Components({ env }: { env: string }) {
 }
 
 function ImportDialog({ env, close }: { env: string; close: () => void }) {
-  const [file, setFile] = useState<File>()
+  const [file, setFile] = useState<{ value: File; key: string }>()
   const upload = useAction(
     async () => {
       if (!file) throw new Error(C.invalidFile)
-      const { component } = await readArchive<ComponentArchive>(file, 'component', C.invalidFile)
-      return importComponent(env, { formatVersion: 1, component })
+      return importComponent(
+        env,
+        await readArchive(file.value, 'component', C.invalidFile),
+        file.key,
+      )
     },
     {
       errorToast: false,
@@ -231,10 +236,10 @@ function ImportDialog({ env, close }: { env: string; close: () => void }) {
           aria-label={C.importTitle}
           disabled={upload.isPending}
           accept=".json,application/json"
-          value={file}
+          value={file?.value}
           onChange={(f) => {
             upload.reset()
-            setFile(f)
+            setFile(f && { value: f, key: newIdempotencyKey() })
           }}
         />
         <Hint>{C.importHint}</Hint>

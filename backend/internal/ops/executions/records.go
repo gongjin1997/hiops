@@ -15,14 +15,12 @@ import (
 	"hiops/internal/store"
 )
 
-// Service provides unified execution record listing and detail views across every execution engine (方案 6.7).
+// Service lists execution records and serves standalone job receipts.
 type Service struct {
-	Trends TrendService
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth  httpx.ProjectAuth
-	KernelEvents func(w http.ResponseWriter, r *http.Request, project, runID string)
+	ProjectAuth httpx.ProjectAuth
 }
 
 const (
@@ -75,6 +73,7 @@ type ExecutionRecordView struct {
 	Summary    string     `json:"summary,omitempty"`
 	Reason     string     `json:"reason,omitempty" label:"失败原因" desc:"没有成功时，第一个出错目标的一句原因"`
 	DetailPath string     `json:"detailPath"`
+	StackID    string     `json:"stackId,omitempty" label:"已核对的堆栈编号"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
@@ -130,12 +129,12 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{environment}/executions/{type}/{id}", Response: ExecutionRecordDetail{},
+		Pattern: "/environments/{environment}/ops/jobs/{id}", Response: JobRecordDetail{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		Tag:        "ops",
-		Summary:    "查询统一执行记录详情",
-	}, s.getUnifiedExecutionDetail)
+		Summary:    "读取独立作业回执",
+	}, s.readJobRecord)
 }
 
 func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +219,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	var page ExecutionRecordPage
 	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
-		page, err = s.Trends.page(ctx, tx, selection, limit, offset)
+		page, err = pageRecords(ctx, tx, selection, limit, offset)
 		return err
 	})
 	if host != "" && errors.Is(err, sql.ErrNoRows) {
@@ -235,23 +234,13 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(r.PathValue("id")) == "events" && s.KernelEvents != nil {
-		s.KernelEvents(w, r, r.PathValue("environment"), strings.TrimSpace(r.PathValue("type")))
-		return
-	}
+func (s Service) readJobRecord(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()
 	project := r.PathValue("environment")
-	execType := strings.TrimSpace(r.PathValue("type"))
 	id := strings.TrimSpace(r.PathValue("id"))
-	// The execution kernel serves deployments and delivery runs, and the release API serves releases.
-	if execType != ExecTypeWorkflowRun && execType != ExecTypeOpsJob {
-		httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型")
-		return
-	}
 	if id == "" {
 		httpx.Fail(w, http.StatusBadRequest, "缺少执行记录编号")
 		return
@@ -260,16 +249,12 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 	if _, ok := httpx.ReadSingleQuery(w, r); !ok {
 		return
 	}
-	detail := ExecutionRecordDetail{ID: id, Type: execType}
+	detail := JobRecordDetail{ID: id, EnvID: project, Type: ExecTypeOpsJob}
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		if execType == ExecTypeWorkflowRun {
-			return detail.readFlow(ctx, tx, project)
-		}
-		return s.Trends.InEnvironment(ctx, tx, project, func() error { return detail.readJob(ctx, tx) })
+		return detail.readJob(ctx, tx)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		msg := map[string]string{ExecTypeWorkflowRun: "编排运行记录不存在", ExecTypeOpsJob: "运维作业记录不存在"}
-		httpx.Fail(w, http.StatusNotFound, msg[execType])
+		httpx.Fail(w, http.StatusNotFound, "运维作业记录不存在")
 		return
 	}
 	if err != nil {
@@ -281,15 +266,6 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "execution_records", Operations: map[string]openapi.OperationOverride{
-		"GET /environments/{environment}/executions/{type}/{id}": {
-			Description:       "按类型和编号查询记录，不带查询参数。订阅时改用 /executions/{运行编号}/events，返回事件流。",
-			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
-			QueryParameters: []map[string]any{
-				openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),
-				openapi.StringParameter("query", "after", "上次收到的事件编号，Last-Event-ID 优先", false),
-				openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
-			},
-		},
 		"GET /environments/{environment}/executions": {QueryParameters: []map[string]any{
 			openapi.StringParameter("query", "type", "执行类型，多个值以逗号分隔", false),
 			openapi.StringParameter("query", "status", "执行状态，多个值以逗号分隔", false),

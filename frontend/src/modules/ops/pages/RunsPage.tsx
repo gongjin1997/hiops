@@ -5,7 +5,7 @@ import type { ExecutionRecordView } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { formatActorName, secondsBetween } from '@/lib/format'
+import { secondsBetween } from '@/lib/format'
 import { siteTimezone, zoneId } from '@/lib/format/calendar'
 import { hueOf } from '@/lib/kind'
 import { useListState, useWindowQuery } from '@/lib/list'
@@ -99,7 +99,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'name',
       sort: 'name',
       title: R.cols.name,
-      width: 196,
+      width: 176,
       maxWidth: failing ? undefined : 320,
       render: (_, r) => {
         const to = targetHref(r)
@@ -145,7 +145,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'actor',
       title: R.cols.actor,
       width: 96,
-      render: (_, r) => <Person name={formatActorName(r.actor)} />,
+      render: (_, r) => <Person name={r.actor} />,
     },
     {
       key: 'start',

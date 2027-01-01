@@ -1199,7 +1199,7 @@ func TestSecureLoginCookies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.Envs.Close() })
+
 		return s.Handler(http.NotFoundHandler())
 	}
 	h := start()
@@ -1756,15 +1756,14 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		}
 	}
 
-	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
+	sealedFile, err := keyring.SealCredential(credKey, "config/main/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('cfg-file-1','order-svc','app.properties',1)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','cfg-file-1','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents) VALUES('main','cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
 	// Personal access token of a read member can fetch config files via Bearer auth.
@@ -1786,9 +1785,9 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('main','order-svc','订单')`); err != nil {
 		t.Fatal(err)
 	}
-	other := testkit.AddEnvironment(t, db, "outside")
-	if _, err := other.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES ('outside','order-svc','orders.yaml',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('outside',1,'outside-r1','other','utf8')`); err != nil {
+	testkit.AddEnvironment(t, db, "outside")
+	if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES ('outside','outside','order-svc','orders.yaml',1);
+ INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('outside','outside',1,'outside-r1','other','utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	var created struct {
@@ -2257,13 +2256,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 54 canonical items (10 top-level + 44 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 48 canonical items (10 top-level + 38 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 54 {
-		t.Fatalf("expected 54 canonical menu items (10+44), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 48 {
+		t.Fatalf("expected 48 canonical menu items (10+38), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -2385,7 +2384,6 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -2572,7 +2570,7 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Envs.Close()
+
 			// Startup already ran recovery. Exercise an explicit early lookup too.
 			if configured {
 				if _, err := s.Versions.CleanupStaleImports(t.Context()); err != nil {
@@ -2661,7 +2659,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Envs.Close()
+
 	cached := s.Versions
 	handlers := make([]http.Handler, 6)
 	var wg sync.WaitGroup
@@ -2686,7 +2684,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	cookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil))
 	// A validation failure exercises the real idempotency middleware without
 	// importing a manifest. The key is scoped to this isolated test database.
-	for i, body := range []string{"{}", "{}", `{"manifestRelPath":""}`} {
+	for i, body := range []string{"{}", "{}", `{"sourcePath":""}`} {
 		req := httptest.NewRequest("POST", "/api/v1/system/product-versions/import", strings.NewReader(body))
 		req.AddCookie(cookie)
 		req.Header.Set("Content-Type", "application/json")
@@ -3096,7 +3094,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 44 second-level = 54 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 38 second-level = 48 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3109,8 +3107,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 10 || childCount != 44 {
-		t.Errorf("Z7: expected 10 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 10 || childCount != 38 {
+		t.Errorf("Z7: expected 10 top-level + 38 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 
@@ -3450,7 +3448,6 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -3463,7 +3460,6 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	wantPaths := map[string]string{
-		"delivery.catalog":    "/console/env/{env}/delivery/service-catalog",
 		"config.masterdata":   "/console/env/{env}/config/master-data",
 		"config.dictionaries": "/console/env/{env}/config/dictionary",
 		"ops.command":         "/console/env/{env}/ops/commands",
@@ -3521,12 +3517,24 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 		t.Fatalf("/me header mismatch: ver=%q (want %q) cc=%q", meRec.Header().Get(iam.PermVersionHeader), vManage, meRec.Header().Get("Cache-Control"))
 	}
 
+	// A quiet shell refresh only needs the same revision as the full profile.
+	probe := func(want string) {
+		t.Helper()
+		rec := identityRequest(t, h, "HEAD", "/api/v1/me", nil, memberCookie, 200, nil)
+		if rec.Header().Get(iam.PermVersionHeader) != want || rec.Header().Get("Cache-Control") != "no-store" || rec.Body.Len() != 0 {
+			t.Fatalf("profile probe: same revision=%t, cache=%q, body bytes=%d", rec.Header().Get(iam.PermVersionHeader) == want, rec.Header().Get("Cache-Control"), rec.Body.Len())
+		}
+	}
+	identityRequest(t, h, "HEAD", "/api/v1/me", nil, nil, 401, nil)
+	probe(vManage)
+
 	// 3. Active demotion manage -> read changes X-HiOPS-Perm-Version immediately (including on 403).
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
 		"level": "read",
 	}, adminCookie, 200, nil)
 	audit403 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 403, nil)
 	vRead := audit403.Header().Get(iam.PermVersionHeader)
+	probe(vRead)
 	if vRead == "" || vRead == vManage {
 		t.Fatalf("expected %s to change after demote manage->read: before=%q after=%q", iam.PermVersionHeader, vManage, vRead)
 	}

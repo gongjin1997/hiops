@@ -1,4 +1,5 @@
 // 系统管理分组的接口（/api/v1）。
+import { applicationKey, readApplications } from '@/domain/ApplicationSelect/api'
 import type {
   EnvironmentMember,
   EnvMemberSetRequest,
@@ -14,10 +15,11 @@ import type {
   AuthSettings,
   BusinessMetricsReport,
   DeliveryFilePage,
-  EnvironmentSettings,
   EnvQueueBreakdown,
   EnvRegistrySettingsRequest,
   IntegrationStates,
+  IntegrationTestResult,
+  IntegrationView,
   PermissionCatalog,
   PlatformUpgradeDetail,
   PlatformUpgradeHistoryItem,
@@ -63,36 +65,6 @@ export interface RegistrySettingsView {
   revision: number
   hasCredentials: boolean
   source: string
-}
-
-export interface IntegrationView {
-  scope: string
-  kind: string
-  name: string
-  configured: boolean
-  enabled: boolean
-  status: string
-  statusLabel: string
-  source: string
-  config: Record<string, unknown>
-  hasCredentials: boolean
-  lastTestStatus: string
-  lastTestMessage?: string
-  lastTestedAt?: string | null
-  updatedBy?: string
-  updatedAt?: string | null
-}
-
-export interface IntegrationTestResult {
-  ok: boolean
-  scope: string
-  kind: string
-  status: string
-  statusLabel: string
-  testStatus: string
-  message: string
-  testedAt: string
-  latencyMs: number
 }
 
 /** 平台用户账号（backend/internal/iam/native_accounts.go）。 */
@@ -191,10 +163,9 @@ export const adminKeys = {
   permissionCatalog: ['platform', 'permissions'] as const,
   env: (id: string) => ['platform', 'environments', id] as const,
   envMembers: (id: string) => ['platform', 'environments', id, 'members'] as const,
-  envSettings: (id: string) => ['platform', 'environments', id, 'settings'] as const,
+  applications: (env: string, q = '', cursor = '', scope = '') =>
+    [...applicationKey(env), 'manage', scope, q, cursor] as const,
   envRegistry: (id: string) => ['platform', 'environments', id, 'registry'] as const,
-  envIntegration: (id: string, kind: string) =>
-    ['platform', 'environments', id, 'integrations', kind] as const,
   envApiCallRules: (id: string) => ['platform', 'environments', id, 'api-call-rules'] as const,
   envFiles: (id: string, prefix: string, page: number) =>
     ['platform', 'environments', id, 'delivery-files', prefix, page] as const,
@@ -318,14 +289,20 @@ export function useEnvMembers(id: string, owner: string, allowed: () => boolean)
   })
 }
 
-export function useEnvSettings(id: string, scope?: string) {
-  const key = adminKeys.envSettings(id)
+export function useApplicationsPage(id: string, q: string, cursor: string, scope?: string) {
   return useQuery({
-    queryKey: scope ? [...key, scope] : key,
-    queryFn: ({ signal }) =>
-      api.get<EnvironmentSettings>(`/environments/${enc(id)}/settings`, { signal }),
+    queryKey: adminKeys.applications(id, q, cursor, scope),
+    queryFn: ({ signal }) => readApplications(id, q, cursor, signal),
     enabled: !!id,
     ...(scope && { staleTime: 0, gcTime: 0, retry: false, refetchOnMount: 'always' as const }),
+    select: (page) => ({
+      nextCursor: page.nextCursor,
+      items: page.items.map(({ id, name, description, disabled, revision }): Application => {
+        // 缺失修订号时不能把编辑误当作新建。
+        if (!revision || !Number.isSafeInteger(revision) || revision < 1) throw new Error()
+        return { slug: id, name, description, archived: disabled, revision }
+      }),
+    }),
   })
 }
 
@@ -334,14 +311,6 @@ export function useEnvRegistry(id: string) {
     queryKey: adminKeys.envRegistry(id),
     queryFn: () => api.get<RegistrySettingsView>(`/system/environments/${enc(id)}/registry`),
     enabled: !!id,
-  })
-}
-
-export function useEnvIntegration(id: string, kind: string) {
-  return useQuery({
-    queryKey: adminKeys.envIntegration(id, kind),
-    queryFn: () => api.get<IntegrationView>(`/environments/${enc(id)}/integrations/${enc(kind)}`),
-    enabled: !!id && !!kind,
   })
 }
 
@@ -471,9 +440,6 @@ export function useUpgradeDetail(id: string | null) {
 export const deliveryFileDownloadUrl = (envId: string, key: string) =>
   apiUrl(`/system/environments/${enc(envId)}/delivery-files/content`, { key })
 
-const integrationOptions = (signal?: AbortSignal) =>
-  signal ? { signal, expectedStatus: 200, skipAuthRedirect: true } : undefined
-
 export const adminApi = {
   /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
   deleteEnvironment: (env: Pick<SystemEnvironment, 'id' | 'revision'>) =>
@@ -508,32 +474,6 @@ export const adminApi = {
     api.put<Application>(`/environments/${enc(envId)}/applications/${enc(slug)}`, body),
   saveEnvRegistry: (envId: string, body: EnvRegistrySettingsRequest) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
-  saveEnvIntegration: (
-    envId: string,
-    kind: string,
-    body: {
-      enabled: boolean
-      config: Record<string, unknown>
-      credentials?: Record<string, unknown>
-    },
-    signal?: AbortSignal,
-  ) =>
-    api.put<IntegrationView>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}`,
-      body,
-      integrationOptions(signal),
-    ),
-  deleteEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
-    api.delete<{ deleted: boolean; scope: string; kind: string }>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}`,
-      integrationOptions(signal),
-    ),
-  testEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
-    api.post<IntegrationTestResult>(
-      `/environments/${enc(envId)}/integrations/${enc(kind)}/test`,
-      {},
-      integrationOptions(signal),
-    ),
   createApiCallRule: (envId: string, body: APICallRuleInput) =>
     api.post<APICallRule>(`/environments/${enc(envId)}/api-call-rules`, body),
   updateApiCallRule: (envId: string, ruleId: string, body: APICallRuleInput) =>

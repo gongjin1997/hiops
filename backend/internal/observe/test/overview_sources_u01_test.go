@@ -40,7 +40,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 		t.Fatalf("agent content mismatch, err=%v", err)
 	}
 	var jobs int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_jobs WHERE requester='execution-kernel' AND run_id=$1`, run.ID).Scan(&jobs); err != nil || jobs != 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM ops_jobs WHERE requester='execution-kernel' AND run_id=$1`, run.ID).Scan(&jobs); err != nil || jobs != 1 {
 		t.Fatalf("expected one linked transport job, got %d err=%v", jobs, err)
 	}
 	ov, _ := u01GetOverview(t, h, h.EnvID, "")
@@ -55,15 +55,15 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	when := today.AddDate(0, 0, -1).Add(12 * time.Hour)
 
 	t.Run("UnpagedAndStartTimes", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "u01-volume")
+		env := u01CreateEnv(t, h, "u01-volume")
 		// The unified HTTP list reads at most 300 kernel rows and 500 domain rows.
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,created_at,started_at)
  SELECT 'batch-'||n, $1, 'ops_job', 'same-object', CASE WHEN n<=500 THEN 'succeeded' ELSE 'failed' END,
  $2::timestamptz - interval '20 days', $2 FROM generate_series(1,503) n`, env, when)
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
- SELECT 'job-'||n,'batch','runscript','success','{}','initial-admin','job-'||n,$1,$1 FROM generate_series(1,501) n`, when)
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
- VALUES('no-start','deadline','runscript','fail','{}','initial-admin','timeout',$1,$1)`, when)
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
+ SELECT $1, 'job-'||n,'batch','runscript','success','{}','initial-admin','job-'||n,$2,$2 FROM generate_series(1,501) n`, env, when)
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
+ VALUES($1,'no-start','deadline','runscript','fail','{}','initial-admin','timeout',$2,$2)`, env, when)
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at)
  VALUES('no-start',$1,'ops_job','pending',$2)`, env, when)
 		ov, _ := u01GetOverview(t, h, env, "")
@@ -71,7 +71,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("WorkflowReleaseAndRetry", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "u01-workflow")
+		env := u01CreateEnv(t, h, "u01-workflow")
 		u01Exec(t, h.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'tpl','U01',1)`, env)
 		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
 		u01Exec(t, h.DB, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
@@ -85,7 +85,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		// 编排重试后，旧尝试不能变成独立发布。
 		u01SeedRelease(t, h.DB, env, "prior-attempt", "failed", "wf", when)
 		u01SeedRelease(t, h.DB, env, "standalone", "failed", "", when)
-		other, _ := u01CreateEnv(t, h, "u01-release-other")
+		other := u01CreateEnv(t, h, "u01-release-other")
 		u01SeedRelease(t, h.DB, other, "elsewhere", "failed", "", when)
 		_, err := h.DB.Exec(`UPDATE release_records SET flow_run_id='wf' WHERE environment_id=$1 AND id='elsewhere'`, other)
 		if pg, ok := err.(*pq.Error); !ok || pg.Code != "23503" {
@@ -96,23 +96,23 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("ChecksAndChildJobs", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "u01-checks")
+		env := u01CreateEnv(t, h, "u01-checks")
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,trigger_ref,status,started_at) VALUES
  ('manual',$1,'manual','','passed',$2), ('periodic',$1,'periodic','periodic','timeout',$2),
  ('stack-check',$1,'stack','deployed-stack','failed',$2), ('pending',$1,'manual','','pending_config',$2)`, env, when)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'passed')`)
 		// Node-side checks and kernel transports belong to the parent operation.
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline) VALUES
- ('check-job','check','runscript','fail','{"serviceCheck":{}}','initial-admin',NULL,'service-check-v1/manual/test/1',$1,$1),
- ('collect','collect','pushfile','fail','{}','initial-admin','run-collect','collect-file',$1,$1),
- ('kernel','dispatch','sendfile','fail','{}','execution-kernel','run-file','send',$1,$1),
- ('cmd','restart','runscript','fail','{}','initial-admin',NULL,'stack-cmd/stack/cmd',$1,$1)`, when)
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline) VALUES
+ ($1,'check-job','check','check','fail','{"serviceCheck":{}}','initial-admin',NULL,'manual/test/1',$2,$2),
+ ($1,'collect','collect','pushfile','fail','{}','initial-admin','run-collect','collect-file',$2,$2),
+ ($1,'kernel','dispatch','sendfile','fail','{}','execution-kernel','run-file','send',$2,$2),
+ ($1,'cmd','restart','runscript','fail','{}','initial-admin',NULL,'stack-cmd/stack/cmd',$2,$2)`, env, when)
 		ov, _ := u01GetOverview(t, h, env, "")
 		u01AssertDay(t, "standalone checks and command", u01DayIndex(ov.Days), when.Format(time.DateOnly), 5, 1, 3)
 	})
 
 	t.Run("IndependentKindsAndParentIDs", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "u01-kinds")
+		env := u01CreateEnv(t, h, "u01-kinds")
 		for _, kind := range []string{execution.KindTemplate, execution.KindOpsJob, execution.KindDeliveryVerify, execution.KindDeliveryPlan} {
 			u01SeedExecRun(t, h.DB, env, "run-"+kind, kind, "same-source", "succeeded", when)
 			u01SeedExecRun(t, h.DB, env, "child-"+kind, kind, "same-source", "failed", when)
@@ -132,7 +132,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("LinkedChildrenAcrossDaysAndWarning", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "u01-parents")
+		env := u01CreateEnv(t, h, "u01-parents")
 		u01SeedExecRun(t, h.DB, env, "outer", execution.KindTemplate, "tpl", execution.StatusSucceededWithWarnings, when)
 		for i, stamp := range []time.Time{when, when.AddDate(0, 0, -15)} {
 			id := fmt.Sprintf("sub-job-%d", i)
@@ -148,7 +148,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("ZonedDatesAndFourteenDayBounds", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "u01-dates")
+		env := u01CreateEnv(t, h, "u01-dates")
 		const zone = "Asia/Shanghai"
 		local := u01DBTodayDate(t, h.DB, zone)
 		start := local.AddDate(0, 0, -13)
@@ -158,8 +158,8 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "stack-ok", execution.KindTemplate, "", "succeeded", start.UTC())
 		u01SeedExecRun(t, h.DB, env, "stack-failed", execution.KindTemplate, "", "failed", start)
 		u01SeedExecRun(t, h.DB, env, "stack-manual", execution.KindTemplate, "", "manual_intervention", start)
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
- VALUES('ops-utc','clock','runscript','success','{}','initial-admin','utc',$1,$1)`, start.UTC())
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
+ VALUES($1,'ops-utc','clock','runscript','success','{}','initial-admin','utc',$2,$2)`, env, start.UTC())
 		ov, _ := u01GetOverview(t, h, env, "days=14&timezone="+zone)
 		u01AssertDay(t, "14d exact start", u01DayIndex(ov.Days), start.Format(time.DateOnly), 5, 2, 2)
 		if total, done, failed := u01SumDays(ov.Days); total != 5 || done != 2 || failed != 2 {
@@ -168,9 +168,9 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("SourceFailureIsNotAnEmptyTrend", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "u01-read-error")
+		env := u01CreateEnv(t, h, "u01-read-error")
 		// Hide a required column in this disposable environment only.
-		u01Exec(t, db, `ALTER TABLE ops_jobs RENAME COLUMN started_at TO unavailable`)
+		u01Exec(t, h.DB, `ALTER TABLE ops_jobs RENAME COLUMN started_at TO unavailable`)
 		resp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+env+"/overview", nil, nil)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusInternalServerError {
@@ -179,7 +179,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	})
 
 	t.Run("MissingControlSource", func(t *testing.T) {
-		env, _ := u01CreateEnv(t, h, "u01-control-failure")
+		env := u01CreateEnv(t, h, "u01-control-failure")
 		u01Exec(t, h.DB, `ALTER TABLE observe_check_runs RENAME COLUMN trigger_type TO unavailable`)
 		defer u01Exec(t, h.DB, `ALTER TABLE observe_check_runs RENAME COLUMN unavailable TO trigger_type`)
 		resp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+env+"/overview", nil, nil)

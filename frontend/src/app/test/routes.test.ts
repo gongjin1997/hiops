@@ -1,17 +1,18 @@
 // @vitest-environment node
 // 构建时的导航校验（DESIGN.md「导航」「检查」导航校验）：校验失败则构建失败。
 import { describe, expect, it } from 'vitest'
+import { msg } from '@/i18n'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { allPages, NAV } from '../nav'
+import { allPages, NAV, shortcuts } from '../nav'
 
 const routerSource = readFileSync(fileURLToPath(new URL('../router.tsx', import.meta.url)), 'utf8')
 
 describe('导航清单', () => {
-  it('10 个一级菜单、44 个二级菜单，名称都是四个字', () => {
+  it('10 个一级菜单、38 个二级菜单，名称都是四个字', () => {
     expect(NAV).toHaveLength(10)
     const leaves = NAV.flatMap((g) => g.children ?? [])
-    expect(leaves).toHaveLength(44)
+    expect(leaves).toHaveLength(38)
     for (const g of NAV) expect([...g.label], g.label).toHaveLength(4)
     for (const l of leaves) expect([...l.label], l.label).toHaveLength(4)
   })
@@ -20,17 +21,27 @@ describe('导航清单', () => {
     for (const [term, key] of Object.entries({
       环境参数: 'config.items',
       服务参数: 'config.items',
-      部署规划: 'delivery.params',
+      部署规划: 'delivery.projects',
       证书: 'config.certificates',
-      快速发布: 'apps.records',
       回滚: 'apps.records',
     })) {
       expect(
         allPages()
-          .filter((p) => p.aliases.some((v) => v === term))
+          .filter((p) => p.keywords.some((v) => v === term))
           .map((p) => p.key),
       ).toEqual([key])
     }
+  })
+
+  it('快速操作只对应一个有权限的菜单和一个可打开的地址', () => {
+    const pages = allPages()
+    for (const s of shortcuts) {
+      expect(pages.find((p) => p.key === s.parent)?.item?.path).toBe(
+        s.path.split(/[/?]/).slice(0, 2).join('/'),
+      )
+    }
+    expect(new Set(shortcuts.map((s) => s.path)).size).toEqual(shortcuts.length)
+    expect(shortcuts.find((s) => s.label === '快速发布')?.path).toEqual('apps/records?publish=1')
   })
 
   it('键、路径、后端菜单键不重复', () => {
@@ -46,13 +57,15 @@ describe('导航清单', () => {
     expect(new Set(backend).size).toBe(backend.length)
   })
 
-  it('旧名别名不重复，且不和现名冲突', () => {
+  it('业务关键词只属于实际存在的页面，不与菜单名重复', () => {
     const seen = new Map<string, string>()
     const names = new Set(allPages().map((p) => p.label))
+    const pages = new Set(allPages().map((p) => p.key))
+    expect(Object.keys(msg.shell.keywords).filter((key) => !pages.has(key))).toEqual([])
     for (const p of allPages()) {
-      for (const a of p.aliases) {
-        expect(seen.has(a), `别名“${a}”同时属于 ${seen.get(a)} 和 ${p.key}`).toBe(false)
-        expect(names.has(a), `别名“${a}”和现名重复`).toBe(false)
+      for (const a of p.keywords) {
+        expect(seen.has(a), `关键词“${a}”同时属于 ${seen.get(a)} 和 ${p.key}`).toBe(false)
+        expect(names.has(a), `关键词“${a}”和页面名重复`).toBe(false)
         seen.set(a, p.key)
       }
     }

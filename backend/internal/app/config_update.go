@@ -17,12 +17,12 @@ func (s *Server) configUpdateAdapter() execution.ConfigUpdateTx {
 	if keyring.ValidateRequiredCredentialKey(key) != nil {
 		return nil
 	}
-	return func(ctx context.Context, tx *sql.Tx, req execution.DispatchRequest) (int, error) {
+	return func(ctx context.Context, tx *sql.Tx, req execution.DispatchRequest) (execution.ConfigChanges, error) {
 		binding := configupdate.Binding{Env: req.EnvID, Actor: req.Actor, Step: req.StepKey}
-		n, err := configupdate.Apply(ctx, tx, key, binding, req.StepInput, req.RunID, req.StepID, req.TargetID)
+		changes, err := configupdate.Apply(ctx, tx, key, binding, req.StepInput, req.RunID, req.StepID, req.TargetID)
 		if err != nil {
-			return 0, errors.New(configupdate.FailureMessage(err))
+			return execution.ConfigChanges{}, errors.New(configupdate.FailureMessage(err))
 		}
-		return n, nil
+		return changes, nil
 	}
 }

@@ -59,7 +59,7 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 	if err != nil {
 		return Project{}, err
 	}
-	if err := ValidateProjectCommandState("stop", target.project.Status, target.project.PlanFrozen); err != nil {
+	if err := target.project.ValidateCommand("stop"); err != nil {
 		return Project{}, err
 	}
 	reason = strings.TrimSpace(reason)

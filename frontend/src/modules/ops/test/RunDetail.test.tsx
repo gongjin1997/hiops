@@ -15,7 +15,7 @@ import { ConfirmProvider } from '@/kit'
 
 const base = '/api/v1/environments/lab'
 
-function run(status: string, targetStatus = status): KernelRun {
+function run(status: KernelRun['status'], targetStatus: string = status): KernelRun {
   const updatedAt = new Date().toISOString()
   return {
     id: 'r',
@@ -63,14 +63,20 @@ function run(status: string, targetStatus = status): KernelRun {
   }
 }
 
-function mount(detail: KernelRun, control = 'deploy.stack:execute', envClass = 'staging') {
+function mount(
+  detail: KernelRun,
+  control = 'deploy.stack:execute',
+  envClass = 'staging',
+  access: string[] = [],
+  search = '',
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区', class: envClass }])
   client.setQueryData(authKeys.me, { user: { id: 'owner', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('lab'), {
-    permissions: ['ops.record:read', control],
+    permissions: ['ops.record:read', control, ...access],
   })
   const reads: RequestInit[] = []
   const posts: string[] = []
@@ -88,7 +94,7 @@ function mount(detail: KernelRun, control = 'deploy.stack:execute', envClass = '
     throw new Error(input)
   })
   const router = createMemoryRouter([{ path: '/console/env/:env/ops/*', element: <Component /> }], {
-    initialEntries: ['/console/env/lab/ops/runs/r'],
+    initialEntries: ['/console/env/lab/ops/runs/r' + search],
   })
   const view = render(
     <TestShell>
@@ -99,7 +105,7 @@ function mount(detail: KernelRun, control = 'deploy.stack:execute', envClass = '
       </QueryClientProvider>
     </TestShell>,
   )
-  return { ...view, reads, posts, bodies, client }
+  return { ...view, reads, posts, bodies, client, router }
 }
 
 afterEach(() => {
@@ -122,6 +128,21 @@ it('成功的作业：类型写中文，卡片头没有按钮，左栏目标表�
   expect(
     [...container.querySelectorAll('[data-table-frame] thead th')].map((h) => h.textContent),
   ).toEqual(['目标', '状态'])
+})
+
+it('执行记录用可读连接名选择目标，仍可核对完整标识', async () => {
+  const detail = run('succeeded')
+  Object.assign(detail.steps![0]!.targets![0]!, {
+    targetKind: 'database',
+    targetKey: 'database:shop/inventory',
+  })
+  mount(detail)
+  expect(
+    (await screen.findByRole('button', { name: '数据库 · inventory' })).getAttribute(
+      'aria-pressed',
+    ),
+  ).toBe('true')
+  expect(screen.getByTitle('database:shop/inventory')).toBeTruthy()
 })
 
 it('失败的作业：重试在卡片头，默认选中失败目标，右栏写失败原因', async () => {
@@ -189,7 +210,7 @@ it('仍有目标需核对时优先打开它，禁止夹带重试，用户选择�
   expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
 })
 
-it.each(['manual_intervention', 'failed', 'cancelled'])(
+it.each(['manual_intervention', 'failed', 'cancelled'] as const)(
   '整体状态为 %s 且仍有待核对目标，不提供内核会拒绝的整次重试',
   async (status) => {
     mount(run(status, 'unconfirmed'))
@@ -294,6 +315,64 @@ it('待核对时每三秒刷新，迟到回执撤下人工操作和已开的确�
   expect(posts).toEqual([])
 })
 
+it('同一主机两个步骤的日志按链接定位，切换目标保留其余查询条件', async () => {
+  const detail = run('failed')
+  const step = detail.steps![0]!
+  const first = step.targets![0]!
+  first.output = { message: '下发日志' }
+  detail.steps!.push({
+    ...step,
+    id: 's2',
+    position: 1,
+    name: '安装',
+    stepKey: 'install',
+    status: 'succeeded',
+    targets: [
+      {
+        ...first,
+        id: 't:2',
+        stepId: 's2',
+        status: 'succeeded',
+        errorMessage: undefined,
+        output: { message: '安装日志' },
+      },
+    ],
+  })
+  const { router, posts } = mount(detail, undefined, undefined, [], '?trace=1&target=t%3A2')
+  expect(await screen.findByText('安装日志')).toBeTruthy()
+  expect(screen.queryByText('下发日志')).toBeNull()
+  const buttons = screen.getAllByRole('button', { name: 'node-1' })
+  expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(buttons[0]!)
+  expect(await screen.findByText('下发日志')).toBeTruthy()
+  expect(router.state.location.search).toBe('?trace=1&target=t')
+  expect(router.state.historyAction).toBe('REPLACE')
+  expect(posts).toEqual([])
+})
+
+it('目标失效时不展示另一条回执，明确选择整次执行才恢复默认目标', async () => {
+  const detail = run('succeeded')
+  detail.steps![0]!.targets![0]!.output = { message: '默认目标日志' }
+  const { router } = mount(detail, undefined, undefined, [], '?target=missing')
+  const action = await screen.findByRole('button', { name: '查看整次执行' })
+  expect(screen.queryByText('默认目标日志')).toBeNull()
+  fireEvent.click(action)
+  expect(await screen.findByText('默认目标日志')).toBeTruthy()
+  expect(router.state.location.search).toBe('')
+})
+
+it.each([
+  '?target=',
+  '?target=t&target=t',
+  '?target=t&source=ops_job',
+  '?target=..',
+  '?target=a%2Fb',
+])('不读取含糊的执行地址 %s', async (search) => {
+  const { reads } = mount(run('failed'), undefined, undefined, [], search)
+  await act(async () => {})
+  expect(reads).toEqual([])
+})
+
 it('点左栏的目标，右栏换成它的事实和输出；输出按终端颜色显示', async () => {
   const detail = run('succeeded')
   const [first] = detail.steps![0]!.targets!
@@ -380,18 +459,65 @@ it('刷新遇到权限错误后不再用旧状态轮询或保留执行按钮', a
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
-it('部署和交付工程发起的执行能回到原处，没有权限时不给入口', async () => {
-  mount({ ...run('failed'), kind: 'template', stackId: 'st' }, 'deploy.record:read')
-  expect((await screen.findByRole('link', { name: '部署记录' })).getAttribute('href')).toBe(
-    '/console/env/lab/apps/records/stacks/st',
+it.each([
+  [
+    'template',
+    'stack',
+    'deploy.record:read',
+    '打开部署堆栈',
+    'apps/records/stacks/object',
+    'failed',
+  ],
+  [
+    'delivery_plan',
+    'project',
+    'delivery.project:read',
+    '打开交付工程',
+    'delivery/projects/object',
+    'unconfirmed',
+  ],
+  [
+    'delivery_verify',
+    'project',
+    'delivery.project:read',
+    '打开交付工程',
+    'delivery/projects/object',
+    'running',
+  ],
+] as const)(
+  '从 %s 查看执行日志时只允许在原任务处理',
+  async (kind, owner, permission, label, path, status) => {
+    const detail = run(status)
+    detail.kind = kind
+    detail.sourceRef = kind === 'template' ? 'tpl' : 'object'
+    detail.owner = { kind: owner, id: 'object' }
+    const { posts } = mount(detail, 'deploy.stack:execute', 'staging', [permission])
+    expect((await screen.findByRole('link', { name: label })).getAttribute('href')).toBe(
+      '/console/env/lab/' + path,
+    )
+    expect(
+      screen.queryByRole('button', {
+        name: /终止|重试失败项|重新核对结果|人工确认为成功|人工标记放弃/,
+      }),
+    ).toBeNull()
+    expect(screen.getByRole('button', { name: 'node-1' }).getAttribute('aria-pressed')).toBe('true')
+    expect(posts).toEqual([])
+  },
+)
+
+it.each([
+  ['s', []],
+  ['', ['deploy.record:read']],
+  ['../s', ['deploy.record:read']],
+] as const)('堆栈链接无法核对或无权限时保留只读日志 %#', async (id, access) => {
+  const detail = run('failed')
+  detail.kind = 'template'
+  detail.sourceRef = 'tpl'
+  detail.owner = { kind: 'stack', id }
+  mount(detail, 'deploy.stack:execute', 'staging', [...access])
+  expect((await screen.findByRole('button', { name: 'node-1' })).getAttribute('aria-pressed')).toBe(
+    'true',
   )
-  cleanup()
-  mount({ ...run('failed'), kind: 'delivery_plan', sourceRef: 'p' }, 'delivery.project:read')
-  expect((await screen.findByRole('link', { name: '交付工程' })).getAttribute('href')).toBe(
-    '/console/env/lab/delivery/projects/p',
-  )
-  cleanup()
-  mount({ ...run('failed'), kind: 'delivery_plan', sourceRef: 'p' })
-  await screen.findByRole('button', { name: '重试失败项' })
-  expect(screen.queryByRole('link', { name: '交付工程' })).toBeNull()
+  expect(screen.queryByRole('link', { name: /打开部署堆栈/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
 })

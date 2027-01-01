@@ -45,7 +45,7 @@ func Lookup(ctx context.Context, db store.Queryer, envID string, hosts []string)
  SELECT k.ref,k.priority,1,h.id,h.name,h.address,n.id,h.lifecycle='retired',n.disabled_at IS NOT NULL
  FROM cmdb_hosts h LEFT JOIN node_agents n ON n.environment_id=$2 AND n.host_asset_id<>'' AND n.host_asset_id=h.id AND n.retired_at IS NULL
  CROSS JOIN LATERAL (VALUES(h.id,0),(h.name,1),(h.address,2)) k(ref,priority)
- WHERE h.deleted_at IS NULL AND (h.id=ANY($1) OR h.name=ANY($1) OR h.address=ANY($1))
+ WHERE h.environment_id=$2 AND h.deleted_at IS NULL AND (h.id=ANY($1) OR h.name=ANY($1) OR h.address=ANY($1))
  )
  SELECT DISTINCT ON (w.ord) w.ref,coalesce(c.id,''),coalesce(c.name,''),coalesce(c.address,''),coalesce(c.node,''),
  coalesce(c.retired,false),coalesce(c.disabled,false),

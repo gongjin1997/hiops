@@ -72,7 +72,7 @@ func TestMasterDataTreePostgres(t *testing.T) {
 		{"INSERT", http.MethodPost, base},
 		{"UPDATE", http.MethodPut, base + "/" + west.ID},
 	} {
-		resume := testkit.SkipWrite(t, h.EnvDB(), op.event, "config_master_data")
+		resume := testkit.SkipWrite(t, h.DB, op.event, "config_master_data")
 		got, _ := assettest.JSON(t, h, op.method, op.path, map[string]any{"name": "未完成写入"})
 		resume()
 		if got != http.StatusInternalServerError {

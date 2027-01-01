@@ -1,5 +1,6 @@
 // 部署模板编辑器（页面设计「部署模板」，编排器模式）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
+import { useStepTypes } from '@/lib/query/steps'
 import { useIntent } from '../intent'
 import type { TemplateParam, TemplateVersionRow } from '@/api/schema'
 import { useEffect, useRef, useState } from 'react'
@@ -19,19 +20,26 @@ import { changes, forWrite } from '../hostOperations/accounts'
 import { remainingIssues } from '../stepInputs'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
-import { appsKeys, useStepTypes, type TemplateStep } from '../api'
+import { appsKeys, type TemplateStep } from '../api'
 import { OpsEditor } from '../stackOps/OpsEditor'
 import { useOpsDraft } from '../stackOps/useOpsDraft'
 import O from '../stackOps/messages.json'
+import { Preparation } from '../preparation/Preparation'
 import { StepOrchestrator } from '../sections/StepOrchestrator'
 import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import { ParameterFields } from '../sections/ParameterFields'
 import { parameterError } from '../parameters'
 import P from '../parameterMessages.json'
-import { createVersion, deleteVersion, versionHref } from '../versions/requests'
-import { downloadTemplate } from '../exportFile'
+import {
+  createVersion,
+  deleteVersion,
+  deployHref,
+  runnable,
+  versionHref,
+} from '../versions/requests'
+import { downloadTemplate, previewTemplate } from '../exportFile'
 import { useTemplate } from '../versions/editor'
-import { ImportVersion } from '../versions/importVersion/ImportVersion'
+import I from '../exportFileMessages.json'
 import {
   VersionDialog,
   VersionSelect,
@@ -47,6 +55,8 @@ import {
   DescriptionList,
   ErrorState,
   Field,
+  FileButton,
+  Hint,
   FormColumns,
   Input,
   Notice,
@@ -98,12 +108,12 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
 
   const [paramsDirty, setParamsDirty] = useState(false)
 
-  const opsReadable = !!id && !query.product && !query.frozen && perms.has('deploy.template:read')
+  const opsReadable = !!id && !query.frozen && perms.has('deploy.template:read')
   const ops = useOpsDraft(env, id ?? '', query.data?.version ?? '', opsReadable && !!query.data)
   const [branchOpen, setBranchOpen] = useState(false)
   const intent = useIntent()
   const [branchError, setBranchError] = useState<unknown>()
-  const [previousBranch, setPreviousBranch] = useState<VersionFields>()
+  const [previousBranch, setPreviousBranch] = useState<string>()
   const [basicDirty, setBasicDirty] = useState(false)
   const [basicError, setBasicError] = useState('')
   const [basicFocusTick, setBasicFocusTick] = useState(0)
@@ -132,8 +142,34 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const registry = stepTypes.isError || stepTypes.isFetching ? undefined : stepTypes.data
   const unmet = registry ? steps.filter((st) => stepBlocked(st, registry)) : []
 
+  const preview = useAction((file: File) => previewTemplate(env, file), {
+    errorToast: false,
+    onSuccess: ({ template, issues = [] }) => {
+      if (isNew) {
+        setName(template.name)
+        setVersion(template.version || '1.0.0')
+      }
+      setDescription(template.description ?? '')
+      setSteps(
+        template.steps.map((step) => ({ ...step, key: step.key ?? '', name: step.name ?? '' })),
+      )
+      setParams(template.parameters ?? [])
+      setStepErrors(issues)
+      setInserted(true)
+      setBasicError('')
+      setBranchError(undefined)
+      setPreviousBranch(undefined)
+      setTab(issues.length ? 'steps' : 'basic')
+    },
+  })
+  const versionFile = !isNew && preview.isSuccess
   const issues = () =>
-    hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, query.data?.steps)
+    hostIssues(
+      steps,
+      params,
+      stepTypes.isError ? undefined : stepTypes.data,
+      versionFile ? [] : query.data?.steps,
+    )
   const save = useAction(
     () =>
       saveTemplate({
@@ -208,8 +244,9 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     onSuccess: (created) => navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`)),
   })
 
-  const opsLocked = readOnly || query.stale
-  const busy = save.isPending || saveAs.isPending || branch.isPending || ops.pending
+  const opsLocked = readOnly || query.stale || preview.isPending
+  const busy =
+    preview.isPending || save.isPending || saveAs.isPending || branch.isPending || ops.pending
   const reject = (err: unknown) => {
     apiState.rejected(err)
     if (!isApiError(err)) return
@@ -271,7 +308,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     return false
   }
   const handleSave = () => {
-    if (readOnly || busy || !validateDraft()) return
+    if (readOnly || versionFile || busy || !validateDraft()) return
     if (!id) {
       save.mutate(undefined, { onError: reject })
       return
@@ -323,6 +360,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       }))
     )
       return
+    preview.reset()
     setInitialized(false)
     ops.discard()
     setInserted(false)
@@ -342,6 +380,16 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       ? save.error.fieldErrors.find((f) => f.field === key)?.message
       : undefined
   // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md「按钮」，D45）
+  const selected = query.data
+  const ready =
+    selected &&
+    !dirty &&
+    !query.frozen &&
+    !query.stale &&
+    query.expectedRevision &&
+    !query.list.error &&
+    perms.has('deploy.stack:execute') &&
+    runnable(selected.steps)
   const opsFooter = tab === 'ops' && !isNew
   return (
     <Panel
@@ -349,7 +397,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       tabs={{
         active: tab,
         onChange: setTab,
-        extra: id && (
+        extra: id && !versionFile && (
           <>
             {readOnly && canWrite && (
               <Button loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
@@ -378,8 +426,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           { key: 'basic', label: E.tabs.basic },
           { key: 'steps', label: E.tabs.steps, count: steps.length },
           { key: 'params', label: E.tabs.params, count: params.length },
-          { key: 'ops', label: E.tabs.ops, count: ops.count },
-          ...(id
+          ...(!versionFile ? [{ key: 'ops', label: E.tabs.ops, count: ops.count }] : []),
+          ...(id && !versionFile
             ? [{ key: 'versions', label: L.title, count: query.list.data?.items.length }]
             : []),
         ],
@@ -389,6 +437,15 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <Button variant="outline" onClick={() => navigate(envHref(env, 'apps/templates'))}>
             {E.back}
           </Button>
+          {ready && !opsFooter && (
+            <Button
+              variant="outline"
+              disabled={busy || query.list.isFetching}
+              onClick={() => navigate(deployHref(env, selected))}
+            >
+              {L.deploy}
+            </Button>
+          )}
           {opsFooter
             ? (!opsLocked || ops.dirty) &&
               ops.query.isSuccess && (
@@ -421,18 +478,24 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                 </>
               )
             : !readOnly && (
-                <Button disabled={!!apiState.warning} loading={save.isPending} onClick={handleSave}>
-                  {E.save}
+                <Button
+                  disabled={
+                    !!apiState.warning ||
+                    preview.isPending ||
+                    (versionFile && (query.stale || !query.canBranch))
+                  }
+                  loading={save.isPending || branch.isPending}
+                  onClick={versionFile ? openBranch : handleSave}
+                >
+                  {versionFile ? L.branch : E.save}
                 </Button>
               )}
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        {readOnly && query.data && !(opsFooter && query.product) && (
-          <Notice type="info">
-            {canWrite ? (query.readonlyNotice ?? E.readonlyNotice) : P.readonly}
-          </Notice>
+        {readOnly && query.data && (
+          <Notice type="info">{canWrite ? query.readonlyNotice : P.readonly}</Notice>
         )}
         {!readOnly && tab !== 'steps' && apiState.warning && (
           <Notice type="warning">{apiState.warning}</Notice>
@@ -471,15 +534,43 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         )}
         {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-        {tab === 'versions' && query.data && query.canBranch && !readOnly && (
-          <ImportVersion
-            env={env}
-            record={query.data}
-            list={query.list}
-            dirty={dirty}
-            disabled={busy || query.stale}
-            reload={() => void reload()}
-          />
+        {!readOnly &&
+          !preview.isSuccess &&
+          ((isNew && tab === 'basic' && !dirty) ||
+            (id && tab === 'versions' && query.canBranch)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <FileButton
+                inputLabel={I.file}
+                accept=".json,application/json"
+                disabled={
+                  dirty ||
+                  busy ||
+                  query.stale ||
+                  (!isNew && (!!query.list.error || query.list.isFetching))
+                }
+                loading={preview.isPending}
+                onPick={(file) => {
+                  if (!busy && !dirty) preview.mutate(file)
+                }}
+              >
+                {isNew ? T.import : I.version}
+              </FileButton>
+              {dirty && <Hint>{I.dirty}</Hint>}
+              {!!preview.error && <Notice type="error">{parameterError(preview.error)}</Notice>}
+            </div>
+          )}
+        {preview.isSuccess && (
+          <Notice
+            action={
+              versionFile && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void reload()}>
+                  {I.discard}
+                </Button>
+              )
+            }
+          >
+            {versionFile ? I.target.replace('{name}', name) : I.review}
+          </Notice>
         )}
         {id && tab === 'versions' && (
           <VersionTable
@@ -509,7 +600,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <VersionDialog
             list={query.list}
             description={description}
-            previous={previousBranch}
+            previous={
+              previousBranch
+                ? { version: previousBranch, description }
+                : versionFile
+                  ? { version: preview.data.template.version ?? '', description }
+                  : undefined
+            }
             onEdit={() => {
               if (branch.isError) branch.reset()
             }}
@@ -529,7 +626,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                       isApiError(err) &&
                       err.fieldErrors.some((f) => /^(steps|parameters)/.test(f.field))
                     ) {
-                      setPreviousBranch(fields)
+                      setDescription(fields.description)
+                      setPreviousBranch(fields.version)
                       save.reset()
                       setStepErrors(err.fieldErrors)
                       setBranchOpen(false)
@@ -558,19 +656,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                             ? msg.common.empty
                             : E.overview.count(ops.count),
                       },
-                      {
-                        label: E.overview.source,
-                        value: query.product ? E.overview.sourceVersion : E.overview.sourceLocal,
-                      },
-                      ...(query.data?.sourceVersionId
-                        ? [
-                            {
-                              label: L.source,
-                              value: <CopyText value={query.data.sourceVersionId} />,
-                              span: 'all' as const,
-                            },
-                          ]
-                        : []),
                       ...(query.data?.revision
                         ? [
                             {
@@ -674,6 +759,31 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             }
           >
             <div ref={basicBox} className="flex flex-col gap-5">
+              {isNew &&
+                !readOnly &&
+                !busy &&
+                !steps.length &&
+                !params.length &&
+                perms.has('ops.record:read') &&
+                stepType(stepTypes.data, 'script') && (
+                  <Preparation
+                    env={env}
+                    canPublish={
+                      perms.has('config.item:read') &&
+                      perms.has('config.item:write') &&
+                      !!stepType(registry, 'updateConfig')?.available
+                    }
+                    onCreate={(draft) => {
+                      markBasic()
+                      if (!name.trim()) setName(draft.name)
+                      if (!description.trim()) setDescription(draft.description)
+                      changeParameters(draft.parameters)
+                      setSteps(draft.steps)
+                      setStepErrors([])
+                      setInserted(true)
+                    }}
+                  />
+                )}
               <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field
@@ -684,7 +794,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                   >
                     <Input
                       aria-label={E.name}
-                      disabled={readOnly || busy}
+                      disabled={readOnly || busy || versionFile}
                       value={name}
                       aria-invalid={!!(basicError || fieldError('name'))}
                       onChange={(e) => {
@@ -695,9 +805,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                   </Field>
                 </div>
                 <div className="col-span-12 min-w-0 lg:col-span-6">
-                  <Field data-field="version" label={E.version} error={fieldError('version')}>
+                  <Field
+                    data-field="version"
+                    label={versionFile ? I.base : E.version}
+                    error={fieldError('version')}
+                  >
                     <Input
-                      aria-label={E.version}
+                      aria-label={versionFile ? I.base : E.version}
                       disabled={!isNew || readOnly || busy}
                       value={version}
                       aria-invalid={!!fieldError('version')}
@@ -760,7 +874,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <ParameterFields
             env={env}
             params={params}
-            readOnly={readOnly || save.isPending}
+            readOnly={readOnly || busy}
             error={save.error ?? branchError}
             onChange={changeParameters}
           />
@@ -769,8 +883,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         {tab === 'ops' &&
           (isNew ? (
             <Notice>{O.saveFirst}</Notice>
-          ) : query.product ? (
-            <Notice>{canWrite ? O.product : O.productView}</Notice>
           ) : query.frozen ? (
             <Notice>{O.separate}</Notice>
           ) : (

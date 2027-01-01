@@ -63,14 +63,15 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		rawByType[typ] = item
 	}
 
-	excluded := []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"}
+	excluded := []string{"sendAPI", "sendArtifact", "serviceCheck"}
 	for _, typ := range excluded {
 		if _, found := rawByType[typ]; found {
 			t.Fatalf("excluded/InternalOnly type %q must not appear in step-types", typ)
 		}
 	}
 
-	wantListed := []string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy", "copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"}
+	hostSteps := []string{"copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"}
+	wantListed := append([]string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy", "updateConfig"}, hostSteps...)
 	if len(rawByType) != len(wantListed) {
 		t.Fatalf("expected exactly %d listed step types, got %d (%v)", len(wantListed), len(rawByType), rawByType)
 	}
@@ -112,6 +113,7 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 	}
 
 	wantContainer := []fieldSpec{
+		{Key: "product", Type: "string", Required: true},
 		{Key: "serviceName", Type: "string", Required: true},
 		{Key: "manifestRevisionId", Type: "string", Required: true},
 		{Key: "namespace", Type: "string", Required: false},
@@ -124,7 +126,10 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		t.Fatalf("containerDeploy inputFields = %+v, want %+v", got, wantContainer)
 	}
 
-	for _, typ := range wantListed[6:] {
+	if got := decodeFields("updateConfig"); !slices.Equal(got, []fieldSpec{{"configs", "configUpdates", true}}) {
+		t.Fatalf("config input = %+v", got)
+	}
+	for _, typ := range hostSteps {
 		fields := decodeFields(typ)
 		if len(fields) < 3 || fields[0] != (fieldSpec{Key: "hosts", Type: "hosts", Required: true}) || fields[1] != (fieldSpec{Key: "execUser", Type: "string", Required: true}) {
 			t.Fatalf("%s common fields = %+v", typ, fields)
@@ -216,7 +221,7 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 	}
 
 	fullContainer, _ := json.Marshal(map[string]any{
-		"serviceName":           "web-a",
+		"product": "example", "serviceName": "web-a",
 		"manifestRevisionId":    "rev-1",
 		"namespace":             "prod-a",
 		"replicas":              2,
@@ -228,11 +233,11 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 		t.Fatalf("containerDeploy Validate(full) failed: %v", err)
 	}
 	for _, bad := range []string{
-		`{"serviceName":"web-a"}`,
+		`{"product":"example","serviceName":"web-a"}`,
 		`{"manifestRevisionId":"rev-1"}`,
-		`{"serviceName":"web-a","manifestRevisionId":"rev-1","manifestYaml":"kind: ConfigMap"}`,
-		`{"serviceName":"web-a","manifestRevisionId":"rev-1","containerManifest":"kind: ConfigMap"}`,
-		`{"serviceName":"web-a","manifestRevisionId":"rev-1","params":{"K":"V"}}`,
+		`{"product":"example","serviceName":"web-a","manifestRevisionId":"rev-1","manifestYaml":"kind: ConfigMap"}`,
+		`{"product":"example","serviceName":"web-a","manifestRevisionId":"rev-1","containerManifest":"kind: ConfigMap"}`,
+		`{"product":"example","serviceName":"web-a","manifestRevisionId":"rev-1","params":{"K":"V"}}`,
 	} {
 		if err := containerExec.Validate(context.Background(), json.RawMessage(bad)); err == nil {
 			t.Fatalf("containerDeploy Validate(%s) unexpectedly succeeded", bad)
@@ -304,7 +309,6 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	}{
 		{http.MethodPost, "/templates", broken},
 		{http.MethodPut, "/templates/" + saved.ID, broken},
-		{http.MethodPost, "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
 		{http.MethodPost, "/components", compBroken},
 	} {
 		badStep(t, h, tc.method, base+tc.url, tc.body, wantFields...)
@@ -338,27 +342,28 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		{"sleepStep", stepMap{"seconds": 86400, "millis": 1}, "millis"},
 		{"sleepStep", stepMap{"command": "echo hi"}, "command"},
 		{"containerDeploy", stepMap{"manifestRevisionId": "r1"}, "serviceName"},
-		{"containerDeploy", stepMap{"serviceName": "  ", "manifestRevisionId": "r1"}, "serviceName"},
-		{"containerDeploy", stepMap{"serviceName": "a/b", "manifestRevisionId": "r1"}, "serviceName"},
-		{"containerDeploy", stepMap{"serviceName": 123, "manifestRevisionId": "r1"}, "serviceName"},
-		{"containerDeploy", stepMap{"serviceName": "web"}, "manifestRevisionId"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": " r1 "}, "manifestRevisionId"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "namespace": "../kube-system"}, "namespace"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "replicas": 10001}, "replicas"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "replicas": 1.5}, "replicas"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "replicas": nil}, "replicas"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "rolloutTimeoutSeconds": -1}, "rolloutTimeoutSeconds"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "registryHost": "harbor.local/../x"}, "registryHost"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "registryHost": "harbor.local:99999"}, "registryHost"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "spec": "invalid"}, "spec"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "spec": stepMap{"cpu": nil}}, "spec.cpu"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "spec": stepMap{"cpu": 2}}, "spec.cpu"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "expectedRenderDigest": strings.Repeat("a", 64)}, "expectedRenderDigest"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "versionId": "v1"}, "versionId"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "version": "1.0.0"}, "version"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "product": "erp"}, "product"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "envId": 123}, "envId"},
-		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1", "kubeconfig": "private-fixture"}, "kubeconfig"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "  ", "manifestRevisionId": "r1"}, "serviceName"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "a/b", "manifestRevisionId": "r1"}, "serviceName"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": 123, "manifestRevisionId": "r1"}, "serviceName"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web"}, "manifestRevisionId"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": " r1 "}, "manifestRevisionId"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "namespace": "../kube-system"}, "namespace"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "replicas": 10001}, "replicas"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "replicas": 1.5}, "replicas"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "replicas": nil}, "replicas"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "rolloutTimeoutSeconds": -1}, "rolloutTimeoutSeconds"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "registryHost": "harbor.local/../x"}, "registryHost"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "registryHost": "harbor.local:99999"}, "registryHost"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "spec": "invalid"}, "spec"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "spec": stepMap{"cpu": nil}}, "spec.cpu"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "spec": stepMap{"cpu": 2}}, "spec.cpu"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "expectedRenderDigest": strings.Repeat("a", 64)}, "expectedRenderDigest"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "versionId": "v1"}, "versionId"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "version": "1.0.0"}, "version"},
+		{"containerDeploy", stepMap{"serviceName": "web", "manifestRevisionId": "r1"}, "product"},
+		{"containerDeploy", stepMap{"product": "bad/name", "serviceName": "web", "manifestRevisionId": "r1"}, "product"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "envId": 123}, "envId"},
+		{"containerDeploy", stepMap{"product": "example", "serviceName": "web", "manifestRevisionId": "r1", "kubeconfig": "private-fixture"}, "kubeconfig"},
 	} {
 		badStep(t, h, http.MethodPost, base+"/templates", stepMap{
 			"name":  "invalid-single",
@@ -377,7 +382,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		{stepMap{"type": "sleepStep", "name": "flat", "seconds": 5}, "seconds"},
 		{stepMap{"stepType": "sleepStep", "name": "old name"}, "stepType"},
 	} {
-		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "invalid", "steps": []stepMap{tc.row}}}, "steps[0]."+tc.field)
+		badStep(t, h, http.MethodPost, base+"/templates", stepMap{"name": "invalid", "steps": []stepMap{tc.row}}, "steps[0]."+tc.field)
 	}
 
 	unchangedVersions(t, h, before)
@@ -390,7 +395,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	container := stepMap{
-		"serviceName": "web-a", "manifestRevisionId": "rev-001", "namespace": "prod-a", "replicas": 2,
+		"product": "example", "serviceName": "web-a", "manifestRevisionId": "rev-001", "namespace": "prod-a", "replicas": 2,
 		"spec":         stepMap{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1", "memoryLimit": "1Gi"},
 		"registryHost": "registry.site.local:5000/apps", "rolloutTimeoutSeconds": 120,
 	}
@@ -406,7 +411,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/templates/"+tpl.ID+"/save-as", stepMap{"name": "copy"}, http.StatusCreated, &copied)
 	var file json.RawMessage
 	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &file)
-	h.API(http.MethodPost, base+"/templates/import", file, http.StatusCreated, &imported)
+	h.API(http.MethodPost, base+"/templates", previewTemplate(t, h, file), http.StatusCreated, &imported)
 	if want, _ := json.Marshal(tpl.Steps); !jsonEqual(t, want, imported.Steps) {
 		t.Fatalf("steps changed on the way: %+v", imported.Steps)
 	}
@@ -415,7 +420,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		prefix, path string
 		body         stepMap
-	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/run-groups/" + group.ID + "/execute", stepMap{}}} {
+	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/stacks", stepMap{"templateKind": "group", "templateId": group.ID}}} {
 		var stack deployapi.StackRecord
 		h.API(http.MethodPost, base+tc.path, tc.body, http.StatusAccepted, &stack)
 		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)

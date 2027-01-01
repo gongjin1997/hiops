@@ -115,7 +115,26 @@ it('生产环境重试要输入环境名', async () => {
 it('再次部署带着原来的模板和版本去新建页', async () => {
   const { at } = mount()
   fireEvent.click((await row('成功的')).getByRole('button', { name: S.deployAgain }))
-  await waitFor(() => expect(at()).toBe('apps/records/new?templateId=tpl-1&templateVersion=1.0.0'))
+  await waitFor(() =>
+    expect(at()).toBe(
+      'apps/records/new?templateId=tpl-1&templateVersion=1.0.0&sourceRevision=' +
+        'a'.repeat(32) +
+        '&serviceName=redis',
+    ),
+  )
+})
+it('再次部署组合时预选原组合及版本，交给新建部署重新核对', async () => {
+  const { at } = mount({
+    rows: [
+      stack('g', '准备', 'succeeded', { kind: 'run-group', sourceId: 'g1', sourceVersion: 'v1' }),
+    ],
+  })
+  fireEvent.click((await row('准备')).getByRole('button', { name: S.deployAgain }))
+  await waitFor(() =>
+    expect(at()).toBe(
+      'apps/records/new?templateId=g1&templateVersion=v1&templateKind=group&serviceName=redis',
+    ),
+  )
 })
 it('只有执行权限时没有再次部署', async () => {
   mount({ perms: all.slice(0, 2) })
@@ -151,7 +170,7 @@ it('按服务端的可重试标记展示操作，不可用的堆栈不跳详情'
   const group = await row('批量部署')
   expect(group.getByText('缓存部署')).toBeTruthy()
   expect(group.getByText(S.memberCount(9), { exact: false })).toBeTruthy()
-  expect(buttons(group)).toEqual([])
+  expect(buttons(group)).toEqual([S.deployAgain])
 })
 
 it('生产确认期间刷新发现步骤已不可重试就收起对话框', async () => {
@@ -187,4 +206,47 @@ it('同编号的软件发布和堆栈共享列表，详情按来源打开', asyn
   )
   expect(buttons(stackRow)).toContain(S.deployAgain)
   expect(buttons(releaseRow)).toEqual([])
+})
+
+it('待核对的软件发布允许终止，不允许重试和回滚', async () => {
+  const release = {
+    ...stack('reconcile', '安装订单服务', 'unconfirmed'),
+    kind: 'release',
+    application: 'sample',
+    nodeCount: 2,
+    operation: 'deploy',
+    executionRunId: '',
+  }
+  mount({ rows: [release], perms: [...all, 'release.release:execute', 'release.release:rollback'] })
+  const publish = await row('安装订单服务')
+  expect(publish.getByText('待核对')).toBeTruthy()
+  expect(buttons(publish)).toEqual([msg.release.releases.cancel])
+})
+
+it('部分失败发布只提供本次实际可以处理的操作', async () => {
+  const publish = (name: string, canRetry: boolean, canRollback: boolean) => ({
+    ...stack(name, name, 'failed'),
+    kind: 'release',
+    application: 'sample',
+    nodeCount: 2,
+    operation: 'deploy',
+    executionRunId: '',
+    canRetry,
+    canRollback,
+  })
+  mount({
+    rows: [
+      publish('均可处理', true, true),
+      publish('后续已换版', false, false),
+      publish('只回滚', false, true),
+    ],
+    perms: [...all, 'release.release:execute', 'release.release:rollback'],
+  })
+  const R = msg.release.releases
+  const mixed = await row('均可处理')
+  expect(buttons(mixed)).toEqual([R.retry, msg.common.more])
+  expect(buttons(await row('只回滚'))).toEqual([R.rollback])
+  expect(buttons(await row('后续已换版'))).toEqual([])
+  fireEvent.click(mixed.getByRole('button', { name: msg.common.more }))
+  await screen.findByRole('menuitem', { name: R.rollback })
 })

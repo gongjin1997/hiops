@@ -29,7 +29,7 @@ func (a *Runner) runNodeFileCheck(ctx context.Context, w *agentproto.OperationWo
 	}
 	hash := sha256.New()
 	if err == nil {
-		_, err = io.Copy(hash, contextReader{ctx, f})
+		_, err = io.Copy(hash, agentproto.PayloadReader(ctx, f))
 	}
 	var known basicFileError
 	switch {
@@ -79,17 +79,4 @@ func (a *Runner) openCheckedFile(w *agentproto.OperationWork, name string) (*os.
 		}
 	}
 	return os.OpenFile(resolved, flags|syscall.O_NOFOLLOW, 0)
-}
-
-// contextReader 让读大文件也能按时停下。
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c contextReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }

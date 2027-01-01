@@ -30,8 +30,7 @@ import (
 )
 
 type Options struct {
-	// DSN reaches the database that New gets. The server opens a pool for each
-	// environment with it and listens for new work.
+	// DSN lets the scheduler listen for work on the same database as New.
 	DSN                   string
 	EnrollmentAgentBinary string
 	SoftwarePackageRoot   string
@@ -50,7 +49,6 @@ type Options struct {
 type Server struct {
 	DB      *sql.DB
 	options Options
-	Envs    *store.Environments
 	Routes  *httpx.RouteRegistry
 
 	IAM       *iam.Service
@@ -102,7 +100,7 @@ func assemble(db *sql.DB, options Options) (*Server, error) {
 	iamSvc.CredentialKey = options.Delivery.CredentialKey
 	iamSvc.StrictCSRF = options.StrictCSRF
 	iamSvc.ExternalURL = func(ctx context.Context) string { return environment.ReadExternalURL(ctx, db) }
-	s := &Server{DB: db, options: options, Envs: store.NewEnvironments(db, options.DSN), IAM: iamSvc}
+	s := &Server{DB: db, options: options, IAM: iamSvc}
 	s.Routes = httpx.NewRouteRegistry(iamSvc.AuthorizeMiddleware)
 	iamSvc.Routes = s.Routes
 	s.Versions = s.newVersionService()

@@ -1,7 +1,7 @@
 // 手机布局（DESIGN.md「窄屏与手机」）：底座按视口宽度改排，业务页面不用各自判断。
-import { cleanup, fireEvent, render as mount, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as mount, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Button } from '@/kit'
+import { Button, Input } from '@/kit'
 import { msg } from '@/i18n'
 import { MemoryRouter } from '@/lib/router'
 import {
@@ -10,6 +10,7 @@ import {
   LOADED,
   SectionNav,
   RowActions,
+  rowExpansion,
   Segmented,
   SideList,
   SplitPanel,
@@ -77,7 +78,7 @@ it('视口档位挂到 <html> 上供业务样式用：手机两个标记都有�
   expect(root.hasAttribute('data-hi-phone')).toBe(false)
 })
 
-it('分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；侧栏在右时排到后面', () => {
+it('分栏卡片在手机上按侧栏、主栏的顺序上下排，不显示拖动线', () => {
   const view = render(
     <SplitPanel side={<div>侧栏</div>}>
       <div>主栏</div>
@@ -88,6 +89,30 @@ it('分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；�
   )
   expect(panes).toEqual(['side', 'main'])
   expect(screen.queryByRole('separator')).toBeNull()
+})
+
+it.each([undefined, '工程步骤'])('跨过手机断点保留分栏中的编辑内容，折叠标题为 %s', (label) => {
+  const media = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', () => media)
+  render(
+    <SplitPanel side={<Input aria-label="过滤" />} phoneSideLabel={label}>
+      <Input aria-label="端口" />
+    </SplitPanel>,
+  )
+  const port = screen.getByLabelText('端口')
+  fireEvent.change(port, { target: { value: '8081' } })
+  fireEvent.change(screen.getByLabelText('过滤'), { target: { value: 'api' } })
+  for (const matches of [true, false]) {
+    act(() => {
+      media.matches = matches
+      media.dispatchEvent(new Event('change'))
+    })
+    expect(!!screen.queryByRole('separator')).toBe(!matches)
+    if (label && matches) fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(screen.getByLabelText('端口')).toBe(port)
+    expect((port as HTMLInputElement).value).toBe('8081')
+    expect((screen.getByLabelText('过滤') as HTMLInputElement).value).toBe('api')
+  }
 })
 
 it('工具栏在手机上：一行搜索框和“筛选”，筛选条件都在从底部升起的面板里，页面级操作放到底部操作栏', async () => {
@@ -544,7 +569,8 @@ it('筛选面板里名称写在上面，框里没选时写“不限”', async (
   expect(panel.getByText(msg.common.anyValue)).toBeTruthy()
 })
 
-it('手机卡片只有一个操作时排在最后一项右边，不单独占一行', () => {
+it.each(['重试', '展开详情'])('手机内嵌卡片把%s放在末项右侧，点击范围不越出行边界', (action) => {
+  const expand = action === '展开详情'
   const columns: Column<Row>[] = [
     COLUMNS[0],
     { key: 'ip', title: '地址', dataIndex: 'ip', width: 140 },
@@ -557,7 +583,18 @@ it('手机卡片只有一个操作时排在最后一项右边，不单独占一�
   ]
   render(
     <DataTable<Row>
-      columns={columns}
+      variant="inset"
+      columns={expand ? columns.slice(0, 2) : columns}
+      expansion={
+        expand
+          ? rowExpansion<Row>({
+              name: (r) => r.name,
+              show: msg.common.expandDetail,
+              hide: msg.common.collapseDetail,
+              render: (r) => r.id,
+            })
+          : undefined
+      }
       rowKey={(r) => r.id}
       data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
       query={LOADED}
@@ -565,7 +602,13 @@ it('手机卡片只有一个操作时排在最后一项右边，不单独占一�
     />,
   )
   const row = screen.getByText('10.0.0.1').closest('dd')
-  expect(row?.contains(screen.getByRole('button', { name: '重试' }))).toBe(true)
+  const button = screen.getByRole('button', { name: expand ? '展开详情 · web-01' : '重试' })
+  expect(row?.contains(button)).toBe(true)
+  expect(button.closest('.-mr-2, .-mx-1\\.5')).toBeNull()
+  if (expand) {
+    fireEvent.click(button)
+    expect(screen.getByRole('button', { name: '收起详情 · web-01' })).toBeTruthy()
+  }
 })
 
 it('工具栏里的目录、说明不是条件：手机上直接显示，不藏进“筛选”', () => {

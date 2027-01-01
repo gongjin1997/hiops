@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/cmd/hiops/cli"
 	"hiops/internal/conf"
 )
 
@@ -34,7 +35,7 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, sec, err := conf.Load("", tc.env)
 			if err == nil {
-				_, err = configuredPlatform(cfg, sec)
+				_, err = cli.ConfiguredPlatform(cfg, sec)
 			}
 			if err == nil {
 				t.Fatalf("expected startup rejection for %s", tc.name)
@@ -56,7 +57,7 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("valid startup config rejected by conf.Load: %v", err)
 		}
-		opts, err := configuredPlatform(cfg, sec)
+		opts, err := cli.ConfiguredPlatform(cfg, sec)
 		if err != nil {
 			t.Fatalf("valid startup config rejected: %v", err)
 		}

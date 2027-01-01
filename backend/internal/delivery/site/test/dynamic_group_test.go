@@ -22,7 +22,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	env := "/api/v1/environments/" + h.EnvID
 	addHost := func(name, address string) string {
@@ -39,8 +39,8 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 		"name": "认证主机", "conditions": []map[string]any{{"field": "hostName", "op": "contains", "value": "auth-"}},
 	}, http.StatusCreated, &group)
 	// Malformed, unrelated definitions must neither block this plan nor select every host.
-	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,name,conditions,updated_by)
- VALUES('unused','未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO cmdb_dynamic_groups(environment_id,id,name,conditions,updated_by)
+ VALUES($1,'unused','未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 		t.Fatalf("deleting a group in use returned %d", resp.StatusCode)
 	}
 	// 若引用的分组消失，规划仍可读，预检必须拦住。
-	if _, err := h.EnvDB().Exec(`DELETE FROM cmdb_dynamic_groups WHERE id=$1`, group.ID); err != nil {
+	if _, err := h.DB.Exec(`DELETE FROM cmdb_dynamic_groups WHERE id=$1`, group.ID); err != nil {
 		t.Fatal(err)
 	}
 	if binding = plan(); !binding.GroupMissing {

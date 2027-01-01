@@ -23,7 +23,7 @@ const validRows = (env: string, items: DeliveryProjectItem[]) =>
 export const projectListKey = (env: string) => [env, 'delivery', 'projects'] as const
 
 type ProjectSearch =
-  | { page: number; pageSize: number; q: string; scenario?: string; status?: string }
+  | { page: number; pageSize: number; q: string; sort?: string; scenario?: string; status?: string }
   | { limit: number; cursor?: string; q?: string; precheckId?: string }
 
 function projectRequest(signal: AbortSignal, current?: () => boolean, query?: ProjectSearch) {
@@ -119,6 +119,7 @@ export function useProjects(env: string, list: ListState) {
     status,
     page: list.page,
     pageSize: list.pageSize,
+    sort: list.sort || undefined,
   }
   return useProjectQuery(
     env,

@@ -249,7 +249,6 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -364,7 +363,6 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -569,7 +567,6 @@ func TestE06HistoricalUnrecoverableRowsNeverBackfilledPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -702,7 +699,6 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	adminCookies := e06LoginUser(t, h, "admin", e06TestPassword)
 	nonAdminCookies := e06CreateNonAdminUser(t, h, adminCookies, "nonadmin_upgrade_e06")
