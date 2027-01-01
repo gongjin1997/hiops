@@ -40,6 +40,7 @@ type stepContext struct {
 	values        map[string]string
 	component     bool
 	foundation    bool
+	installDir    string
 	run           bool
 }
 
@@ -251,6 +252,13 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		e.st.Config["scriptDigest"] = registered
 	}
 	input := map[string]any{"hosts": hosts, "scriptId": row.ScriptID, "scriptName": row.Name, "scriptType": row.ScriptType, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}
+	if c.installDir != "" && e.st.Key == "install" {
+		rule, err := agentproto.CompileScriptParamRule("HIOPS_ARTIFACT_DIR", allowed["HIOPS_ARTIFACT_DIR"])
+		if err != nil || !rule.MatchString(c.installDir) {
+			e.config("params", "介质暂存目录不符合安装脚本对 HIOPS_ARTIFACT_DIR 的声明")
+		}
+		input["artifactDir"] = c.installDir
+	}
 	if c.foundation && e.st.Key == "check" {
 		input["action"] = "check"
 	}

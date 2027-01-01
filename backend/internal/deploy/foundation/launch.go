@@ -17,6 +17,7 @@ import (
 
 // Launch 只补齐普通模板启动输入和登记所需的标识。堆栈负责参数解析、权限检查、执行与重试。
 type Launch struct {
+	Installation                   *Installation
 	ID, Name, Version, Revision    string
 	Parameters                     map[string]json.RawMessage
 	source, previous, host, planID string
@@ -97,6 +98,14 @@ func Resolve(ctx context.Context, db *sql.DB, env string, in FoundationStart) (*
 		}
 		a.set(key, value)
 	}
+	if a.source == Install && p.RequiresMedia {
+		a.Installation, err = a.selectMedia(ctx, db, env, in.MediaID, false)
+		if err != nil {
+			return nil, err
+		}
+	} else if in.MediaID != "" {
+		return nil, ops.BasicInvalid("接入、复检和不需要介质的方案不能指定安装文件")
+	}
 	a.set(HostParam, a.host)
 	return a, nil
 }
@@ -149,6 +158,10 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
 	if err != nil {
 		return err
 	}
+	mediaID, platform, err := a.verifyMedia(ctx, tx, env, p, node)
+	if err != nil {
+		return err
+	}
 	values := outputs(p.Outputs, params)
 	if len(values) == 0 {
 		return ops.BasicInvalid("供产品复用的参数不能为空")
@@ -173,8 +186,8 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
  WHERE environment_id=$1 AND id=$2 AND stack_id=$3 AND archived_at IS NULL`, env, a.ID, a.previous, stack))
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO deploy_foundation_instances
- (environment_id,id,name,template_id,node_id,endpoint,source,stack_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-		env, a.ID, a.Name, p.ID, node, key, a.source, stack)
+ (environment_id,id,name,template_id,node_id,endpoint,source,stack_id,media_id,install_platform) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,'')::jsonb) ON CONFLICT DO NOTHING`,
+		env, a.ID, a.Name, p.ID, node, key, a.source, stack, mediaID, platform)
 	if err = store.RequireOne(result, err); errors.Is(err, store.ErrWriteCount) {
 		return httpx.ReleaseConflict("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
 	}

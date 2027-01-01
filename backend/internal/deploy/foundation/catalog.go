@@ -26,7 +26,7 @@ func plans(ctx context.Context, q store.Queryer, env, id string) ([]FoundationPl
 	return store.Rows(ctx, q, func(row *sql.Rows, p *FoundationPlan) error {
 		var install, check []byte
 		if err := row.Scan(&p.ID, &p.Preset, &p.Name, &p.Version, &p.Description, pq.Array(&p.Outputs), &p.LocalOnly,
-			&p.InstallRevision, &p.CheckVersion, &p.CheckRevision, &p.InstallUser, &p.CheckUser, &p.installID, &p.checkID, &install, &check, &p.Available); err != nil {
+			&p.InstallRevision, &p.CheckVersion, &p.CheckRevision, &p.InstallUser, &p.CheckUser, &p.installID, &p.checkID, &install, &check, &p.RequiresMedia, &p.Available); err != nil {
 			return err
 		}
 		var err error
@@ -36,7 +36,7 @@ func plans(ctx context.Context, q store.Queryer, env, id string) ([]FoundationPl
 		return err
 	}, `SELECT f.template_id,f.preset,i.name,i.version,i.description,f.output_keys,f.local_only,
  i.revision,c.version,c.revision,i.steps->0->'config'->>'execUser',c.steps->0->'config'->>'execUser',
- i.steps->0->'config'->>'scriptId',c.steps->0->'config'->>'scriptId',i.parameters,c.parameters,`+available+` FROM deploy_foundations f`+versions+`
+ i.steps->0->'config'->>'scriptId',c.steps->0->'config'->>'scriptId',i.parameters,c.parameters,f.requires_media,`+available+` FROM deploy_foundations f`+versions+`
  WHERE f.environment_id=$1 AND f.archived_at IS NULL AND ($2='' OR f.template_id=$2) ORDER BY i.seq DESC`, env, id)
 }
 
@@ -57,11 +57,14 @@ func Plan(ctx context.Context, q store.Queryer, env, id string) (FoundationPlan,
 	return rows[0], nil
 }
 
-func Catalog(ctx context.Context, tx *sql.Tx, env string, includeUses bool) (c FoundationCatalog, err error) {
+func Catalog(ctx context.Context, tx *sql.Tx, env string, includeUses, includeMedia bool) (c FoundationCatalog, err error) {
 	c.Presets = Presets()
 	c.Plans, err = plans(ctx, tx, env, "")
 	if err == nil {
 		c.Instances, err = Instances(ctx, tx, env, "")
+	}
+	if err == nil && includeMedia && len(c.Plans) > 0 {
+		err = fillMedia(ctx, tx, env, c.Plans)
 	}
 	if err == nil && includeUses && len(c.Instances) > 0 {
 		byID := make(map[string]*FoundationInstance, len(c.Instances))

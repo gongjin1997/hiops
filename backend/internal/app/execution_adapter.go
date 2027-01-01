@@ -390,6 +390,11 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
+	if req.RunKind == execution.KindTemplate {
+		if err := foundation.CheckRun(ctx, tx, req.EnvID, req.RunID, agentTarget.NodeID); err != nil {
+			return execution.DispatchResult{}, err
+		}
+	}
 	fp := hex.EncodeToString(fpSum[:])
 	message := fmt.Sprintf("已下发文件到 %s:%s", agentTarget.HostName, in.Path)
 	if req.StepKey == execution.StepOpsFile {

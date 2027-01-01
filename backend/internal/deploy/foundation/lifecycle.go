@@ -62,7 +62,12 @@ func CheckRun(ctx context.Context, q store.Queryer, env, run, node string) error
 	}, `SELECT f.archived_at IS NULL AND `+available+` AND EXISTS (
  SELECT 1 FROM deploy_foundation_instances a JOIN node_agents n ON n.environment_id=a.environment_id AND n.id=a.node_id
  WHERE a.environment_id=d.environment_id AND a.stack_id=d.id AND a.template_id=f.template_id AND a.archived_at IS NULL
-   AND n.retired_at IS NULL AND n.disabled_at IS NULL AND n.name=d.parameters->>'software.host' AND ($3='' OR n.id=$3))
+   AND n.retired_at IS NULL AND n.disabled_at IS NULL AND n.name=d.parameters->>'software.host' AND ($3='' OR n.id=$3)
+   AND (d.template_revision=f.check_revision OR NOT f.requires_media OR EXISTS (
+    SELECT 1 FROM deploy_foundation_media m JOIN env_environments e ON e.id=m.environment_id
+    JOIN node_reports p ON p.node_id=n.id AND p.os='linux'
+    WHERE m.environment_id=a.environment_id AND m.template_id=a.template_id AND m.id=a.media_id
+     AND m.archived_at IS NULL AND a.install_platform=`+installPlatform+`)))
  FROM deploy_stacks d JOIN deploy_foundations f ON f.environment_id=d.environment_id AND f.template_id=d.template_id`+versions+`
  WHERE d.environment_id=$1 AND d.execution_run_id=$2`, env, run, node)
 }

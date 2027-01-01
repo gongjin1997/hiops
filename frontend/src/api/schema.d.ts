@@ -1759,6 +1759,11 @@ export interface FoundationChoice {
   stackId: string;
 }
 
+export interface FoundationFile {
+  id: string;
+  sha256: string;
+}
+
 export interface FoundationInstance {
   checkedAt?: string;
   host: string;
@@ -1776,6 +1781,19 @@ export interface FoundationInstance {
   version: string;
 }
 
+export interface FoundationMedia {
+  arch: string;
+  distribution: LinuxRelease;
+  files: DistributionFile[];
+  id: string;
+}
+
+export interface FoundationMediaInput {
+  arch: string;
+  distribution: LinuxRelease;
+  files: FoundationFile[];
+}
+
 export interface FoundationPlan {
   available: boolean;
   checkInputs: TemplateParam[];
@@ -1788,9 +1806,11 @@ export interface FoundationPlan {
   installRevision: string;
   installUser: string;
   localOnly: boolean;
+  media?: FoundationMedia[];
   name: string;
   outputs: string[];
   preset?: string;
+  requiresMedia: boolean;
   version: string;
 }
 
@@ -1825,6 +1845,7 @@ export interface FoundationStart {
   action: "install" | "existing" | "recheck";
   confirmEnvironment?: string;
   host?: string;
+  mediaId?: string;
   name?: string;
   parameters?: Record<string, string>;
   planId: string;
@@ -5192,6 +5213,12 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/foundations/{id}": {
     delete: { operationId: "archiveDeployFoundation"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/{id}/media": {
+    post: { operationId: "addFoundationMedia"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/{id}/media/{mediaId}": {
+    delete: { operationId: "archiveFoundationMedia"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/recent-deployments": {
     get: { operationId: "recentDeployments"; scope: "environment"; error: ErrorEnvelope };

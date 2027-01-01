@@ -105,6 +105,9 @@ func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSe
 						value = "check"
 					}
 				}
+				if k == "HIOPS_ARTIFACT_DIR" && script.ID == in.InstallScriptID {
+					continue
+				}
 				if k != "HIOPS_HOST" && !rule.MatchString(value) {
 					return b, ops.BasicInvalid("脚本对平台参数 " + k + " 的规则不适用于此步骤")
 				}
@@ -171,8 +174,8 @@ func ScriptConfig(s ops.ScriptSummary) map[string]any {
 
 func (b Blueprint) Save(ctx context.Context, tx *sql.Tx, env, id, install, check string) error {
 	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO deploy_foundations
- (environment_id,template_id,preset,install_revision,check_revision,install_binding,check_binding,output_keys,local_only)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, env, id, b.Preset, install, check, b.InstallRevision, b.CheckRevision, pq.Array(b.Outputs), b.LocalOnly))
+ (environment_id,template_id,preset,install_revision,check_revision,install_binding,check_binding,output_keys,local_only,requires_media)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, env, id, b.Preset, install, check, b.InstallRevision, b.CheckRevision, pq.Array(b.Outputs), b.LocalOnly, b.InstallScript.ParamRules["HIOPS_ARTIFACT_DIR"] != ""))
 }
 
 func publicParams(raw []byte) ([]contract.TemplateParam, error) {

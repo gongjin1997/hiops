@@ -168,6 +168,7 @@ CREATE TABLE deploy_foundations (
  check_revision text NOT NULL,
  install_binding bigint NOT NULL,
  check_binding bigint NOT NULL,
+ requires_media boolean NOT NULL,
  output_keys text[] NOT NULL CHECK (cardinality(output_keys) BETWEEN 1 AND 64),
  local_only boolean NOT NULL,
  archived_at timestamptz,
@@ -179,6 +180,31 @@ CREATE TABLE deploy_foundations (
 );
 CREATE UNIQUE INDEX ON deploy_foundations (environment_id, preset) WHERE preset<>'' AND archived_at IS NULL;
 
+-- 介质登记后不可变。一个平台可以有主包和若干依赖，文件只引用本环境的仓库记录。
+CREATE TABLE deploy_foundation_media (
+ environment_id text NOT NULL,
+ template_id text NOT NULL,
+ id text NOT NULL,
+ distribution jsonb NOT NULL,
+ arch text NOT NULL,
+ archived_at timestamptz,
+ PRIMARY KEY (environment_id,template_id,id),
+ FOREIGN KEY (environment_id,template_id) REFERENCES deploy_foundations
+);
+CREATE UNIQUE INDEX ON deploy_foundation_media (environment_id,template_id,distribution,arch) WHERE archived_at IS NULL;
+
+CREATE TABLE deploy_foundation_files (
+ environment_id text NOT NULL,
+ template_id text NOT NULL,
+ media_id text NOT NULL,
+ artifact_id text NOT NULL,
+ filename text NOT NULL,
+ sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+ PRIMARY KEY (environment_id,template_id,media_id,filename),
+ FOREIGN KEY (environment_id,template_id,media_id) REFERENCES deploy_foundation_media,
+ FOREIGN KEY (environment_id,artifact_id) REFERENCES software_artifacts
+);
+
 -- 实例指向最近一次核对它的堆栈。状态、检查时间和可采用的参数从该次执行读取。
 CREATE TABLE deploy_foundation_instances (
  environment_id text NOT NULL,
@@ -188,6 +214,11 @@ CREATE TABLE deploy_foundation_instances (
  node_id text NOT NULL,
  endpoint text NOT NULL,
  source text NOT NULL CHECK (source IN ('install','existing')),
+ media_id text,
+ install_platform jsonb,
+ CHECK ((media_id IS NULL AND install_platform IS NULL) OR
+        (source='install' AND media_id IS NOT NULL AND install_platform IS NOT NULL)),
+ FOREIGN KEY (environment_id,template_id,media_id) REFERENCES deploy_foundation_media,
  stack_id text NOT NULL,
  archived_at timestamptz,
  PRIMARY KEY (environment_id, id),

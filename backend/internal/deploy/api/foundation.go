@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"hiops/internal/artifact"
@@ -30,7 +31,12 @@ func (s *Service) handleFoundations(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	catalog, err := foundation.Catalog(r.Context(), tx, scope.env, decision.Allowed)
+	access, err := iam.Evaluate(r.Context(), tx, iam.AuthzRequest{SubjectID: scope.actor.ID, EnvID: scope.env, Permission: perm.PermOpsRecordRead, ScopeType: perm.ScopeEnvironment})
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	catalog, err := foundation.Catalog(r.Context(), tx, scope.env, decision.Allowed, access.Allowed)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -78,6 +84,10 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 		files.Owner = artifact.Owner{Env: scope.env, Actor: scope.actor.ID, Purpose: "foundation-preset"}
 		defer files.Discard(ctx)
 		if err := files.StagePreset(ctx, in.Preset); err != nil {
+			if errors.Is(err, artifact.ErrStorage) {
+				artifact.RespondError(w, err)
+				return
+			}
 			httpx.RespondReleaseError(w, err)
 			return
 		}

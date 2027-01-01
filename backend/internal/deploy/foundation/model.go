@@ -45,6 +45,8 @@ type FoundationPlan struct {
 	Description        string                   `json:"description"`
 	Outputs            []string                 `json:"outputs" required:"true"`
 	LocalOnly          bool                     `json:"localOnly"`
+	RequiresMedia      bool                     `json:"requiresMedia" label:"安装需要平台介质"`
+	Media              []FoundationMedia        `json:"media,omitempty" label:"可用安装介质"`
 	Available          bool                     `json:"available"`
 	InstallUser        string                   `json:"installUser"`
 	CheckUser          string                   `json:"checkUser"`
@@ -86,6 +88,7 @@ type FoundationCatalog struct {
 }
 
 type FoundationStart struct {
+	MediaID            string            `json:"mediaId,omitempty" label:"安装前确认的介质编号"`
 	PlanID             string            `json:"planId" required:"true" label:"方案编号"`
 	Action             string            `json:"action" required:"true" enum:"install,existing,recheck" label:"安装、接入已有或复核"`
 	Name               string            `json:"name,omitempty" label:"新实例名称"`

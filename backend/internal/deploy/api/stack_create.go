@@ -166,6 +166,10 @@ func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envS
 	plan.confirm = in.ConfirmEnvironment
 	builder := stepContext{foundation: launch != nil, ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{}, configTargets: map[string]bool{},
 		definitions: indexParams(plan.params, nil), values: contract.ResolveStackParameters(&plan.fields, plan.params, in.Parameters)}
+	if launch != nil && launch.Installation != nil {
+		builder.installDir = launch.Installation.Dir
+		stageMedia(&plan.templates[0], launch.Installation)
+	}
 	err = plan.walk(func(t TemplateRecord, index int, prefix string, g *contract.StepGraph) (int, error) {
 		steps, err := s.deploymentSpecs(r, builder, &plan.fields, availability, t, index, prefix, g)
 		plan.steps = append(plan.steps, steps...)
@@ -221,6 +225,12 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		action = "deploy.rungroup.execute"
 		binding = map[string]any{"runGroupId": st.RunGroupID, "runGroupVersion": st.RunGroupVersion, "members": st.Members}
 	}
+	if plan.launch != nil && plan.launch.Installation != nil {
+		if err := repositoryAccess(ctx, tx, scope.env, scope.actor.ID, false); err != nil {
+			repositoryStepError(w, err)
+			return
+		}
+	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
 			if err := hostaction.Recheck(ctx, tx, scope.env, scope.actor.ID, spec); err != nil {
@@ -266,6 +276,9 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			return
 		}
 		binding["instanceId"] = plan.launch.ID
+		if plan.launch.Installation != nil {
+			binding["mediaId"] = plan.launch.Installation.ID
+		}
 		st.FoundationState = "current"
 	}
 	binding["executionRunId"] = run.ID

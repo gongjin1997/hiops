@@ -13,8 +13,8 @@ import (
 // LinuxRelease describes the installed system, not a compatible family.
 // A missing release is different from a generic Linux installation medium.
 type LinuxRelease struct {
-	ID      string `json:"id" label:"发行版标识"`
-	Version string `json:"version" label:"发行版版本"`
+	ID      string `json:"id" label:"发行版标识" required:"true"`
+	Version string `json:"version" label:"发行版版本" required:"true"`
 	Variant string `json:"variant,omitempty" label:"发行版类型"`
 	Build   string `json:"build,omitempty" label:"系统构建标识"`
 }
