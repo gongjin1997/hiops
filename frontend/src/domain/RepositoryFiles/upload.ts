@@ -29,7 +29,7 @@ export const registerPackage = (
   signal: AbortSignal,
 ) =>
   api.post<SoftwareArtifact>(
-    envApi(env, '/artifacts/register'),
+    envApi(env, '/artifacts'),
     { name, version, filename, uploadId },
     { signal, expectedStatus: 201 },
   )

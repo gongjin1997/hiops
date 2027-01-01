@@ -1,13 +1,11 @@
 package sampleproduct_test
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +20,7 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/observe"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -150,46 +149,10 @@ func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 		"passThresholdPercent": 100,
 	}, http.StatusCreated, &concCheck)
 
-	// Upload a real executable software package via multipart API + create config version,
+	// Upload a real executable software package in blocks + create config version,
 	// then trigger a release across all 3 real agents concurrently with 6 parallel check runs.
 	pkgBody := "#!/bin/sh\necho conc-release-ok\n"
-	var mpBuf bytes.Buffer
-	mw := multipart.NewWriter(&mpBuf)
-	_ = mw.WriteField("name", "conc-bin")
-	_ = mw.WriteField("version", "1.0.0")
-	part, err := mw.CreateFormFile("file", "conc-bin-1.0.0.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write([]byte(pkgBody)); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	artReq, err := http.NewRequest(http.MethodPost, h.HTTP.URL+"/api/v1/environments/"+h.EnvID+"/artifacts", &mpBuf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artReq.Header.Set("Content-Type", mw.FormDataContentType())
-	artReq.AddCookie(h.AdminCookie)
-	artReq.AddCookie(h.CSRFCookie)
-	artReq.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
-	artResp, err := h.HTTP.Client().Do(artReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artRaw, _ := io.ReadAll(artResp.Body)
-	_ = artResp.Body.Close()
-	if artResp.StatusCode != http.StatusCreated {
-		t.Fatalf("upload artifact HTTP %d: %s", artResp.StatusCode, string(artRaw))
-	}
-	var artifact struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(artRaw, &artifact); err != nil || artifact.ID == "" {
-		t.Fatalf("decode artifact: %v (%s)", err, string(artRaw))
-	}
+	artifactID := testkit.RegisterSoftware(t, h.DoRaw, h.EnvID, "conc-bin", "1.0.0", "conc-bin-1.0.0.sh", []byte(pkgBody))
 	var cfgResp struct {
 		VersionID string `json:"versionId"`
 	}
@@ -226,7 +189,7 @@ func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
 			"name":            "conc-release-1.0.0",
 			"application":     "conc-bin",
-			"artifactId":      artifact.ID,
+			"artifactId":      artifactID,
 			"configVersionId": cfgResp.VersionID,
 			"nodeIds":         []string{h.Agents[0].NodeID, h.Agents[1].NodeID, h.Agents[2].NodeID},
 		}, map[string]string{"Idempotency-Key": "s4-conc-rel-1"})
@@ -361,38 +324,9 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	script := "#!/bin/sh\necho file-artifact-ok\n" + strings.Repeat("# padding to exercise file transfers\n", 3000)
-	var mpBuf bytes.Buffer
-	mw := multipart.NewWriter(&mpBuf)
-	_ = mw.WriteField("name", "file-bin")
-	_ = mw.WriteField("version", "1.0.0")
-	part, err := mw.CreateFormFile("file", "file-bin.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = part.Write([]byte(script))
-	_ = mw.Close()
-	req, err := http.NewRequest(http.MethodPost, h.HTTP.URL+"/api/v1/environments/"+h.EnvID+"/artifacts", &mpBuf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.AddCookie(h.AdminCookie)
-	req.AddCookie(h.CSRFCookie)
-	req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
-	resp, err := h.HTTP.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	var artifact struct {
-		ID string `json:"id"`
-	}
-	if resp.StatusCode != http.StatusCreated || json.Unmarshal(raw, &artifact) != nil || artifact.ID == "" {
-		t.Fatalf("upload artifact HTTP %d: %s", resp.StatusCode, raw)
-	}
+	artifactID := testkit.RegisterSoftware(t, h.DoRaw, h.EnvID, "file-bin", "1.0.0", "file-bin.sh", []byte(script))
 	var published bool
-	if err := h.DB.QueryRow(`SELECT f.published_at IS NOT NULL FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE a.id=$1`, artifact.ID).Scan(&published); err != nil || !published {
+	if err := h.DB.QueryRow(`SELECT f.published_at IS NOT NULL FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE a.id=$1`, artifactID).Scan(&published); err != nil || !published {
 		t.Fatalf("catalog upload unpublished: %v", err)
 	}
 
@@ -402,5 +336,5 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name": "file-bin-cfg", "uploadId": h.UploadConfig("MODE=file\n"),
 	}, http.StatusCreated, &cfgResp)
-	h.ReleaseArtifact("file-bin-1.0.0", "file-bin", artifact.ID, cfgResp.VersionID, h.Agents[0].NodeID)
+	h.ReleaseArtifact("file-bin-1.0.0", "file-bin", artifactID, cfgResp.VersionID, h.Agents[0].NodeID)
 }

@@ -44,28 +44,9 @@ func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 
 	uploadReleaseArtifact := func(envID, name, version, fileName string, content []byte) map[string]any {
 		t.Helper()
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		_ = mw.WriteField("name", name)
-		_ = mw.WriteField("version", version)
-		fw, err := mw.CreateFormFile("file", fileName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = fw.Write(content)
-		_ = mw.Close()
-		req := httptest.NewRequest("POST", "/api/v1/environments/"+envID+"/artifacts", &buf)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.AddCookie(admin)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != 201 {
-			t.Fatalf("upload release artifact HTTP %d: %s", rec.Code, rec.Body.String())
-		}
+		path := "/api/v1/environments/" + envID + "/artifacts"
 		var out map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
+		identityRequest(t, h, "POST", path, map[string]string{"name": name, "version": version, "filename": fileName, "uploadId": testkit.UploadAs(t, h, admin, path, content)}, admin, 201, &out)
 		return out
 	}
 

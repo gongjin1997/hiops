@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func ScriptBody(t testing.TB, db *sql.DB, env, id string) string {
 
 // UploadFile follows the same streaming endpoints as the browser, including
 // accepted offsets and a separate file reference for the final request.
-func UploadFile(t testing.TB, base string, data []byte, request func(method, path string, body any, headers map[string]string) *http.Response) string {
+func UploadFile(t testing.TB, base string, data []byte, request FileRequest) string {
 	t.Helper()
 	send := func(method, url string, body any, headers map[string]string) artifact.UploadProgress {
 		res := request(method, url, body, headers)
@@ -100,4 +101,68 @@ func UploadFile(t testing.TB, base string, data []byte, request func(method, pat
 		progress = next
 	}
 	return progress.ID
+}
+
+type FileRequest func(method, path string, body any, headers map[string]string) *http.Response
+
+func fileRequester(t testing.TB, base string, send func(*http.Request) *http.Response) FileRequest {
+	return func(method, path string, body any, headers map[string]string) *http.Response {
+		t.Helper()
+		src, binary := body.(io.Reader)
+		if !binary {
+			data, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src = bytes.NewReader(data)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, base+path, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !binary {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		return send(req)
+	}
+}
+
+// UploadAs uses an authenticated in-process handler for every part.
+func UploadAs(t testing.TB, h http.Handler, cookie *http.Cookie, base string, data []byte) string {
+	t.Helper()
+	return UploadFile(t, base+"/uploads", data, fileRequester(t, "https://hiops.invalid", func(req *http.Request) *http.Response {
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result()
+	}))
+}
+
+func RegisterSoftware(t testing.TB, request FileRequest, env, name, version, filename string, data []byte) string {
+	t.Helper()
+	path := "/api/v1/environments/" + env + "/artifacts"
+	id := UploadFile(t, path+"/uploads", data, request)
+	res := request("POST", path, map[string]string{"name": name, "version": version, "filename": filename, "uploadId": id}, nil)
+	defer res.Body.Close()
+	var out struct{ ID string }
+	if res.StatusCode != http.StatusCreated || json.NewDecoder(res.Body).Decode(&out) != nil || out.ID == "" {
+		t.Fatalf("register %s/%s HTTP %d", name, version, res.StatusCode)
+	}
+	return out.ID
+}
+
+func UploadSoftware(t testing.TB, ts *httptest.Server, client *http.Client, env, name, version, filename string, data []byte) string {
+	t.Helper()
+	request := fileRequester(t, ts.URL, func(req *http.Request) *http.Response {
+		AttachCSRF(client, req)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	})
+	return RegisterSoftware(t, request, env, name, version, filename, data)
 }

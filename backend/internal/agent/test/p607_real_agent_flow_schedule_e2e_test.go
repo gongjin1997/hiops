@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -78,53 +77,6 @@ func readP607DiskInstall(t *testing.T, root, appName string) p607DiskInstall {
 		PayloadSHA:  hex.EncodeToString(sum[:]),
 		Config:      string(cfg),
 	}
-}
-
-func uploadArtifact(t *testing.T, ts *httptest.Server, client *http.Client, envID, name, version, filename string, content []byte) string {
-	t.Helper()
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	if err := mw.WriteField("name", name); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.WriteField("version", version); err != nil {
-		t.Fatal(err)
-	}
-	fw, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fw.Write(content); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/environments/"+envID+"/artifacts", &buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	testkit.AttachCSRF(client, req)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("upload artifact %s/%s failed: status=%d", name, version, resp.StatusCode)
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.ID == "" {
-		t.Fatalf("decode artifact response failed: %v", err)
-	}
-	return out.ID
 }
 
 // TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres verifies all six P6-07 areas
@@ -390,8 +342,8 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	payloadV1 := []byte("p607-artifact-payload-v1.0.0\n")
 	payloadV2 := []byte("p607-artifact-payload-v2.0.0-override\n")
 	sumHex := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-	artV1 := uploadArtifact(t, ts, client, "main", "p607-pkg", "1.0.0", "p607-1.0.0.tar.gz", payloadV1)
-	artV2 := uploadArtifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
+	artV1 := testkit.UploadSoftware(t, ts, client, "main", "p607-pkg", "1.0.0", "p607-1.0.0.tar.gz", payloadV1)
+	artV2 := testkit.UploadSoftware(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
 
 	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "p607-shared.conf", "uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "CFG=v1\n"),

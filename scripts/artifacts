@@ -204,7 +204,7 @@ def put(client, args):
             raise ValueError("上传时本地文件发生了变化，未登记")
     if not reused:
         if package:
-            item = client.call("POST", base + "/register", {
+            item = client.call("POST", base, {
                 "name": args.name, "version": args.version, "filename": args.path.name, "uploadId": upload_id,
             })
             if (item["size"], item["sha256"]) != (size, digest):

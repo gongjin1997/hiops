@@ -21,3 +21,9 @@ exports.upload = async (client, base, data) => {
   assert.equal(part.receivedBytes, sizeBytes);
   return id;
 };
+
+exports.software = async (client, env, name, version, filename, data) => {
+  const path = env + "/artifacts";
+  const uploadId = await exports.upload(client, path + "/uploads", data);
+  return client(path, "POST", { name, version, filename, uploadId }, null, 201);
+};

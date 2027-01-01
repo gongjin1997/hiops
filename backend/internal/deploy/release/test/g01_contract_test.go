@@ -30,7 +30,6 @@ func isReleaseRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
 	case "/environments/{environment}/deploy/records",
 		"/environments/{environment}/artifacts/{artifact}/archive",
-		"/environments/{environment}/artifacts/register",
 		"/environments/{environment}/artifacts/uploads",
 		"/environments/{environment}/artifacts/uploads/{upload}/parts/{offset}/{sha256}",
 		"/environments/{environment}/artifacts/uploads/{upload}",
@@ -73,8 +72,8 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 	if _, old := doc.Paths["/environments/{environment}/releases"]["get"]; old {
 		t.Fatal("发布列表应由 /deploy/records 统一提供")
 	}
-	if len(matched) != 24 {
-		t.Fatalf("expected 24 release routes, got %d", len(matched))
+	if len(matched) != 22 {
+		t.Fatalf("expected 22 release routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]struct {
@@ -82,7 +81,7 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		required bool
 	}{
 		"POST /environments/{environment}/artifacts/uploads":            {schema: "StartUpload", required: true},
-		"POST /environments/{environment}/artifacts/register":           {schema: "ReleaseRegistration", required: true},
+		"POST /environments/{environment}/artifacts":                    {schema: "ReleaseRegistration", required: true},
 		"POST /environments/{environment}/artifacts/{artifact}/archive": {schema: "UploadReference", required: true},
 		"POST /environments/{environment}/releases":                     {schema: "ReleaseCreateRequest", required: true},
 		"POST /environments/{environment}/releases/{release}/retry":     {schema: "ReleaseActionConfirmRequest", required: true},
@@ -99,8 +98,6 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{environment}/releases/{release}/cancel":                         true,
 		"POST /environments/{environment}/nodes/{node}/offline":                              true,
 		"POST /environments/{environment}/nodes/{node}/rotate":                               true,
-		"PUT /environments/{environment}/artifacts/{artifact}/archive":                       true,
-		"POST /environments/{environment}/artifacts":                                         true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {

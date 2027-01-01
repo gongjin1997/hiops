@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"mime"
 	"net/http"
 
 	"hiops/internal/artifact"
@@ -40,24 +39,8 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var ref artifact.UploadReference
-	if r.Method == http.MethodPost {
-		if !httpx.DecodeLimit(w, r, &ref, 1024) {
-			return
-		}
-	} else {
-		mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if mt != "application/gzip" && mt != "application/octet-stream" {
-			httpx.Fail(w, 400, "请上传 gzip 或二进制格式的软件包")
-			return
-		}
-		httpx.StreamBody(w, r)
-		staged, err := s.storage().Stage(ctx, o, r.Body)
-		if err != nil {
-			artifact.RespondError(w, err)
-			return
-		}
-		defer s.storage().Discard(ctx, o, staged.ID)
-		ref.UploadID = staged.ID
+	if !httpx.DecodeLimit(w, r, &ref, 1024) {
+		return
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

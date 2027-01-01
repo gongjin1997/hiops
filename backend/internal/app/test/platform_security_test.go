@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/iam/perm"
+	"hiops/internal/testkit"
 	"maps"
 	"slices"
 
@@ -599,21 +600,12 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	file := func(key, raw, match string) ([]byte, string) {
 		t.Helper()
 		path := library + url.QueryEscape(key)
-		req, err := http.NewRequestWithContext(t.Context(), "PUT", server.URL+path, bytes.NewBufferString(raw))
-		if err != nil {
-			t.Fatal(err)
+		id := testkit.UploadFile(t, testSystemEnvironments+"/"+env+"/delivery-files/uploads", []byte(raw), h.DoRaw)
+		headers := map[string]string{"If-None-Match": "*"}
+		if match != "" {
+			headers = map[string]string{"If-Match": match}
 		}
-		req.AddCookie(admin)
-		req.Header.Set("Content-Type", "application/octet-stream")
-		if match == "" {
-			req.Header.Set("If-None-Match", "*")
-		} else {
-			req.Header.Set("If-Match", match)
-		}
-		resp, err := server.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		resp := h.DoRaw("POST", path, map[string]string{"uploadId": id}, headers)
 		resp.Body.Close()
 		if resp.StatusCode != 204 {
 			t.Fatalf("upload status %d", resp.StatusCode)
@@ -697,6 +689,9 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 			return 0, nil, nil
 		}
 		req.AddCookie(cookie)
+		if method == "POST" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if match != "" {
 			req.Header.Set("If-Match", match)
 		}
@@ -724,17 +719,28 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		return raw, headers
 	}
 	item := func(base, key string) string { return base + "/content?" + url.Values{"key": {key}}.Encode() }
+	receipt := func(base string, actor *http.Cookie, data []byte) []byte {
+		t.Helper()
+		id := testkit.UploadAs(t, handler, actor, base, data)
+		body, err := json.Marshal(map[string]string{"uploadId": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
 	const key = "阶段 1/应用 %+.tar"
 	file, peerFile := item(firstPath, key), item(secondPath, key)
 	initial := []byte{0, 5, 255, 3}
 	expect("GET", secondPath, viewer, nil, "", "", 404)
 	expect("GET", secondPath, writer, nil, "", "", 404)
-	expect("PUT", file, viewer, initial, "", "*", 403)
-	expect("PUT", file, writer, initial, "", "", 428)
-	expect("PUT", item(firstPath, "../escape"), writer, initial, "", "*", 422)
-	expect("PUT", peerFile, admin, []byte("second environment"), "", "*", 204)
-	expect("PUT", file, writer, initial, "", "*", 204)
-	expect("PUT", file, writer, []byte("overwrite refused"), "", "*", 412)
+	firstUpload := receipt(firstPath, writer, initial)
+	expect("POST", file, viewer, firstUpload, "", "*", 403)
+	expect("POST", peerFile, admin, firstUpload, "", "*", 409)
+	expect("POST", file, writer, firstUpload, "", "", 428)
+	expect("POST", item(firstPath, "../escape"), writer, firstUpload, "", "*", 422)
+	expect("POST", peerFile, admin, receipt(secondPath, admin, []byte("second environment")), "", "*", 204)
+	expect("POST", file, writer, firstUpload, "", "*", 204)
+	expect("POST", file, writer, receipt(firstPath, writer, []byte("overwrite refused")), "", "*", 412)
 	raw, headers := expect("GET", file, viewer, nil, "", "", 200)
 	sum := sha256.Sum256(initial)
 	firstVersion := `"` + hex.EncodeToString(sum[:]) + `"`
@@ -762,21 +768,23 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 			t.Fatalf("unexpected write access %s (%v)", raw, err)
 		}
 		expect("GET", file, session, nil, "", "", 200)
-		expect("PUT", file, session, initial, firstVersion, "", 403)
+		expect("POST", file, session, firstUpload, firstVersion, "", 403)
 		expect("DELETE", file, session, nil, firstVersion, "", 403)
 	}
 	for _, change := range []struct {
 		level  perm.Level
 		status int
 	}{{perm.LevelRead, 403}, {perm.LevelOperate, 403}, {perm.LevelNone, 404}} {
+		payload := receipt(firstPath, writer, []byte("new bytes"))
 		r, w := io.Pipe()
 		started := make(chan struct{})
 		blocked := &pausedDeliveryReader{Reader: r, started: started}
 		response := make(chan *httptest.ResponseRecorder, 1)
 		go func() {
-			req := httptest.NewRequest("PUT", file, blocked)
+			req := httptest.NewRequest("POST", file, blocked)
 			req.Header.Set("If-Match", firstVersion)
-			req.ContentLength = 9
+			req.ContentLength = int64(len(payload))
+			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(writer)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -786,10 +794,10 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		case <-started:
 		case <-time.After(5 * time.Second):
 			_ = w.Close()
-			t.Fatal("upload did not reach the byte stream")
+			t.Fatal("file registration did not start")
 		}
 		setTestEnvLevel(t, db, first, writerUser.ID, change.level)
-		if _, err := w.Write([]byte("new bytes")); err != nil {
+		if _, err := w.Write(payload); err != nil {
 			t.Fatal(err)
 		}
 		_ = w.Close()
@@ -798,9 +806,9 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		}
 		setTestEnvLevel(t, db, first, writerUser.ID, perm.LevelManage)
 	}
-	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
+	req := httptest.NewRequest("POST", file, strings.NewReader(`{"uploadId":"truncated`))
 	req.Header.Set("If-Match", firstVersion)
-	req.ContentLength = 99
+	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(writer)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -811,13 +819,15 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if !bytes.Equal(raw, initial) {
 		t.Fatal("failed writes damaged original bytes")
 	}
+	a := receipt(firstPath, writer, []byte("version a"))
+	b := receipt(firstPath, writer, []byte("version b"))
 	result := make(chan int, 2)
 	go func() {
-		status, _, _ := call("PUT", file, writer, []byte("version a"), firstVersion, "")
+		status, _, _ := call("POST", file, writer, a, firstVersion, "")
 		result <- status
 	}()
 	go func() {
-		status, _, _ := call("PUT", file, writer, []byte("version b"), firstVersion, "")
+		status, _, _ := call("POST", file, writer, b, firstVersion, "")
 		result <- status
 	}()
 	one, two := <-result, <-result
@@ -1605,12 +1615,17 @@ func TestUploadContractsUseActualWireFormat(t *testing.T) {
 	if _, ok := doc.Paths["/environments/{environment}/software-packages/{sha512}"]; ok {
 		t.Fatal("unbound software archive upload is still registered")
 	}
+	for _, path := range []string{"/environments/{environment}/artifacts", "/environments/{environment}/artifacts/{artifact}/archive", "/system/environments/{environment}/delivery-files/content"} {
+		op := doc.Paths[path]["post"].(map[string]any)
+		fields := op["requestBody"].(map[string]any)["content"].(map[string]any)
+		if len(fields) != 1 || fields["application/json"] == nil || doc.Paths[path]["put"] != nil {
+			t.Errorf("%s must only commit an uploaded file", path)
+		}
+	}
 	for _, tc := range []struct{ method, path, media, field string }{
 		{"post", "/environments/{environment}/dictionaries/import", "multipart/form-data", "file"},
-		{"post", "/environments/{environment}/artifacts", "multipart/form-data", "file"},
-		{"put", "/system/environments/{environment}/delivery-files/content", "application/octet-stream", ""},
-		{"put", "/environments/{environment}/artifacts/{artifact}/archive", "application/gzip", ""},
-		{"put", "/environments/{environment}/artifacts/{artifact}/archive", "application/octet-stream", ""},
+		{"put", "/environments/{environment}/artifacts/uploads/{upload}/parts/{offset}/{sha256}", "application/octet-stream", ""},
+		{"put", "/system/environments/{environment}/delivery-files/uploads/{upload}/parts/{offset}/{sha256}", "application/octet-stream", ""},
 	} {
 		op := doc.Paths[tc.path][tc.method].(map[string]any)
 		content := op["requestBody"].(map[string]any)["content"].(map[string]any)

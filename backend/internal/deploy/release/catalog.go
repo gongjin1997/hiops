@@ -15,7 +15,6 @@ import (
 
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -90,10 +89,8 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
 	s.storage().RegisterUploads(mux, s.Routes, base+"/artifacts", perm.PermOpsSoftwareWrite, s.uploadOwner)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts/register", Request: ReleaseRegistration{}, Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "登记已上传的软件制品"}, s.catalogRegisterArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts", Request: ReleaseRegistration{}, Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "登记已上传的软件制品"}, s.catalogRegisterArtifact)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts/{artifact}/archive", Request: artifact.UploadReference{}, Response: SoftwareArchiveReceipt{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "按安装清单登记已上传的归档"}, s.uploadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: base + "/artifacts/{artifact}/archive", Response: SoftwareArchiveReceipt{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "按制品安装清单上传 Elasticsearch 归档"}, s.uploadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
@@ -359,11 +356,6 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, CatalogArtifactList{Items: items})
 }
 
-type ReleaseArtifactUpload struct {
-	Name    string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
-	Version string `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
-	File    string `json:"file" label:"软件文件" required:"true" format:"binary" desc:"单个非空文件"`
-}
 type ReleaseRegistration struct {
 	UploadID string `json:"uploadId" label:"已校验的上传编号" required:"true"`
 	Name     string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
@@ -378,72 +370,11 @@ func (s *Service) uploadOwner(w http.ResponseWriter, r *http.Request) (artifact.
 }
 
 func (s *Service) catalogRegisterArtifact(w http.ResponseWriter, r *http.Request) {
-	owner, ok := s.uploadOwner(w, r)
+	o, ok := s.uploadOwner(w, r)
 	var in ReleaseRegistration
-	if ok && httpx.DecodeLimit(w, r, &in, 4096) {
-		s.registerPackage(w, r, owner, in)
-	}
-}
-
-func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) {
-	owner, ok := s.uploadOwner(w, r)
-	var in ReleaseRegistration
-	if !ok || !s.readPackage(w, r, owner, &in) {
+	if !ok || !httpx.DecodeLimit(w, r, &in, 4096) {
 		return
 	}
-	defer s.storage().Discard(r.Context(), owner, in.UploadID)
-	s.registerPackage(w, r, owner, in)
-}
-
-// A command-line multipart request writes the file as it arrives. Only the
-// two small metadata fields are decoded in memory, in either order.
-func (s *Service) readPackage(w http.ResponseWriter, r *http.Request, owner artifact.Owner, in *ReleaseRegistration) bool {
-	httpx.StreamBody(w, r)
-	m, err := r.MultipartReader()
-	if err != nil {
-		httpx.Fail(w, 400, "请提交软件名称、版本和文件")
-		return false
-	}
-	seen := map[string]bool{}
-	for {
-		part, err := m.NextPart()
-		if errors.Is(err, io.EOF) && len(seen) == 3 {
-			return true
-		}
-		if err != nil || seen[part.FormName()] {
-			break
-		}
-		name := part.FormName()
-		seen[name] = true
-		if name == "file" && part.FileName() != "" {
-			file, err := s.storage().Stage(r.Context(), owner, part)
-			if err != nil {
-				artifact.RespondError(w, err)
-				return false
-			}
-			in.UploadID, in.Filename = file.ID, part.FileName()
-		} else if name == "name" || name == "version" {
-			value, err := io.ReadAll(io.LimitReader(part, 4097))
-			if err != nil || len(value) > 4096 {
-				break
-			}
-			if name == "name" {
-				in.Name = string(value)
-			} else {
-				in.Version = string(value)
-			}
-		} else {
-			break
-		}
-	}
-	if in.UploadID != "" {
-		_ = s.storage().Discard(r.Context(), owner, in.UploadID)
-	}
-	httpx.Fail(w, 400, "每次上传须提交一个名称、一个版本和一个文件")
-	return false
-}
-
-func (s *Service) registerPackage(w http.ResponseWriter, r *http.Request, o artifact.Owner, in ReleaseRegistration) {
 	var fe httpx.FieldErrors
 	name, version := strings.TrimSpace(in.Name), strings.TrimSpace(in.Version)
 	if !catalogString(name, 128) {

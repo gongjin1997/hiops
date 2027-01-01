@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -90,50 +89,6 @@ func newP606Harness(t *testing.T) (*app.Server, *httptest.Server, *http.Client, 
 	return srv, ts, client, doJSON, adminPass
 }
 
-func uploadTestArtifact(t *testing.T, ts *httptest.Server, client *http.Client, envID, name, version, filename string, content []byte) string {
-	t.Helper()
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	if err := mw.WriteField("name", name); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.WriteField("version", version); err != nil {
-		t.Fatal(err)
-	}
-	fw, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fw.Write(content); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/environments/"+envID+"/artifacts", &buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	testkit.AttachCSRF(client, req)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("upload artifact %s@%s failed: %d %s", name, version, resp.StatusCode, string(raw))
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.ID == "" {
-		t.Fatalf("decode artifact response: %v %s", err, string(raw))
-	}
-	return out.ID
-}
-
 func agentClaim(t *testing.T, ts *httptest.Server, nodeID, token string) *agentproto.ReleaseWork {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/agent/v1/claim", nil)
@@ -205,8 +160,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		}
 	}
 
-	artV1 := uploadTestArtifact(t, ts, client, "main", "p606-svc", "1.0.0", "p606-svc-1.0.0.tar.gz", []byte("payload-v1"))
-	artV2 := uploadTestArtifact(t, ts, client, "main", "p606-svc", "2.0.0", "p606-svc-2.0.0.tar.gz", []byte("payload-v2"))
+	artV1 := testkit.UploadSoftware(t, ts, client, "main", "p606-svc", "1.0.0", "p606-svc-1.0.0.tar.gz", []byte("payload-v1"))
+	artV2 := testkit.UploadSoftware(t, ts, client, "main", "p606-svc", "2.0.0", "p606-svc-2.0.0.tar.gz", []byte("payload-v2"))
 
 	var cfgV1, cfgV2 struct {
 		VersionID string `json:"versionId"`
@@ -546,7 +501,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	}
 	var pNode nodeCred
 	_ = json.Unmarshal(pNodeRaw, &pNode)
-	pArt := uploadTestArtifact(t, ts, client, prodEnv.ID, "p606-prod", "1.0.0", "p606-prod.tar.gz", []byte("prod-pkg"))
+	pArt := testkit.UploadSoftware(t, ts, client, prodEnv.ID, "p606-prod", "1.0.0", "p606-prod.tar.gz", []byte("prod-pkg"))
 	var pCfg struct {
 		VersionID string `json:"versionId"`
 	}
@@ -614,7 +569,7 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	}
 	_ = json.Unmarshal(nodeRaw, &node)
 
-	artID := uploadTestArtifact(t, ts, client, "main", "evt-svc", "1.0.0", "evt-svc.tar.gz", []byte("evt-payload"))
+	artID := testkit.UploadSoftware(t, ts, client, "main", "evt-svc", "1.0.0", "evt-svc.tar.gz", []byte("evt-payload"))
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

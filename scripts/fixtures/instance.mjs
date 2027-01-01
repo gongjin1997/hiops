@@ -29,7 +29,7 @@ export function client() {
     let data = body;
     if (Buffer.isBuffer(body)) {
       headers["Content-Type"] = "application/octet-stream";
-    } else if (body && !(body instanceof FormData)) {
+    } else if (body) {
       headers["Content-Type"] = "application/json";
       data = JSON.stringify(body);
     }

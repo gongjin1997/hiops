@@ -92,8 +92,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 	allNodeIDs := []string{nodes[0].ID, nodes[1].ID, nodes[2].ID, nodes[3].ID}
 
-	artV1 := uploadTestArtifact(t, ts, client, "main", "r11-pkg", "1.0.0", "r11-1.0.0.tar.gz", []byte("r11-payload-v1"))
-	artV2 := uploadTestArtifact(t, ts, client, "main", "r11-pkg", "2.0.0", "r11-2.0.0.tar.gz", []byte("r11-payload-v2"))
+	artV1 := testkit.UploadSoftware(t, ts, client, "main", "r11-pkg", "1.0.0", "r11-1.0.0.tar.gz", []byte("r11-payload-v1"))
+	artV2 := testkit.UploadSoftware(t, ts, client, "main", "r11-pkg", "2.0.0", "r11-2.0.0.tar.gz", []byte("r11-payload-v2"))
 	var cfgV1, cfgV2 struct {
 		VersionID string `json:"versionId"`
 	}

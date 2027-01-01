@@ -1,4 +1,4 @@
-import { upload as stageFile } from "./fixtures/upload.cjs";
+import { upload as stageFile, software } from "./fixtures/upload.cjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -84,12 +84,8 @@ try {
   const versions = [];
   let cfg;
   for (const rev of [1, 2]) {
-    const raw = "orders build " + rev + "\n",
-      f = new FormData();
-    f.set("file", new Blob([raw]), "orders.bin");
-    f.set("name", "orders");
-    f.set("version", "1." + rev);
-    const art = await op(p + "/artifacts", "POST", f, null, 201);
+    const raw = "orders build " + rev + "\n";
+    const art = await software(op, p, "orders", "1." + rev, "orders.bin", raw);
     assert.equal(art.sha256, createHash("sha256").update(raw).digest("hex"));
     cfg =
       rev === 1

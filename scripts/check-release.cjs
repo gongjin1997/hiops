@@ -1,4 +1,4 @@
-const { upload: stageFile } = require("./fixtures/upload.cjs");
+const { upload: stageFile, software } = require("./fixtures/upload.cjs");
 const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path"),
@@ -18,12 +18,11 @@ async function req(p, method = "GET", body, headers = {}) {
   const hdr = { ...headers, ...(pairs.length ? { Cookie: pairs.join("; ") } : {}) };
   if (cookieMap.hiops_csrf && method !== "GET" && method !== "HEAD")
     hdr["X-CSRF-Token"] = cookieMap.hiops_csrf;
-  const multipart = body instanceof FormData;
-  if (body && !multipart) hdr["Content-Type"] = Buffer.isBuffer(body) ? "application/octet-stream" : "application/json";
+  if (body) hdr["Content-Type"] = Buffer.isBuffer(body) ? "application/octet-stream" : "application/json";
   const r = await fetch(base + "/api/v1" + p, {
     method,
     headers: hdr,
-    body: multipart || Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
+    body: Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
   });
   for (const raw of r.headers.getSetCookie()) {
     const pair = raw.split(";")[0];
@@ -108,15 +107,7 @@ async function main() {
 
     const artifacts = {};
     for (const ver of ["1.0.0", "1.1.0"]) {
-      const form = new FormData();
-      form.set("name", "hello");
-      form.set("version", ver);
-      form.set(
-        "file",
-        new Blob(["hiops release example " + ver + "\n"], { type: "text/plain" }),
-        "hello-" + ver + ".txt",
-      );
-      artifacts[ver] = await req(P + "/artifacts", "POST", form);
+      artifacts[ver] = await software(req, P, "hello", ver, "hello-" + ver + ".txt", "hiops release example " + ver + "\n");
     }
     // 先更新到第二版，再指定第一版发布。回滚必须同时恢复原制品和原配置。
     const application = "rc-" + stamp;
@@ -194,16 +185,8 @@ async function main() {
     );
     console.log("PASS deployment records match installed configuration revisions");
 
-    const upload = new FormData();
     const payload = "uploaded-" + stamp;
-    upload.set("name", "check-file-" + stamp);
-    upload.set("version", "0.1");
-    upload.set(
-      "file",
-      new Blob([payload], { type: "text/plain" }),
-      "verified.txt",
-    );
-    const artifact = await req(P + "/artifacts", "POST", upload);
+    const artifact = await software(req, P, "check-file-" + stamp, "0.1", "verified.txt", payload);
     assert.equal(
       await req(P + "/artifacts/" + artifact.id + "/download"),
       payload,

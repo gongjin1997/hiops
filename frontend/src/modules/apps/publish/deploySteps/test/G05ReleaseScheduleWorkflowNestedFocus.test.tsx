@@ -539,7 +539,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     fireEvent.click(submitButtons[submitButtons.length - 1])
 
     expect(await uploadDlg.findByText('服务端拒绝该软件名称')).toBeTruthy()
-    expect(uploads).toEqual(['/api/v1/environments/lab/artifacts/register'])
+    expect(uploads).toEqual(['/api/v1/environments/lab/artifacts'])
     expect(nameInput.value).toBe('demo-valid')
     expect(versionInput.value).toBe('1.0.0')
     await waitFor(() => {

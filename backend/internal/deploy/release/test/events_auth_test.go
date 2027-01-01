@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -269,36 +268,7 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 		h.t.Fatal(err)
 	}
 
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	_ = mw.WriteField("name", appName+"-"+idemKey)
-	_ = mw.WriteField("version", "1.0.0")
-	fw, err := mw.CreateFormFile("file", idemKey+".tar.gz")
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	_, _ = fw.Write([]byte("payload-" + idemKey))
-	_ = mw.Close()
-	artReq, err := http.NewRequest(http.MethodPost, h.ts.URL+"/api/v1/environments/"+envID+"/artifacts", &buf)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	artReq.Header.Set("Content-Type", mw.FormDataContentType())
-	testkit.AttachCSRF(h.adminCli, artReq)
-	artResp, err := h.adminCli.Do(artReq)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	artRaw, _ := io.ReadAll(artResp.Body)
-	_ = artResp.Body.Close()
-	if artResp.StatusCode != http.StatusCreated {
-		h.t.Fatalf("upload artifact %s failed: %d %s", idemKey, artResp.StatusCode, string(artRaw))
-	}
-	var art struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(artRaw, &art)
-
+	artID := testkit.UploadSoftware(h.t, h.ts, h.adminCli, envID, appName+"-"+idemKey, "1.0.0", idemKey+".tar.gz", []byte("payload-"+idemKey))
 	cfgResp, cfgRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/config-center/files", map[string]any{
 		"name":     "cfg-" + idemKey,
 		"uploadId": testkit.ConfigUpload(h.t, h.db, envID, "initial-admin", testkit.FileKey, "KEY="+idemKey+"\n"),
@@ -314,7 +284,7 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 	relResp, relRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/releases", map[string]any{
 		"name":            "发布-" + idemKey,
 		"application":     appName,
-		"artifactId":      art.ID,
+		"artifactId":      artID,
 		"configVersionId": cfg.VersionID,
 		"nodeIds":         []string{node.ID},
 	}, map[string]string{"Idempotency-Key": idemKey})

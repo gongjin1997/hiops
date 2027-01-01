@@ -25,23 +25,23 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	doc := contracttest.New(t, raw, specs)
 
 	jsonWriteRoutes := map[string]string{
-		"PUT /environments/{environment}/applications/{slug}":   "ApplicationSaveRequest",
-		"POST /session/environment":                             "EnvSessionSelectRequest",
-		"POST /system/environments":                             "EnvSystemCreateRequest",
-		"PATCH /system/environments/{environment}":              "EnvSystemUpdateRequest",
-		"PUT /system/environments/{environment}/members/{user}": "EnvMemberSetRequest",
-		"PUT /system/environments/{environment}/registry":       "EnvRegistrySettingsRequest",
-		"PUT /system/integrations/{kind}":                       "EnvIntegrationWriteRequest",
-		"PUT /environments/{environment}/integrations/{kind}":   "EnvIntegrationWriteRequest",
-		"PUT /system/settings/security":                         "SecuritySettingsInput",
-		"PUT /system/settings/runtime":                          "RuntimeSettingsInput",
-		"PUT /system/settings/retention":                        "PolicyPatch",
-		"PUT /system/settings/site":                             "SiteSettingsInput",
+		"POST /system/environments/{environment}/delivery-files/content": "UploadReference",
+		"PUT /environments/{environment}/applications/{slug}":            "ApplicationSaveRequest",
+		"POST /session/environment":                                      "EnvSessionSelectRequest",
+		"POST /system/environments":                                      "EnvSystemCreateRequest",
+		"PATCH /system/environments/{environment}":                       "EnvSystemUpdateRequest",
+		"PUT /system/environments/{environment}/members/{user}":          "EnvMemberSetRequest",
+		"PUT /system/environments/{environment}/registry":                "EnvRegistrySettingsRequest",
+		"PUT /system/integrations/{kind}":                                "EnvIntegrationWriteRequest",
+		"PUT /environments/{environment}/integrations/{kind}":            "EnvIntegrationWriteRequest",
+		"PUT /system/settings/security":                                  "SecuritySettingsInput",
+		"PUT /system/settings/runtime":                                   "RuntimeSettingsInput",
+		"PUT /system/settings/retention":                                 "PolicyPatch",
+		"PUT /system/settings/site":                                      "SiteSettingsInput",
 	}
 	other := map[string]string{
-		"POST /system/integrations/{kind}/test":                         "",
-		"POST /environments/{environment}/integrations/{kind}/test":     "",
-		"PUT /system/environments/{environment}/delivery-files/content": "application/octet-stream",
+		"POST /system/integrations/{kind}/test":                     "",
+		"POST /environments/{environment}/integrations/{kind}/test": "",
 	}
 	allTitledRoutes := []string{
 		"GET /environments",
@@ -69,6 +69,8 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	for key, wantSchema := range jsonWriteRoutes {
 		ref := doc.JSON(key)
 		switch key {
+		case "POST /system/environments/{environment}/delivery-files/content":
+			doc.Schema(ref, wantSchema, []string{"uploadId"}, []string{"uploadId"}, nil)
 		case "PUT /environments/{environment}/applications/{slug}":
 			doc.Schema(ref, wantSchema,
 				[]string{"name"},

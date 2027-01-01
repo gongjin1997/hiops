@@ -12,7 +12,6 @@ import (
 	_ "github.com/lib/pq"
 
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,16 +52,9 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "plain", Env: "main", Name: "readme", Version: "1", Filename: "note.txt", Content: []byte("note")})
 	put := func(scope, id string, body []byte, user *http.Cookie, want int) {
 		t.Helper()
-		req := httptest.NewRequest("PUT", testNativeAPI+"/environments/"+scope+"/artifacts/"+id+"/archive", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/gzip")
-		if user != nil {
-			req.AddCookie(user)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("upload returned %d, want %d: %s", rec.Code, want, rec.Body.String())
-		}
+		path := testNativeAPI + "/environments/" + scope + "/artifacts"
+		uploadID := testkit.UploadAs(t, h, admin, testNativeAPI+"/environments/main/artifacts", body)
+		rec := identityRequest(t, h, "POST", path+"/"+id+"/archive", map[string]string{"uploadId": uploadID}, user, want, nil)
 		if want == 200 {
 			var receipt struct {
 				SHA512 string
@@ -512,26 +504,9 @@ func TestReleaseArtifactManifestsPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	upload := func(name, filename string, content []byte, want int) map[string]any {
 		t.Helper()
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		part, err := mw.CreateFormFile("file", filename)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = part.Write(content)
-		_ = mw.WriteField("name", name)
-		_ = mw.WriteField("version", "1.0.0")
-		_ = mw.Close()
-		req := httptest.NewRequest(http.MethodPost, testNativeAPI+"/environments/main/artifacts", &buf)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.AddCookie(admin)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("upload %s returned %d, want %d: %s", name, rec.Code, want, rec.Body.String())
-		}
-		out := map[string]any{}
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		const path = testNativeAPI + "/environments/main/artifacts"
+		var out map[string]any
+		identityRequest(t, h, "POST", path, map[string]string{"name": name, "version": "1.0.0", "filename": filename, "uploadId": testkit.UploadAs(t, h, admin, path, content)}, admin, want, &out)
 		return out
 	}
 	large := append([]byte("\x7fELF"), bytes.Repeat([]byte("release-payload-"), 300<<10)...)

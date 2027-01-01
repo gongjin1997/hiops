@@ -1,4 +1,4 @@
-import { upload as stageFile } from "./fixtures/upload.cjs";
+import { upload as stageFile, software } from "./fixtures/upload.cjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { checkInstalled, client, issue, origin, releaseInput, requireConfirmation } from "./fixtures/instance.mjs";
@@ -34,11 +34,7 @@ for (const [c, level, suffix] of [
   await c("/me/password", "POST", { current: temporaryPassword, new: userpass });
   await c("/login", "POST", { username, password: userpass });
 }
-const f = new FormData();
-f.set("file", new Blob(["release validation"]), "app.txt");
-f.set("name", "release-check");
-f.set("version", "1.0");
-const art = await owner(p + "/artifacts", "POST", f, null, 201);
+const art = await software(owner, p, "release-check", "1.0", "app.txt", "release validation");
 const cfg = await owner(
   p + "/config-center/files",
   "POST",

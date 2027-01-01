@@ -3331,12 +3331,6 @@ export interface ReleaseActionConfirmRequest {
   nodeIds?: string[];
 }
 
-export interface ReleaseArtifactUpload {
-  file: string;
-  name: string;
-  version: string;
-}
-
 export interface ReleaseCreateRequest {
   application: string;
   artifactId: string;
@@ -4973,9 +4967,6 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/artifacts/register": {
-    post: { operationId: "postEnvironmentsEnvironmentArtifactsRegister"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/artifacts/uploads": {
     post: { operationId: "postEnvironmentsEnvironmentArtifactsUploads"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -4987,7 +4978,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/artifacts/{artifact}/archive": {
     post: { operationId: "postEnvironmentsEnvironmentArtifactsArtifactArchive"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsEnvironmentArtifactsArtifactArchive"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/artifacts/{artifact}/download": {
     get: { operationId: "getEnvironmentsEnvironmentArtifactsArtifactDownload"; scope: "environment"; error: ErrorEnvelope };
@@ -5849,7 +5839,6 @@ export interface APIPaths {
     delete: { operationId: "deleteSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
   };
   "/system/environments/{environment}/delivery-files/uploads": {
     post: { operationId: "postSystemEnvironmentsEnvironmentDeliveryFilesUploads"; scope: "environment"; error: ErrorEnvelope };

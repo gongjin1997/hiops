@@ -97,7 +97,7 @@ func checkConfigTransfer(t *testing.T, remote bool) {
 	h.StartRealAgents(1)
 	var pkg struct{ ID string }
 	upload := testkit.UploadFile(t, prefix+"/artifacts/uploads", []byte("orders"), h.DoRaw)
-	h.API("POST", prefix+"/artifacts/register", fields{"name": "orders", "version": "1.0", "filename": "orders.jar", "uploadId": upload}, 201, &pkg)
+	h.API("POST", prefix+"/artifacts", fields{"name": "orders", "version": "1.0", "filename": "orders.jar", "uploadId": upload}, 201, &pkg)
 	for _, tc := range []struct{ name, id, want string }{{"original", v1.VersionID, settings}, {"empty", empty.VersionID, ""}, {"restored", v3.VersionID, settings}} {
 		h.ReleaseArtifact(tc.name, app, pkg.ID, tc.id, h.Agents[0].NodeID)
 		data, err := os.ReadFile(filepath.Join(h.Agents[0].RootDir, app, "current", "config"))

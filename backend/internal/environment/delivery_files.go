@@ -57,9 +57,6 @@ func init() {
 		"POST " + deliveryFilePath: {SuccessStatus: "204", ErrorStatuses: conflicts, Description: "新建与替换的前置条件必须且只能选一个。", QueryParameters: []map[string]any{
 			key, openapi.StringParameter("header", "If-None-Match", "新建时传 *", false), openapi.StringParameter("header", "If-Match", "替换时传原 ETag", false),
 		}},
-		"PUT " + deliveryFilePath: {SuccessStatus: "204", ErrorStatuses: conflicts, Description: "新建与替换的前置条件必须且只能选一个。", QueryParameters: []map[string]any{
-			key, openapi.StringParameter("header", "If-None-Match", "新建时传 *", false), openapi.StringParameter("header", "If-Match", "替换时传原 ETag", false),
-		}},
 		"DELETE " + deliveryFilePath: {SuccessStatus: "204", ErrorStatuses: conflicts, QueryParameters: []map[string]any{
 			key, openapi.StringParameter("header", "If-Match", "原 ETag", true),
 		}},
@@ -72,15 +69,14 @@ func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 		scope, ok := files.manage(w, r)
 		return artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: library.Purpose}, ok
 	})
-	reg := func(method, path, permission, summary string, request any, media string, response any, h http.HandlerFunc) {
-		httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: method, Pattern: path, Request: request, RequestMediaType: media, Response: response,
+	reg := func(method, path, permission, summary string, request any, response any, h http.HandlerFunc) {
+		httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: method, Pattern: path, Request: request, Response: response,
 			Permission: permission, Scope: httpx.ScopeEnvironment, Summary: summary}, h)
 	}
-	reg("GET", deliveryFilesPath, perm.PermDeliveryProjectRead, "查询指定环境交付文件目录列表", nil, "", DeliveryFilePage{}, files.list)
-	reg("GET", deliveryFilePath, perm.PermDeliveryProjectRead, "下载指定环境交付文件内容", nil, "", nil, files.download)
-	reg("POST", deliveryFilePath, perm.PermEnvSettingsWrite, "将已上传的制品登记为交付文件", artifact.UploadReference{}, "", nil, files.write)
-	reg("PUT", deliveryFilePath, perm.PermEnvSettingsWrite, "上传或替换指定环境交付文件内容", []byte{}, "application/octet-stream", nil, files.write)
-	reg("DELETE", deliveryFilePath, perm.PermEnvSettingsWrite, "删除指定环境交付文件", nil, "", nil, files.write)
+	reg("GET", deliveryFilesPath, perm.PermDeliveryProjectRead, "查询指定环境交付文件目录列表", nil, DeliveryFilePage{}, files.list)
+	reg("GET", deliveryFilePath, perm.PermDeliveryProjectRead, "下载指定环境交付文件内容", nil, nil, files.download)
+	reg("POST", deliveryFilePath, perm.PermEnvSettingsWrite, "将已上传的制品登记为交付文件", artifact.UploadReference{}, nil, files.write)
+	reg("DELETE", deliveryFilePath, perm.PermEnvSettingsWrite, "删除指定环境交付文件", nil, nil, files.write)
 }
 
 type deliveryFiles struct {
@@ -181,29 +177,12 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ref artifact.UploadReference
-	switch r.Method {
-	case http.MethodPost:
-		if !httpx.DecodeLimit(w, r, &ref, 1024) {
-			return
-		}
-	case http.MethodPut:
-		owner := artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: library.Purpose}
-		httpx.StreamBody(w, r)
-		file, err := f.storage.Stage(r.Context(), owner, r.Body)
-		if err != nil {
-			artifact.RespondError(w, err)
-			return
-		}
-		ref.UploadID = file.ID
-		defer f.storage.Discard(r.Context(), owner, file.ID)
-		if r.ContentLength >= 0 && r.ContentLength != file.Size {
-			httpx.Fail(w, 400, "文件长度与声明不一致")
-			return
-		}
+	if !remove && !httpx.DecodeLimit(w, r, &ref, 1024) {
+		return
 	}
 	ctx := r.Context()
 	if !scope.Write(w, r, "环境不存在", func(tx *sql.Tx) error {
-		// The body may have taken minutes to arrive. All writers of one
+		// The file may have taken minutes to arrive. All writers of one
 		// environment wait here, then the session and membership count again.
 		if err := store.LockReleaseProject(ctx, tx, scope.Env); err != nil {
 			return err

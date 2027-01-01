@@ -416,7 +416,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 
 	// Upload the config file to the software repository, then pick it from the template editor's candidates.
 	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
-	configID := uploadArtifact(t, ts, adminClient, "main", "p608-app-config", "1.0.0", "app-config.conf", configBody)
+	configID := testkit.UploadSoftware(t, ts, adminClient, "main", "p608-app-config", "1.0.0", "app-config.conf", configBody)
 	candResp, candRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/software-files/candidates?q=app-config", nil, nil)
 	var candidates software.SoftwareFileCandidates
 	if err := json.Unmarshal(candRaw, &candidates); err != nil || candResp.StatusCode != http.StatusOK || len(candidates.Items) != 1 || candidates.Items[0].ID != configID {

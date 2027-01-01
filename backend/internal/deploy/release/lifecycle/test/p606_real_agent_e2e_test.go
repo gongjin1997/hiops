@@ -379,9 +379,9 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	payloadV3 := []byte("orders-artifact-v3.0.0-patch-content\n")
 	sumHex := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-	artV1 := uploadTestArtifact(t, ts, client, "main", "orders-pkg", "1.0.0", "orders-1.0.0.tar.gz", payloadV1)
-	artV2 := uploadTestArtifact(t, ts, client, "main", "orders-pkg", "2.0.0", "orders-2.0.0.tar.gz", payloadV2)
-	artV3 := uploadTestArtifact(t, ts, client, "main", "orders-pkg", "3.0.0", "orders-3.0.0.tar.gz", payloadV3)
+	artV1 := testkit.UploadSoftware(t, ts, client, "main", "orders-pkg", "1.0.0", "orders-1.0.0.tar.gz", payloadV1)
+	artV2 := testkit.UploadSoftware(t, ts, client, "main", "orders-pkg", "2.0.0", "orders-2.0.0.tar.gz", payloadV2)
+	artV3 := testkit.UploadSoftware(t, ts, client, "main", "orders-pkg", "3.0.0", "orders-3.0.0.tar.gz", payloadV3)
 
 	// Create config bound to orders (rev 1 & rev 2) and unbound shared config for orders-rb / billing.
 	cfgCreateResp, cfgCreateRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
