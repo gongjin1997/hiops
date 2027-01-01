@@ -235,7 +235,7 @@ func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {
 	}
 	err := store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var f VersionFile
-		if err := r.Scan(&f.ID, &f.VersionID, &f.ServiceName, &f.Kind, &f.RelPath, &f.SHA256, &f.SizeBytes); err != nil {
+		if err := r.Scan(&f.ID, &f.VersionID, &f.ServiceName, &f.Kind, &f.RelPath, &f.SHA256, &f.SizeBytes, &f.FileID); err != nil {
 			return err
 		}
 		key := [3]string{f.VersionID, f.ServiceName, f.Kind}
@@ -245,8 +245,10 @@ func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {
 		delete(paths, key)
 		b.byID[f.VersionID].Files = append(b.byID[f.VersionID].Files, f)
 		return nil
-	}, `SELECT id,version_id,service_name,kind,rel_path,sha256,octet_length(content)
- FROM delivery_version_files WHERE version_id=ANY($1) ORDER BY version_id,service_name,kind`, b.ids)
+	}, `SELECT v.id,v.version_id,v.service_name,v.kind,v.rel_path,f.sha256,f.size_bytes,f.id
+ FROM delivery_version_files v JOIN artifact_files f ON f.id=v.file_id
+ WHERE v.version_id=ANY($1) AND f.text_utf8 AND f.size_bytes>0 AND f.published_at IS NOT NULL
+ ORDER BY v.version_id,v.service_name,v.kind`, b.ids)
 	if err != nil {
 		return err
 	}

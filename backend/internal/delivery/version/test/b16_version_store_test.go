@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/artifact"
 	"hiops/internal/delivery/version"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -164,7 +165,7 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 		t.Helper()
 		var extra int
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM artifact_files f WHERE purpose='product-version' AND
- (published_at IS NULL OR NOT EXISTS (SELECT 1 FROM delivery_version_artifacts a WHERE a.file_id=f.id))`).Scan(&extra); err != nil || extra != 0 {
+ (published_at IS NULL OR (NOT EXISTS (SELECT 1 FROM delivery_version_artifacts a WHERE a.file_id=f.id) AND NOT EXISTS (SELECT 1 FROM delivery_version_files v WHERE v.file_id=f.id)))`).Scan(&extra); err != nil || extra != 0 {
 			t.Fatalf("leaked staged/abandoned files %d, err=%v", extra, err)
 		}
 	}
@@ -202,8 +203,9 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 		t.Fatalf("concurrent import result: %v", err)
 	}
 	noStagedFiles()
+	// Two packages shared between versions, plus SQL, rollback SQL and YAML.
 	var versions, blocks int
-	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod'),(SELECT count(*) FROM artifact_blocks)`).Scan(&versions, &blocks); err != nil || versions != 2 || blocks != 2 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod'),(SELECT count(*) FROM artifact_blocks)`).Scan(&versions, &blocks); err != nil || versions != 2 || blocks != 2+len(v1.Files) {
 		t.Fatalf("published versions=%d, distinct blocks=%d, err=%v", versions, blocks, err)
 	}
 
@@ -223,6 +225,20 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 	if badSQLResp.StatusCode == http.StatusCreated {
 		t.Fatal("expected missing SQL file path to fail import")
 	}
+
+	// Invalid bytes hidden in a comment must not turn a malformed import
+	// into an inconsistent or unreadable published version.
+	badSQL := sampleproduct.WriteManifest(t, h.KitRoot, "b16/encoding", map[string]any{
+		"formatVersion": 2, "connections": []version.ConnectionSpec{{Name: "store"}},
+		"product": "b16-badsql", "name": "编码错误", "version": "1.0.0",
+		"services": []map[string]any{
+			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "bad.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+		},
+	}, map[string]string{"bad.sql": "/* \xff */ SELECT 1;\n"})
+	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: badSQL}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("binary SQL comment accepted or reported incorrectly: %v", err)
+	}
+	noStagedFiles()
 
 	// 5. Missing template artifact for a service with templateRef fails import!
 	relBadTpl := sampleproduct.WriteManifest(t, h.KitRoot, "b16/bad-tpl", map[string]any{
@@ -420,8 +436,7 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
  ('db','v','db','init.sql','undo.sql',''),('web','v','web','','','web.yaml')`)
 	files := []struct{ kind, name, path string }{{"sql", "db", "init.sql"}, {"sql_rollback", "db", "undo.sql"}, {"container_manifest", "web", "web.yaml"}}
 	for _, f := range files {
-		run(`INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- VALUES($1,'v',$2,$1,$3,$4,'test')`, f.kind, f.name, f.path, sampleproduct.Checksum("test"))
+		testkit.SaveVersionFile(t, h.DB, "v", f.name, f.kind, f.path, "test")
 	}
 	load := func() error { _, err := h.Server.Versions.GetVersion(t.Context(), "v"); return err }
 	if err := load(); err != nil {
@@ -432,12 +447,9 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 		if load() == nil {
 			t.Errorf("mismatched %s path accepted", f.kind)
 		}
-		run(`UPDATE delivery_version_files SET rel_path=$2,sha256='' WHERE kind=$1`, f.kind, f.path)
-		if load() == nil {
-			t.Errorf("empty %s digest accepted", f.kind)
-		}
-		run(`UPDATE delivery_version_files SET sha256=$2 WHERE kind=$1`, f.kind, sampleproduct.Checksum("test"))
+		run(`UPDATE delivery_version_files SET rel_path=$2 WHERE kind=$1`, f.kind, f.path)
 	}
+	testkit.RequireForeignKeyViolation(t, h.DB, `UPDATE delivery_version_files SET file_id='absent'`)
 	run(`DELETE FROM delivery_version_files WHERE kind='sql_rollback'`)
 	if load() == nil {
 		t.Error("missing rollback file accepted")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -25,7 +24,8 @@ type DatabaseStep struct {
 	ParamSnapshotID     string                 `json:"paramSnapshotId"`
 	Connection          version.ConnectionSpec `json:"connection"`
 	SQLFile             string                 `json:"sqlFile"`
-	SQLContent          string                 `json:"sqlContent"`
+	SQLDigest           string                 `json:"sqlSha256"`
+	FileID              string                 `json:"-"`
 	SQLVersion          string                 `json:"sqlVersion"`
 	IsRollback          bool                   `json:"isRollback"`
 	RollbackChain       []SQLRollbackStep      `json:"rollbackChain"`
@@ -36,19 +36,21 @@ type DatabaseStep struct {
 // LoadDatabaseStep binds both forward and reverse scripts to the exact plan
 // before loading any executable text. Never accept inline SQL for a product.
 func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRequest, in *DatabaseStep) error {
-	if in.EnvID == "" || in.EnvID != req.EnvID || in.ParamSnapshotID == "" || in.Connection.Name == "" || in.SQLContent != "" {
+	if in.EnvID == "" || in.EnvID != req.EnvID || in.ParamSnapshotID == "" || in.Connection.Name == "" {
 		return errors.New("交付 SQL 需要本环境的版本脚本和产品声明的数据库连接")
 	}
 	var it PlanItem
-	var file, sqlVersion, connection string
+	var file, sqlVersion, connection, fileID, digest string
 	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.service_name,i.target_key,i.from_version,i.to_version_id,i.artifact_digest,i.action,
- v.sql_file,v.sql_version,v.connection_name
+ v.sql_file,v.sql_version,v.connection_name,f.file_id,a.sha256
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  JOIN delivery_product_versions pv ON pv.id=i.to_version_id AND pv.product=p.product
  JOIN delivery_version_services v ON v.version_id=pv.id AND v.service_name=i.service_name
+ JOIN delivery_version_files f ON f.version_id=v.version_id AND f.service_name=v.service_name AND f.kind='sql' AND f.rel_path=v.sql_file
+ JOIN artifact_files a ON a.id=f.file_id AND a.scope='' AND a.published_at IS NOT NULL AND a.text_utf8
  WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.target_kind='database'
  AND i.service_name=$4 AND i.param_snapshot_id=$5 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
-		req.EnvID, req.RunID, req.StepID, in.ServiceName, in.ParamSnapshotID).Scan(&in.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest, &it.Action, &file, &sqlVersion, &connection)
+		req.EnvID, req.RunID, req.StepID, in.ServiceName, in.ParamSnapshotID).Scan(&in.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest, &it.Action, &file, &sqlVersion, &connection, &fileID, &digest)
 	if err != nil || req.TargetKind != execution.TargetDatabase || it.TargetKey != req.TargetKey || it.TargetKey != in.TargetKey || in.IsRollback != (it.Action == ActionRollback) {
 		return errors.New("找不到已绑定的数据库计划项")
 	}
@@ -60,14 +62,10 @@ func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRe
 		if in.VersionID != it.ToVersionID || file != in.SQLFile || connection != in.Connection.Name || sqlVersion != in.SQLVersion {
 			return errors.New("SQL 文件、版本或数据库连接与计划不符")
 		}
-		path, content, _, err := version.LoadVersionFileContent(ctx, s.DB, it.ToVersionID, it.ServiceName, "sql")
-		if err != nil {
-			return err
-		}
-		in.SQLContent = strings.TrimSpace(content)
-		if path != file || in.SQLContent == "" {
+		if in.SQLDigest != digest {
 			return errors.New("版本库中的 SQL 文件与计划不符")
 		}
+		in.FileID = fileID
 		return nil
 	}
 	var proj Project

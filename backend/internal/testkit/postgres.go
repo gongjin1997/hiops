@@ -213,6 +213,26 @@ func SeedHost(t testing.TB, db *sql.DB, env, name, address string) string {
 	return id
 }
 
+// SaveVersionFile publishes a real platform file in the same transaction
+// as the fixture's reference. The returned ID is for integrity checks.
+func SaveVersionFile(t testing.TB, db *sql.DB, version, service, kind, path, content string) string {
+	t.Helper()
+	owner := artifact.Owner{Actor: "test", Purpose: "product-version"}
+	file, err := (artifact.Store{DB: db}).Stage(t.Context(), owner, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	InTx(t, db, func(tx *sql.Tx) error {
+		if _, err := artifact.Publish(t.Context(), tx, owner, file.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,file_id)
+  VALUES($1,$2,$3,$4,$5,$6)`, store.UID(), version, service, kind, path, file.ID)
+		return err
+	})
+	return file.ID
+}
+
 // SaveDeliveryFile writes one file to an environment.
 func SaveDeliveryFile(t testing.TB, db *sql.DB, env, key, content string) {
 	t.Helper()

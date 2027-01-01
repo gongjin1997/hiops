@@ -198,7 +198,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 // 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
 // optional Ed25519 signature (Decision D3 & D4).
 func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
-	if len(raw) == 0 || len(raw) > maxVersionFileBytes {
+	if len(raw) == 0 || len(raw) > maxDocumentBytes {
 		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
 	var m ManifestV2

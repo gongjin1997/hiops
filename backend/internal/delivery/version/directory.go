@@ -72,7 +72,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 		return nil, httpx.Rejection("版本目录为空或不可读，请按服务创建子目录")
 	}
 	m := ManifestV2{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
-	files := directoryFiles{root: root, remaining: maxVersionFileBytes, scripts: map[string]string{}}
+	files := directoryFiles{root: root, remaining: maxDocumentBytes, scripts: map[string]string{}}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && (entry.Name() == directoryTemplate || entry.Name() == "install.sh") {
 			if files.shared != "" {

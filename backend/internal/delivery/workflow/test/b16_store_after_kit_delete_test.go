@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/app"
-	"hiops/internal/iam"
-	"hiops/internal/openapi"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,16 +15,30 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/iam"
+	"hiops/internal/openapi"
 	"hiops/internal/testkit/sampleproduct"
 )
 
 // TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres verifies B16 test #3:
 // Once product versions are imported into the immutable version store, completely deleting h.KitRoot does NOT break deploy, upgrade, or DB rollback.
 func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
+	exerciseStoredSQL(t, false)
+}
+
+func TestB16MinIODeployAndRollbackPostgres(t *testing.T) {
+	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") == "" {
+		t.Skip("requires HIOPS_TEST_MINIO_ENDPOINT")
+	}
+	exerciseStoredSQL(t, true)
+}
+
+func exerciseStoredSQL(t *testing.T, remote bool) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
@@ -39,6 +50,14 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	sql100 := "CREATE TABLE IF NOT EXISTS b16_kitfree (id int PRIMARY KEY, ver text NOT NULL);\nINSERT INTO b16_kitfree(id, ver) VALUES(1, '1.0.0') ON CONFLICT DO NOTHING;\n"
 	sql110 := "INSERT INTO b16_kitfree(id, ver) VALUES(2, '1.1.0') ON CONFLICT DO NOTHING;\n"
 	sql110RB := "DELETE FROM b16_kitfree WHERE id = 2;\n"
+
+	var storeID string
+	if remote {
+		storeID = h.UseArtifactMinIO()
+		padding := "/*" + strings.Repeat("填", 3<<20) + "*/\n"
+		sql100 = padding + sql100
+		sql110RB = padding + sql110RB
+	}
 
 	rel100 := sampleproduct.WriteManifest(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
 		"formatVersion": 2,
@@ -79,6 +98,13 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	var v100, v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
+
+	var bound bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*)=3 AND bool_and(f.target=$1 AND f.published_at IS NOT NULL)
+      FROM delivery_version_files v JOIN artifact_files f ON v.file_id=f.id
+      WHERE v.version_id IN ($2,$3)`, storeID, v100.ID, v110.ID).Scan(&bound); err != nil || !bound {
+		t.Fatal("SQL files not published to selected storage", err)
+	}
 
 	// Delete the entire kit source directory AFTER import!
 	if err := os.RemoveAll(h.KitRoot); err != nil {

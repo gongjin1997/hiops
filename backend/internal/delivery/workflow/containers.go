@@ -352,7 +352,7 @@ func (s *Service) changedSkippedContainers(ctx context.Context, tx *sql.Tx, p Pr
 
 // 创建工程和改变范围时就能核对清单。只加载选中服务的部署方式，
 // 沿用版本的目标判定和环境绑定，不写入默认绑定，不替用户采用修订。
-func prepareProjectManifestsTx(ctx context.Context, tx *sql.Tx, env, product, scenario, versionID string, selected []string, actor string) error {
+func (s *Service) prepareProjectManifestsTx(ctx context.Context, tx *sql.Tx, env, product, scenario, versionID string, selected []string, actor string) error {
 	if scenario != ScenarioDeploy && scenario != ScenarioUpgrade {
 		return nil
 	}
@@ -379,19 +379,19 @@ func prepareProjectManifestsTx(ctx context.Context, tx *sql.Tx, env, product, sc
 		return planWriteError()
 	}
 	if len(containers) > 0 {
-		if _, err := k8s.ProposeBaselinesTx(ctx, tx, env, product, versionID, containers, actor); err != nil {
+		if _, err := k8s.ProposeBaselinesTx(ctx, tx, s.VersionService, env, product, versionID, containers, actor); err != nil {
 			return planWriteError()
 		}
 	}
 	return nil
 }
 
-func (c containerPlan) proposeTx(ctx context.Context, tx *sql.Tx, p Project, actor string) error {
+func (c containerPlan) proposeTx(ctx context.Context, tx *sql.Tx, versions *version.Service, p Project, actor string) error {
 	if len(c.items) == 0 {
 		return nil
 	}
 	if p.plansTargets() {
-		pending, err := k8s.ProposeBaselinesTx(ctx, tx, p.EnvID, p.Product, p.TargetVersionID, c.names, actor)
+		pending, err := k8s.ProposeBaselinesTx(ctx, tx, versions, p.EnvID, p.Product, p.TargetVersionID, c.names, actor)
 		if err != nil {
 			return &GateError{Status: http.StatusConflict, Message: "未能准备所选服务的容器清单，请核对产品版本后重新生成计划"}
 		}

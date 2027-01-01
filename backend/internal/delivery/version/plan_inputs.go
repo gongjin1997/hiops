@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 
+	"hiops/internal/artifact"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -123,24 +125,53 @@ type ManifestBaseline struct {
 }
 
 // SitePlanManifests 只读取当前规划点名的版本和容器服务。
-func SitePlanManifests(ctx context.Context, tx *sql.Tx, product, versionID string, services []string) ([]ManifestBaseline, error) {
+func (s *Service) SitePlanManifests(ctx context.Context, tx *sql.Tx, product, versionID string, services []string) ([]ManifestBaseline, error) {
 	if product == "" || versionID == "" || len(services) == 0 {
 		return nil, nil
 	}
-	return store.Rows(ctx, tx, func(rows *sql.Rows, file *ManifestBaseline) error {
-		var path, digest string
-		if err := rows.Scan(&file.VersionID, &file.Version, &file.ServiceName, &path, &file.Content, &digest); err != nil {
-			return err
-		}
-		if _, err := checkVersionFileDigest(path, "container_manifest", file.Content, digest); err != nil {
-			return fmt.Errorf("服务 %s 的产品清单校验失败: %w", file.ServiceName, err)
-		}
-		return nil
-	}, `SELECT v.id,v.version,s.service_name,s.container_manifest,coalesce(f.content,''),coalesce(f.sha256,'')
+	type source struct {
+		ManifestBaseline
+		fileID string
+	}
+	files, err := store.Rows(ctx, tx, func(rows *sql.Rows, f *source) error {
+		return rows.Scan(&f.VersionID, &f.Version, &f.ServiceName, &f.fileID)
+	}, `SELECT v.id,v.version,s.service_name,coalesce(f.file_id,'')
  FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
  LEFT JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest' AND f.rel_path=s.container_manifest
  WHERE v.product=$1 AND v.id=$2 AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ManifestBaseline, 0, len(files))
+	for _, f := range files {
+		file, err := artifact.Open(ctx, tx, s.CredentialKey, "", f.fileID)
+		if err != nil || file.Size <= 0 || file.Size > maxDocumentBytes {
+			return nil, fmt.Errorf("服务 %s 的产品清单校验失败", f.ServiceName)
+		}
+		data, err := io.ReadAll(file)
+		if err != nil || int64(len(data)) != file.Size || store.SHA256Hex(data) != file.SHA256 {
+			return nil, fmt.Errorf("服务 %s 的产品清单校验失败", f.ServiceName)
+		}
+		f.Content = string(data)
+		out = append(out, f.ManifestBaseline)
+	}
+	return out, nil
+}
+
+// SQLFile returns the immutable reference without opening a bucket while
+// building a plan or examining a rollback chain.
+func (pv ProductVersion) SQLFile(service string, rollback bool) (VersionFile, bool) {
+	kind := "sql"
+	if rollback {
+		kind = "sql_rollback"
+	}
+	for _, f := range pv.Files {
+		if f.ServiceName == service && f.Kind == kind {
+			return f, true
+		}
+	}
+	return VersionFile{}, false
 }
 
 // ServiceKey identifies a service in an imported version. One project

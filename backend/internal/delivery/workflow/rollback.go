@@ -37,7 +37,7 @@ type SQLRollbackStep struct {
 	TargetArtifactDigest   string                 `json:"targetArtifactDigest"`
 	TimeoutSeconds         int                    `json:"timeoutSeconds"`
 	Connection             version.ConnectionSpec `json:"connection"`
-	Content                string                 `json:"-"`
+	FileID                 string                 `json:"-"`
 }
 
 func rollbackDigest(chain []SQLRollbackStep) string {
@@ -117,13 +117,11 @@ func (s *Service) databaseVersion(ctx context.Context, product, service string, 
 	if !ok || strings.TrimSpace(sv.SQLFile) == "" {
 		return databaseVersion{}, fmt.Errorf("版本 %s 缺少数据库服务 %s", pv.Version, service)
 	}
-	file, content, _, err := version.LoadVersionFileContent(ctx, s.DB, ref.id, service, "sql")
-	if err != nil || file != sv.SQLFile || strings.TrimSpace(content) == "" {
+	file, ok := pv.SQLFile(service, false)
+	if !ok || file.RelPath != sv.SQLFile || file.SizeBytes <= 0 {
 		return databaseVersion{}, fmt.Errorf("版本 %s 的 SQL 文件缺失或校验失败", pv.Version)
 	}
-	// Match the normalized text hashed by dispatchKernelSQLTool on installation.
-	sum := sha256.Sum256([]byte(strings.TrimSpace(content)))
-	return databaseVersion{pv: pv, svc: sv, sqlVersion: sv.SQLVersion, forwardDigest: hex.EncodeToString(sum[:]), digest: version.ComputeServiceComponentDigests(pv)[service].Combined}, nil
+	return databaseVersion{pv: pv, svc: sv, sqlVersion: sv.SQLVersion, forwardDigest: file.SHA256, digest: version.ComputeServiceComponentDigests(pv)[service].Combined}, nil
 }
 
 func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntry, targetID string) ([]SQLRollbackStep, error) {
@@ -149,8 +147,8 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 			}
 			return nil, fmt.Errorf("%s（%s）", missingRollback, cur.pv.Version)
 		}
-		file, content, digest, err := version.LoadVersionFileContent(ctx, s.DB, cur.pv.ID, live.ServiceName, "sql_rollback")
-		if err != nil || file != path || strings.TrimSpace(content) == "" {
+		file, ok := cur.pv.SQLFile(live.ServiceName, true)
+		if !ok || file.RelPath != path || file.SizeBytes <= 0 {
 			return nil, fmt.Errorf("版本 %s 的回退文件缺失或校验失败", cur.pv.Version)
 		}
 		// The live ledger anchors the first hop. Further hops require one
@@ -191,9 +189,9 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 		chain = append(chain, SQLRollbackStep{
 			VersionID: cur.pv.ID, Version: cur.pv.Version, ToVersionID: prev.pv.ID, SQLFile: path,
 			RollbackFromSQLVersion: cur.sqlVersion, SQLVersion: prev.sqlVersion,
-			RollbackDigest: digest, ForwardDigest: cur.forwardDigest, TargetSQLDigest: prev.forwardDigest,
+			RollbackDigest: file.SHA256, ForwardDigest: cur.forwardDigest, TargetSQLDigest: prev.forwardDigest,
 			ArtifactRef: firstArtifact(cur.svc), ArtifactDigest: cur.digest, TargetArtifactDigest: prev.digest,
-			TimeoutSeconds: timeout, Connection: conn, Content: content,
+			TimeoutSeconds: timeout, Connection: conn, FileID: file.FileID,
 		})
 		cur = prev
 	}

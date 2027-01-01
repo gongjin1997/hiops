@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/iam"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -21,17 +23,17 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
  SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','config.yaml' FROM generate_series(1,$1::int) n`, count)
 	// 版本基线与已有修订完全相同，不能因重新生成计划而多出提议。
-	planExec(t, h.DB, `WITH files AS (SELECT id,version_id,service_name,container_manifest,
- 'apiVersion: v1
+	for i := 1; i <= count; i++ {
+		id := strconv.Itoa(i)
+		content := `apiVersion: v1
 kind: ConfigMap
-metadata: {name: config-'||position||'}
+metadata: {name: config-` + id + `}
 data:
-  title: "${TITLE}"' AS content FROM delivery_version_services WHERE version_id='container-v')
- INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256(content::bytea),'hex'),content FROM files`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'container-product','container-v','manual',replace(service_name,'svc-','active-'),$1,service_name,1,'active',content,sha256
- FROM delivery_version_files WHERE version_id='container-v'`, h.EnvID)
+  title: "${TITLE}"`
+		testkit.SaveVersionFile(t, h.DB, "container-v", "svc-"+id, "container_manifest", "config.yaml", content)
+		planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
+ VALUES('container-product','container-v','manual',$1,$2,$3,1,'active',$4,$5)`, "active-"+id, h.EnvID, "svc-"+id, content, sampleproduct.Checksum(content))
+	}
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
 	var p workflow.Project

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -25,10 +26,9 @@ func TestPrecheckDatabaseDeclarationPostgres(t *testing.T) {
  VALUES('defaults','checkout','1.0','sample','[{"name":"orders","type":"postgres"}]');
  INSERT INTO delivery_version_services(id,version_id,service_name,connection_name,sql_file,sql_version,position) VALUES
  ('a','defaults','writer','orders','init.sql','1.0',0),
- ('b','defaults','reader','','read.sql','1.0',1);
- INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT id,version_id,service_name,'sql',sql_file,encode(sha256('SELECT 1'::bytea),'hex'),'SELECT 1'
- FROM delivery_version_services WHERE version_id='defaults'`)
+ ('b','defaults','reader','','read.sql','1.0',1)`)
+	testkit.SaveVersionFile(t, h.DB, "defaults", "writer", "sql", "init.sql", "SELECT 1")
+	testkit.SaveVersionFile(t, h.DB, "defaults", "reader", "sql", "read.sql", "SELECT 1")
 	run := func(wantService string) {
 		t.Helper()
 		svc := h.Server.Sites

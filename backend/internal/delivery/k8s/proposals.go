@@ -23,8 +23,8 @@ func lockServices(ctx context.Context, tx *sql.Tx, env, product string, names []
 }
 
 // ProposeBaselinesTx 随当前环境的工程范围、现场规划或计划提交，不改变已采用的修订。
-func ProposeBaselinesTx(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error) {
-	files, err := version.SitePlanManifests(ctx, tx, product, versionID, services)
+func ProposeBaselinesTx(ctx context.Context, tx *sql.Tx, versions *version.Service, env, product, versionID string, services []string, actor string) (map[string]int, error) {
+	files, err := versions.SitePlanManifests(ctx, tx, product, versionID, services)
 	if err != nil || len(files) == 0 {
 		return nil, err
 	}

@@ -118,7 +118,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer prodRoot.Close()
 	var rawManifest []byte
 	if file != "" {
-		rawManifest, err = readKitText(prodRoot, file, maxVersionFileBytes)
+		rawManifest, err = readKitText(prodRoot, file, maxDocumentBytes)
 	} else {
 		if req.RequireSignature || len(parsedKey) > 0 {
 			return ProductVersion{}, httpx.Rejection("校验签名需要已签名的 manifest-v2.json 或具体的清单文件路径")
@@ -130,12 +130,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, parsedKey, req.RequireSignature)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-
-	// 引入时读取清单旁的脚本、SQL 和容器清单。之后只使用版本库中冻结的内容。
-	versionFiles, err := manifest.loadFiles(ctx, prodRoot)
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -158,6 +152,13 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			_ = storage.DiscardBatch(clean, owner, ids)
 		}
 	}()
+	versionFiles, err := manifest.stageFiles(ctx, prodRoot, storage, owner)
+	for _, f := range versionFiles {
+		ids = append(ids, f.FileID)
+	}
+	if err != nil {
+		return ProductVersion{}, err
+	}
 	if err := s.stageArtifacts(ctx, prodRoot, storage, owner, &manifest, ids); err != nil {
 		return ProductVersion{}, err
 	}
@@ -264,45 +265,10 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID strin
 		return err
 	}
 	return store.CopyRows(ctx, tx, "delivery_version_files", []string{
-		"id", "version_id", "service_name", "kind", "rel_path", "sha256", "content",
+		"id", "version_id", "service_name", "kind", "rel_path", "file_id",
 	}, files, func(_ int, f VersionFile) ([]any, error) {
-		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.SHA256, f.Content}, nil
+		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.FileID}, nil
 	})
-}
-
-// LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)
-// from delivery_version_files and re-verifies its SHA-256 integrity (B16 #5).
-func LoadVersionFileContent(ctx context.Context, db *sql.DB, versionID, serviceName, kind string) (relPath, content, digest string, err error) {
-	if db == nil {
-		return "", "", "", errors.New("版本库数据库连接不可用")
-	}
-	versionID = strings.TrimSpace(versionID)
-	serviceName = strings.TrimSpace(serviceName)
-	kind = strings.TrimSpace(kind)
-	if versionID == "" || serviceName == "" || kind == "" {
-		return "", "", "", errors.New("读取版本库文件缺少 versionId / serviceName / kind")
-	}
-	if err := db.QueryRowContext(ctx, `SELECT rel_path, content, sha256
-FROM delivery_version_files
-WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, kind).Scan(&relPath, &content, &digest); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", "", "", fmt.Errorf("版本库中缺少服务 %s 的 %s 文件（versionId=%s）", serviceName, kind, versionID)
-		}
-		return "", "", "", err
-	}
-	got, err := checkVersionFileDigest(relPath, kind, content, digest)
-	if err != nil {
-		return "", "", "", err
-	}
-	return relPath, content, got, nil
-}
-
-func checkVersionFileDigest(relPath, kind, content, digest string) (string, error) {
-	got := store.SHA256Hex([]byte(content))
-	if !strings.EqualFold(got, strings.TrimSpace(digest)) {
-		return "", fmt.Errorf("版本库文件 %s（%s）摘要校验失败（期望 %s，实际 %s）", relPath, kind, digest, got)
-	}
-	return got, nil
 }
 
 var versionFields = `id,product,name,version,description,

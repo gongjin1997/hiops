@@ -404,14 +404,12 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	ctx := t.Context()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest,default_replicas,default_spec)
  VALUES('s-api','next','api','dual','api.yaml',3,'{"cpu":"200m"}'),('s-sql','next','sql','database','',1,'{}');
- INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- SELECT 'api-file','next','api','container_manifest','api.yaml',encode(sha256(convert_to(content,'UTF8')),'hex'),content
- FROM (VALUES (E'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n')) f(content);
  INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,required,default_value)
  VALUES('prod','next','service','api','PROD_USER','secret',true,'hidden-default'),
  ('excluded','next','service','sql','DB_ONLY','string',true,'')`); err != nil {
 		t.Fatal(err)
 	}
+	testkit.SaveVersionFile(t, h.DB, "next", "api", "container_manifest", "api.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n")
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status,selected_services)
  VALUES('demo',$1,'demo','app','deploy','next','2','draft',ARRAY['api'])`, h.EnvID); err != nil {
 		t.Fatal(err)

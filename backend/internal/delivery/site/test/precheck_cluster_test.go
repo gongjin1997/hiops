@@ -11,6 +11,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -41,11 +42,10 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES('v','shop','1',repeat('a',64)),('v2','another','1',repeat('b',64));
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
- VALUES('web-1','v','web','container','web.yaml'),('other-1','v2','unrelated','container','other.yaml');
- INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- VALUES('f','v','web','container_manifest','web.yaml',encode(sha256('kind: ConfigMap'::bytea),'hex'),'kind: ConfigMap')`); err != nil {
+ VALUES('web-1','v','web','container','web.yaml'),('other-1','v2','unrelated','container','other.yaml')`); err != nil {
 		t.Fatal(err)
 	}
+	testkit.SaveVersionFile(t, h.DB, "v", "web", "container_manifest", "web.yaml", "kind: ConfigMap")
 	content := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: web}\ndata: {mode: original}\n"
 
 	sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web", "v", "1", content)

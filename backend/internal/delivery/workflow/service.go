@@ -185,7 +185,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		}
 		return Project{}, planWriteError()
 	}
-	if err := prepareProjectManifestsTx(ctx, tx, envID, product, req.Scenario, targetVerID, normSel, actorID); err != nil {
+	if err := s.prepareProjectManifestsTx(ctx, tx, envID, product, req.Scenario, targetVerID, normSel, actorID); err != nil {
 		return Project{}, err
 	}
 	if err := s.appendEventTx(ctx, tx, id, envID, "project.created", scenario.Steps[0].Key, StatusDraft,
@@ -275,7 +275,7 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		return Project{}, planWriteError()
 	}
 	if scopeChanged {
-		if err := prepareProjectManifestsTx(ctx, tx, envID, proj.Product, proj.Scenario, proj.TargetVersionID, proj.SelectedServices, actorID); err != nil {
+		if err := s.prepareProjectManifestsTx(ctx, tx, envID, proj.Product, proj.Scenario, proj.TargetVersionID, proj.SelectedServices, actorID); err != nil {
 			return Project{}, err
 		}
 	}

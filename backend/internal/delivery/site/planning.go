@@ -25,7 +25,7 @@ type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []str
 
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
-	ProposeManifests func(ctx context.Context, tx *sql.Tx, env, product, versionID string, services []string, actor string) (map[string]int, error)
+	ProposeManifests func(ctx context.Context, tx *sql.Tx, versions *version.Service, env, product, versionID string, services []string, actor string) (map[string]int, error)
 	ProjectScope     func(context.Context, *sql.Tx, string, PlanSelection, bool) (ProjectScope, error)
 	DB               *sql.DB
 	CredentialKey    string
@@ -217,7 +217,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			}
 		}
 		if len(containers) != 0 {
-			if _, err := s.ProposeManifests(ctx, tx, envID, req.Product, req.VersionID, containers, actorID); err != nil {
+			if _, err := s.ProposeManifests(ctx, tx, s.VersionService, envID, req.Product, req.VersionID, containers, actorID); err != nil {
 				return SitePlanView{}, fmt.Errorf("准备现场容器清单失败: %w", err)
 			}
 		}

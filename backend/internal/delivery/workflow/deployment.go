@@ -242,11 +242,16 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		if !ok {
 			return "", nil, fmt.Errorf("服务 %s 缺少数据库连接声明", it.ServiceName)
 		}
+		sql, ok := pv.SQLFile(it.ServiceName, false)
+		if !ok || sql.RelPath != svcSpec.SQLFile {
+			return "", nil, fmt.Errorf("服务 %s 的 SQL 文件与版本不符", it.ServiceName)
+		}
 		return "sqlTool", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
 			"versionId":       pv.ID,
-			"sqlFile":         svcSpec.SQLFile,
+			"sqlFile":         sql.RelPath,
+			"sqlSha256":       sql.SHA256,
 			"sqlVersion":      svcSpec.SQLVersion,
 			"timeoutSeconds":  timeoutSec,
 			"paramSnapshotId": proj.ParamSnapshotID,

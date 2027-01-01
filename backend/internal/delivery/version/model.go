@@ -141,8 +141,7 @@ type ManifestV2 struct {
 	SignatureAlg  string            `json:"signatureAlgorithm,omitempty"`
 }
 
-// VersionFile stores an immutable SQL script, rollback SQL script, or container manifest
-// verified and persisted inside the version library database (B16).
+// VersionFile exposes only metadata for a verified product file.
 type VersionFile struct {
 	ID          string `json:"id"`
 	VersionID   string `json:"versionId,omitempty"`
@@ -150,8 +149,8 @@ type VersionFile struct {
 	Kind        string `json:"kind"` // "sql", "sql_rollback", "container_manifest"
 	RelPath     string `json:"relPath"`
 	SHA256      string `json:"sha256"`
-	SizeBytes   int    `json:"sizeBytes"`
-	Content     string `json:"-"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	FileID      string `json:"-"`
 }
 
 // ProductVersionListItem contains only the metadata selected by the two list

@@ -179,7 +179,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req
 			return DeliveryPlan{}, planChanged()
 		}
 	}
-	if err := containers.proposeTx(ctx, tx, p, actor.ID); err != nil {
+	if err := containers.proposeTx(ctx, tx, s.VersionService, p, actor.ID); err != nil {
 		return DeliveryPlan{}, err
 	}
 	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {

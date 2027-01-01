@@ -3,6 +3,8 @@ package version
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +21,7 @@ import (
 	"hiops/internal/store"
 )
 
-const maxVersionFileBytes = 8 << 20
+const maxDocumentBytes = 8 << 20
 const artifactBufferSize = 256 << 10
 
 // 与环境交付库共用相对路径规则。包内引用不能是外部地址。
@@ -55,7 +57,8 @@ func readKitText(root *os.Root, key string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (m *ManifestV2) loadFiles(ctx context.Context, root *os.Root) ([]VersionFile, error) {
+// The caller discards the returned file IDs on every unsuccessful import.
+func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner) ([]VersionFile, error) {
 	// 同一相对路径只读取一次。每个服务声明的摘要仍要与实际文件逐一核对。
 	type scriptFile struct{ content, digest string }
 	scripts := make(map[string]scriptFile, len(m.Scripts))
@@ -76,37 +79,69 @@ func (m *ManifestV2) loadFiles(ctx context.Context, root *os.Root) ([]VersionFil
 		sc.Content = file.content
 	}
 	var files []VersionFile
-	for i := range m.Services {
-		svc := &m.Services[i]
+	for _, svc := range m.Services {
 		for _, ref := range svc.files() {
 			if ref.path == "" {
 				continue
 			}
-			data, err := readKitText(root, ref.path, maxVersionFileBytes)
-			if err != nil {
-				return nil, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svc.Name, ref.kind, ref.path, err)
-			}
-			content := string(data)
-			if strings.TrimSpace(content) == "" {
-				return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 是空文件，请补充内容", svc.Name, ref.path))
-			}
+			var file artifact.File
+			var err error
 			if ref.kind == "container_manifest" {
-				visible := serviceParameters(m.Parameters, svc.Name, "container")
-				for key := range parameterKeys(data) {
-					if _, ok := visible[key]; !ok {
-						return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 引用了 %s，请在版本参数中为容器声明参数（parameters.json 或 manifest-v2.json）", svc.Name, ref.path, key))
-					}
-				}
-				if _, err := ParseContainerManifest(content); err != nil {
-					return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", svc.Name, ref.path))
-				}
-			} else if err := sqlstep.ValidateScript(ctx, strings.NewReader(content)); err != nil {
-				return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 无法执行，%s", svc.Name, ref.path, err))
+				file, err = m.stageManifest(ctx, root, storage, owner, svc.Name, ref.path)
+			} else {
+				file, err = stageSQL(ctx, root, storage, owner, ref.path)
 			}
-			files = append(files, VersionFile{ID: store.UID(), ServiceName: svc.Name, Kind: ref.kind, RelPath: ref.path, SHA256: store.SHA256Hex(data), SizeBytes: len(data), Content: content})
+			if file.ID != "" {
+				files = append(files, VersionFile{ID: store.UID(), ServiceName: svc.Name, Kind: ref.kind, RelPath: ref.path, FileID: file.ID})
+			}
+			if err != nil {
+				return files, fmt.Errorf("服务 %s 的 %s 文件 %s 读取失败: %w", svc.Name, ref.kind, ref.path, err)
+			}
 		}
 	}
 	return files, nil
+}
+
+func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, service, rel string) (artifact.File, error) {
+	data, err := readKitText(root, rel, maxDocumentBytes)
+	if err != nil {
+		return artifact.File{}, err
+	}
+	visible := serviceParameters(m.Parameters, service, "container")
+	for key := range parameterKeys(data) {
+		if _, ok := visible[key]; !ok {
+			return artifact.File{}, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 引用了 %s，请在版本参数中为容器声明参数（parameters.json 或 manifest-v2.json）", service, rel, key))
+		}
+	}
+	if _, err := ParseContainerManifest(string(data)); err != nil {
+		return artifact.File{}, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", service, rel))
+	}
+	return storage.Stage(ctx, owner, bytes.NewReader(data))
+}
+
+// Validate a statement at a time and pin the exact bytes checked. Reading the
+// same open descriptor twice avoids storing a second copy of the SQL file.
+func stageSQL(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, rel string) (artifact.File, error) {
+	src, size, err := (ArtifactEntry{ID: rel, Path: rel}).openSource(root)
+	if err != nil {
+		return artifact.File{}, err
+	}
+	defer src.Close()
+	h := sha256.New()
+	if err := sqlstep.ValidateScript(ctx, io.TeeReader(src, h)); err != nil {
+		return artifact.File{}, httpx.Rejection(fmt.Sprintf("%s 无法执行，%s", rel, err))
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return artifact.File{}, err
+	}
+	file, err := storage.Stage(ctx, owner, src)
+	if err == nil && !file.UTF8Text {
+		return file, httpx.Rejection(fmt.Sprintf("SQL 文件 %s 需要不含空字节的 UTF-8 文本", rel))
+	}
+	if err == nil && (file.Size != size || file.SHA256 != hex.EncodeToString(h.Sum(nil))) {
+		return file, httpx.Rejection(fmt.Sprintf("SQL 文件 %s 在读取中发生变化", rel))
+	}
+	return file, err
 }
 
 // Open the source under the configured root. Verify the handle, not only
@@ -190,7 +225,7 @@ func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, storage artifac
 	var src io.Reader = f
 	var raw bytes.Buffer
 	if len(consumers) > 0 {
-		if size > maxVersionFileBytes {
+		if size > maxDocumentBytes {
 			return artifact.File{}, httpx.Rejection(fmt.Sprintf("模板制品 %s 超过 8 MiB", a.ID))
 		}
 		src = io.TeeReader(io.LimitReader(f, size+1), &raw)

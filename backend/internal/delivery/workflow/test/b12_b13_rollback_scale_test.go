@@ -574,8 +574,8 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Fatalf("B23 Case 2: expected digest conflict to FAIL project, got status=%q items=%+v", sConflict.Status, sConflict.PlanItems)
 	}
 	if !strings.Contains(sConflict.PlanItems[0].LastError, "SQL 版本 V1_INIT 已执行过且内容不同") ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlV1))) ||
-		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(strings.TrimSpace(sqlTampered))) {
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(sqlV1)) ||
+		!strings.Contains(sConflict.PlanItems[0].LastError, sampleproduct.Checksum(sqlTampered)) {
 		t.Fatalf("B23 Case 2: expected digest mismatch error mentioning old & new digests, got %q", sConflict.PlanItems[0].LastError)
 	}
 	var cnt int
@@ -1573,7 +1573,9 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	checkPolicies := func(source string, timeout int, policies []workflow.ServiceRolloutSummary) {
 		t.Helper()
-		if timeout != 5850 || len(policies) != 2 {
+		// Both host versions transfer files. The per-version policies still
+		// apply, with no implicit wall-clock limit on the rollback.
+		if timeout != 0 || len(policies) != 2 {
 			t.Errorf("%s: timeout=%d separate version policies required: %+v", source, timeout, policies)
 			return
 		}
@@ -1732,8 +1734,8 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Policy.OverallTimeoutSeconds != 5850 {
-		t.Errorf("kernel timeout=%d want=5850", run.Policy.OverallTimeoutSeconds)
+	if run.Policy.OverallTimeoutSeconds != 0 {
+		t.Errorf("kernel timeout=%d want=0", run.Policy.OverallTimeoutSeconds)
 	}
 	for i, v := range pv[:2] {
 		idx := slices.IndexFunc(run.Steps, func(st execution.Step) bool { return st.StepKey == "svc:web:rollback:"+v.ID })

@@ -186,14 +186,9 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 
 func TestOpsDispatchBinaryAndEmptyPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	endpoint := os.Getenv("HIOPS_TEST_MINIO_ENDPOINT")
-	var bucket struct {
-		ID       string
-		Revision int
-	}
-	if endpoint != "" {
-		h.API("POST", fileStores, collectMap{"name": "artifact-test", "envId": "", "forArtifacts": true, "config": collectMap{"endpoint": endpoint, "bucket": os.Getenv("HIOPS_TEST_MINIO_BUCKET"), "region": ""}, "credentials": collectMap{"accessKey": os.Getenv("HIOPS_TEST_MINIO_ACCESS_KEY"), "secretKey": os.Getenv("HIOPS_TEST_MINIO_SECRET_KEY")}}, 201, &bucket)
-		h.API("PUT", "/api/v1/system/integrations/artifact-storage", selection(bucket.ID, bucket.Revision, 1), 200, nil)
+	var storeID string
+	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") != "" {
+		storeID = h.UseArtifactMinIO()
 	}
 	for _, sample := range []struct {
 		name string
@@ -205,7 +200,7 @@ func TestOpsDispatchBinaryAndEmptyPostgres(t *testing.T) {
 		id := h.UploadDispatch(sample.data)
 		var unpublished bool
 		if err := h.DB.QueryRow(`SELECT count(*)=1 AND bool_and(sealed_at IS NOT NULL AND published_at IS NULL AND coalesce(store_id,'')=$2)
- FROM artifact_files WHERE id=$1 AND purpose='file-dispatch' AND scope=$3`, id, bucket.ID, h.EnvID).Scan(&unpublished); err != nil || !unpublished {
+ FROM artifact_files WHERE id=$1 AND purpose='file-dispatch' AND scope=$3`, id, storeID, h.EnvID).Scan(&unpublished); err != nil || !unpublished {
 			t.Fatal("staging metadata", err)
 		}
 		body := map[string]any{"name": "agent-" + sample.name, "hosts": h.AgentNames(), "path": "/opt/hiops/files/" + sample.name, "uploadId": id}
@@ -228,6 +223,6 @@ func TestOpsDispatchBinaryAndEmptyPostgres(t *testing.T) {
 		if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT file_id) FROM ops_jobs WHERE run_id=$1 AND file_id=$2 AND file_scope=$3`, run.ID, id, h.EnvID).Scan(&jobs, &files); err != nil || jobs != 2 || files != 1 {
 			t.Fatal("multi-target upload was not shared", jobs, files, err)
 		}
-		t.Logf("MinIO=%t real Agents=%d bytes=%d SHA-256=%x", endpoint != "", jobs, len(sample.data), sha256.Sum256(sample.data))
+		t.Logf("MinIO=%t real Agents=%d bytes=%d SHA-256=%x", storeID != "", jobs, len(sample.data), sha256.Sum256(sample.data))
 	}
 }

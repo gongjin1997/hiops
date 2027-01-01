@@ -110,8 +110,9 @@ CREATE TABLE delivery_version_files (
  service_name text NOT NULL,
  kind text NOT NULL CHECK (kind IN ('sql','sql_rollback','container_manifest')),
  rel_path text NOT NULL,
- sha256 text NOT NULL,
- content text NOT NULL,
+ file_id text NOT NULL,
+ file_scope text NOT NULL DEFAULT '' CHECK (file_scope=''),
+ FOREIGN KEY (file_scope,file_id) REFERENCES artifact_files(scope,id),
  UNIQUE (version_id, service_name, kind)
 );
 CREATE INDEX ON delivery_version_files (version_id, service_name);

@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,15 +36,12 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 			if name == "same" {
 				source = strings.Replace(source, "value: "+id, "value: fixed", 1)
 			}
-			digest := sampleproduct.Checksum(source)
-			if name == "corrupt" {
-				// 元数据格式正常，只有读取正文时才能发现内容不符。
-				digest = sampleproduct.Checksum(source + "# changed\n")
-			}
 			exec(`INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
  VALUES($1,$2,$3,'container','manifest.yaml')`, id+"-"+name, id, name)
-			exec(`INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- VALUES($1,$2,$3,'container_manifest','manifest.yaml',$4,$5)`, id+"-"+name, id, name, digest, source)
+			fileID := testkit.SaveVersionFile(t, h.DB, id, name, "container_manifest", "manifest.yaml", source)
+			if name == "corrupt" {
+				exec(`UPDATE artifact_files SET sha256=$2 WHERE id=$1`, fileID, sampleproduct.Checksum(source+"# changed\n"))
+			}
 		}
 	}
 	save := func(id string, names ...string) {
@@ -94,15 +92,18 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	}
 	check("corrupt", "", 0)
 	check("unbound", "", 0)
-	// 格式本身损坏时，读取版本即应拒绝。
-	exec(`UPDATE delivery_version_files SET sha256='missing' WHERE version_id='latest' AND service_name='corrupt'`)
+	// 文件声明缺失时，读取版本即应拒绝。
+	exec(`DELETE FROM delivery_version_files WHERE version_id='latest' AND service_name='corrupt'`)
 	if _, err := h.Server.Versions.GetVersion(ctx, "latest"); err == nil {
-		t.Error("malformed manifest digest accepted")
+		t.Error("missing manifest accepted")
 	}
 }
 
 func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") != "" {
+		h.UseArtifactMinIO()
+	}
 	ctx := t.Context()
 	var secondary struct {
 		ID string `json:"id"`

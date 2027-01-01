@@ -321,6 +321,29 @@ func (h *ClusterHarness) SubmitCommand(key string, req jobsapi.OpsCommandRequest
 	return h.submitJob("commands", key, req)
 }
 
+// UseArtifactMinIO selects an isolated, versioned test bucket through the same
+// public API used by the local installer.
+func (h *ClusterHarness) UseArtifactMinIO() string {
+	h.T.Helper()
+	endpoint := os.Getenv("HIOPS_TEST_MINIO_ENDPOINT")
+	if endpoint == "" {
+		h.T.Skip("requires HIOPS_TEST_MINIO_ENDPOINT")
+	}
+	var saved struct {
+		ID       string
+		Revision int
+	}
+	h.API("POST", "/api/v1/system/integrations/object-stores", map[string]any{
+		"name": "artifact-test", "envId": "", "forArtifacts": true,
+		"config":      map[string]any{"endpoint": endpoint, "bucket": os.Getenv("HIOPS_TEST_MINIO_BUCKET"), "region": ""},
+		"credentials": map[string]any{"accessKey": os.Getenv("HIOPS_TEST_MINIO_ACCESS_KEY"), "secretKey": os.Getenv("HIOPS_TEST_MINIO_SECRET_KEY")},
+	}, 201, &saved)
+	h.API("PUT", "/api/v1/system/integrations/artifact-storage", map[string]any{
+		"storeId": saved.ID, "storeRevision": saved.Revision, "revision": 1,
+	}, 200, nil)
+	return saved.ID
+}
+
 // UploadDispatch follows the same authenticated session, binary PUTs and
 // receipt path as the web application, including the empty file case.
 func (h *ClusterHarness) UploadDispatch(data []byte) string {
