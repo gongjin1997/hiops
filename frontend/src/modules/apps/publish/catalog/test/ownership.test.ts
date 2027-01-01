@@ -71,7 +71,16 @@ it.each([
         { id: 'orders', name: 'orders' },
         { id: 'billing', name: 'billing' },
       ],
-      artifacts: [{ id: 'pkg', name: 'a', version: '1' }],
+      artifacts: [
+        {
+          id: 'pkg',
+          name: 'a',
+          version: '1',
+          filename: 'app.jar',
+          sha256: 'a'.repeat(64),
+          size: 1,
+        },
+      ],
       nodes: [{ id: 'node', name: 'n', projectId: 'main' }],
       files: rows,
     }
