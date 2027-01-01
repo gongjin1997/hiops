@@ -258,3 +258,22 @@ func TestTextUploadSplitUTF8Postgres(t *testing.T) {
 		}
 	}
 }
+
+func TestTextWhitespaceAcrossPartsPostgres(t *testing.T) {
+	s := artifact.Store{DB: testkit.Environment(t)}
+	padding := strings.Repeat(" ", artifact.BlockBytes-1)
+	for _, tc := range []struct {
+		input           string
+		valid, nonblank bool
+	}{
+		{padding + "\u3000\t\n", true, false},
+		{padding + "和 ", true, true},
+		{"ok" + padding + "\xff", false, false},
+		{"", true, false},
+	} {
+		f, err := s.Stage(t.Context(), owner, strings.NewReader(tc.input))
+		if err != nil || f.UTF8Text != tc.valid || f.Nonblank != tc.nonblank {
+			t.Fatalf("nonblank=%v, utf8=%v: %v", f.Nonblank, f.UTF8Text, err)
+		}
+	}
+}

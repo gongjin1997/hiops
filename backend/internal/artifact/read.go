@@ -31,9 +31,9 @@ type Reader struct {
 
 func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error) {
 	r := &Reader{ctx: ctx, q: q, scope: scope, part: -1}
-	err := q.QueryRowContext(ctx, `SELECT id,size_bytes,sha256,sha512,package_format,archive_sha512,text_utf8,target
+	err := q.QueryRowContext(ctx, `SELECT id,size_bytes,sha256,sha512,package_format,archive_sha512,text_utf8,text_nonblank,target
  FROM artifact_files WHERE id=$1 AND scope=$2 AND published_at IS NOT NULL`, id, scope).
-		Scan(&r.ID, &r.Size, &r.SHA256, &r.SHA512, &r.Format, &r.ArchiveSHA512, &r.UTF8Text, &r.target)
+		Scan(&r.ID, &r.Size, &r.SHA256, &r.SHA512, &r.Format, &r.ArchiveSHA512, &r.UTF8Text, &r.Nonblank, &r.target)
 	if err != nil {
 		return nil, err
 	}

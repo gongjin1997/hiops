@@ -32,6 +32,7 @@ CREATE TABLE artifact_files (
  published_at timestamptz,
  retired_at timestamptz,
  text_utf8 boolean NOT NULL DEFAULT true,
+ text_nonblank boolean NOT NULL DEFAULT false CHECK (NOT text_nonblank OR text_utf8),
  text_tail bytea CHECK (text_tail IS NULL OR (octet_length(text_tail) BETWEEN 1 AND 3 AND text_utf8 AND sealed_at IS NULL)),
  CHECK (published_at IS NULL OR sealed_at IS NOT NULL),
  CHECK ((sealed_at IS NULL) = (sha256 IS NULL) AND (sealed_at IS NULL) = (sha512 IS NULL)),

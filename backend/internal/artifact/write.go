@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
@@ -159,9 +160,10 @@ func (u *Upload) advanceText(data []byte, last bool) {
 		skip := width - len(u.tail)
 		u.tail = nil
 		if (r == utf8.RuneError && width == 1) || skip < 0 {
-			u.UTF8Text = false
+			u.UTF8Text, u.Nonblank = false, false
 			return
 		}
+		u.Nonblank = u.Nonblank || !unicode.IsSpace(r)
 		data = data[skip:]
 	}
 	if !last && len(data) > 0 {
@@ -175,6 +177,7 @@ func (u *Upload) advanceText(data []byte, last bool) {
 		}
 	}
 	u.UTF8Text = bytes.IndexByte(data, 0) < 0 && utf8.Valid(data)
+	u.Nonblank = u.UTF8Text && (u.Nonblank || len(bytes.TrimSpace(data)) > 0)
 	if !u.UTF8Text {
 		u.tail = nil
 	}
@@ -200,8 +203,8 @@ func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, 
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE artifact_files SET size_bytes=$2,sha256=nullif($3,''),sha512=nullif($4,''),
  state256=$5,state512=$6,package_format=$7,archive_sha512=$8,modified_at=now(),sealed_at=CASE WHEN $9 THEN now() END,
- text_utf8=$11,text_tail=nullif($12::bytea,''::bytea)
- WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, u.UTF8Text, u.tail)
+ text_utf8=$11,text_tail=nullif($12::bytea,''::bytea),text_nonblank=$13
+ WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, u.UTF8Text, u.tail, u.Nonblank)
 	if err != nil {
 		return Upload{}, err
 	}

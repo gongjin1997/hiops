@@ -40,7 +40,7 @@ type File struct {
 	Size                  int64
 	SHA256, SHA512        string
 	Format, ArchiveSHA512 string
-	UTF8Text              bool `json:"-"`
+	UTF8Text, Nonblank    bool `json:"-"`
 }
 
 type Upload struct {
@@ -54,11 +54,11 @@ type Upload struct {
 func (u Upload) Ready() bool { return u.SHA256 != "" }
 
 const uploadColumns = `id,size_bytes,coalesce(sha256,''),coalesce(sha512,''),package_format,archive_sha512,
- coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_tail`
+ coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_nonblank,text_tail`
 
 func scan(row *sql.Row) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.tail)
+	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.Nonblank, &u.tail)
 	return u, err
 }
 
