@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
@@ -19,7 +20,7 @@ import (
 func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,17 +151,17 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 func TestRollbackGroupsByPreviousReleasePostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	seedReleaseConfig(t, s)
 	env := s.DB
-	if _, err = env.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','second','other.properties',1);
- INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','second',1,'x=2','other','utf8')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','second','other.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "second", "other", 1, "x=2")
 	// 制品相同，配置不同。不能按版本字符串合组或默认拿第一台节点的配置。
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT n,'main',n,'192.0.2.1','hash-'||n FROM unnest(ARRAY['a','b','c']) n;

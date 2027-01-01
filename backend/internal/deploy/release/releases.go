@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
@@ -144,7 +145,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
-	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseArtifact)
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseFile(false))
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskConfig, s.downloadReleaseFile(true))
 	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
 
@@ -282,19 +284,18 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 }
 
 // 发布只固定配置修订和摘要。每次真正需要正文时从配置中心读取，并核对原摘要。
-func readReleaseConfig(ctx context.Context, tx *sql.Tx, project, application, version, expected, key string) (string, string, error) {
-	value, err := configcenter.ReadFileRevision(ctx, tx, project, application, version, key)
+func readReleaseConfig(ctx context.Context, tx *sql.Tx, project, application, version, expected, key string) (*artifact.Reader, error) {
+	file, err := configcenter.ReadFileRevision(ctx, tx, project, application, version, key)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", httpx.OneField("configVersionId", "当前环境里没有这个配置版本")
+		return nil, httpx.OneField("configVersionId", "当前环境里没有这个配置版本")
 	}
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	digest := store.SHA256Hex([]byte(value))
-	if expected != "" && expected != digest {
-		return "", "", httpx.OneField("configVersionId", "配置修订与原发布的摘要不一致")
+	if expected != "" && expected != file.SHA256 {
+		return nil, httpx.OneField("configVersionId", "配置修订与原发布的摘要不一致")
 	}
-	return value, digest, nil
+	return file, nil
 }
 
 // ReadReleasePayload 校验制品，并绑定显式配置或该应用最近一次成功发布的修订。
@@ -334,12 +335,14 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 		}
 	}
 	if x.ConfigVersionID != "" {
-		_, x.ConfigSHA256, err = readReleaseConfig(ctx, tx, project, input.Application, x.ConfigVersionID, x.ConfigSHA256, credentialKey)
-		if fields, ok := httpx.AsFieldErrors(err); ok {
+		file, err := readReleaseConfig(ctx, tx, project, input.Application, x.ConfigVersionID, x.ConfigSHA256, credentialKey)
+		if err == nil {
+			x.ConfigSHA256 = file.SHA256
+		} else if fields, ok := httpx.AsFieldErrors(err); ok {
 			for _, field := range fields.List() {
 				fe.Add(field.Field, field.Message)
 			}
-		} else if err != nil {
+		} else {
 			return x, err
 		}
 	}

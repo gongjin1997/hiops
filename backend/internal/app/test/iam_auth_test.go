@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	iammenu "hiops/internal/iam/menu"
-	"hiops/internal/keyring"
 
 	_ "github.com/lib/pq"
 
@@ -910,7 +909,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	if readResp.StatusCode != 200 {
 		t.Fatalf("expected OIDC auto-provisioned user to read configs (200), got %d", readResp.StatusCode)
 	}
-	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/config-center/files", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
+	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/config-center/files", strings.NewReader(`{"name":"sso-cfg","uploadId":"forbidden"}`))
 	cfgReq.Header.Set("Content-Type", "application/json")
 	attachTestCSRF(browser, cfgReq)
 	cfgResp, err := browser.Do(cfgReq)
@@ -1328,7 +1327,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s, err := New(context.Background(), db, Options{AdminPassword: "test-admin-129837465", DSN: dsn})
+	s, err := New(context.Background(), db, Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "test-admin-129837465", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1376,7 +1375,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(b, "GET", "/accounts", nil, 403)
 	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 404)
 	do(a, "PUT", readerLevelPath, map[string]string{"level": "operate"}, 200)
-	do(b, "POST", "/environments/main/config-center/files", map[string]string{"name": "feature", "content": "{}"}, 201)
+	do(b, "POST", "/environments/main/config-center/files", map[string]string{"name": "feature", "uploadId": testkit.ConfigUpload(t, db, "main", readerID, s.IAM.CredentialKey, "{}")}, 201)
 	c := client()
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/logout", nil, 200)
@@ -1546,8 +1545,8 @@ func TestNativeAccountLifecycle(t *testing.T) {
 func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
-		AdminPassword: "TokenAdmin-Pass!2026",
-		StrictCSRF:    true,
+		AdminPassword: "TokenAdmin-Pass!2026", Delivery: wire.Options{CredentialKey: testkit.FileKey},
+		StrictCSRF: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1669,7 +1668,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("GET", "/api/v1/accounts", nil, pat.Token, "10.1.2.3", 403, nil)
 	// Write with Bearer works even with StrictCSRF: true!
 	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
-		"name": "pat-cfg", "content": "ok",
+		"name": "pat-cfg", "uploadId": testkit.ConfigUpload(t, db, "main", opUser.Account.ID, s.IAM.CredentialKey, "ok"),
 	}, pat.Token, "10.1.2.4", 201, nil)
 
 	callCookie("GET", "/api/v1/me/tokens", nil, opSess, opCSRF, 200, &listResp)
@@ -1684,7 +1683,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	// 4. Live owner level sync: downgrading pat-op to read immediately revokes PAT's config.file:write!
 	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"level": "read"}, adminSess, adminCSRF, 200, nil)
 	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
-		"name": "pat-cfg-denied", "content": "no",
+		"name": "pat-cfg-denied", "uploadId": "forbidden",
 	}, pat.Token, "10.1.2.4", 403, nil)
 	// Read still works because read member holds deploy.record:read.
 	callBearer("GET", "/api/v1/environments/main/deploy/records?kind=release", nil, pat.Token, "10.1.2.4", 200, nil)
@@ -1756,16 +1755,10 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		}
 	}
 
-	sealedFile, err := keyring.SealCredential(credKey, "config/main/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','cfg-file-1','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents) VALUES('main','cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "cfg-file-1", "cfg-file-1-r1", 1, "db.host=10.0.0.10\ndb.port=5432\n")
 	// Personal access token of a read member can fetch config files via Bearer auth.
 	var pat iamtoken.TokenCreateResponse
 	doAdmin("POST", "/api/v1/me/tokens", map[string]any{"name": "cfg-fetch-pat", "expiresInDays": 30}, 201, &pat)
@@ -1786,15 +1779,15 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.AddEnvironment(t, db, "outside")
-	if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES ('outside','outside','order-svc','orders.yaml',1);
- INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('outside','outside',1,'outside-r1','other','utf8')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES ('outside','outside','order-svc','orders.yaml',1)`); err != nil {
 		t.Fatal(err)
 	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "outside", "outside", "outside-r1", 1, "other")
 	var created struct {
 		ID string `json:"id"`
 	}
-	doAdmin("POST", "/api/v1/environments/main/config-center/files", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
-	doAdmin("PUT", "/api/v1/environments/main/config-center/files/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
+	doAdmin("POST", "/api/v1/environments/main/config-center/files", map[string]any{"name": "orders.yaml", "application": "order-svc", "uploadId": testkit.ConfigUpload(t, db, "main", "initial-admin", s.IAM.CredentialKey, "limit: 4")}, 201, &created)
+	doAdmin("PUT", "/api/v1/environments/main/config-center/files/"+created.ID, map[string]any{"expectedVersion": 1, "uploadId": testkit.ConfigUpload(t, db, "main", "initial-admin", s.IAM.CredentialKey, "limit: 8")}, 200, nil)
 	const files = "/api/v1/environments/main/config-center/files/fetch?group="
 	doBearer("GET", files+"order-svc&file=orders.yaml", pat.Token, 200, &fetched)
 	if fetched.Environment != "main" || fetched.Group != "order-svc" || len(fetched.Items) != 1 || fetched.Items[0].Content != "limit: 8" {
@@ -2913,7 +2906,7 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
-	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/config-center/files", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
+	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/config-center/files", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","uploadId":"`+testkit.ConfigUpload(t, db, "main", opID, s.IAM.CredentialKey, "KEY=pat")+`"}`)))
 	patCfgReq.Header.Set("Content-Type", "application/json")
 	patCfgReq.Header.Set("Authorization", "Bearer "+patWrite.Token)
 	patCfgRec := httptest.NewRecorder()

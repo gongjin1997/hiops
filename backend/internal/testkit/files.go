@@ -14,6 +14,30 @@ import (
 	"hiops/internal/store"
 )
 
+// FileKey is used for tests that require an encrypted store.
+const FileKey = "8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d"
+
+func ConfigUpload(t testing.TB, db *sql.DB, env, actor, key, body string) string {
+	t.Helper()
+	f, err := (artifact.Store{DB: db, Key: key}).Stage(t.Context(), artifact.Owner{Env: env, Actor: actor, Purpose: artifact.Configuration}, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.ID
+}
+
+func SeedConfigRevision(t testing.TB, db *sql.DB, key, env, file, version string, revision int, body string) {
+	t.Helper()
+	id := ConfigUpload(t, db, env, "test", key, body)
+	InTx(t, db, func(tx *sql.Tx) error {
+		if _, err := artifact.Publish(t.Context(), tx, artifact.Owner{Env: env, Actor: "test", Purpose: artifact.Configuration}, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,artifact_id) VALUES($1,$2,$3,$4,$5)`, env, file, revision, version, id)
+		return err
+	})
+}
+
 // ScriptUpload stages a file for API tests that inject their own actor.
 func ScriptUpload(t testing.TB, db *sql.DB, env, actor, body string) string {
 	t.Helper()

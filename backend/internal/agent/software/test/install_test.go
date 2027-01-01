@@ -25,7 +25,7 @@ func sum(text string) string {
 
 func fixture(task, payload, config string) *agentproto.ReleaseWork {
 	return &agentproto.ReleaseWork{ReleaseID: "R" + task, TaskID: task, Attempt: 1, LeaseToken: strings.Repeat("a", 64), LeaseSeconds: 75, Application: "catalog",
-		ArtifactID: "a1", Filename: "../ignored.zip", Size: int64(len(payload)), SHA256: sum(payload), Config: config, ConfigSHA256: sum(config), InstallKey: task}
+		ArtifactID: "a1", Filename: "../ignored.zip", Size: int64(len(payload)), SHA256: sum(payload), ConfigSize: int64(len(config)), ConfigSHA256: sum(config), InstallKey: task}
 }
 
 func TestInstallAndReplay(t *testing.T) {
@@ -39,6 +39,10 @@ func TestInstallAndReplay(t *testing.T) {
 			fmt.Fprint(w, "first")
 		case "/agent/v1/tasks/t2/artifact":
 			fmt.Fprint(w, "second")
+		case "/agent/v1/tasks/t1/config":
+			fmt.Fprint(w, "value=1")
+		case "/agent/v1/tasks/t2/config":
+			fmt.Fprint(w, "value=2")
 		default:
 			http.NotFound(w, r)
 		}
@@ -66,13 +70,10 @@ func TestInstallAndReplay(t *testing.T) {
 			t.Fatalf("current=%t, err=%v", current, err)
 		}
 		config, err := os.ReadFile(filepath.Join(a.Opts.Root, "catalog", "current", "config"))
-		if err != nil || string(config) != job.Config {
+		if err != nil || sum(string(config)) != job.ConfigSHA256 {
 			t.Fatalf("config=%q, err=%v", config, err)
 		}
-		job.Config = ""
-		if software.ValidateWork(job) == nil {
-			t.Fatal("missing config allowed for installation")
-		}
+		job.ConfigSize = 0
 		job.Reconcile = true
 		if err := software.ValidateWork(job); err != nil {
 			t.Fatal(err)
@@ -93,12 +94,13 @@ func TestRejectArchivePathsAndDigestMismatch(t *testing.T) {
 		t.Fatal("accepted invalid application")
 	}
 	w = fixture("t1", "first", "value=1")
-	w.Config = "changed"
+	w.ConfigSHA256 = "changed"
 	if software.ValidateWork(w) == nil {
 		t.Fatal("accepted invalid configuration digest")
 	}
 	w = fixture("t1", "first", "value=1")
 	w.Size = 10<<30 + 1
+	w.ConfigSize = 10<<30 + 2
 	if err := software.ValidateWork(w); err != nil {
 		t.Fatal(err)
 	}

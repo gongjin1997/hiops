@@ -35,7 +35,7 @@ func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []st
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{"name": "r04-cfg", "content": "A=1\n"}, http.StatusCreated, &cfg)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{"name": "r04-cfg", "uploadId": h.UploadConfig("A=1\n")}, http.StatusCreated, &cfg)
 	var tpl struct {
 		ID       string `json:"id"`
 		Revision int    `json:"revision"`

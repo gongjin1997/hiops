@@ -176,10 +176,12 @@ func elasticConfigurationPath(stage string) string {
 	return filepath.Join(stage, "software", "config", "elasticsearch.yml")
 }
 
-func StageElasticConfiguration(ctx context.Context, stage, content string) error {
-	if len(content) > transport.MaxConfig || strings.ContainsRune(content, 0) {
-		return errSoftwareInput
+func StageElasticConfiguration(ctx context.Context, stage string) error {
+	content, err := transport.OpenPayload(filepath.Join(stage, "config"))
+	if err != nil {
+		return err
 	}
+	defer content.Close()
 	file := elasticConfigurationPath(stage)
 	resolved, err := filepath.EvalSymlinks(file)
 	if err != nil || resolved != file {
@@ -194,7 +196,7 @@ func StageElasticConfiguration(ctx context.Context, stage, content string) error
 	if err := os.Remove(file); err != nil {
 		return ErrSoftwareTree
 	}
-	if err := writeSoftwareFile(ctx, file, strings.NewReader(content), 0640); err != nil {
+	if err := writeSoftwareFile(ctx, file, content, 0640); err != nil {
 		return err
 	}
 	return transport.SyncDirectory(filepath.Dir(file))

@@ -79,14 +79,14 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/config-center/files",
 			body:       `{"name":"","application":"-bad"}`,
-			wantFields: []string{"name", "application", "content"},
+			wantFields: []string{"name", "application", "uploadId"},
 		},
 		{
-			name:       "updateConfigInvalidVersionAndMissingContentParallel",
+			name:       "updateConfigInvalidVersionAndMissingUploadParallel",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/config-center/files/cfg-1",
 			body:       `{"expectedVersion":0}`,
-			wantFields: []string{"expectedVersion", "content"},
+			wantFields: []string{"expectedVersion", "uploadId"},
 		},
 		{
 			name:       "createReleaseAllInvalidFieldsParallel",
@@ -172,7 +172,7 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	}{
 		{"malformedJSONNode", http.MethodPost, "/api/v1/environments/main/nodes", `{bad`},
 		{"unknownFieldNode", http.MethodPost, "/api/v1/environments/main/nodes", `{"name":"n1","address":"192.0.2.10","extra":1}`},
-		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/config-center/files/c1", `{"expectedVersion":"one","content":"a"}`},
+		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/config-center/files/c1", `{"expectedVersion":"one","uploadId":"a"}`},
 		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
 		{"badQueryNodes", http.MethodGet, "/api/v1/environments/main/nodes?application=-bad", ``},
 		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/config-center/files?application=-bad", ``},
@@ -249,7 +249,7 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 	rec := doReq(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":        "app.conf",
 		"application": "missing-app",
-		"content":     "k=v",
+		"uploadId":    testkit.ConfigUpload(t, db, "main", "initial-admin", srv.IAM.CredentialKey, "k=v"),
 	}, admin)
 	code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
 	if code != httpx.ErrCodeValidationFailed || fields["application"] == "" {

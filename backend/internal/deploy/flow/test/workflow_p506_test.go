@@ -78,7 +78,7 @@ func TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
-		"name": "flow-cfg", "content": "MODE=ok\n",
+		"name": "flow-cfg", "uploadId": h.UploadConfig("MODE=ok\n"),
 	}, http.StatusCreated, &cfg)
 
 	// 1) ISS-03: DAG cycle MUST be rejected!

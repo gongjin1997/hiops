@@ -88,9 +88,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	if _, err := mainDB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','kf-cfg','app-cfg',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainDB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "kf-cfg", "kf-cfg-v1", 1, "PORT=8080")
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
 		body := []byte("release-payload-" + ver)
 		testkit.SeedArtifact(t, mainDB, testkit.Artifact{ID: "kf-art-" + ver, Env: "main", Name: "demo-svc", Version: ver, Filename: "demo.bin", Content: body})
@@ -175,9 +173,7 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES($1,'kf-prod-cfg','prod-cfg',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES($1,'kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`, envID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, envID, "kf-prod-cfg", "kf-prod-cfg-1", 1, "ENV=prod")
 	body := []byte("production-binary-v1")
 	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "kf-prod-art", Env: envID, Name: "core-api", Version: "1.0.0", Filename: "core-api", Content: body})
 

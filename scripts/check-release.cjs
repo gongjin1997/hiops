@@ -1,3 +1,4 @@
+const { upload: stageFile } = require("./fixtures/upload.cjs");
 const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path"),
@@ -18,11 +19,11 @@ async function req(p, method = "GET", body, headers = {}) {
   if (cookieMap.hiops_csrf && method !== "GET" && method !== "HEAD")
     hdr["X-CSRF-Token"] = cookieMap.hiops_csrf;
   const multipart = body instanceof FormData;
-  if (body && !multipart) hdr["Content-Type"] = "application/json";
+  if (body && !multipart) hdr["Content-Type"] = Buffer.isBuffer(body) ? "application/octet-stream" : "application/json";
   const r = await fetch(base + "/api/v1" + p, {
     method,
     headers: hdr,
-    body: multipart ? body : body ? JSON.stringify(body) : undefined,
+    body: multipart || Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
   });
   for (const raw of r.headers.getSetCookie()) {
     const pair = raw.split(";")[0];
@@ -124,14 +125,17 @@ async function main() {
     const original = await req(files, "POST", {
       name: "staging-base-" + stamp,
       application,
-      content: "REV=1",
+      uploadId: await stageFile(req, P + "/config-center/files/uploads", "REV=1"),
     });
     const file = files + "/" + original.id;
-    const current = await req(file, "PUT", { expectedVersion: 1, content: "REV=2" });
+    const current = await req(file, "PUT", { expectedVersion: 1, uploadId: await stageFile(req, P + "/config-center/files/uploads", "REV=2") });
     assert.equal(current.version, 2);
-    const history = await req(file + "/versions?rev=1");
+    const history = await req(file + "/versions");
     assert.deepEqual(
-      history.items.map((row) => [row.versionId, row.content]),
+      await Promise.all(history.items.map(async (row) => {
+        assert.ok(!Object.hasOwn(row, "content"));
+        return [row.versionId, await req(file + "/content?versionId=" + row.versionId)];
+      })),
       [[current.versionId, "REV=2"], [original.versionId, "REV=1"]],
     );
 

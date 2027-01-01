@@ -60,7 +60,7 @@ func ManagedFileStatus(root string, application string) agentproto.ManagedFiles 
 			*entry.size = info.Size()
 		}
 	}
-	if item.ArtifactBytes < 1 || item.ConfigurationBytes > transport.MaxConfig {
+	if item.ArtifactBytes < 1 {
 		return item
 	}
 	item.Status = "present"

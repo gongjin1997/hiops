@@ -24,7 +24,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 	var node struct{ ID, Token string }
 	h.API("POST", base+"/nodes", map[string]any{"name": "node", "address": "192.0.2.10"}, 201, &node)
 	var cfg struct{ VersionID string }
-	h.API("POST", base+"/config-center/files", map[string]any{"name": "settings", "content": "PORT=8080\n"}, 201, &cfg)
+	h.API("POST", base+"/config-center/files", map[string]any{"name": "settings", "uploadId": h.UploadConfig("PORT=8080\n")}, 201, &cfg)
 
 	agent := func(method, path, token, lease string, report ...string) (int, string, http.Header) {
 		t.Helper()
@@ -62,6 +62,13 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 	}
 	small := start("small")
 	path := "/tasks/" + small.TaskID + "/artifact"
+	configPath := "/tasks/" + small.TaskID + agentproto.TaskConfig
+	if status, body, header := agent("GET", configPath, node.Token, small.LeaseToken); status != 200 || body != "PORT=8080\n" || small.ConfigSize != int64(len(body)) || header.Get("Cache-Control") != "no-store" {
+		t.Fatal("config file or claim metadata changed", status)
+	}
+	if status, _, _ := agent("GET", configPath, node.Token, strings.Repeat("b", 64)); status != 409 {
+		t.Fatal("config sent to wrong lease", status)
+	}
 	if status, body, header := agent("GET", path, node.Token, small.LeaseToken); status != 200 || body != "payload of small" || header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("file in the database: HTTP %d %q", status, body)
 	}
@@ -82,6 +89,9 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		t.Fatalf("report: HTTP %d %s", status, body)
 	}
 
+	if status, _, _ := agent("GET", configPath, node.Token, small.LeaseToken); status != 409 {
+		t.Fatal("config sent after task ended", status)
+	}
 	large := start("large")
 	path = "/tasks/" + large.TaskID + "/artifact"
 	if status, body, _ := agent("GET", path, node.Token, large.LeaseToken); status != 200 || body != "payload of large" {
@@ -95,7 +105,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, body, header := agent("GET", path, node.Token, large.LeaseToken)
-		if status != 409 || !strings.Contains(body, "制品文件无法读取或内容与发布快照不一致") || strings.Contains(body+logged.String(), "artifact_blocks") ||
+		if status != 409 || !strings.Contains(body, "ARTIFACT_INTEGRITY") || strings.Contains(body+logged.String(), "artifact_blocks") ||
 			!strings.Contains(logged.String(), "id="+header.Get(httpx.RequestIDHeader)) {
 			t.Fatalf("file %s: HTTP %d %s, log %s", damage, status, body, logged.String())
 		}

@@ -1,3 +1,4 @@
+import { upload as stageFile } from "./fixtures/upload.cjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { checkInstalled, client, issue, origin, releaseInput, requireConfirmation } from "./fixtures/instance.mjs";
@@ -41,7 +42,7 @@ const art = await owner(p + "/artifacts", "POST", f, null, 201);
 const cfg = await owner(
   p + "/config-center/files",
   "POST",
-  { name: "env", content: "MODE=prod" },
+  { name: "env", uploadId: await stageFile(owner, p + "/config-center/files/uploads", "MODE=prod") },
   null,
   201,
 );
@@ -109,7 +110,13 @@ for (const [i, n] of nodes.entries()) {
   assert.equal(work.releaseId, batch.id);
   assert.equal(work.taskId, batch.nodes[0].id);
   assert.equal(work.artifactId, art.id);
-  assert.equal(work.config, "MODE=prod");
+  assert.ok(!Object.hasOwn(work, "config"));
+  assert.equal(work.configSize, Buffer.byteLength("MODE=prod"));
+  const file = await fetch(origin + "/agent/v1/tasks/" + work.taskId + "/config", {
+    headers: { "X-Node-ID": n.id, Authorization: "Bearer " + n.token, "X-Lease-Token": work.leaseToken },
+  });
+  assert.equal(file.status, 200);
+  assert.equal(await file.text(), "MODE=prod");
   const detail = releases + "/" + batch.id;
   for (const [status, progress] of [["running", 50], ["succeeded", 100]]) {
     const ack = await agent(n, "/tasks/" + work.taskId + "/report", {
@@ -300,14 +307,15 @@ await saveApp(manager, "orders", { name: "重复登记" }, 409);
 assert.equal((await saveApp(manager, "orders", { name: "订单服务", revision: 1 })).revision, 2);
 await saveApp(manager, "orders", { name: "拿旧修订保存", revision: 1 }, 409);
 // 配置文件：同名只有一份，改一次多一个修订，拿旧修订保存要报冲突。
-const service = await owner(p + "/config-center/files", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
-await owner(p + "/config-center/files", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
-const revised = await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
-await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
+const service = await owner(p + "/config-center/files", "POST", { name: "service", uploadId: await stageFile(owner, p + "/config-center/files/uploads", "port=9090\n") }, randomUUID(), 201);
+await owner(p + "/config-center/files", "POST", { name: "service", uploadId: await stageFile(owner, p + "/config-center/files/uploads", "port=1\n") }, randomUUID(), 409);
+const revised = await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, uploadId: await stageFile(owner, p + "/config-center/files/uploads", "port=9091\n") });
+await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, uploadId: await stageFile(owner, p + "/config-center/files/uploads", "port=4\n") }, randomUUID(), 409);
 const history = (await reader(p + "/config-center/files/" + service.id + "/versions")).items;
 assert.deepEqual(history.map((v) => v.version).sort(), [1, 2]);
 const configs = (await reader(p + "/config-center/files")).items;
-assert.equal(history.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
+assert.ok(history.every((v) => !Object.hasOwn(v, "content")));
+assert.equal(await reader(p + "/config-center/files/" + service.id + "/content?versionId=" + revised.versionId), "port=9091\n");
 assert.equal(configs.find((v) => v.versionId === revised.versionId).id, service.id);
 assert.ok(configs.every((v) => !Object.hasOwn(v, "content")));
 const target = await manager(p + "/nodes", "POST", { name: "node-c", address: "192.0.2.13" }, null, 201);
@@ -336,7 +344,7 @@ for (const [method, path, body] of [
   ["POST", wf + "/runs", arg],
   ["POST", p + "/nodes", { name: "node-d", address: "192.0.2.14" }],
   ["PUT", p + "/applications/orders", { name: "维护中改名", revision: 2 }],
-  ["PUT", p + "/config-center/files/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
+  ["PUT", p + "/config-center/files/" + service.id, { expectedVersion: 2, uploadId: "forbidden" }],
 ]) {
   const refused = await manager(path, method, body, randomUUID(), 409);
   assert.equal(refused.error.code, "environment_maintenance", path);

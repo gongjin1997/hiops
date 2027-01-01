@@ -1,3 +1,4 @@
+import { upload as stageFile } from "./fixtures/upload.cjs";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
@@ -56,12 +57,12 @@ async function req(path, method = "GET", body, key) {
   if (ckMap.hiops_csrf && method !== "GET" && method !== "HEAD")
     headers["X-CSRF-Token"] = ckMap.hiops_csrf;
   const multipart = body instanceof FormData;
-  if (body && !multipart) headers["Content-Type"] = "application/json";
+  if (body && !multipart) headers["Content-Type"] = Buffer.isBuffer(body) ? "application/octet-stream" : "application/json";
   if (key) headers["Idempotency-Key"] = key;
   const r = await fetch(base + "/api/v1" + path, {
     method,
     headers,
-    body: multipart ? body : body ? JSON.stringify(body) : undefined,
+    body: multipart || Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
   });
   const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
   for (const raw of sc) {
@@ -144,7 +145,7 @@ try {
   const art = await req(p + "/artifacts", "POST", form);
   const cfg = await req(p + "/config-center/files", "POST", {
     name: "recover-cfg-" + tag,
-    content: JSON.stringify({ environment: "staging", logLevel: "info" }),
+    uploadId: await stageFile(req, p + "/config-center/files/uploads", JSON.stringify({ environment: "staging", logLevel: "info" })),
   });
 
   const t = await req(flow + "/templates", "POST", {

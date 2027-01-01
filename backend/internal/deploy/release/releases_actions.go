@@ -281,7 +281,7 @@ FROM release_records WHERE environment_id=$1 AND id=$2 AND application=$3`, proj
 	if err != nil {
 		return p, err
 	}
-	_, _, err = readReleaseConfig(ctx, tx, project, application, p.ConfigVersionID, p.ConfigSHA256, s.CredentialKey)
+	_, err = readReleaseConfig(ctx, tx, project, application, p.ConfigVersionID, p.ConfigSHA256, s.CredentialKey)
 	if fields, ok := httpx.AsFieldErrors(err); ok {
 		return p, fields.ReleaseError()
 	}

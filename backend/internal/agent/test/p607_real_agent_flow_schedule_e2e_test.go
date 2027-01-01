@@ -394,7 +394,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	artV2 := uploadArtifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
 
 	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
-		"name": "p607-shared.conf", "content": "CFG=v1\n",
+		"name": "p607-shared.conf", "uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "CFG=v1\n"),
 	}, nil)
 	if cfg1Resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create config v1 failed: %d %s", cfg1Resp.StatusCode, string(cfg1Raw))
@@ -405,7 +405,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 	_ = json.Unmarshal(cfg1Raw, &cfgRev1)
 	cfg2Resp, cfg2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgRev1.ID, map[string]any{
-		"expectedVersion": 1, "content": "CFG=v2\n",
+		"expectedVersion": 1, "uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "CFG=v2\n"),
 	}, nil)
 	if cfg2Resp.StatusCode != http.StatusOK {
 		t.Fatalf("update config v2 failed: %d %s", cfg2Resp.StatusCode, string(cfg2Raw))

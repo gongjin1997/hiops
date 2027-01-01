@@ -178,10 +178,6 @@ func rotateColumn(ctx context.Context, db *sql.DB, kr *keyring.Keyring, sc scope
 			if err != nil || len(rows) == 0 {
 				return err
 			}
-			// Published revisions are otherwise immutable.
-			if _, err := tx.ExecContext(ctx, `SET LOCAL hiops.key_rotate_rewrap = 'on'`); err != nil {
-				return err
-			}
 			for _, v := range rows {
 				if kr.HasActiveHeader(v.sealed) {
 					continue

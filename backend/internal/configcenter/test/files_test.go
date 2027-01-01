@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -21,7 +22,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
+	s, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +65,9 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		return out
 	}
 
+	upload := func(body string) string {
+		return testkit.ConfigUpload(t, db, "main", "initial-admin", testkit.FileKey, body)
+	}
 	testkit.AddEnvironment(t, db, "east")
 	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('east','p610-1221-app','Other'),('main','p610-1221-app','P610 App')`); err != nil {
 		t.Fatal(err)
@@ -74,7 +78,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	created := callAs(adminSession, http.MethodPost, "config-center/files", obj{
 		"name":        "p610-1221-app.yaml",
 		"application": "p610-1221-app",
-		"content":     v1Content,
+		"uploadId":    upload(v1Content),
 	}, http.StatusCreated)
 	cfgID := created["id"].(string)
 	v1VersionID := created["versionId"].(string)
@@ -85,7 +89,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	// 2. No-change save at matching expectedVersion=1 returns 200 with existing version=1 & versionId, zero duplicate revision/audit.
 	noChange := callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
 		"expectedVersion": 1,
-		"content":         v1Content,
+		"uploadId":        upload(v1Content),
 	}, http.StatusOK)
 	if int(noChange["version"].(float64)) != 1 || noChange["versionId"].(string) != v1VersionID {
 		t.Fatalf("no-change save bumped version: got v=%v id=%v want v=1 id=%s", noChange["version"], noChange["versionId"], v1VersionID)
@@ -103,7 +107,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	v2Content := "service.port=9090\nlog.level=debug\n"
 	v2 := callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
 		"expectedVersion": 1,
-		"content":         v2Content,
+		"uploadId":        upload(v2Content),
 	}, http.StatusOK)
 	if int(v2["version"].(float64)) != 2 || v2["versionId"].(string) == v1VersionID {
 		t.Fatalf("content change did not create version 2: got v=%v", v2["version"])
@@ -112,11 +116,11 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	// 4. Stale expectedVersion=1 MUST return 409 even when submitting identical content as current V2 (zero write).
 	callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
 		"expectedVersion": 1,
-		"content":         v2Content,
+		"uploadId":        upload(v2Content),
 	}, http.StatusConflict)
 	callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
 		"expectedVersion": 1,
-		"content":         "stale-overwrite=true\n",
+		"uploadId":        upload("stale-overwrite=true\n"),
 	}, http.StatusConflict)
 	if len(callAs(adminSession, http.MethodGet, "config-center/files/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any)) != 2 {
 		t.Fatal("stale 409 mutated revisions")
@@ -124,10 +128,10 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 
 	// 5. Restore older V1 content at expectedVersion=2 advances to version 3 preserving history.
 	v3 := callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
-		"expectedVersion": 2,
-		"content":         v1Content,
+		"expectedVersion":  2,
+		"restoreVersionId": v1VersionID,
 	}, http.StatusOK)
-	if int(v3["version"].(float64)) != 3 || v3["content"].(string) != v1Content {
+	if int(v3["version"].(float64)) != 3 || v3["sha256"] != created["sha256"] || v3["versionId"] == v1VersionID {
 		t.Fatalf("restore did not create version 3 with v1 content: got v=%v", v3["version"])
 	}
 	versions := callAs(adminSession, http.MethodGet, "config-center/files/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any)
@@ -136,16 +140,16 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	}
 	// Repeating restore with same content at expectedVersion=3 is a no-op (stays V3).
 	repeat := callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{
-		"expectedVersion": 3,
-		"content":         v1Content,
+		"expectedVersion":  3,
+		"restoreVersionId": v1VersionID,
 	}, http.StatusOK)
 	if int(repeat["version"].(float64)) != 3 {
 		t.Fatalf("repeat restore bumped version: got %v", repeat["version"])
 	}
 
 	// 修订从 1 开始，非法编号不得影响当前版本或历史。
-	if _, err := db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
- VALUES('main',$1,0,'invalid-revision','test','utf8')`, cfgID); err == nil {
+	if _, err := db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,artifact_id)
+ SELECT 'main',$1,0,'invalid-revision',artifact_id FROM config_file_revisions WHERE file_id=$1 AND revision=1`, cfgID); err == nil {
 		t.Fatal("accepted nonpositive revision")
 	}
 	if items := callAs(adminSession, http.MethodGet, "config-center/files/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any); len(items) != 3 {
@@ -186,16 +190,37 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 			callAs(adminSession, http.MethodGet, "config-center/files"+q, nil, http.StatusBadRequest)
 		}
 		at := "config-center/files/" + cfgID + "/versions"
-		for _, q := range []string{"", "?rev=2", "?rev=99"} {
-			got := callAs(adminSession, http.MethodGet, at+q, nil, http.StatusOK)["items"].([]any)
-			if len(got) != 3 || got[0].(obj)["content"] != v1Content || got[2].(obj)["content"] != nil {
-				t.Fatal("历史只应包含当前和指定修订的正文")
+		history := callAs(adminSession, http.MethodGet, at, nil, http.StatusOK)["items"].([]any)
+		if len(history) != 3 {
+			t.Fatal("missing metadata")
+		}
+		for index, row := range history {
+			item := row.(obj)
+			if _, exists := item["content"]; exists || item["version"] != float64(3-index) {
+				t.Fatal("history returned contents or incorrect order")
 			}
-			text, ok := got[1].(obj)["content"]
-			if ok != (q == "?rev=2") || ok && text != v2Content {
-				t.Fatal("指定修订读取错误")
+			want := v1Content
+			if index == 1 {
+				want = v2Content
+			}
+			version := item["versionId"].(string)
+			req := httptest.NewRequest("GET", "/api/v1/environments/main/config-center/files/"+cfgID+"/content?versionId="+version, nil)
+			req.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: adminSession})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != 200 || rec.Body.String() != want || rec.Header().Get("Cache-Control") != "no-store" || item["sizeBytes"] != float64(len(want)) || item["sha256"] != store.SHA256Hex([]byte(want)) {
+				t.Fatal("wrong content", rec.Code, index)
 			}
 		}
+		var manifests int
+		if err := db.QueryRow(`SELECT count(DISTINCT artifact_id) FROM config_file_revisions WHERE file_id=$1`, cfgID).Scan(&manifests); err != nil || manifests != 2 {
+			t.Fatal("expected restore to reuse original immutable file", manifests, err)
+		}
+		callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "restoreVersionId": "missing"}, 422)
+		callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "restoreVersionId": v1VersionID, "uploadId": "other"}, 422)
+		callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "uploadId": upload("bad\x00file")}, 422)
+		callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "uploadId": testkit.ConfigUpload(t, db, "main", "other", testkit.FileKey, "other")}, 409)
+		callAs(adminSession, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "uploadId": testkit.ConfigUpload(t, db, "east", "initial-admin", testkit.FileKey, "foreign")}, 409)
 		for _, q := range []string{"?rev=0", "?rev=01", "?rev=1&rev=2", "?rev=2147483648", "?revisions=all", "?versionId=x"} {
 			callAs(adminSession, http.MethodGet, at+q, nil, http.StatusBadRequest)
 		}
@@ -218,12 +243,12 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		store.TokenDigest(viewerSess), viewerID, store.TokenDigest(operSess), operID); err != nil {
 		t.Fatal(err)
 	}
-	callAs(viewerSess, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "content": "viewer-write=no\n"}, http.StatusForbidden)
+	callAs(viewerSess, http.MethodPut, "config-center/files/"+cfgID, obj{"expectedVersion": 3, "uploadId": "not-owner"}, http.StatusForbidden)
 	// Revoke operator membership -> blocked with zero write.
 	if _, err := db.Exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, operID); err != nil {
 		t.Fatal(err)
 	}
-	reqRev := httptest.NewRequest(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgID, bytes.NewReader([]byte(`{"expectedVersion":3,"content":"revoked=no\n"}`)))
+	reqRev := httptest.NewRequest(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgID, bytes.NewReader([]byte(`{"expectedVersion":3,"uploadId":"revoked"}`)))
 	reqRev.Header.Set("Content-Type", "application/json")
 	reqRev.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: operSess})
 	recRev := httptest.NewRecorder()

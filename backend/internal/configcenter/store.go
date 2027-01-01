@@ -7,23 +7,11 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
-// FileSecretOwner 把配置文件的密文绑在这份文件上。
-func FileSecretOwner(env, fileID string) string { return "config/" + env + "/" + fileID }
-
 // ItemSecretOwner 把敏感配置项的密文绑在环境和配置项上。
 func ItemSecretOwner(env, id string) string { return "config_item/" + env + "/" + id }
-
-// decodeRevision 返回一个配置文件版本的明文。
-func decodeRevision(env, fileID, encoding string, raw []byte, credentialKey string) (string, error) {
-	if encoding == "utf8" {
-		return string(raw), nil
-	}
-	return keyring.OpenCredential(credentialKey, FileSecretOwner(env, fileID), raw)
-}
 
 const scopeName = `coalesce(l.name,case when i.service_name='' then '` + environmentName + `' else '` + serviceGroupName + `' end)`
 

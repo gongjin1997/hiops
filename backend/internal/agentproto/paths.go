@@ -24,6 +24,7 @@ const (
 	taskPrefix          = APIPrefix + "/tasks/"
 	TaskPattern         = taskPrefix + "{task}"
 	TaskArtifact        = "/artifact"
+	TaskConfig          = "/config"
 	TaskSoftwarePackage = "/software-package"
 	TaskReport          = "/report"
 )

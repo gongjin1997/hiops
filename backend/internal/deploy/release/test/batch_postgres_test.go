@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/exec"
 	"hiops/internal/store"
@@ -30,17 +31,17 @@ type hostBatch struct {
 
 func seedReleaseConfig(t testing.TB, s *app.Server) {
 	t.Helper()
-	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','file','test.properties',1);
- INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','file',1,'x=1','cfg','utf8')`); err != nil {
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','file','test.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "file", "cfg", 1, "x=1")
 }
 
 func newHostBatch(t testing.TB, size int) hostBatch {
 	t.Helper()
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,8 +172,8 @@ func TestClaimPinsOriginalConfigAndReconcilesMissingReceiptPostgres(t *testing.T
 	ctx := t.Context()
 	id, _ := b.enqueue(t)
 	node := release.ReleaseAgentIdentity{ID: b.ids[0], Project: "main"}
-	if _, err := b.db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,contents,version_id,content_encoding) VALUES('main','file',2,'x=2','cfg-next','utf8');
- UPDATE config_files SET current_version=2 WHERE id='file'`); err != nil {
+	testkit.SeedConfigRevision(t, b.db, b.svc.CredentialKey, "main", "file", "cfg-next", 2, "x=2")
+	if _, err := b.db.Exec(`UPDATE config_files SET current_version=2 WHERE id='file'`); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -203,7 +204,7 @@ func TestClaimPinsOriginalConfigAndReconcilesMissingReceiptPostgres(t *testing.T
 			}
 			switch {
 			case tc.uncertain:
-				if work == nil || !work.Reconcile || work.Config != "" || work.ConfigSHA256 != b.payload.ConfigSHA256 {
+				if work == nil || !work.Reconcile || work.ConfigSize != 0 || work.ConfigSHA256 != b.payload.ConfigSHA256 {
 					t.Fatal("unconfirmed install should only reconcile")
 				}
 			case tc.mutation != "":
@@ -211,7 +212,7 @@ func TestClaimPinsOriginalConfigAndReconcilesMissingReceiptPostgres(t *testing.T
 				if err := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1", id).Scan(&status); err != nil || status != "failed" || work != nil {
 					t.Fatalf("expected failed release without dispatch, status=%s err=%v", status, err)
 				}
-			case work == nil || work.Reconcile || work.Config != "x=1" || work.ConfigSHA256 != b.payload.ConfigSHA256:
+			case work == nil || work.Reconcile || work.ConfigSize != 3 || work.ConfigSHA256 != b.payload.ConfigSHA256:
 				t.Fatal("newer revision replaced the pinned one")
 			}
 		})

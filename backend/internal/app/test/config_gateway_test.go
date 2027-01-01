@@ -11,7 +11,6 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
-	"hiops/internal/keyring"
 	"hiops/internal/testkit"
 
 	"hiops/internal/delivery/wire"
@@ -137,21 +136,21 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	// 配置文件每次保存都是新修订，写进去就不能改。
 	var cfg map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/config-center/files", map[string]any{
-		"name": "payments-config", "content": "db_pool=32\n",
+		"name": "payments-config", "uploadId": testkit.ConfigUpload(t, db, "main", "initial-admin", credKey, "db_pool=32\n"),
 	}, admin, 201, &cfg)
 	cfgVersionID, _ := cfg["versionId"].(string)
 	if cfgVersionID == "" {
 		t.Fatalf("expected config version id, got %+v", cfg)
 	}
-	var encoding string
+	var wrapped []byte
 	var storedConfig []byte
-	if err := s.DB.QueryRow(`SELECT content_encoding,contents FROM config_file_revisions WHERE version_id=$1`, cfgVersionID).Scan(&encoding, &storedConfig); err != nil {
+	if err := s.DB.QueryRow(`SELECT f.wrapped_key,b.body FROM config_file_revisions r JOIN artifact_files f ON f.id=r.artifact_id JOIN artifact_parts p ON p.file_id=f.id JOIN artifact_blocks b ON b.scope=p.scope AND b.target=p.target AND b.sha256=p.sha256 WHERE r.version_id=$1`, cfgVersionID).Scan(&wrapped, &storedConfig); err != nil {
 		t.Fatal(err)
 	}
-	if encoding != "sealed" || strings.Contains(string(storedConfig), "db_pool=32") {
+	if len(wrapped) == 0 || len(storedConfig) == 0 || strings.Contains(string(storedConfig), "db_pool=32") {
 		t.Fatal("配置文件修订应使用环境密钥加密保存")
 	}
-	if _, err := s.DB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
+	if _, err := s.DB.Exec(`UPDATE config_file_revisions SET created_by='tampered' WHERE version_id=$1`, cfgVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
 
@@ -175,16 +174,11 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	// 绑定应用的加密配置必须使用该应用，其他环境不能按版本号读取。
 	const appCfgVersionID = "p407-pay-v1"
-	sealedCfg, err := keyring.SealCredential(credKey, "config/main/p407-pay", "server.port=9090\npay.mode=live\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	if _, err := s.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','p407-pay','pay-app','application.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents) VALUES('main','p407-pay',1,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "p407-pay", appCfgVersionID, 1, "server.port=9090\npay.mode=live\n")
 
 	testkit.AddEnvironment(t, db, "outside")
 	for _, seed := range []struct {
@@ -195,9 +189,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		if _, err := db.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES($1,$2,$3,$4,1)`, seed.env, seed.id, seed.application, seed.name); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES($1,$2,1,$2||'-v1','other','utf8')`, seed.env, seed.id); err != nil {
-			t.Fatal(err)
-		}
+		testkit.SeedConfigRevision(t, s.DB, credKey, seed.env, seed.id, seed.id+"-v1", 1, "other")
 	}
 	// 发布选配置时只列当前环境和应用的修订，列表不带正文。
 	var files struct {

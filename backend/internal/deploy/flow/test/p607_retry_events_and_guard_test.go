@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/deploy/flow"
-	"hiops/internal/keyring"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -50,7 +49,7 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
-		"name": "p607-retry-cfg", "content": "K=1\n",
+		"name": "p607-retry-cfg", "uploadId": h.UploadConfig("K=1\n"),
 	}, http.StatusCreated, &cfg)
 
 	deployStep := func(key string, after []string, nodeIdx int) map[string]any {
@@ -301,18 +300,12 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	const fileID = "enc-flow-cfg"
 	const verID = "enc-flow-cfg-v1"
 	const plainText = "MODE=encrypted-ok\n"
-	sealed, err := keyring.SealCredential(credKey, "config/"+h.EnvID+"/"+fileID, plainText)
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO config_files(environment_id,id,file_name,current_version)
  VALUES($1,$2,'enc.conf',1)`, h.EnvID, fileID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
- VALUES($1,$2,1,$3,$4,'sealed')`, h.EnvID, fileID, verID, sealed); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedConfigRevision(t, h.DB, credKey, h.EnvID, fileID, verID, 1, plainText)
 
 	var tpl struct {
 		ID       string `json:"id"`
@@ -506,7 +499,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
-		"name": "sup-cfg", "content": "S=1\n",
+		"name": "sup-cfg", "uploadId": h.UploadConfig("S=1\n"),
 	}, http.StatusCreated, &cfg)
 
 	flowSvc := h.Server.FlowService()

@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	MaxConfig              = 1 << 20
 	ProvisionBootNonce     = "HIOPS_AGENT_PROVISION_BOOT_NONCE"
 	ProvisionExecFD        = "HIOPS_AGENT_PROVISION_EXEC_FD"
 	ProvisionBootDirectory = "HIOPS_AGENT_PROVISION_BOOT_DIR"

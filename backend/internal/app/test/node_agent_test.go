@@ -628,9 +628,8 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','svc-config','config',1);
- INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
- VALUES('main','svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
+	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','svc-config','config',1)`)
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "svc-config", "svc-config-v1", 1, "node.name: managed")
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
 	for _, artifact := range []struct {
 		ID, Version string

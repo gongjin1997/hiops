@@ -59,7 +59,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL for isolated PostgreSQL integration")
 	}
 	db := freshIntegrationDB(t, dsn)
-	s, err := New(t.Context(), db, Options{AdminPassword: "fixture-password-for-schedule"})
+	s, err := New(t.Context(), db, Options{Delivery: delivwire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "fixture-password-for-schedule"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','settings','options',2)`)
 	for i := 1; i <= 2; i++ {
-		envExec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
+		testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "settings", fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
 	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{
@@ -439,7 +439,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
-	s, e := New(ctx, db, Options{AdminPassword: "isolation-test-password"})
+	s, e := New(ctx, db, Options{Delivery: delivwire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "isolation-test-password"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -448,11 +448,10 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = s.DB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','cfg','settings',1);
- INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
-	if e != nil {
+	if _, e = s.DB.Exec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES('main','cfg','settings',1)`); e != nil {
 		t.Fatal(e)
 	}
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "cfg", "v1", 1, "old")
 	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "art", Env: "main", Name: "software", Version: "1", Filename: "file", Content: []byte("bytes")})
 	input := releaseInput{Name: "并发验证", Application: "service", ArtifactID: "art", ConfigVersionID: "v1", NodeIDs: []string{"n"}}
 	const n = 16
@@ -521,7 +520,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			code, _ := send("PUT", "/environments/main/config-center/files/cfg", map[string]any{"expectedVersion": 1, "content": string(rune('a' + i))})
+			code, _ := send("PUT", "/environments/main/config-center/files/cfg", map[string]any{"expectedVersion": 1, "uploadId": testkit.ConfigUpload(t, s.DB, "main", "initial-admin", s.IAM.CredentialKey, string(rune('a'+i)))})
 			codes <- code
 		}(i)
 	}

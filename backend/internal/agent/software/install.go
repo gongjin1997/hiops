@@ -33,16 +33,8 @@ func ValidateWork(w *agentproto.ReleaseWork) error {
 	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.TaskID, 128) ||
 		!transport.SafeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
 		!transport.SafeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !transport.LowercaseDigest(w.LeaseToken) || !transport.LowercaseDigest(w.SHA256) ||
-		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || len(w.Config) > transport.MaxConfig {
+		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.ConfigSize < 0 {
 		return errors.New("无效任务")
-	}
-	// 仅核对时按本地安装清单中的原摘要匹配，服务端不再下发配置内容。
-	if w.Reconcile && w.Config == "" {
-		return nil
-	}
-	config := sha256.Sum256([]byte(w.Config))
-	if hex.EncodeToString(config[:]) != w.ConfigSHA256 {
-		return errors.New("配置摘要不一致")
 	}
 	return nil
 }
@@ -78,18 +70,10 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 			os.RemoveAll(stage)
 		}
 	}()
-	f, err := os.OpenFile(filepath.Join(stage, "payload"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
+	if err = a.downloadReleaseFile(ctx, w, filepath.Join(stage, "payload"), agentproto.TaskArtifact, w.Size, w.SHA256); err != nil {
 		return "", err
 	}
-	err = a.Download(ctx, agentproto.TaskPath(w.TaskID)+agentproto.TaskArtifact, w.LeaseToken, f, w.Size, w.SHA256)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
+	if err = a.downloadReleaseFile(ctx, w, filepath.Join(stage, "config"), agentproto.TaskConfig, w.ConfigSize, w.ConfigSHA256); err != nil {
 		return "", err
 	}
 	if policy != nil && policy.Format == SoftwareElasticTar {
@@ -100,11 +84,8 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 	if err = StageSoftwarePackage(ctx, stage, policy); err != nil {
 		return "", err
 	}
-	if err = transport.WriteFileSynced(filepath.Join(stage, "config"), []byte(w.Config)); err != nil {
-		return "", err
-	}
 	if policy != nil && policy.Format == SoftwareElasticTar {
-		if err = StageElasticConfiguration(ctx, stage, w.Config); err != nil {
+		if err = StageElasticConfiguration(ctx, stage); err != nil {
 			return "", err
 		}
 	}
@@ -120,6 +101,21 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 	}
 	success = true
 	return stage, nil
+}
+
+func (a *Manager) downloadReleaseFile(ctx context.Context, w *agentproto.ReleaseWork, path, route string, size int64, digest string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	err = a.Download(ctx, agentproto.TaskPath(w.TaskID)+route, w.LeaseToken, f, size, digest)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func verifyVersion(dir string, w *agentproto.ReleaseWork) error {
@@ -170,35 +166,39 @@ func verifyVersionFiles(dir string, data Manifest) error {
 	if err := verifyFileDigest(filepath.Join(dir, "payload"), data.Size, data.ArtifactSHA); err != nil {
 		return err
 	}
-	config, err := transport.ReadManagedFile(filepath.Join(dir, "config"), transport.MaxConfig)
+	size, err := verifyFileHash(filepath.Join(dir, "config"), data.ConfigSHA)
 	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256(config)
-	if hex.EncodeToString(hash[:]) != data.ConfigSHA {
-		return errors.New("已安装配置摘要不一致")
-	}
 	if data.PackageFormat == SoftwareElasticTar {
-		return verifyElasticConfiguration(dir, int64(len(config)), data.ConfigSHA)
+		return verifyElasticConfiguration(dir, size, data.ConfigSHA)
 	}
 	return nil
 }
 
 func verifyFileDigest(path string, size int64, hash string) error {
-	f, err := transport.OpenManagedFile(path, size)
+	n, err := verifyFileHash(path, hash)
+	if err == nil && n != size {
+		return errors.New("已安装文件长度不一致")
+	}
+	return err
+}
+
+func verifyFileHash(path, hash string) (int64, error) {
+	f, err := transport.OpenPayload(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
 	sum := sha256.New()
 	n, err := io.Copy(sum, f)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if n != size || hex.EncodeToString(sum.Sum(nil)) != hash {
-		return errors.New("已安装文件摘要不一致")
+	if hex.EncodeToString(sum.Sum(nil)) != hash {
+		return 0, errors.New("已安装文件摘要不一致")
 	}
-	return nil
+	return n, nil
 }
 
 func (a *Manager) VerifyCurrent(w *agentproto.ReleaseWork) (bool, error) {

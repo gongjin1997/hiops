@@ -8,14 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/agentproto"
-	"hiops/internal/httpx"
-	"hiops/internal/ops/collect"
-
-	"hiops/internal/artifact"
-	"hiops/internal/store"
 	"log"
 	"net/http"
+
+	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
+	"hiops/internal/httpx"
+	"hiops/internal/ops/collect"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -248,8 +248,10 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, soft
 		work.Reconcile = true
 	}
 	if !work.Reconcile {
-		work.Config, _, err = readReleaseConfig(ctx, tx, agent.Project, work.Application, configVersion, work.ConfigSHA256, s.CredentialKey)
-		if err != nil {
+		file, err := readReleaseConfig(ctx, tx, agent.Project, work.Application, configVersion, work.ConfigSHA256, s.CredentialKey)
+		if err == nil {
+			work.ConfigSize = file.Size
+		} else {
 			if _, ok := httpx.AsFieldErrors(err); !ok {
 				return nil, err
 			}
@@ -315,49 +317,68 @@ func releaseRequestID(w http.ResponseWriter, r *http.Request) string {
 	return httpx.SetRequestID(w.Header(), src)
 }
 
-func (s *Service) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	task := r.PathValue("task")
-	lease := r.Header.Get("X-Lease-Token")
-	if len(lease) != 64 {
-		httpx.RespondReleaseError(w, httpx.ReleaseConflict("租约无效"))
-		return
+// An agent can only fetch the exact two files selected by the release.
+func (s *Service) downloadReleaseFile(config bool) http.HandlerFunc {
+	const leasedTask = ` FROM release_tasks t JOIN release_records r ON r.id=t.release_id `
+	const active = ` WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.status='running'
+AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested `
+	query := `SELECT r.id,a.file_id,a.file_scope,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads` + leasedTask +
+		`JOIN software_artifacts a ON a.environment_id=r.environment_id AND a.id=r.artifact_id` + active
+	if config {
+		query = `SELECT r.id,v.artifact_id,r.environment_id,r.config_sha256,b.size_bytes,r.max_concurrent_downloads` + leasedTask +
+			`JOIN config_file_revisions v ON v.environment_id=r.environment_id AND v.version_id=r.config_version_id
+			 JOIN config_files c ON c.environment_id=v.environment_id AND c.id=v.file_id AND (c.application='' OR c.application=r.application)
+			 JOIN artifact_files b ON b.id=v.artifact_id AND b.scope=r.environment_id AND b.purpose='configuration' AND b.retired_at IS NULL` + active
 	}
-	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		task := r.PathValue("task")
+		lease := r.Header.Get("X-Lease-Token")
+		if len(lease) != 64 {
+			httpx.RespondReleaseError(w, httpx.ReleaseConflict("租约无效"))
+			return
+		}
+		tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
+		if err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+		defer tx.Rollback()
+		var release, fileID, scope, expected string
+		var size int64
+		var maxConcDownloads int
+		leaseHash := store.TokenDigest(lease)
+		err = tx.QueryRowContext(ctx, query, task, agent.ID, agent.Project, leaseHash).Scan(&release, &fileID, &scope, &expected, &size, &maxConcDownloads)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			httpx.RespondReleaseError(w, ReleaseConflictIfMissing(err, "任务不可领取或租约已失效"))
+			return
+		}
+		// Enforce per-release concurrent download cap (问题 28b / P5-05).
+		if !s.downloads.acquire(release, maxConcDownloads) {
+			w.Header().Set("Retry-After", "1")
+			httpx.Fail(w, http.StatusTooManyRequests, "当前发布并发下载节点数已达上限，请稍后重试")
+			return
+		}
+		defer s.downloads.release(release, maxConcDownloads)
+		file, err := artifact.Open(ctx, s.DB, s.CredentialKey, scope, fileID)
+		if err == nil && file.Size == size && file.SHA256 == expected {
+			_, nodeHash := httpx.AgentHeader(r)
+			file.BeforeBlock = func(ctx context.Context) error {
+				var id string
+				return s.DB.QueryRowContext(ctx, `SELECT t.id`+leasedTask+
+					`JOIN node_agents n ON n.id=t.node_id AND n.environment_id=r.environment_id`+active+
+					`AND r.id=$5 AND n.disabled_at IS NULL AND n.token_hash=$6`, task, agent.ID, agent.Project, leaseHash, release, nodeHash).Scan(&id)
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			file.Serve(w, r, "")
+			return
+		}
+		log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
+		httpx.Fail(w, 409, "文件无法读取或内容与发布快照不一致")
 	}
-	defer tx.Rollback()
-	var release, fileID, scope, expected string
-	var size int64
-	var maxConcDownloads int
-	err = tx.QueryRowContext(ctx, `
-SELECT r.id,a.file_id,a.file_scope,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads FROM release_tasks t JOIN release_records r ON r.id=t.release_id
- JOIN software_artifacts a ON a.environment_id=r.environment_id AND a.id=r.artifact_id
-WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.status='running'
-AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, store.TokenDigest(lease)).Scan(&release, &fileID, &scope, &expected, &size, &maxConcDownloads)
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.RespondReleaseError(w, ReleaseConflictIfMissing(err, "任务不可领取或租约已失效"))
-		return
-	}
-	// Enforce per-release concurrent download cap (问题 28b / P5-05).
-	if !s.downloads.acquire(release, maxConcDownloads) {
-		w.Header().Set("Retry-After", "1")
-		httpx.Fail(w, http.StatusTooManyRequests, "当前发布并发下载节点数已达上限，请稍后重试")
-		return
-	}
-	defer s.downloads.release(release, maxConcDownloads)
-	file, err := artifact.Open(ctx, s.DB, s.CredentialKey, scope, fileID)
-	if err == nil && file.Size == size && file.SHA256 == expected {
-		file.Serve(w, r, "")
-		return
-	}
-	log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
-	httpx.Fail(w, 409, "制品文件无法读取或内容与发布快照不一致")
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {

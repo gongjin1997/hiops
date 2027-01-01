@@ -107,8 +107,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		{"r11-cfg-v2", "VER=2\n", &cfgV2},
 	} {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
-			"name":    tc.name,
-			"content": tc.content,
+			"name":     tc.name,
+			"uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, tc.content),
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create config %s failed: %d %s", tc.name, resp.StatusCode, string(raw))

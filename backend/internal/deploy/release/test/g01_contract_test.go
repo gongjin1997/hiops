@@ -197,7 +197,7 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
-			name:       "createConfigMissingContentRejected",
+			name:       "createConfigMissingUploadRejected",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/config-center/files",
 			body:       `{"name":"app.conf"}`,
@@ -207,14 +207,14 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 			name:       "updateConfigUnknownFieldRejected",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/config-center/files/cfg-1",
-			body:       `{"expectedVersion":1,"content":"K=V","application":"app-a"}`,
+			body:       `{"expectedVersion":1,"uploadId":"received","application":"app-a"}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name:       "updateConfigInvalidVersionRejected",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/config-center/files/cfg-1",
-			body:       `{"expectedVersion":0,"content":"K=V"}`,
+			body:       `{"expectedVersion":0,"uploadId":"received"}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{

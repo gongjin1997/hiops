@@ -122,8 +122,8 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
-		"name":    "cap-svc-cfg",
-		"content": "PORT=8080\n",
+		"name":     "cap-svc-cfg",
+		"uploadId": h.UploadConfig("PORT=8080\n"),
 	}, http.StatusCreated, &cfg)
 
 	// 1) Issue 28b: create release with maxConcurrentInstalls=1 across 3 nodes!

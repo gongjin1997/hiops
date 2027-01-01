@@ -47,9 +47,6 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('east','f1','g','app.conf',1)`); err != nil {
-		t.Fatal(err)
-	}
 	registry := environment.EnvRegistryConfiguration{URL: "https://registry.invalid", Namespace: "ns", TokenRealm: "realm", Mode: "basic", CACertPEM: "ca", AllowInsecureHTTP: true}
 	bytea := func(sealed []byte) any { return sealed }
 	plain := func(sealed []byte) any { return base64.StdEncoding.EncodeToString(sealed) }
@@ -91,8 +88,6 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
 			`INSERT INTO config_items(environment_id,id,key,sensitive,secret) VALUES('east','i1','K',true,$1)`},
 		"artifact_files.wrapped_key": {artifact.FileKeyOwner("east", "config"), bytea, `INSERT INTO artifact_files(id,environment_id,owner_id,purpose,wrapped_key) VALUES('config','east','u','configuration',$1)`},
-		"config_file_revisions.contents": {configcenter.FileSecretOwner("east", "f1"), bytea,
-			`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('east','f1',1,'f1:1',$1,'sealed')`},
 	}
 	for name, f := range fixtures {
 		sealed, err := keyring.SealCredential(before, f.owner, "secret of "+name)
@@ -169,7 +164,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"artifact/private.go", "configcenter/files.go", "configcenter/items.go", "delivery/site/planning.go",
+		"artifact/private.go", "configcenter/items.go", "delivery/site/planning.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}

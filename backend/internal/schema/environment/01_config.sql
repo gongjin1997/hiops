@@ -118,10 +118,10 @@ CREATE TABLE config_file_revisions (
  environment_id text NOT NULL REFERENCES env_environments,
  file_id text,
  revision integer CHECK (revision > 0),
- contents bytea NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  version_id text NOT NULL CHECK (version_id <> ''),
- content_encoding text NOT NULL DEFAULT 'sealed' CHECK (content_encoding IN ('sealed','utf8')),
+ artifact_id text NOT NULL,
+ FOREIGN KEY (environment_id,artifact_id) REFERENCES artifact_files(scope,id),
  created_by text NOT NULL DEFAULT '',
  PRIMARY KEY (environment_id, file_id, revision),
  FOREIGN KEY (environment_id, file_id) REFERENCES config_files ON DELETE CASCADE,
@@ -174,22 +174,7 @@ BEGIN
 END $$;
 CREATE TRIGGER config_item_revisions_frozen BEFORE DELETE OR UPDATE ON config_item_revisions FOR EACH ROW EXECUTE FUNCTION hiops_deny_config_history_overwrite();
 
-CREATE FUNCTION hiops_deny_config_revision_update() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- IF current_setting('hiops.key_rotate_rewrap', true) = 'on'
-    AND NEW.environment_id = OLD.environment_id
-    AND NEW.file_id = OLD.file_id
-    AND NEW.revision = OLD.revision
-    AND NEW.version_id = OLD.version_id
-    AND NEW.content_encoding = OLD.content_encoding
-    AND NEW.content_encoding = 'sealed'
-    AND NEW.created_by = OLD.created_by
-    AND NEW.created_at = OLD.created_at THEN
-  RETURN NEW;
- END IF;
- RAISE EXCEPTION 'immutable config revision';
-END $$;
-CREATE TRIGGER hiops_config_revision_frozen_update BEFORE UPDATE ON config_file_revisions FOR EACH ROW EXECUTE FUNCTION hiops_deny_config_revision_update();
+CREATE TRIGGER config_file_revisions_frozen BEFORE UPDATE ON config_file_revisions FOR EACH ROW EXECUTE FUNCTION hiops_deny_config_history_overwrite();
 
 CREATE FUNCTION deny_immutable_release_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

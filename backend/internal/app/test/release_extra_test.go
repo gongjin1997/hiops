@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
@@ -86,7 +87,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 		t.Fatal("partial or duplicate software package", err)
 	}
 	envExec("INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','sw-config','config',1)")
-	envExec("INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "sw-config", "sw-conf-v1", 1, "node.name: host")
 	input := releaseInput{Name: "host installation", Application: "search", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
 	job, fresh, err := s.ReleaseService().CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {
@@ -155,7 +156,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
-	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", DSN: dsn})
+	s, err := New(ctx, db, Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "release-fixture-password", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('r-n1','main','node one','fixture',$1),('r-n2','main','node two','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
 	envExec(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','r-cfg','settings',1)`)
-	envExec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "r-cfg", "r-config", 1, "x=1")
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
 		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "r-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
@@ -337,7 +338,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
-	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", DSN: dsn})
+	s, err := New(ctx, db, Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "release-fixture-password", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +357,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 	run(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('d-n1','main','node one','fixture',$1),('d-n2','main','node two','fixture',$2)`, releaseHash([]byte("d1")), releaseHash([]byte("d2")))
 	envRun(`INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','d-cfg','settings',1)`)
-	envRun(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "d-cfg", "d-config", 1, "x=1")
 	for _, version := range []string{"one", "two"} {
 		body := []byte("derive payload " + version)
 		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "d-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
@@ -458,7 +459,7 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
-	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", DSN: dsn})
+	s, err := New(ctx, db, Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "release-fixture-password", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +605,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
-	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", DSN: dsn})
+	s, err := New(ctx, db, Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: "release-fixture-password", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,7 +618,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 	run(db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('o-n1','main','node one','fixture',$1),('o-n2','main','node two','fixture',$2)`, releaseHash([]byte("o1")), releaseHash([]byte("o2")))
 	run(s.DB, `INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','o-cfg','settings',1)`)
-	run(s.DB, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "o-cfg", "o-config", 1, "x=1")
 	for _, version := range []string{"one", "two"} {
 		body := []byte("optional payload " + version)
 		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "o-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
@@ -726,8 +727,8 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 
 	// 两批互不重叠的节点允许并行。先发起的批次最后成功，下一批应沿用该次成功时的配置。
-	run(s.DB, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding)
- VALUES ('main','o-cfg',2,'o-config-2',convert_to('x=2','UTF8'),'utf8'); UPDATE config_files SET current_version=2 WHERE id='o-cfg'`)
+	testkit.SeedConfigRevision(t, s.DB, s.IAM.CredentialKey, "main", "o-cfg", "o-config-2", 2, "x=2")
+	run(s.DB, `UPDATE config_files SET current_version=2 WHERE id='o-cfg'`)
 	slow := claim(n2)
 	if slow == nil || slow.ReleaseID != next {
 		t.Fatal("missing first batch")
@@ -737,7 +738,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	fast := claim(n1)
-	if fast == nil || fast.ReleaseID != later || fast.Config != "x=2" {
+	if fast == nil || fast.ReleaseID != later || fast.ConfigSize != 3 || fast.ConfigSHA256 != releaseHash([]byte("x=2")) {
 		t.Fatal("missing concurrent batch")
 	}
 	finish(n1, fast, "succeeded")
@@ -746,7 +747,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if work := claim(n1); work == nil || work.ReleaseID != after || work.Config != "x=1" || work.ConfigSHA256 != releaseHash([]byte("x=1")) {
+	if work := claim(n1); work == nil || work.ReleaseID != after || work.ConfigSize != 3 || work.ConfigSHA256 != releaseHash([]byte("x=1")) {
 		t.Fatal("inherited configuration did not come from the most recently completed successful batch")
 	}
 }

@@ -806,34 +806,10 @@ export interface ConfigDictionaryUpdateRequest {
   value?: string;
 }
 
-export interface ConfigFile {
-  application?: string;
-  applicationName?: string;
-  content: string;
-  id: string;
-  name: string;
-  version: number;
-  versionId: string;
-}
-
 export interface ConfigFileCreateRequest {
   application?: string;
-  content: string;
   name: string;
-}
-
-export interface ConfigFileEntry {
-  application?: string;
-  applicationName?: string;
-  content?: string;
-  id: string;
-  name: string;
-  version: number;
-  versionId: string;
-}
-
-export interface ConfigFileHistory {
-  items: ConfigFileEntry[];
+  uploadId: string;
 }
 
 export interface ConfigFileList {
@@ -845,13 +821,16 @@ export interface ConfigFileRevision {
   applicationName?: string;
   id: string;
   name: string;
+  sha256: string;
+  sizeBytes: number;
   version: number;
   versionId: string;
 }
 
 export interface ConfigFileUpdateRequest {
-  content: string;
   expectedVersion: number;
+  restoreVersionId?: string;
+  uploadId?: string;
 }
 
 export interface ConfigItem {
@@ -4927,6 +4906,12 @@ export interface fetchedFile {
   version: number;
 }
 
+export interface groupFiles {
+  environment: string;
+  group: string;
+  items?: fetchedFile[];
+}
+
 export interface nodeInstallation {
   application: string;
   artifactId?: string;
@@ -5087,8 +5072,20 @@ export interface APIPaths {
   "/environments/{environment}/config-center/files/fetch": {
     get: { operationId: "getEnvironmentsEnvironmentConfigCenterFilesFetch"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/config-center/files/uploads": {
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterFilesUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/uploads/{upload}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterFilesUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putEnvironmentsEnvironmentConfigCenterFilesUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/config-center/files/{config}": {
     put: { operationId: "putEnvironmentsEnvironmentConfigCenterFilesConfig"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/{config}/content": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterFilesConfigContent"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/config-center/files/{config}/versions": {
     get: { operationId: "getEnvironmentsEnvironmentConfigCenterFilesConfigVersions"; scope: "environment"; error: ErrorEnvelope };

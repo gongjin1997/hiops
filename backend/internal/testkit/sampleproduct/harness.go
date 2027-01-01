@@ -353,6 +353,11 @@ func (h *ClusterHarness) UploadScript(body string) string {
 	return h.upload("/ops/scripts/uploads", []byte(body))
 }
 
+func (h *ClusterHarness) UploadConfig(body string) string {
+	h.T.Helper()
+	return h.upload("/config-center/files/uploads", []byte(body))
+}
+
 func (h *ClusterHarness) upload(suffix string, data []byte) string {
 	h.T.Helper()
 	base := "/api/v1/environments/" + h.EnvID + suffix

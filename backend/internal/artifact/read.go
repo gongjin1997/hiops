@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -24,6 +25,7 @@ type Reader struct {
 	ctx           context.Context
 	q             Queryer
 	scope, target string
+	requestID     string
 	bucket        objectstore.Store
 	cipher        *fileCipher
 	offset, part  int64
@@ -52,9 +54,16 @@ func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error
 	return r, nil
 }
 
-func (r *Reader) load(part int64) error {
+func (r *Reader) load(part int64) (loadErr error) {
 	if part == r.part {
 		return nil
+	}
+	if r.requestID != "" {
+		defer func() {
+			if loadErr != nil && r.ctx.Err() == nil {
+				log.Printf("request failed id=%s: artifact read (type=%T)", r.requestID, loadErr)
+			}
+		}()
 	}
 	if r.BeforeBlock != nil {
 		if err := r.BeforeBlock(r.ctx); err != nil {
@@ -171,6 +180,7 @@ func (r *Reader) verifyStart(req *http.Request) error {
 
 func (r *Reader) Serve(w http.ResponseWriter, req *http.Request, filename string) {
 	httpx.AllowLongTransfer(w)
+	r.requestID = httpx.SetRequestID(w.Header(), w.Header())
 	if err := r.verifyStart(req); err != nil {
 		if errors.Is(err, ErrIntegrity) || errors.Is(err, objectstore.ErrIntegrity) || errors.Is(err, objectstore.ErrNotFound) {
 			httpx.FailCode(w, 409, "ARTIFACT_INTEGRITY", "制品文件缺失或与登记摘要不符", nil)

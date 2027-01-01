@@ -21,6 +21,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	iamtoken "hiops/internal/iam/token"
@@ -67,7 +68,7 @@ func newEventsAuthHarness(t *testing.T) *eventsAuthHarness {
 	}
 	db := testkit.FreshDB(t, dsn)
 	adminPass := "EvtAuth-" + rand.Text() + "-Aa2!"
-	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: adminPass})
+	srv, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, DSN: dsn, AdminPassword: adminPass})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,8 +300,8 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 	_ = json.Unmarshal(artRaw, &art)
 
 	cfgResp, cfgRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/config-center/files", map[string]any{
-		"name":    "cfg-" + idemKey,
-		"content": "KEY=" + idemKey + "\n",
+		"name":     "cfg-" + idemKey,
+		"uploadId": testkit.ConfigUpload(h.t, h.db, envID, "initial-admin", testkit.FileKey, "KEY="+idemKey+"\n"),
 	}, nil)
 	if cfgResp.StatusCode != http.StatusCreated {
 		h.t.Fatalf("create config %s failed: %d %s", idemKey, cfgResp.StatusCode, string(cfgRaw))

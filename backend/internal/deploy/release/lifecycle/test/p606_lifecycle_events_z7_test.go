@@ -19,6 +19,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -33,7 +34,7 @@ func newP606Harness(t *testing.T) (*app.Server, *httptest.Server, *http.Client, 
 	}
 	db := testkit.FreshDB(t, dsn)
 	adminPass := "Accept-" + rand.Text() + "-Aa2!"
-	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: adminPass})
+	srv, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, DSN: dsn, AdminPassword: adminPass})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +185,7 @@ func agentReport(t *testing.T, ts *httptest.Server, nodeID, token, taskID, lease
 }
 
 func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
-	_, ts, client, doJSON, _ := newP606Harness(t)
+	srv, ts, client, doJSON, _ := newP606Harness(t)
 
 	type nodeCred struct {
 		ID    string `json:"id"`
@@ -221,8 +222,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		{"p606-cfg-v2", "VERSION=2\n", &cfgV2},
 	} {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
-			"name":    tc.name,
-			"content": tc.content,
+			"name":     tc.name,
+			"uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, tc.content),
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create config %s failed: %d %s", tc.name, resp.StatusCode, string(raw))
@@ -550,8 +551,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	pCfgResp, pCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/config-center/files", map[string]any{
-		"name":    "p606-prod-cfg",
-		"content": "ENV=prod\n",
+		"name":     "p606-prod-cfg",
+		"uploadId": testkit.ConfigUpload(t, srv.DB, prodEnv.ID, "initial-admin", srv.IAM.CredentialKey, "ENV=prod\n"),
 	}, nil)
 	if pCfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create prod cfg failed: %d %s", pCfgResp.StatusCode, string(pCfgRaw))
@@ -585,7 +586,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 }
 
 func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
-	_, ts, client, doJSON, _ := newP606Harness(t)
+	srv, ts, client, doJSON, _ := newP606Harness(t)
 
 	// Create peer environment to verify cross-environment event isolation.
 	peerResp, peerRaw := doJSON(http.MethodPost, "/api/v1/system/environments", map[string]any{
@@ -618,8 +619,8 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	cfgResp, cfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
-		"name":    "evt-cfg",
-		"content": "A=1\n",
+		"name":     "evt-cfg",
+		"uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "A=1\n"),
 	}, nil)
 	if cfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create cfg failed: %d %s", cfgResp.StatusCode, string(cfgRaw))

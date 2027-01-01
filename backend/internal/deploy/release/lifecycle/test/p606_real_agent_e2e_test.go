@@ -387,7 +387,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	cfgCreateResp, cfgCreateRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":        "orders.conf",
 		"application": "orders",
-		"content":     "PORT=8080\nVER=1\n",
+		"uploadId":    testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "PORT=8080\nVER=1\n"),
 	}, nil)
 	if cfgCreateResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create orders.conf failed: %d %s", cfgCreateResp.StatusCode, string(cfgCreateRaw))
@@ -400,7 +400,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 
 	cfgUpdResp, cfgUpdRaw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgRev1.ID, map[string]any{
 		"expectedVersion": 1,
-		"content":         "PORT=8081\nVER=2\n",
+		"uploadId":        testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "PORT=8081\nVER=2\n"),
 	}, nil)
 	if cfgUpdResp.StatusCode != http.StatusOK {
 		t.Fatalf("update orders.conf failed: %d %s", cfgUpdResp.StatusCode, string(cfgUpdRaw))
@@ -417,8 +417,8 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 
 	sharedCfgResp, sharedCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
-		"name":    "shared.conf",
-		"content": "MODE=v1\n",
+		"name":     "shared.conf",
+		"uploadId": testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "MODE=v1\n"),
 	}, nil)
 	if sharedCfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create shared.conf failed: %d %s", sharedCfgResp.StatusCode, string(sharedCfgRaw))
@@ -430,7 +430,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	_ = json.Unmarshal(sharedCfgRaw, &sharedCfgV1)
 	sharedCfgV2Resp, sharedCfgV2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+sharedCfgV1.ID, map[string]any{
 		"expectedVersion": 1,
-		"content":         "MODE=v2\n",
+		"uploadId":        testkit.ConfigUpload(t, srv.DB, "main", "initial-admin", srv.IAM.CredentialKey, "MODE=v2\n"),
 	}, nil)
 	if sharedCfgV2Resp.StatusCode != http.StatusOK {
 		t.Fatalf("update shared.conf failed: %d %s", sharedCfgV2Resp.StatusCode, string(sharedCfgV2Raw))

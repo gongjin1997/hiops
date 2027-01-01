@@ -5,19 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/artifact"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
 
-const MaxConfigurationBytes = 1 << 20
+const configFiles = "/environments/{environment}/config-center/files"
+const configContent = configFiles + "/{config}/content"
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "config_center", Operations: map[string]openapi.OperationOverride{
@@ -28,7 +28,9 @@ func init() {
 		}},
 		"GET /environments/{environment}/config-center/files/{config}/versions": {QueryParameters: []map[string]any{
 			openapi.StringParameter("query", "application", "只查看绑定指定应用的文件", false),
-			openapi.StringParameter("query", "rev", "指定额外读取的旧修订，默认只读取当前修订正文", false),
+		}},
+		"GET " + configContent: {SuccessMediaTypes: []string{"application/octet-stream"}, QueryParameters: []map[string]any{
+			openapi.StringParameter("query", "versionId", "配置修订编号", true),
 		}},
 		"POST /environments/{environment}/config-center/files":      {SuccessStatus: "201"},
 		"GET /environments/{environment}/config-center/files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "绑定配置的应用标识", true), openapi.StringParameter("query", "file", "文件名", false)}},
@@ -56,64 +58,51 @@ type ConfigFileRevision struct {
 	Name            string `json:"name"`
 	Version         int    `json:"version"`
 	VersionID       string `json:"versionId"`
-}
-
-type ConfigFile struct {
-	ConfigFileRevision
-	Content string `json:"content"`
+	SizeBytes       int64  `json:"sizeBytes" label:"文件字节数"`
+	SHA256          string `json:"sha256" label:"文件摘要"`
 }
 
 type ConfigFileList struct {
 	Items []ConfigFileRevision `json:"items" present:"true"`
 }
 
-type ConfigFileEntry struct {
-	ConfigFileRevision
-	Content *string `json:"content,omitempty" label:"当前或选中修订的正文"`
-}
-
-type ConfigFileHistory struct {
-	Items []ConfigFileEntry `json:"items" present:"true"`
-}
-
 // ConfigFileCreateRequest is the request payload for POST /environments/{environment}/config-center/files (G01).
 type ConfigFileCreateRequest struct {
-	Name        string  `json:"name" label:"配置名称" required:"true" minLength:"1" maxLength:"128"`
-	Application string  `json:"application,omitempty" label:"绑定应用标识" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
-	Content     *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
+	Name        string `json:"name" label:"配置名称" required:"true" minLength:"1" maxLength:"128"`
+	Application string `json:"application,omitempty" label:"绑定应用标识" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	UploadID    string `json:"uploadId" label:"已上传的 UTF-8 配置文件编号" required:"true"`
 }
 
 // ConfigFileUpdateRequest is the request payload for PUT /environments/{environment}/config-center/files/{config} (G01).
 type ConfigFileUpdateRequest struct {
-	ExpectedVersion int     `json:"expectedVersion" label:"当前期望修订号" required:"true" minimum:"1"`
-	Content         *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
+	ExpectedVersion  int    `json:"expectedVersion" label:"当前期望修订号" required:"true" minimum:"1"`
+	UploadID         string `json:"uploadId,omitempty" label:"已上传的 UTF-8 配置文件编号，与恢复修订二选一"`
+	RestoreVersionID string `json:"restoreVersionId,omitempty" label:"本文件的历史修订编号，与上传二选一"`
 }
 
 func (s API) registerFiles(mux *http.ServeMux) {
-	const base = "/environments/{environment}"
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: base + "/config-center/files/fetch", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Tag: "config",
-		Summary: "按应用获取当前配置文件内容",
-		Response: struct {
-			Environment string        `json:"environment"`
-			Group       string        `json:"group"`
-			Items       []fetchedFile `json:"items"`
-		}{},
-	}, s.fetchConfigFiles)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/config-center/files", Response: ConfigFileList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询配置文件修订，列表不含正文"}, s.listFiles)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/config-center/files", Response: ConfigFile{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "新建配置文件", Request: ConfigFileCreateRequest{}}, s.createFile)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/config-center/files/{config}", Response: ConfigFile{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "更新配置文件并生成新修订", Request: ConfigFileUpdateRequest{}}, s.updateFile)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/config-center/files/{config}/versions", Response: ConfigFileHistory{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询配置文件修订历史"}, s.listFiles)
+	files := artifact.Store{DB: s.DB, Key: s.CredentialKey}
+	files.RegisterUploads(mux, s.Routes, configFiles, perm.PermConfigFileWrite, func(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
+		scope, ok := s.Edit(w, r)
+		return fileOwner(scope), ok
+	})
+	const root = "/config-center/files"
+	s.Handle(mux, "GET", root, perm.PermConfigFileRead, "查询配置文件修订，列表不含正文", s.listFiles, nil, ConfigFileList{})
+	s.Handle(mux, "POST", root, perm.PermConfigFileWrite, "新建配置文件", s.createFile, ConfigFileCreateRequest{}, ConfigFileRevision{})
+	s.Handle(mux, "PUT", root+"/{config}", perm.PermConfigFileWrite, "更新配置文件并生成新修订", s.updateFile, ConfigFileUpdateRequest{}, ConfigFileRevision{})
+	s.Handle(mux, "GET", root+"/{config}/versions", perm.PermConfigFileRead, "查询配置文件修订历史", s.listFiles, nil, ConfigFileList{})
+	s.Handle(mux, "GET", root+"/fetch", perm.PermConfigFileRead, "按应用拉取当前配置文件", s.fetchConfigFiles, nil, groupFiles{})
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: configContent, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Tag: "config", Summary: "下载选定的配置文件修订"}, s.fileContent)
 }
 
-type fetchedFile struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	Version int     `json:"version"`
-	Content *string `json:"content" required:"true"`
+func fileOwner(scope envapi.Scope) artifact.Owner {
+	return artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: artifact.Configuration}
 }
 
-const configRevisions = ` FROM config_files f JOIN config_file_revisions r ON r.environment_id=f.environment_id AND r.file_id=f.id `
+const configRevisions = ` FROM config_files f
+ JOIN config_file_revisions r ON r.environment_id=f.environment_id AND r.file_id=f.id
+ JOIN artifact_files b ON b.scope=r.environment_id AND b.id=r.artifact_id
+ AND b.purpose='configuration' AND b.published_at IS NOT NULL AND b.retired_at IS NULL `
 
 // 配置目录和发布候选只读修订标识。仅在查看具体文件或按应用拉取时读取正文。
 func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +112,7 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), r.PathValue("config")
 	filters := []string{"application", "revisions", "versionId"}
 	if id != "" {
-		filters = []string{"application", "rev"}
+		filters = []string{"application"}
 	}
 	q, ok := httpx.ReadSingleQuery(w, r, filters...)
 	if !ok {
@@ -131,16 +120,6 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	app := strings.TrimSpace(q.Get("application"))
 	revisions, versionID := q.Get("revisions"), q.Get("versionId")
-	rev := int64(0)
-	if q.Has("rev") {
-		raw := q.Get("rev")
-		n, err := strconv.ParseInt(raw, 10, 32)
-		if err != nil || n <= 0 || raw != strconv.FormatInt(n, 10) {
-			httpx.Fail(w, http.StatusBadRequest, "请选择有效的配置修订")
-			return
-		}
-		rev = n
-	}
 	if app != "" && !httpx.ValidSlug(app) || revisions != "" && revisions != "all" ||
 		q.Has("versionId") && (q.Has("revisions") || versionID == "" || !httpx.ValidText(versionID, 128) || versionID != strings.TrimSpace(versionID)) {
 		httpx.Fail(w, http.StatusBadRequest, "配置筛选无效")
@@ -148,82 +127,57 @@ func (s API) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	env := r.PathValue("environment")
 	w.Header().Set("Cache-Control", "no-store")
-	const fields = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id`
-	if id == "" {
-		// 按发布回执定位时走不可变编号的唯一索引，找不到也不退回最新修订。
-		where, arg := `($3 OR r.revision=f.current_version) ORDER BY f.file_name,r.revision DESC`, any(revisions == "all")
-		if versionID != "" {
-			where, arg = `r.version_id=$3`, versionID
-		}
-		items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileRevision) error {
-			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID, &v.ApplicationName)
-		}, fields+`,COALESCE(a.name,'')`+configRevisions+`LEFT JOIN env_apps a ON a.environment_id=f.environment_id AND a.slug=f.application
- WHERE f.environment_id=$1 AND ($2='' OR f.application=$2) AND `+where, env, app, arg)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, ConfigFileList{Items: items})
-		return
+	// 三种入口共用元数据投影。精确定位找不到时不退回最新版本。
+	where, arg := `($3 OR r.revision=f.current_version) ORDER BY f.file_name,r.revision DESC`, any(revisions == "all")
+	if versionID != "" {
+		where, arg = `r.version_id=$3`, versionID
 	}
-	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileEntry) error {
-		return s.scanConfig(env, row, &v.Content, &v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
-	}, fields+`,
- CASE WHEN r.revision IN (f.current_version,$4) THEN r.contents END,
- CASE WHEN r.revision IN (f.current_version,$4) THEN r.content_encoding END`+configRevisions+`WHERE f.environment_id=$1 AND f.id=$2 AND ($3='' OR f.application=$3) ORDER BY r.revision DESC`, env, id, app, rev)
+	if id != "" {
+		where, arg = `f.id=$3 ORDER BY r.revision DESC`, id
+	}
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, v *ConfigFileRevision) error {
+		return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID, &v.ApplicationName, &v.SizeBytes, &v.SHA256)
+	}, `SELECT f.id,f.file_name,f.application,r.revision,r.version_id,COALESCE(a.name,''),b.size_bytes,b.sha256`+configRevisions+
+		`LEFT JOIN env_apps a ON a.environment_id=f.environment_id AND a.slug=f.application
+ WHERE f.environment_id=$1 AND ($2='' OR f.application=$2) AND `+where, env, app, arg)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if len(items) == 0 {
+	if id != "" && len(items) == 0 {
 		httpx.Fail(w, http.StatusNotFound, "配置不存在")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, ConfigFileHistory{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, ConfigFileList{Items: items})
 }
 
-func (s API) scanConfig(env string, row *sql.Rows, content **string, id *string, columns ...any) error {
-	var data []byte
-	var encoding sql.NullString
-	if err := row.Scan(append(append([]any{id}, columns...), &data, &encoding)...); err != nil {
-		return err
-	}
-	if !encoding.Valid {
-		return nil
-	}
-	text, err := decodeRevision(env, *id, encoding.String, data, s.CredentialKey)
-	*content = &text
-	return err
-}
-
-func (s API) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	env := r.PathValue("environment")
-	q, ok := httpx.ReadSingleQuery(w, r, "group", "file")
+func (s API) fileContent(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Read(w, r)
 	if !ok {
 		return
 	}
-	group := strings.TrimSpace(q.Get("group"))
-	if !httpx.ValidSlug(group) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "请提供一个有效的应用标识作为配置分组")
+	q, ok := httpx.ReadSingleQuery(w, r, "versionId")
+	if !ok {
 		return
 	}
-	items, err := store.Rows(r.Context(), s.DB, func(row *sql.Rows, v *fetchedFile) error {
-		return s.scanConfig(env, row, &v.Content, &v.ID, &v.Name, &v.Version)
-	}, `SELECT f.id,f.file_name,r.revision,r.contents,r.content_encoding`+configRevisions+`WHERE f.environment_id=$1 AND r.revision=f.current_version AND f.application=$2 AND ($3='' OR f.file_name=$3) ORDER BY f.file_name`, env, group, strings.TrimSpace(q.Get("file")))
+	version := q.Get("versionId")
+	if version == "" || !httpx.ValidText(version, 128) || version != strings.TrimSpace(version) {
+		httpx.FailField(w, "versionId", "请选择配置文件修订")
+		return
+	}
+	var name, artifactID string
+	err := s.DB.QueryRowContext(r.Context(), `SELECT f.file_name,r.artifact_id`+configRevisions+`WHERE f.environment_id=$1 AND f.id=$2 AND r.version_id=$3`, scope.Env, r.PathValue("config"), version).Scan(&name, &artifactID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		envapi.Fail(w, err, "配置文件修订不存在")
+		return
+	}
+	file, err := artifact.Open(r.Context(), s.DB, s.CredentialKey, scope.Env, artifactID)
+	if err != nil {
+		artifact.RespondError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"environment": env, "group": group, "items": items})
-}
-
-func catalogContentValid(content *string) bool {
-	return content != nil && len(*content) <= MaxConfigurationBytes && utf8.ValidString(*content) &&
-		!strings.ContainsRune(*content, '\x00')
+	file.Serve(w, r, name)
 }
 
 func (s API) createFile(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +186,7 @@ func (s API) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input ConfigFileCreateRequest
-	if !httpx.DecodeLimit(w, r, &input, 6*MaxConfigurationBytes+4096) {
+	if !httpx.DecodeLimit(w, r, &input, envapi.MaxBodyBytes) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -244,16 +198,16 @@ func (s API) createFile(w http.ResponseWriter, r *http.Request) {
 	if input.Application != "" && !httpx.ValidSlug(input.Application) {
 		fe.Add("application", "请选择本环境已登记且未归档的应用")
 	}
-	if !catalogContentValid(input.Content) {
-		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	if input.UploadID == "" {
+		fe.Add("uploadId", "请先上传配置文件")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
 
-	file := ConfigFile{ConfigFileRevision: ConfigFileRevision{ID: store.UID(), Name: input.Name, Application: input.Application, Version: 1}, Content: *input.Content}
-	s.writeFile(w, r, scope, file, 0)
+	file := ConfigFileRevision{ID: store.UID(), Name: input.Name, Application: input.Application, Version: 1}
+	s.writeFile(w, r, scope, file, ConfigFileUpdateRequest{UploadID: input.UploadID})
 }
 
 func (s API) updateFile(w http.ResponseWriter, r *http.Request) {
@@ -262,28 +216,27 @@ func (s API) updateFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input ConfigFileUpdateRequest
-	if !httpx.DecodeLimit(w, r, &input, 6*MaxConfigurationBytes+4096) {
+	if !httpx.DecodeLimit(w, r, &input, envapi.MaxBodyBytes) {
 		return
 	}
 	var fe httpx.FieldErrors
 	if input.ExpectedVersion < 1 {
 		fe.Add("expectedVersion", "请提供当前修订号")
 	}
-	if !catalogContentValid(input.Content) {
-		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	if (input.UploadID == "") == (input.RestoreVersionID == "") {
+		fe.Add("uploadId", "请选择上传配置文件或恢复历史修订中的一项")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
 
-	file := ConfigFile{ConfigFileRevision: ConfigFileRevision{ID: r.PathValue("config")}, Content: *input.Content}
-	s.writeFile(w, r, scope, file, input.ExpectedVersion)
+	s.writeFile(w, r, scope, ConfigFileRevision{ID: r.PathValue("config")}, input)
 }
 
 // 文件和修订在环境事务内一起写入。等待并发更新后再核对写权限和修订。
-func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scope, file ConfigFile, expected int) {
-	ctx := r.Context()
+func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scope, file ConfigFileRevision, input ConfigFileUpdateRequest) {
+	ctx, expected := r.Context(), input.ExpectedVersion
 	status, action := http.StatusOK, "config.update"
 	if expected == 0 {
 		status, action = http.StatusCreated, "config.create"
@@ -293,6 +246,11 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 		if err := store.AuthorizeChange(ctx, tx, scope.Env, actor, perm.LevelOperate, httpx.Reject(http.StatusForbidden, "无权执行当前变更操作")); err != nil {
 			return err
 		}
+		src, err := s.revisionSource(ctx, tx, scope, file.ID, input)
+		if err != nil {
+			return err
+		}
+		file.VersionID, file.SizeBytes, file.SHA256 = store.UID(), src.Size, src.SHA256
 		if expected == 0 {
 			if file.Application != "" {
 				var active bool
@@ -313,8 +271,6 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 				return err
 			}
 		} else {
-			var raw []byte
-			var enc string
 			// 先锁文件再读不可变修订。等待其他保存完成后，仍能准确返回修订冲突。
 			if err := tx.QueryRowContext(ctx, `SELECT file_name,application,current_version FROM config_files WHERE environment_id=$1 AND id=$2 FOR UPDATE`, scope.Env, file.ID).Scan(&file.Name, &file.Application, &file.Version); err != nil {
 				return err
@@ -322,33 +278,25 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 			if file.Version != expected {
 				return httpx.Reject(http.StatusConflict, "配置已被其他人更新，请查看最新修订")
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT version_id,contents,content_encoding FROM config_file_revisions WHERE environment_id=$1 AND file_id=$2 AND revision=$3`, scope.Env, file.ID, file.Version).Scan(&file.VersionID, &raw, &enc); err != nil {
+			var current, digest string
+			var size int64
+			if err := tx.QueryRowContext(ctx, `SELECT r.version_id,b.size_bytes,b.sha256`+configRevisions+`WHERE f.environment_id=$1 AND f.id=$2 AND r.revision=$3`, scope.Env, file.ID, file.Version).Scan(&current, &size, &digest); err != nil {
 				return err
 			}
-			current, err := decodeRevision(scope.Env, file.ID, enc, raw, s.CredentialKey)
-			if err != nil {
-				return err
-			}
-			if current == file.Content {
-				return nil
+			if size == src.Size && digest == src.SHA256 {
+				file.VersionID = current
+				if input.RestoreVersionID != "" {
+					return nil
+				}
+				return store.RequireOne(tx.ExecContext(ctx, `DELETE FROM artifact_files WHERE id=$1`, src.ID))
 			}
 			file.Version++
 			if err = store.RequireOne(tx.ExecContext(ctx, `UPDATE config_files SET current_version=$3,updated_by=$4,updated_at=now() WHERE environment_id=$1 AND id=$2 AND current_version=$5`, scope.Env, file.ID, file.Version, actor, expected)); err != nil {
 				return err
 			}
 		}
-		file.VersionID = store.UID()
-		data, encoding := []byte(file.Content), "utf8"
-		if s.CredentialKey != "" {
-			var err error
-			data, err = keyring.SealCredential(s.CredentialKey, FileSecretOwner(scope.Env, file.ID), file.Content)
-			if err != nil {
-				return err
-			}
-			encoding = "sealed"
-		}
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding,created_by)
- VALUES ($1,$2,$3,$4,$5,$6,$7)`, scope.Env, file.ID, file.Version, file.VersionID, data, encoding, actor)); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,created_by,artifact_id)
+ VALUES($1,$2,$3,$4,$5,$6)`, scope.Env, file.ID, file.Version, file.VersionID, actor, src.ID)); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, action, file.ID, map[string]any{"revision": file.Version, "application": file.Application})
@@ -358,20 +306,36 @@ func (s API) writeFile(w http.ResponseWriter, r *http.Request, scope envapi.Scop
 	}
 }
 
-// ReadFileRevision 只返回当前环境中属于指定应用或全环境共享的不可变修订。
-func ReadFileRevision(ctx context.Context, tx *sql.Tx, env, application, versionID, key string) (string, error) {
-	var fileID, encoding string
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT f.id,r.contents,r.content_encoding`+configRevisions+`WHERE f.environment_id=$1 AND r.version_id=$2 AND (f.application='' OR f.application=$3)`, env, versionID, application).Scan(&fileID, &raw, &encoding)
+// 恢复只新增修订，引用本环境同一文件的不可变内容。客户端无需下载再上传。
+func (s API) revisionSource(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id string, input ConfigFileUpdateRequest) (artifact.File, error) {
+	if input.RestoreVersionID != "" {
+		var f artifact.File
+		err := tx.QueryRowContext(ctx, `SELECT b.id,b.sha256,b.size_bytes`+configRevisions+`WHERE f.environment_id=$1 AND f.id=$2 AND r.version_id=$3`, scope.Env, id, input.RestoreVersionID).Scan(&f.ID, &f.SHA256, &f.Size)
+		if errors.Is(err, sql.ErrNoRows) {
+			return f, httpx.OneField("restoreVersionId", "这个配置文件中没有此修订")
+		}
+		return f, err
+	}
+	src, err := artifact.Publish(ctx, tx, fileOwner(scope), input.UploadID)
+	if errors.Is(err, artifact.ErrIncomplete) {
+		return src, httpx.Reject(http.StatusConflict, "配置文件未上传完成或已提交")
+	}
+	if err == nil && !src.UTF8Text {
+		return src, httpx.OneField("uploadId", "请选择不含空字节的 UTF-8 配置文件")
+	}
+	return src, err
+}
+
+// ReadFileRevision locates one immutable private file in the current application
+// or the environment-wide group. Opening its manifest never loads the body.
+func ReadFileRevision(ctx context.Context, tx *sql.Tx, env, application, versionID, key string) (*artifact.Reader, error) {
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT r.artifact_id`+configRevisions+`WHERE f.environment_id=$1 AND r.version_id=$2 AND (f.application='' OR f.application=$3)`, env, versionID, application).Scan(&id); err != nil {
+		return nil, err
+	}
+	file, err := artifact.Open(ctx, tx, key, env, id)
 	if err != nil {
-		return "", err
+		return nil, httpx.OneField("configVersionId", "无法读取配置文件修订")
 	}
-	value, err := decodeRevision(env, fileID, encoding, raw, key)
-	if err != nil {
-		return "", httpx.OneField("configVersionId", "无法读取配置文件修订")
-	}
-	if len(value) > MaxConfigurationBytes {
-		return "", httpx.OneField("configVersionId", "配置版本超过 1 MiB")
-	}
-	return value, nil
+	return file, nil
 }

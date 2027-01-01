@@ -12,7 +12,7 @@ type ReleaseWork struct {
 	Filename      string `json:"filename"`
 	SHA256        string `json:"sha256"`
 	Size          int64  `json:"size"`
-	Config        string `json:"config"`
+	ConfigSize    int64  `json:"configSize"`
 	ConfigSHA256  string `json:"configSha256"`
 	InstallKey    string `json:"installKey"`
 	Cancel        bool   `json:"cancelRequested"`

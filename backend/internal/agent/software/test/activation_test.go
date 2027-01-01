@@ -220,6 +220,7 @@ func TestIsolatedNodeServiceProcess(t *testing.T) {
 type activationAPI struct {
 	mu         sync.Mutex
 	downloads  int
+	unhealthy  string
 	terminals  []software.ActivationResult
 	cancelFrom int
 	denyFrom   int
@@ -228,6 +229,14 @@ type activationAPI struct {
 func (f *activationAPI) handler(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/config") {
+		content := "ready"
+		if r.URL.Path == agentproto.TaskPath(f.unhealthy)+agentproto.TaskConfig {
+			content = "not-ready"
+		}
+		_, _ = io.WriteString(w, content)
+		return
+	}
 	if strings.HasSuffix(r.URL.Path, "/artifact") {
 		f.downloads++
 		_, _ = io.WriteString(w, "payload")
@@ -265,7 +274,7 @@ func (f *activationAPI) terminal(t *testing.T, status, contains string) {
 	}
 }
 
-func activationFixture(t *testing.T) (*software.Manager, *isolatedUnit, *activationAPI, software.ServicePolicy) {
+func activationFixture(t *testing.T, unhealthy string) (*software.Manager, *isolatedUnit, *activationAPI, software.ServicePolicy) {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {
@@ -278,7 +287,7 @@ func activationFixture(t *testing.T) (*software.Manager, *isolatedUnit, *activat
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fd.Close() })
-	api := &activationAPI{}
+	api := &activationAPI{unhealthy: unhealthy}
 	server := httptest.NewServer(http.HandlerFunc(api.handler))
 	t.Cleanup(server.Close)
 	a, err := newAgent(transport.Options{ServerURL: server.URL, Root: t.TempDir(), NodeID: "n1", Token: "fixture"})
@@ -295,7 +304,7 @@ func activationFixture(t *testing.T) (*software.Manager, *isolatedUnit, *activat
 }
 
 func TestServiceActivationAndRestoreUsingIsolatedProcess(t *testing.T) {
-	a, unit, api, _ := activationFixture(t)
+	a, unit, api, _ := activationFixture(t, "t2")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	first := fixture("t1", "payload", "ready")
@@ -332,7 +341,7 @@ func TestServiceActivationAndRestoreUsingIsolatedProcess(t *testing.T) {
 }
 
 func TestFirstInstallFailureStopsCandidate(t *testing.T) {
-	a, unit, api, _ := activationFixture(t)
+	a, unit, api, _ := activationFixture(t, "t1")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	w := fixture("t1", "payload", "not-ready")
@@ -351,7 +360,7 @@ func TestFirstInstallFailureStopsCandidate(t *testing.T) {
 }
 
 func TestActivationRecoveryCutAndLeaseDecisions(t *testing.T) {
-	a, unit, api, policy := activationFixture(t)
+	a, unit, api, policy := activationFixture(t, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	first := fixture("t1", "payload", "ready")
@@ -427,7 +436,7 @@ func TestActivationRecoveryCutAndLeaseDecisions(t *testing.T) {
 }
 
 func TestActivationRecoveryRetainsJournalWhenPreviousCannotBeVerified(t *testing.T) {
-	a, unit, api, policy := activationFixture(t)
+	a, unit, api, policy := activationFixture(t, "t2")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	first := fixture("t1", "payload", "ready")
@@ -462,7 +471,7 @@ func TestActivationRecoveryRetainsJournalWhenPreviousCannotBeVerified(t *testing
 	if pending, err := a.ReadPending(); err != nil || pending.Phase != "restoring" {
 		t.Fatalf("pending recovery lost: %+v, %v", pending, err)
 	}
-	if err := os.WriteFile(config, []byte(first.Config), 0600); err != nil {
+	if err := os.WriteFile(config, []byte("ready"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.RecoverActivation(ctx); err != nil {
@@ -474,7 +483,7 @@ func TestActivationRecoveryRetainsJournalWhenPreviousCannotBeVerified(t *testing
 }
 
 func TestFileAlreadyInstalledDoesNotProveActivation(t *testing.T) {
-	a, unit, api, _ := activationFixture(t)
+	a, unit, api, _ := activationFixture(t, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	w := fixture("t1", "payload", "ready")

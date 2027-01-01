@@ -202,8 +202,8 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
-		"name":    "report-worker-cfg",
-		"content": "WORKER_THREADS=4\n",
+		"name":     "report-worker-cfg",
+		"uploadId": h.UploadConfig("WORKER_THREADS=4\n"),
 	}, http.StatusCreated, &cfgResp)
 
 	h.ReleaseArtifact("release-kitted-report-worker", "report-worker", reportArtID, cfgResp.VersionID, h.Agents[0].NodeID)

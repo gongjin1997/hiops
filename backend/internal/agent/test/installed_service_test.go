@@ -116,7 +116,7 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 		t.Fatal(err)
 	}
 	if format == software.SoftwareElasticTar {
-		if err := software.StageElasticConfiguration(t.Context(), f.dir, config); err != nil {
+		if err := software.StageElasticConfiguration(t.Context(), f.dir); err != nil {
 			t.Fatal(err)
 		}
 		// Service actions must work after the offline archive has been pruned.

@@ -27,6 +27,7 @@ func TestAgentV1Paths(t *testing.T) {
 	}
 	for want, suffix := range map[string]string{
 		"/artifact":         agentproto.TaskArtifact,
+		"/config":           agentproto.TaskConfig,
 		"/software-package": agentproto.TaskSoftwarePackage,
 		"/report":           agentproto.TaskReport,
 	} {

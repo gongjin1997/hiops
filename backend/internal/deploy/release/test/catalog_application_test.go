@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -22,7 +23,7 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
+	s, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: testkit.FileKey}, AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,16 +57,20 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.SeedArtifact(t, env, testkit.Artifact{ID: "sample", Env: "main", Name: "fixture", Version: "1", Content: []byte("data")})
-	data := obj{"application": "app-a", "name": "settings", "content": "first"}
+	upload := func(body string) string {
+		return testkit.ConfigUpload(t, db, "main", "initial-admin", s.IAM.CredentialKey, body)
+	}
+	data := obj{"application": "app-a", "name": "settings", "uploadId": upload("first")}
 	cfg := call("POST", "config-center/files", data, 201)
+	data["uploadId"] = upload("second")
 	data["application"] = "app-b"
 	call("POST", "config-center/files", data, 409)
 	data["application"] = "unknown"
 	call("POST", "config-center/files", data, 422)
 	path := "config-center/files/" + cfg["id"].(string)
-	second := call("PUT", path, obj{"expectedVersion": 1, "content": "next"}, 200)
-	call("PUT", path, obj{"expectedVersion": 1, "content": "stale"}, 409)
-	call("PUT", path, obj{"expectedVersion": 2, "content": "other", "application": "app-b"}, 400)
+	second := call("PUT", path, obj{"expectedVersion": 1, "uploadId": upload("next")}, 200)
+	call("PUT", path, obj{"expectedVersion": 1, "uploadId": upload("stale")}, 409)
+	call("PUT", path, obj{"expectedVersion": 2, "uploadId": upload("other"), "application": "app-b"}, 400)
 	if cfg["application"] != "app-a" || second["application"] != "app-a" || len(call("GET", path+"/versions", nil, 200)["items"].([]any)) != 2 {
 		t.Fatal("file binding")
 	}
@@ -75,7 +80,7 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = release.ReadReleasePayload(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample"}, "")
+			_, err = release.ReadReleasePayload(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample"}, testkit.FileKey)
 			tx.Rollback()
 			if (err == nil) != (slug == "app-a") {
 				t.Fatal("wrong application match", slug, err)

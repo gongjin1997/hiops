@@ -1,3 +1,4 @@
+import { upload as stageFile } from "./fixtures/upload.cjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -94,11 +95,11 @@ try {
       rev === 1
         ? await op(p + "/config-center/files", "POST", {
             name: "orders",
-            content: JSON.stringify({ revision: rev }),
+            uploadId: await stageFile(op, p + "/config-center/files/uploads", JSON.stringify({ revision: rev })),
           }, null, 201)
         : await op(p + "/config-center/files/" + cfg.id, "PUT", {
             expectedVersion: cfg.version,
-            content: JSON.stringify({ revision: rev }),
+            uploadId: await stageFile(op, p + "/config-center/files/uploads", JSON.stringify({ revision: rev })),
           });
     assert.equal(cfg.version, rev);
     versions.push({ rev, raw, versionId: cfg.versionId, artifactId: art.id });

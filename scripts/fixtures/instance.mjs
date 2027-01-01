@@ -27,7 +27,9 @@ export function client() {
       headers["X-CSRF-Token"] = cookies.hiops_csrf;
     if (key) headers["Idempotency-Key"] = key;
     let data = body;
-    if (body && !(body instanceof FormData)) {
+    if (Buffer.isBuffer(body)) {
+      headers["Content-Type"] = "application/octet-stream";
+    } else if (body && !(body instanceof FormData)) {
       headers["Content-Type"] = "application/json";
       data = JSON.stringify(body);
     }
@@ -40,7 +42,7 @@ export function client() {
       const eq = pair.indexOf("=");
       if (eq > 0) cookies[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
     }
-    const v = await r.json();
+    const v = r.headers.get("content-type")?.startsWith("application/octet-stream") ? await r.text() : await r.json();
     if (r.status !== want) {
       const error = Error(method + " " + path + " expected " + want + " got " + r.status +
         " " + (v.error?.code ?? "") + " " + (v.error?.message ?? ""));
