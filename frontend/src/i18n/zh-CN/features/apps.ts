@@ -3,6 +3,10 @@ export const apps = {
   softwareSearch: [
     'Redis',
     'PostgreSQL',
+    'MySQL',
+    'MariaDB',
+    'ClickHouse',
+    'RabbitMQ',
     '数据库',
     '中间件',
     '消息队列',
