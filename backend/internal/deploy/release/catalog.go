@@ -398,7 +398,7 @@ func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) 
 // A command-line multipart request writes the file as it arrives. Only the
 // two small metadata fields are decoded in memory, in either order.
 func (s *Service) readPackage(w http.ResponseWriter, r *http.Request, owner artifact.Owner, in *ReleaseRegistration) bool {
-	artifact.StreamBody(w, r)
+	httpx.StreamBody(w, r)
 	m, err := r.MultipartReader()
 	if err != nil {
 		httpx.Fail(w, 400, "请提交软件名称、版本和文件")

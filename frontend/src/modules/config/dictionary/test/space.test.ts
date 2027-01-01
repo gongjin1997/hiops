@@ -125,10 +125,13 @@ it('requires the same row id and code for every imported item', () => {
   expect(() => receipt({ ...result, imported: 1 }, s.env, s.space)).toThrow()
   expect(() => receipt({ ...result, items: [items[1], items[1]] }, s.env, s.space)).toThrow()
 })
-it.each([0, 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1])('checks workbook bytes %i', (size) => {
-  expect(validFile({ name: 'book.XLSX', size } as File)).toBe(size > 0 && size <= 16 * 1024 * 1024)
-  expect(validFile({ name: 'book.xls', size } as File)).toBe(false)
-})
+it.each([0, 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 2 ** 34])(
+  'checks workbook bytes %i',
+  (size) => {
+    expect(validFile({ name: 'book.XLSX', size } as File)).toBe(size > 0)
+    expect(validFile({ name: 'book.xls', size } as File)).toBe(false)
+  },
+)
 it('rejects writes without write permission and exports after leaving', async () => {
   const post = vi.spyOn(api, 'post'),
     read = vi.spyOn(api, 'get')

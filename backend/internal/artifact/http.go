@@ -7,7 +7,6 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
-	"time"
 
 	"hiops/internal/httpx"
 )
@@ -125,21 +124,4 @@ func RespondError(w http.ResponseWriter, err error) {
 	default:
 		httpx.InternalError(w, err)
 	}
-}
-
-// StreamBody keeps single-request command-line imports alive while bytes flow.
-func StreamBody(w http.ResponseWriter, r *http.Request) {
-	r.Body = &idleBody{r.Body, http.NewResponseController(w)}
-}
-
-type idleBody struct {
-	io.ReadCloser
-	rc *http.ResponseController
-}
-
-func (r *idleBody) Read(b []byte) (int, error) {
-	deadline := time.Now().Add(httpx.LongTransferTimeout)
-	_ = r.rc.SetReadDeadline(deadline)
-	_ = r.rc.SetWriteDeadline(deadline)
-	return r.ReadCloser.Read(b)
 }

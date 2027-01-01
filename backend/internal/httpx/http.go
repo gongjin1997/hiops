@@ -218,6 +218,23 @@ func AllowLongTransfer(w http.ResponseWriter) {
 	_ = rc.SetWriteDeadline(deadline)
 }
 
+// StreamBody keeps single-request command-line imports alive while bytes flow.
+func StreamBody(w http.ResponseWriter, r *http.Request) {
+	r.Body = &idleBody{r.Body, http.NewResponseController(w)}
+}
+
+type idleBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (r *idleBody) Read(b []byte) (int, error) {
+	deadline := time.Now().Add(LongTransferTimeout)
+	_ = r.rc.SetReadDeadline(deadline)
+	_ = r.rc.SetWriteDeadline(deadline)
+	return r.ReadCloser.Read(b)
+}
+
 // ServeTransfer implements byte ranges for immutable files and keeps slow
 // but active readers alive. The digest also serves as the strong validator.
 func ServeTransfer(w http.ResponseWriter, req *http.Request, filename, digest string, src io.ReadSeeker) {

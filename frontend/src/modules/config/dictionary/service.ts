@@ -63,7 +63,7 @@ export async function readSpace(s: Access, signal: AbortSignal) {
 }
 
 export const validFile = (file?: File): file is File =>
-  !!file && /\.xlsx$/i.test(file.name) && file.size > 0 && file.size <= 16 * 1024 * 1024
+  !!file && /\.xlsx$/i.test(file.name) && file.size > 0
 
 export async function importBook(s: Access, file: File, signal: AbortSignal) {
   check(s, signal, true)

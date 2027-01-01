@@ -597,7 +597,7 @@ func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.
 		httpx.InternalError(w, err)
 		return
 	}
-	artifact.StreamBody(w, r)
+	httpx.StreamBody(w, r)
 	if err = transfer.Send(r.Context(), s.DB, r.Body); err != nil {
 		if errors.Is(err, collect.ErrStreamStore) {
 			httpx.Fail(w, 503, "文件暂未存入，请重试")

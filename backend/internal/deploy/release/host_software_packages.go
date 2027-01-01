@@ -50,7 +50,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 			httpx.Fail(w, 400, "请上传 gzip 或二进制格式的软件包")
 			return
 		}
-		artifact.StreamBody(w, r)
+		httpx.StreamBody(w, r)
 		staged, err := s.storage().Stage(ctx, o, r.Body)
 		if err != nil {
 			artifact.RespondError(w, err)

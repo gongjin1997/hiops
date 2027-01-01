@@ -126,7 +126,7 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 		}
 	}
 	digest := sha256.New()
-	digest.Write(u.file)
+	digest.Write(u.fileHash[:])
 	preview := json.NewEncoder(digest)
 	for i, outcome := range outcomes {
 		line := &result.Rows[i]

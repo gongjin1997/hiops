@@ -188,7 +188,7 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 		}
 	case http.MethodPut:
 		owner := artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: library.Purpose}
-		artifact.StreamBody(w, r)
+		httpx.StreamBody(w, r)
 		file, err := f.storage.Stage(r.Context(), owner, r.Body)
 		if err != nil {
 			artifact.RespondError(w, err)

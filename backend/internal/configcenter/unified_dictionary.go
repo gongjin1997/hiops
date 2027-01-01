@@ -73,7 +73,7 @@ type UnifiedDictionaryItem struct {
 
 // DictionaryWorkbookUpload describes the multipart field read by dictionarybook.Upload.
 type DictionaryWorkbookUpload struct {
-	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 文件，最大 16 MiB"`
+	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 工作簿，按导出表头导入"`
 }
 
 type DictionaryAPI struct{ envapi.API }
