@@ -19,6 +19,7 @@ it.each([
 
 it.each([
   ['apps/templates/groups', 'apps/templates'],
+  ['apps/templates/software', 'apps/templates'],
   ['apps/templates/components', 'apps/templates'],
   ['apps/workflows/schedules', 'apps/workflows'],
   ['assets/nodes/inspection', 'assets/nodes'],

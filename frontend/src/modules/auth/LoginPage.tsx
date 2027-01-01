@@ -5,7 +5,7 @@
 // - 首次改密与密码过期：用临时密码登录后 /me 返回须改密，前端只放行这一页；保存后服务端结束全部会话，回到登录页并提示。
 // 登录成功后按返回地址跳转（DESIGN.md「地址」，只接受同源白名单路径）。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useNavigate, useSearchParams } from '@/lib/router'
+import { useLocation, useNavigate, useSearchParams } from '@/lib/router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { Lock, ShieldCheck, User } from 'lucide-react'
@@ -82,6 +82,7 @@ function ssoErrorNotice(raw: string | null): NoticeState {
 
 export function LoginPage() {
   const [params] = useSearchParams()
+  const reauthenticate = useLocation().state?.reauthenticate === true
   const navigate = useNavigate()
   const qc = useQueryClient()
   const rawReturnTo = params.get('returnTo')
@@ -91,7 +92,11 @@ export function LoginPage() {
   const [step, setStep] = useState<Step>('login')
   const [username, setUsername] = useState('')
   const [expired, setExpired] = useState(false)
-  const [notice, setNotice] = useState<NoticeState>(() => ssoErrorNotice(ssoErrorParam))
+  const [notice, setNotice] = useState<NoticeState>(
+    () =>
+      ssoErrorNotice(ssoErrorParam) ??
+      (reauthenticate ? { type: 'warning', text: T.reauthenticate } : null),
+  )
   // 双因素第二步要连同登录名、密码一起提交；只放在内存里
   const secret = useRef({ password: '', ldap: false })
 
@@ -130,11 +135,11 @@ export function LoginPage() {
       setUsername(me.user.username)
       setExpired(!me.security.mustChangePassword && me.security.passwordExpired)
       setStep('password')
-    } else {
+    } else if (!reauthenticate) {
       qc.clear()
       navigate(returnTo, { replace: true })
     }
-  }, [session.data, navigate, qc, returnTo])
+  }, [session.data, navigate, qc, returnTo, reauthenticate])
 
   const afterLogin = (
     r: { username?: string; mustChangePassword?: boolean; passwordExpired?: boolean },

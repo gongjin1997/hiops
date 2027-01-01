@@ -465,6 +465,7 @@ export function planInvalidations(env: string, product: string, projectId?: stri
   return [
     ...manifestInvalidations(env),
     [env, 'delivery', 'site-plan', product],
+    [env, 'apps', 'foundations'],
     [env, 'delivery', 'param-history'],
     ...(projectId
       ? [deliveryKeys.project(env, projectId), deliveryKeys.prechecks(env, projectId)]

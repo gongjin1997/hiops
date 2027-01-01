@@ -187,7 +187,7 @@ func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.Operatio
 			return out, false
 		}
 		if w.Kind == "sendfile" {
-			err = deliveryError(err)
+			err = deliveryError(err, w.StageArtifact != nil)
 		}
 		// File-system errors can contain the private local installation root.
 		out.Message = "节点未完成作业"

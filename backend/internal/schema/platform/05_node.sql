@@ -19,6 +19,7 @@ CREATE TABLE node_agents (
  script_signing_key_rotate_sig text NOT NULL DEFAULT '',
  reported_version text,
  reported_revision text,
+ reported_stage_access text,
  poll_observed_at timestamptz
 );
 CREATE UNIQUE INDEX ON node_agents (environment_id, name);

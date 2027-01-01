@@ -10,6 +10,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -27,7 +28,7 @@ func (d deploymentRequest) canReuse(in dispatchInputs) bool {
 	ov := d.options
 	return d.command == "retry" && in.previous != nil && !in.previous.RequiresNewRun() &&
 		!ov.UseLatestParams && ov.OverallTimeoutSeconds == 0 && ov.BatchSize == nil && ov.MaxConcurrency == nil && ov.FailureTolerancePercent == nil &&
-		in.registrations.Matches(in.previousRegistrations) &&
+		in.stageRoot == in.previousStageRoot && in.registrations.Matches(in.previousRegistrations) &&
 		!slices.ContainsFunc(d.work, func(it PlanItem) bool { return it.ExecutionID == "" })
 }
 
@@ -172,6 +173,16 @@ func (s *Service) dispatch(ctx context.Context, p Project, d deploymentRequest) 
 	p.ParamSnapshotID = snap.ID
 	if err := in.lockDatabases(ctx, tx, p, d.work); err != nil {
 		return Project{}, err
+	}
+	// 预检、重试决策和制品下发使用同一个目录，环境修改不能在三者之间生效。
+	if slices.ContainsFunc(d.work, func(it PlanItem) bool { return it.TargetKind == "host" && !it.manualRemoval() }) {
+		err := tx.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1 AND deleted_at IS NULL FOR SHARE NOWAIT`, p.EnvID).Scan(&in.stageRoot)
+		if err != nil {
+			return Project{}, executionLockError(err)
+		}
+		if !agentproto.ValidStageRoot(in.stageRoot) {
+			return Project{}, &GateError{Status: http.StatusConflict, Message: "请先核对环境的制品暂存根目录"}
+		}
 	}
 	if issues := s.admissionPrechecksTx(ctx, tx, p, scope, snap.sourceDigest); len(issues) > 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: reason, Violations: issues}

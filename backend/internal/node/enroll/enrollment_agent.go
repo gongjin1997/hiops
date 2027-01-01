@@ -314,7 +314,7 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 
 func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment, node enrollmentNode) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET token_hash=$2,last_seen=clock_timestamp(),
- reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL WHERE id=$1`, node.id, record.credential); err != nil {
+ reported_version=NULL,reported_revision=NULL,reported_stage_access=NULL,poll_observed_at=NULL WHERE id=$1`, node.id, record.credential); err != nil {
 		return err
 	}
 	if err := host.Link(ctx, tx, record.binding.project, node.id); err != nil {

@@ -83,6 +83,7 @@ func Run(ctx context.Context, opts transport.Options) error {
 	localLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
 	var nextScriptSync time.Time
+	var stage stageProbe
 	idleRounds := 0
 	for {
 		select {
@@ -96,7 +97,11 @@ func Run(ctx context.Context, opts transport.Options) error {
 				log.Printf("hiops-agent: 资产上报失败: %v", err)
 			}
 		}
-		reply, err := a.Claim(ctx, operation.CollectionHeaders())
+		headers := operation.CollectionHeaders()
+		if report := stage.report(); report != "" {
+			headers.Set(agentproto.StageAccessHeader, report)
+		}
+		reply, err := a.Claim(ctx, headers)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -113,6 +118,7 @@ func Run(ctx context.Context, opts transport.Options) error {
 			}
 		} else {
 			failures = 0
+			stage.observe(reply.StageRoot)
 			idleRounds++
 			full := idleRounds%agentproto.FullPollEvery == 0
 			wants := func(kind string) bool { return full || slices.Contains(reply.Pending, kind) }

@@ -35,7 +35,8 @@ export const delivery = {
     abandonExpired: '工程状态或权限已变更，请重新核对后再放弃。',
     empty: '还没有交付工程',
     prepare: '准备基础环境',
-    firstProject: '用模板准备数据库、消息队列、Java 或 Kubernetes。环境已就绪时，直接新建工程。',
+    firstProject:
+      '安装基础软件或接入已有服务，复杂步骤可用部署模板编排。环境已就绪时，直接新建工程。',
     emptyDesc: '交付工程记录产品部署、升级、扩容、回滚和调测的进度与结果。',
     noMatch: '未找到匹配的工程',
   },
@@ -338,6 +339,7 @@ export const delivery = {
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',
+      artifact_stage: '制品暂存',
       port_check: '端口冲突',
       connectivity_db: '数据库连通',
       database_registration: '数据库登记',

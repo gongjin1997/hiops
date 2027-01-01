@@ -3,11 +3,13 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -15,11 +17,12 @@ import (
 )
 
 type dispatchInputs struct {
-	registrations         dbconn.Revisions
-	previousRegistrations json.RawMessage
-	versions              map[string]version.ProductVersion
-	chains                map[string][]SQLRollbackStep
-	previous              *execution.PreparedRetry
+	stageRoot, previousStageRoot string
+	registrations                dbconn.Revisions
+	previousRegistrations        json.RawMessage
+	versions                     map[string]version.ProductVersion
+	chains                       map[string][]SQLRollbackStep
+	previous                     *execution.PreparedRetry
 }
 
 // Resolve the same host, version and prior-attempt bindings for start and retry.
@@ -57,7 +60,7 @@ func (s *Service) prepareDispatch(ctx context.Context, p Project, items []PlanIt
 	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
 		return input, retryUncertain(p.ExecutionRunID)
 	}
-	targets, err := retryTargets(&run, p, items, input.versions, input.chains)
+	targets, err := input.retryTargets(&run, p, items)
 	if err != nil {
 		return input, err
 	}
@@ -75,7 +78,8 @@ func (s *Service) prepareDispatch(ctx context.Context, p Project, items []PlanIt
 // Match the exact script, SQL or rollout target and the staging targets of
 // the same host. A service can have multiple versions and many rolling
 // targets. A service name alone cannot identify the work to restart.
-func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[string]version.ProductVersion, chains map[string][]SQLRollbackStep) (map[string]bool, error) {
+func (in *dispatchInputs) retryTargets(run *execution.Run, p Project, items []PlanItem) (map[string]bool, error) {
+	versions, chains := in.versions, in.chains
 	receipts := indexPlanReceipts(run)
 	targets := make(map[string]bool, len(items))
 	checked := make(map[string]scriptBinding)
@@ -107,6 +111,12 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			if !binding.read(r.step, p, it, versions[it.ToVersionID]) {
 				return nil, retryUncertain(p.ExecutionRunID)
 			}
+			// 同一次执行的主机脚本共用一个根目录。目录变更后需为失败项重新下发制品。
+			root, found := strings.CutSuffix(binding.ArtifactDir, "/"+path.Join(p.Product, binding.Version, binding.ServiceName))
+			if !found || !agentproto.ValidStageRoot(root) || (in.previousStageRoot != "" && root != in.previousStageRoot) {
+				return nil, retryUncertain(p.ExecutionRunID)
+			}
+			in.previousStageRoot = root
 			checked[r.step.ID] = binding
 		}
 		if !binding.matches(it) {
@@ -160,6 +170,7 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 // used for frozen parameters and script registration.
 type scriptBinding struct {
 	ScriptTargets
+	ArtifactDir  string `json:"artifactDir"`
 	EnvID        string `json:"envId"`
 	ScriptName   string `json:"scriptName"`
 	ScriptType   string `json:"scriptType"`

@@ -116,7 +116,7 @@ it('空环境能准备设施或直接建工程，搜索无匹配只显示清除�
   expect(screen.queryByRole('link', { name: '准备基础环境' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
   const prepare = await screen.findByRole('link', { name: '准备基础环境' })
-  expect(prepare.getAttribute('href')).toBe('/console/env/lab/apps/templates')
+  expect(prepare.getAttribute('href')).toBe('/console/env/lab/apps/templates/software')
   expect(screen.getByRole('link', { name: '新建工程' }).getAttribute('href')).toBe(
     '/console/env/lab/delivery/projects/new',
   )

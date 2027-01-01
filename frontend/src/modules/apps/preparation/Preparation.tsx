@@ -29,10 +29,14 @@ export function Preparation(props: Props) {
   )
 }
 
-function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: () => void }) {
+// 安装和就绪脚本共用同一份登记快照。生成模板可发布到环境，基础软件只选择实例输出。
+export function useScriptPair(
+  env: string,
+  canPublish: boolean,
+  outputs?: { label: string; help: string },
+) {
   const scripts = useRegisteredScripts(env)
   const canRegister = useScriptRegistration(env)
-  const [target, setTarget] = useState<Target>('db')
   const [install, setInstall] = useState<ScriptSummary>()
   const [check, setCheck] = useState<ScriptSummary>()
   const [account, setAccount] = useState('')
@@ -85,6 +89,66 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
     install && check && !setup.error && !checkError
       ? inputs(install, check, canPublish ? published : [])
       : []
+  const form = (
+    <>
+      {' '}
+      {field(L.install, install, setInstall, setup.error)}
+      {field(L.check, check, setCheck, checkError)}
+      {needsAccount && (
+        <Field label={L.account} required>
+          <AccountSelect
+            env={env}
+            label={L.account}
+            value={account || undefined}
+            onChange={(v) => setAccount(v ?? '')}
+          />
+        </Field>
+      )}
+      {keys.length > 0 && (
+        <Field label={L.params}>
+          <div className="[overflow-wrap:anywhere]">
+            {keys
+              .map(({ key, required }) => (required ? '* ' + key : key))
+              .join(msg.common.listSep)}
+          </div>
+        </Field>
+      )}
+      {keys.length > 0 &&
+        ready.fields.length > 0 &&
+        (canPublish ? (
+          <Field
+            label={outputs?.label ?? L.publish}
+            help={outputs?.help ?? L.outputs}
+            required={!!outputs}
+          >
+            <CheckboxGroup
+              options={ready.fields.map(({ name }) => ({ value: name, label: name }))}
+              value={published}
+              onChange={(ids) => setPublished(ids.map(String))}
+            />
+          </Field>
+        ) : (
+          <Notice>{L.cannotPublish}</Notice>
+        ))}
+    </>
+  )
+  return {
+    install,
+    check,
+    account,
+    published,
+    form,
+    valid: !!valid,
+    missing: empty && !canRegister,
+  }
+}
+
+function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: () => void }) {
+  const [target, setTarget] = useState<Target>('db')
+  const { install, check, account, published, form, valid, missing } = useScriptPair(
+    env,
+    canPublish,
+  )
   return (
     <FormModal
       open
@@ -98,7 +162,7 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
         onClose()
       }}
     >
-      {empty && !canRegister ? (
+      {missing ? (
         <HostActionNotice env={env} body={L.empty} />
       ) : (
         <div className="flex flex-col gap-4">
@@ -115,40 +179,7 @@ function DraftForm({ env, canPublish, onClose, onCreate }: Props & { onClose: ()
               onChange={setTarget}
             />
           </Field>
-          {field(L.install, install, setInstall, setup.error)}
-          {field(L.check, check, setCheck, checkError)}
-          {needsAccount && (
-            <Field label={L.account} required>
-              <AccountSelect
-                env={env}
-                label={L.account}
-                value={account || undefined}
-                onChange={(v) => setAccount(v ?? '')}
-              />
-            </Field>
-          )}
-          {keys.length > 0 && (
-            <Field label={L.params}>
-              <div className="[overflow-wrap:anywhere]">
-                {keys
-                  .map(({ key, required }) => (required ? '* ' + key : key))
-                  .join(msg.common.listSep)}
-              </div>
-            </Field>
-          )}
-          {keys.length > 0 &&
-            ready.fields.length > 0 &&
-            (canPublish ? (
-              <Field label={L.publish} help={L.outputs}>
-                <CheckboxGroup
-                  options={ready.fields.map(({ name }) => ({ value: name, label: name }))}
-                  value={published}
-                  onChange={(ids) => setPublished(ids.map(String))}
-                />
-              </Field>
-            ) : (
-              <Notice>{L.cannotPublish}</Notice>
-            ))}
+          {form}
         </div>
       )}
     </FormModal>

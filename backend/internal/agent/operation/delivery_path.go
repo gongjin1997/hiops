@@ -99,13 +99,20 @@ func openDeliveryDir(parent *os.Root, part string) (*os.Root, error) {
 	return child, nil
 }
 
-func deliveryError(err error) error {
+func deliveryError(err error, artifact bool) error {
+	if artifact && errors.Is(err, syscall.ENOTDIR) {
+		return basicFileError("制品暂存路径中有同名文件，请核对环境的制品暂存根目录及下级目录")
+	}
 	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
 		name := strconv.Itoa(os.Geteuid())
 		if u, e := user.LookupId(name); e == nil {
 			name = u.Username
 		}
-		return basicFileError("节点程序账号 " + name + " 没有写权限")
+		message := "节点程序账号 " + name + " 没有写权限"
+		if artifact {
+			message += "，请核对环境的制品暂存根目录及下级目录"
+		}
+		return basicFileError(message)
 	}
 	return err
 }

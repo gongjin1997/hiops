@@ -27,6 +27,7 @@ export const sectionGroups = {
   ],
   'apps.templates': [
     { key: 'templates', path: 'apps/templates', label: labels.templates },
+    { key: 'software', path: 'apps/templates/software', label: labels.software },
     { key: 'groups', path: 'apps/templates/groups', label: labels.groups },
     { key: 'components', path: 'apps/templates/components', label: labels.components },
   ],

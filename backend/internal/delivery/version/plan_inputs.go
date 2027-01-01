@@ -50,12 +50,12 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 		return SitePlanVersion{}, err
 	}
 	services, err := store.Rows(ctx, tx, func(row *sql.Rows, s *ServiceSpec) error {
-		if err := row.Scan(&s.Name, &s.Tier, &s.DeployMode, &s.DefaultReplicas, jsonField{&s.DefaultSpec}, &s.Connection, &s.SQLFile, &s.ContainerManifest); err != nil {
+		if err := row.Scan(&s.Name, &s.Tier, &s.DeployMode, &s.DefaultReplicas, jsonField{&s.DefaultSpec}, &s.Connection, &s.SQLFile, &s.ContainerManifest, pq.Array(&s.ArtifactRefs)); err != nil {
 			return err
 		}
 		plan.Modes[s.Name] = s.DeployMode
 		return nil
-	}, `SELECT service_name,tier,deploy_mode,default_replicas,default_spec,connection_name,sql_file,container_manifest
+	}, `SELECT service_name,tier,deploy_mode,default_replicas,default_spec,connection_name,sql_file,container_manifest,artifact_refs
  FROM delivery_version_services WHERE version_id=$1 ORDER BY position,service_name`, id)
 	if err != nil {
 		return SitePlanVersion{}, err

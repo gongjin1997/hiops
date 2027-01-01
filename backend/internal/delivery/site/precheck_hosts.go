@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/store"
 
@@ -42,6 +43,7 @@ func LockedHostConflict(ctx context.Context, tx *sql.Tx, envID, product, runID s
 
 type precheckNode struct {
 	id, address                   string
+	stageBlocked, stageWritable   bool
 	disabled, retired, registered bool
 	responding                    bool
 }
@@ -124,14 +126,24 @@ func portConflicts(ctx context.Context, tx *sql.Tx, env, product string, targets
 // Keep all candidates in the same order for the check and its input digest.
 type precheckHosts struct {
 	names       []string
+	stageRoot   string
+	artifacts   map[string][]string
 	services    map[string][]string
 	nodes       map[string][]precheckNode
 	maintenance map[string]bool
 	conflicts   []hostConflict
 }
 
-func readPrecheckHosts(ctx context.Context, q siteQueryer, envID, product string, targets map[string]DeploymentTarget) (precheckHosts, error) {
-	h := precheckHosts{services: map[string][]string{}, nodes: map[string][]precheckNode{}}
+func readPrecheckHosts(ctx context.Context, q siteQueryer, envID, product string, plan precheckPlan) (precheckHosts, error) {
+	h := precheckHosts{services: map[string][]string{}, nodes: map[string][]precheckNode{}, artifacts: map[string][]string{}}
+	targets := plan.targets
+	for _, svc := range plan.services {
+		if len(svc.ArtifactRefs) > 0 {
+			for _, host := range targets[svc.Name].Hosts {
+				h.artifacts[host] = append(h.artifacts[host], svc.Name)
+			}
+		}
+	}
 	var hosts, names pq.StringArray
 	for _, name := range slices.Sorted(maps.Keys(targets)) {
 		for _, host := range targets[name].Hosts {
@@ -147,14 +159,20 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID, product string
 	err := store.EachRow(ctx, q, func(rows *sql.Rows) error {
 		var name string
 		var n precheckNode
-		if err := rows.Scan(&name, &n.id, &n.address, &n.disabled, &n.retired, &n.registered, &n.responding); err != nil {
+		var stage string
+		if err := rows.Scan(&name, &n.id, &n.address, &n.disabled, &n.retired, &n.registered, &n.responding, &h.stageRoot, &stage); err != nil {
 			return err
+		}
+		if len(h.artifacts[name]) > 0 {
+			n.stageBlocked = stage == agentproto.StageAccess(h.stageRoot, false)
+			n.stageWritable = stage == agentproto.StageAccess(h.stageRoot, true)
 		}
 		h.nodes[name] = append(h.nodes[name], n)
 		return nil
 	}, `SELECT n.name,n.id,coalesce(n.address,''),
- n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
- FROM node_agents n WHERE n.environment_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
+ n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`,
+ e.stage_root,coalesce(n.reported_stage_access,'')
+ FROM node_agents n JOIN env_environments e ON e.id=n.environment_id WHERE n.environment_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
 	if err != nil {
 		return h, err
 	}
@@ -172,8 +190,8 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID, product string
 
 // Only a report needs lifecycle advisories. Read them and the identities
 // together, without invalidating gates when maintenance starts or ends.
-func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID, product string, targets map[string]DeploymentTarget) (precheckHosts, error) {
-	h, err := readPrecheckHosts(ctx, tx, envID, product, targets)
+func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID, product string, plan precheckPlan) (precheckHosts, error) {
+	h, err := readPrecheckHosts(ctx, tx, envID, product, plan)
 	if err != nil {
 		return h, err
 	}
@@ -240,6 +258,18 @@ func (h precheckHosts) check(addItem func(category, host, service, name, status,
 			addItem("node_online", host, label, "主机接入与在线检查", PrecheckPassed,
 				fmt.Sprintf("hiops-agent 在线（地址 %s）", node.address),
 				map[string]any{"nodeId": node.id, "address": node.address, "channel": "agent"})
+			if services := h.artifacts[host]; len(services) > 0 {
+				status, text := PrecheckWarning, "节点尚未核对当前制品暂存根目录。请核对节点程序账号的写入权限，稍后重新预检"
+				switch {
+				case !agentproto.ValidStageRoot(h.stageRoot):
+					status, text = PrecheckFailed, "当前环境的制品暂存根目录无效，请在环境管理中设置可写的绝对路径"
+				case node.stageBlocked:
+					status, text = PrecheckFailed, "节点程序账号无法写入制品暂存根目录。请核对目录权限，或在环境管理中选用可写目录，等节点更新后重新预检"
+				case node.stageWritable:
+					status, text = PrecheckPassed, "节点程序账号可以写入或创建制品暂存根目录"
+				}
+				addItem("artifact_stage", host, strings.Join(services, ","), "制品暂存目录检查", status, text, nil)
+			}
 		}
 	}
 }

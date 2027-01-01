@@ -149,7 +149,7 @@ export function SearchPalette({
       }
     }
     const actions = env
-      ? shortcuts.flatMap(({ parent, label, path, required }) => {
+      ? shortcuts.flatMap(({ parent, label, path, required, keywords }) => {
           const page = pages.find((p) => p.item?.key === parent)
           if (!page || !required.every((p) => permissions.has(p))) return []
           const Icon = page.group.icon
@@ -157,6 +157,7 @@ export function SearchPalette({
             {
               label,
               create: required.length > 0,
+              keywords,
               row: {
                 key: 'action:' + path,
                 to: envHref(env, path),
@@ -204,9 +205,11 @@ export function SearchPalette({
     const lower = kw.toLowerCase()
     const keyword = compactKeyword(kw)
     const hits: { rank: number; row: Row }[] = []
-    for (const { row, label } of actions) {
+    for (const { row, label, keywords } of actions) {
       if (label.includes(lower))
         hits.push({ rank: label === lower ? 0 : label.startsWith(lower) ? 1 : 2, row })
+      else if (keyword && keywords?.some((k) => compactKeyword(k).includes(keyword)))
+        hits.push({ rank: 4, row })
     }
     for (const p of pages) {
       const name = p.label.toLowerCase()

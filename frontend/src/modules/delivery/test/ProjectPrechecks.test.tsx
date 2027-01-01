@@ -569,6 +569,26 @@ describe('预检的独立状态和豁免', () => {
     expect(b.queryByText('通过记录0')).toBeNull()
   })
 
+  it('主机制品暂存目录不可写时展示原因和重新检查入口，不给豁免', async () => {
+    const data = project()
+    const blocked = failure('artifact_stage', {
+      waivable: false,
+      targetHost: 'erp-02',
+      serviceName: 'cfg-core',
+      message: '节点程序账号无法写入制品暂存根目录',
+    })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, [blocked])))
+    mount(data)
+    const b = panel(/1\.1/)
+    expect(await b.findByText('制品暂存')).toBeTruthy()
+    expect(b.getByText('节点程序账号无法写入制品暂存根目录')).toBeTruthy()
+    expect(b.queryByRole('button', { name: '豁免' })).toBeNull()
+    expect(b.getByRole('button', { name: '重新检查' })).toBeTruthy()
+    expect(panel(/1\.0/).queryByText('制品暂存')).toBeNull()
+  })
+
   it('维护提醒只出现在对应版本，显示目标主机并保留重新检查入口，不要求豁免', async () => {
     const data = project()
     const warning = failure('node_maintenance', {

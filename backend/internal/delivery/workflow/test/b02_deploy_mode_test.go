@@ -302,7 +302,12 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		t.Fatal(err)
 	}
 	planExec(t, h.DB, changeRoot, h.EnvID, "")
-	h.API(http.MethodPost, start, map[string]any{}, http.StatusConflict, nil)
+	// 目录是预检输入。目录变化会先令旧报告失效，不再等到创建执行步骤时才发现。
+	var stale workflowGateResponse
+	h.API(http.MethodPost, start, map[string]any{}, http.StatusUnprocessableEntity, &stale)
+	if stale.Error.Code != "precheck_stale" {
+		t.Fatalf("changed stage root did not invalidate precheck: %+v", stale)
+	}
 	planExec(t, h.DB, changeRoot, h.EnvID, root)
 
 	h.API(http.MethodPost, start, map[string]any{}, http.StatusAccepted, nil)

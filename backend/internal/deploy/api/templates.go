@@ -122,6 +122,10 @@ func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
 	if t, ok := s.template(w, r); ok {
+		if t.Foundation {
+			writeFailure(w, r, sql.ErrNoRows)
+			return
+		}
 		httpx.WriteJSON(w, 200, TemplateArchive{FormatVersion: exportFormat, Template: DeployTemplateCreateRequest{
 			Name: t.Name, Version: t.Version, Description: t.Description, Parameters: t.Parameters, Steps: t.Steps,
 		}})
@@ -223,6 +227,10 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	source, ok := requestedTemplate(w, r, scope.db, scope.env, "")
 	if !ok {
+		return
+	}
+	if source.Foundation {
+		writeFailure(w, r, sql.ErrNoRows)
 		return
 	}
 	var in DeployTemplateSaveAsRequest
@@ -439,7 +447,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
- `+store.PersonName("v.updated_by")+`,v.updated_at,v.version=t.current_version`+templateSource+`
+ `+store.PersonName("v.updated_by")+`,v.updated_at,v.version=t.current_version`+templateSource+ordinaryTemplate+`
  WHERE t.id=$2 AND v.live ORDER BY v.created_at,v.seq`, scope.env, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -494,7 +502,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	defer tx.Rollback()
 	var name, savedRevision string
 	var current bool
-	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.version=t.current_version`+templateSource+`
+	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.version=t.current_version`+templateSource+ordinaryTemplate+`
  WHERE t.id=$2 AND v.version=$3 AND v.live`, scope.env, id, version).Scan(&name, &savedRevision, &current)
 	if err != nil {
 		writeFailure(w, r, err)

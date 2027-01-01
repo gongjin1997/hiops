@@ -9,6 +9,7 @@ import (
 	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
+	"hiops/internal/deploy/foundation"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -21,6 +22,8 @@ func init() {
 		Name:    "deploy_api_v1",
 		Schemas: map[string]any{"DeployStackCreateRequest": stackparams.CreateSchema()},
 		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{environment}/deploy/foundations":             {SuccessStatus: "201", Description: "启用内置软件需要脚本登记权限。新增软件选择本环境内已登记的安装与检查脚本。"},
+			"POST /environments/{environment}/deploy/foundations/instances":   {SuccessStatus: "202", Description: "安装含就绪检查。接入已有、重新检查仅执行检查脚本，复核须携带最新堆栈编号。"},
 			"POST " + stackparams.Route:                                       {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
 			"POST /environments/{environment}/deploy/templates":               {SuccessStatus: "201"},
 			"POST /environments/{environment}/deploy/templates/{id}/versions": {SuccessStatus: "201"},
@@ -83,6 +86,12 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	base := "/environments/{environment}/deploy"
+
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/foundations", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployFoundations", Summary: "查询基础软件、环境方案和实例检查结果", Response: foundation.FoundationCatalog{}}, s.handleFoundations)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/foundations", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "setupDeployFoundation", Summary: "启用内置基础软件或新增软件方案", Request: foundation.FoundationSetup{}, Response: foundation.FoundationPlan{}}, s.handleSetupFoundation)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/foundations/instances", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "startDeployFoundation", Summary: "安装、接入或重新检查基础软件", Request: foundation.FoundationStart{}, Response: StackRecord{}}, s.handleStartFoundation)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/foundations/instances/{stackId}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "archiveDeployFoundationInstance", Summary: "按最近堆栈移出实例登记，保留服务和部署记录", Response: FoundationRemoval{}}, s.handleArchiveFoundation)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/foundations/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "archiveDeployFoundation", Summary: "移出不再使用的基础软件方案", Response: FoundationRemoval{}}, s.handleArchiveFoundation)
 
 	// Capability-driven step library (returns registered execution.StepExecutor descriptors!)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/step-types", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStepTypes", Summary: "按已注册执行器返回可用步骤类型", Response: DeployStepTypeList{}}, s.handleStepTypes)

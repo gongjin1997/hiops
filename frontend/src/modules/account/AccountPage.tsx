@@ -7,12 +7,12 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
 import { PasswordRules, passwordValid } from '@/domain/Password/PasswordRules'
-import { authApi, useMe } from '@/lib/auth'
+import { authApi, redirectToLogin, useMe } from '@/lib/auth'
 import { formatTime } from '@/lib/format'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments, type Environment } from '@/lib/env'
 import { useAction, errorText } from '@/lib/query/action'
-import { broadcastAuthzSync, resetLastPermVersion } from '@/lib/request/client'
+import { broadcastAuthzSync } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { labelOf } from '@/lib/status'
 import { deviceName } from '@/lib/format/device'
@@ -183,10 +183,8 @@ function PasswordBlock({ username }: { username: string }) {
       fieldMap: { new: 'next' },
       errorToast: false,
       onSuccess: () => {
-        resetLastPermVersion()
-        qc.clear()
         broadcastAuthzSync('authz-changed')
-        navigate('/login', { replace: true })
+        redirectToLogin(qc, navigate)
       },
       success: T.passwordChanged,
     },

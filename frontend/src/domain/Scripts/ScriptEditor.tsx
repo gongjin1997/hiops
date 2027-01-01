@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { CodeEditor } from '@/domain/Code/Code'
-import { authKeys, loginUrl, type Navigation } from '@/lib/auth'
+import { authKeys, redirectToLogin, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import type { ScriptSummary } from '@/api/schema'
 import type { Choice } from '@/domain/AccountSelect/candidates'
@@ -164,7 +164,7 @@ function Editor({
     } catch (e) {
       if (signal.aborted || !allowed()) return
       if (isApiError(e) && e.status === 401) {
-        void navigate(loginUrl(location.pathname + location.search), { replace: true })
+        redirectToLogin(client, navigate, location.pathname + location.search)
       } else if (isApiError(e) && initial && e.status === 409) {
         setConflict(true)
         refreshRegistry()

@@ -1,0 +1,10 @@
+[
+  {
+    "key": "JAVA_HOME",
+    "scope": "service",
+    "service": "register",
+    "type": "string",
+    "required": true,
+    "description": "本机 Java 8 目录，本次注册中心演练 5 分钟后自动结束。"
+  }
+]

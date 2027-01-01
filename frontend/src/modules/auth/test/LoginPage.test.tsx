@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
-import { MemoryRouter, Route, Routes } from '@/lib/router'
+import { type InitialEntry, MemoryRouter, Route, Routes } from '@/lib/router'
 import { msg } from '@/i18n'
 import { LoginPage } from '../LoginPage'
 import { StageStatic } from '../stage/LoginStage'
@@ -11,7 +11,7 @@ import { StageStatic } from '../stage/LoginStage'
 type FetchHandler = (path: string, init?: RequestInit) => Promise<Response> | Response
 
 /** wide：是否按宽屏（≥ 1024）渲染。宽屏左栏放 SVG 动画。 */
-function mount(wide = false, handler?: FetchHandler, initialEntry = '/login') {
+function mount(wide = false, handler?: FetchHandler, initialEntry: InitialEntry = '/login') {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: wide && query.includes('min-width'),
     media: query,
@@ -74,6 +74,37 @@ it('窄屏（不到 1024）不渲染左侧动画', async () => {
   mount()
   await screen.findByLabelText('登录名')
   expect(screen.queryByRole('complementary')).toBeNull()
+})
+
+it('业务请求 401 后即使会话查询仍有用户，也等重新登录成功才返回，直接访问登录页不受影响', async () => {
+  const user = { id: 'u1', username: 'demo', name: '示例', isAdmin: false }
+  let submissions = 0
+  const respond: FetchHandler = (path) => {
+    const url = new URL(path, 'http://localhost')
+    if (url.pathname.endsWith('/bootstrap') || url.pathname.endsWith('/me')) {
+      return Response.json({ user })
+    }
+    if (url.pathname.endsWith('/sso/providers')) return Response.json({ enabled: false })
+    if (url.pathname.endsWith('/login')) {
+      submissions++
+      return Response.json(user)
+    }
+    return Response.json({}, { status: 404 })
+  }
+  const entry = { pathname: '/login', search: '?returnTo=%2Faccount%2Ftokens' }
+  mount(false, respond, entry)
+  expect(await screen.findByTestId('dest-tokens')).toBeTruthy()
+  cleanup()
+  mount(false, respond, { ...entry, state: { reauthenticate: true } })
+  expect(await screen.findByText(msg.auth.reauthenticate)).toBeTruthy()
+  const username = screen.getByLabelText(msg.auth.username)
+  expect(screen.queryByTestId('dest-tokens')).toBeNull()
+  expect(submissions).toBe(0)
+  fireEvent.change(username, { target: { value: 'demo' } })
+  fireEvent.change(screen.getByLabelText(msg.auth.password), { target: { value: 'sample' } })
+  fireEvent.click(screen.getByRole('button', { name: /^登\s*录$/ }))
+  expect(await screen.findByTestId('dest-tokens')).toBeTruthy()
+  expect(submissions).toBe(1)
 })
 
 it('宽屏左栏放 SVG 动画，右栏登录可操作', async () => {

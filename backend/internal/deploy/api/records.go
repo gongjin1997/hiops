@@ -15,6 +15,7 @@ import (
 // DeploymentRecord 只投影已有的堆栈或安装任务。编号与来源一起标识记录，
 // 不建立第二份状态，也不把软件的应用名当成交付服务名。
 type DeploymentRecord struct {
+	FoundationState string    `json:"foundationState,omitempty" enum:"current,history" label:"基础软件当前检查或历史记录"`
 	ID              string    `json:"id" label:"记录编号"`
 	EnvID           string    `json:"envId" label:"所属环境"`
 	Kind            string    `json:"kind" label:"部署来源" enum:"template,run-group,release" required:"true"`
@@ -96,7 +97,7 @@ func (s *Service) listDeployments(w http.ResponseWriter, r *http.Request) {
 		var started sql.NullTime
 		v.EnvID = scope.env
 		err := row.Scan(&v.ID, &v.Kind, &v.Name, &v.ServiceName, &v.Application, &v.SourceID, &v.SourceName, &v.SourceVersion, &v.SourceRevision,
-			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.NodeCount, &v.CanRetry, &v.CanRollback)
+			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.FoundationState, &v.NodeCount, &v.CanRetry, &v.CanRollback)
 		if started.Valid {
 			v.StartedAt = wireTime(started.Time)
 		}
@@ -125,7 +126,7 @@ var recordsSQL = `WITH page AS MATERIALIZED (
  CASE WHEN d.run_group_id='' THEN d.template_name ELSE coalesce(g.name,'') END AS source_name,
  d.template_version||d.run_group_version AS source_version,d.template_revision,
  jsonb_array_length(d.members),'' AS operation,'' AS config_version_id,coalesce(r.id,'') AS run_id,
- coalesce(r.status,'unavailable') AS status,` + store.PersonName("d.created_by") + ` AS created_by,d.created_at,r.started_at,d.seq` + stackSource + `
+ coalesce(r.status,'unavailable') AS status,` + store.PersonName("d.created_by") + ` AS created_by,d.created_at,r.started_at,d.seq,` + foundationState + ` AS foundation_state` + stackSource + `
  WHERE d.environment_id=$1 AND $2<>'release' AND $5='' AND ($2='' OR ($2='run-group')=(d.run_group_id<>''))
  AND ($3='' OR coalesce(r.status,'unavailable')=$3)
  AND ($4='' OR strpos(lower(concat_ws(' ',d.name,d.service_name,d.template_name,g.name)),lower($4))>0)
@@ -134,7 +135,7 @@ var recordsSQL = `WITH page AS MATERIALIZED (
  ORDER BY d.created_at DESC,d.seq DESC,d.id DESC LIMIT $10)
  UNION ALL
  (SELECT p.id,'release',p.name,'',p.application,p.artifact_id,p.artifact_name,p.artifact_version,'',
- 0,p.operation,p.config_version_id,'',p.status,` + store.PersonName("p.requested_by") + `,p.created_at,p.started_at,0::bigint
+ 0,p.operation,p.config_version_id,'',p.status,` + store.PersonName("p.requested_by") + `,p.created_at,p.started_at,0::bigint,''
  FROM release_activity p WHERE p.environment_id=$1 AND $2 IN ('','release') AND $6=''
  AND ($3='' OR p.status=$3) AND ($5='' OR p.application=$5)
  AND ($4='' OR strpos(lower(concat_ws(' ',p.name,p.application,p.artifact_name)),lower($4))>0)
@@ -145,7 +146,7 @@ var recordsSQL = `WITH page AS MATERIALIZED (
 SELECT page.*,
  coalesce(choice.total,0),
  CASE WHEN kind='release' THEN coalesce(choice.retry,false)
- WHEN status IN ` + retryableStates + `
+ WHEN foundation_state<>'history' AND status IN ` + retryableStates + `
  THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=page.run_id AND x.status IN ` + retryableStates + `)
  AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=page.run_id AND x.status IN ('unconfirmed','manual_intervention'))
  ELSE false END,coalesce(choice.rollback,false)

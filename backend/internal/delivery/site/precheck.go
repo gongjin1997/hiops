@@ -84,7 +84,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if problems, _ := validateParamValues(plan.definitions, plan.params, nil); len(problems) > 0 {
+	problems, _ := validateParamValues(plan.definitions, plan.params, nil)
+	problems = append(problems, plan.localIssues...)
+	if len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
 			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
@@ -423,7 +425,7 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
 		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
 	}
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services}, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, serviceNames: services})
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, PrecheckScope{Services: services}, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, local: inputs.local, serviceNames: services})
 	return len(problems) == 0, digest, issues
 }
 
@@ -473,7 +475,7 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "precheck_stale",
-			Message: "预检后部署规划或参数有变化，请重新预检",
+			Message: "预检后部署规划、参数或目标环境有变化，请重新预检",
 		}}
 	}
 	if !run.GateSatisfied {

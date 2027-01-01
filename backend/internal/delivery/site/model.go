@@ -71,13 +71,17 @@ type ParamValueInput struct {
 
 // ParamValueView is returned in API responses; sensitive values are writeOnly (redacted!).
 type ParamValueView struct {
-	Key       string    `json:"key"`
-	Scope     string    `json:"scope" enum:"environment,service"`
-	Service   string    `json:"service,omitempty"`
-	Value     string    `json:"value,omitempty"` // omitted when Sensitive=true
-	Sensitive bool      `json:"sensitive"`
-	HasValue  bool      `json:"hasValue"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	foundationNodeChanged bool
+	FoundationStackID     string    `json:"foundationStackId,omitempty" label:"采用基础软件时的检查记录"`
+	FoundationHost        string    `json:"foundationHost,omitempty" label:"仅限同机使用的节点"`
+	FoundationName        string    `json:"foundationName,omitempty" label:"参数来自的实例"`
+	Key                   string    `json:"key"`
+	Scope                 string    `json:"scope" enum:"environment,service"`
+	Service               string    `json:"service,omitempty"`
+	Value                 string    `json:"value,omitempty"` // omitted when Sensitive=true
+	Sensitive             bool      `json:"sensitive"`
+	HasValue              bool      `json:"hasValue"`
+	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
 }
 
 // ParameterSnapshotView 以最近一次快照标识工程，明细按实际下发的快照区分。敏感值不解密。
@@ -100,7 +104,8 @@ type SitePlanView struct {
 	Parameters       []ParamValueView          `json:"parameters"`
 	ValidationErrors []string                  `json:"validationErrors,omitempty"`
 	// 配置中心只为未绑定的参数提供预填建议。
-	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
+	Suggestions []ParamSuggestion      `json:"suggestions,omitempty"`
+	Foundations []FoundationSuggestion `json:"foundations,omitempty" label:"可按实例整体采用的连接参数"`
 	// 参数或规格改过、还没重新部署的服务，只有查询时返回。
 	Outdated []OutdatedService `json:"outdated,omitempty"`
 }
@@ -116,6 +121,7 @@ type ParamSuggestion struct {
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
 type SavePlanRequest struct {
+	Foundation *FoundationChoice `json:"foundation,omitempty" label:"采用已核对实例，不能和其他修改同时提交"`
 	Databases  []DatabaseChoice  `json:"databases,omitempty" label:"为产品选择现场数据库"`
 	ProjectID  string            `json:"projectId,omitempty" label:"限定服务范围的工程" maxLength:"128"`
 	Product    string            `json:"product" label:"产品名称" maxLength:"128"`

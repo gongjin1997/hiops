@@ -1,7 +1,8 @@
 // 会话、权限与导航（DESIGN.md「权限在界面上的表现」「导航」）。可见性只来自服务端的 /me/navigation 与 /me/permissions，前端不自己推断。
-import { useQuery } from '@tanstack/react-query'
+import { type QueryClient, useQuery } from '@tanstack/react-query'
+import type { NavigateFunction } from '@/lib/router'
 import { siteTimezone } from '@/lib/format/calendar'
-import { api, enc } from '@/lib/request/client'
+import { api, enc, resetLastPermVersion } from '@/lib/request/client'
 
 export interface Actor {
   id: string
@@ -142,3 +143,14 @@ export function safeReturnTo(raw: string | null | undefined): string {
 
 export const loginUrl = (returnTo?: string): string =>
   returnTo ? `/login?returnTo=${enc(returnTo)}` : '/login'
+
+// clear 同步取消旧查询。延迟清理可能取消登录页刚发出的会话查询，导致表单一直加载。
+export function redirectToLogin(client: QueryClient, navigate: NavigateFunction, returnTo?: string) {
+  resetLastPermVersion()
+  client.clear()
+  void navigate(loginUrl(returnTo), {
+    replace: true,
+    // 业务请求返回 401 时即使仍能查到用户，也要等待重新登录。
+    state: returnTo ? { reauthenticate: true } : null,
+  })
+}

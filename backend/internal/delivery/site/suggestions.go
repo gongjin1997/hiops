@@ -11,7 +11,7 @@ import (
 	"hiops/internal/store"
 )
 
-var errSuggestionChanged = errors.New("配置来源或工程参数已变化，请刷新后重新核对")
+var errSuggestionChanged = errors.New("配置来源、基础软件或工程参数已变化，请刷新后重新核对")
 
 // 只向未保存的参数提供建议。可选来源不可用时，仍然允许手填和保存。
 func (s *Service) environmentParamSuggestions(ctx context.Context, envID string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {

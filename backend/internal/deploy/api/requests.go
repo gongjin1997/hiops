@@ -59,6 +59,7 @@ type DeployRunGroupCreateRequest struct {
 
 // TemplateRecord is one version of a deployment template.
 type TemplateRecord struct {
+	Foundation  bool                     `json:"foundation,omitempty" label:"基础软件方案的只读修订"`
 	ID          string                   `json:"id"`
 	Revision    string                   `json:"revision"`
 	Name        string                   `json:"name"`
@@ -93,6 +94,7 @@ type RunGroupRecord struct {
 
 // StackInfo 记录堆栈的模板或组合模板与执行状态。
 type StackInfo struct {
+	FoundationState  string `json:"foundationState,omitempty" enum:"current,history" label:"基础软件当前检查或历史记录"`
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	TemplateID       string `json:"templateId,omitempty"`

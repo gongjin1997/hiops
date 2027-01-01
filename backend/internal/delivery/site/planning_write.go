@@ -13,8 +13,8 @@ import (
 )
 
 type planWrite struct {
-	envID, product, actorID string
-	history                 []ParamHistoryItem
+	envID, product, actorID, source string
+	history                         []ParamHistoryItem
 }
 
 func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID string, req SavePlanRequest, pv *version.SitePlanVersion, actorID, actorName string) error {
@@ -27,6 +27,9 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 		return err
 	}
 	w := planWrite{envID: envID, product: req.Product, actorID: actorID, history: make([]ParamHistoryItem, 0, len(req.Bindings)+len(req.Parameters))}
+	if req.Foundation != nil {
+		w.source = req.Foundation.StackID
+	}
 	if len(req.Databases) != 0 {
 		if err := w.writeDatabases(ctx, tx, req.Databases); err != nil {
 			return err
@@ -108,7 +111,8 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, bindings []
 }
 
 type planParamRow struct {
-	ID string `json:"id"`
+	Source string `json:"source,omitempty"`
+	ID     string `json:"id"`
 	ParamValueInput
 }
 
@@ -142,7 +146,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 	for _, p := range inputs {
 		lookup := paramLookupKey(p.Scope, p.Service, p.Key)
 		old, exists := prior[lookup]
-		if p.ConfigSource != nil && exists {
+		if p.ConfigSource != nil && exists || w.source != "" && (exists || protected[lookup]) {
 			return errSuggestionChanged
 		}
 		p.Sensitive = p.Sensitive || old.Sensitive || protected[lookup]
@@ -160,7 +164,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 				return fmt.Errorf("加密密文参数 %s 失败: %w", p.Key, err)
 			}
 		}
-		row := planParamRow{ID: old.ID, ParamValueInput: p}
+		row := planParamRow{ID: old.ID, ParamValueInput: p, Source: w.source}
 		action := "update"
 		if !exists {
 			row.ID = store.UID()
@@ -176,11 +180,13 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 		return nil
 	}
 	return w.execBatch(ctx, tx, `INSERT INTO delivery_site_param_values AS t(
- id,environment_id,product,scope,service_name,param_key,value_text,sensitive,updated_by,updated_at)
- SELECT id,$2,$3,scope,coalesce(service,''),key,coalesce(value,''),coalesce(sensitive,false),$4,clock_timestamp()
- FROM jsonb_to_recordset($1::jsonb) AS p(id text,scope text,service text,key text,value text,sensitive boolean)
+ id,environment_id,product,scope,service_name,param_key,value_text,sensitive,foundation_stack_id,foundation_instance_id,updated_by,updated_at)
+ SELECT id,$2,$3,scope,coalesce(service,''),key,coalesce(value,''),coalesce(sensitive,false),source,
+ (SELECT a.id FROM deploy_foundation_instances a WHERE a.environment_id=$2 AND a.stack_id=p.source),$4,clock_timestamp()
+ FROM jsonb_to_recordset($1::jsonb) AS p(id text,scope text,service text,key text,value text,sensitive boolean,source text)
  ON CONFLICT(environment_id,product,scope,service_name,param_key) DO UPDATE SET
- value_text=EXCLUDED.value_text,sensitive=EXCLUDED.sensitive,updated_by=EXCLUDED.updated_by,
+ value_text=EXCLUDED.value_text,sensitive=EXCLUDED.sensitive,foundation_stack_id=EXCLUDED.foundation_stack_id,
+ foundation_instance_id=EXCLUDED.foundation_instance_id,updated_by=EXCLUDED.updated_by,
  updated_at=greatest(clock_timestamp(),t.updated_at+interval '1 microsecond')
  WHERE t.id=EXCLUDED.id`, changes, len(changes))
 }

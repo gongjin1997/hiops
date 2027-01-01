@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/deploy/foundation"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -104,6 +105,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		selected := execution.RetryStepIDs(current, in.StepID)
 		if fields := append(availability.retryFields(current, selected), s.validateConfigRetry(r, scope.db, current, selected)...); len(fields) > 0 {
 			httpx.FailFields(w, fields)
+			return
+		}
+		if err = foundation.CheckRun(ctx, scope.db, scope.env, runID, ""); err != nil {
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		run, err = s.ExecutionService.RetryObservedRun(ctx, current, in)

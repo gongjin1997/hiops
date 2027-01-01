@@ -316,7 +316,9 @@ export function StackDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             {again && (
               <Button variant="outline" asChild>
-                <Link to={again}>{S.deployAgain}</Link>
+                <Link to={again}>
+                  {stack.foundationState ? msg.apps.sections.software : S.deployAgain}
+                </Link>
               </Button>
             )}
             {stack.status === 'succeeded' && projectLink(env, perms, { label: D.deliver })}

@@ -39,6 +39,8 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 
 // Internal only. Never attach plain parameters to the public SitePlanView.
 type precheckPlan struct {
+	local        []ParamValueView
+	localIssues  []string
 	services     []version.ServiceSpec
 	definitions  []version.ParamDefinition
 	targets      map[string]DeploymentTarget
@@ -101,6 +103,7 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 	selected := selectParameters(v.Parameters, p.targets, names)
 	p.definitions = selected.definitions
 	p.params = selected.resolve(p.params)
+	p.localIssues = localIssues(p.definitions, p.local, p.bindings.Services, p.targets)
 }
 
 // Capture all inputs to the report and its digest before any network call.
@@ -127,7 +130,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, pv.Product, in.plan.targets)
+	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, pv.Product, in.plan)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
@@ -170,7 +173,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 		if err != nil {
 			return precheckPlan{}, err
 		}
-		plan.params, plan.sourceDigest = inputs.Plain, inputs.SourceDigest
+		plan.params, plan.sourceDigest, plan.local = inputs.Plain, inputs.SourceDigest, inputs.local
 	}
 
 	plan.certificates, err = configcenter.ListCertificates(ctx, tx, envID)
@@ -257,7 +260,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	hosts, err := readPrecheckHosts(ctx, tx, envID, v.Product, plan.targets)
+	hosts, err := readPrecheckHosts(ctx, tx, envID, v.Product, plan)
 	if err != nil {
 		return "", "", err
 	}
@@ -290,6 +293,11 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 		}
 	}
 
+	if len(plan.localIssues) > 0 {
+		if err := enc.Encode(plan.localIssues); err != nil {
+			return "", nil, err
+		}
+	}
 	if err := enc.Encode([]any{plan.targets, plan.conflicts, plan.params, targets.conflicts}); err != nil {
 		return "", nil, err
 	}
@@ -298,6 +306,10 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 	// could approve a replacement that appeared during a slow connection test.
 	for _, name := range targets.names {
 		for _, n := range targets.nodes[name] {
+			// 更换制品目录或发现不可写时，不能复用上次的预检。无制品或只走集群的服务不受影响。
+			if len(targets.artifacts[name]) > 0 {
+				_, _ = fmt.Fprintf(h, "stage:%q|blocked=%t\n", targets.stageRoot, n.stageBlocked)
+			}
 			_, _ = fmt.Fprintf(h, "node:%q|id=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.disabled, n.retired, n.registered)
 		}
 	}

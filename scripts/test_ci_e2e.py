@@ -93,6 +93,9 @@ class CiE2EScriptTest(unittest.TestCase):
             for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
                 write("docs/" + name + ".md", name)
             write("docs/发行包使用.md", "[交付清单](交付清单格式.md)")
+            license_path = "backend/internal/deploy/foundation/redis/LICENSE"
+            license_body = (SCRIPTS_DIR.parent / license_path).read_bytes()
+            write(license_path, license_body.decode())
             write("backend/go.mod", "module hiops\n\ngo 1.26.0\n")
             write("backend/internal/httpx/info.go", "package httpx\nvar BuildTime, BuildVersion string\n")
             write("backend/tools/genapitypes/main.go", 'package main\nimport "fmt"\nfunc main(){fmt.Println("{}")}')
@@ -123,6 +126,7 @@ func main(){
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), manifest["sha256"])
             with tarfile.open(archive) as bundle:
                 self.assertEqual(bundle.extractfile("hiops/REVISION").read().strip(), commit)
+                self.assertEqual(bundle.extractfile("hiops/licenses/open-hand-middleware.txt").read(), license_body)
                 self.assertEqual(bundle.extractfile("hiops/docs/交付清单格式.md").read().decode(), "交付清单格式")
                 self.assertIn("(docs/交付清单格式.md)", bundle.extractfile("hiops/README.md").read().decode())
                 binary = bundle.extractfile("hiops/bin/hiops").read()
