@@ -198,6 +198,10 @@ type StageArtifactWork struct {
 	ArtifactID string `json:"artifactId,omitempty"`
 }
 
+// Default file transfers have no fixed execution duration. An explicit step
+// timeout remains a hard deadline. The server reclaims a disconnected node.
+const TransferLeaseSeconds = 150
+
 type OperationWork struct {
 	Collection    *CollectionOptions `json:"collection,omitempty"`
 	StageArtifact *StageArtifactWork `json:"stageArtifact,omitempty"`

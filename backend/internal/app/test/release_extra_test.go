@@ -251,6 +251,14 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		t.Fatal("node obtained unexpected work")
 	}
 	expectConflict(report(release.ReleaseAgentIdentity{ID: "r-n2", Project: "main"}, a, "succeeded", 100))
+	// A live but nearly expired transfer lease is renewable. The later
+	// expiry fixture must still reject stale reports.
+	exec(`UPDATE release_tasks SET lease_until=clock_timestamp()+interval '5 seconds' WHERE id=$1`, a.TaskID)
+	requireReport(a, "running", 15)
+	var alive bool
+	if err := db.QueryRowContext(ctx, `SELECT lease_until >clock_timestamp()+interval '60 seconds' FROM release_tasks WHERE id=$1`, a.TaskID).Scan(&alive); err != nil || !alive {
+		t.Fatal("active download did not renew its lease", err)
+	}
 	requireReport(a, "running", 90)
 	// A task queued behind running work on a node that keeps polling is only waiting for its
 	// turn, so its expiry moves with the polls instead of failing 45 minutes after creation.

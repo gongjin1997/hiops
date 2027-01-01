@@ -65,7 +65,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			settings.DeployTimeoutSeconds = rollbackTimeout(chain)
 		}
 		roll := budget.plan(proj.Scenario, &first, len(g.Items), settings, ov)
-		timeoutSec := roll.timeout
 		deps := g.DependsOn
 		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain)
 		if stepErr != nil {
@@ -110,7 +109,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				filename := idx.Filenames[artRef]
 				in := ArtifactInput{
 					VersionID: pv.ID, ArtifactID: artRef, Filename: filename, Product: proj.Product,
-					Version: pv.Version, ServiceName: g.ServiceName, StageRoot: stageRoot, Timeout: timeoutSec,
+					Version: pv.Version, ServiceName: g.ServiceName, StageRoot: stageRoot,
 				}
 				if first.Action == ActionRemove {
 					in.Action = "uninstall"
@@ -131,7 +130,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 						RetryIntervalSeconds:  svcSpec.FailurePolicy.RetryIntervalSeconds,
 						BatchSize:             0, // B11 #5: artifact staging runs in parallel across all hosts
 						CancelOthersOnFailure: &artCancel,
-						TimeoutSeconds:        timeoutSec + 60,
 					},
 				})
 				artStepKeys = append(artStepKeys, artStepKey)

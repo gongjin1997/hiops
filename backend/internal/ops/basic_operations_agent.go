@@ -400,12 +400,14 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, 403, "作业领取凭据无效")
 		return
 	}
-	var status, hash string
+	var status, hash, job string
+	var streaming bool
 	var cancelReq sql.NullTime
-	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
- FROM ops_job_targets t
+	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at,t.job,
+ j.kind='sendfile' AND coalesce(j.parameters->>'timeout','')='0'
+ FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
  WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`, a.project,
-		targetID, a.id, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
+		targetID, a.id, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq, &job, &streaming)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "该节点没有此作业")
 		return
@@ -430,11 +432,27 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 			return
 		}
 		w.Header().Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
-		if err := tx.Commit(); err != nil {
-			httpx.InternalError(w, err)
+		reply.CollectionBinding = binding
+	} else if streaming && effStatus == "running" {
+		// Only a still-valid, claimed transfer may extend its own lease.
+		// Explicit timeouts, cancelled jobs and expired claims never renew.
+		var id string
+		e = tx.QueryRowContext(r.Context(), `UPDATE ops_jobs j SET deadline=clock_timestamp()+make_interval(secs=>$5)
+ WHERE j.environment_id=$1 AND j.id=$2 AND j.status='running' AND j.deadline>clock_timestamp()
+ AND EXISTS(SELECT 1 FROM ops_job_targets t WHERE t.environment_id=j.environment_id AND t.job=j.id
+ AND t.id=$3 AND t.lease_hash=$4 AND t.status='running' AND t.cancel_requested_at IS NULL) RETURNING j.id`, a.project, job, targetID, hash, agentproto.TransferLeaseSeconds).Scan(&id)
+		if errors.Is(e, sql.ErrNoRows) {
+			httpx.Fail(w, 409, "传输已中止或租约已失效")
 			return
 		}
-		reply.CollectionBinding = binding
+		if e != nil {
+			httpx.InternalError(w, e)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, reply)
 }

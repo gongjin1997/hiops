@@ -37,7 +37,8 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	if e != nil || w == nil {
 		return e
 	}
-	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > agentproto.MaxOperationTimeoutSeconds {
+	streaming := w.Kind == "sendfile" && w.Timeout == 0
+	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || (!streaming && w.Timeout < 1) || w.Timeout > agentproto.MaxOperationTimeoutSeconds {
 		return errors.New("节点作业格式无效")
 	}
 	var run context.Context
@@ -45,11 +46,15 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	var renew *time.Timer
 	headers = nil
 	timeout := time.Duration(w.Timeout) * time.Second
-	if w.Kind == agentproto.CollectionKind {
+	if w.Kind == agentproto.CollectionKind || streaming {
 		run, stop = context.WithCancel(ctx)
+		if streaming {
+			timeout = time.Duration(agentproto.TransferLeaseSeconds-30) * time.Second
+		} else {
+			headers = collectionHeaders(w.User)
+		}
 		renew = time.AfterFunc(timeout, stop)
 		defer renew.Stop()
-		headers = collectionHeaders(w.User)
 	} else {
 		run, stop = context.WithTimeout(ctx, timeout)
 	}
@@ -80,7 +85,7 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 							return
 						}
 						if renew != nil {
-							if hb.Status != "running" || hb.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, w.User, w.Path, w.Collection) {
+							if hb.Status != "running" || (!streaming && hb.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, w.User, w.Path, w.Collection)) {
 								stop()
 								return
 							}

@@ -155,7 +155,7 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 		if err != nil {
 			return false
 		}
-		svc.DeployTimeoutSeconds = rolloutBudget{}.plan(p.Scenario, &it, 1, input, ExecutionOverrides{}).timeout
+		svc.DeployTimeoutSeconds = (&rolloutBudget{}).plan(p.Scenario, &it, 1, input, ExecutionOverrides{}).timeout
 	}
 	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain)
 	if err != nil || executor != step.ExecutorType {
@@ -222,7 +222,7 @@ func matchTemplateRetry(p Project, it *PlanItem, final *execution.Step, pv versi
 	delete(input, "templateParams")
 	delete(input, "expectedUser")
 	base := final.DependsOn
-	roll := rolloutBudget{}.plan(p.Scenario, it, len(final.Targets), in, ExecutionOverrides{})
+	roll := (&rolloutBudget{}).plan(p.Scenario, it, len(final.Targets), in, ExecutionOverrides{})
 	for i, st := range roll.steps {
 		if i == len(roll.steps)-1 {
 			break

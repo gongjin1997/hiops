@@ -510,7 +510,7 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 	}
 	proj.SuggestedTimeoutSeconds, proj.RolloutPolicies = ComputeRollout(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
 	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, proj.PlanItems)
-	if proj.SuggestedTimeoutSeconds == 0 {
+	if proj.SuggestedTimeoutSeconds == 0 && proj.RolloutPolicies == nil {
 		proj.Warnings = append(proj.Warnings, missingRollout)
 	}
 	return proj

@@ -172,11 +172,9 @@ func (a *Manager) Handle(ctx context.Context, w *agentproto.ReleaseWork) {
 		a.Terminal(ctx, w, "cancelled", 5, "安装前收到取消请求")
 		return
 	}
-	stageTimeout := 6 * time.Minute
-	if w.PackageFormat != "" {
-		stageTimeout = 24 * time.Minute
-	}
-	stageCtx, stop := context.WithTimeout(ctx, stageTimeout)
+	// Transport has its own idle timer. Keep the server lease alive while
+	// bytes arrive and the local package is verified or extracted.
+	stageCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	type stageResult struct {
 		dir string

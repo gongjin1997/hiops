@@ -78,7 +78,10 @@ func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, o
 }
 
 // B10 budgets each tier by the longest kernel step in that tier.
-type rolloutBudget map[string]int
+type rolloutBudget struct {
+	tiers    map[string]int
+	transfer bool
+}
 
 func stepBudget(timeout, count, batchSize int) int {
 	batches := 1
@@ -103,7 +106,7 @@ type serviceRollout struct {
 
 // 预览、正式执行和重试共用同一份步骤与时间预算。安装使用服务默认策略，模板可明确指定单步策略，
 // 操作人在发布时指定的分批设置最后生效。回退和卸载只运行该动作，不重新做安装准备。
-func (b rolloutBudget) plan(scenario string, it *PlanItem, count int, in version.RolloutInput, ov ExecutionOverrides) serviceRollout {
+func (b *rolloutBudget) plan(scenario string, it *PlanItem, count int, in version.RolloutInput, ov ExecutionOverrides) serviceRollout {
 	r := serviceRollout{timeout: in.DeployTimeoutSeconds}
 	fp := in.FailurePolicy
 	start, extra := 0, 0
@@ -142,13 +145,24 @@ func (b rolloutBudget) plan(scenario string, it *PlanItem, count int, in version
 	r.policy.TimeoutSeconds = r.timeout
 	r.policy.StartAfterSeconds = start
 	tier := normalizeTier(it.Tier)
-	b[tier] = max(b[tier], min(MaxOverallTimeoutSeconds, stepBudget(r.timeout, count, r.policy.BatchSize)+start+extra))
+	if b.tiers == nil {
+		b.tiers = make(map[string]int)
+	}
+	if it.TargetKind == "host" && in.HasArtifacts {
+		b.transfer = true
+	}
+	b.tiers[tier] = max(b.tiers[tier], min(MaxOverallTimeoutSeconds, stepBudget(r.timeout, count, r.policy.BatchSize)+start+extra))
 	return r
 }
 
 func (b rolloutBudget) seconds() int {
+	// Script timeouts say nothing about how long a file will take to
+	// transfer. Only a user-selected overall timeout caps such a plan.
+	if b.transfer {
+		return 0
+	}
 	sum := 0
-	for _, v := range b {
+	for _, v := range b.tiers {
 		sum += v
 	}
 	return min(MaxOverallTimeoutSeconds, max(MinOverallTimeoutSeconds, (sum*3+1)/2))

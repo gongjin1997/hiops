@@ -50,7 +50,6 @@ CREATE TABLE release_tasks (
  message text NOT NULL DEFAULT '',
  lease_hash text,
  lease_until timestamptz,
- attempt_deadline timestamptz,
  expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '45 minutes',
  available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  previous_release_id text,

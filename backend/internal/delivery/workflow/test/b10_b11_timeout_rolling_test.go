@@ -92,9 +92,8 @@ func TestB10ComputeOverallTimeoutSeconds(t *testing.T) {
 	}
 }
 
-// TestB10DynamicOverallTimeoutAndOverridePostgres verifies that a 3-tier x 1800s plan
-// exposes suggestedTimeoutSeconds=8100, applies 8100 to exec_runs by default, and respects
-// an explicit operator override in POST /actions/start while recording it in project events.
+// A script budget is not a transfer deadline. An explicit overall timeout
+// still applies to the full plan including its staging steps.
 func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
@@ -135,15 +134,15 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
-	// Project 1: default computed timeout = 8100s.
+	// Project 1 has a host transfer in every tier.
 	var p1 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b10-default", "product": "b10-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &p1)
 	var plan1 workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/plan", map[string]any{}, http.StatusOK, &plan1)
-	if plan1.SuggestedTimeoutSeconds != 8100 {
-		t.Fatalf("B10: expected plan suggestedTimeoutSeconds=8100, got %d", plan1.SuggestedTimeoutSeconds)
+	if plan1.SuggestedTimeoutSeconds != 0 || len(plan1.RolloutPolicies) != 3 {
+		t.Fatalf("B10: expected three groups without a suggested transfer deadline, got %d", plan1.SuggestedTimeoutSeconds)
 	}
 	var started1 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started1)
@@ -155,8 +154,13 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 		OverallTimeoutSeconds int `json:"overallTimeoutSeconds"`
 	}
 	_ = json.Unmarshal(policyRaw1, &pol1)
-	if pol1.OverallTimeoutSeconds != 8100 {
-		t.Fatalf("B10: expected exec_runs overallTimeoutSeconds=8100, got %d (%s)", pol1.OverallTimeoutSeconds, policyRaw1)
+	if pol1.OverallTimeoutSeconds != 0 {
+		t.Fatalf("B10: expected exec_runs without a transfer deadline, got %d (%s)", pol1.OverallTimeoutSeconds, policyRaw1)
+	}
+	var good bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*)=3 AND bool_and(coalesce((policy_json->>'timeoutSeconds')::int,0)=0 AND NOT input_json?'timeout')
+ FROM exec_steps WHERE run_id=$1 AND executor_type='sendArtifact'`, started1.ExecutionRunID).Scan(&good); err != nil || !good {
+		t.Fatal("staging inherited script timeout", err)
 	}
 	_ = waitProjectSettled(t, h, p1.ID, 30*time.Second)
 

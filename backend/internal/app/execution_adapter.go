@@ -324,6 +324,9 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 		return execution.DispatchResult{}, err
 	}
 	lease := job.work.Timeout
+	if job.kind == "sendfile" && lease == 0 {
+		lease = agentproto.TransferLeaseSeconds
+	}
 	if job.kind == "runscript" {
 		// Allow the node to deliver its timeout receipt before server expiry.
 		lease += 30
@@ -361,9 +364,8 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		(in.UploadID != "" && (req.RunKind != execution.KindOpsJob || req.StepKey != execution.StepOpsFile)) {
 		return execution.DispatchResult{}, errors.New("分发文件来源不明确")
 	}
-	timeout := in.Timeout
-	if timeout <= 0 {
-		timeout = 300
+	if in.Timeout < 0 || in.Timeout > agentproto.MaxOperationTimeoutSeconds {
+		return execution.DispatchResult{}, errors.New("分发超时设置无效")
 	}
 	mode, err := execution.FileMode(in.Mode)
 	if err != nil {
@@ -375,7 +377,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		Path:    in.Path,
 		Mode:    mode,
 		Backup:  in.Backup,
-		Timeout: timeout,
+		Timeout: in.Timeout,
 	}
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
 
@@ -418,8 +420,8 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 		return execution.DispatchResult{}, fmt.Errorf("sendArtifact 输入解析失败: %w", err)
 	}
 	host := strings.TrimSpace(req.TargetKey)
-	if host == "" || in.VersionID == "" || in.ArtifactID == "" || in.Filename == "" || !agentproto.ValidStageRoot(in.StageRoot) || in.Timeout <= 0 || in.Timeout > agentproto.MaxOperationTimeoutSeconds {
-		return execution.DispatchResult{}, errors.New("制品下发缺少有效的目标、版本、文件、暂存目录或超时设置")
+	if host == "" || in.VersionID == "" || in.ArtifactID == "" || in.Filename == "" || !agentproto.ValidStageRoot(in.StageRoot) {
+		return execution.DispatchResult{}, errors.New("制品下发缺少有效的目标、版本、文件或暂存目录")
 	}
 	if in.Action == "uninstall" {
 		if err := s.Workflows.CheckRemovalDispatch(ctx, req); err != nil {
@@ -440,7 +442,6 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 	}
 	relPath := path.Join(in.Product, in.Version, in.ServiceName, in.Filename)
 	work := agentproto.OperationWork{
-		Timeout: in.Timeout,
 		StageArtifact: &agentproto.StageArtifactWork{
 			StageRoot:  in.StageRoot,
 			RelPath:    relPath,

@@ -90,10 +90,45 @@ func TestNodeFileTransferPostgres(t *testing.T) {
 			t.Fatalf("wrote %d bytes with %d connections still in use", rec.Body.Len(), rec.busy)
 		}
 	}
+	beat := func(want int) {
+		req := httptest.NewRequest(http.MethodPost, agentproto.OperationPrefix+"target/heartbeat", nil)
+		req.Header.Set("X-Node-ID", "node")
+		req.Header.Set("Authorization", "Bearer fixture")
+		req.Header.Set("X-Lease-Token", lease)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("heartbeat returned %d, want %d", rec.Code, want)
+		}
+	}
+	deadline := func() time.Time {
+		var at time.Time
+		if err := db.QueryRow(`SELECT deadline FROM ops_jobs WHERE id='j'`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	exec(`UPDATE ops_jobs SET parameters=parameters || '{"timeout":30}', deadline=clock_timestamp()+interval '30 seconds' WHERE id='j'`)
+	userDeadline := deadline()
+	beat(200)
+	if !deadline().Equal(userDeadline) {
+		t.Fatal("explicit deadline was overridden")
+	}
+	exec(`UPDATE ops_jobs SET parameters=parameters || '{"timeout":0}', deadline=clock_timestamp()-interval '1 second' WHERE id='j'`)
+	expired := deadline()
+	beat(409)
+	if !deadline().Equal(expired) {
+		t.Fatal("expired file lease was revived")
+	}
+	exec(`UPDATE ops_jobs SET deadline=clock_timestamp()+interval '15 seconds' WHERE id='j'`)
+	beat(200)
+	if !deadline().After(time.Now().Add(2 * time.Minute)) {
+		t.Fatal("live transfer did not renew")
+	}
 	get(200, false)
 	exec(`UPDATE delivery_version_artifacts SET artifact_id='different' WHERE id='a'`)
 	get(409, false)
-	exec(`UPDATE ops_jobs SET parameters='{}' WHERE environment_id='east' AND id='j'`)
+	exec(`UPDATE ops_jobs SET parameters='{"timeout":0}' WHERE environment_id='east' AND id='j'`)
 	get(409, false)
 	o = artifact.Owner{Env: "east", Actor: "admin", Purpose: "file-dispatch"}
 	local, err := (artifact.Store{DB: db}).Stage(t.Context(), o, strings.NewReader(body))
@@ -104,5 +139,10 @@ func TestNodeFileTransferPostgres(t *testing.T) {
 	exec(`UPDATE ops_jobs SET file_id=$1,file_scope='east' WHERE environment_id='east' AND id='j'`, local.ID)
 	get(200, false)
 	get(200, true)
+	stopped := deadline()
+	beat(200)
+	if !deadline().Equal(stopped) {
+		t.Fatal("canceled job renewed")
+	}
 	get(409, false)
 }

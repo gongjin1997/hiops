@@ -21,7 +21,6 @@ type ArtifactInput struct {
 	Version     string `json:"version"`
 	ServiceName string `json:"serviceName"`
 	StageRoot   string `json:"stageRoot"`
-	Timeout     int    `json:"timeout"`
 }
 
 // PendingPrerequisite identifies one decision. Resolve other files on the same

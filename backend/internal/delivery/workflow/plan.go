@@ -263,7 +263,7 @@ func (s *Service) planView(ctx context.Context, p Project, items []PlanItem, cac
 	svcSpecs := s.rolloutInputs(ctx, p, items, cache)
 	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(p.Scenario, items)
 	timeout, policies := ComputeRollout(p.Scenario, items, svcSpecs, ExecutionOverrides{})
-	if timeout == 0 {
+	if timeout == 0 && policies == nil {
 		planWarnings = append(planWarnings, missingRollout)
 	}
 	return DeliveryPlan{

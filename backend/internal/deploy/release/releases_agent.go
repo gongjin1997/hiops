@@ -268,9 +268,9 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, soft
 	work.Attempt++
 	err = store.RequireOne(tx.ExecContext(ctx, `
 UPDATE release_tasks SET status='running',attempt=$2,progress=0,message='节点已领取',
-lease_hash=$3,lease_until=clock_timestamp()+interval '75 seconds',attempt_deadline=clock_timestamp()+CASE WHEN $5 THEN interval '30 minutes' ELSE interval '8 minutes' END,
+lease_hash=$3,lease_until=clock_timestamp()+interval '75 seconds',
 previous_release_id=CASE WHEN attempt=0 THEN NULLIF($4,'') ELSE previous_release_id END,updated_at=clock_timestamp()
-WHERE id=$1`, work.TaskID, work.Attempt, store.TokenDigest(lease), previous, work.PackageFormat != ""))
+WHERE id=$1`, work.TaskID, work.Attempt, store.TokenDigest(lease), previous))
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +452,7 @@ WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.lease_hash=$4`, tas
 		// An accepted activation check marks the outcome unknown until a terminal receipt.
 		uncertain = uncertain || !result.CancelRequested && report.Progress >= 90
 		err = tx.QueryRowContext(ctx, `UPDATE release_tasks SET progress=$2,message=$3,result_uncertain=$4,
-lease_until=LEAST(attempt_deadline,clock_timestamp()+interval '75 seconds'),updated_at=clock_timestamp() WHERE id=$1
+lease_until=clock_timestamp()+interval '75 seconds',updated_at=clock_timestamp() WHERE id=$1
 RETURNING GREATEST(0,FLOOR(EXTRACT(EPOCH FROM lease_until-clock_timestamp())))::integer`, task, report.Progress, report.Message, uncertain).Scan(&result.LeaseSeconds)
 	} else {
 		err = store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,progress=$3,message=$4,lease_until=NULL,
@@ -555,7 +555,7 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 				message = "节点回报超时，安装结果尚待核对"
 			}
 		}
-		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,attempt_deadline=NULL,
+		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,
 available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message)); err != nil {
 			return err
 		}

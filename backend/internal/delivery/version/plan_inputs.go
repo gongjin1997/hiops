@@ -150,6 +150,7 @@ type ServiceKey struct {
 }
 
 type RolloutInput struct {
+	HasArtifacts         bool
 	DeployTimeoutSeconds int
 	FailurePolicy        FailurePolicySpec
 	Steps                []ProductStep
@@ -170,7 +171,7 @@ func (r RolloutInput) RollbackSteps(script string) []ProductStep {
 
 func (s *ServiceSpec) Rollout() (RolloutInput, error) {
 	tpl, err := s.deploymentTemplate()
-	return RolloutInput{DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: tpl.Steps}, err
+	return RolloutInput{HasArtifacts: len(s.ArtifactRefs) > 0, DeployTimeoutSeconds: s.DeployTimeoutSeconds, FailurePolicy: s.FailurePolicy, Steps: tpl.Steps}, err
 }
 
 // RolloutInputs reads only the settings needed for a plan preview, in
@@ -187,7 +188,7 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
 	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
 		var k ServiceKey
 		var svc ServiceSpec
-		if err := rows.Scan(&k.VersionID, &svc.Name, &svc.DeployTimeoutSeconds, jsonField{&svc.FailurePolicy}, &svc.TemplateRef, &svc.TemplateDoc); err != nil {
+		if err := rows.Scan(&k.VersionID, &svc.Name, &svc.DeployTimeoutSeconds, jsonField{&svc.FailurePolicy}, &svc.TemplateRef, &svc.TemplateDoc, pq.Array(&svc.ArtifactRefs)); err != nil {
 			return err
 		}
 		k.Name = svc.Name
@@ -196,7 +197,7 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
 			inputs[k] = settings
 		}
 		return err
-	}, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy,s.template_ref,s.template_doc
+	}, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy,s.template_ref,s.template_doc,s.artifact_refs
  FROM unnest($1::text[], $2::text[]) AS wanted(version_id,service_name)
  JOIN delivery_version_services s USING (version_id,service_name)
  JOIN delivery_product_versions v ON v.id=s.version_id
