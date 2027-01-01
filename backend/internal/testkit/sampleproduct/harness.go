@@ -383,8 +383,15 @@ func (h *ClusterHarness) submitJob(action, key string, req any) execution.Run {
 // WaitJob advances work as the background worker does and reads the durable result.
 func (h *ClusterHarness) WaitJob(id string) execution.Run {
 	h.T.Helper()
+	return h.WaitJobWithin(id, 20*time.Second)
+}
+
+// WaitJobWithin lets tests which start a real database or broker allow for
+// package distribution and initialization without slowing ordinary failures.
+func (h *ClusterHarness) WaitJobWithin(id string, timeout time.Duration) execution.Run {
+	h.T.Helper()
 	ctx, svc := h.T.Context(), h.Server.Execution
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if _, err := svc.AdvanceRun(ctx, id); err != nil {
 			h.T.Fatal(err)
 		}

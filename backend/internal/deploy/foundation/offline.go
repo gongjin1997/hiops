@@ -3,13 +3,14 @@ package foundation
 import (
 	"embed"
 	"maps"
+	"strconv"
 	"strings"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/ops"
 )
 
-//go:embed binary/*.py postgresql/*.py redis/*.py redis/LICENSE redis/redis.conf
+//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py redis/LICENSE redis/redis.conf
 var programs embed.FS
 
 func script(path string) string {
@@ -63,6 +64,15 @@ func redisBinaryPreset() preset {
 		install: script("redis/binary.py"), check: "verify_redis(managed_runtime(ROOT, ENGINE, PORT))\n"})
 }
 
+func rabbitPreset() preset {
+	return offlinePreset(localService{code: "rabbitmq-local-4.4", key: "rabbit44", name: "RabbitMQ 单机", version: "4.4.2",
+		description: "同一套介质包含 RabbitMQ 4.4.2、Erlang OTP 27 和 Pika 1.3.2。接入已有 4.4 时准备 Pika 和本机凭据。检查登录 / 虚拟主机并打开 AMQP 通道。",
+		engine:      "rabbitmq", prefix: "RABBITMQ", port: "5672", client: script("rabbitmq/client.py"),
+		install: strings.ReplaceAll(script("rabbitmq/install.py"), "@LAUNCHER@", strconv.Quote(script("rabbitmq/run.py"))),
+		check:   "amqp_ready(managed_runtime(ROOT, ENGINE, PORT))\n",
+		fields:  map[string]string{"RABBITMQ_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,63}`}, defaults: map[string]string{"RABBITMQ_USER": "hiops"}})
+}
+
 func describePreset(p *contract.TemplateParam) {
 	switch {
 	case p.Key == "SERVICE_DIR":
@@ -71,6 +81,9 @@ func describePreset(p *contract.TemplateParam) {
 	case p.Key == "PG_USER":
 		p.Label = "数据库账号"
 		p.Description = "新装时创建管理员。接入时使用有权连接 postgres 库的账号，不在此处填写口令。"
+	case p.Key == "RABBITMQ_USER":
+		p.Label = "消息账号"
+		p.Description = "新装时创建此账号并生成本地口令。接入时填写有权访问 / 虚拟主机的账号。"
 	case strings.HasSuffix(p.Key, "_HOST"):
 		p.Label = "本机地址"
 		p.Description = "仅供同一主机上的产品使用。"

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/api"
@@ -108,7 +109,7 @@ func testBinary(t *testing.T, code, script, prefix string, exercise func(binaryF
 		t.Helper()
 		var stack api.StackRecord
 		h.API("POST", base+"/instances", req, 202, &stack)
-		r := h.WaitJob(stack.ExecutionRunID)
+		r := h.WaitJobWithin(stack.ExecutionRunID, 3*time.Minute)
 		if r.Status != execution.StatusSucceeded || len(r.Steps) != count {
 			t.Fatalf("%s run %s, expected %d steps: %+v", code, r.Status, count, r.Steps)
 		}
@@ -203,5 +204,23 @@ func TestFoundationRedisBinaryPostgres(t *testing.T) {
 				t.Fatal("redis restart lost AOF data")
 			}
 		}
+	})
+}
+
+func TestFoundationRabbitMQBinaryPostgres(t *testing.T) {
+	testBinary(t, "rabbitmq-local-4.4", "rabbit44", "RABBITMQ", func(f binaryFixture) func() {
+		probe := func(action string) {
+			t.Helper()
+			cmd := exec.Command("/usr/bin/python3", "-I", "-B", "testdata/rabbitmq.py", f.dir, f.port, action)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("RabbitMQ %s: %v", action, err)
+			}
+		}
+		t.Cleanup(func() { probe("stop") })
+		f.start()
+		probe("restart")
+		action := "requeue"
+		return func() { probe(action); action = "receive" }
 	})
 }
