@@ -29,7 +29,11 @@ const stores = (perms = PLATFORM, routes = {}) =>
     page: Component,
     at: '/console/admin/integrations/storage',
     perms,
-    routes: { [STORES]: { items: [store()] }, [`POST ${STORES}`]: store(), ...routes },
+    routes: {
+      [STORES]: { items: [store()], artifacts: { revision: 1, storeId: '' } },
+      [`POST ${STORES}`]: store(),
+      ...routes,
+    },
   })
 const directory = { id: 'd1', name: '订单日志', path: '/var/log/orders', revision: 1 }
 const environment = (perms = MANAGE, binding = {}, routes = {}) =>
@@ -58,7 +62,7 @@ const press = async (name: string | RegExp, root?: HTMLElement) =>
 const fill = (name: string, value: string) =>
   fireEvent.change(fieldEl(name)!, { target: { value } })
 const choose = async (label: string, option: string) => {
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: label }))
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: label }))
   fireEvent.click(await screen.findByRole('option', { name: option }))
 }
 const more = async (action: string) => {
@@ -78,6 +82,7 @@ it('登记存储：缺什么先在表单里说，服务端说的错误标在对�
   await screen.findByText(msg.common.fieldRequired(L.accessKey))
   expect(page.writes()).toEqual([])
 
+  await choose(L.purpose, L.collection)
   await choose(L.env, '实施验证')
   fill('name', ' 日志存储 ')
   fill('endpoint', 'https://169.254.169.254')
@@ -275,5 +280,22 @@ it('撤销目录授权：带上看到的修订，已经变了就把原因留在�
     method: 'DELETE',
     path: `${DIRECTORIES}/d1`,
     body: { revision: 1 },
+  })
+})
+
+it('平台选用制品桶时带上登记和当前选用的修订', async () => {
+  const path = '/system/integrations/artifact-storage'
+  const page = stores(PLATFORM, {
+    [STORES]: { items: [store({ envId: '' })], artifacts: { revision: 2, storeId: '' } },
+    [`PUT ${path}`]: { revision: 3, storeId: 's1' },
+  })
+  await screen.findByText(L.builtin)
+  await more(L.activate)
+  await press(L.activate, await screen.findByRole('dialog'))
+  await screen.findByText(L.switched)
+  expect(page.writes().at(-1)).toEqual({
+    method: 'PUT',
+    path,
+    body: { revision: 2, storeId: 's1', storeRevision: 3 },
   })
 })

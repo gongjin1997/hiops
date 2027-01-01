@@ -30,14 +30,16 @@ type API struct {
 }
 
 type FileStoreInput struct {
-	Env         string                `json:"envId" label:"所属环境编号" required:"true"`
-	Name        string                `json:"name" label:"对象存储名称" required:"true" maxLength:"128"`
-	Config      FileStoreConfig       `json:"config" label:"对象存储配置" required:"true"`
-	Credentials *FileStoreCredentials `json:"credentials,omitempty" label:"访问凭据" writeOnly:"true"`
-	Revision    int64                 `json:"revision,omitempty" label:"编辑时的当前修订号"`
+	ForArtifacts bool                  `json:"forArtifacts,omitempty" label:"平台制品桶"`
+	Env          string                `json:"envId" label:"所属环境编号" required:"true"`
+	Name         string                `json:"name" label:"对象存储名称" required:"true" maxLength:"128"`
+	Config       FileStoreConfig       `json:"config" label:"对象存储配置" required:"true"`
+	Credentials  *FileStoreCredentials `json:"credentials,omitempty" label:"访问凭据" writeOnly:"true"`
+	Revision     int64                 `json:"revision,omitempty" label:"编辑时的当前修订号"`
 }
 type FileStoreList struct {
-	Items []FileStoreEntry `json:"items" required:"true"`
+	Artifacts ArtifactStorage  `json:"artifacts" required:"true"`
+	Items     []FileStoreEntry `json:"items" required:"true"`
 }
 type FileStoreRevision struct {
 	Revision int64 `json:"revision" label:"对象存储修订号" required:"true"`
@@ -75,10 +77,11 @@ func (a API) Register(register func(httpx.RouteSpec, http.HandlerFunc)) {
 		register(spec, a.handler(spec, h))
 	}
 	add("GET", base, "listFileStores", "查看已登记的对象存储", nil, FileStoreList{}, a.list)
-	add("POST", base, "createFileStore", "为指定环境登记对象存储", FileStoreInput{}, FileStoreEntry{}, a.save)
-	add("PUT", base+"/{store}", "updateFileStore", "修改未引用的对象存储", FileStoreInput{}, FileStoreEntry{}, a.save)
+	add("POST", base, "createFileStore", "登记制品或文件收集存储", FileStoreInput{}, FileStoreEntry{}, a.save)
+	add("PUT", base+"/{store}", "updateFileStore", "修改对象存储或更新凭据", FileStoreInput{}, FileStoreEntry{}, a.save)
 	add("DELETE", base+"/{store}", "deleteFileStore", "删除未引用的对象存储", FileStoreRevision{}, FileStoreDeletion{}, a.remove)
 	add("POST", base+"/{store}/test", "testFileStore", "测试指定修订的对象存储", FileStoreRevision{}, FileStoreTestResult{}, a.probe)
+	add("PUT", "/system/integrations/artifact-storage", "setArtifactStorage", "选择新制品的存储位置", CollectionBindingInput{}, ArtifactStorage{}, a.selectArtifacts)
 	add("GET", binding, "getFileCollectionBinding", "查询本环境文件收集存储和候选项", nil, CollectionBinding{}, a.selection)
 	add("PUT", binding, "setFileCollectionBinding", "选择或解绑本环境文件收集存储", CollectionBindingInput{}, CollectionBinding{}, a.selectStore)
 }
@@ -148,7 +151,7 @@ func respond(w http.ResponseWriter, err error) {
 	case errors.Is(err, errConflict):
 		httpx.Fail(w, 409, "已经被别人改过，请刷新后重试")
 	case errors.As(err, &pg) && pg.Code == "23505":
-		httpx.FailField(w, "name", "这个环境里已经有同名的存储")
+		httpx.FailField(w, "name", "此范围已存在同名的存储")
 	case errors.Is(err, errInvalid):
 		httpx.Fail(w, 409, "无法使用已保存的对象存储，请检查集成配置和凭据密钥")
 	default:
@@ -161,6 +164,9 @@ func (a API) list(_ http.ResponseWriter, r *http.Request, tx *sql.Tx, _ httpx.Ac
 	out := FileStoreList{Items: make([]FileStoreEntry, len(rows))}
 	for i, s := range rows {
 		out.Items[i] = s.FileStoreEntry
+	}
+	if err == nil {
+		out.Artifacts, err = artifactStorage(r.Context(), tx)
 	}
 	return out, err
 }
@@ -175,13 +181,16 @@ func record(ctx context.Context, tx *sql.Tx, actor httpx.Actor, action string, s
 	return audit.RecordPlatform(ctx, tx, audit.Event{ActorType: actor.SubjectType, ActorID: actor.ID, ActorName: actor.Username, Action: "system.integration.store." + action, ResourceType: "integration", ResourceID: s.ID, Outcome: outcome, Detail: map[string]any{"envId": s.Env, "revision": s.Revision}})
 }
 
-func unreferenced(ctx context.Context, tx *sql.Tx, id string, revision int64) (row, error) {
+func editable(ctx context.Context, tx *sql.Tx, id string, revision int64, next *FileStoreConfig) (row, error) {
 	s, err := load(ctx, tx, id, "FOR UPDATE")
 	if err != nil {
 		return row{}, err
 	}
 	if s.Revision != revision {
 		return row{}, errConflict
+	}
+	if s.Env == "" {
+		return s, checkChange(ctx, tx, id, next, s.Config)
 	}
 	var selected bool
 	var files int
@@ -241,15 +250,21 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 		httpx.FailFields(w, wrong.List())
 		return nil, nil
 	}
-	if err := store.LockActiveEnvironment(ctx, tx, in.Env); err != nil {
-		return nil, err
+	if in.ForArtifacts != (in.Env == "") {
+		httpx.FailField(w, "envId", "制品桶属于平台，收集文件的存储请指定所属环境")
+		return nil, nil
+	}
+	if !in.ForArtifacts {
+		if err := store.LockActiveEnvironment(ctx, tx, in.Env); err != nil {
+			return nil, err
+		}
 	}
 	s := FileStoreEntry{FileStoreSummary: FileStoreSummary{ID: r.PathValue("store"), Name: in.Name, Revision: in.Revision + 1}, Config: in.Config, Env: in.Env}
 	action := "update"
 	if create {
 		s.ID, action = store.UID(), "create"
 	} else {
-		old, err := unreferenced(ctx, tx, s.ID, in.Revision)
+		old, err := editable(ctx, tx, s.ID, in.Revision, &s.Config)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +291,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 	if err != nil {
 		return nil, errInvalid
 	}
-	if err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	if err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES($1,nullif($2,''),$3,$4,$5,$6,$7,$8)
  ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision,endpoint=excluded.endpoint,bucket=excluded.bucket,region=excluded.region,sealed=excluded.sealed`,
 		s.ID, s.Env, s.Name, s.Revision, s.Config.Endpoint, s.Config.Bucket, s.Config.Region, sealed)); err != nil {
 		return nil, err
@@ -290,7 +305,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor ht
 		return nil, nil
 	}
 	ctx := r.Context()
-	s, err := unreferenced(ctx, tx, r.PathValue("store"), revision)
+	s, err := editable(ctx, tx, r.PathValue("store"), revision, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +334,12 @@ func (a API) probe(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor htt
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	passed, outcome := true, "success"
-	if client.Probe(ctx) != nil {
+	if s.Env == "" {
+		err = checkBucket(ctx, client)
+	} else {
+		err = client.Probe(ctx)
+	}
+	if err != nil {
 		passed, outcome = false, "failure"
 	}
 	return FileStoreTestResult{s.Revision, passed}, record(r.Context(), tx, actor, "test", s.FileStoreEntry, outcome)

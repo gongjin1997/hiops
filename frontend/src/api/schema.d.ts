@@ -188,6 +188,11 @@ export interface ArtifactEntry {
   version: string;
 }
 
+export interface ArtifactStorage {
+  revision: number;
+  storeId: string;
+}
+
 export interface AssignHostsRequest {
   hosts: HostRevision[];
   regionId?: string;
@@ -1690,11 +1695,13 @@ export interface FileStoreInput {
   /** @writeOnly */
   credentials?: FileStoreCredentials;
   envId: string;
+  forArtifacts?: boolean;
   name: string;
   revision?: number;
 }
 
 export interface FileStoreList {
+  artifacts: ArtifactStorage;
   items: FileStoreEntry[];
 }
 
@@ -5824,6 +5831,9 @@ export interface APIPaths {
   };
   "/system/integrations": {
     get: { operationId: "getSystemIntegrations"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/integrations/artifact-storage": {
+    put: { operationId: "setArtifactStorage"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/integrations/object-stores": {
     get: { operationId: "listFileStores"; scope: "platform"; error: ErrorEnvelope };

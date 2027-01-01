@@ -1,4 +1,4 @@
-// Package filestore manages named, environment-bound S3 stores. Neither agent
+// Package filestore manages named S3 stores for artifacts and file collection. Neither agent
 // requests nor collection callers choose the physical store.
 package filestore
 
@@ -78,7 +78,7 @@ func (c FileStoreConfig) store(account FileStoreCredentials) objectstore.Store {
 	return objectstore.Store{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region, AccessKey: account.AccessKey, SecretKey: account.SecretKey}
 }
 
-const selectEntry = `SELECT id,environment_id,name,revision,endpoint,bucket,region,sealed FROM env_file_stores`
+const selectEntry = `SELECT id,coalesce(environment_id,''),name,revision,endpoint,bucket,region,sealed FROM env_file_stores`
 
 func scan(r *sql.Rows, s *row) error {
 	return r.Scan(&s.ID, &s.Env, &s.Name, &s.Revision, &s.Config.Endpoint, &s.Config.Bucket, &s.Config.Region, &s.sealed)

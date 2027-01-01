@@ -1,6 +1,7 @@
-// 文件收集：平台登记的对象存储、环境选用哪一个、允许从哪些目录收集。
+// 平台制品桶、环境收集存储和收集目录。
 import { useQuery } from '@tanstack/react-query'
 import type {
+  ArtifactStorage,
   CollectionBinding,
   CollectionBindingInput,
   CollectionDirectory,
@@ -29,7 +30,6 @@ export const useStores = () =>
   useQuery({
     queryKey: storeKeys.list,
     queryFn: () => api.get<FileStoreList>(base),
-    select: (page) => page.items,
   })
 
 export const useBinding = (env: string) =>
@@ -51,6 +51,9 @@ export const removeStore = (store: FileStoreEntry) =>
 
 export const testStore = (store: FileStoreEntry) =>
   api.post<FileStoreTestResult>(`${at(store)}/test`, { revision: store.revision })
+
+export const selectArtifacts = (body: CollectionBindingInput) =>
+  api.put<ArtifactStorage>('/system/integrations/artifact-storage', body, { idempotent: true })
 
 export const selectStore = (env: string, body: CollectionBindingInput) =>
   api.put<CollectionBinding>(binding(env), body, { idempotent: true })

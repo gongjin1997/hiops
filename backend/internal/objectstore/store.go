@@ -156,6 +156,9 @@ func (s Store) object(ctx context.Context, method, key string, body io.Reader, s
 // do signs and sends one request. A body is stored as plain bytes, and only
 // when the name is still free.
 func (s Store) do(ctx context.Context, method, key string, query url.Values, body io.Reader, size int64) (*http.Response, error) {
+	return s.request(ctx, method, key, query, body, size, "")
+}
+func (s Store) request(ctx context.Context, method, key string, query url.Values, body io.Reader, size int64, digest string) (*http.Response, error) {
 	if field, _ := s.Problem(); field != "" || s.AccessKey == "" || s.SecretKey == "" {
 		return nil, ErrConfiguration
 	}
@@ -169,7 +172,7 @@ func (s Store) do(ctx context.Context, method, key string, query url.Values, bod
 	// The key is data: slashes, Unicode and literal percent signs stay intact.
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + s.Bucket + "/" + key
 	u.RawPath = ""
-	u.RawQuery = query.Encode()
+	u.RawQuery = canonicalQuery(query)
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
@@ -179,6 +182,9 @@ func (s Store) do(ctx context.Context, method, key string, query url.Values, bod
 		req.Header.Set("If-None-Match", "*")
 		req.ContentLength = size
 	}
-	s.Sign(req, time.Now())
-	return outbound.NewClient(nil, Purpose, 180*time.Second, outbound.WithUseLastResponse()).Do(req)
+	s.sign(req, time.Now(), digest)
+	return objectClient.Do(req)
 }
+
+// Share a connection pool across blocks and disable transparent decompression.
+var objectClient = outbound.NewClient(nil, Purpose, 180*time.Second, outbound.WithDisableCompression(), outbound.WithUseLastResponse())

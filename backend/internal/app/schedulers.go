@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"hiops/internal/artifact"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/deploy/flow"
 	"hiops/internal/deploy/release"
@@ -121,6 +122,9 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, envs []string) error {
 	// 3. Trim old completed scheduler_tasks rows in small batches.
 	if _, err := scheduler.CleanupDoneTasks(ctx, s.DB, 7*24*time.Hour, 500); err != nil {
 		errs = append(errs, fmt.Errorf("清理已完成调度任务: %w", err))
+	}
+	if err := artifact.Sweep(ctx, s.DB, now); err != nil {
+		errs = append(errs, fmt.Errorf("清理未提交制品: %w", err))
 	}
 	// 4. Drop expired request keys; each holds a full response body.
 	if _, err := httpx.PurgeExpiredIdempotencyKeys(ctx, s.DB, 500); err != nil {

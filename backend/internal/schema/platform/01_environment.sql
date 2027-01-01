@@ -63,10 +63,12 @@ CREATE TABLE env_integrations (
 );
 CREATE INDEX ON env_integrations (kind, scope);
 
--- 对象存储：收集来的文件存在这里，访问账号加密。
+-- 对象存储。环境负责收集的文件，平台负责交付制品，访问账号加密。
 CREATE TABLE env_file_stores (
  id text PRIMARY KEY,
- environment_id text NOT NULL REFERENCES env_environments,
+ environment_id text REFERENCES env_environments,
+ for_artifacts boolean GENERATED ALWAYS AS (environment_id IS NULL) STORED,
+ UNIQUE (id, for_artifacts),
  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128 AND name = btrim(name)),
  revision bigint NOT NULL CHECK (revision > 0),
  endpoint text NOT NULL,
@@ -75,7 +77,7 @@ CREATE TABLE env_file_stores (
  sealed bytea NOT NULL CHECK (octet_length(sealed) > 0),
  UNIQUE (environment_id, id, revision)
 );
-CREATE UNIQUE INDEX ON env_file_stores (environment_id, lower(name));
+CREATE UNIQUE INDEX ON env_file_stores (environment_id, lower(name)) NULLS NOT DISTINCT;
 
 -- 环境的镜像仓库。
 CREATE TABLE env_registries (

@@ -20,11 +20,17 @@ const (
 // Sign adds the AWS4-HMAC-SHA256 signature of the account to req. The body of
 // an upload is not signed.
 func (s Store) Sign(req *http.Request, now time.Time) {
+	s.sign(req, now, "")
+}
+
+func (s Store) sign(req *http.Request, now time.Time, payload string) {
 	stamp := now.UTC().Format("20060102T150405Z")
 	region := cmp.Or(s.Region, "us-east-1")
-	payload := emptyPayload
-	if req.Body != nil && req.ContentLength != 0 {
-		payload = unsignedPayload
+	if payload == "" {
+		payload = emptyPayload
+		if req.Body != nil && req.ContentLength != 0 {
+			payload = unsignedPayload
+		}
 	}
 	req.Header.Set("x-amz-date", stamp)
 	req.Header.Set("x-amz-content-sha256", payload)

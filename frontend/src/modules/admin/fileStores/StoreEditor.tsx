@@ -7,6 +7,7 @@ import L from './messages.json'
 import { Form, FormEditor, Input, PasswordInput, Select } from '@/kit'
 
 interface Values {
+  purpose: 'artifacts' | 'collect'
   envId?: string
   name: string
   endpoint: string
@@ -28,6 +29,8 @@ const fieldOf = (field: string) =>
 export function StoreEditor({ record, onClose }: { record?: FileStoreEntry; onClose: () => void }) {
   const envs = useEnvironments()
   const [form] = Form.useForm<Values>()
+  const initialPurpose = record?.envId ? 'collect' : 'artifacts'
+  const purpose = Form.useWatch('purpose', form) ?? initialPurpose
   const endpoint = Form.useWatch('endpoint', form)
   // 凭据只发给当初登记的地址：新登记或者换了地址，都要重新填
   const fresh = !record || (endpoint !== undefined && endpoint.trim() !== record.config.endpoint)
@@ -37,6 +40,7 @@ export function StoreEditor({ record, onClose }: { record?: FileStoreEntry; onCl
       submitText={record ? msg.common.save : msg.common.register}
       form={form}
       initial={{
+        purpose: initialPurpose,
         envId: record?.envId,
         name: record?.name ?? '',
         endpoint: record?.config.endpoint ?? '',
@@ -48,7 +52,8 @@ export function StoreEditor({ record, onClose }: { record?: FileStoreEntry; onCl
       save={(v) => {
         const [accessKey, secretKey] = [v.accessKey.trim(), v.secretKey.trim()]
         return saveStore(record, {
-          envId: record?.envId ?? v.envId ?? '',
+          envId: v.purpose === 'artifacts' ? '' : (record?.envId ?? v.envId ?? ''),
+          forArtifacts: v.purpose === 'artifacts' || undefined,
           name: v.name.trim(),
           config: { endpoint: v.endpoint.trim(), bucket: v.bucket.trim(), region: v.region.trim() },
           credentials: accessKey || secretKey ? { accessKey, secretKey } : undefined,
@@ -60,13 +65,28 @@ export function StoreEditor({ record, onClose }: { record?: FileStoreEntry; onCl
       invalidate={[storeKeys.list]}
       onClose={onClose}
     >
-      <Form.Item name="envId" label={L.env} rules={[{ required: true, message: L.envHint }]}>
+      <Form.Item
+        name="purpose"
+        label={L.purpose}
+        extra={purpose === 'artifacts' ? L.versioning : L.collectHint}
+      >
         <Select
-          options={(envs.data ?? []).map((env) => ({ value: env.id, label: env.name }))}
-          placeholder={L.envHint}
           disabled={!!record}
+          options={[
+            { value: 'artifacts', label: L.platform },
+            { value: 'collect', label: L.collection },
+          ]}
         />
       </Form.Item>
+      {purpose === 'collect' && (
+        <Form.Item name="envId" label={L.env} rules={[{ required: true, message: L.envHint }]}>
+          <Select
+            options={(envs.data ?? []).map((env) => ({ value: env.id, label: env.name }))}
+            placeholder={L.envHint}
+            disabled={!!record}
+          />
+        </Form.Item>
+      )}
       <Form.Item name="name" label={L.name} rules={[required(L.name)]}>
         <Input autoComplete="off" maxLength={128} />
       </Form.Item>
