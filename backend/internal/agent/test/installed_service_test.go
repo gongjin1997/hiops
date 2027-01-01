@@ -62,6 +62,8 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 		HealthURL: healthURL, RestartSeconds: 1, HealthSeconds: 1,
 	}
 	if len(healthFiles) > 0 {
+		// 启动检查包含首次 TLS 握手。给多次探测留出时间，单次请求仍受客户端的一秒超时限制。
+		policy.HealthSeconds = 5
 		policy.HealthCAFile, policy.HealthAuthorizationFile = healthFiles[0], healthFiles[1]
 	}
 	const config = "fixture: configured\n"
