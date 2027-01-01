@@ -101,7 +101,7 @@
 <text class="h" x="970" y="67">外部系统</text>
 <rect class="box" x="966" y="84" width="188" height="74" rx="10"/>
 <text class="t" x="982" y="116.5">对象存储</text>
-<text class="s" x="982" y="136.5">兼容 S3，可用内置存储</text>
+<text class="s" x="982" y="136.5">MinIO 版本桶或内置分块</text>
 <rect class="box" x="966" y="173" width="188" height="74" rx="10"/>
 <text class="t" x="982" y="205.5">镜像仓库</text>
 <text class="s" x="982" y="225.5">OCI</text>
@@ -123,7 +123,7 @@
 <rect class="core" x="358" y="662" width="244" height="104" rx="10"/>
 <text class="t" x="374" y="690.5">hiops-agent</text>
 <text class="s" x="374" y="710.5">主动连接平台领任务</text>
-<text class="s" x="374" y="729.5">执行脚本、收发文件、装软件</text>
+<text class="s" x="374" y="729.5">分块收发、断点续传、安装软件</text>
 <text class="s" x="374" y="748.5">systemd 管理，可自升级</text>
 <rect class="box" x="654" y="662" width="208" height="104" rx="10"/>
 <text class="t" x="670" y="700.0">主机上的东西</text>

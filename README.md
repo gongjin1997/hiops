@@ -83,6 +83,8 @@ curl --noproxy '*' -fsS http://127.0.0.1:18880/readyz
 
 把产品目录放入 `$STATE/delivery-source`，例如 `$STATE/delivery-source/orders/1.0.0`。在页面引入时填 `orders/1.0.0`。如果已有产品目录，启动时可用 `HIOPS_DELIVERY_KIT_ROOT` 指定其根目录。
 
+需要本地制品桶时，准备本机的 MinIO 程序，再运行 `HIOPS_STATE_DIR="$STATE" HIOPS_MINIO_BIN=/opt/bin/minio ./scripts/local minio`。启动器会创建版本桶并验证读写。已有受管桶可直接在集成配置中选用。上传、续传和回读示例见[使用本地 MinIO](docs/运维手册.md#使用本地-minio)。
+
 后续操作使用同一个状态目录，例如 `HIOPS_STATE_DIR="$STATE" ./scripts/local stop`。日志、局域网访问和备份见[运维手册](docs/运维手册.md)。
 
 ## 构建与验证
@@ -141,4 +143,4 @@ HIOPS_PORT=18882 HIOPS_DB_PORT=16454 \
 ./scripts/restore /保护目录/备份名 /保护目录/hiops.env /新目录/hiops-state
 ```
 
-恢复过程会先校验 `SHA256SUMS` 摘要、数据库转储与节点目录归档，在独立候选数据库中还原并清理旧会话、未领取一次性凭据与在途作业后原子切换数据库名称，支持中断重试并保留已切换后的写入。
+恢复过程会先校验 `SHA256SUMS`、数据库转储、节点归档与 `artifacts.bin` 制品块，在独立候选数据库中还原并清理旧会话、未领取一次性凭据与在途作业后原子切换数据库名称，支持中断重试并保留已切换后的写入。

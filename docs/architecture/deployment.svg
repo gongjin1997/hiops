@@ -43,7 +43,7 @@
 <rect x="414.2" y="243" width="47.5" height="18" fill="#f3f0ea"/>
 <text class="s a" x="438" y="256" text-anchor="middle">领任务</text>
 <text class="t" x="56" y="418">状态目录</text>
-<text class="s" x="56" y="438">程序、密钥、节点数据、下载暂存；数据库在独立卷里</text>
+<text class="s" x="56" y="438">程序、密钥、节点数据和可选的本地 MinIO，数据库用独立卷</text>
 <text class="s" x="56" y="457">密钥以只读方式挂到 /run/secrets，不进环境变量</text>
 <rect class="grp" x="620" y="40" width="548" height="430" rx="14"/>
 <text class="h" x="638" y="67">装法二：原生进程</text>
@@ -93,5 +93,5 @@
 <rect x="402.5" y="502" width="235.0" height="18" fill="#faf8f4"/>
 <text class="s a" x="520" y="515" text-anchor="middle">节点只出站，平台侧不用开到主机的端口</text>
 <path class="l" d="M1060 470 L1060 606" marker-end="url(#g)"/>
-<text class="n" x="32" y="784">橙色是节点主动发起的连接，灰色是平台发起的连接。装法一同样可以连容器集群，图中省略。</text>
+<text class="n" x="32" y="784">橙色是节点主动发起的连接，灰色是平台发起的连接。可选的本地 MinIO 只监听回环地址，默认端口 19000。</text>
 </svg>

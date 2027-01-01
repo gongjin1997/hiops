@@ -61,12 +61,12 @@
 <text class="s" x="690" y="304.5">参数、文件、清单、字典、修订</text>
 <rect class="box" x="674" y="337.5" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="369.0">工具</text>
-<text class="s" x="690" y="389.0">制品清单、内置块、脚本、网关规则</text>
+<text class="s" x="690" y="389.0">制品引用、分块清单、内置块、脚本、网关规则</text>
 <path class="lh" d="M592 240 L658 240" marker-end="url(#h)"/>
 <rect class="core" x="32" y="468" width="560" height="64" rx="10"/>
 <text class="t" x="48" y="495.5">env_environments.id  →  environment_id</text>
 <text class="s" x="48" y="515.5">新建环境只登记编号。读写、业务唯一键和关联在环境内生效。</text>
 <rect class="box" x="658" y="468" width="510" height="64" rx="10"/>
 <text class="t" x="674" y="495.5">不在数据库里的</text>
-<text class="s" x="674" y="515.5">密钥文件、节点目录、MinIO 制品版本、收集文件</text>
+<text class="s" x="674" y="515.5">密钥文件、节点目录、MinIO 制品块和版本、收集文件</text>
 </svg>

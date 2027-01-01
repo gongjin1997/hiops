@@ -101,8 +101,8 @@
 <text class="t" x="767.1" y="556.5" text-anchor="middle">notification</text>
 <text class="s" x="767.1" y="576.5" text-anchor="middle">通知</text>
 <rect class="box" x="849.3" y="532" width="144.3" height="58" rx="10"/>
-<text class="t" x="921.4" y="556.5" text-anchor="middle">objectstore</text>
-<text class="s" x="921.4" y="576.5" text-anchor="middle">对象存储</text>
+<text class="t" x="921.4" y="556.5" text-anchor="middle">artifact</text>
+<text class="s" x="921.4" y="576.5" text-anchor="middle">分块、校验与对象存储</text>
 <rect class="box" x="1003.7" y="532" width="144.3" height="58" rx="10"/>
 <text class="t" x="1075.9" y="556.5" text-anchor="middle">retention</text>
 <text class="s" x="1075.9" y="576.5" text-anchor="middle">清理</text>
