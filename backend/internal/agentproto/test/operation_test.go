@@ -58,6 +58,20 @@ func TestOperationReportRequiresEvidence(t *testing.T) {
 	}
 }
 
+func TestStageAccess(t *testing.T) {
+	write := agentproto.StageAccess("/work", true)
+	block := agentproto.StageAccess("/work", false)
+	if !agentproto.ValidStageAccess(write) || !agentproto.ValidStageAccess(block) ||
+		write == block || write == agentproto.StageAccess("/other", true) {
+		t.Fatal("stage report must identify the checked directory and outcome")
+	}
+	for _, bad := range []string{"", "writable:/work", write[1:], block + "0", write + "," + block} {
+		if agentproto.ValidStageAccess(bad) {
+			t.Errorf("accepted invalid report %q", bad)
+		}
+	}
+}
+
 func TestStageRoot(t *testing.T) {
 	if !agentproto.ValidStageRoot("/var/lib/hiops/stage") {
 		t.Fatal("default stage root refused")

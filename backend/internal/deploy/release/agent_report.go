@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/iam/perm"
 	"net/http"
 	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 )
 
 type AgentRuntimeReport struct {
@@ -36,9 +36,15 @@ func recordPoll(ctx context.Context, db interface {
 	if len(r.Header.Values(agentproto.AgentRevisionHeader)) != 1 || !agentproto.ValidAgentRevision(revision) {
 		revision = ""
 	}
+	// 忙时心跳不做文件系统检查。只接受已核对身份的领取请求携带的本次结果。
+	stage := r.Header.Get(agentproto.StageAccessHeader)
+	if len(r.Header.Values(agentproto.StageAccessHeader)) != 1 || !agentproto.ValidStageAccess(stage) {
+		stage = ""
+	}
 	result, err := db.ExecContext(ctx, `UPDATE node_agents SET last_seen=statement_timestamp(),
+  reported_stage_access=CASE WHEN $5 THEN NULLIF($6,'') ELSE reported_stage_access END,
   reported_version=NULLIF($3,''),reported_revision=NULLIF($4,''),poll_observed_at=statement_timestamp()
- WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL`, id, hash, version, revision)
+ WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL`, id, hash, version, revision, r.URL.Path == agentproto.ReleaseClaimPath, stage)
 	if err != nil {
 		return false, err
 	}

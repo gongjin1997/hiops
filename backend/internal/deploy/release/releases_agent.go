@@ -133,7 +133,7 @@ func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project str
 	answer := agentproto.ClaimReply{Work: work}
 	if work == nil {
 		var err error
-		answer.Pending, err = s.pendingAgentWork(r.Context(), project, id)
+		answer.Pending, answer.StageRoot, err = s.pendingAgentWork(r.Context(), project, id)
 		if err != nil {
 			httpx.AgentPollError(w, r, err)
 			return
@@ -144,7 +144,8 @@ func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project str
 }
 
 // 列表只提示有待领工作。实际领取时会在事务里重新核对节点、登记和执行权限。
-func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]string, error) {
+func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]string, string, error) {
+	var stage string
 	var out pq.StringArray
 	err := s.DB.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NULL) THEN $3::text END,
@@ -152,8 +153,8 @@ func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]s
  CASE WHEN EXISTS(SELECT 1 FROM node_peer_probes WHERE source_node=$1 AND environment_id=$2 AND status='queued') THEN $5::text END,
  CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
  WHERE t.environment_id=$2 AND t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
- ],NULL)`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out)
-	return out, err
+ ],NULL),stage_root FROM env_environments WHERE id=$2`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out, &stage)
+	return out, stage, err
 }
 
 // heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it

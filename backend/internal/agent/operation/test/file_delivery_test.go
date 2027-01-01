@@ -165,4 +165,9 @@ func TestProductArtifactDelivery(t *testing.T) {
 	check(t.Context(), false, false, 4)
 	stage.RelPath = "../app.jar"
 	check(t.Context(), false, false, 4)
+	stage.RelPath, stage.StageRoot = "app.jar", file
+	result, _ := a.ApplyBasicOperation(t.Context(), &work)
+	if result.Success || !strings.Contains(result.Message, "制品暂存根目录") || strings.Contains(result.Message, dir) || downloads.Load() != 4 {
+		t.Fatal("staging directory error must be actionable before download")
+	}
 }

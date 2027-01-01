@@ -174,6 +174,23 @@ func ValidStageRoot(root string) bool {
 	return len(root) <= 256 && ValidOperationPath(root) && !strings.Contains(root, "..") && root == strings.TrimSpace(root)
 }
 
+// 轮询只回传写入能力和对应的路径摘要，不在请求头中传递现场绝对路径。
+const StageAccessHeader = "X-HiOPS-Stage-Access"
+
+func StageAccess(root string, writable bool) string {
+	sum := sha256.Sum256([]byte(root))
+	state := "blocked:"
+	if writable {
+		state = "writable:"
+	}
+	return state + hex.EncodeToString(sum[:])
+}
+
+func ValidStageAccess(value string) bool {
+	state, digest, ok := strings.Cut(value, ":")
+	return ok && (state == "writable" || state == "blocked") && sha256HexPattern.MatchString(digest)
+}
+
 type StageArtifactWork struct {
 	StageRoot  string `json:"stageRoot,omitempty"`
 	RelPath    string `json:"relPath"`

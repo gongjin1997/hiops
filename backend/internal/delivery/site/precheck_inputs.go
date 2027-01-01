@@ -130,7 +130,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, pv.Product, in.plan.targets)
+	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, pv.Product, in.plan)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
@@ -260,7 +260,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	hosts, err := readPrecheckHosts(ctx, tx, envID, v.Product, plan.targets)
+	hosts, err := readPrecheckHosts(ctx, tx, envID, v.Product, plan)
 	if err != nil {
 		return "", "", err
 	}
@@ -306,6 +306,10 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 	// could approve a replacement that appeared during a slow connection test.
 	for _, name := range targets.names {
 		for _, n := range targets.nodes[name] {
+			// 更换制品目录或发现不可写时，不能复用上次的预检。无制品或只走集群的服务不受影响。
+			if len(targets.artifacts[name]) > 0 {
+				_, _ = fmt.Fprintf(h, "stage:%q|blocked=%t\n", targets.stageRoot, n.stageBlocked)
+			}
 			_, _ = fmt.Fprintf(h, "node:%q|id=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.disabled, n.retired, n.registered)
 		}
 	}

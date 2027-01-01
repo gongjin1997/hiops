@@ -321,7 +321,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	var node CatalogNode
 	err = node.scan(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
- reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL
+ reported_version=NULL,reported_revision=NULL,reported_stage_access=NULL,poll_observed_at=NULL
 		WHERE environment_id=$1 AND id=$2 RETURNING `+catalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")

@@ -14,7 +14,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/contract"
@@ -29,7 +28,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	pvCache, chains := in.versions, in.chains
 	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
 
-	var stageRoot string
+	stageRoot := in.stageRoot
 	budget := rolloutBudget{}
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
 	indexes := make(map[string]version.DeploymentIndex, len(pvCache))
@@ -96,14 +95,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		// in ONE merged parallel sendArtifact step (BatchSize=0), then run the merged rolling script step.
 		stepDeps := deps
 		if stepType == "script" {
-			if stageRoot == "" {
-				if err := tx.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&stageRoot); err != nil {
-					return execution.Run{}, 0, planWriteError()
-				}
-				if !agentproto.ValidStageRoot(stageRoot) {
-					return execution.Run{}, 0, &GateError{Status: http.StatusConflict, Message: "请先核对环境的制品暂存根目录"}
-				}
-			}
 			inputObj["hosts"] = groupHosts
 			sources := make(map[string]HostSource, len(g.Items))
 			for _, it := range g.Items {

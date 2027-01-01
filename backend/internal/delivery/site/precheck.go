@@ -475,7 +475,7 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "precheck_stale",
-			Message: "预检后部署规划或参数有变化，请重新预检",
+			Message: "预检后部署规划、参数或目标环境有变化，请重新预检",
 		}}
 	}
 	if !run.GateSatisfied {

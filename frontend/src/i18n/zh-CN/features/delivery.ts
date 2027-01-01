@@ -339,6 +339,7 @@ export const delivery = {
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',
+      artifact_stage: '制品暂存',
       port_check: '端口冲突',
       connectivity_db: '数据库连通',
       database_registration: '数据库登记',

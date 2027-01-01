@@ -106,6 +106,9 @@ spec:
 		if !report.GateSatisfied {
 			t.Fatalf("precheck: %+v", report.Items)
 		}
+		if slices.ContainsFunc(report.Items, func(row site.PrecheckItem) bool { return row.Category == "artifact_stage" }) != (binding.TargetKind == "host") {
+			t.Fatalf("staging scope for %s", binding.TargetKind)
+		}
 		h.API("POST", project+"/actions/start", obj{}, 202, nil)
 		result := advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
 		h.API("GET", project, nil, 200, &p)
