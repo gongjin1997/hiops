@@ -108,6 +108,9 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowStepBinding) (Flo
 	spec, err := bindFlowTemplate(raw, bindings)
 	// Schedules can only change the selected template, not its declared step kinds.
 	for _, step := range spec.Steps {
+		if step.Kind == "foundation" {
+			return spec, httpx.ReleaseField("templateId", "这份编排含基础软件，请在编排流程中预演并启动")
+		}
 		if step.Kind != "deploy" && step.Kind != "checkpoint" {
 			return spec, httpx.ReleaseField("templateId", "定时任务只支持部署步骤和人工确认点")
 		}

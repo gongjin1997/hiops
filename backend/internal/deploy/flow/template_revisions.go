@@ -20,6 +20,7 @@ type WorkflowRevision struct {
 }
 
 type WorkflowRevisionOption struct {
+	RequiresPreview    bool   `json:"requiresPreview,omitempty" label:"启动前需要预演基础软件"`
 	ID                 string `json:"id" label:"修订候选标识"`
 	Template           string `json:"template" label:"模板编号"`
 	Name               string `json:"name" label:"模板名称"`
@@ -87,7 +88,7 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 	// Template names are unique within an environment and remain fixed across revisions.
 	// The cursor is exclusive. Inserting a newer revision does not move the next page.
 	rows, err := s.DB.QueryContext(r.Context(), `
-SELECT t.id,t.name,v.revision,COALESCE(v.step_count,0),v.waits_for_acceptance
+SELECT t.id,t.name,v.revision,COALESCE(v.step_count,0),v.waits_for_acceptance,v.requires_preview
 FROM flow_templates t JOIN flow_versions v
  ON (t.environment_id,t.id)=(v.environment_id,v.template)
 WHERE t.environment_id=$1
@@ -110,7 +111,7 @@ ORDER BY t.name,v.revision DESC LIMIT $7`,
 			break
 		}
 		var option WorkflowRevisionOption
-		if err := rows.Scan(&option.Template, &option.Name, &option.Revision, &option.StepCount, &option.WaitsForAcceptance); err != nil {
+		if err := rows.Scan(&option.Template, &option.Name, &option.Revision, &option.StepCount, &option.WaitsForAcceptance, &option.RequiresPreview); err != nil {
 			httpx.StoreError(w, err)
 			return
 		}

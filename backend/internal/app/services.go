@@ -96,8 +96,12 @@ func (s *Server) ReleaseService() *release.Service {
 	}
 }
 
+func (s *Server) deployService() *deployapi.Service {
+	return deployapi.NewService(deployapi.Options{DB: s.DB, Routes: s.Routes, CredentialKey: s.options.Delivery.CredentialKey, ExecutionService: s.Execution, ProjectAuth: s.IAM.Project})
+}
+
 func (s *Server) FlowService() *flow.Service {
-	return &flow.Service{DB: s.DB, Routes: s.Routes, ProjectAuth: s.IAM.Project, Releases: s.ReleaseService()}
+	return &flow.Service{Foundations: s.deployService(), Execution: s.Execution, DB: s.DB, Routes: s.Routes, ProjectAuth: s.IAM.Project, Releases: s.ReleaseService()}
 }
 
 func (s *Server) GatewayService() *gateway.NativeService {

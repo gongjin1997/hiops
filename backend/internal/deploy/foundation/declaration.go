@@ -27,18 +27,20 @@ type FoundationDeclaration struct {
 // The preview is also the admission proof. Generated instance and stack
 // identifiers are deliberately excluded until a stack actually exists.
 type FoundationTarget struct {
-	PlanID          string            `json:"planId"`
-	Revision        string            `json:"revision"`
-	Action          string            `json:"action" enum:"install,existing,recheck" label:"本次实际操作"`
-	Host            string            `json:"host"`
-	NodeID          string            `json:"nodeId"`
-	Maintenance     bool              `json:"maintenance"`
-	LocalOnly       bool              `json:"localOnly"`
-	User            string            `json:"user" label:"执行账号"`
-	PreviousStackID string            `json:"previousStackId,omitempty"`
-	StageRoot       string            `json:"stageRoot,omitempty"`
-	Media           *FoundationMedia  `json:"media,omitempty"`
-	Parameters      map[string]string `json:"parameters" required:"true" label:"包含默认值的普通参数"`
+	EnvironmentName  string            `json:"environmentName" label:"环境名称"`
+	EnvironmentClass string            `json:"environmentClass" label:"环境类型"`
+	PlanID           string            `json:"planId" label:"软件方案编号"`
+	Revision         string            `json:"revision" label:"方案修订"`
+	Action           string            `json:"action" enum:"install,existing,recheck" label:"本次实际操作"`
+	Host             string            `json:"host" label:"主机名"`
+	NodeID           string            `json:"nodeId" label:"执行节点编号"`
+	Maintenance      bool              `json:"maintenance" label:"主机维护中"`
+	LocalOnly        bool              `json:"localOnly" label:"仅限本机使用"`
+	User             string            `json:"user" label:"执行账号"`
+	PreviousStackID  string            `json:"previousStackId,omitempty" label:"原堆栈编号"`
+	StageRoot        string            `json:"stageRoot,omitempty" label:"暂存根目录"`
+	Media            *FoundationMedia  `json:"media,omitempty" label:"适用安装介质"`
+	Parameters       map[string]string `json:"parameters" required:"true" label:"包含默认值的普通参数"`
 }
 
 const Reuse = "reuse"
@@ -205,8 +207,9 @@ func (d FoundationDeclaration) Resolve(ctx context.Context, tx *sql.Tx, env stri
 	for _, key := range keys {
 		claims[key] = true
 	}
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents n
- JOIN cmdb_hosts h ON (h.environment_id,h.id)=(n.environment_id,n.host_asset_id)
- WHERE n.environment_id=$1 AND n.id=$2 AND h.deleted_at IS NULL AND h.lifecycle='maintenance')`, env, node).Scan(&out.Maintenance)
+	err = tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class,coalesce(h.lifecycle='maintenance',false)
+ FROM env_environments e JOIN node_agents n ON n.environment_id=e.id
+ LEFT JOIN cmdb_hosts h ON (h.environment_id,h.id)=(n.environment_id,n.host_asset_id) AND h.deleted_at IS NULL
+ WHERE e.id=$1 AND e.deleted_at IS NULL AND n.id=$2 FOR SHARE OF e`, env, node).Scan(&out.EnvironmentName, &out.EnvironmentClass, &out.Maintenance)
 	return a, out, err
 }

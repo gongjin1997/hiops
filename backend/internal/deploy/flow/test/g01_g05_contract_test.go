@@ -27,6 +27,7 @@ func hasHan(s string) bool {
 func isFlowRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
 	case "/environments/{environment}/workflows",
+		"/environments/{environment}/workflows/preview",
 		"/environments/{environment}/workflows/templates",
 		"/environments/{environment}/workflows/templates/{template}/runs",
 		"/environments/{environment}/workflows/runs",
@@ -52,11 +53,12 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 14 {
-		t.Fatalf("expected 14 flow/schedule routes, got %d", len(matched))
+	if len(matched) != 15 {
+		t.Fatalf("expected 15 flow/schedule routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]string{
+		"POST /environments/{environment}/workflows/preview":                     "FlowTemplateSpec",
 		"POST /environments/{environment}/workflows/templates":                   "FlowTemplateSaveRequest",
 		"POST /environments/{environment}/workflows/runs":                        "FlowRunStartRequest",
 		"POST /environments/{environment}/workflows/runs/{run}/actions/{action}": "FlowRunActionRequest",
@@ -109,7 +111,7 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 	}
 
 	// Verify nested schemas exist and all fields have Chinese titles.
-	for _, nested := range []string{"FlowTemplateSpec", "FlowStepSpec", "ReleaseInput", "FlowStepBinding"} {
+	for _, nested := range []string{"FlowTemplateSpec", "FlowStepSpec", "ReleaseInput", "FlowStepBinding", "FoundationDeclaration", "FoundationTarget", "WorkflowPreview"} {
 		s, ok := doc.Components.Schemas[nested].(map[string]any)
 		if !ok {
 			t.Fatalf("missing nested schema %q", nested)

@@ -1720,6 +1720,7 @@ export interface FlowRunActionRequest {
 export interface FlowRunStartRequest {
   bindings?: { [key: string]: FlowStepBinding };
   confirmEnvironment?: string;
+  previewDigest?: string;
   revision: number;
   template: string;
 }
@@ -1744,8 +1745,9 @@ export interface FlowStepBinding {
 
 export interface FlowStepSpec {
   after?: string[];
+  foundation?: FoundationDeclaration;
   key: string;
-  kind: "deploy" | "wait_acceptance" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint" | "foundation";
   release?: ReleaseInput;
 }
 
@@ -1769,6 +1771,15 @@ export interface FoundationCatalog {
 export interface FoundationChoice {
   service?: string;
   stackId: string;
+}
+
+export interface FoundationDeclaration {
+  action: "install" | "existing" | "reuse";
+  host?: string;
+  instance: string;
+  parameters?: Record<string, string>;
+  template: string;
+  version: string;
 }
 
 export interface FoundationFile {
@@ -1875,6 +1886,23 @@ export interface FoundationSuggestion {
   stackId: string;
   values: Record<string, string>;
   version: string;
+}
+
+export interface FoundationTarget {
+  action: "install" | "existing" | "recheck";
+  environmentClass: string;
+  environmentName: string;
+  host: string;
+  localOnly: boolean;
+  maintenance: boolean;
+  media?: FoundationMedia;
+  nodeId: string;
+  parameters: Record<string, string>;
+  planId: string;
+  previousStackId?: string;
+  revision: string;
+  stageRoot?: string;
+  user: string;
 }
 
 export interface FoundationUse {
@@ -4844,6 +4872,11 @@ export interface WorkflowOverview {
   templates: WorkflowTemplateSummary[];
 }
 
+export interface WorkflowPreview {
+  digest: string;
+  targets: { [key: string]: FoundationTarget };
+}
+
 export interface WorkflowRevision {
   createdAt: string;
   id: string;
@@ -4855,6 +4888,7 @@ export interface WorkflowRevision {
 export interface WorkflowRevisionOption {
   id: string;
   name: string;
+  requiresPreview?: boolean;
   revision: number;
   stepCount: number;
   template: string;
@@ -4906,11 +4940,13 @@ export interface WorkflowStep {
   deliveryProjectId?: string;
   endedAt?: string;
   key: string;
-  kind: "deploy" | "wait_acceptance" | "checkpoint";
+  kind: "deploy" | "wait_acceptance" | "checkpoint" | "foundation";
   reason: string;
   releaseId?: string;
+  stackId?: string;
   startedAt?: string;
   state: string;
+  target?: FoundationTarget;
 }
 
 export interface WorkflowTemplateSummary {
@@ -5789,6 +5825,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/workflows": {
     get: { operationId: "getEnvironmentsEnvironmentWorkflows"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/workflows/preview": {
+    post: { operationId: "postEnvironmentsEnvironmentWorkflowsPreview"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/workflows/runs": {
     post: { operationId: "postEnvironmentsEnvironmentWorkflowsRuns"; scope: "environment"; error: ErrorEnvelope };

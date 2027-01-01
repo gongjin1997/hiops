@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -17,7 +18,7 @@ import (
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
 // the owner. The caller owns idempotency and commits the enclosing operation.
-func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, bindings map[string]FlowStepBinding, executionSpec []byte, reason string) (string, error) {
+func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, bindings map[string]FlowStepBinding, review WorkflowPreview, executionSpec []byte, reason string) (string, error) {
 	id := store.UID()
 	var override any
 	if len(executionSpec) > 0 {
@@ -27,8 +28,16 @@ func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, r
 VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, key, fingerprint, override)); err != nil {
 		return "", err
 	}
-	if err := store.CopyRows(ctx, tx, "flow_steps", []string{"environment_id", "run_id", "key", "kind", "state", "delivery_project_id"}, spec.Steps, func(_ int, n FlowStepSpec) ([]any, error) {
-		return []any{p, id, n.Key, n.Kind, "pending", bindings[n.Key].DeliveryProjectID}, nil
+	if err := store.CopyRows(ctx, tx, "flow_steps", []string{"environment_id", "run_id", "key", "kind", "state", "delivery_project_id", "foundation_target"}, spec.Steps, func(_ int, n FlowStepSpec) ([]any, error) {
+		var target any
+		if t, ok := review.Targets[n.Key]; ok {
+			b, err := json.Marshal(t)
+			if err != nil {
+				return nil, err
+			}
+			target = string(b)
+		}
+		return []any{p, id, n.Key, n.Kind, "pending", bindings[n.Key].DeliveryProjectID, target}, nil
 	}); err != nil {
 		return "", err
 	}
@@ -106,5 +115,5 @@ func (s *Service) startScheduledTemplate(ctx context.Context, tx *sql.Tx, schedu
 		return "", err
 	}
 	return insertFlowRun(ctx, tx, schedule.ProjectID, schedule.OwnerID, schedule.TemplateID, schedule.Revision,
-		"schedule:"+occurrence, store.SHA256Hex(schedule.executionSpec), spec, nil, schedule.executionSpec, "计划已固定模板修订及执行输入")
+		"schedule:"+occurrence, store.SHA256Hex(schedule.executionSpec), spec, nil, WorkflowPreview{}, schedule.executionSpec, "计划已固定模板修订及执行输入")
 }

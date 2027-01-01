@@ -205,6 +205,10 @@ CREATE TABLE deploy_foundation_files (
  FOREIGN KEY (environment_id,artifact_id) REFERENCES software_artifacts
 );
 
+-- 编排步骤和单次部署共享堆栈与执行记录。
+ALTER TABLE flow_steps ADD FOREIGN KEY (environment_id, stack_id)
+ REFERENCES deploy_stacks(environment_id, id);
+
 -- 首次登记保留安装输入，重新检查只替换最近堆栈。状态、检查时间和可采用的参数从最近执行读取。
 CREATE TABLE deploy_foundation_instances (
  environment_id text NOT NULL,

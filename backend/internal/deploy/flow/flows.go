@@ -14,7 +14,9 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
+	"hiops/internal/deploy/foundation"
 	"hiops/internal/deploy/release"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -50,8 +52,10 @@ func init() {
 
 // Service owns DAG workflows and scheduled workflow runs.
 type Service struct {
-	DB     *sql.DB
-	Routes *httpx.RouteRegistry
+	Foundations FoundationService
+	Execution   *execution.Service
+	DB          *sql.DB
+	Routes      *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
 	Releases    *release.Service
@@ -59,10 +63,11 @@ type Service struct {
 
 // FlowStepSpec defines one DAG step inside a workflow template (G01).
 type FlowStepSpec struct {
-	Key     string                `json:"key" label:"步骤标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
-	Kind    string                `json:"kind" label:"步骤类型" required:"true" enum:"deploy,wait_acceptance,checkpoint"`
-	After   []string              `json:"after" label:"前置依赖步骤标识列表"`
-	Release *release.ReleaseInput `json:"release,omitempty" label:"部署发布输入"`
+	Foundation *foundation.FoundationDeclaration `json:"foundation,omitempty" label:"基础软件声明"`
+	Key        string                            `json:"key" label:"步骤标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Kind       string                            `json:"kind" label:"步骤类型" required:"true" enum:"deploy,wait_acceptance,checkpoint,foundation"`
+	After      []string                          `json:"after" label:"前置依赖步骤标识列表"`
+	Release    *release.ReleaseInput             `json:"release,omitempty" label:"部署发布输入"`
 }
 
 // FlowTemplateSpec defines a DAG workflow template revision (G01).
@@ -80,6 +85,7 @@ type FlowTemplateSaveRequest struct {
 
 // FlowRunStartRequest is the request payload for POST /environments/{environment}/workflows/runs (G01).
 type FlowRunStartRequest struct {
+	PreviewDigest      string                     `json:"previewDigest,omitempty" label:"含基础软件的运行须提供最近一次预演摘要"`
 	Template           string                     `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
 	Revision           int                        `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
 	Bindings           map[string]FlowStepBinding `json:"bindings,omitempty" label:"本次运行的步骤参数" desc:"按步骤标识选择交付工程或覆盖软件发布的制品、配置版本或目标节点"`
@@ -115,14 +121,16 @@ type WorkflowRunSnapshot struct {
 }
 
 type WorkflowStep struct {
-	DeliveryProjectID *string    `json:"deliveryProjectId,omitempty" label:"本次等待验收的交付工程编号"`
-	Key               string     `json:"key"`
-	Kind              string     `json:"kind" enum:"deploy,wait_acceptance,checkpoint"`
-	State             string     `json:"state"`
-	ReleaseID         *string    `json:"releaseId,omitempty"`
-	Reason            string     `json:"reason"`
-	StartedAt         *time.Time `json:"startedAt,omitempty"`
-	EndedAt           *time.Time `json:"endedAt,omitempty"`
+	StackID           *string                      `json:"stackId,omitempty" label:"基础软件部署记录"`
+	Target            *foundation.FoundationTarget `json:"target,omitempty" label:"本次确认的执行范围"`
+	DeliveryProjectID *string                      `json:"deliveryProjectId,omitempty" label:"本次等待验收的交付工程编号"`
+	Key               string                       `json:"key"`
+	Kind              string                       `json:"kind" enum:"deploy,wait_acceptance,checkpoint,foundation"`
+	State             string                       `json:"state"`
+	ReleaseID         *string                      `json:"releaseId,omitempty"`
+	Reason            string                       `json:"reason"`
+	StartedAt         *time.Time                   `json:"startedAt,omitempty"`
+	EndedAt           *time.Time                   `json:"endedAt,omitempty"`
 }
 
 type WorkflowEvent struct {
@@ -191,7 +199,20 @@ func (f *FlowTemplateSpec) Normalize() error {
 		if n.Kind != "deploy" && n.Release != nil {
 			fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
 		}
+		if n.Kind != "foundation" && n.Foundation != nil {
+			fe.Add(stepPrefix+".foundation", "此步骤不接受基础软件声明")
+		}
 		switch n.Kind {
+		case "foundation":
+			if n.Foundation == nil {
+				fe.Add(stepPrefix+".foundation", "请填写基础软件声明")
+			} else if err := n.Foundation.Validate(); err != nil {
+				var re *httpx.ReleaseError
+				if !errors.As(err, &re) {
+					return err
+				}
+				fe.Add(stepPrefix+".foundation", re.Message)
+			}
 		case "deploy":
 			if n.Release == nil {
 				fe.Add(stepPrefix+".release", "部署步骤缺少固定输入")
@@ -253,6 +274,7 @@ func (f *FlowTemplateSpec) Normalize() error {
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{environment}/workflows"
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/preview", Request: FlowTemplateSpec{}, Response: WorkflowPreview{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "预演编排中的基础软件、节点和介质，不创建任务"}, s.preview)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: WorkflowOverview{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询编排模板与各模板最近一次运行"}, s.listFlows)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Response: struct {
 		Id       string `json:"id"`
@@ -394,6 +416,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	confirm := in.ConfirmEnvironment
 	in.ConfirmEnvironment = ""
 	key, ok := httpx.ReadIdempotencyKey(w, r, true)
 	if !ok {
@@ -462,7 +485,20 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, in.Bindings, executionSpec, "已固定模板版本与运行输入")
+	review, e := s.review(ctx, tx, p, a.ID, spec)
+	if e != nil {
+		httpx.StoreError(w, e)
+		return
+	}
+	if in.PreviewDigest != review.Digest {
+		httpx.Fail(w, http.StatusConflict, "基础软件执行范围未经确认或已经变化，请重新预演")
+		return
+	}
+	if err := httpx.RequireProductionConfirm(ctx, tx, p, confirm); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, in.Bindings, review, executionSpec, "已固定模板版本与运行输入")
 	if e == nil {
 		e = tx.Commit()
 	}
@@ -487,10 +523,17 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		out.Steps, err = store.Rows(ctx, tx, func(row *sql.Rows, item *WorkflowStep) error {
-			return row.Scan(&item.Key, &item.Kind, &item.State, &item.ReleaseID, &item.DeliveryProjectID, &item.Reason, &item.StartedAt, &item.EndedAt)
+			var raw []byte
+			if err := row.Scan(&item.Key, &item.Kind, &item.State, &item.ReleaseID, &item.DeliveryProjectID, &item.Reason, &item.StartedAt, &item.EndedAt, &item.StackID, &raw); err != nil {
+				return err
+			}
+			if len(raw) > 0 {
+				return json.Unmarshal(raw, &item.Target)
+			}
+			return nil
 		}, `SELECT s.key,s.kind,
  CASE WHEN s.state='running' AND r.status='unconfirmed' THEN r.status ELSE s.state END,
- s.release_id,s.delivery_project_id,s.reason,s.started_at,s.ended_at
+ s.release_id,s.delivery_project_id,s.reason,s.started_at,s.ended_at,s.stack_id,s.foundation_target
  FROM flow_steps s LEFT JOIN release_activity r ON r.environment_id=s.environment_id AND r.id=s.release_id
  WHERE s.environment_id=$1 AND s.run_id=$2 ORDER BY s.key`, p, id)
 		if err != nil {
@@ -534,9 +577,16 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("run")
+	var attempts map[string]stackRetry
 	if action == "retry" {
 		if err := httpx.RequireProductionConfirm(ctx, s.DB, p, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
+			return
+		}
+		var err error
+		attempts, err = s.prepareStacks(ctx, p, id, a, in)
+		if err != nil {
+			httpx.StoreError(w, err)
 			return
 		}
 	}
@@ -559,12 +609,12 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var downstreamSkipped []string
+		var spec FlowTemplateSpec
+		if e = tx.QueryRowContext(ctx, "SELECT "+runSpecSQL+` WHERE r.environment_id=$1 AND r.id=$2`, p, id).Scan(&spec); e != nil {
+			httpx.StoreError(w, e)
+			return
+		}
 		if in.Key != "" {
-			var spec FlowTemplateSpec
-			if e = tx.QueryRowContext(ctx, "SELECT "+runSpecSQL+` WHERE r.environment_id=$1 AND r.id=$2`, p, id).Scan(&spec); e != nil {
-				httpx.StoreError(w, e)
-				return
-			}
 			stepStates, serr := loadFlowStepStatesTx(ctx, tx, p, id)
 			if serr != nil {
 				httpx.StoreError(w, serr)
@@ -586,7 +636,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 			downstreamSkipped = retryableDownstreamSkipped(spec, stepStates, in.Key)
 		}
 		var n int
-		n, restartedSteps, e = s.retryFlowStepsTx(ctx, tx, p, id, in.Key, a.ID)
+		n, restartedSteps, e = s.retryFlowStepsTx(ctx, tx, p, id, in.Key, a.ID, attempts, dependencies(spec))
 		if e == nil && n == 0 {
 			if in.Key != "" {
 				e = httpx.ReleaseConflict("目标步骤未处于失败或已跳过状态")
@@ -596,7 +646,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 		}
 		if e == nil && in.Key != "" && len(downstreamSkipped) > 0 {
 			result, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='',started_at=NULL,ended_at=NULL
- WHERE environment_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
+ WHERE environment_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND stack_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
 			e = store.RequireRows(result, err, len(downstreamSkipped))
 		}
 		if e == nil {
@@ -631,7 +681,11 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			break
 		}
-		e = flowEvent(ctx, tx, p, id, k, "running", a.ID, "只重试未成功的节点")
+		reason := "只重试未成功的节点"
+		if _, ok := attempts[k]; ok {
+			reason = "继续原部署中未成功的步骤"
+		}
+		e = flowEvent(ctx, tx, p, id, k, "running", a.ID, reason)
 	}
 	if e == nil {
 		detail := map[string]any{"action": action}
@@ -764,18 +818,18 @@ func retryableDownstreamSkipped(spec FlowTemplateSpec, states map[string]string,
 // back to a full template re-release, rolling back the enclosing transaction
 // atomically across all branches. Steps that never created a release (pre-dispatch
 // failures, rejected checkpoints, skipped downstream steps) reset to pending cleanly.
-func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, []string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(s.release_id,''),COALESCE(r.status,'')
+func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string, attempts map[string]stackRetry, deps prerequisites) (int, []string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT s.key,coalesce(s.stack_id,''),COALESCE(s.release_id,''),COALESCE(r.status,'')
  FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.environment_id=s.environment_id
  WHERE s.environment_id=$1 AND s.run_id=$2 AND s.state IN ('failed','skipped') AND ($3='' OR s.key=$3) ORDER BY s.key`, p, id, key)
 	if err != nil {
 		return 0, nil, err
 	}
-	type step struct{ key, state, release, status string }
+	type step struct{ key, stack, release, status string }
 	var steps []step
 	for rows.Next() {
 		var x step
-		if err := rows.Scan(&x.key, &x.state, &x.release, &x.status); err != nil {
+		if err := rows.Scan(&x.key, &x.stack, &x.release, &x.status); err != nil {
 			rows.Close()
 			return 0, nil, err
 		}
@@ -789,6 +843,25 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 	}
 	var restarted []string
 	for _, x := range steps {
+		if x.stack != "" || x.release != "" {
+			reason, err := deps.verify(ctx, tx, p, id, x.key)
+			if err != nil {
+				return 0, nil, err
+			}
+			if reason != "" {
+				return 0, nil, httpx.ReleaseConflict(reason)
+			}
+		}
+		if x.stack != "" {
+			if err := attempts[x.key].apply(ctx, tx, p, id, x.key, x.stack, actor); err != nil {
+				return 0, nil, err
+			}
+			if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE flow_steps SET state='running',reason='继续原部署中未成功的步骤',started_at=statement_timestamp(),ended_at=NULL WHERE environment_id=$1 AND run_id=$2 AND key=$3 AND stack_id=$4`, p, id, x.key, x.stack)); err != nil {
+				return 0, nil, err
+			}
+			restarted = append(restarted, x.key)
+			continue
+		}
 		if x.release != "" {
 			if (x.status != "failed" && x.status != "cancelled") || s.Releases == nil {
 				return 0, nil, httpx.ReleaseConflict("原发布当前状态不允许重试，已保留原记录")
@@ -809,243 +882,4 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 		}
 	}
 	return len(steps), restarted, nil
-}
-
-type flowStatus struct{ state, release, project, reason string }
-
-// An unsuccessful deployment can be recovered in its own project. Only
-// acceptance opens this gate. No workflow action may approve it.
-func acceptanceState(project string) (state, reason string) {
-	switch project {
-	case "accepted":
-		return "succeeded", "交付工程已验收"
-	case "abandoned":
-		return "failed", "交付工程已放弃"
-	case "":
-		return "failed", "关联的交付工程已不存在"
-	case "failed":
-		return "waiting", "部署失败，请在交付工程中重试或放弃"
-	case "verify_failed":
-		return "waiting", "调测失败，请在交付工程中处理"
-	case "stopped":
-		return "waiting", "工程已停止，请在交付工程中处理"
-	case "pending_verification":
-		return "waiting", "请在交付工程中完成调测"
-	case "pending_acceptance":
-		return "waiting", "请在交付工程中验收"
-	default:
-		return "waiting", "等待工程验收"
-	}
-}
-
-func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if e = store.LockReleaseProject(ctx, tx, p); e != nil {
-		return e
-	}
-	var state, owner string
-	var spec FlowTemplateSpec
-	e = tx.QueryRowContext(ctx, "SELECT r.state,r.owner_id,"+runSpecSQL+` WHERE r.environment_id=$1 AND r.id=$2 FOR UPDATE OF r`, p, id).Scan(&state, &owner, &spec)
-	if e != nil {
-		return e
-	}
-	if state != "running" && state != "cancelling" {
-		return nil
-	}
-	m := make(map[string]flowStatus, len(spec.Steps))
-	if e = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-		var k string
-		var v flowStatus
-		if err := rows.Scan(&k, &v.state, &v.release, &v.project, &v.reason); err != nil {
-			return err
-		}
-		m[k] = v
-		return nil
-	}, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(d.status,''),s.reason
- FROM flow_steps s
- LEFT JOIN release_records r ON r.environment_id=s.environment_id AND r.id=s.release_id
- LEFT JOIN delivery_v2_projects d ON d.environment_id=s.environment_id AND d.id=s.delivery_project_id
- WHERE s.environment_id=$1 AND s.run_id=$2`, p, id); e != nil {
-		return e
-	}
-	set := func(k, newState, release, reason string) error {
-		x := store.RequireOne(tx.ExecContext(ctx, `UPDATE flow_steps
- SET state=$4, release_id=COALESCE(NULLIF($5,''),release_id), reason=$6,
-     started_at=CASE WHEN state='pending' AND $4='skipped' THEN NULL
-                     ELSE COALESCE(started_at,statement_timestamp()) END,
-     ended_at=CASE WHEN $4 IN ('succeeded','failed','skipped')
-                    AND NOT (state='pending' AND $4='skipped') THEN statement_timestamp() END
- WHERE environment_id=$1 AND run_id=$2 AND key=$3`, p, id, k, newState, release, reason))
-		if x == nil {
-			x = flowEvent(ctx, tx, p, id, k, newState, "worker", reason)
-		}
-		v := m[k]
-		v.state = newState
-		v.reason = reason
-		m[k] = v
-		return x
-	}
-	checkAcceptance := func(key string, v flowStatus) error {
-		next, reason := acceptanceState(v.project)
-		if next == v.state && reason == v.reason {
-			return nil
-		}
-		return set(key, next, "", reason)
-	}
-	for _, n := range spec.Steps {
-		v := m[n.Key]
-		if v.state == "running" {
-			switch v.release {
-			case "succeeded":
-				e = set(n.Key, "succeeded", "", "节点执行已确认")
-			case "cancelled":
-				if state == "cancelling" {
-					// R-03: the workflow cancel stopped this release; the step is not a failure.
-					e = set(n.Key, "skipped", "", "编排已取消，发布已停止")
-				} else {
-					e = set(n.Key, "failed", "", "发布未成功")
-				}
-			case "failed":
-				e = set(n.Key, "failed", "", "发布未成功")
-			}
-		} else if state != "cancelling" && v.state == "waiting" && n.Kind == "wait_acceptance" {
-			e = checkAcceptance(n.Key, v)
-		}
-		if e != nil {
-			return e
-		}
-	}
-	// Issue 30b: branch failure isolation — only skip steps whose upstream dependency failed/skipped
-	// (or when cancelling). Unrelated parallel branches continue and finish normally!
-	for _, n := range spec.Steps {
-		v := m[n.Key]
-		if state == "cancelling" && (v.state == "pending" || v.state == "waiting") {
-			if e = set(n.Key, "skipped", "", "编排已取消，停止放行后续步骤"); e != nil {
-				return e
-			}
-			continue
-		}
-		if v.state != "pending" {
-			continue
-		}
-		depFailed := false
-		ready := true
-		for _, k := range n.After {
-			ds := m[k].state
-			if ds == "failed" || ds == "skipped" {
-				depFailed = true
-				break
-			}
-			if ds != "succeeded" {
-				ready = false
-			}
-		}
-		if depFailed {
-			if e = set(n.Key, "skipped", "", "前置依赖步骤未成功，已跳过本分支后续步骤"); e != nil {
-				return e
-			}
-			continue
-		}
-		if !ready {
-			continue
-		}
-		if n.Kind == "checkpoint" {
-			if e = set(n.Key, "waiting", "", "等待人工确认"); e != nil {
-				return e
-			}
-			continue
-		}
-		if n.Kind == "wait_acceptance" {
-			if e = checkAcceptance(n.Key, v); e != nil {
-				return e
-			}
-			continue
-		}
-		if n.Kind != "deploy" || n.Release == nil {
-			if e = set(n.Key, "failed", "", "步骤类型或部署参数无效"); e != nil {
-				return e
-			}
-			continue
-		}
-		input := *n.Release
-		if e = httpx.AuthorizeChange(ctx, tx, p, owner, perm.LevelOperate); e != nil {
-			var r *httpx.ReleaseError
-			if errors.Is(e, sql.ErrNoRows) || errors.As(e, &r) {
-				if e = set(n.Key, "failed", "", "运行发起人的环境权限已撤销"); e != nil {
-					return e
-				}
-				continue
-			}
-			return e
-		}
-		payload, targets, err := release.ResolveRelease(ctx, tx, p, input, s.credentialKey())
-		if err != nil {
-			var business *httpx.ReleaseError
-			if !errors.As(err, &business) {
-				return err
-			}
-			if e = set(n.Key, "failed", "", business.Message); e != nil {
-				return e
-			}
-			continue
-		}
-		payload.FlowRunID = id
-		key := store.UID()
-		rid, err := s.Releases.InsertRelease(ctx, tx, p, owner, key, store.SHA256Hex([]byte(key)), "deploy", "", input, payload, targets)
-		if err != nil {
-			var b *httpx.ReleaseError
-			if !errors.As(err, &b) {
-				return err
-			}
-			if e = set(n.Key, "failed", "", b.Message); e != nil {
-				return e
-			}
-			continue
-		}
-		if e = set(n.Key, "running", rid, "已受理节点发布"); e != nil {
-			return e
-		}
-	}
-	terminal, failed := true, false
-	for _, x := range m {
-		if x.state == "pending" || x.state == "waiting" || x.state == "running" {
-			terminal = false
-		}
-		if x.state == "failed" {
-			failed = true
-		}
-	}
-	if terminal {
-		next := "succeeded"
-		if state == "cancelling" {
-			next = "cancelled"
-		}
-		if failed {
-			next = "failed"
-		}
-		if e = store.RequireOne(tx.ExecContext(ctx, "UPDATE flow_runs SET state=$3,ended_at=statement_timestamp() WHERE environment_id=$1 AND id=$2", p, id, next)); e != nil {
-			return e
-		}
-		if e = flowEvent(ctx, tx, p, id, "", next, "worker", "编排已终结"); e != nil {
-			return e
-		}
-		if e = audit.RecordEnv(ctx, tx, audit.Event{
-			ProjectID:    p,
-			ActorType:    "system",
-			ActorID:      "worker",
-			ActorName:    "系统调度",
-			Action:       "workflow." + next,
-			ResourceType: audit.InferResourceType("workflow." + next),
-			ResourceID:   id,
-			Outcome:      "success",
-			Detail:       map[string]any{"state": next},
-		}); e != nil {
-			return e
-		}
-	}
-	return tx.Commit()
 }

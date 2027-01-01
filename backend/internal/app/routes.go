@@ -16,7 +16,6 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/k8s"
-	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/envapi"
 	"hiops/internal/environment"
@@ -150,13 +149,7 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:   iamSvc.Project,
 	}.RegisterRoutes(m)
 	s.Workflows.RegisterRoutes(m)
-	deployapi.NewService(deployapi.Options{
-		CredentialKey:    s.options.Delivery.CredentialKey,
-		DB:               s.DB,
-		ExecutionService: execSvc,
-		Routes:           s.Routes,
-		ProjectAuth:      iamSvc.Project,
-	}).RegisterRoutes(m)
+	s.deployService().RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
 		DB:               s.DB,
 		CredentialKey:    s.options.Delivery.CredentialKey,
