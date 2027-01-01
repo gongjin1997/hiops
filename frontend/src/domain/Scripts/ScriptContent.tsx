@@ -4,7 +4,8 @@ import { CodeViewer } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import { Button, Drawer, Hint, Notice } from '@/kit'
 import { formatBytes } from '@/lib/format'
-import { autoPreview, scriptDownload, useScriptContent } from './registry'
+import { autoPreview } from '@/lib/transfer/text'
+import { scriptDownload, useScriptContent } from './registry'
 import L from './messages.json'
 
 /** 将后端脚本类型映射为 CodeEditor 语言标识（仅限 shell / python）。 */

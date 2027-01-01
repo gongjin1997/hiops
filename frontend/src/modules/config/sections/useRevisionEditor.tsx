@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { QueryKey } from '@tanstack/react-query'
 import { CodeEditor, DiffViewer, type CodeLanguage } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
@@ -25,6 +25,7 @@ interface Options<T extends Revision> {
   save: (base: T, content: string) => Promise<string>
   onSaved: () => void
   error: unknown
+  progress?: ReactNode
   retry: () => void
 }
 
@@ -40,6 +41,7 @@ export function useRevisionEditor<T extends Revision>({
   onSaved,
   error,
   retry,
+  progress,
 }: Options<T>) {
   const [base, setBase] = useState<T>()
   const [draft, setDraft] = useState('')
@@ -181,6 +183,7 @@ export function useRevisionEditor<T extends Revision>({
       onSubmit={submit}
       readOnly={compare}
       submitting={write.isPending}
+      extraFooter={progress}
       submitText={F.save}
       error={
         write.error && !conflict
@@ -200,5 +203,5 @@ export function useRevisionEditor<T extends Revision>({
       )}
     </FormModal>
   )
-  return { base, actions, notice, editor, modal, restore: write.mutateAsync }
+  return { base, actions, notice, editor, modal }
 }

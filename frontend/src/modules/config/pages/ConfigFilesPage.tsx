@@ -1,5 +1,5 @@
-import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
-import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
+import { ConfigFileDrawer, useConfigUpload } from '../sections/ConfigFileDrawer'
+import { formatBytes } from '@/lib/format'
 import { validSegment } from '@/lib/request/identifiers'
 // 配置文件按应用分组，修订对比、保存和恢复共用一个编辑区。
 import { useMemo, useState } from 'react'
@@ -8,16 +8,16 @@ import { useRevisionEditor } from '../sections/useRevisionEditor'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
-import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
+import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { useAction, errorText } from '@/lib/query/action'
+import { useAction } from '@/lib/query/action'
 import {
   configKeys,
   fileApi,
   useConfigFiles,
   useConfigFileVersions,
-  type ConfigFile,
+  useConfigContent,
   type ConfigSummary,
 } from '../api'
 import { languageOf, useEnvAccess } from '../util'
@@ -28,10 +28,8 @@ import {
   ConfirmProvider,
   EmptyState,
   ErrorState,
-  Form,
-  FormDrawer,
   FormModal,
-  Input,
+  Hint,
   Notice,
   PageLoading,
   PaneFill,
@@ -45,8 +43,6 @@ import {
 } from '@/kit'
 
 const F = msg.config.files
-const NAME_RULE = /\.(properties|ya?ml)$/i
-
 export function ConfigFilesPage() {
   const { env, can } = useEnvAccess()
   const canWrite = can('config.file:write')
@@ -206,12 +202,11 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
       >
         {right}
       </SplitPanel>
-      {canWrite && (
-        <CreateFileDrawer
+      {canWrite && creating && (
+        <ConfigFileDrawer
           env={env}
-          open={creating}
           onClose={() => setCreating(false)}
-          onCreated={(f) => {
+          onSaved={(f) => {
             setCreating(false)
             setQ('')
             open(f)
@@ -230,14 +225,15 @@ function FileDetail({
   canWrite,
 }: {
   env: string
-  file: ConfigFile
+  file: ConfigSummary
   versions: ReturnType<typeof useConfigFileVersions>
   appName: string
   canWrite: boolean
 }) {
   const [sp, setSp] = useSearchParams()
   const confirm = useConfirm()
-  const [compare, setCompare] = useState<ConfigFile | null>(null)
+  const [compare, setCompare] = useState(false)
+  const [replacement, setReplacement] = useState<ConfigSummary>()
 
   const hasRevParam = sp.has('rev')
   const revParam = versions.data?.rev
@@ -256,36 +252,59 @@ function FileDetail({
     )
   const back = () => setRev()
   const list = versions.isError ? [] : (versions.data?.items ?? [])
-  const current = {
-    id: file.versionId,
-    label: F.revision(file.version),
-    version: file.version,
-    content: file.content,
-  }
+  const current = useConfigContent(env, file, !viewing)
+  const historical = useConfigContent(env, viewing, !!viewing)
+  const shown = viewing ?? file
+  const text = viewing ? historical : current
+  const upload = useConfigUpload(env)
+  const invalidate = [configKeys.files(env)]
   const edit = useRevisionEditor({
-    current,
+    current:
+      current.data === undefined
+        ? undefined
+        : {
+            id: file.versionId,
+            label: F.revision(file.version),
+            version: file.version,
+            content: current.data,
+          },
     name: file.name,
     language: lang,
     editable: canWrite && !hasRevParam,
-    invalidate: [configKeys.files(env)],
+    invalidate,
+    progress: upload.progress,
     save: async (base, content) =>
       F.saved(
-        (await fileApi.update(env, file.id, { expectedVersion: base.version, content })).version,
+        (
+          await upload.send(new Blob([content]), (uploadId, signal) =>
+            fileApi.update(env, file.id, { expectedVersion: base.version, uploadId }, signal),
+          )
+        ).version,
       ),
-    onSaved: () => {
-      if (hasRevParam) back()
-    },
+    onSaved: back,
     error: versions.error,
     retry: () => void versions.refetch(),
   })
-  const restore = (v: ConfigFile) =>
+  const restoreAction = useAction(
+    (source: { expectedVersion: number; restoreVersionId: string }) =>
+      fileApi.update(env, file.id, source),
+    { invalidate, onSuccess: back, success: (item) => F.saved(item.version), errorToast: false },
+  )
+  const restore = (v: ConfigSummary) =>
     void confirm({
       title: F.restoreTitle(v.version),
       content: F.restoreBody,
       okText: F.restore,
-      onOk: () => edit.restore({ source: current, content: v.content }),
+      onOk: () =>
+        restoreAction.mutateAsync({ expectedVersion: file.version, restoreVersionId: v.versionId }),
     })
-  const sameAsCurrent = !!viewing && viewing.content === file.content
+  const sameAsCurrent =
+    !!viewing && viewing.sha256 === file.sha256 && viewing.sizeBytes === file.sizeBytes
+  function compareVersions() {
+    setCompare(true)
+    if (current.data === undefined) void current.refetch()
+    if (historical.data === undefined) void historical.refetch()
+  }
 
   return (
     <>
@@ -309,7 +328,7 @@ function FileDetail({
                 />
               )}
               {viewing && (
-                <Button variant="outline" onClick={() => setCompare(viewing)}>
+                <Button variant="outline" onClick={compareVersions}>
                   {F.compare}
                 </Button>
               )}
@@ -323,12 +342,25 @@ function FileDetail({
                   {F.restore}
                 </Button>
               )}
+              {!edit.base && (
+                <Button variant="outline" asChild>
+                  <a href={fileApi.download(env, shown)} download={shown.name}>
+                    {F.download}
+                  </a>
+                </Button>
+              )}
+              {!hasRevParam && canWrite && !edit.base && (
+                <Button variant="outline" onClick={() => setReplacement(file)}>
+                  {F.upload}
+                </Button>
+              )}
               {edit.actions}
             </>
           }
         >
           <span className="flex flex-wrap items-center gap-2">
-            {file.name}
+            <span className="break-all">{file.name}</span>
+            <Hint>{formatBytes(shown.sizeBytes)}</Hint>
             <Tag title={F.application}>{appName}</Tag>
           </span>
         </SectionTitle>
@@ -359,123 +391,65 @@ function FileDetail({
         )}
       </PaneSection>
       <PaneFill>
-        {edit.editor ?? (
-          <CodeViewer
-            value={viewing ? viewing.content : file.content}
-            language={lang}
-            ariaLabel={file.name}
-            fill
-          />
-        )}
+        {edit.editor ??
+          (text.isFetching && text.data === undefined ? (
+            <Loading rows={8} />
+          ) : text.isError ? (
+            <Notice
+              type="warning"
+              action={
+                <Button variant="outline" onClick={() => void text.refetch()}>
+                  {msg.common.retry}
+                </Button>
+              }
+            >
+              {F.loadError}
+            </Notice>
+          ) : text.data === undefined ? (
+            <Notice
+              type="info"
+              action={<Button onClick={() => void text.refetch()}>{F.load}</Button>}
+            >
+              {F.deferred}
+            </Notice>
+          ) : text.data === '' ? (
+            <Notice type="info">{F.emptyFile}</Notice>
+          ) : (
+            <CodeViewer value={text.data} language={lang} ariaLabel={file.name} fill />
+          ))}
       </PaneFill>
       {edit.modal}
+      {replacement && (
+        <ConfigFileDrawer
+          env={env}
+          target={replacement}
+          onClose={() => setReplacement(undefined)}
+          onSaved={() => setReplacement(undefined)}
+        />
+      )}
       <FormModal
-        open={!!compare}
-        title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ''}
+        open={compare && !!viewing}
+        title={viewing ? `${F.revision(viewing.version)} · ${F.revision(file.version)}` : ''}
         width={800}
-        onClose={() => setCompare(null)}
-        onSubmit={() => setCompare(null)}
+        onClose={() => setCompare(false)}
+        onSubmit={() => setCompare(false)}
         readOnly
       >
-        {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
+        {compare &&
+          viewing &&
+          (historical.isError || current.isError ? (
+            <Notice
+              type="warning"
+              action={<Button onClick={compareVersions}>{msg.common.retry}</Button>}
+            >
+              {F.loadError}
+            </Notice>
+          ) : historical.data !== undefined && current.data !== undefined ? (
+            <DiffViewer before={historical.data} after={current.data} language={lang} />
+          ) : (
+            <Loading rows={8} />
+          ))}
       </FormModal>
     </>
-  )
-}
-
-interface NewFile {
-  name: string
-  application?: Selection
-  content: string
-}
-
-function CreateFileDrawer({
-  env,
-  open,
-  onClose,
-  onCreated,
-}: {
-  env: string
-  open: boolean
-  onClose: () => void
-  onCreated: (f: ConfigFile) => void
-}) {
-  const [form] = Form.useForm<NewFile>()
-  const [dirty, setDirty] = useState(false)
-  const name = (Form.useWatch('name', form) as string | undefined) ?? ''
-  const check = useApplicationCheck(env, open)
-  const create = useAction(
-    async (v: NewFile) => {
-      if (v.application) await check(v.application)
-      return fileApi.create(env, {
-        name: v.name.trim(),
-        application: v.application?.id,
-        content: v.content,
-      })
-    },
-    {
-      form,
-      success: F.created,
-      invalidate: [configKeys.files(env)],
-      errorToast: false,
-      onSuccess: (f) => {
-        form.resetFields()
-        setDirty(false)
-        onCreated(f)
-      },
-    },
-  )
-  return (
-    <FormDrawer
-      open={open}
-      title={F.formTitle}
-      onClose={() => {
-        form.resetFields()
-        setDirty(false)
-        create.reset()
-        onClose()
-      }}
-      onSubmit={() => form.submit()}
-      submitting={create.isPending}
-      submitText={msg.config.create}
-      error={create.error ? errorText(create.error) : undefined}
-      dirty={dirty}
-    >
-      <Form
-        form={form}
-        initialValues={{ content: '' }}
-        onFinish={(v) => create.mutate(v)}
-        onValuesChange={() => setDirty(true)}
-      >
-        <Form.Item
-          name="name"
-          label={F.name}
-          extra={F.nameRule}
-          rules={[
-            { required: true, whitespace: true, message: F.nameRequired },
-            { pattern: NAME_RULE, message: F.nameRule },
-          ]}
-        >
-          <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />
-        </Form.Item>
-        <ApplicationSelect
-          env={env}
-          binding={{
-            label: F.application,
-            placeholder: F.applicationAny,
-            hint: F.applicationHint,
-            option: F.appOption,
-          }}
-        />
-        <Form.Item
-          name="content"
-          label={F.content}
-          extra={F.sizeLimit}
-          rules={[{ required: true, message: F.contentRequired }]}
-        >
-          <CodeEditor value="" language={languageOf(name)} ariaLabel={F.content} minHeight={320} />
-        </Form.Item>
-      </Form>
-    </FormDrawer>
   )
 }

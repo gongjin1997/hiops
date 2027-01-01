@@ -1,3 +1,5 @@
+import { readVerifiedText, autoPreview } from '@/lib/transfer/text'
+import { validSegment } from '@/lib/request/identifiers'
 import type { Certificate, CertificateList, UpsertCertificateRequest } from '@/api/schema'
 // 配置中心分组的接口：参数、证书和配置文件（configcenter）、基础数据（cmdb/masterdata）、容器清单（delivery/k8s）、数据字典。
 import { msg } from '@/i18n'
@@ -5,9 +7,10 @@ import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
-  ConfigFile,
+  ConfigFileCreateRequest,
+  ConfigFileUpdateRequest,
+  ConfigFileRevision,
   ConfigFileList,
-  ConfigFileHistory,
   ConfigDictionaryCreateRequest,
   ConfigDictionaryUpdateRequest,
   UnifiedDictionaryItem,
@@ -25,7 +28,7 @@ import type {
   MasterDataItem,
 } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
-import { api, enc } from '@/lib/request/client'
+import { api, apiUrl, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { configCenterKey } from '@/lib/query/config'
 
@@ -77,8 +80,7 @@ export const configApi = {
 
 // ---------- 配置文件 ----------
 
-export type { ConfigFile }
-export type ConfigSummary = ConfigFileList['items'][number]
+export type ConfigSummary = ConfigFileRevision
 
 export function useConfigFiles(env: string, versionId?: string) {
   return useQuery({
@@ -100,13 +102,13 @@ export function useConfigFileVersions(
   const id = file?.id ?? ''
   const rev = raw && /^[1-9]\d*$/.test(raw) && Number(raw) <= 2147483647 ? Number(raw) : undefined
   return useQuery({
-    queryKey: [...configKeys.fileHistory(env, id), rev],
+    queryKey: configKeys.fileHistory(env, id),
     enabled: !!id,
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const { items } = await api.get<ConfigFileHistory>(
+      const { items } = await api.get<ConfigFileList>(
         envApi(env, `/config-center/files/${enc(id)}/versions`),
-        { signal, query: { rev } },
+        { signal, expectedStatus: 200 },
       )
       if (
         !Array.isArray(items) ||
@@ -116,33 +118,64 @@ export function useConfigFileVersions(
             item.id !== id ||
             item.name !== file?.name ||
             item.application !== file?.application ||
-            !item.versionId ||
+            !validSegment(item.versionId) ||
+            !Number.isSafeInteger(item.sizeBytes) ||
+            item.sizeBytes < 0 ||
+            !/^[a-f0-9]{64}$/.test(item.sha256) ||
             !Number.isSafeInteger(item.version) ||
             item.version < 1 ||
             (i > 0 && items[i - 1].version <= item.version),
         )
       )
         throw new Error(msg.config.files.invalidHistory)
-      const withContent = (item: (typeof items)[number]): ConfigFile => {
-        if (typeof item.content !== 'string') throw new Error(msg.config.files.invalidHistory)
-        return { ...item, content: item.content }
-      }
-      const current = withContent(items[0])
-      const older =
-        rev && rev !== current.version ? items.find((v) => v.version === rev) : undefined
-      return { items, current, rev, viewing: older && withContent(older) }
+      return items
+    },
+    select: (items) => {
+      const current = items[0]
+      const viewing =
+        rev && rev !== current.version ? items.find((item) => item.version === rev) : undefined
+      return { items, current, rev, viewing }
+    },
+  })
+}
+
+const contentPath = (env: string, id: string) =>
+  envApi(env, `/config-center/files/${enc(id)}/content`)
+
+export function useConfigContent(env: string, file: ConfigSummary | undefined, active: boolean) {
+  return useQuery({
+    queryKey: [...configKeys.files(env), 'content', file?.id, file?.versionId, file?.sha256],
+    enabled: !!file && active && autoPreview(file),
+    retry: false,
+    gcTime: 0,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => {
+      if (!file || !validSegment(file.id)) throw new Error(msg.config.files.invalidHistory)
+      return readVerifiedText(
+        contentPath(env, file.id),
+        { versionId: file.versionId },
+        file,
+        signal,
+      )
     },
   })
 }
 
 export const fileApi = {
-  create: (env: string, body: { name: string; application?: string; content: string }) =>
-    api.post<ConfigFile>(envApi(env, '/config-center/files'), body),
-  update: (env: string, id: string, body: { expectedVersion: number; content: string }) =>
-    api.put<ConfigFile>(envApi(env, `/config-center/files/${enc(id)}`), body),
+  download: (env: string, file: ConfigSummary) =>
+    apiUrl(contentPath(env, file.id), { versionId: file.versionId }),
+  create: (env: string, body: ConfigFileCreateRequest, signal: AbortSignal) =>
+    api.post<ConfigSummary>(envApi(env, '/config-center/files'), body, {
+      signal,
+      expectedStatus: 201,
+    }),
+  update: (env: string, id: string, body: ConfigFileUpdateRequest, signal?: AbortSignal) =>
+    api.put<ConfigSummary>(envApi(env, `/config-center/files/${enc(id)}`), body, {
+      signal,
+      expectedStatus: 200,
+    }),
 }
-
-// ---------- 基础数据 ----------
 
 export const masterDataApi = {
   create: (env: string, body: MasterDataCreateRequest) =>

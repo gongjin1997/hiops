@@ -1,9 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import type {
-  CatalogArtifact as Artifact,
-  ConfigFileRevision as Revision,
-  CatalogNode,
-} from '@/api/schema'
+import type { CatalogArtifact as Artifact, ConfigFileRevision, CatalogNode } from '@/api/schema'
 import { matches } from '@/domain/RepositoryFiles/upload'
 import { validSegment } from '@/lib/request/identifiers'
 import { validArtifact, releasePackages } from '@/domain/RepositoryFiles/catalog'
@@ -22,7 +18,11 @@ import T from '../nodeSelection/text.json'
 import L from './messages.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 
-export type { Artifact, Revision }
+export type { Artifact }
+export type Revision = Pick<
+  ConfigFileRevision,
+  'id' | 'versionId' | 'application' | 'version' | 'name'
+>
 type Scope = Pick<Access, 'env' | 'current'>
 type Config = Pick<Revision, 'id' | 'name' | 'application'> & { versions: Revision[] }
 export const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false }

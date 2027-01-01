@@ -1,7 +1,7 @@
 import { stepTypesKey } from '@/lib/query/steps'
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
-import { hashFile, uploadFile, type Progress } from '@/lib/transfer/upload'
-import { readSlice } from '@/lib/transfer/digest'
+import { uploadFile, type Progress } from '@/lib/transfer/upload'
+import { readVerifiedText } from '@/lib/transfer/text'
 import { api, apiUrl, enc } from '@/lib/request/client'
 import { authKeys, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi, envKeys, type Environment } from '@/lib/env'
@@ -97,9 +97,6 @@ export function useRegisteredScripts(env: string, enabled = true) {
   return useRegistry(useScope(env), enabled)
 }
 
-// Only defer automatic hydration of a large editor. Reading, downloading and
-// replacing the original file remain available at every size.
-export const autoPreview = (script: ScriptSummary) => script.sizeBytes <= 1024 * 1024
 function contentPath(env: string, script: ScriptSummary) {
   return envApi(env, '/ops/scripts/' + enc(script.id) + '/content')
 }
@@ -143,22 +140,11 @@ export function useScriptContent(env: string, script?: ScriptSummary, enabled = 
       })
       if (!detail || identity(detail) !== identity(script) || detail.digestMismatch)
         throw new Error(L.invalid)
-      const file = await api.get<Blob>(contentPath(env, script), {
+      const body = await readVerifiedText(
+        contentPath(env, script),
+        { revision: script.revision },
+        script,
         signal,
-        query: { revision: script.revision },
-        responseType: 'blob',
-        expectedStatus: 200,
-        get skipAuthRedirect() {
-          return signal.aborted
-        },
-      })
-      if (
-        file.size !== script.sizeBytes ||
-        (await hashFile(file, signal)) !== script.sha256.toLowerCase()
-      )
-        throw new Error(L.invalid)
-      const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-        await readSlice(file),
       )
       if (!body.trim()) throw new Error(L.invalid)
       return body

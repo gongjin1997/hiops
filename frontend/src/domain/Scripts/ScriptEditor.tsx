@@ -1,3 +1,4 @@
+import { TransferProgress } from '@/domain/FileUpload/TransferProgress'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@/lib/router'
@@ -12,7 +13,8 @@ import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
 import type { Progress } from '@/lib/transfer/upload'
 import T from '@/lib/transfer/messages.json'
 import { FileActions, scriptCodeLanguage } from './ScriptContent'
-import { autoPreview, useScriptContent, scriptQueries, submitScript } from './registry'
+import { autoPreview } from '@/lib/transfer/text'
+import { useScriptContent, scriptQueries, submitScript } from './registry'
 import { readRows, rulesForSave, type Row } from './declarations'
 import { Rules } from './Rules'
 import L from './messages.json'
@@ -188,7 +190,7 @@ function Editor({
         )
       }
     } finally {
-      pending.current = null
+      if (pending.current === controller) pending.current = null
       if (!signal.aborted) {
         setBusy(false)
         setTransfer(undefined)
@@ -204,6 +206,17 @@ function Editor({
       dirty={dirty}
       size={720}
       submitting={busy}
+      extraFooter={
+        <TransferProgress
+          value={transfer}
+          pause={() => {
+            pending.current?.abort()
+            setBusy(false)
+            setTransfer(undefined)
+            setError(T.resume)
+          }}
+        />
+      }
       submitDisabled={changed}
       error={changed ? L.changed : error}
       onClose={close}
@@ -320,25 +333,6 @@ function Editor({
                   {query.isError && <Notice type="warning">{L.loadError}</Notice>}
                 </>
               )
-            )}
-            {transfer && !(transfer.phase === 'upload' && transfer.percent === 100) && (
-              <div role="status" className="flex items-center gap-2">
-                <Hint>
-                  {T[transfer.phase]} {transfer.percent}%
-                </Hint>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    pending.current?.abort()
-                    setBusy(false)
-                    setTransfer(undefined)
-                    setError(T.resume)
-                  }}
-                >
-                  {T.cancel}
-                </Button>
-              </div>
             )}
           </div>
         </Field>
