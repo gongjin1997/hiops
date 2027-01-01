@@ -118,7 +118,7 @@ function Services({
     </NameLink>
   )
   const serviceCols: Column<ServiceSpec>[] = [
-    { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
+    { key: 'name', title: V.serviceCols.name, dataIndex: 'name', width: 148 },
     {
       key: 'tier',
       title: V.serviceCols.tier,
@@ -128,14 +128,12 @@ function Services({
     {
       key: 'deps',
       title: V.serviceCols.depends,
-      width: 200,
-      maxWidth: 360,
       render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(', ') : msg.common.empty),
     },
     {
       key: 'mode',
       title: V.serviceCols.mode,
-      width: 124,
+      width: 110,
       render: (_, r) => labelOf(V.mode, r.deployMode, 'delivery.deployMode'),
     },
 

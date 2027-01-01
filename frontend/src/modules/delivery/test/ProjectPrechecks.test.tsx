@@ -158,10 +158,7 @@ function mount(data: DeliveryProject, step = 'precheck', perms = permissions, pr
           <Link to="/console/env/lab/delivery/projects/p2/precheck">切工程</Link>
           <Link to="/console/env/second/delivery/projects/p2/precheck">切环境</Link>
           <Routes>
-            <Route
-              path="/console/env/:env/delivery/projects/:id"
-              element={<ProjectDetailPage />}
-            />
+            <Route path="/console/env/:env/delivery/projects/:id" element={<ProjectDetailPage />} />
             <Route
               path="/console/env/:env/delivery/projects/:id/:step"
               element={<ProjectDetailPage />}

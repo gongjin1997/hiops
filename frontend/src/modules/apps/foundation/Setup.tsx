@@ -22,7 +22,8 @@ function useSetup({ env, close }: Props, success: string, next?: (plan: Foundati
     errorToast: false,
     onSuccess: (plan) => {
       close()
-      next?.(plan)
+      // 脚本还没通过核对的方案暂时不能安装，留在列表里看原因
+      if (plan.available) next?.(plan)
     },
   })
 }
