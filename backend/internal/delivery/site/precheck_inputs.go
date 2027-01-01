@@ -39,6 +39,8 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 
 // Internal only. Never attach plain parameters to the public SitePlanView.
 type precheckPlan struct {
+	local        []ParamValueView
+	localIssues  []string
 	services     []version.ServiceSpec
 	definitions  []version.ParamDefinition
 	targets      map[string]DeploymentTarget
@@ -101,6 +103,7 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 	selected := selectParameters(v.Parameters, p.targets, names)
 	p.definitions = selected.definitions
 	p.params = selected.resolve(p.params)
+	p.localIssues = localIssues(p.definitions, p.local, p.bindings.Services, p.targets)
 }
 
 // Capture all inputs to the report and its digest before any network call.
@@ -170,7 +173,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, ver
 		if err != nil {
 			return precheckPlan{}, err
 		}
-		plan.params, plan.sourceDigest = inputs.Plain, inputs.SourceDigest
+		plan.params, plan.sourceDigest, plan.local = inputs.Plain, inputs.SourceDigest, inputs.local
 	}
 
 	plan.certificates, err = configcenter.ListCertificates(ctx, tx, envID)
@@ -290,6 +293,11 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 		}
 	}
 
+	if len(plan.localIssues) > 0 {
+		if err := enc.Encode(plan.localIssues); err != nil {
+			return "", nil, err
+		}
+	}
 	if err := enc.Encode([]any{plan.targets, plan.conflicts, plan.params, targets.conflicts}); err != nil {
 		return "", nil, err
 	}

@@ -20,6 +20,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/foundation"
 	"hiops/internal/deploy/hostaction"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
@@ -198,6 +199,11 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, err
 	}
 
+	if req.RunKind == execution.KindTemplate {
+		if err := foundation.CheckRun(ctx, tx, req.EnvID, req.RunID, agentTarget.NodeID); err != nil {
+			return execution.DispatchResult{}, err
+		}
+	}
 	var script scriptread.Registration
 	if in.VersionID != "" {
 		service := version.ServiceKey{VersionID: in.VersionID, Name: in.ServiceName}

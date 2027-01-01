@@ -1,6 +1,24 @@
 package scriptread
 
-import "maps"
+import (
+	"maps"
+	"regexp"
+	"strings"
+
+	"hiops/internal/httpx"
+)
+
+var credentialParam = regexp.MustCompile(`(?i)password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$`)
+var credentialText = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|^\s*Bearer\s+\S+|://[^\s/:]+:[^\s/@]+@`)
+
+// CredentialParam 统一处理脚本登记里的大小写与下划线。
+func CredentialParam(name string) bool {
+	return credentialParam.MatchString(strings.ReplaceAll(name, "_", ""))
+}
+
+func CredentialValue(value string) bool {
+	return credentialText.MatchString(value) || httpx.RedactSensitiveText(value) != value
+}
 
 var platformScriptRules = map[string]string{
 	"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,

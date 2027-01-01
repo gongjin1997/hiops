@@ -171,6 +171,9 @@ CREATE TABLE delivery_site_param_values (
  param_key text NOT NULL,
  value_text text NOT NULL DEFAULT '',
  sensitive boolean NOT NULL DEFAULT false,
+ foundation_stack_id text,
+ foundation_instance_id text,
+ CHECK ((foundation_instance_id IS NULL) = (foundation_stack_id IS NULL)),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (environment_id, product, scope, service_name, param_key)

@@ -159,6 +159,54 @@ CREATE INDEX ON deploy_stacks (environment_id, template_id, template_version) WH
 CREATE INDEX ON deploy_stacks (environment_id, run_group_id, run_group_version) WHERE run_group_id <> '';
 CREATE INDEX ON deploy_stacks USING gin (members jsonb_path_ops);
 
+-- 基础软件只关联本环境已保存的两个模板修订。接入和复核只能使用检查版本。
+CREATE TABLE deploy_foundations (
+ environment_id text NOT NULL,
+ template_id text NOT NULL,
+ preset text NOT NULL DEFAULT '',
+ install_revision text NOT NULL,
+ check_revision text NOT NULL,
+ install_binding bigint NOT NULL,
+ check_binding bigint NOT NULL,
+ output_keys text[] NOT NULL CHECK (cardinality(output_keys) BETWEEN 1 AND 64),
+ local_only boolean NOT NULL,
+ archived_at timestamptz,
+ PRIMARY KEY (environment_id, template_id),
+ FOREIGN KEY (environment_id, template_id, install_revision)
+ REFERENCES deploy_template_versions(environment_id, template_id, revision),
+ FOREIGN KEY (environment_id, template_id, check_revision)
+ REFERENCES deploy_template_versions(environment_id, template_id, revision)
+);
+CREATE UNIQUE INDEX ON deploy_foundations (environment_id, preset) WHERE preset<>'' AND archived_at IS NULL;
+
+-- 实例指向最近一次核对它的堆栈。状态、检查时间和可采用的参数从该次执行读取。
+CREATE TABLE deploy_foundation_instances (
+ environment_id text NOT NULL,
+ id text NOT NULL,
+ name text NOT NULL,
+ template_id text NOT NULL,
+ node_id text NOT NULL,
+ endpoint text NOT NULL,
+ source text NOT NULL CHECK (source IN ('install','existing')),
+ stack_id text NOT NULL,
+ archived_at timestamptz,
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, stack_id),
+ FOREIGN KEY (environment_id, template_id) REFERENCES deploy_foundations(environment_id, template_id),
+ FOREIGN KEY (environment_id, node_id) REFERENCES node_agents(environment_id, id),
+ FOREIGN KEY (environment_id, stack_id) REFERENCES deploy_stacks(environment_id, id)
+);
+CREATE UNIQUE INDEX ON deploy_foundation_instances (environment_id, name) WHERE archived_at IS NULL;
+CREATE UNIQUE INDEX ON deploy_foundation_instances (environment_id, endpoint) WHERE archived_at IS NULL;
+
+-- 产品规划只复制选中检查里的普通参数。来源固定在当时的堆栈，后续复核不改写已保存参数。
+ALTER TABLE delivery_site_param_values ADD FOREIGN KEY (environment_id, foundation_stack_id)
+ REFERENCES deploy_stacks(environment_id, id);
+ALTER TABLE delivery_site_param_values ADD FOREIGN KEY (environment_id, foundation_instance_id)
+ REFERENCES deploy_foundation_instances(environment_id, id);
+CREATE INDEX ON delivery_site_param_values (environment_id, foundation_instance_id)
+ WHERE foundation_instance_id IS NOT NULL;
+
 -- 部署步骤能调用的外部接口。
 CREATE TABLE env_api_call_rules (
  environment_id text NOT NULL REFERENCES env_environments,

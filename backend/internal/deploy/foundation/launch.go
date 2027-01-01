@@ -1,0 +1,181 @@
+package foundation
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/execution"
+	"hiops/internal/ops"
+	"hiops/internal/store"
+)
+
+// Launch 只补齐普通模板启动输入和登记所需的标识。堆栈负责参数解析、权限检查、执行与重试。
+type Launch struct {
+	ID, Name, Version, Revision    string
+	Parameters                     map[string]json.RawMessage
+	source, previous, host, planID string
+}
+
+type previous struct {
+	id, name, host, node, endpoint string
+	params                         map[string]string
+}
+
+type rowReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func prior(ctx context.Context, q rowReader, env, plan, stack string, lock bool) (p previous, err error) {
+	query := `SELECT a.id,a.name,d.parameters->>'software.host',a.node_id,a.endpoint,d.parameters,r.status` + fromInstances + `
+ WHERE a.environment_id=$1 AND a.stack_id=$2 AND ($3='' OR a.template_id=$3) AND a.archived_at IS NULL AND f.archived_at IS NULL`
+	if lock {
+		query += " FOR UPDATE OF a,r"
+	}
+	var data []byte
+	var status string
+	err = q.QueryRowContext(ctx, query, env, stack, plan).Scan(&p.id, &p.name, &p.host, &p.node, &p.endpoint, &data, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrChanged
+	}
+	if err != nil {
+		return
+	}
+	if !execution.IsTerminalStatus(status) {
+		return p, ErrBusy
+	}
+	err = json.Unmarshal(data, &p.params)
+	return
+}
+
+func Resolve(ctx context.Context, db *sql.DB, env string, in FoundationStart) (*Launch, error) {
+	p, err := Plan(ctx, db, env, in.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	a := &Launch{ID: store.UID(), Name: in.Name, source: in.Action, host: in.Host, planID: p.ID, previous: in.PreviousStackID,
+		Version: p.CheckVersion, Revision: p.CheckRevision, Parameters: map[string]json.RawMessage{}}
+	fields := p.CheckInputs
+	switch in.Action {
+	case Install, Existing:
+		if !validName(in.Name) || !validName(in.Host) || strings.Contains(in.Host, ",") || a.previous != "" {
+			return nil, ops.BasicInvalid("请填写实例名称并选择一个执行节点")
+		}
+		if in.Action == Install {
+			fields = p.InstallInputs
+			a.Version, a.Revision = p.Version, p.InstallRevision
+			if p.Preset != "" {
+				a.set(InstanceParam, a.ID)
+			}
+		}
+	case Recheck:
+		if a.previous == "" || in.Name != "" || in.Host != "" || len(in.Parameters) > 0 {
+			return nil, ops.BasicInvalid("复核沿用原实例的节点和参数，不能修改")
+		}
+		old, err := prior(ctx, db, env, p.ID, a.previous, false)
+		if err != nil {
+			return nil, err
+		}
+		a.ID, a.Name, a.host = old.id, old.name, old.host
+		in.Parameters = map[string]string{}
+		for _, field := range fields {
+			if v, ok := old.params[field.Key]; ok {
+				in.Parameters[field.Key] = v
+			}
+		}
+	default:
+		return nil, ops.BasicInvalid("请选择安装、接入已有或重新检查")
+	}
+	for key, value := range in.Parameters {
+		if !plain(value) || !slices.ContainsFunc(fields, func(f contract.TemplateParam) bool { return f.Key == key }) {
+			return nil, ops.BasicInvalid("只能填写本次操作声明的普通参数，不能传入凭据、换行或首尾空格")
+		}
+		a.set(key, value)
+	}
+	a.set(HostParam, a.host)
+	return a, nil
+}
+
+func (a *Launch) set(key, value string) {
+	a.Parameters[key], _ = json.Marshal(value)
+}
+
+func (a *Launch) checkedNode(ctx context.Context, tx *sql.Tx, env string, p FoundationPlan) (string, error) {
+	var node string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL FOR SHARE`, env, a.host).Scan(&node)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ops.BasicInvalid("请选择已接入的可用执行节点")
+	}
+	if err != nil {
+		return "", err
+	}
+	scripts := []string{p.checkID}
+	if a.source == Install {
+		scripts = append(scripts, p.installID)
+	}
+	for _, id := range scripts {
+		sync, err := ops.PrecheckScriptTargetsTx(ctx, tx, env, id, []string{a.host})
+		if err != nil {
+			return "", err
+		}
+		if !sync.Ready {
+			return "", ops.BasicInvalid(sync.Reason + "。" + sync.ActionHint)
+		}
+		if len(sync.Nodes) != 1 || sync.Nodes[0].NodeID != node {
+			return "", ErrChanged
+		}
+	}
+	return node, nil
+}
+
+// Bind 与堆栈、运行及审计在同一环境写事务内提交。节点尚未收到脚本时不会留下半个实例。
+func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision string, params map[string]string) error {
+	if revision != a.Revision || params[HostParam] != a.host {
+		return ErrChanged
+	}
+	if err := store.LockScripts(ctx, tx, env, true); err != nil {
+		return err
+	}
+	p, err := Plan(ctx, tx, env, a.planID)
+	if err != nil {
+		return err
+	}
+	node, err := a.checkedNode(ctx, tx, env, p)
+	if err != nil {
+		return err
+	}
+	values := outputs(p.Outputs, params)
+	if len(values) == 0 {
+		return ops.BasicInvalid("供产品复用的参数不能为空")
+	}
+	if !p.LocalOnly {
+		for _, value := range values {
+			if localAddress(value) {
+				return ops.BasicInvalid("环境内共享需要其他节点可访问的地址。本机地址请使用仅限同一主机的方案")
+			}
+		}
+	}
+	key := endpoint(p.LocalOnly, node, values)
+	if a.source == Recheck {
+		old, err := prior(ctx, tx, env, p.ID, a.previous, true)
+		if err != nil {
+			return err
+		}
+		if old.id != a.ID || old.node != node || old.endpoint != key || old.host != a.host {
+			return ErrChanged
+		}
+		return store.RequireOne(tx.ExecContext(ctx, `UPDATE deploy_foundation_instances SET stack_id=$4
+ WHERE environment_id=$1 AND id=$2 AND stack_id=$3 AND archived_at IS NULL`, env, a.ID, a.previous, stack))
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO deploy_foundation_instances
+ (environment_id,id,name,template_id,node_id,endpoint,source,stack_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+		env, a.ID, a.Name, p.ID, node, key, a.source, stack)
+	if err = store.RequireOne(result, err); errors.Is(err, store.ErrWriteCount) {
+		return ErrInUse
+	}
+	return err
+}

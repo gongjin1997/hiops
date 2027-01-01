@@ -22,14 +22,19 @@ const (
 	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.environment_id=d.environment_id AND g.id=d.run_group_id `
 )
 
+// 记录保留原始修订，只有实例当前绑定的执行可以重试。
+const foundationState = `CASE WHEN EXISTS(SELECT FROM deploy_foundations f WHERE f.environment_id=d.environment_id AND f.template_id=d.template_id)
+ THEN CASE WHEN EXISTS(SELECT FROM deploy_foundation_instances a WHERE a.environment_id=d.environment_id AND a.stack_id=d.id AND a.archived_at IS NULL)
+ THEN 'current' ELSE 'history' END ELSE '' END`
+
 var stackColumns = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
- d.run_group_id,d.run_group_version,COALESCE(g.name,''),` + store.PersonName("d.created_by") + `,d.created_at,coalesce(r.id,''),coalesce(r.status,'unavailable'),r.started_at`
+ d.run_group_id,d.run_group_version,COALESCE(g.name,''),` + store.PersonName("d.created_by") + `,d.created_at,coalesce(r.id,''),coalesce(r.status,'unavailable'),r.started_at,` + foundationState
 
 func (st *StackInfo) scan(row rowScanner, extra ...any) error {
 	var created time.Time
 	var started sql.NullTime
 	if err := row.Scan(append([]any{&st.ID, &st.Name, &st.ServiceName, &st.TemplateID, &st.TemplateVersion, &st.TemplateRevision, &st.TemplateName,
-		&st.RunGroupID, &st.RunGroupVersion, &st.RunGroupName, &st.CreatedBy, &created, &st.ExecutionRunID, &st.Status, &started}, extra...)...); err != nil {
+		&st.RunGroupID, &st.RunGroupVersion, &st.RunGroupName, &st.CreatedBy, &created, &st.ExecutionRunID, &st.Status, &started, &st.FoundationState}, extra...)...); err != nil {
 		return err
 	}
 	st.CreatedAt = wireTime(created)
@@ -104,7 +109,7 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 func (s *Service) attachRun(st *StackRecord, run execution.Run) {
 	st.ResolutionOptions = s.ExecutionService.AvailableResolutions(run)
 	st.ConfigChanges = run.ConfigChanges()
-	st.Run, st.Status, st.CanRetry = &run, run.Status, run.CanRetry()
+	st.Run, st.Status, st.CanRetry = &run, run.Status, st.FoundationState != "history" && run.CanRetry()
 }
 
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {

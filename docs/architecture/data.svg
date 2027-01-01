@@ -55,7 +55,7 @@
 <text class="s" x="690" y="135.5">主机、拓扑、分组、进程、模型、区域、主机使用登记</text>
 <rect class="box" x="674" y="168.5" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="200.0">部署</text>
-<text class="s" x="690" y="220.0">模板修订、组件、堆栈、运行组</text>
+<text class="s" x="690" y="220.0">模板修订、组件、堆栈、运行组、基础软件方案与实例</text>
 <rect class="box" x="674" y="253.0" width="478" height="72" rx="10"/>
 <text class="t" x="690" y="284.5">配置</text>
 <text class="s" x="690" y="304.5">参数、文件、清单、字典、修订</text>

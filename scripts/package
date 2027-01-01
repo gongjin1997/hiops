@@ -65,7 +65,7 @@ while IFS= read -r manual; do
 done < <(grep -oE 'docs/[^)/#?[:space:]]+\.md' "$bundle/README.md" | sort -u)
 go -C "$backend" run ./tools/genapitypes -openapi > "$bundle/docs/openapi.json"
 printf '%s\n' "$commit" > "$bundle/REVISION"
-# 第三方许可证按实际编进程序和界面的依赖现取，仓库里不留副本。
+# 除内嵌的配置模板，第三方许可证均按实际编进程序和界面的依赖现取。
 license(){
   local name="${1//\//-}" found
   mapfile -t found < <(find "$2/" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'licence*' -o -iname 'copying*' -o -iname 'notice*' \) | LC_ALL=C sort)
@@ -75,6 +75,7 @@ license(){
   cat -- "${found[@]}" > "$bundle/licenses/$name.txt"
 }
 mkdir "$bundle/licenses"
+license open-hand-middleware "$backend/internal/deploy/foundation/redis"
 license go "$(go env GOROOT)"
 go -C "$backend" list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/... | LC_ALL=C sort -u > "$work/modules"
 npm ls --prefix frontend --omit=dev --all --parseable | tail -n +2 | sed 's@.*/node_modules/\(.*\)@\1 &@' | LC_ALL=C sort -u >> "$work/modules"

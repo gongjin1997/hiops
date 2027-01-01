@@ -49,7 +49,7 @@ func groupPlan(ctx context.Context, q reader, env string, g RunGroupRecord) (sta
 	return plan, nil
 }
 
-func readStackPlan(ctx context.Context, tx *sql.Tx, env string, id, version string, group bool) (stackPlan, error) {
+func readStackPlan(ctx context.Context, tx *sql.Tx, env string, id, version, revision string, group bool) (stackPlan, error) {
 	if group {
 		plan, err := readGroupPlan(ctx, tx, env, id, version)
 		if errors.Is(err, sql.ErrNoRows) && version != "" {
@@ -62,7 +62,7 @@ func readStackPlan(ctx context.Context, tx *sql.Tx, env string, id, version stri
 		}
 		return plan, err
 	}
-	t, err := readTemplate(ctx, tx, env, id, version, "")
+	t, err := readTemplate(ctx, tx, env, id, version, revision)
 	if err != nil {
 		return stackPlan{}, err
 	}

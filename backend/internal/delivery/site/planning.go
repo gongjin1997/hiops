@@ -188,8 +188,13 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if req.Product == "" && !fe.Any() {
 		fe.Add("product", errPlanScope.Error())
 	}
-	submitted := normalizePlanInputs(envID, &req, pv, &fe)
 	selection.Product = req.Product
+	if req.Foundation != nil && !fe.Any() {
+		if err = s.adoptFoundation(ctx, tx, envID, selection, pv, &req); err != nil {
+			return SitePlanView{}, err
+		}
+	}
+	submitted := normalizePlanInputs(envID, &req, pv, &fe)
 	if !fe.Any() {
 		selection.checkWrite(req, pv, &fe)
 	}
@@ -229,7 +234,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		return SitePlanView{}, err
 	}
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
+		s.fillSuggestions(ctx, &view)
 	}
 	return view, nil
 }
@@ -254,7 +259,7 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var p ParamValueView
 		var value string
-		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt, &p.FoundationStackID, &p.FoundationName, &p.FoundationHost, &p.foundationNodeChanged); err != nil {
 			return err
 		}
 		if err := enc.Encode([]any{p.Scope, p.Service, p.Key, p.Sensitive, value}); err != nil {
@@ -269,8 +274,16 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 			value, problem = openParameter(s.CredentialKey, ParamSecretOwner(envID, product, p.Scope, p.Service, p.Key), value)
 		}
 		return visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem)
-	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
- FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
+	}, `SELECT p.scope,p.service_name,p.param_key,p.value_text,p.sensitive,p.updated_at,
+ coalesce(p.foundation_stack_id,''),coalesce(d.name,''),CASE WHEN f.local_only THEN coalesce(d.parameters->>'software.host','') ELSE '' END,
+ CASE WHEN f.local_only THEN NOT EXISTS (
+    SELECT 1 FROM node_agents n WHERE n.environment_id=a.environment_id AND n.id=a.node_id
+    AND n.name=d.parameters->>'software.host' AND n.retired_at IS NULL AND n.disabled_at IS NULL
+ ) ELSE false END
+ FROM delivery_site_param_values p LEFT JOIN deploy_stacks d ON d.environment_id=p.environment_id AND d.id=p.foundation_stack_id
+ LEFT JOIN deploy_foundations f ON f.environment_id=d.environment_id AND f.template_id=d.template_id
+ LEFT JOIN deploy_foundation_instances a ON a.environment_id=p.environment_id AND a.id=p.foundation_instance_id
+ WHERE p.environment_id=$1 AND p.product=$2 ORDER BY p.scope,p.service_name,p.param_key`, envID, product)
 	if err != nil {
 		return "", &paramReadError{err}
 	}
@@ -288,6 +301,9 @@ func (s *Service) parameterInputsTx(ctx context.Context, tx *sql.Tx, envID, prod
 			return problem
 		}
 		f.Plain[key] = value
+		if p.FoundationHost != "" {
+			f.local = append(f.local, p)
+		}
 		if display {
 			if p.Sensitive {
 				value = "已设置"
@@ -429,7 +445,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanS
 	}
 	// Optional suggestions need no plan locks or additional connection during the transaction.
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
+		s.fillSuggestions(ctx, &view)
 	}
 	return view, nil
 }
@@ -495,5 +511,8 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 		}
 	}
 	view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
+	if pv != nil {
+		view.ValidationErrors = append(view.ValidationErrors, localIssues(view.Definitions, view.Parameters, view.Bindings, resolvedTargets(pv.Services, bindings, selection.names))...)
+	}
 	return view, nil
 }

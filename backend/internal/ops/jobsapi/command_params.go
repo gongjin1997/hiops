@@ -6,7 +6,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -50,9 +49,6 @@ func (s *Service) commandRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 		s.sourceJob(perm.PermOpsCommandExecute, s.admitCommand))
 }
 
-var credentialParam = regexp.MustCompile(`(?i)password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$`)
-var credentialText = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|^\s*Bearer\s+\S+|://[^\s/:]+:[^\s/@]+@`)
-
 // checkScriptParams returns the parameters to send. A declared parameter left
 // out is sent empty when its declared rule accepts an empty value (A-11), so a
 // script's optional parameters no longer have to be typed in every time.
@@ -91,8 +87,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 			fe.Add("params."+k, "请提供该声明的参数")
 		case !agentproto.ValidScriptParamValue(value):
 			fe.Add("params."+k, "参数不能包含空字符或超过 2048 字节")
-		case credentialParam.MatchString(strings.ReplaceAll(k, "_", "")) || credentialText.MatchString(value) ||
-			recordformat.Protected(value) || httpx.RedactSensitiveText(value) != value:
+		case scriptread.CredentialParam(k) || scriptread.CredentialValue(value) || recordformat.Protected(value):
 			fe.Add("params."+k, "仅可填写普通非敏感文本")
 		case !rule.MatchString(value):
 			fe.Add("params."+k, "参数不符合登记规则")

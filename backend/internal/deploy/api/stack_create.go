@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/foundation"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -30,6 +31,7 @@ type StackMember struct {
 
 // stackPlan is a deployment that passed every check that needs no lock.
 type stackPlan struct {
+	launch    *foundation.Launch
 	databases dbconn.Revisions
 	fields    httpx.FieldErrors
 	params    []contract.TemplateParam
@@ -62,14 +64,14 @@ func (s *Service) handleStackParameterPreview(w http.ResponseWriter, r *http.Req
 	if !readBody(w, r, &req, false) || !req.Validate(w) {
 		return
 	}
-	if _, preview, ok := s.prepareStack(w, r, scope, req, true, ""); ok {
+	if _, preview, ok := s.prepareStack(w, r, scope, req, true, "", nil); ok {
 		httpx.WriteJSON(w, http.StatusOK, preview)
 	}
 }
 
 // Pin the template, the authorization decisions and all selected sources to
 // one snapshot. The locked admission repeats the checks before persistence.
-func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, sources bool, expected string) (plan stackPlan, preview stackparams.StackParameterPreview, ok bool) {
+func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, sources bool, expected string, launch *foundation.Launch) (plan stackPlan, preview stackparams.StackParameterPreview, ok bool) {
 	ctx := r.Context()
 	tx, err := scope.snapshot(ctx)
 	if err != nil {
@@ -77,7 +79,12 @@ func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope env
 		return
 	}
 	defer tx.Rollback()
-	plan, err = readStackPlan(ctx, tx, scope.env, req.TemplateID, req.TemplateVersion, req.TemplateKind == stackparams.Group)
+	var revision string
+	if launch != nil {
+		revision = launch.Revision
+	}
+	plan, err = readStackPlan(ctx, tx, scope.env, req.TemplateID, req.TemplateVersion, revision, req.TemplateKind == stackparams.Group)
+	plan.launch = launch
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -119,6 +126,10 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in, false) {
 		return
 	}
+	s.createStack(w, r, scope, in, nil)
+}
+
+func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envScope, in stackparams.CreateInput, launch *foundation.Launch) {
 	req := in.Selection()
 	if in.WithSources() {
 		if !req.Validate(w) {
@@ -136,7 +147,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	plan, preview, ok := s.prepareStack(w, r, scope, req, in.WithSources(), in.ParameterSourceRevision)
+	plan, preview, ok := s.prepareStack(w, r, scope, req, in.WithSources(), in.ParameterSourceRevision, launch)
 	if !ok {
 		return
 	}
@@ -153,7 +164,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan.confirm = in.ConfirmEnvironment
-	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{}, configTargets: map[string]bool{},
+	builder := stepContext{foundation: launch != nil, ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{}, configTargets: map[string]bool{},
 		definitions: indexParams(plan.params, nil), values: contract.ResolveStackParameters(&plan.fields, plan.params, in.Parameters)}
 	err = plan.walk(func(t TemplateRecord, index int, prefix string, g *contract.StepGraph) (int, error) {
 		steps, err := s.deploymentSpecs(r, builder, &plan.fields, availability, t, index, prefix, g)
@@ -202,7 +213,8 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			return
 		}
 	}
-	if !s.templatesUnchanged(w, r, tx, scope.env, plan) {
+	// 软件方案在 Bind 中核对两份固定修订，不走普通模板的版本选择。
+	if plan.launch == nil && !s.templatesUnchanged(w, r, tx, scope.env, plan) {
 		return
 	}
 	if plan.group != nil {
@@ -247,6 +259,14 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	if err := insertStack(ctx, tx, scope.env, &st); err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	if plan.launch != nil {
+		if err := plan.launch.Bind(ctx, tx, scope.env, st.ID, st.TemplateRevision, st.Parameters); err != nil {
+			foundationFailure(w, err)
+			return
+		}
+		binding["instanceId"] = plan.launch.ID
+		st.FoundationState = "current"
 	}
 	binding["executionRunId"] = run.ID
 	if !scope.commit(w, r, tx, action, st.ID, binding) {

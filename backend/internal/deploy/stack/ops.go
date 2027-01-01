@@ -11,7 +11,8 @@ import (
 )
 
 // 模板配置只对环境中可编辑的当前修订开放。已部署堆栈仍按自身固定的修订读取。
-const editableTemplateSQL = ` FROM deploy_template_versions WHERE environment_id=$1 AND template_id=$2 AND version=$3 AND live`
+const editableTemplateSQL = ` FROM deploy_template_versions WHERE environment_id=$1 AND template_id=$2 AND version=$3 AND live
+ AND NOT EXISTS (SELECT 1 FROM deploy_foundations WHERE environment_id=$1 AND template_id=$2)`
 
 // GetTemplateStackOpsTx reads the "堆栈运维" commands and status checks for a
 // deployment template version, annotating each command with its script status.

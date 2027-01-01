@@ -65,6 +65,7 @@ func OpenSnapshotValues(credKey, id, encoded, digest string) (map[string]string,
 // values actually used by a particular set of versions. Plain is sealed
 // before persistence. Only Entries belongs in reports.
 type FrozenParameters struct {
+	local        []ParamValueView
 	Plain        map[string]string `json:"-"`
 	Entries      []RedactedParamEntry
 	SourceDigest string

@@ -1325,6 +1325,7 @@ export interface DeploymentRecord {
   createdBy: string;
   envId: string;
   executionRunId: string;
+  foundationState?: "current" | "history";
   id: string;
   kind: "template" | "run-group" | "release";
   memberCount?: number;
@@ -1759,6 +1760,108 @@ export interface FlowTemplateSaveRequest {
 export interface FlowTemplateSpec {
   name: string;
   steps: FlowStepSpec[];
+}
+
+export interface FoundationCatalog {
+  instances: FoundationInstance[];
+  plans: FoundationPlan[];
+  presets: FoundationPreset[];
+}
+
+export interface FoundationChoice {
+  service?: string;
+  stackId: string;
+}
+
+export interface FoundationInstance {
+  checkedAt?: string;
+  host: string;
+  id: string;
+  localOnly: boolean;
+  name: string;
+  planId: string;
+  reason?: string;
+  software: string;
+  source: "install" | "existing";
+  stackId: string;
+  status: string;
+  uses?: FoundationUse[];
+  values: Record<string, string>;
+  version: string;
+}
+
+export interface FoundationPlan {
+  available: boolean;
+  checkInputs: TemplateParam[];
+  checkRevision: string;
+  checkUser: string;
+  checkVersion: string;
+  description: string;
+  id: string;
+  installInputs: TemplateParam[];
+  installRevision: string;
+  installUser: string;
+  localOnly: boolean;
+  name: string;
+  outputs: string[];
+  preset?: string;
+  version: string;
+}
+
+export interface FoundationPreset {
+  code: string;
+  description: string;
+  localOnly: boolean;
+  name: string;
+  outputs: string[];
+  version: string;
+}
+
+export interface FoundationRemoval {
+  archived: boolean;
+}
+
+export interface FoundationSetup {
+  checkRevision?: number;
+  checkScriptId?: string;
+  description?: string;
+  executeUser?: string;
+  installRevision?: number;
+  installScriptId?: string;
+  localOnly?: boolean;
+  name?: string;
+  outputs?: string[];
+  preset?: string;
+  version?: string;
+}
+
+export interface FoundationStart {
+  action: "install" | "existing" | "recheck";
+  confirmEnvironment?: string;
+  host?: string;
+  name?: string;
+  parameters?: Record<string, string>;
+  planId: string;
+  previousStackId?: string;
+}
+
+export interface FoundationSuggestion {
+  checkedAt: string;
+  host: string;
+  localOnly: boolean;
+  name: string;
+  service?: string;
+  software: string;
+  source: "install" | "existing";
+  stackId: string;
+  values: Record<string, string>;
+  version: string;
+}
+
+export interface FoundationUse {
+  keys: string[];
+  product: string;
+  service?: string;
 }
 
 export interface GatewayCallPage {
@@ -2702,6 +2805,9 @@ export interface ParamValueInput {
 }
 
 export interface ParamValueView {
+  foundationHost?: string;
+  foundationName?: string;
+  foundationStackId?: string;
   hasValue: boolean;
   key: string;
   scope: "environment" | "service";
@@ -3581,6 +3687,7 @@ export interface SaveManifestRevisionRequest {
 export interface SavePlanRequest {
   bindings?: ServiceBinding[];
   databases?: DatabaseChoice[];
+  foundation?: FoundationChoice;
   parameters?: ParamValueInput[];
   product?: string;
   projectId?: string;
@@ -3979,6 +4086,7 @@ export interface SitePlanView {
   databases?: DatabasePlan[];
   definitions?: ParamDefinition[];
   envId: string;
+  foundations?: FoundationSuggestion[];
   outdated?: OutdatedService[];
   parameters?: ParamValueView[];
   product: string;
@@ -4161,6 +4269,7 @@ export interface StackRecord {
   createdAt: string;
   createdBy?: string;
   executionRunId: string;
+  foundationState?: "current" | "history";
   id: string;
   members?: StackMember[];
   name: string;
@@ -4366,6 +4475,7 @@ export interface TemplatePreview {
 export interface TemplateRecord {
   createdBy?: string;
   description?: string;
+  foundation?: boolean;
   id: string;
   name: string;
   parameters: TemplateParam[];
@@ -5061,6 +5171,19 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/components/{id}/export": {
     get: { operationId: "exportDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations": {
+    get: { operationId: "listDeployFoundations"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "setupDeployFoundation"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/instances": {
+    post: { operationId: "startDeployFoundation"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/instances/{stackId}": {
+    delete: { operationId: "archiveDeployFoundationInstance"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/{id}": {
+    delete: { operationId: "archiveDeployFoundation"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/recent-deployments": {
     get: { operationId: "recentDeployments"; scope: "environment"; error: ErrorEnvelope };

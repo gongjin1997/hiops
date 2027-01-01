@@ -39,6 +39,7 @@ type stepContext struct {
 	definitions   map[string]contract.TemplateParam
 	values        map[string]string
 	component     bool
+	foundation    bool
 	run           bool
 }
 
@@ -225,6 +226,14 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			e.config("params."+k, "不符合登记的格式")
 		}
 	}
+	if c.foundation {
+		if pattern, declared := allowed["HIOPS_HOST"]; declared {
+			rule, err := agentproto.CompileScriptParamRule("HIOPS_HOST", pattern)
+			if err != nil || len(hosts) != 1 || !rule.MatchString(hosts[0]) {
+				e.config("hosts", "节点名称不符合脚本声明的 HIOPS_HOST 格式")
+			}
+		}
+	}
 	if c.run {
 		for _, k := range slices.Sorted(maps.Keys(allowed)) {
 			if _, given := params[k]; given || scriptread.IsPlatformParam(k) {
@@ -241,7 +250,11 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	if !c.run {
 		e.st.Config["scriptDigest"] = registered
 	}
-	return map[string]any{"hosts": hosts, "scriptId": row.ScriptID, "scriptName": row.Name, "scriptType": row.ScriptType, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
+	input := map[string]any{"hosts": hosts, "scriptId": row.ScriptID, "scriptName": row.Name, "scriptType": row.ScriptType, "scriptDigest": registered, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}
+	if c.foundation && e.st.Key == "check" {
+		input["action"] = "check"
+	}
+	return input, nil
 }
 
 func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {

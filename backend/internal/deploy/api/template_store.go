@@ -18,7 +18,10 @@ import (
 
 const (
 	templateSource = ` FROM deploy_templates t JOIN deploy_template_versions v ON t.environment_id=$1 AND v.environment_id=t.environment_id AND v.template_id=t.id `
-	currentVersion = templateSource + ` AND v.live AND v.version=t.current_version `
+	// 软件方案的两个版本共用模板存储，仅从基础软件入口维护和执行。
+	foundationTemplate = ` EXISTS (SELECT 1 FROM deploy_foundations f WHERE f.environment_id=t.environment_id AND f.template_id=t.id) `
+	ordinaryTemplate   = ` AND NOT ` + foundationTemplate
+	currentVersion     = templateSource + ` AND v.live AND v.version=t.current_version ` + ordinaryTemplate
 )
 
 type rowScanner interface{ Scan(...any) error }
@@ -44,7 +47,7 @@ func readMemberTemplates(ctx context.Context, q reader, env string, members []Ru
 	rows, err := q.QueryContext(ctx, `SELECT coalesce(t.id,''),coalesce(v.version,''),coalesce(v.revision,''),
  coalesce(v.name,''),CASE WHEN $4 THEN v.parameters END,CASE WHEN $4 THEN v.steps END
  FROM unnest($2::text[],$3::text[]) WITH ORDINALITY m(id,version,pos)
- LEFT JOIN deploy_templates t ON t.environment_id=$1 AND t.id=m.id
+ LEFT JOIN deploy_templates t ON t.environment_id=$1 AND t.id=m.id`+ordinaryTemplate+`
  LEFT JOIN deploy_template_versions v ON v.environment_id=t.environment_id AND v.template_id=t.id AND v.live AND v.version=coalesce(nullif(m.version,''),t.current_version)
  ORDER BY m.pos`, env, ids, versions, content)
 	if err != nil {
@@ -81,13 +84,16 @@ func wireTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // version was deleted, so a stack can still show what it was created from.
 func readTemplate(ctx context.Context, q reader, env string, id, version, revision string) (TemplateRecord, error) {
 	row := q.QueryRowContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,
- v.parameters,v.steps,v.created_by,v.updated_at`+templateSource+`
+ v.parameters,v.steps,v.created_by,v.updated_at,`+foundationTemplate+templateSource+`
  WHERE t.id=$2 AND v.version=CASE WHEN $3='' THEN t.current_version ELSE $3 END
  AND CASE WHEN $4='' THEN v.live ELSE v.revision=$4 END`, env, id, version, revision)
 	var t TemplateRecord
 	var params, steps []byte
 	var updated time.Time
-	err := row.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &params, &steps, &t.CreatedBy, &updated)
+	err := row.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &params, &steps, &t.CreatedBy, &updated, &t.Foundation)
+	if err == nil && t.Foundation && revision == "" {
+		return TemplateRecord{}, sql.ErrNoRows
+	}
 	if err != nil {
 		return TemplateRecord{}, err
 	}
