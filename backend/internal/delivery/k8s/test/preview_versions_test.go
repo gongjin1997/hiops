@@ -11,6 +11,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -69,14 +70,14 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
  CASE WHEN id='host' THEN 'host' ELSE 'container' END
  FROM delivery_product_versions WHERE id<>'source'`)
 	catalogExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions
- (id,environment_id,service_name,revision,status,source_version_id,content,content_sha256,product,source_kind)
- VALUES ('rev-old',$1,'web',1,'superseded','v-001','private-fixture','x','sample','manual'),
- ('rev-now',$1,'web',2,'active','v-001','private-fixture','x','sample','manual'),
- ('rev-pending',$1,'web',3,'pending','v-001','private-fixture','x','sample','manual'),
- ('rev-ignored',$1,'web',4,'ignored','v-001','private-fixture','x','sample','manual'),
- ('rev-unlisted',$1,'web',5,'superseded','source','private-fixture','x','sample','manual'),
- ('rev-api',$1,'api + 1',1,'active','v-001','private-fixture','x','sample','manual'),
- ('rev-else','main','web',1,'active','v-001','private-fixture','x','sample','manual')`, h.EnvID)
+ (id,environment_id,service_name,revision,status,source_version_id,file_id,product,source_kind)
+ VALUES ('rev-old',$1,'web',1,'superseded','v-001',$2,'sample','version_baseline'),
+ ('rev-now',$1,'web',2,'active','v-001',$2,'sample','version_baseline'),
+ ('rev-pending',$1,'web',3,'pending','v-001',$2,'sample','version_baseline'),
+ ('rev-ignored',$1,'web',4,'ignored','v-001',$2,'sample','version_baseline'),
+ ('rev-unlisted',$1,'web',5,'superseded','source',$2,'sample','version_baseline'),
+ ('rev-api',$1,'api + 1',1,'active','v-001',$2,'sample','version_baseline'),
+ ('rev-else','main','web',1,'active','v-001',$2,'sample','version_baseline')`, h.EnvID, testkit.ManifestFile(t, h.DB, "", "private-fixture").ID)
 	return h, &viewer, role
 }
 

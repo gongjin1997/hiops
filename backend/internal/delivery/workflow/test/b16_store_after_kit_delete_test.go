@@ -357,7 +357,7 @@ spec:
 	checkReplan(false)
 	var adopted k8s.ManifestRevision
 	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
-	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {
+	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.ContentSHA256 != sampleproduct.Checksum(k8sV2) {
 		t.Fatal("the target version's manifest was not activated")
 	}
 	checkReplan(true)
@@ -777,7 +777,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisions, err := (site.RevisionSelection{Product: p.Product, Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID)
+	revisions, err := (site.RevisionSelection{Product: p.Product, Services: []string{"worker"}}).Read(t.Context(), tx, h.EnvID, sampleproduct.CredentialKey)
 	tx.Rollback()
 	old := revisions["worker"]
 	if err != nil || old.ID == "" {
@@ -788,7 +788,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 		t.Fatal("worker image not found")
 	}
 
-	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/"+p.Product+"/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: changed}, 201, nil)
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/"+p.Product+"/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, UploadID: h.UploadManifest(changed)}, 201, nil)
 	reject(422, "precheck_stale")
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
 	reject(409, "K8S_MANIFEST_REVISION_CHANGED")

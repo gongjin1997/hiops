@@ -59,7 +59,7 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 		"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: bad-ns\n",
 	} {
 		rb, bb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
-			"baseRevisionId": "missing", "content": badYAML,
+			"baseRevisionId": "missing", "uploadId": h.UploadManifest(badYAML),
 		})
 		if rb.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("B24 #2: expected 422 for cluster-scoped YAML, got %d: %s", rb.StatusCode, bb)
@@ -280,7 +280,7 @@ stringData:
   extra: "only-in-v2"
 `
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/b24-prod/web-a/revisions", envID), map[string]any{
-		"content":        manifestA2,
+		"uploadId":       h.UploadManifest(manifestA2),
 		"baseRevisionId": activeA.ID,
 	}, http.StatusCreated, nil)
 

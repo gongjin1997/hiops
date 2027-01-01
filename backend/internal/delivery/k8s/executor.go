@@ -134,7 +134,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		return execution.DispatchResult{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
 
-	rev, err := GetRevisionByID(ctx, e.DB, envID, in.Product, in.ServiceName, in.ManifestRevisionID)
+	rev, err := GetRevisionByID(ctx, e.DB, envID, in.Product, in.ServiceName, in.ManifestRevisionID, e.CredentialKey)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return execution.DispatchResult{}, fmt.Errorf("容器清单修订 %s 不存在或不属于环境 %s / 产品 %s / 服务 %s", in.ManifestRevisionID, envID, in.Product, in.ServiceName)

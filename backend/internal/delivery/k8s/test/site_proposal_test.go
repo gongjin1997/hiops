@@ -72,7 +72,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	save("latest", "web")
 	web := check("web", "latest", 1)
 	check("unbound", "", 0)
-	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "app", "web", web, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
+	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "app", "web", web, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}, sampleproduct.CredentialKey); err != nil {
 		t.Fatal(err)
 	}
 	save("latest", "web")
@@ -176,7 +176,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := check(h.EnvID, "cache", 1, 1)
-	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "proposal", "cache", cache, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
+	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "proposal", "cache", cache, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}, sampleproduct.CredentialKey); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

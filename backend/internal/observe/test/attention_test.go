@@ -17,6 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -180,8 +181,8 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 		id := fmt.Sprintf("id%d", i)
 		seedRemoval(t, h, env, "project", id, "host-"+id)
 		// Reuse the same identifier in both domains and force timestamp ties.
-		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,id,environment_id,service_name,revision,status,content,content_sha256,source_kind,created_at)
-   VALUES('example','v',$1,$2,'shared',$3,'pending','fixture-private',$1,'version_baseline',$4)`, id, env, i, at)
+		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,id,environment_id,service_name,revision,status,file_id,source_kind,created_at)
+   VALUES('example','v',$1,$2,'shared',$3,'pending',$5,'version_baseline',$4)`, id, env, i, at, testkit.ManifestFile(t, h.DB, "", "fixture-private").ID)
 	}
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=$1 WHERE id='project'`, at)
 	head := attentionPage(t, h, env, "", 4, 4)

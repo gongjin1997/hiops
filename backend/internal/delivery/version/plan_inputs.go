@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 
 	"hiops/internal/artifact"
 	"hiops/internal/store"
@@ -121,7 +120,7 @@ func LockProjectVersion(ctx context.Context, tx *sql.Tx, id string) (ProjectVers
 
 // ManifestBaseline identifies one checked version file for a planned service.
 type ManifestBaseline struct {
-	VersionID, Version, ServiceName, Content string
+	VersionID, Version, ServiceName, FileID, SHA256 string
 }
 
 // SitePlanManifests 只读取当前规划点名的版本和容器服务。
@@ -129,34 +128,36 @@ func (s *Service) SitePlanManifests(ctx context.Context, tx *sql.Tx, product, ve
 	if product == "" || versionID == "" || len(services) == 0 {
 		return nil, nil
 	}
-	type source struct {
-		ManifestBaseline
-		fileID string
-	}
-	files, err := store.Rows(ctx, tx, func(rows *sql.Rows, f *source) error {
-		return rows.Scan(&f.VersionID, &f.Version, &f.ServiceName, &f.fileID)
-	}, `SELECT v.id,v.version,s.service_name,coalesce(f.file_id,'')
+	files, err := store.Rows(ctx, tx, func(rows *sql.Rows, f *ManifestBaseline) error {
+		return rows.Scan(&f.VersionID, &f.Version, &f.ServiceName, &f.FileID, &f.SHA256)
+	}, `SELECT v.id,v.version,s.service_name,coalesce(f.file_id,''),coalesce(a.sha256,'')
  FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
  LEFT JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest' AND f.rel_path=s.container_manifest
+ LEFT JOIN artifact_files a ON a.id=f.file_id AND a.scope='' AND a.published_at IS NOT NULL AND a.size_bytes>0 AND a.text_utf8
  WHERE v.product=$1 AND v.id=$2 AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ManifestBaseline, 0, len(files))
 	for _, f := range files {
-		file, err := artifact.Open(ctx, tx, s.CredentialKey, "", f.fileID)
-		if err != nil || file.Size <= 0 || !file.UTF8Text {
+		if f.FileID == "" || f.SHA256 == "" {
 			return nil, fmt.Errorf("服务 %s 的产品清单校验失败", f.ServiceName)
 		}
-		data, err := io.ReadAll(file)
-		if err != nil || int64(len(data)) != file.Size || store.SHA256Hex(data) != file.SHA256 {
-			return nil, fmt.Errorf("服务 %s 的产品清单校验失败", f.ServiceName)
-		}
-		f.Content = string(data)
-		out = append(out, f.ManifestBaseline)
 	}
-	return out, nil
+	return files, nil
+}
+
+// ManifestText reads one pinned file, after matching the revision scope.
+// Version baselines never copy the YAML into an environment's revision row.
+func ManifestText(ctx context.Context, q artifact.Queryer, key, scope, id, digest string) (string, error) {
+	file, err := artifact.Open(ctx, q, key, scope, id)
+	if err != nil {
+		return "", err
+	}
+	if file.SHA256 != digest || file.Size == 0 {
+		return "", artifact.ErrIntegrity
+	}
+	return file.Text()
 }
 
 // SQLFile returns the immutable reference without opening a bucket while

@@ -30,7 +30,7 @@ const containerReceiptSQL = `t.target_kind=i.target_kind AND s.executor_type='co
 
 // 只认同一环境、产品、实例和目标版本的成功回执。预览和受理各核对一次。
 // 上次成功记录缺少执行证据时不得改用另一份清单。
-func (p Project) containerRevisions(ctx context.Context, tx *sql.Tx, items []*PlanItem, lock bool) (map[string]site.PlanRevision, error) {
+func (p Project) containerRevisions(ctx context.Context, tx *sql.Tx, items []*PlanItem, lock bool, key string) (map[string]site.PlanRevision, error) {
 	sel := site.RevisionSelection{Product: p.Product, ForShare: lock}
 	var targets, versions pq.StringArray
 	for _, it := range items {
@@ -80,7 +80,7 @@ func (p Project) containerRevisions(ctx context.Context, tx *sql.Tx, items []*Pl
 			return nil, planWriteError()
 		}
 	}
-	read, err := sel.Read(ctx, tx, p.EnvID)
+	read, err := sel.Read(ctx, tx, p.EnvID, key)
 	if err != nil {
 		return nil, planWriteError()
 	}
@@ -128,7 +128,7 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 	if len(selected) == 0 {
 		return nil
 	}
-	chosen, err := p.containerRevisions(ctx, tx, selected, true)
+	chosen, err := p.containerRevisions(ctx, tx, selected, true, s.CredentialKey)
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (s *Service) containerInputs(ctx context.Context, p Project, c containerPla
 func (s *Service) containerInputsTx(ctx context.Context, tx *sql.Tx, p Project, c containerPlan, lock bool) (containerPlanInputs, error) {
 	var in containerPlanInputs
 	var err error
-	in.revisions, err = p.containerRevisions(ctx, tx, c.items, lock)
+	in.revisions, err = p.containerRevisions(ctx, tx, c.items, lock, s.CredentialKey)
 	if err != nil {
 		return in, err
 	}

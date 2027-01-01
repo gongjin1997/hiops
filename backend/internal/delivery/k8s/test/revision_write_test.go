@@ -16,10 +16,10 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 	seedCatalogService(t, h, "container", "web", "container")
 	path := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/preview-product/web/revisions"
 	seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "container", "container", manifestV1+"\n# original", "actor")
-	body := k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: manifestV1}
+	body := k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, UploadID: h.UploadManifest(manifestV1)}
 	var first k8s.ManifestRevision
 	h.API("POST", path, body, http.StatusCreated, &first)
-	body = k8s.SaveManifestRevisionRequest{BaseRevisionID: first.ID, Content: manifestV1 + "\n# next"}
+	body = k8s.SaveManifestRevisionRequest{BaseRevisionID: first.ID, UploadID: h.UploadManifest(manifestV1 + "\n# next")}
 	propose := func(label string) string {
 		t.Helper()
 		rev := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", "container", "container", manifestV1+"\n# "+label, "actor")
@@ -78,7 +78,7 @@ func TestManifestEditConflictPostgres(t *testing.T) {
 		t.Helper()
 		return sampleproduct.SeedManifestProposal(t, h, h.EnvID, "web", v, v, manifestV1+"# "+v+"\n", "actor")
 	}
-	body := k8s.SaveManifestRevisionRequest{Content: manifestV1}
+	body := k8s.SaveManifestRevisionRequest{UploadID: h.UploadManifest(manifestV1)}
 	requirePreviewField(t, h, path, body, "baseRevisionId")
 	body.BaseRevisionID = "missing"
 	h.API("POST", path, body, http.StatusConflict, nil)
@@ -91,15 +91,15 @@ func TestManifestEditConflictPostgres(t *testing.T) {
 		h.API("POST", path, body, http.StatusConflict, nil)
 	}
 	body.BaseRevisionID = second.ID
-	body.Content = second.Content
-	requirePreviewField(t, h, path, body, "content")
+	body.UploadID = h.UploadManifest(second.Content)
+	requirePreviewField(t, h, path, body, "uploadId")
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	codes := make(chan int, 2)
 	for _, label := range []string{"A", "B"} {
 		wg.Go(func() {
 			<-start
-			req := k8s.SaveManifestRevisionRequest{BaseRevisionID: second.ID, Content: manifestV1 + "# " + label}
+			req := k8s.SaveManifestRevisionRequest{BaseRevisionID: second.ID, UploadID: h.UploadManifest(manifestV1 + "# " + label)}
 			r := h.DoRaw("POST", path, req, nil)
 			r.Body.Close()
 			codes <- r.StatusCode
@@ -127,13 +127,21 @@ func TestManifestEditConflictPostgres(t *testing.T) {
 	body.BaseRevisionID = first.ID
 	h.API("POST", path, body, http.StatusConflict, nil)
 	body.BaseRevisionID = current.ID
-	body.Content = current.Content
-	requirePreviewField(t, h, path, body, "content")
-	body.Content = manifestV1
+	loaded, err := k8s.GetRevisionByID(t.Context(), h.DB, h.EnvID, current.Product, current.ServiceName, current.ID, sampleproduct.CredentialKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.UploadID = h.UploadManifest(loaded.Content)
+	requirePreviewField(t, h, path, body, "uploadId")
+	body.UploadID = h.UploadManifest(manifestV1)
 	var next k8s.ManifestRevision
 	h.API("POST", path, body, http.StatusCreated, &next)
 	if next.SourceVersionID != "v2" || next.Revision != 4 {
 		t.Fatalf("next source=%q revision=%d", next.SourceVersionID, next.Revision)
 	}
+	// One sealed upload cannot be published twice. A new upload against
+	// the previous revision must also be rejected by the optimistic lock.
+	h.API("POST", path, body, http.StatusConflict, nil)
+	body.UploadID = h.UploadManifest(manifestV1 + "# stale")
 	h.API("POST", path, body, http.StatusConflict, nil)
 }

@@ -12,6 +12,7 @@ import (
 // Configuration files are private even while waiting for publication. Their
 // storage keys are hashes of the ciphertext. They never share public blocks.
 const Configuration = "configuration"
+const ContainerManifest = "container-manifest"
 const maxStoredBytes = BlockBytes + 512 // keyring envelope, independent of file length
 
 // FileKeyOwner binds a wrapped data key to one environment and file. Rotation
@@ -19,7 +20,7 @@ const maxStoredBytes = BlockBytes + 512 // keyring envelope, independent of file
 func FileKeyOwner(scope, id string) string { return "artifact/" + scope + "/" + id }
 
 func (s Store) makeKey(o Owner, id string) ([]byte, error) {
-	if o.Purpose != Configuration {
+	if o.Purpose != Configuration && o.Purpose != ContainerManifest {
 		return nil, nil
 	}
 	if o.Env == "" {

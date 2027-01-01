@@ -28,7 +28,7 @@ func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, produc
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	revisions, err := (site.RevisionSelection{Product: product, Services: []string{service}}).Read(t.Context(), tx, env)
+	revisions, err := (site.RevisionSelection{Product: product, Services: []string{service}}).Read(t.Context(), tx, env, sampleproduct.CredentialKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 	input := func(svc string) k8s.SaveManifestRevisionRequest {
 		t.Helper()
 		seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, svc, svc, svc, manifestV1+"\n# original", "actor")
-		return k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: manifestV1}
+		return k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, UploadID: h.UploadManifest(manifestV1)}
 	}
 	for _, svc := range []string{"missing", "host"} {
 		requirePreviewField(t, h, base+svc+"/revisions", input(svc), "service")
@@ -201,17 +201,22 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		}
 	}
 	seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "v1", "v1", manifestV1, "actor")
-	r, body := doJSON(t, h, "POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: previewSource})
+	r, body := doJSON(t, h, "POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, UploadID: h.UploadManifest(previewSource)})
 	ensureSafe(body)
 	var rev k8s.ManifestRevision
-	if r.StatusCode != 201 || json.Unmarshal(body, &rev) != nil || rev.ID == "" || !strings.Contains(rev.Content, "已脱敏") {
+	if r.StatusCode != 201 || json.Unmarshal(body, &rev) != nil || rev.ID == "" || bytes.Contains(body, []byte(`"content"`)) {
 		t.Fatal("masked save response", r.StatusCode)
 	}
-	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, Content: rev.Content}, "content")
-	r, body = doJSON(t, h, "GET", route+"/revisions", nil)
+	r, body = doJSON(t, h, "GET", route+"/revisions/"+rev.ID+"/content", nil)
 	ensureSafe(body)
 	if r.StatusCode != 200 || !bytes.Contains(body, []byte("已脱敏")) {
-		t.Fatal("mask on revision history")
+		t.Fatal("secret not masked", r.StatusCode)
+	}
+	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, UploadID: h.UploadManifest(string(body))}, "uploadId")
+	r, body = doJSON(t, h, "GET", route+"/revisions", nil)
+	ensureSafe(body)
+	if r.StatusCode != 200 || bytes.Contains(body, []byte(`"content"`)) {
+		t.Fatal("content in revision history")
 	}
 	r, body = doJSON(t, h, "GET", base+"/k8s/manifests", nil)
 	ensureSafe(body)
@@ -345,8 +350,8 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if *second.Objects[0].Replicas != 5 || second.Objects[0].Namespace != "selected" || second.EffectiveSpec["memory"] != "256Mi" || second.RenderDigest == first.RenderDigest || preview(in).RenderDigest != second.RenderDigest {
 		t.Fatal("plan override or unstable digest")
 	}
-	var persisted string
-	if err := h.DB.QueryRowContext(ctx, `SELECT content FROM delivery_k8s_manifest_revisions WHERE id=$1`, rev.ID).Scan(&persisted); err != nil || persisted != previewSource {
+	persisted, err := k8s.GetRevisionByID(ctx, h.DB, h.EnvID, rev.Product, rev.ServiceName, rev.ID, sampleproduct.CredentialKey)
+	if err != nil || persisted.Content != previewSource {
 		t.Fatal("preview changed source")
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
@@ -454,7 +459,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirePreviewField(t, h, path, in, "service")
-	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, Content: manifestV1}, "service")
+	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, UploadID: h.UploadManifest(manifestV1)}, "service")
 	if active := readPlanRevision(t, h, h.EnvID, "preview-product", "local"); active.ID != rev.ID {
 		t.Fatal("rejected service changed active revision")
 	}
@@ -508,7 +513,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	hits.Store(0)
 	old := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "local", "platform-72", "platform-72", manifestV1)
 	var current k8s.ManifestRevision
-	h.API("POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: strings.Replace(manifestV1, "ver: v1", "ver: v2", 1)}, 201, &current)
+	h.API("POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, UploadID: h.UploadManifest(strings.Replace(manifestV1, "ver: v1", "ver: v2", 1))}, 201, &current)
 	other := sampleproduct.SeedActiveManifest(t, h, "main", "local", "platform-72", "platform-72", manifestV1)
 	// A pending proposal cannot become active merely by previewing it.
 	pending := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "platform-72", "platform-72", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")

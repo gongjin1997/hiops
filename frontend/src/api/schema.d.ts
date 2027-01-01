@@ -2431,7 +2431,6 @@ export interface ManifestPreviewWarning {
 }
 
 export interface ManifestRevision {
-  content: string;
   contentSha256: string;
   createdAt: string;
   createdBy?: string;
@@ -2442,6 +2441,7 @@ export interface ManifestRevision {
   product: string;
   revision: number;
   serviceName: string;
+  sizeBytes: number;
   sourceKind: string;
   sourceVersion: string;
   sourceVersionId: string;
@@ -3672,7 +3672,7 @@ export interface SSOProviderView {
 
 export interface SaveManifestRevisionRequest {
   baseRevisionId: string;
-  content: string;
+  uploadId: string;
 }
 
 export interface SavePlanRequest {
@@ -5428,6 +5428,15 @@ export interface APIPaths {
   "/environments/{environment}/k8s/manifests": {
     get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/k8s/manifests/uploads": {
+    post: { operationId: "postEnvironmentsEnvironmentK8sManifestsUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/k8s/manifests/uploads/{upload}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentK8sManifestsUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/k8s/manifests/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putEnvironmentsEnvironmentK8sManifestsUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/k8s/manifests/{product}/{service}/preview": {
     post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5443,6 +5452,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/adopt": {
     post: { operationId: "adoptServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/content": {
+    get: { operationId: "getServiceK8sManifestContent"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/ignore": {
     post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };

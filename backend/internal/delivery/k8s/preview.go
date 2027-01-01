@@ -184,7 +184,7 @@ func (a API) previewInputs(ctx context.Context, env, product, svc string, in Man
 	}
 	opts.RegistryHost = registry
 
-	rev, err = GetRevisionByID(ctx, tx, env, product, svc, in.RevisionID)
+	rev, err = GetRevisionByID(ctx, tx, env, product, svc, in.RevisionID, a.CredentialKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rev, opts, nil, previewError("revisionId", "请选择本环境当前服务的清单修订")
 	}

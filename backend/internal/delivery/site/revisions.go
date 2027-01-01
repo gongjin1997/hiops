@@ -5,12 +5,14 @@ import (
 	"database/sql"
 
 	"github.com/lib/pq"
+	"hiops/internal/delivery/version"
 	"hiops/internal/store"
 )
 
 // PlanRevision 供预检、生成计划和执行前复核共用。预检只读摘要，不读 YAML。
 type PlanRevision struct {
 	ID, Content, Digest, SourceVersionID string
+	fileID, fileScope                    string
 	Revision, Pending                    int
 	Historical                           bool
 }
@@ -23,11 +25,25 @@ type RevisionSelection struct {
 	ForShare bool
 }
 
-func (s RevisionSelection) Read(ctx context.Context, tx *sql.Tx, env string) (map[string]PlanRevision, error) {
-	return s.read(ctx, tx, env, true)
+func (s RevisionSelection) Read(ctx context.Context, tx *sql.Tx, env, key string) (map[string]PlanRevision, error) {
+	out, err := s.metadata(ctx, tx, env)
+	if err != nil {
+		return nil, err
+	}
+	for name, rev := range out {
+		if rev.ID == "" {
+			continue
+		}
+		rev.Content, err = version.ManifestText(ctx, tx, key, rev.fileScope, rev.fileID, rev.Digest)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = rev
+	}
+	return out, nil
 }
 
-func (s RevisionSelection) read(ctx context.Context, q siteQueryer, env string, content bool) (map[string]PlanRevision, error) {
+func (s RevisionSelection) metadata(ctx context.Context, q siteQueryer, env string) (map[string]PlanRevision, error) {
 	ids := make(pq.StringArray, len(s.Services))
 	for i, name := range s.Services {
 		ids[i] = s.Pinned[name]
@@ -40,21 +56,21 @@ func (s RevisionSelection) read(ctx context.Context, q siteQueryer, env string, 
 	err := store.EachRow(ctx, q, func(rows *sql.Rows) error {
 		var name string
 		var rev PlanRevision
-		if err := rows.Scan(&name, &rev.ID, &rev.Revision, &rev.Content, &rev.Digest, &rev.SourceVersionID, &rev.Pending); err != nil {
+		if err := rows.Scan(&name, &rev.ID, &rev.Revision, &rev.fileID, &rev.fileScope, &rev.Digest, &rev.SourceVersionID, &rev.Pending); err != nil {
 			return err
 		}
 		rev.Historical = s.Pinned[name] != ""
 		out[name] = rev
 		return nil
 	}, `SELECT sel.name,coalesce(r.id,''),coalesce(r.revision,0),
- CASE WHEN $4 THEN coalesce(r.content,'') ELSE '' END,coalesce(r.content_sha256,''),coalesce(r.source_version_id,''),
+ coalesce(r.file_id,''),coalesce(r.file_scope,''),coalesce(f.sha256,''),coalesce(r.source_version_id,''),
  CASE WHEN sel.pin='' THEN (SELECT count(*) FROM delivery_k8s_manifest_revisions
- WHERE environment_id=$1 AND product=$5 AND service_name=sel.name AND status='pending') ELSE 0 END
+ WHERE environment_id=$1 AND product=$4 AND service_name=sel.name AND status='pending') ELSE 0 END
  FROM (SELECT * FROM unnest($2::text[],$3::text[]) input(name,pin) ORDER BY name) sel
  LEFT JOIN LATERAL (
-  SELECT id,revision,content,content_sha256,source_version_id FROM delivery_k8s_manifest_revisions
-  WHERE environment_id=$1 AND product=$5 AND service_name=sel.name AND
+  SELECT id,revision,file_id,file_scope,source_version_id FROM delivery_k8s_manifest_revisions
+  WHERE environment_id=$1 AND product=$4 AND service_name=sel.name AND
    ((sel.pin='' AND status='active') OR (id=sel.pin AND status IN ('active','superseded')))`+lock+`
- ) r ON true`, env, pq.Array(s.Services), ids, content, s.Product)
+ ) r ON true LEFT JOIN artifact_files f ON f.id=r.file_id`, env, pq.Array(s.Services), ids, s.Product)
 	return out, err
 }

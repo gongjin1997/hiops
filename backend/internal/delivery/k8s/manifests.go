@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/kubeyaml"
@@ -301,25 +302,27 @@ func injectContainerResources(c map[string]any, planSpec map[string]string) {
 
 // ManifestRevision represents one persisted revision of an environment service's container manifest.
 type ManifestRevision struct {
-	Product         string     `json:"product" label:"产品" required:"true"`
-	ID              string     `json:"id" label:"修订编号"`
-	EnvID           string     `json:"envId" label:"环境编号"`
-	ServiceName     string     `json:"serviceName" label:"服务名称"`
-	Revision        int        `json:"revision" label:"修订序号"`
-	Status          string     `json:"status" label:"状态" enum:"active,pending,superseded,ignored"`
-	Content         string     `json:"content" label:"容器清单内容"`
-	ContentSHA256   string     `json:"contentSha256" label:"内容摘要"`
-	SourceKind      string     `json:"sourceKind" label:"来源类型"`
-	SourceVersionID string     `json:"sourceVersionId" label:"来源版本编号" required:"true"`
-	SourceVersion   string     `json:"sourceVersion" label:"来源版本号" required:"true"`
-	Summary         string     `json:"summary,omitempty" label:"变更说明"`
-	CreatedBy       string     `json:"createdBy,omitempty" label:"创建人"`
-	DecidedBy       string     `json:"decidedBy,omitempty" label:"确认人"`
-	DecidedAt       *time.Time `json:"decidedAt,omitempty" label:"确认时间"`
-	CreatedAt       time.Time  `json:"createdAt" label:"创建时间"`
+	Product           string `json:"product" label:"产品" required:"true"`
+	ID                string `json:"id" label:"修订编号"`
+	EnvID             string `json:"envId" label:"环境编号"`
+	ServiceName       string `json:"serviceName" label:"服务名称"`
+	Revision          int    `json:"revision" label:"修订序号"`
+	Status            string `json:"status" label:"状态" enum:"active,pending,superseded,ignored"`
+	Content           string `json:"-"`
+	fileID, fileScope string
+	Size              int64      `json:"sizeBytes" label:"原始清单字节数"`
+	ContentSHA256     string     `json:"contentSha256" label:"内容摘要"`
+	SourceKind        string     `json:"sourceKind" label:"来源类型"`
+	SourceVersionID   string     `json:"sourceVersionId" label:"来源版本编号" required:"true"`
+	SourceVersion     string     `json:"sourceVersion" label:"来源版本号" required:"true"`
+	Summary           string     `json:"summary,omitempty" label:"变更说明"`
+	CreatedBy         string     `json:"createdBy,omitempty" label:"创建人"`
+	DecidedBy         string     `json:"decidedBy,omitempty" label:"确认人"`
+	DecidedAt         *time.Time `json:"decidedAt,omitempty" label:"确认时间"`
+	CreatedAt         time.Time  `json:"createdAt" label:"创建时间"`
 }
 
-// 服务目录只提供选服务时需要的信息。正文随选中服务的修订历史读取。
+// 服务目录只提供选服务时需要的信息。历史只列元数据，查看时单独读取脱敏正文。
 type EnvServiceManifestSummary struct {
 	Product      string `json:"product" label:"产品" required:"true"`
 	ServiceName  string `json:"serviceName" label:"服务名称" required:"true"`
@@ -349,17 +352,12 @@ type AppliedSnapshot struct {
 	UpdatedAt    time.Time        `json:"updatedAt"`
 }
 
-func sha256String(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
 func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevision, error) {
 	var r ManifestRevision
 	var decidedAt sql.NullTime
 	if err := scanner.Scan(
 		&r.ID, &r.EnvID, &r.Product, &r.ServiceName, &r.Revision, &r.Status,
-		&r.Content, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
+		&r.fileID, &r.fileScope, &r.Size, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
 		&r.Summary, &r.CreatedBy, &r.DecidedBy, &decidedAt, &r.CreatedAt,
 	); err != nil {
 		return ManifestRevision{}, err
@@ -372,7 +370,9 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 	return r, nil
 }
 
-const manifestRevisionCols = `id, environment_id, product, service_name, revision, status, content, content_sha256,
+const manifestRevisionCols = `id, environment_id, product, service_name, revision, status, file_id, file_scope,
+ (SELECT size_bytes FROM artifact_files f WHERE f.id=file_id AND f.published_at IS NOT NULL),
+ (SELECT sha256 FROM artifact_files f WHERE f.id=file_id),
  source_kind, source_version_id, (SELECT v.version FROM delivery_product_versions v WHERE v.id=source_version_id), summary, created_by, decided_by, decided_at, created_at`
 
 // 同一环境、产品、服务最多一份生效修订（唯一索引）。仅剩历史修订的服务也可进入详情。
@@ -400,10 +400,12 @@ ORDER BY revision DESC`, envID, product, serviceName)
 }
 
 // GetRevisionByID 只有环境、产品和服务全部一致时才能使用修订。
-func GetRevisionByID(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, envID, product, serviceName, revisionID string) (ManifestRevision, error) {
-	return scanManifestRevision(db.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND product=$3 AND service_name=$4`, revisionID, envID, product, serviceName))
+func GetRevisionByID(ctx context.Context, db artifact.Queryer, envID, product, serviceName, revisionID, key string) (ManifestRevision, error) {
+	r, err := scanManifestRevision(db.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND product=$3 AND service_name=$4`, revisionID, envID, product, serviceName))
+	if err == nil {
+		r.Content, err = version.ManifestText(ctx, db, key, r.fileScope, r.fileID, r.ContentSHA256)
+	}
+	return r, err
 }
 
 func beginRevisionWrite(ctx context.Context, db *sql.DB, envID, product, service string) (*sql.Tx, error) {
@@ -440,20 +442,32 @@ func commitRevision(ctx context.Context, tx *sql.Tx, rev ManifestRevision, actor
 }
 
 // 首个修订来自产品提议。修改时锁住同一服务，按界面开始编辑的修订核对产品来源。
-func saveRevision(ctx context.Context, db *sql.DB, env, product, service string, req SaveManifestRevisionRequest, actor httpx.Actor) (ManifestRevision, error) {
-	docs, err := version.ParseContainerManifest(req.Content)
+func (a API) saveRevision(ctx context.Context, env, product, service string, req SaveManifestRevisionRequest, actor httpx.Actor) (ManifestRevision, error) {
+	o := artifact.Owner{Env: env, Actor: actor.ID, Purpose: artifact.ContainerManifest}
+	upload, err := a.storage().OpenUpload(ctx, o, req.UploadID)
+	if err != nil {
+		return ManifestRevision{}, err
+	}
+	raw, err := upload.Text()
+	if errors.Is(err, artifact.ErrInvalid) {
+		return ManifestRevision{}, errManifestContent
+	}
+	if err != nil {
+		return ManifestRevision{}, err
+	}
+	docs, err := version.ParseContainerManifest(raw)
 	if err != nil || containsSecretMask(docs) {
 		return ManifestRevision{}, errManifestContent
 	}
-	digest := sha256String(req.Content)
-	tx, err := beginRevisionWrite(ctx, db, env, product, service)
+	digest := upload.SHA256
+	tx, err := beginRevisionWrite(ctx, a.DB, env, product, service)
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	defer tx.Rollback()
 	var base ManifestRevision
 	var next int
-	err = tx.QueryRowContext(ctx, `SELECT id,revision,status,content_sha256,source_version_id,
+	err = tx.QueryRowContext(ctx, `SELECT id,revision,status,(SELECT sha256 FROM artifact_files WHERE id=file_id),source_version_id,
  (SELECT max(revision)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND product=$3 AND service_name=$2)
  FROM delivery_k8s_manifest_revisions
  WHERE environment_id=$1 AND product=$3 AND service_name=$2 AND status IN ('active','pending')
@@ -476,6 +490,9 @@ func saveRevision(ctx context.Context, db *sql.DB, env, product, service string,
 	if digest == base.ContentSHA256 {
 		return ManifestRevision{}, errRevisionSame
 	}
+	if _, err := artifact.Publish(ctx, tx, o, upload.ID); err != nil {
+		return ManifestRevision{}, err
+	}
 	// 修改首份提议时同时结束该提议，原文从未在本环境生效。
 	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
  SET status=CASE WHEN status='pending' THEN 'ignored' ELSE 'superseded' END,
@@ -485,9 +502,9 @@ func saveRevision(ctx context.Context, db *sql.DB, env, product, service string,
 		return ManifestRevision{}, err
 	}
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
- id,environment_id,service_name,revision,status,content,content_sha256,source_kind,source_version_id,product,summary,created_by,decided_by,decided_at
-) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$9,$10,$10,now())
-RETURNING `+manifestRevisionCols, store.UID(), env, service, next, req.Content, digest, base.SourceVersionID, product, fmt.Sprintf("基于 R%d 修改", base.Revision), actor.ID))
+ id,environment_id,service_name,revision,status,file_id,source_kind,source_version_id,product,summary,created_by,decided_by,decided_at
+) VALUES($1,$2,$3,$4,'active',$5,'manual',$6,$7,$8,$9,$9,now())
+RETURNING `+manifestRevisionCols, store.UID(), env, service, next, upload.ID, base.SourceVersionID, product, fmt.Sprintf("基于 R%d 修改", base.Revision), actor.ID))
 	if err != nil {
 		return ManifestRevision{}, err
 	}
@@ -502,7 +519,7 @@ var (
 )
 
 // DecideRevision 在同一把服务锁内决定修订状态并记录审计。采用历史修订也要重新校验内容。
-func DecideRevision(ctx context.Context, db *sql.DB, envID, product, serviceName, revisionID, status string, actor httpx.Actor) (ManifestRevision, error) {
+func DecideRevision(ctx context.Context, db *sql.DB, envID, product, serviceName, revisionID, status string, actor httpx.Actor, key string) (ManifestRevision, error) {
 	tx, err := beginRevisionWrite(ctx, db, envID, product, serviceName)
 	if err != nil {
 		return ManifestRevision{}, err
@@ -519,7 +536,11 @@ func DecideRevision(ctx context.Context, db *sql.DB, envID, product, serviceName
 	var action string
 	switch status {
 	case RevisionStatusActive:
-		if _, err := version.ParseContainerManifest(target.Content); err != nil {
+		raw, err := version.ManifestText(ctx, tx, key, target.fileScope, target.fileID, target.ContentSHA256)
+		if err != nil {
+			return ManifestRevision{}, err
+		}
+		if _, err := version.ParseContainerManifest(raw); err != nil {
 			return ManifestRevision{}, errManifestContent
 		}
 		action = "k8s.manifest.adopt"

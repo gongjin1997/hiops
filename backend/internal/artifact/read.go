@@ -41,17 +41,52 @@ func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error
 	if err != nil {
 		return nil, err
 	}
-	r.cipher, err = unwrap(key, scope, id, wrapped)
+	return r.init(key, wrapped)
+}
+
+// OpenUpload allows content validation before taking business locks. Only
+// this actor's sealed upload can be opened. Publish rechecks ownership in tx.
+func (s Store) OpenUpload(ctx context.Context, o Owner, id string) (*Reader, error) {
+	u, err := s.status(ctx, o, id)
+	if err != nil {
+		return nil, err
+	}
+	if !u.Ready() {
+		return nil, ErrIncomplete
+	}
+	r := &Reader{File: u.File, ctx: ctx, q: s.DB, scope: o.Env, target: u.target, part: -1}
+	return r.init(s.Key, u.wrappedKey)
+}
+
+func (r *Reader) init(key string, wrapped []byte) (*Reader, error) {
+	var err error
+	r.cipher, err = unwrap(key, r.scope, r.ID, wrapped)
 	if err != nil {
 		return nil, err
 	}
 	if r.target != "" {
-		r.bucket, err = remote(ctx, q, r.target, key)
+		r.bucket, err = remote(r.ctx, r.q, r.target, key)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return r, nil
+}
+
+// Text materializes a document for parsers that require the complete text.
+// File transfers and histories never call it to populate lists or downloads.
+func (r *Reader) Text() (string, error) {
+	if !r.UTF8Text || r.offset != 0 {
+		return "", ErrInvalid
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) != r.Size || store.SHA256Hex(data) != r.SHA256 {
+		return "", ErrIntegrity
+	}
+	return string(data), nil
 }
 
 func (r *Reader) load(part int64) (loadErr error) {

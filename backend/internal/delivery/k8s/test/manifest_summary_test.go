@@ -6,6 +6,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/testkit"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -14,18 +15,32 @@ func TestManifestSummaryPostgres(t *testing.T) {
 	testkit.AddEnvironment(t, db, "prod")
 	testkit.AddEnvironment(t, db, "other")
 	ctx := t.Context()
-	if _, err := db.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture');
- INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'erp','v','manual',items.* FROM (VALUES ('api1','prod','api',1,'superseded','first','old'),
- ('api2','prod','api',2,'active','active','chosen'),
- ('api3','prod','api',3,'pending','older','other'),
- ('api4','prod','api',4,'pending','latest','latest'),
- ('api5','prod','api',5,'ignored','ignored','ignored'),
- ('db1','prod','db',1,'ignored','db','db'),
- ('job1','prod','job',1,'pending','pending','pending'),
- ('web1','prod','web',1,'active','only','only'),
- ('api6','other','api',6,'active','unrelated','wrong')) items`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture')`); err != nil {
 		t.Fatal(err)
+	}
+	var latest, active string
+	for _, item := range []struct {
+		id, env, svc string
+		rev          int
+		status       string
+	}{
+		{"api1", "prod", "api", 1, "superseded"}, {"api2", "prod", "api", 2, "active"},
+		{"api3", "prod", "api", 3, "pending"}, {"api4", "prod", "api", 4, "pending"},
+		{"api5", "prod", "api", 5, "ignored"}, {"db1", "prod", "db", 1, "ignored"},
+		{"job1", "prod", "job", 1, "pending"}, {"web1", "prod", "web", 1, "active"},
+		{"api6", "other", "api", 6, "active"},
+	} {
+		f := testkit.ManifestFile(t, db, "", item.id)
+		if item.id == "api4" {
+			latest = f.SHA256
+		}
+		if item.id == "api2" {
+			active = f.SHA256
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,file_id)
+		 VALUES('erp','v','version_baseline',$1,$2,$3,$4,$5,$6)`, item.id, item.env, item.svc, item.rev, item.status, f.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	list, err := k8s.ListEnvManifests(ctx, db, "prod")
 	if err != nil || len(list) != 4 {
@@ -46,14 +61,17 @@ func TestManifestSummaryPostgres(t *testing.T) {
 		t.Fatalf("unexpected service directory: %+v", list)
 	}
 	history, err := k8s.ListServiceRevisions(ctx, db, "prod", "erp", "api")
-	if err != nil || len(history) != 5 || history[0].ID != "api5" || history[4].ID != "api1" || history[1].Content != "latest" || history[3].Content != "active" {
+	if err != nil || len(history) != 5 || history[0].ID != "api5" || history[4].ID != "api1" || history[1].ContentSHA256 != latest || history[3].ContentSHA256 != active || history[1].Content != "" {
 		t.Fatalf("history=%d err=%v", len(history), err)
 	}
 	if empty, err := k8s.ListEnvManifests(ctx, db, "empty"); err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty=%v err=%v", empty, err)
 	}
-	if _, err := db.ExecContext(ctx, "ALTER TABLE delivery_k8s_manifest_revisions RENAME COLUMN content TO unavailable"); err != nil {
+	if _, err := db.ExecContext(ctx, "ALTER TABLE artifact_blocks RENAME TO unavailable"); err != nil {
 		t.Fatal(err)
+	}
+	if history, err := k8s.ListServiceRevisions(ctx, db, "prod", "erp", "api"); err != nil || len(history) != 5 {
+		t.Fatal("history read a blob", err)
 	}
 	if directory, err := k8s.ListEnvManifests(ctx, db, "prod"); err != nil || !slices.Equal(directory, want) {
 		t.Errorf("目录不应访问正文: %v", err)
@@ -63,9 +81,12 @@ func TestManifestSummaryPostgres(t *testing.T) {
 func BenchmarkManifestSummaryPostgres(b *testing.B) {
 	db := testkit.Platform(b)
 	testkit.AddEnvironment(b, db, "prod")
-	if _, err := db.ExecContext(b.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture');
- INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'erp','v','manual','id-'||i,'prod','api',i,CASE i WHEN 2 THEN 'active' WHEN 1000 THEN 'pending' ELSE 'superseded' END,repeat('a',8192),'digest' FROM generate_series(1,1000) i`); err != nil {
+	if _, err := db.ExecContext(b.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('v','erp','1','fixture')`); err != nil {
+		b.Fatal(err)
+	}
+	f := testkit.ManifestFile(b, db, "", strings.Repeat("a", 8192))
+	if _, err := db.ExecContext(b.Context(), `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,file_id)
+ SELECT 'erp','v','version_baseline','id-'||i,'prod','api',i,CASE i WHEN 2 THEN 'active' WHEN 1000 THEN 'pending' ELSE 'superseded' END,$1 FROM generate_series(1,1000) i`, f.ID); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()

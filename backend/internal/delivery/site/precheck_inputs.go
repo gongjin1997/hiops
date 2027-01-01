@@ -339,7 +339,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, product, versionI
 	}
 
 	// 待确认提议只提醒，不改变下发内容。历史修订与当前修订同样核对内容摘要。
-	manifests, err := (RevisionSelection{Product: product, Services: plan.containers, Pinned: plan.pins}).read(ctx, q, envID, false)
+	manifests, err := (RevisionSelection{Product: product, Services: plan.containers, Pinned: plan.pins}).metadata(ctx, q, envID)
 	if err != nil {
 		return "", nil, err
 	}

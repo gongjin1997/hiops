@@ -6,16 +6,21 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/artifact"
 	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
+
+const revisionContent = "/environments/{environment}/k8s/manifests/{product}/{service}/revisions/{id}/content"
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_k8s",
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + revisionContent:      {SuccessMediaTypes: []string{"application/yaml"}},
 			"GET " + previewSnapshotsPath: previewSnapshotOperation(),
 			"GET " + previewVersionsPath:  previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
 			"POST /environments/{environment}/k8s/manifests/{product}/{service}/revisions": {SuccessStatus: "201"},
@@ -26,7 +31,7 @@ func init() {
 // SaveManifestRevisionRequest is the request body for creating a new manual container manifest revision.
 type SaveManifestRevisionRequest struct {
 	BaseRevisionID string `json:"baseRevisionId" label:"开始编辑的修订" required:"true"`
-	Content        string `json:"content" label:"容器清单 YAML 内容" required:"true"`
+	UploadID       string `json:"uploadId" label:"清单上传编号" required:"true"`
 }
 
 // K8sDriftCheckRequest is the optional filter for Kubernetes cluster drift check.
@@ -51,6 +56,14 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	if a.Routes == nil {
 		return
 	}
+	a.storage().RegisterUploads(m, a.Routes, "/environments/{environment}/k8s/manifests", perm.PermConfigFileWrite, func(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
+		actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
+		return artifact.Owner{Env: r.PathValue("environment"), Actor: actor.ID, Purpose: artifact.ContainerManifest}, ok
+	})
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: revisionContent, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Tag: "config",
+		OperationID: "getServiceK8sManifestContent", Summary: "读取指定容器清单修订，隐藏 Secret 值",
+	}, a.handleRevisionContent)
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
 		Pattern:     "/environments/{environment}/k8s/manifests/{product}/{service}/preview",
@@ -193,10 +206,29 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	for i := range items {
-		maskRevision(&items[i])
-	}
 	httpx.WriteJSON(w, http.StatusOK, ManifestRevisionList{Items: items})
+}
+
+func (a API) storage() artifact.Store {
+	return artifact.Store{DB: a.DB, Key: a.CredentialKey}
+}
+
+func (a API) handleRevisionContent(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
+		return
+	}
+	rev, err := GetRevisionByID(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), r.PathValue("service"), r.PathValue("id"), a.CredentialKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 404, errRevisionMissing.Error())
+		return
+	}
+	if err != nil {
+		artifact.RespondError(w, err)
+		return
+	}
+	maskRevision(&rev)
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	httpx.ServeTransfer(w, r, rev.ServiceName+".yaml", store.SHA256Hex([]byte(rev.Content)), strings.NewReader(rev.Content))
 }
 
 func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
@@ -211,30 +243,30 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req SaveManifestRevisionRequest
-	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
-		return
-	}
-	if strings.TrimSpace(req.Content) == "" {
-		httpx.FailField(w, "content", "容器清单内容不能为空")
+	if !httpx.DecodeLimit(w, r, &req, 4096) {
 		return
 	}
 	if strings.TrimSpace(req.BaseRevisionID) == "" {
 		httpx.FailField(w, "baseRevisionId", "请从当前清单修订开始编辑")
 		return
 	}
-	rev, err := saveRevision(r.Context(), a.DB, envID, r.PathValue("product"), svc, req, actor)
+	if req.UploadID == "" {
+		httpx.FailField(w, "uploadId", "请选择本环境已上传的清单文件")
+		return
+	}
+	rev, err := a.saveRevision(r.Context(), envID, r.PathValue("product"), svc, req, actor)
 	if err != nil {
 		switch {
 		case errors.Is(err, errRevisionChanged):
 			httpx.Fail(w, http.StatusConflict, errRevisionChanged.Error())
 		case errors.Is(err, errRevisionSame):
-			httpx.FailField(w, "content", errRevisionSame.Error())
+			httpx.FailField(w, "uploadId", errRevisionSame.Error())
 		case errors.Is(err, errManifestService):
 			httpx.FailField(w, "service", errManifestService.Error())
 		case errors.Is(err, errManifestContent):
-			httpx.FailField(w, "content", errManifestContent.Error())
+			httpx.FailField(w, "uploadId", errManifestContent.Error())
 		default:
-			httpx.InternalError(w, err)
+			artifact.RespondError(w, err)
 		}
 		return
 	}
@@ -247,7 +279,7 @@ func (a API) revisionDecision(status string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
+		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), r.PathValue("product"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor, a.CredentialKey)
 		switch {
 		case err == nil:
 			writeRevision(w, http.StatusOK, rev)

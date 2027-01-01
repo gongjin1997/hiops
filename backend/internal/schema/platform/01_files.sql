@@ -19,7 +19,7 @@ CREATE TABLE artifact_files (
  owner_id text NOT NULL,
  purpose text NOT NULL,
  wrapped_key bytea,
- CHECK ((purpose='configuration')=(wrapped_key IS NOT NULL)),
+ CHECK ((purpose IN ('configuration','container-manifest'))=(wrapped_key IS NOT NULL)),
  CHECK (wrapped_key IS NULL OR (environment_id IS NOT NULL AND octet_length(wrapped_key)>0)),
  expected_size bigint CHECK (expected_size >= 0),
  expected_sha256 text CHECK (expected_sha256 ~ '^[0-9a-f]{64}$'),

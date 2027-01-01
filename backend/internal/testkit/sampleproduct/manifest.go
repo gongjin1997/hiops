@@ -9,7 +9,13 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 )
+
+func (h *ClusterHarness) UploadManifest(content string) string {
+	h.T.Helper()
+	return h.upload("/k8s/manifests/uploads", []byte(content))
+}
 
 func manifestProduct(t *testing.T, h *ClusterHarness, versionID string) string {
 	t.Helper()
@@ -25,25 +31,32 @@ func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, version
 	t.Helper()
 	ctx := t.Context()
 	product := manifestProduct(t, h, versionID)
+	file := testkit.ManifestFile(t, h.DB, CredentialKey, content)
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	files := []version.ManifestBaseline{{ServiceName: service, VersionID: versionID, Version: release, Content: content}}
-	if _, err := k8s.AddProposalsTx(ctx, tx, env, product, files, actor); err != nil {
+	files := []version.ManifestBaseline{{ServiceName: service, VersionID: versionID, Version: release, FileID: file.ID, SHA256: file.SHA256}}
+	if _, err := k8s.AddProposalsTx(ctx, tx, env, product, files, actor, CredentialKey); err != nil {
 		t.Fatal(err)
 	}
 	var id string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND source_version_id=$3 AND content=$4 AND status='pending'`, env, service, versionID, content).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND source_version_id=$3 AND (SELECT sha256 FROM artifact_files WHERE id=file_id)=$4 AND status='pending'`, env, service, versionID, file.SHA256).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	rev, err := k8s.GetRevisionByID(ctx, tx, env, product, service, id)
+	rev, err := k8s.GetRevisionByID(ctx, tx, env, product, service, id, CredentialKey)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if rev.Content != content {
+		t.Fatal("unexpected revision contents")
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
+	}
+	if rev.ContentSHA256 != Checksum(content) {
+		t.Fatal("unexpected revision digest")
 	}
 	return rev
 }
@@ -58,7 +71,7 @@ func SeedActiveManifest(t *testing.T, h *ClusterHarness, env, service, versionID
 	}
 	var id string
 	for _, r := range revs {
-		if r.SourceVersionID == versionID && r.Content == content {
+		if r.SourceVersionID == versionID && r.ContentSHA256 == Checksum(content) {
 			if r.Status == k8s.RevisionStatusActive {
 				return r
 			}
@@ -69,9 +82,12 @@ func SeedActiveManifest(t *testing.T, h *ClusterHarness, env, service, versionID
 	if id == "" {
 		id = SeedManifestProposal(t, h, env, service, versionID, release, content, "tester").ID
 	}
-	rev, err := k8s.DecideRevision(ctx, h.DB, env, manifestProduct(t, h, versionID), service, id, k8s.RevisionStatusActive, httpx.Actor{ID: "tester"})
+	rev, err := k8s.DecideRevision(ctx, h.DB, env, manifestProduct(t, h, versionID), service, id, k8s.RevisionStatusActive, httpx.Actor{ID: "tester"}, CredentialKey)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if rev.ContentSHA256 != Checksum(content) {
+		t.Fatal("unexpected revision digest")
 	}
 	return rev
 }

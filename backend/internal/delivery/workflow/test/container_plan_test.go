@@ -30,9 +30,9 @@ kind: ConfigMap
 metadata: {name: config-` + id + `}
 data:
   title: "${TITLE}"`
-		testkit.SaveVersionFile(t, h.DB, "container-v", "svc-"+id, "container_manifest", "config.yaml", content)
-		planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- VALUES('container-product','container-v','manual',$1,$2,$3,1,'active',$4,$5)`, "active-"+id, h.EnvID, "svc-"+id, content, sampleproduct.Checksum(content))
+		file := testkit.SaveVersionFile(t, h.DB, "container-v", "svc-"+id, "container_manifest", "config.yaml", content)
+		planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,file_id)
+ VALUES('container-product','container-v','version_baseline',$1,$2,$3,1,'active',$4)`, "active-"+id, h.EnvID, "svc-"+id, file)
 	}
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
@@ -66,8 +66,8 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	p := seedContainerProject(t, h, 3)
 	planExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='pending' WHERE id='active-3'`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'container-product','container-v','manual','pending-'||n,$1,'svc-1',n,'pending','unused','fixture' FROM generate_series(2,3) n`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,file_id)
+ SELECT 'container-product','container-v','version_baseline','pending-'||n,$1,'svc-1',n,'pending',$2 FROM generate_series(2,3) n`, h.EnvID, testkit.ManifestFile(t, h.DB, "", "unused").ID)
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
 	generate := func() (workflow.DeliveryPlan, error) {
@@ -101,8 +101,8 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	go func() { plan, err := generate(); done <- result{plan, err} }()
 	waitForLockWaiterOnTable(t, h.DB, "env_integrations", 10*time.Second)
 	if _, err := edit.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded' WHERE id='active-2';
- INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,content,content_sha256)
- SELECT 'container-product','container-v','manual','adopted-2',environment_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
+ INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,source_kind,id,environment_id,service_name,revision,status,file_id)
+ SELECT 'container-product','container-v','version_baseline','adopted-2',environment_id,service_name,2,'active',file_id FROM delivery_k8s_manifest_revisions WHERE id='active-2';
  UPDATE delivery_site_param_values SET value_text='edited' WHERE id='title'`); err != nil {
 		t.Fatal(err)
 	}

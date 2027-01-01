@@ -300,7 +300,7 @@ spec:
 		{"apiextensions.k8s.io/v1", "CustomResourceDefinition"},
 	} {
 		bad := fmt.Sprintf("apiVersion: %s\nkind: %s\nmetadata:\n  name: bad-%s\n", tc.apiVer, tc.kind, strings.ToLower(tc.kind))
-		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"baseRevisionId": "bad", "content": bad})
+		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"baseRevisionId": "bad", "uploadId": h.UploadManifest(bad)})
 		if r.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("P5-20 #4b: expected 422 rejecting cluster-scoped %s, got %d: %s", tc.kind, r.StatusCode, b)
 		}
@@ -403,7 +403,7 @@ spec:
   minReplicas: 2
   maxReplicas: 6
 `
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"content": v2Manifest, "baseRevisionId": original.ID}, http.StatusCreated, nil)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/p520-all12/all12/revisions", envID), map[string]any{"uploadId": h.UploadManifest(v2Manifest), "baseRevisionId": original.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	fakeK8s.SetStallName("all12-ds", true)
 
@@ -641,14 +641,14 @@ func checkSameNameProducts(t *testing.T, h *sampleproduct.ClusterHarness, alpha 
 	}
 	path := base + "/k8s/manifests/" + a.Product + "/" + svc
 	h.API("POST", path+"/revisions/"+beta.ID+"/adopt", nil, 404, nil)
-	h.API("POST", path+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: beta.ID, Content: beta.Content}, 409, nil)
+	h.API("POST", path+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: beta.ID, UploadID: h.UploadManifest(readPlanRevision(t, h, h.EnvID, b.Product, svc).Content)}, 409, nil)
 	requirePreviewField(t, h, path+"/preview", k8s.ManifestPreviewRequest{RevisionID: alpha.ID, VersionID: b.ID}, "versionId")
 	requirePreviewField(t, h, path+"/preview", k8s.ManifestPreviewRequest{RevisionID: beta.ID, VersionID: a.ID}, "revisionId")
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	revs, err := (site.RevisionSelection{Product: a.Product, Services: []string{svc}, Pinned: map[string]string{svc: beta.ID}}).Read(ctx, tx, h.EnvID)
+	revs, err := (site.RevisionSelection{Product: a.Product, Services: []string{svc}, Pinned: map[string]string{svc: beta.ID}}).Read(ctx, tx, h.EnvID, sampleproduct.CredentialKey)
 	tx.Rollback()
 	if err != nil || revs[svc].ID != "" {
 		t.Fatal("foreign rollback binding", err)

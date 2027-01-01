@@ -52,6 +52,18 @@ func SeedArtifact(t testing.TB, db *sql.DB, a Artifact) string {
 	return file.SHA256
 }
 
+// ManifestFile creates a published platform reference without a local copy.
+func ManifestFile(t testing.TB, db *sql.DB, key, content string) artifact.File {
+	t.Helper()
+	o := artifact.Owner{Actor: "test", Purpose: "product-version"}
+	f, err := (artifact.Store{DB: db, Key: key}).Stage(t.Context(), o, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	InTx(t, db, func(tx *sql.Tx) error { _, err := artifact.Publish(t.Context(), tx, o, f.ID); return err })
+	return f
+}
+
 // SignedByHiops reports whether a received webhook request carries a valid platform signature.
 func SignedByHiops(r *http.Request, body []byte, secret string) bool {
 	date := strings.TrimSpace(r.Header.Get(httpx.HiopsDateHeader))

@@ -95,7 +95,6 @@ func maskRevision(rev *ManifestRevision) {
 }
 
 func writeRevision(w http.ResponseWriter, status int, rev ManifestRevision) {
-	maskRevision(&rev)
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, status, rev)
 }
