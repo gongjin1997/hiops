@@ -12,10 +12,10 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
-import { authKeys, loginUrl, useMe, type Navigation } from '@/lib/auth'
+import { authKeys, redirectToLogin, useMe, type Navigation } from '@/lib/auth'
 import { envKeys, normalizeEnvClass, useEnvId, useEnvironments } from '@/lib/env'
 import { readPref, writePref } from '@/lib/prefs'
-import { api, enc, resetLastPermVersion, setUnauthenticatedHandler } from '@/lib/request/client'
+import { api, enc, setUnauthenticatedHandler } from '@/lib/request/client'
 import { allPages, findNav, navHref } from '../nav'
 import { useAuthzSync } from './authzSync'
 import { SettingsTarget, MemberTarget } from './EnvSwitcher'
@@ -144,11 +144,7 @@ function ShellInner({
   // 会话失效（含旧会话 401）：先中止并清空残留缓存再跳登录页（DESIGN.md「数据层」错误模型）
   useEffect(() => {
     setUnauthenticatedHandler(() => {
-      resetLastPermVersion()
-      void qc.cancelQueries()
-      const here = location.pathname + location.search
-      navigate(loginUrl(here), { replace: true })
-      window.setTimeout(() => qc.clear(), 0)
+      redirectToLogin(qc, navigate, location.pathname + location.search)
     })
     return () => setUnauthenticatedHandler(null)
   }, [location.pathname, location.search, navigate, qc])

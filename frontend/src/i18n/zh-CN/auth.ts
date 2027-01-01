@@ -33,6 +33,7 @@ export const auth = {
   usernameRequired: '请输入登录名',
   passwordRequired: '请输入密码',
   login: '登录',
+  reauthenticate: '请重新登录后继续访问原页面',
   or: '或',
   sso: '使用单点登录',
   ssoNamed: (name: string) => `使用${name}登录`,

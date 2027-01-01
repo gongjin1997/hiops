@@ -16,8 +16,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Avatar } from '@/components/ui/misc'
 import { msg } from '@/i18n'
-import { authApi, type Actor } from '@/lib/auth'
-import { broadcastAuthzSync, resetLastPermVersion } from '@/lib/request/client'
+import { authApi, redirectToLogin, type Actor } from '@/lib/auth'
+import { broadcastAuthzSync } from '@/lib/request/client'
 import { useNavigate } from '@/lib/router'
 import { setTheme, type Theme, useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -52,11 +52,8 @@ export function UserMenu({
     try {
       await authApi.logout()
     } finally {
-      resetLastPermVersion()
       broadcastAuthzSync('session-ended')
-      void qc.cancelQueries()
-      navigate('/login', { replace: true })
-      window.setTimeout(() => qc.clear(), 0)
+      redirectToLogin(qc, navigate)
     }
   }
 

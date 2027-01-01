@@ -5,12 +5,13 @@ import { TestShell } from '@/testing/shell'
 import { useEffect, useState } from 'react'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { authKeys, type Me, type NavNode, type Navigation } from '@/lib/auth'
+import { authApi, authKeys, type Me, type NavNode, type Navigation } from '@/lib/auth'
 import { envKeys, type Environment } from '@/lib/env'
 import { PERM_VERSION_HEADER, api, requestRaw, resetLastPermVersion } from '@/lib/request/client'
 import { RequirePerm } from '@/kit'
 import { AdminIndex, ConsoleIndex } from '../guards'
 import { AppShell } from '../shell/AppShell'
+import { UserMenu } from '../shell/UserMenu'
 import { HelpManualPage } from '../help/HelpManualPage'
 import { recordVisit } from '../shell/SearchPalette'
 
@@ -517,6 +518,46 @@ it('requestRaw 不触发外壳权限信号或 401 跳转，api.get 的 403 与�
   await waitFor(() => expect(navRefetches).toBeGreaterThan(baseline))
 })
 
+it('主动退出在进入登录页前清空旧账号缓存，不清除新页面的查询', async () => {
+  stubMatchMedia(() => false)
+  const logout = vi.spyOn(authApi, 'logout').mockResolvedValue(undefined)
+  const client = new QueryClient()
+  const user = { id: 'u1', name: '张管理', username: 'mgr', isAdmin: true }
+  client.setQueryData(authKeys.me, { user })
+  const sessionKey = ['auth', 'login-session']
+  let hadOldAccount = false
+  const router = createMemoryRouter(
+    [
+      { path: '/console', element: <UserMenu user={user} collapsed={false} /> },
+      {
+        path: '/login',
+        loader: () => {
+          hadOldAccount = client.getQueryData(authKeys.me) !== undefined
+          client.setQueryData(sessionKey, null)
+          return null
+        },
+        element: <div>登录页</div>,
+      },
+    ],
+    { initialEntries: ['/console'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '账号' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '退出登录' }))
+  expect(await screen.findByText('登录页')).toBeTruthy()
+  expect(logout).toHaveBeenCalledTimes(1)
+  expect(router.state.location.search).toBe('')
+  expect(router.state.location.state).toBeNull()
+  expect(hadOldAccount).toBe(false)
+  expect(client.getQueryData(sessionKey)).toBeNull()
+})
+
 it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳登录，迟到过期探针被丢弃', async () => {
   stubMatchMedia(() => false)
   let activeUser = { id: 'u1', name: '甲只读', username: 'reader1', ver: 'v-u1-read' }
@@ -648,6 +689,8 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
   await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
   expect(methods.at(-1)).toBe('HEAD')
   expect(router.state.location.search).toContain('returnTo=')
+  expect(router.state.location.state).toEqual({ reauthenticate: true })
+  expect(client.getQueryData(['sample-data', 'main'])).toBeUndefined()
 })
 
 it('帮助菜单提供新标签页“使用手册”本地入口，/console/help 展示外壳与导航说明且无外链死链', async () => {
