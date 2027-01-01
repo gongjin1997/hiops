@@ -66,6 +66,16 @@ func outputs(keys []string, params map[string]string) map[string]string {
 func endpoint(local bool, node string, values map[string]string) string {
 	if !local {
 		node = ""
+	} else if len(values) == 2 {
+		// 本机一个监听地址只能被一项服务占用。参数前缀不能改变端口的归属。
+		for key, host := range values {
+			if prefix, ok := strings.CutSuffix(key, "_HOST"); ok && host == "127.0.0.1" {
+				if port := values[prefix+"_PORT"]; port != "" {
+					values = map[string]string{"host": host, "port": port}
+				}
+				break
+			}
+		}
 	}
 	data, _ := json.Marshal([]any{node, values})
 	return store.TokenDigest(string(data))

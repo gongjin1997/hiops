@@ -205,7 +205,7 @@ CREATE TABLE deploy_foundation_files (
  FOREIGN KEY (environment_id,artifact_id) REFERENCES software_artifacts
 );
 
--- 实例指向最近一次核对它的堆栈。状态、检查时间和可采用的参数从该次执行读取。
+-- 首次登记保留安装输入，重新检查只替换最近堆栈。状态、检查时间和可采用的参数从最近执行读取。
 CREATE TABLE deploy_foundation_instances (
  environment_id text NOT NULL,
  id text NOT NULL,
@@ -219,6 +219,8 @@ CREATE TABLE deploy_foundation_instances (
  CHECK ((media_id IS NULL AND install_platform IS NULL) OR
         (source='install' AND media_id IS NOT NULL AND install_platform IS NOT NULL)),
  FOREIGN KEY (environment_id,template_id,media_id) REFERENCES deploy_foundation_media,
+ origin_stack_id text NOT NULL,
+ FOREIGN KEY (environment_id, origin_stack_id) REFERENCES deploy_stacks(environment_id, id),
  stack_id text NOT NULL,
  archived_at timestamptz,
  PRIMARY KEY (environment_id, id),

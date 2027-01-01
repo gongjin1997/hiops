@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 
@@ -162,18 +163,10 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
 	if err != nil {
 		return err
 	}
-	values := outputs(p.Outputs, params)
-	if len(values) == 0 {
-		return ops.BasicInvalid("供产品复用的参数不能为空")
+	key, err := connection(p, node, params)
+	if err != nil {
+		return err
 	}
-	if !p.LocalOnly {
-		for _, value := range values {
-			if localAddress(value) {
-				return ops.BasicInvalid("环境内共享需要其他节点可访问的地址。本机地址请使用仅限同一主机的方案")
-			}
-		}
-	}
-	key := endpoint(p.LocalOnly, node, values)
 	if a.source == Recheck {
 		old, err := prior(ctx, tx, env, p.ID, a.previous, true)
 		if err != nil {
@@ -185,11 +178,49 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
 		return store.RequireOne(tx.ExecContext(ctx, `UPDATE deploy_foundation_instances SET stack_id=$4
  WHERE environment_id=$1 AND id=$2 AND stack_id=$3 AND archived_at IS NULL`, env, a.ID, a.previous, stack))
 	}
+	if err := unclaimed(ctx, tx, env, a.Name, key, node, params["SERVICE_DIR"]); err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO deploy_foundation_instances
- (environment_id,id,name,template_id,node_id,endpoint,source,stack_id,media_id,install_platform) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,'')::jsonb) ON CONFLICT DO NOTHING`,
+ (environment_id,id,name,template_id,node_id,endpoint,source,origin_stack_id,stack_id,media_id,install_platform) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,nullif($9,''),nullif($10,'')::jsonb) ON CONFLICT DO NOTHING`,
 		env, a.ID, a.Name, p.ID, node, key, a.source, stack, mediaID, platform)
 	if err = store.RequireOne(result, err); errors.Is(err, store.ErrWriteCount) {
 		return httpx.ReleaseConflict("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
 	}
 	return err
+}
+
+func connection(p FoundationPlan, node string, params map[string]string) (string, error) {
+	values := outputs(p.Outputs, params)
+	if len(values) == 0 {
+		return "", ops.BasicInvalid("供产品复用的参数不能为空")
+	}
+	if !p.LocalOnly {
+		for _, value := range values {
+			if localAddress(value) {
+				return "", ops.BasicInvalid("环境内共享需要其他节点可访问的地址。本机地址请使用仅限同一主机的方案")
+			}
+		}
+	}
+	return endpoint(p.LocalOnly, node, values), nil
+
+}
+
+// 目录只在执行节点上有意义。取首次登记的输入，复检不会把安装专用字段清掉。
+func unclaimed(ctx context.Context, tx *sql.Tx, env, name, endpoint, node, dir string) error {
+	if dir != "" && (!path.IsAbs(dir) || dir == "/" || path.Clean(dir) != dir) {
+		return ops.BasicInvalid("实例目录请用完整的绝对路径，去掉多余的斜杠和相对路径")
+	}
+	var clash bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM deploy_foundation_instances a
+ JOIN deploy_stacks s ON s.environment_id=a.environment_id AND s.id=a.origin_stack_id
+ WHERE a.environment_id=$1 AND a.archived_at IS NULL AND
+ (a.name=$2 OR a.endpoint=$3 OR (a.node_id=$4 AND $5<>'' AND s.parameters->>'SERVICE_DIR'=$5)))`, env, name, endpoint, node, dir).Scan(&clash); err != nil {
+		return err
+	}
+	if clash {
+		return httpx.ReleaseConflict("实例名称、连接目标或实例目录已登记，请核对后复用原实例")
+	}
+	return nil
 }
