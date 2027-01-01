@@ -84,7 +84,8 @@ type DeliveryProjectItem struct {
 	ID                 string    `json:"id"`
 	EnvID              string    `json:"envId"`
 	Name               string    `json:"name"`
-	Product            string    `json:"product"`
+	Product            string    `json:"product" label:"产品编码"`
+	ProductName        string    `json:"productName,omitempty" label:"产品名称" desc:"取目标版本清单里的名称，没有指定版本时取最近引入的版本。清单没有写名称时不返回"`
 	Scenario           string    `json:"scenario"`
 	ScenarioLabel      string    `json:"scenarioLabel"`
 	StageCount         int       `json:"stageCount" label:"阶段总数"`
@@ -372,7 +373,8 @@ type LedgerEntry struct {
 	EnvID        string     `json:"envId"`
 	ProjectID    string     `json:"projectId"`
 	ProjectName  string     `json:"projectName"`
-	Product      string     `json:"product"`
+	Product      string     `json:"product" label:"产品编码"`
+	ProductName  string     `json:"productName,omitempty" label:"产品名称" desc:"取交付版本清单里的名称，清单没有写名称时不返回"`
 	Version      string     `json:"version"`
 	Scenario     string     `json:"scenario"`
 	Status       string     `json:"status"`

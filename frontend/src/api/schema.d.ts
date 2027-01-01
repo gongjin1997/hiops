@@ -106,6 +106,13 @@ export interface AccountCredential {
   temporaryPassword: string;
 }
 
+export interface AccountEnvironment {
+  class: string;
+  id: string;
+  level: string;
+  name: string;
+}
+
 export interface AccountResult {
   ok: boolean;
 }
@@ -1144,6 +1151,7 @@ export interface DeliveryProjectItem {
   id: string;
   name: string;
   product: string;
+  productName?: string;
   readOnly: boolean;
   scenario: string;
   scenarioLabel: string;
@@ -1596,7 +1604,9 @@ export interface FailedPrecheckSummary {
   failedCount: number;
   id: string;
   product: string;
+  productName?: string;
   projectId?: string;
+  version?: string;
   versionId: string;
 }
 
@@ -2343,6 +2353,7 @@ export interface LedgerEntry {
   id: string;
   planDigest?: string;
   product: string;
+  productName?: string;
   projectId: string;
   projectName: string;
   reportDigest?: string;
@@ -3180,6 +3191,7 @@ export interface Project {
   planItems?: PlanItem[];
   precheckPassed?: Record<string, boolean>;
   product: string;
+  productName?: string;
   readOnly: boolean;
   reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
@@ -4951,6 +4963,9 @@ export interface APIPaths {
   };
   "/accounts/{account}/credential": {
     post: { operationId: "postAccountsAccountCredential"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/accounts/{account}/environments": {
+    get: { operationId: "getAccountsAccountEnvironments"; scope: "platform"; error: ErrorEnvelope };
   };
   "/accounts/{account}/mfa/reset": {
     post: { operationId: "postAccountsAccountMfaReset"; scope: "platform"; error: ErrorEnvelope };

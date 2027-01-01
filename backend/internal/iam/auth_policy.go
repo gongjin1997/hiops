@@ -56,6 +56,14 @@ type SessionView struct {
 	Current    bool      `json:"current"`
 }
 
+// AccountEnvironment is one environment an account can enter, with its level there.
+type AccountEnvironment struct {
+	ID    string `json:"id" label:"环境编号"`
+	Name  string `json:"name" label:"环境名称"`
+	Class string `json:"class" label:"环境类型"`
+	Level string `json:"level" label:"权限级别"`
+}
+
 // PasswordStatus describes a user's password policy state returned with login/session/me.
 type PasswordStatus struct {
 	MustChangePassword    bool `json:"mustChangePassword" readOnly:"true"`
@@ -350,6 +358,9 @@ func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Response: struct {
 		Items []SessionView `json:"items"`
 	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询指定用户的活跃登录会话列表"}, s.handleAdminListSessions)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/environments", Response: struct {
+		Items []AccountEnvironment `json:"items"`
+	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询指定用户能进入的环境和权限级别"}, s.handleAdminListEnvironments)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的全部登录会话"}, s.handleAdminRevokeAllSessions)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的单个登录会话"}, s.handleAdminRevokeSession)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Response: struct {
@@ -379,6 +390,35 @@ func (s *Service) handleListMySessions(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleAdminListSessions(w http.ResponseWriter, r *http.Request) {
 	userID := strings.TrimSpace(r.PathValue("account"))
 	s.writeSessionsList(w, r, userID, "")
+}
+
+// 平台管理员不看成员表，能进入全部环境，按“管理”列出。
+func (s *Service) handleAdminListEnvironments(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.DB.QueryContext(r.Context(), `
+SELECT p.id,p.name,p.environment_class,CASE WHEN u.is_admin THEN 'manage' ELSE m.level END
+FROM iam_users u JOIN env_environments p ON p.deleted_at IS NULL
+LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=u.id
+WHERE u.id=$1 AND (u.is_admin OR m.user_id IS NOT NULL)
+ORDER BY p.name,p.id`, strings.TrimSpace(r.PathValue("account")))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []AccountEnvironment{}
+	for rows.Next() {
+		var v AccountEnvironment
+		if err := rows.Scan(&v.ID, &v.Name, &v.Class, &v.Level); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s *Service) writeSessionsList(w http.ResponseWriter, r *http.Request, userID, currentHash string) {

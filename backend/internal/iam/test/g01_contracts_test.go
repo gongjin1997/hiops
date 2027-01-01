@@ -66,6 +66,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"DELETE /me/sessions/{session}",
 		"GET /me/mfa",
 		"GET /accounts/{account}/sessions",
+		"GET /accounts/{account}/environments",
 		"DELETE /accounts/{account}/sessions/{session}",
 		"DELETE /accounts/{account}/sessions",
 		"GET /system/auth/settings",
