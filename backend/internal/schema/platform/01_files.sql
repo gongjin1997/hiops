@@ -18,6 +18,9 @@ CREATE TABLE artifact_files (
  FOREIGN KEY (store_id, platform_only) REFERENCES env_file_stores (id, for_artifacts),
  owner_id text NOT NULL,
  purpose text NOT NULL,
+ wrapped_key bytea,
+ CHECK ((purpose='configuration')=(wrapped_key IS NOT NULL)),
+ CHECK (wrapped_key IS NULL OR (environment_id IS NOT NULL AND octet_length(wrapped_key)>0)),
  expected_size bigint CHECK (expected_size >= 0),
  expected_sha256 text CHECK (expected_sha256 ~ '^[0-9a-f]{64}$'),
  size_bytes bigint NOT NULL DEFAULT 0 CHECK (size_bytes >= 0 AND size_bytes <= expected_size),
@@ -33,7 +36,7 @@ CREATE TABLE artifact_files (
  retired_at timestamptz,
  text_utf8 boolean NOT NULL DEFAULT true,
  text_nonblank boolean NOT NULL DEFAULT false CHECK (NOT text_nonblank OR text_utf8),
- text_tail bytea CHECK (text_tail IS NULL OR (octet_length(text_tail) BETWEEN 1 AND 3 AND text_utf8 AND sealed_at IS NULL)),
+ text_tail bytea CHECK (text_tail IS NULL OR (octet_length(text_tail) BETWEEN 1 AND CASE WHEN wrapped_key IS NULL THEN 3 ELSE 515 END AND text_utf8 AND sealed_at IS NULL)),
  CHECK (published_at IS NULL OR sealed_at IS NOT NULL),
  CHECK ((sealed_at IS NULL) = (sha256 IS NULL) AND (sealed_at IS NULL) = (sha512 IS NULL)),
  CHECK (sealed_at IS NULL OR ((expected_size IS NULL OR expected_size = size_bytes)
@@ -52,7 +55,7 @@ CREATE TABLE artifact_blocks (
  scope text NOT NULL,
  target text NOT NULL,
  sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
- size_bytes integer NOT NULL CHECK (size_bytes BETWEEN 1 AND 4194304),
+ size_bytes integer NOT NULL CHECK (size_bytes BETWEEN 1 AND 4194816),
  version_id text,
  body bytea,
  PRIMARY KEY (scope,target,sha256),
@@ -65,6 +68,10 @@ ALTER TABLE artifact_blocks ALTER COLUMN body SET STORAGE EXTERNAL;
 CREATE TABLE artifact_parts (
  file_id text NOT NULL,
  part_no bigint NOT NULL CHECK (part_no >= 0),
+ -- 加密配置块的明文长度和摘要用于断点续传，sha256 仍只标识实际存储的块。
+ plain_size integer CHECK (plain_size BETWEEN 1 AND 4194304),
+ plain_sha256 text CHECK (plain_sha256 ~ '^[0-9a-f]{64}$'),
+ CHECK ((plain_sha256 IS NULL)=(plain_size IS NULL)),
  scope text NOT NULL,
  target text NOT NULL,
  sha256 text NOT NULL,

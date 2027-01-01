@@ -91,7 +91,7 @@ func (s Store) Put(ctx context.Context, o Owner, id string, offset int64, data [
 
 func (s Store) retry(ctx context.Context, u Upload, offset int64, digest string) (Upload, error) {
 	var prior string
-	err := s.DB.QueryRowContext(ctx, `SELECT sha256 FROM artifact_parts WHERE file_id=$1 AND part_no=$2`, u.ID, offset/BlockBytes).Scan(&prior)
+	err := s.DB.QueryRowContext(ctx, `SELECT coalesce(plain_sha256,sha256) FROM artifact_parts WHERE file_id=$1 AND part_no=$2`, u.ID, offset/BlockBytes).Scan(&prior)
 	if err != nil {
 		return Upload{}, err
 	}
@@ -185,13 +185,23 @@ func (u *Upload) advanceText(data []byte, last bool) {
 
 func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, digest string, last bool) (Upload, error) {
 	offset := u.Size
-	if err := u.advance(data, last); err != nil {
+	cipher, err := unwrap(s.Key, o.Env, u.ID, u.wrappedKey)
+	if err != nil {
+		return Upload{}, err
+	}
+	if err := u.advancePrivate(cipher, data, last); err != nil {
 		return Upload{}, err
 	}
 	var version string
-	var err error
+	stored := digest
+	var plain *string
+	if cipher != nil && len(data) > 0 {
+		plain = &digest
+		data = cipher.key.Seal(cipher.part(offset/BlockBytes), data)
+		stored = store.SHA256Hex(data)
+	}
 	if len(data) > 0 && u.target != "" {
-		version, err = s.putRemote(ctx, o.Env, u.target, digest, data)
+		version, err = s.putRemote(ctx, o.Env, u.target, stored, data)
 		if err != nil {
 			return Upload{}, errors.Join(ErrStorage, err)
 		}
@@ -219,7 +229,7 @@ func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, 
 		return s.retry(ctx, current, offset, digest)
 	}
 	if len(data) > 0 {
-		if err := savePart(ctx, tx, o.Env, u, offset, digest, version, data); err != nil {
+		if err := savePart(ctx, tx, o.Env, u, offset, stored, version, data, plain); err != nil {
 			return Upload{}, err
 		}
 	}
@@ -245,7 +255,7 @@ func (s Store) putRemote(ctx context.Context, env, target, digest string, data [
 	return version, err
 }
 
-func savePart(ctx context.Context, tx *sql.Tx, scope string, u Upload, offset int64, digest, version string, data []byte) error {
+func savePart(ctx context.Context, tx *sql.Tx, scope string, u Upload, offset int64, digest, version string, data []byte, plain *string) error {
 	var body any
 	if u.target == "" {
 		body = data
@@ -255,7 +265,7 @@ func savePart(ctx context.Context, tx *sql.Tx, scope string, u Upload, offset in
 	if err != nil {
 		return err
 	}
-	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO artifact_parts(file_id,part_no,scope,target,sha256)
- SELECT $1,$2,scope,target,sha256 FROM artifact_blocks WHERE scope=$3 AND target=$4 AND sha256=$5
- AND size_bytes=$6 AND version_id IS NOT DISTINCT FROM nullif($7,'')`, u.ID, offset/BlockBytes, scope, u.target, digest, len(data), version))
+	return store.RequireOne(tx.ExecContext(ctx, `INSERT INTO artifact_parts(file_id,part_no,scope,target,sha256,plain_sha256,plain_size)
+ SELECT $1,$2,scope,target,sha256,$8,CASE WHEN $8::text IS NOT NULL THEN $9::integer END FROM artifact_blocks WHERE scope=$3 AND target=$4 AND sha256=$5
+ AND size_bytes=$6 AND version_id IS NOT DISTINCT FROM nullif($7,'')`, u.ID, offset/BlockBytes, scope, u.target, digest, len(data), version, plain, u.Size-offset))
 }

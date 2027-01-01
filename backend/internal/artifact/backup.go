@@ -83,7 +83,7 @@ func RestoreLocal(ctx context.Context, db *sql.DB, src io.Reader) error {
 		return err
 	}
 	defer tx.Rollback()
-	buf := make([]byte, BlockBytes)
+	buf := make([]byte, maxStoredBytes)
 	if err := externalBlocks(ctx, tx, func(b backupBlock) error {
 		data := buf[:b.size]
 		if _, err := io.ReadFull(src, data); err != nil {
@@ -120,12 +120,15 @@ func checkManifests(ctx context.Context, tx *sql.Tx) error {
  SELECT 1 FROM artifact_blocks b WHERE target='' AND encode(sha256(body),'hex')<>b.sha256
  ) OR EXISTS(
  SELECT 1 FROM artifact_files f LEFT JOIN (
- SELECT p.file_id,count(*) AS n,max(p.part_no) AS last,sum(b.size_bytes) AS bytes,
- max(p.part_no) FILTER (WHERE b.size_bytes<>$1) AS tail,
- count(*) FILTER (WHERE b.size_bytes<>$1) AS short
+ SELECT p.file_id,count(*) AS n,max(p.part_no) AS last,sum(coalesce(p.plain_size,b.size_bytes)) AS bytes,
+ max(p.part_no) FILTER (WHERE coalesce(p.plain_size,b.size_bytes)<>$1) AS tail,
+ count(*) FILTER (WHERE coalesce(p.plain_size,b.size_bytes)<>$1) AS short,
+ count(p.plain_size) AS protected,
+ max(coalesce(p.plain_size,b.size_bytes)) AS largest
  FROM artifact_parts p JOIN artifact_blocks b USING(scope,target,sha256)
  GROUP BY p.file_id
  ) x ON x.file_id=f.id WHERE f.size_bytes<>coalesce(x.bytes,0) OR x.last<>x.n-1
+ OR x.largest>$1 OR x.protected<>CASE WHEN f.wrapped_key IS NULL THEN 0 ELSE x.n END
  OR x.short>1 OR x.tail<>x.last OR (x.short>0 AND f.sealed_at IS NULL))`, BlockBytes).Scan(&bad)
 	if err == nil && bad {
 		return ErrIntegrity

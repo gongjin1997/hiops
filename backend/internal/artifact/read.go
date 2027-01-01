@@ -25,15 +25,21 @@ type Reader struct {
 	q             Queryer
 	scope, target string
 	bucket        objectstore.Store
+	cipher        *fileCipher
 	offset, part  int64
 	data          []byte
 }
 
 func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error) {
 	r := &Reader{ctx: ctx, q: q, scope: scope, part: -1}
-	err := q.QueryRowContext(ctx, `SELECT id,size_bytes,sha256,sha512,package_format,archive_sha512,text_utf8,text_nonblank,target
+	var wrapped []byte
+	err := q.QueryRowContext(ctx, `SELECT id,size_bytes,sha256,sha512,package_format,archive_sha512,text_utf8,text_nonblank,target,wrapped_key
  FROM artifact_files WHERE id=$1 AND scope=$2 AND published_at IS NOT NULL`, id, scope).
-		Scan(&r.ID, &r.Size, &r.SHA256, &r.SHA512, &r.Format, &r.ArchiveSHA512, &r.UTF8Text, &r.Nonblank, &r.target)
+		Scan(&r.ID, &r.Size, &r.SHA256, &r.SHA512, &r.Format, &r.ArchiveSHA512, &r.UTF8Text, &r.Nonblank, &r.target, &wrapped)
+	if err != nil {
+		return nil, err
+	}
+	r.cipher, err = unwrap(key, scope, id, wrapped)
 	if err != nil {
 		return nil, err
 	}
@@ -55,20 +61,20 @@ func (r *Reader) load(part int64) error {
 			return err
 		}
 	}
-	var digest, version string
-	var size int
+	var digest, version, plain string
+	var size, wire int
 	var data []byte
-	err := r.q.QueryRowContext(r.ctx, `SELECT b.sha256,b.size_bytes,coalesce(b.version_id,''),b.body
+	err := r.q.QueryRowContext(r.ctx, `SELECT b.sha256,b.size_bytes,coalesce(b.version_id,''),b.body,coalesce(p.plain_size,b.size_bytes),coalesce(p.plain_sha256,'')
  FROM artifact_parts p JOIN artifact_blocks b USING(scope,target,sha256)
  WHERE p.file_id=$1 AND p.part_no=$2 AND p.scope=$3 AND p.target=$4`, r.ID, part, r.scope, r.target).
-		Scan(&digest, &size, &version, &data)
+		Scan(&digest, &size, &version, &data, &wire, &plain)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrIntegrity
 	}
 	if err != nil {
 		return err
 	}
-	if int64(size) != min(BlockBytes, r.Size-part*BlockBytes) {
+	if int64(wire) != min(BlockBytes, r.Size-part*BlockBytes) || size > maxStoredBytes || (r.cipher == nil) != (plain == "") {
 		return ErrIntegrity
 	}
 	if r.target != "" {
@@ -78,6 +84,13 @@ func (r *Reader) load(part int64) error {
 		}
 	} else if len(data) != size || store.SHA256Hex(data) != digest {
 		return ErrIntegrity
+	}
+	if r.cipher != nil {
+		data, err = r.cipher.key.Open(r.cipher.part(part), data)
+		if err != nil || len(data) != wire || store.SHA256Hex(data) != plain {
+			return ErrIntegrity
+		}
+		clear(r.data)
 	}
 	r.data, r.part = data, part
 	return nil

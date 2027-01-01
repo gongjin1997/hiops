@@ -3,6 +3,7 @@ package rotate
 import (
 	"encoding/base64"
 
+	"hiops/internal/artifact"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/site"
 	deployapi "hiops/internal/deploy/api"
@@ -110,6 +111,10 @@ var sealedColumns = []sealedColumn{
 	{
 		name: "config_items.secret", env: true, table: "config_items", id: []string{"id"}, value: "secret",
 		owner: func(env string, c []string) string { return configcenter.ItemSecretOwner(env, c[0]) },
+	},
+	{
+		name: "artifact_files.wrapped_key", env: true, table: "artifact_files", id: []string{"id"}, value: "wrapped_key",
+		owner: func(env string, c []string) string { return artifact.FileKeyOwner(env, c[0]) },
 	},
 	{
 		name: "config_file_revisions.contents", env: true, table: "config_file_revisions", id: []string{"file_id", "revision"}, value: "contents",

@@ -49,17 +49,17 @@ type Upload struct {
 	Expected             int64
 	target, expectedHash string
 	state256, state512   []byte
-	tail                 []byte
+	tail, wrappedKey     []byte
 }
 
 func (u Upload) Ready() bool { return u.SHA256 != "" }
 
 const uploadColumns = `id,size_bytes,coalesce(sha256,''),coalesce(sha512,''),package_format,archive_sha512,
- coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_nonblank,text_tail`
+ coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_nonblank,text_tail,wrapped_key`
 
 func scan(row *sql.Row) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.Nonblank, &u.tail)
+	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.Nonblank, &u.tail, &u.wrappedKey)
 	return u, err
 }
 
@@ -80,11 +80,16 @@ func (s Store) begin(ctx context.Context, o Owner, size int64, digest string) (U
 	if o.Actor == "" || o.Purpose == "" {
 		return Upload{}, ErrInvalid
 	}
-	return scan(s.DB.QueryRowContext(ctx, `INSERT INTO artifact_files(id,environment_id,store_id,owner_id,purpose,expected_size,expected_sha256)
- SELECT $1,nullif($2,''),store_id,$3,$4,nullif($5::bigint,-1),nullif($6,'') FROM artifact_storage WHERE singleton
+	id := store.UID()
+	wrapped, err := s.makeKey(o, id)
+	if err != nil {
+		return Upload{}, err
+	}
+	return scan(s.DB.QueryRowContext(ctx, `INSERT INTO artifact_files(id,environment_id,store_id,owner_id,purpose,expected_size,expected_sha256,wrapped_key)
+ SELECT $1,nullif($2,''),store_id,$3,$4,nullif($5::bigint,-1),nullif($6,''),nullif($7::bytea,''::bytea) FROM artifact_storage WHERE singleton
  ON CONFLICT (scope,owner_id,purpose,expected_sha256,expected_size)
  WHERE published_at IS NULL AND expected_sha256 IS NOT NULL DO UPDATE SET modified_at=now()
- RETURNING `+uploadColumns, store.UID(), o.Env, o.Actor, o.Purpose, size, digest))
+ RETURNING `+uploadColumns, id, o.Env, o.Actor, o.Purpose, size, digest, wrapped))
 }
 
 func (s Store) status(ctx context.Context, o Owner, id string) (Upload, error) {

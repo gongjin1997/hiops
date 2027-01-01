@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/artifact"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/site"
 	deployapi "hiops/internal/deploy/api"
@@ -89,6 +90,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO env_api_call_rules(environment_id,id,name,https_prefix,auth_type,credentials_encrypted) VALUES('east','r1','r1','https://api.invalid/','bearer',$1)`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
 			`INSERT INTO config_items(environment_id,id,key,sensitive,secret) VALUES('east','i1','K',true,$1)`},
+		"artifact_files.wrapped_key": {artifact.FileKeyOwner("east", "config"), bytea, `INSERT INTO artifact_files(id,environment_id,owner_id,purpose,wrapped_key) VALUES('config','east','u','configuration',$1)`},
 		"config_file_revisions.contents": {configcenter.FileSecretOwner("east", "f1"), bytea,
 			`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('east','f1',1,'f1:1',$1,'sealed')`},
 	}
@@ -167,7 +169,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"configcenter/files.go", "configcenter/items.go", "delivery/site/planning.go",
+		"artifact/private.go", "configcenter/files.go", "configcenter/items.go", "delivery/site/planning.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}
