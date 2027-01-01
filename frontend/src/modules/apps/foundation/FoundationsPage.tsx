@@ -99,7 +99,10 @@ function Details({ item, close }: { item: Software | FoundationInstance; close: 
     <Modal open onClose={close} title={instance ? item.name : title(item)} footer={null}>
       <div className="flex flex-col gap-4">
         {note && <Notice type="warning">{note}</Notice>}
-        <DescriptionList columns={1} items={[{ label: T.scope, value: scope(item) }, ...items]} />
+        <DescriptionList
+          columns={instance ? 2 : 1}
+          items={[{ label: T.scope, value: scope(item) }, ...items]}
+        />
         {instance && <Adoptions item={item} />}
         <Hint>{instance ? T.linked : T.preview}</Hint>
       </div>
