@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -220,8 +221,12 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if !decodeFields(w, r, &req, 1<<20) {
 		return
 	}
-	httpx.AllowLongTransfer(w)
+	// All input has been decoded. The remaining server-side import has no
+	// network body to refresh a deadline, and follows request cancellation.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
+	_ = rc.SetWriteDeadline(time.Now().Add(httpx.LongTransferTimeout))
 	if err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())

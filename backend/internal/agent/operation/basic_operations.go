@@ -206,7 +206,7 @@ func (a *Runner) deliverFile(ctx context.Context, w *agentproto.OperationWork) (
 	if w.StageArtifact != nil {
 		return a.stageArtifact(ctx, w)
 	}
-	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
+	if !transport.LowercaseDigest(w.SHA256) || w.Size < 0 || w.Mode > 0777 {
 		return agentproto.OperationResult{}, basicFileError("源文件元数据无效")
 	}
 	root, file, err := a.basicExchange(w)
@@ -280,16 +280,8 @@ func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, e
 }
 
 func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, dirMode os.FileMode) error {
-	res, e := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
-	if e != nil {
-		return basicFileError("无法获取已登记的源文件")
-	}
-	defer res.Body.Close()
-	if res.ContentLength != w.Size {
-		return basicFileError("源文件长度与快照不符")
-	}
 	dir := filepath.Dir(name)
-	if e = root.MkdirAll(dir, dirMode); e != nil {
+	if e := root.MkdirAll(dir, dirMode); e != nil {
 		return e
 	}
 	tmp := filepath.Join(dir, ".hiops-"+rand.Text())
@@ -298,13 +290,15 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 		return e
 	}
 	defer root.Remove(tmp)
-	n, digest, copyErr := agentproto.CopyPayload(ctx, f, res.Body, w.Size, nil)
-	if copyErr != nil || n != w.Size || digest != w.SHA256 {
+	if err := a.Download(ctx, agentproto.OperationPrefix+w.ID+"/file", w.Lease, f, w.Size, w.SHA256); err != nil {
 		f.Close()
-		if copyErr != nil || n != w.Size {
-			return basicFileError("文件下载中断或长度与源快照不符")
+		if errors.Is(err, transport.ErrDownloadDigest) || errors.Is(err, transport.ErrDownloadLength) {
+			return basicFileError(err.Error())
 		}
-		return basicFileError("下载文件与源快照的摘要不符")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return basicFileError("无法获取已登记的源文件，下载已中断")
 	}
 	if w.User != "" || w.Group != "" {
 		uid, gid, e := fileOwnership(w.User, w.Group)
@@ -398,7 +392,7 @@ func fileOwnership(account, group string) (int, int, error) {
 // 产品制品只落入指定暂存目录，复用文件分发的下载校验和原子替换。重试前先核对本地副本。
 func (a *Runner) stageArtifact(ctx context.Context, w *agentproto.OperationWork) (out agentproto.OperationResult, err error) {
 	stage := w.StageArtifact
-	if !transport.LowercaseDigest(w.SHA256) || w.Size < 0 || w.Size > agentproto.MaxArtifactBytes {
+	if !transport.LowercaseDigest(w.SHA256) || w.Size < 0 {
 		return out, basicFileError("制品下发元数据无效")
 	}
 	if !agentproto.ValidStageRoot(stage.StageRoot) {

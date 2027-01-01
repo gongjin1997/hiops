@@ -263,7 +263,7 @@ func Confirm(ctx context.Context, dir string, p Profile) error {
 
 func installEnrollmentExecutable(directory, want string) (string, error) {
 	name := filepath.Join(directory, "hiops-agent")
-	if f, err := agenttr.OpenManagedFile(name, agenttr.MaxProvisionBinarySize); err == nil {
+	if f, err := agenttr.OpenPayload(name); err == nil {
 		got, e := agenttr.ProvisionDigest(f)
 		info, statErr := f.Stat()
 		f.Close()
@@ -285,8 +285,8 @@ func installEnrollmentExecutable(directory, want string) (string, error) {
 	}
 	defer func() { temp.Close(); os.Remove(temp.Name()) }()
 	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(temp, sum), io.LimitReader(source, agenttr.MaxProvisionBinarySize+1))
-	if err != nil || n == 0 || n > agenttr.MaxProvisionBinarySize || hex.EncodeToString(sum.Sum(nil)) != want {
+	n, err := io.Copy(io.MultiWriter(temp, sum), source)
+	if err != nil || n == 0 || hex.EncodeToString(sum.Sum(nil)) != want {
 		return "", errors.New("安装本机 Agent 时发行摘要不符")
 	}
 	if err = temp.Chmod(0700); err == nil {

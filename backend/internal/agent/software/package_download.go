@@ -2,11 +2,7 @@ package software
 
 import (
 	"context"
-	"crypto/sha512"
-	"encoding/hex"
 	"errors"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 
@@ -35,18 +31,10 @@ func (a *Manager) prepareSoftwareCache(ctx context.Context, w *agentproto.Releas
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	res, err := a.Request(ctx, http.MethodGet, agentproto.TaskPath(w.TaskID)+agentproto.TaskSoftwarePackage, w.LeaseToken, nil)
-	if err != nil {
-		return errSoftwareCache
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK || res.ContentLength == 0 || res.ContentLength > agentproto.MaxSoftwareArchive {
-		return errSoftwareCache
-	}
-	digest := sha512.New()
-	n, err := io.Copy(io.MultiWriter(tmp, digest), io.LimitReader(res.Body, agentproto.MaxSoftwareArchive+1))
-	if err != nil || n == 0 || n > agentproto.MaxSoftwareArchive || res.ContentLength >= 0 && n != res.ContentLength ||
-		hex.EncodeToString(digest.Sum(nil)) != pkg.SHA512 {
+	if err := a.Download(ctx, agentproto.TaskPath(w.TaskID)+agentproto.TaskSoftwarePackage, w.LeaseToken, tmp, -1, pkg.SHA512); err != nil {
+		if isTemporaryStageErr(err) {
+			return err
+		}
 		return errSoftwareCache
 	}
 	if err := tmp.Sync(); err != nil {

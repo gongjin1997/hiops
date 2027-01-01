@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +33,7 @@ func ValidateWork(w *agentproto.ReleaseWork) error {
 	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.TaskID, 128) ||
 		!transport.SafeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
 		!transport.SafeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !transport.LowercaseDigest(w.LeaseToken) || !transport.LowercaseDigest(w.SHA256) ||
-		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.Size > agentproto.MaxArtifactBytes || len(w.Config) > transport.MaxConfig {
+		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || len(w.Config) > transport.MaxConfig {
 		return errors.New("无效任务")
 	}
 	// 仅核对时按本地安装清单中的原摘要匹配，服务端不再下发配置内容。
@@ -79,15 +78,18 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 			os.RemoveAll(stage)
 		}
 	}()
-	res, err := a.Request(ctx, http.MethodGet, agentproto.TaskPath(w.TaskID)+agentproto.TaskArtifact, w.LeaseToken, nil)
+	f, err := os.OpenFile(filepath.Join(stage, "payload"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
-	if res.ContentLength >= 0 && res.ContentLength != w.Size {
-		return "", errors.New("大小不一致")
+	err = a.Download(ctx, agentproto.TaskPath(w.TaskID)+agentproto.TaskArtifact, w.LeaseToken, f, w.Size, w.SHA256)
+	if err == nil {
+		err = f.Sync()
 	}
-	if err = SavePayload(ctx, filepath.Join(stage, "payload"), res.Body, w.Size, w.SHA256); err != nil {
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return "", err
 	}
 	if policy != nil && policy.Format == SoftwareElasticTar {
@@ -118,28 +120,6 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 	}
 	success = true
 	return stage, nil
-}
-
-func SavePayload(ctx context.Context, path string, reader io.Reader, size int64, expect string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	copied, digest, err := agentproto.CopyPayload(ctx, f, reader, size, nil)
-	if err != nil {
-		return err
-	}
-	if copied < size {
-		return io.ErrUnexpectedEOF
-	}
-	if copied != size || digest != expect {
-		return errors.New("制品摘要不一致")
-	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	return f.Close()
 }
 
 func verifyVersion(dir string, w *agentproto.ReleaseWork) error {
@@ -182,7 +162,7 @@ func versionManifest(dir string) (Manifest, error) {
 
 func validInstallManifest(data Manifest) bool {
 	return safeInstallKey(data.TaskID) && transport.SafeComponent(data.ReleaseID, 128) && transport.LowercaseDigest(data.ArtifactSHA) &&
-		transport.LowercaseDigest(data.ConfigSHA) && data.Size > 0 && data.Size <= agentproto.MaxArtifactBytes &&
+		transport.LowercaseDigest(data.ConfigSHA) && data.Size > 0 &&
 		(data.PackageFormat == "" || len(SoftwareExecutablePaths(data.PackageFormat)) != 0)
 }
 
@@ -211,7 +191,7 @@ func verifyFileDigest(path string, size int64, hash string) error {
 	}
 	defer f.Close()
 	sum := sha256.New()
-	n, err := io.Copy(sum, io.LimitReader(f, size+1))
+	n, err := io.Copy(sum, f)
 	if err != nil {
 		return err
 	}

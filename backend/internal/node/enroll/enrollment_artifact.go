@@ -11,11 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 )
-
-const maxEnrollmentAgentBytes = 128 << 20
 
 // 平台能分发的 CPU 架构，名称同 Go 的 GOARCH。
 var enrollmentArchitectures = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
@@ -62,7 +59,7 @@ func openEnrollmentFile(name string) (*os.File, int64, error) {
 	}
 	file := os.NewFile(uintptr(fd), name)
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxEnrollmentAgentBytes || info.Mode().Perm()&0022 != 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Mode().Perm()&0022 != 0 {
 		file.Close()
 		return nil, 0, errors.New("本地 Agent 发行文件无效")
 	}
@@ -101,8 +98,9 @@ func (s *Service) openEnrollmentAgent(arch string) (*os.File, int64, error) {
 
 func enrollmentExecutableDigest(file *os.File, size int64) (string, error) {
 	digest := sha256.New()
-	n, err := io.Copy(digest, io.NewSectionReader(file, 0, maxEnrollmentAgentBytes+1))
-	if err != nil || n != size {
+	n, err := io.Copy(digest, io.NewSectionReader(file, 0, size))
+	info, statErr := file.Stat()
+	if err != nil || n != size || statErr != nil || info.Size() != size {
 		return "", errors.New("读取本地 Agent 发行文件失败")
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
@@ -161,12 +159,6 @@ func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, 503, "本地 hiops-agent 发行文件无法校验")
 		return
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", `attachment; filename="hiops-agent"`)
-	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-HiOPS-Agent-SHA256", digest)
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	httpx.AllowLongTransfer(w)
-	_, _ = io.Copy(w, io.NewSectionReader(file, 0, size))
+	httpx.ServeTransfer(w, r, "hiops-agent", digest, io.NewSectionReader(file, 0, size))
 }

@@ -156,18 +156,18 @@ func TestProductArtifactDelivery(t *testing.T) {
 	work.Size = 10 << 30
 	check(t.Context(), false, false, 3)
 	work.Size++
-	check(t.Context(), false, false, 3)
+	check(t.Context(), false, false, 4)
 	work.Size = int64(len(data))
 	cancelCtx, stop := context.WithCancel(t.Context())
 	stop()
-	check(cancelCtx, false, false, 3)
+	check(cancelCtx, false, false, 4)
 	work.SHA256 = strings.Repeat("0", 64)
-	check(t.Context(), false, false, 4)
+	check(t.Context(), false, false, 5)
 	stage.RelPath = "../app.jar"
-	check(t.Context(), false, false, 4)
+	check(t.Context(), false, false, 5)
 	stage.RelPath, stage.StageRoot = "app.jar", file
 	result, _ := a.ApplyBasicOperation(t.Context(), &work)
-	if result.Success || !strings.Contains(result.Message, "制品暂存根目录") || strings.Contains(result.Message, dir) || downloads.Load() != 4 {
+	if result.Success || !strings.Contains(result.Message, "制品暂存根目录") || strings.Contains(result.Message, dir) || downloads.Load() != 5 {
 		t.Fatal("staging directory error must be actionable before download")
 	}
 }

@@ -97,10 +97,12 @@ func TestRejectArchivePathsAndDigestMismatch(t *testing.T) {
 	if software.ValidateWork(w) == nil {
 		t.Fatal("accepted invalid configuration digest")
 	}
-	path := filepath.Join(t.TempDir(), "payload")
-	if software.SavePayload(t.Context(), path, strings.NewReader("wrong"), 5, sum("first")) == nil {
-		t.Fatal("accepted invalid payload digest")
+	w = fixture("t1", "first", "value=1")
+	w.Size = 10<<30 + 1
+	if err := software.ValidateWork(w); err != nil {
+		t.Fatal(err)
 	}
+
 }
 
 func TestRejectOutsideDirectoryLink(t *testing.T) {

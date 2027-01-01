@@ -304,8 +304,8 @@ func (s *Supervisor) Stage(spec agentproto.ProvisionCandidate) (string, error) {
 	}
 	path := out.Name()
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, transport.MaxProvisionBinarySize+1))
-	if err == nil && (n > transport.MaxProvisionBinarySize || hex.EncodeToString(hash.Sum(nil)) != spec.Digest) {
+	n, err := io.Copy(io.MultiWriter(out, hash), in)
+	if err == nil && (n == 0 || hex.EncodeToString(hash.Sum(nil)) != spec.Digest) {
 		err = errors.New("节点候选暂存摘要不匹配")
 	}
 	if err == nil {

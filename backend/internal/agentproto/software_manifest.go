@@ -19,7 +19,6 @@ var elasticVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}$`)
 var softwareDigest = regexp.MustCompile(`^[0-9a-f]{128}$`)
 
 const MaxSoftwareManifest = 4096
-const MaxSoftwareArchive int64 = 1 << 30
 
 func ParseSoftwareManifest(raw []byte) (SoftwareManifest, error) {
 	var result SoftwareManifest

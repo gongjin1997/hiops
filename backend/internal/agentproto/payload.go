@@ -5,10 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math"
 )
-
-// MaxArtifactBytes 是发布和产品交付共用的单个流式制品上限。
-const MaxArtifactBytes int64 = 10 << 30
 
 // PayloadReader 在每个块之间检查取消，本地制品和网络流都用同一规则。
 func PayloadReader(ctx context.Context, src io.Reader) io.Reader {
@@ -30,7 +28,11 @@ func (r payloadReader) Read(p []byte) (int, error) {
 // CopyPayload 最多多读一个字节以检测源文件变化。调用者核对长度和摘要后才能发布。
 func CopyPayload(ctx context.Context, dst io.Writer, src io.Reader, size int64, buf []byte) (int64, string, error) {
 	hash := sha256.New()
-	n, err := io.CopyBuffer(io.MultiWriter(dst, hash), io.LimitReader(PayloadReader(ctx, src), size+1), buf)
+	reader := PayloadReader(ctx, src)
+	if size < math.MaxInt64 {
+		reader = io.LimitReader(reader, size+1)
+	}
+	n, err := io.CopyBuffer(io.MultiWriter(dst, hash), reader, buf)
 	if err == nil {
 		err = ctx.Err()
 	}

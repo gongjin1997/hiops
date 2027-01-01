@@ -24,10 +24,9 @@ import (
 )
 
 const (
-	SoftwareExecutable  = "executable"
-	SoftwareElasticTar  = "elasticsearch-tar"
-	maxSoftwareExpanded = 4 << 30
-	maxSoftwareEntries  = 20000
+	SoftwareExecutable = "executable"
+	SoftwareElasticTar = "elasticsearch-tar"
+	maxSoftwareEntries = 20000
 )
 
 var (
@@ -216,7 +215,7 @@ func verifyElasticConfiguration(stage string, size int64, digest string) error {
 }
 
 func copyExecutable(ctx context.Context, source, destination string) error {
-	input, err := transport.OpenManagedFile(source, agentproto.MaxArtifactBytes)
+	input, err := transport.OpenPayload(source)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -225,7 +224,7 @@ func copyExecutable(ctx context.Context, source, destination string) error {
 }
 
 func verifyLinuxELF(name string) error {
-	input, err := transport.OpenManagedFile(name, agentproto.MaxArtifactBytes)
+	input, err := transport.OpenPayload(name)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -291,7 +290,7 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 	if err != nil || resolved != filePath {
 		return entry, ErrSoftwareTree
 	}
-	file, err := transport.OpenManagedFile(filePath, agentproto.MaxSoftwareArchive)
+	file, err := transport.OpenPayload(filePath)
 	if err != nil {
 		return entry, ErrSoftwareTree
 	}
@@ -301,7 +300,7 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 		return entry, ErrSoftwareTree
 	}
 	digest := sha256.New()
-	n, err := io.Copy(digest, io.LimitReader(file, agentproto.MaxSoftwareArchive+1))
+	n, err := io.Copy(digest, file)
 	if err != nil || n != stat.Size() {
 		return entry, ErrSoftwareTree
 	}
@@ -317,7 +316,7 @@ func openSoftwareCache(dir, digest string) (*os.File, error) {
 	if err != nil || !info.IsDir() || !trustedSoftwareFile(info) {
 		return nil, errSoftwareCache
 	}
-	file, err := transport.OpenManagedFile(filepath.Join(dir, digest+".tar.gz"), agentproto.MaxSoftwareArchive)
+	file, err := transport.OpenPayload(filepath.Join(dir, digest+".tar.gz"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
 	}
@@ -359,12 +358,12 @@ func unpackElasticPackage(ctx context.Context, cache, output string, info agentp
 	}
 	defer file.Close()
 	digest := sha512.New()
-	content := &io.LimitedReader{R: agentproto.PayloadReader(ctx, file), N: agentproto.MaxSoftwareArchive + 1}
+	content := agentproto.PayloadReader(ctx, file)
 	source := bufio.NewReader(io.TeeReader(content, digest))
 	if err := untarElasticPackage(ctx, output, info.Version, source); err != nil {
 		return err
 	}
-	if content.N == 0 || hex.EncodeToString(digest.Sum(nil)) != info.SHA512 {
+	if hex.EncodeToString(digest.Sum(nil)) != info.SHA512 {
 		return errSoftwareCache
 	}
 	return nil
@@ -398,8 +397,8 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 	}
 	defer reader.Close()
 	reader.Multistream(false)
-	limited := &io.LimitedReader{R: reader, N: maxSoftwareExpanded + 1}
-	tarReader := tar.NewReader(limited)
+	expanded := agentproto.PayloadReader(ctx, reader)
+	tarReader := tar.NewReader(expanded)
 	prefix := "elasticsearch-" + version
 	symlinks := []softwareArchiveLink{}
 	seen := map[string]bool{}
@@ -409,7 +408,7 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 		if err == io.EOF {
 			break
 		}
-		if err != nil || limited.N == 0 || len(seen) >= maxSoftwareEntries {
+		if err != nil || len(seen) >= maxSoftwareEntries {
 			return errSoftwareInput
 		}
 		name := entry.Name
@@ -458,10 +457,9 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 			return errSoftwareInput
 		}
 	}
-	// Consume to gzip EOF, including the checksum trailer. The archive length
-	// cap includes padding and metadata, not just the bytes written to files.
+	// Consume to gzip EOF, including the checksum trailer.
 	padding := zeroArchivePadding{}
-	if _, err := io.Copy(padding, limited); err != nil || limited.N == 0 {
+	if _, err := io.Copy(padding, expanded); err != nil {
 		return errSoftwareInput
 	}
 	if _, err := source.Peek(1); err != io.EOF {

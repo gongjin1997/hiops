@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -205,9 +206,8 @@ func StoreError(w http.ResponseWriter, err error) {
 // PortalInput is an alias for dynamic JSON payloads used by portal routes.
 type PortalInput = map[string]any
 
-// LongTransferTimeout is how long one file upload or download may take. The server's
-// default read and write deadlines are 2 minutes, which cut a 128 MB file off on links
-// slower than about 1 MB/s.
+// LongTransferTimeout is an idle deadline. Large transfers refresh it after
+// each read or write; normal API handlers retain the server's short deadlines.
 const LongTransferTimeout = 30 * time.Minute
 
 // AllowLongTransfer extends this request's read and write deadlines to LongTransferTimeout.
@@ -227,9 +227,34 @@ func AgentFileHeaders(w http.ResponseWriter, size int64) {
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 }
 
-// SendAgentFile 按作业或发布快照限定的长度发送制品。写响应时调用方不得再持有数据库连接。
-func SendAgentFile(w http.ResponseWriter, src io.Reader, size int64) {
-	AgentFileHeaders(w, size)
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.CopyBuffer(w, io.LimitReader(src, size), make([]byte, 256<<10))
+// ServeTransfer implements byte ranges for immutable files and keeps slow
+// but active readers alive. The digest also serves as the strong validator.
+func ServeTransfer(w http.ResponseWriter, req *http.Request, filename, digest string, src io.ReadSeeker) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if h.Get("Content-Type") == "" {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+	h.Set("ETag", `"`+digest+`"`)
+	if filename != "" {
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	}
+	if strings.Contains(req.Header.Get("Range"), ",") {
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	stream := &download{ReadSeeker: src, controller: http.NewResponseController(w)}
+	http.ServeContent(w, req, filename, time.Time{}, stream)
+}
+
+type download struct {
+	io.ReadSeeker
+	controller *http.ResponseController
+}
+
+func (s *download) Read(p []byte) (int, error) {
+	n, err := s.ReadSeeker.Read(p)
+	_ = s.controller.SetWriteDeadline(time.Now().Add(LongTransferTimeout))
+	return n, err
 }

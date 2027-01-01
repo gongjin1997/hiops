@@ -88,10 +88,19 @@ func TestHandleKeepsTransientNetworkErrorNonTerminal(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"accepted":true,"cancelRequested":false,"leaseSeconds":75}`))
 		case "/agent/v1/tasks/t-net/artifact":
-			// Match declared Content-Length (19) then drop connection after 5 bytes to trigger io.ErrUnexpectedEOF.
-			w.Header().Set("Content-Length", "19")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("short"))
+			// Both the initial response and every authenticated resume drop early.
+			if pos := r.Header.Get("Range"); pos != "" {
+				if pos != "bytes=5-" {
+					t.Error("bad recovery offset", pos)
+				}
+				w.Header().Set("Content-Length", "14")
+				w.Header().Set("Content-Range", "bytes 5-18/19")
+				w.WriteHeader(http.StatusPartialContent)
+			} else {
+				w.Header().Set("Content-Length", "19")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("first"))
+			}
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}

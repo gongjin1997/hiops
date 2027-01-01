@@ -16,11 +16,10 @@ import (
 )
 
 const (
-	MaxConfig                    = 1 << 20
-	MaxProvisionBinarySize int64 = 128 << 20
-	ProvisionBootNonce           = "HIOPS_AGENT_PROVISION_BOOT_NONCE"
-	ProvisionExecFD              = "HIOPS_AGENT_PROVISION_EXEC_FD"
-	ProvisionBootDirectory       = "HIOPS_AGENT_PROVISION_BOOT_DIR"
+	MaxConfig              = 1 << 20
+	ProvisionBootNonce     = "HIOPS_AGENT_PROVISION_BOOT_NONCE"
+	ProvisionExecFD        = "HIOPS_AGENT_PROVISION_EXEC_FD"
+	ProvisionBootDirectory = "HIOPS_AGENT_PROVISION_BOOT_DIR"
 )
 
 var ApplicationPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -107,13 +106,21 @@ func ManagedDirectory(parent, component string) (string, error) {
 }
 
 func OpenManagedFile(path string, maximum int64) (*os.File, error) {
+	return openRegular(path, &maximum)
+}
+
+// OpenPayload checks the file type and forbids symlinks. Payload length and
+// digest are checked while streaming, independently of config parser limits.
+func OpenPayload(path string) (*os.File, error) { return openRegular(path, nil) }
+
+func openRegular(path string, maximum *int64) (*os.File, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	file := os.NewFile(uintptr(fd), path)
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maximum {
+	if err != nil || !info.Mode().IsRegular() || (maximum != nil && info.Size() > *maximum) {
 		file.Close()
 		return nil, errors.New("本地文件无效")
 	}
@@ -194,15 +201,15 @@ func ProvisionDigest(file *os.File) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > MaxProvisionBinarySize {
+	if !info.Mode().IsRegular() || info.Size() < 1 {
 		return "", errors.New("节点发行文件类型或大小无效")
 	}
 	sum := sha256.New()
-	size, err := io.Copy(sum, io.LimitReader(file, MaxProvisionBinarySize+1))
+	size, err := io.Copy(sum, file)
 	if err != nil {
 		return "", err
 	}
-	if size != info.Size() || size > MaxProvisionBinarySize {
+	if size != info.Size() {
 		return "", errors.New("节点发行文件读取期间发生变更")
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil

@@ -6,10 +6,7 @@ import (
 	"errors"
 	"io"
 	"math"
-	"mime"
 	"net/http"
-	"strings"
-	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -26,7 +23,6 @@ type Reader struct {
 	bucket        objectstore.Store
 	offset, part  int64
 	data          []byte
-	deadline      *http.ResponseController
 }
 
 func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error) {
@@ -88,9 +84,6 @@ func (r *Reader) Read(dst []byte) (int, error) {
 	if r.offset >= r.Size {
 		return 0, io.EOF
 	}
-	if r.deadline != nil {
-		_ = r.deadline.SetWriteDeadline(time.Now().Add(httpx.LongTransferTimeout))
-	}
 	if err := r.load(r.offset / BlockBytes); err != nil {
 		return 0, err
 	}
@@ -128,20 +121,5 @@ func (r *Reader) VerifyStart() error {
 // Serve uses a sliding idle deadline. A slow but advancing transfer is never
 // cut off after a fixed total time. Agent requests pass an empty filename.
 func (r *Reader) Serve(w http.ResponseWriter, req *http.Request, filename string) {
-	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	if h.Get("Content-Type") == "" {
-		h.Set("Content-Type", "application/octet-stream")
-	}
-	h.Set("ETag", `"`+r.SHA256+`"`)
-	if filename != "" {
-		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
-	}
-	if strings.Contains(req.Header.Get("Range"), ",") {
-		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-		return
-	}
-	r.deadline = http.NewResponseController(w)
-	http.ServeContent(w, req, filename, time.Time{}, r)
+	httpx.ServeTransfer(w, req, filename, r.SHA256, r)
 }
