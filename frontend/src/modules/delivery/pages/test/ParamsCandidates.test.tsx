@@ -363,8 +363,8 @@ describe('工程参数的部署规划与服务候选', () => {
         { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
       ])
     })
-    expect(await screen.findByText('2 个实例 · CPU 申请 500 毫核 · 内存申请 1 GiB')).toBeTruthy()
-    expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
+    expect(await screen.findByText('CPU 500 毫核 · 内存 1 GiB')).toBeTruthy()
+    expect(screen.getByText('各实例规格不同')).toBeTruthy()
   })
 
   async function batchDraft() {
@@ -1056,17 +1056,17 @@ describe('工程参数的部署规划与服务候选', () => {
   })
 })
 
-it('多版本先选择，切换规划分区保留明确的版本，不再读取列表第一版的现场数据', async () => {
+it('多版本先打开最新的，换版本后切换规划分区保留选中的版本，不再读取原来那一版的现场数据', async () => {
   const { qc, router } = mount({ multiple: true })
-  expect(await screen.findByText(P.selectVersion)).toBeTruthy()
   const firstActive = () =>
     qc
       .getQueryCache()
       .find({ queryKey: deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), exact: true })
       ?.isActive()
-  expect(firstActive()).toBe(false)
+  await waitFor(() => expect(firstActive()).toBe(true))
+  expect(router.state.location.search).toBe('')
   fireEvent.mouseDown(screen.getByRole('combobox', { name: P.version }))
-  fireEvent.click(await screen.findByText('erp · 2.0.0'))
+  fireEvent.click(await screen.findByText('erp 2.0.0'))
   await waitFor(() => expect(router.state.location.search).toBe('?versionId=pv-2'))
   fireEvent.click(screen.getByRole('radio', { name: P.tabs.environment }))
   await waitFor(() =>

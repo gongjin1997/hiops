@@ -5,6 +5,7 @@ import { useVersionImport } from '../sections/useVersionImport'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
+import { ProductName } from '../sections/ProductName'
 import { VersionField } from '../sections/VersionField'
 import type { CreateProjectRequest, ProductVersionListItem } from '@/api/schema'
 import { envHref, useRequiredEnvId } from '@/lib/env'
@@ -95,11 +96,14 @@ function CreateForm({
   const targetId = needsVersion
     ? watchedVersion || (code === 'deploy' ? initialVersion : undefined)
     : undefined
-  const versions = useVersionPage(env, '', '', { enabled: needsVersion, versionId: targetId })
+  // 不选版本的场景也读一页版本：现网产品只有编码，名称在版本清单里
+  const versions = useVersionPage(env, '', '', { enabled: !!scenario, versionId: targetId })
   const products = useLiveProducts(env, !!scenario && !needsVersion)
   const options = needsVersion ? versions : products
   const failed = options.error && options
   const live = products.data ?? []
+  const nameOf = (code: string) =>
+    versions.data?.items.find((v) => v.product === code)?.name || code
   const selected = versions.data?.items.find((v) => v.id === targetId)
   const unavailable = (v: ProductVersionListItem) =>
     v.disabledAt
@@ -130,9 +134,20 @@ function CreateForm({
   const product = Form.useWatch('product', form)
   const target = needsVersion
     ? selected && !invalid
-      ? `${selected.product} · ${selected.version}`
+      ? `${selected.name || selected.product} ${selected.version}`
       : ''
-    : product
+    : product && nameOf(product)
+  // 先替他选好：能用的版本里最近引入的一个，现网只有一个产品时就是它。选过的不动
+  const suggested = needsVersion
+    ? versions.data?.items.find((v) => !unavailable(v))?.id
+    : live.length === 1
+      ? live[0]
+      : undefined
+  const unpicked = needsVersion ? !targetId : !product
+  useEffect(() => {
+    if (unpicked && suggested && !failed)
+      form.setFieldValue(needsVersion ? 'targetVersionId' : 'product', suggested)
+  }, [form, needsVersion, suggested, unpicked, failed])
   useEffect(() => {
     if (!manualName.current && !failed) {
       const name =
@@ -221,7 +236,10 @@ function CreateForm({
                 <DescriptionList
                   columns={2}
                   items={[
-                    { label: C.versionFacts.product, value: picked.data.product },
+                    {
+                      label: C.versionFacts.product,
+                      value: <ProductName name={picked.data.name} code={picked.data.product} />,
+                    },
                     { label: C.versionFacts.version, value: picked.data.version },
                     {
                       label: C.versionFacts.signature,
@@ -354,7 +372,8 @@ function CreateForm({
             <Select
               searchable
               loading={loading}
-              options={live.map((p) => ({ value: p, label: p }))}
+              emptyText={C.noProducts}
+              options={live.map((p) => ({ value: p, label: nameOf(p) }))}
             />
           </Form.Item>
         )}

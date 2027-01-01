@@ -21,6 +21,7 @@ import {
   type DescItem,
   LOADED,
   Digits,
+  Hint,
   NameLink,
   Person,
   SectionTitle,
@@ -30,22 +31,18 @@ import {
 
 const D = msg.delivery
 
-function acceptanceSignoffItems(report: AcceptanceReport): DescItem[] {
-  const items: DescItem[] = [
-    {
-      label: D.accept.signedBy,
-      value: report.signedBy ? <Person name={report.signedBy} /> : D.ledger.notSigned,
-    },
-  ]
-  if (report.signedAt)
-    items.push({ label: D.accept.signedAt, value: <Time value={report.signedAt} /> })
-  if (report.signoffNote)
-    items.push({
-      label: D.accept.signoffNote,
-      value: <span className="whitespace-pre-wrap">{report.signoffNote}</span>,
-      span: 'all',
-    })
-  return items
+/** 谁、什么时候写在一格里 */
+function Stamp({ who, at }: { who: string; at?: string }) {
+  return (
+    <>
+      <Person name={who} />{' '}
+      {at && (
+        <Hint className="whitespace-nowrap">
+          <Time value={at} />
+        </Hint>
+      )}
+    </>
+  )
 }
 
 function AcceptanceReportExportButton({ env, projectId }: { env: string; projectId: string }) {
@@ -155,27 +152,43 @@ export function AcceptanceReportView({
         columns={context ? 2 : undefined}
         items={[
           ...(context ?? []),
+          // 验收时封存的版本，不从工程补；回滚的几个实例版本可能不同，都写在这里
           {
             label: D.accept.reportVersion,
             value: <Digits>{acceptanceVersion(report)}</Digits>,
+          },
+          !!report.executor && {
+            label: D.accept.executor,
+            value: <Person name={report.executor} />,
+          },
+          {
+            label: D.accept.acceptedBy,
+            value: <Stamp who={report.acceptedBy} at={report.acceptedAt} />,
+          },
+          {
+            label: D.accept.signedBy,
+            value: report.signedBy ? (
+              <Stamp who={report.signedBy} at={report.signedAt} />
+            ) : (
+              D.ledger.notSigned
+            ),
+          },
+          { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
+          !!report.manifestDigest && {
+            label: D.accept.manifestDigest,
+            value: <CopyText value={report.manifestDigest} />,
+          },
+          // 工程页的左栏已经写着计划摘要
+          !!context &&
+            !!report.planDigest && {
+              label: D.accept.planDigest,
+              value: <CopyText value={report.planDigest} />,
+            },
+          !!report.signoffNote && {
+            label: D.accept.signoffNote,
+            value: <span className="whitespace-pre-wrap">{report.signoffNote}</span>,
             span: 'all',
           },
-          report.manifestDigest
-            ? {
-                label: D.accept.manifestDigest,
-                value: <CopyText value={report.manifestDigest} />,
-              }
-            : false,
-          report.planDigest
-            ? { label: D.accept.planDigest, value: <CopyText value={report.planDigest} /> }
-            : false,
-          { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
-          report.executor
-            ? { label: D.accept.executor, value: <Person name={report.executor} /> }
-            : false,
-          { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
-          { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
-          ...acceptanceSignoffItems(report),
         ]}
       />
       <AcceptanceItems env={env} id={report.id} rows={items} />

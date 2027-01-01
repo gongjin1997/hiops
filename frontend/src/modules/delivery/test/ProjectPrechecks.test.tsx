@@ -158,6 +158,7 @@ function mount(data: DeliveryProject, step = 'precheck', perms = permissions, pr
           <Link to="/console/env/lab/delivery/projects/p2/precheck">切工程</Link>
           <Link to="/console/env/second/delivery/projects/p2/precheck">切环境</Link>
           <Routes>
+            <Route path="/console/env/:env/delivery/projects/:id" element={<ProjectDetailPage />} />
             <Route
               path="/console/env/:env/delivery/projects/:id/:step"
               element={<ProjectDetailPage />}
@@ -238,6 +239,63 @@ describe('工作台按版本检查', () => {
       ],
       missing: [],
     })
+  })
+
+  it('没过的检查给出去哪里改：规划里的事回到规划步骤，节点带着主机名去节点列表', async () => {
+    const failed = run(versionA, [
+      failure('params_valid', { message: 'MQ_ADDR 还没有填', waivable: false }),
+      failure('node_online', { targetHost: 'host-1' }),
+      failure('connectivity_db'),
+    ])
+    vi.mocked(fetch).mockImplementation(async () => Response.json(failed))
+    const planned = project({
+      scenario: 'deploy',
+      targetVersionId: versionA,
+      targetVersion: '1.0',
+      planItems: [planItem(1, versionA)],
+      stepTree: ['site_plan_params', 'precheck'].map((key) => ({
+        key,
+        label: key,
+        description: '',
+        status: 'active',
+        gateSatisfied: false,
+      })),
+    })
+    mount(planned, 'precheck', [...permissions, 'node.agent:read'])
+    const F = msg.delivery.precheck.fix
+    const plan = await screen.findByRole('link', { name: F.plan })
+    expect(plan.getAttribute('href')).toBe('/console/env/lab/delivery/projects/p1/site_plan_params')
+    expect(screen.getByRole('link', { name: F.node }).getAttribute('href')).toBe(
+      '/console/env/lab/assets/nodes?q=host-1',
+    )
+    expect(screen.queryByRole('link', { name: F.cert })).toBeNull()
+  })
+
+  it('生成计划后每一版自动检查一次，来回切步骤不重跑', async () => {
+    const planned: string[] = []
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === checks) {
+        const id = JSON.parse(String(init?.body)).versionId
+        planned.push(id)
+        return Response.json(run(id), { status: 201 })
+      }
+      if (String(url).includes('/precheck'))
+        return planned.some((id) => String(url).includes(id))
+          ? Response.json(run(planned.find((id) => String(url).includes(id))!))
+          : noCheck()
+      return Response.json(project({ updatedAt: 'later' }))
+    })
+    mount(project(), 'scene_confirm')
+    expect(planned).toEqual([])
+    fireEvent.click(button('生成计划'))
+    await waitFor(() => expect([...planned].sort()).toEqual([versionA, versionB].sort()))
+    const passed = () =>
+      waitFor(() => expect(screen.getAllByRole('img', { name: /通过 1/ })).toHaveLength(2))
+    await passed()
+    fireEvent.click(screen.getByRole('link', { name: /^deploy_run/ }))
+    fireEvent.click(screen.getByRole('link', { name: /^precheck/ }))
+    await passed()
+    expect(planned).toHaveLength(2)
   })
 
   it('仅一版通过时没有启动入口，补查另一版后重读工程，单独重跑第一版', async () => {
@@ -321,7 +379,9 @@ describe('工作台按版本检查', () => {
     if (batch) {
       fireEvent.change(hosts, { target: { value: batch } })
       expect(seconds.placeholder).not.toContain('5850')
-      expect(dialog.getByText(/按本次分批重新估算/)).toBeTruthy()
+      expect(
+        dialog.getByText(/按分批估算。含主机制品传输的计划默认只限制执行步骤，不设总时限/),
+      ).toBeTruthy()
     }
     if (timeout) {
       fireEvent.change(seconds, { target: { value: timeout === 'clear' ? '7200' : timeout } })
@@ -372,7 +432,7 @@ describe('工作台按版本检查', () => {
     })
     vi.mocked(fetch).mockResolvedValueOnce(noCheck())
     mount(data)
-    await panel(/1\.1/).findByRole('button', { name: '执行检查' })
+    await panel(/检查结果/).findByRole('button', { name: '执行检查' })
     expect(calls('GET')).toEqual([latest(versionB)])
   })
 
@@ -450,7 +510,7 @@ describe('限定服务的版本部署', () => {
     )
     expect(await screen.findByText('异常port')).toBeTruthy()
     expect(screen.getByText('已选 3 个服务')).toBeTruthy()
-    expect(screen.getByText('来自同版本的其他工程')).toBeTruthy()
+    expect(screen.getByText(/来自同版本的其他工程/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '豁免' })).toBeNull()
   })
 
@@ -478,7 +538,7 @@ describe('限定服务的版本部署', () => {
     ).toBeTruthy()
     expect(screen.getByText('版本部署')).toBeTruthy()
     expect(screen.getByText('已选 web')).toBeTruthy()
-    expect(!!screen.queryByText('来自同版本的其他工程')).toBe(visible)
+    expect(!!screen.queryByText(/来自同版本的其他工程/)).toBe(visible)
     expect(!!screen.queryByText('上次结果未满足当前执行条件')).toBe(visible && !passed)
     expect(!!screen.queryByRole('img', { name: /通过 1/ })).toBe(visible)
   })

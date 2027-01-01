@@ -67,7 +67,7 @@ function mount(
 }
 async function select(id = 'one') {
   fireEvent.mouseDown(await screen.findByRole('combobox', { name: V.diffWith }))
-  fireEvent.click(await screen.findByText('demo · ' + id))
+  fireEvent.click(await screen.findByText('demo ' + id))
 }
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window)
@@ -203,7 +203,7 @@ it('版本比较按输入远程搜索，能找到首页之外的版本，不全�
   fireEvent.mouseDown(picker)
   fireEvent.change(picker, { target: { value: 'one' } })
   await waitFor(() => expect(calls).toContain(list + '&q=one'))
-  fireEvent.click(await screen.findByRole('option', { name: /demo ·\s*one/ }))
+  fireEvent.click(await screen.findByRole('option', { name: /demo\s*one/ }))
   await waitFor(() => expect(calls).toContain(request()))
   expect(calls).toEqual(['GET ' + path + 'two', list, list + '&q=one', request()])
 })
@@ -219,7 +219,7 @@ it('第二页失败不把第一页当作完整候选', async () => {
   )
   const control = await screen.findByRole('combobox', { name: V.diffWith })
   fireEvent.mouseDown(control)
-  await screen.findByText('demo · one')
+  await screen.findByText('demo one')
   fireEvent.keyDown(control, { key: 'PageDown' })
   await screen.findByText('读取失败')
   expect(calls).toEqual(['GET ' + path + 'two', list, list + '&cursor=tail'])

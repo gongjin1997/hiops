@@ -29,9 +29,11 @@ import { useProjectAction } from '../projectActions'
 import { useProjectScope, selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
 import { DependencyNotice } from '../sections/ServiceScope'
+import { ProductName } from '../sections/ProductName'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import { StepActionSlot } from '../sections/StepActions'
 import {
+  deployRule,
   executionPlan,
   failuresListed,
   projectSteps,
@@ -46,6 +48,7 @@ import s from '../delivery.module.css'
 import {
   Button,
   ConfirmProvider,
+  CopyText,
   Digits,
   ErrorState,
   Notice,
@@ -254,6 +257,7 @@ function ProjectWorkspace({
   }
 
   const readOnly = projectReadOnly(project)
+  const nextLabel = tree.destinations.get(neighbors.next ?? '')?.label
   const { missing } = checks
   function openExecution(action: ExecutionChoice['action']) {
     act.reset()
@@ -376,20 +380,26 @@ function ProjectWorkspace({
                 </div>
               }
               facts={[
-                { label: DT.facts.product, value: project.product },
                 {
-                  label: DT.facts.version,
-                  value: project.targetVersion ? (
-                    <Digits>{project.targetVersion}</Digits>
-                  ) : (
-                    msg.common.empty
-                  ),
+                  label: DT.facts.product,
+                  value: <ProductName name={project.productName} code={project.product} />,
                 },
+                ...(project.targetVersion
+                  ? [
+                      {
+                        label: DT.facts.version,
+                        value: <Digits>{project.targetVersion}</Digits>,
+                      },
+                    ]
+                  : []),
                 ...(project.selectedServices?.length
                   ? [{ label: DT.facts.scope, value: DT.facts.selected(project.selectedServices) }]
                   : []),
                 ...(project.paramSnapshotId
                   ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }]
+                  : []),
+                ...(project.planDigest
+                  ? [{ label: DT.facts.planDigest, value: <CopyText value={project.planDigest} /> }]
                   : []),
                 { label: DT.facts.creator, value: <Person name={project.createdBy} /> },
                 { label: DT.facts.createdAt, value: <Time value={project.createdAt} /> },
@@ -420,7 +430,10 @@ function ProjectWorkspace({
               )}
             </>
           }
-          subtitle={activeNode?.description}
+          subtitle={
+            (activeKey === 'deploy_run' && !readOnly && deployRule(project, rows, tier)) ||
+            activeNode?.description
+          }
           extra={primaryActions}
           status={
             readOnly ? (
@@ -428,7 +441,11 @@ function ProjectWorkspace({
             ) : activeNode?.gateReason && !activeNode.gateSatisfied ? (
               // 内容顶部已经列出失败的项和原因，这里只说怎样才能往下走
               <PanelReason
-                reason={failuresListed(project, activeNode) ? DT.failedGate : activeNode.gateReason}
+                reason={
+                  failuresListed(project, activeNode) && nextLabel
+                    ? DT.failedGate(nextLabel)
+                    : activeNode.gateReason
+                }
               />
             ) : undefined
           }

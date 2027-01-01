@@ -57,7 +57,7 @@
   "delivery": "交付检查",
   "targetSeparator": "、",
   "inputSeparator": "，",
-  "recentLimit": "只显示最近 300 条，搜索也只在这里面找。选来源或状态能看到更早的。",
+  "recentLimit": "只显示最近 300 条，搜索也只在这里面找。选类型或状态能看到更早的。",
   "relatedAlerts": "相关告警",
   "activeScope": "待处理和处理中",
   "allAlerts": "全部告警",

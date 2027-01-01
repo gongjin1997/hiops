@@ -12,7 +12,7 @@ export const monitor = {
   },
   alerts: {
     search: '搜索告警对象或名称',
-    kind: '来源类型',
+    kind: '类型',
     state: '状态',
     /** 表格脚：还有几条没人接手 */
     pending: (n: number) => `${n} 条待处理`,
@@ -35,7 +35,7 @@ export const monitor = {
     } as Record<string, string>,
     cols: {
       name: '告警事件',
-      kind: '来源',
+      kind: '类型',
       state: '状态',
       firstSeen: '首次发生',
       lastSeen: '最近发生',

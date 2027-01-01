@@ -18,9 +18,9 @@ import {
   Notice,
   Panel,
   RowActions,
+  Segmented,
   Status,
   StatusDot,
-  SubTabs,
   Time,
   TIME_WIDTH,
   useConfirm,
@@ -46,7 +46,7 @@ type Dialog =
   | { type: 'new' }
   | { type: 'setup'; preset: FoundationPreset }
   | { type: 'plan'; id: string }
-  | { type: 'media'; id: string }
+  | { type: 'media'; id: string; proceed?: boolean }
   | { type: 'view'; id: string }
   | { type: 'start'; target: Start }
 const sep = msg.common.titleSep
@@ -76,7 +76,16 @@ function Adoptions({ item }: { item: FoundationInstance }) {
   ) : null
 }
 
-function Details({ item, close }: { item: Software | FoundationInstance; close: () => void }) {
+function Details({
+  item,
+  close,
+  planning,
+}: {
+  item: Software | FoundationInstance
+  close: () => void
+  /** 现场规划的地址；没有权限时不传 */
+  planning?: string
+}) {
   const instance = 'stackId' in item
   const items = instance
     ? [
@@ -107,6 +116,13 @@ function Details({ item, close }: { item: Software | FoundationInstance; close: 
         />
         {instance && <Adoptions item={item} />}
         <Hint>{instance ? T.linked : T.preview}</Hint>
+        {instance && planning && item.status === 'succeeded' && !item.reason && (
+          <div className="flex justify-end">
+            <Button asChild>
+              <Link to={planning}>{T.adopt}</Link>
+            </Button>
+          </div>
+        )}
       </div>
     </Modal>
   )
@@ -132,8 +148,12 @@ function Foundations({ env }: { env: string }) {
   const counts = new Map<string, number>()
   for (const item of items ?? []) counts.set(item.planId, (counts.get(item.planId) ?? 0) + 1)
   const perms = usePermissions(env)
-  const saved = (p: FoundationPlan) =>
-    p.requiresMedia ? setDialog({ type: 'media', id: p.id }) : close()
+  function saved(plan: FoundationPlan, proceed = false) {
+    if (!plan.available) return close()
+    if (plan.requiresMedia) return setDialog({ type: 'media', id: plan.id, proceed })
+    if (proceed) return setDialog({ type: 'start', target: { action: 'install', plan } })
+    close()
+  }
   const readFiles = !perms.error && perms.has('ops.record:read')
   const write = !perms.error && perms.all('deploy.template:write', 'ops.record:read')
   const enable = write && perms.has('ops.script:write')
@@ -286,7 +306,7 @@ function Foundations({ env }: { env: string }) {
     {
       key: 'software',
       title: T.plans,
-      width: 139,
+      width: 130,
       maxWidth: 270,
       render: (_, r) => r.software + ' ' + r.version,
     },
@@ -295,13 +315,13 @@ function Foundations({ env }: { env: string }) {
     {
       key: 'status',
       title: T.outcome,
-      width: 103,
+      width: 99,
       render: (_, r) =>
         r.status !== 'succeeded' ? (
           <Status domain="execution" value={r.status} />
         ) : (
           <StatusDot tone={r.reason ? 'warning' : 'success'}>
-            {r.reason ? T.disabled : T.checks}
+            <span title={r.reason || undefined}>{r.reason ? T.disabled : T.checks}</span>
           </StatusDot>
         ),
     },
@@ -316,7 +336,7 @@ function Foundations({ env }: { env: string }) {
     columns.push({
       key: 'ops',
       title: T.actions,
-      width: execute ? 179 : 116,
+      width: execute ? 200 : 116,
       render: (_, r) => {
         const plan = byId.get(r.planId)
         const busy = isRunning(r.status) || needsResolution(r.status)
@@ -331,7 +351,7 @@ function Foundations({ env }: { env: string }) {
               execute &&
                 !!plan && {
                   key: 'recheck',
-                  label: T.recheckShort,
+                  label: T.recheck,
                   disabled: busy || !plan.available,
                   disabledReason: busy ? T.busy : T.notAvailable,
                   onClick: () =>
@@ -344,6 +364,17 @@ function Foundations({ env }: { env: string }) {
       },
     })
   const toolbar = {
+    lead: (
+      <Segmented
+        aria-label={T.software}
+        value={instances ? 'instances' : 'plans'}
+        onChange={show}
+        options={[
+          { value: 'plans', label: T.plans },
+          { value: 'instances', label: T.instances },
+        ]}
+      />
+    ),
     search: {
       value: list.q,
       onChange: list.setQ,
@@ -377,15 +408,6 @@ function Foundations({ env }: { env: string }) {
   return (
     <>
       <Panel {...header} padding="none">
-        <SubTabs
-          active={instances ? 'instances' : 'plans'}
-          items={[
-            { key: 'plans', label: T.plans, count: plans?.length },
-            { key: 'instances', label: T.instances, count: items?.length },
-          ]}
-          onChange={show}
-          aria-label={T.software}
-        />
         {instances ? (
           <DataTable<FoundationInstance>
             {...common}
@@ -435,9 +457,30 @@ function Foundations({ env }: { env: string }) {
       </Panel>
       {dialog?.type === 'new' && write && <NewPlan env={env} saved={saved} close={close} />}
       {dialog?.type === 'setup' && enable && (
-        <EnablePreset env={env} preset={dialog.preset} saved={saved} close={close} />
+        <EnablePreset
+          env={env}
+          preset={dialog.preset}
+          proceed={execute}
+          saved={(plan) => saved(plan, execute)}
+          close={close}
+        />
       )}
-      {mediaPlan && <Media env={env} plan={mediaPlan} close={close} />}
+      {mediaPlan && (
+        <Media
+          env={env}
+          plan={mediaPlan}
+          close={close}
+          next={
+            dialog?.type === 'media' && dialog.proceed && execute
+              ? (preferredMedia, preferredHost) =>
+                  setDialog({
+                    type: 'start',
+                    target: { action: 'install', plan: mediaPlan, preferredHost, preferredMedia },
+                  })
+              : undefined
+          }
+        />
+      )}
       {target && execute && (
         <Launch
           env={env}
@@ -455,7 +498,13 @@ function Foundations({ env }: { env: string }) {
           }}
         />
       )}
-      {detail && <Details item={detail} close={close} />}
+      {detail && (
+        <Details
+          item={detail}
+          close={close}
+          planning={planAccess ? envHref(env, planningPath) : undefined}
+        />
+      )}
     </>
   )
 }

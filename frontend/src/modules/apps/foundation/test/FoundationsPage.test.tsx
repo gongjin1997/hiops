@@ -151,7 +151,7 @@ it('按产品查到采用参数的实例，详情列出产品、服务和仍保�
       { ...instance, uses: [{ product: 'orders', service: 'order-api', keys: ['REDIS_PORT'] }] },
     ],
   })
-  fireEvent.click(await screen.findByRole('tab', { name: /已登记实例/ }))
+  fireEvent.click(await screen.findByRole('radio', { name: '已登记实例' }))
   const input = await screen.findByRole('searchbox')
   fireEvent.change(input, { target: { value: 'orders' } })
   await click('查询')
@@ -216,7 +216,7 @@ it('内置数据库沿用模板说明、固定本机地址并校验自己的端�
   )
 })
 
-it('已有服务只传检查参数，维护主机仍可选，端口校验后可查记录和复核', async () => {
+it('已有服务只传检查参数，维护主机仍可选，端口校验后可查记录和重新检查', async () => {
   const env = mount()
   await click(T.existing)
   expect(screen.queryByLabelText('INSTALL_DIR')).toBeNull()
@@ -244,9 +244,10 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
   expect(screen.getByRole('link', { name: T.record }).getAttribute('href')).toBe(
     '/console/env/lab/apps/records/stacks/s1',
   )
-  await click(T.recheckShort)
-  expect(within(await screen.findByRole('dialog')).queryByRole('textbox')).toBeNull()
   await click(T.recheck)
+  const again = within(await screen.findByRole('dialog'))
+  expect(again.queryByRole('textbox')).toBeNull()
+  fireEvent.click(again.getByRole('button', { name: T.recheck }))
   await waitFor(() =>
     expect(env.writes()[1]?.body).toEqual({
       action: 'recheck',
@@ -254,6 +255,25 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
       previousStackId: 's1',
     }),
   )
+})
+
+it.each([true, false])('启用内置软件后接着选主机安装，没有执行权限时只启用 %s', async (execute) => {
+  const env = mount({
+    plans: [],
+    perms: execute ? access : access.filter((p) => p !== 'deploy.stack:execute'),
+  })
+  env.answer('POST /deploy/foundations', plan)
+  env.answer('/ops/accounts/candidates', list([{ id: 'agent', name: '安装账号' }]))
+  await click(T.setup)
+  const dialog = within(await screen.findByRole('dialog'))
+  const submit = dialog.getByRole('button', { name: execute ? T.setupNext : T.setup })
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: T.account }))
+  fireEvent.click(await findOption('安装账号 (agent)'))
+  fireEvent.click(submit)
+  await waitFor(() => expect(env.writes()).toHaveLength(1))
+  if (execute) expect(await screen.findByRole('combobox', { name: T.host })).toBeTruthy()
+  else await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(env.writes()).toHaveLength(1)
 })
 
 it('生产安装必须核对本环境名称', async () => {
@@ -385,6 +405,38 @@ it('登记介质可以从主机填写平台，主包和依赖只提交仓库编�
     files: media.files.map(({ id, sha256 }) => ({ id, sha256 })),
   })
 })
+it('启用需要介质的方案后先备包，安装页带入刚才核对的主机及介质，提交前没有部署', async () => {
+  const created = { ...offline, media: [] }
+  const env = mount({ plans: [] })
+  env.answer('POST /deploy/foundations', created)
+  env.answer('/ops/accounts/candidates', list([{ id: 'agent', name: '安装账号' }]))
+  env.answer('/hosts', targets)
+  env.answer('/deploy/software-files/candidates', { items: [packageFile, dep] })
+  env.answer('POST /deploy/foundations/redis/media', media)
+  await click(T.setup)
+  await choose(T.account, '安装账号 (agent)')
+  env.answer('/deploy/foundations', { presets: [], plans: [created], instances: [] })
+  await click(T.setupNext)
+  await choose(T.mediaHost, 'db1 · debian 12 · amd64')
+  await choose(T.mediaFiles, packageFile.name)
+  fireEvent.click(await findOption(dep.name))
+  fireEvent.keyDown(screen.getByRole('combobox', { name: T.mediaFiles }), { key: 'Escape' })
+  env.answer('/deploy/foundations', { presets: [], plans: [offline], instances: [] })
+  await click(T.mediaNext)
+  expect(await screen.findByText(dep.sha256)).toBeTruthy()
+  fill(T.instanceName, 'from-setup')
+  fill('INSTALL_DIR', '/data')
+  const install = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.install,
+  }) as HTMLButtonElement
+  await waitFor(() => expect(install.disabled).toBe(false))
+  expect(env.writes()).toHaveLength(2)
+  fireEvent.click(install)
+  await waitFor(() =>
+    expect(env.writes()[2]?.body).toMatchObject({ host: 'db1', mediaId: media.id }),
+  )
+})
+
 it('主机平台变化时清除旧选择，检查主机信息缺失、架构不足和完整的安装请求', async () => {
   const env = mount({ plans: [offline] })
   env.answer('/hosts', targets)

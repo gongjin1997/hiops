@@ -106,13 +106,14 @@ export const delivery = {
     tierCount: (tier: string, n: number) => `${tier} ${n} 个`,
     countOf: (n: number) => `${n} 个`,
     versionSourceTitle: '版本来源',
+    noProducts: '本环境还没有已部署的产品，请先部署一个版本。',
   },
   detail: {
     stepsLabel: '工程步骤',
     prev: '上一步',
     next: '下一步',
     readOnlyNote: '工程已结束，只读',
-    failedGate: '处理完失败的项，才能进入下一步',
+    failedGate: (next: string) => `失败的项处理完，才能开始${next}`,
     wrongProject: '返回的数据与当前环境或工程不符，请刷新后重试。',
     facts: {
       version: '版本',
@@ -123,6 +124,7 @@ export const delivery = {
       selected: (names: string[]) =>
         names.length > 2 ? `已选 ${names.length} 个服务` : `已选 ${names.join('、')}`,
       paramSnapshot: '参数快照',
+      planDigest: '计划摘要',
     },
     paramSnapshotFrozen: '已冻结',
     actions: {
@@ -304,19 +306,17 @@ export const delivery = {
       now: (n: number, names: string) =>
         `现在命中 ${n} 台：${names}。和上面选的主机合在一起，每次部署前按条件重新算`,
     },
-    allGood: '当前版本的参数校验通过，部署条件请查看预检结果',
     noVersion: '当前工程尚未指定产品版本，无法核对部署参数。',
     emptyPlan: '当前工程没有可规划的服务',
   },
   precheck: {
-    waivers: '证书有效期、数据库连通性、端口冲突和节点离线问题可按提示逐项豁免。',
     hostScope: '端口检查只比对部署规划和现网记录。请在主机上核对实际端口占用、磁盘和内存。',
     run: '执行检查',
     rerun: '重新检查',
     planPreview: '计划预览',
     rollbackSkippedDBs: (dbs: string[]) => `回滚不会回退以下数据库：${dbs.join('、')}`,
     versionResults: (version: string, index: number, total: number) =>
-      `检查结果 · 目标版本 ${version || '—'}${total > 1 ? `（${index}/${total}）` : ''}`,
+      total > 1 ? `检查结果 · 目标版本 ${version || '—'}（${index}/${total}）` : '检查结果',
     lastRun: '上次检查',
     /** 检查明细的两种看法：先看要处理的 */
     onlyIssues: (n: number) => `需要处理 ${n}`,
@@ -330,6 +330,7 @@ export const delivery = {
     wrongRun: '检查记录与当前环境或目标版本不符，请重新读取。',
     noRun: '还没有执行部署前检查',
     noRunDesc: '执行检查后，这里逐主机列出检查结果。',
+    running: '正在检查节点、端口、数据库连接和证书。',
     cols: {
       category: '检查项',
       status: '结果',
@@ -351,6 +352,7 @@ export const delivery = {
       k8s_manifest: '容器清单',
       planning_hosts: '规划主机',
     } as Record<string, string>,
+    fix: { plan: '去规划', node: '看节点', cert: '看证书' },
     waive: '豁免',
     nonWaivable: '不能豁免，修好后重新检查',
     waived: '已豁免',
@@ -373,8 +375,10 @@ export const delivery = {
     rollout: '分批策略',
     planEmpty: '还没有生成计划',
     planEmptyDesc: '执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。',
-    digest: '计划摘要',
-    executable: '计划执行',
+    planCount: (run: number, unchanged: number, skipped: number) =>
+      [`执行 ${run} 项`, unchanged && `不变 ${unchanged} 项`, skipped && `跳过 ${skipped} 项`]
+        .filter(Boolean)
+        .join('，'),
   },
   run: {
     located: (service: string, target: string) => `已定位待确认下线项 · ${service}（${target}）`,
@@ -382,16 +386,14 @@ export const delivery = {
     itemDenied: '当前仅可查看工程，无法处理该下线事项。',
     backHome: '返回运维总览',
     clearLocation: '取消定位',
-    intro: {
-      M1: '按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
-      M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
-      M3: 'M3 层并行部署，每个服务等它依赖的服务成功后开始；一个失败只跳过依赖它的服务，其余照常。',
+    rule: {
+      M1: '按依赖顺序逐个部署，一个失败，后面的全部取消',
+      M2: '按依赖顺序逐个部署，一个失败，后面的全部取消',
+      M3: '按依赖并行部署，一个失败只影响依赖它的服务',
     } as Record<string, string>,
-    mode: { serial: '逐个执行，失败即停', parallel: '按依赖并行', mixed: '分层执行，M3 可并行' },
-    facts: { mode: '执行方式', digest: '计划摘要', items: '计划项', attempts: '执行次数' },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: '全部',
-    order: (tiers: string[]) => `按 ${tiers.join('、')} 的顺序部署，前一层全部成功才开始下一层。`,
+    order: (tiers: string[]) => `按 ${tiers.join('、')} 的顺序部署，前一层全部成功才开始下一层`,
     tierFailed: (n: number) => `失败 ${n}`,
     tierWaiting: (n: number) => `待处理 ${n}`,
     tierNoDeploy: '无需部署',
@@ -427,9 +429,17 @@ export const delivery = {
     viewChecks: '查看检查项',
   },
   verify: {
-    intro: '按产品版本和部署方式调测。未配置检查的实例不计入通过率。',
     markHint: '勾选只用于在表格与蜂窝间定位实例，不改变调测范围。',
-    passRate: '通过率',
+    passRate: (rate: string, partial: boolean) =>
+      `通过率 ${rate}${partial ? '，不含未配置检查的' : ''}`,
+    legend: {
+      passed: '通过',
+      failed: '不通过',
+      pending: '待检查',
+      unconfigured: '未配置检查',
+      skipped: '不用检查',
+      waived: '已豁免',
+    },
     failedCheck: (name: string, reason?: string) =>
       reason ? `${name}：${reason}` : `没有通过：${name}`,
     details: '检查明细',
@@ -438,6 +448,7 @@ export const delivery = {
     summary: {
       total: '计划项',
       succeeded: '成功',
+      unchanged: '不变',
       failed: '失败',
       waived: '豁免',
       checksPassed: '调测通过',
@@ -458,10 +469,8 @@ export const delivery = {
     reportDigest: '报告摘要',
     executor: '执行人',
     acceptedBy: '验收人',
-    acceptedAt: '验收时间',
     signoff: '记录签收',
     signedBy: '签收人',
-    signedAt: '签收时间',
     signedByRequired: '请输入签收人',
     signoffNote: '签收说明',
     signed: '已记录签收',
@@ -503,6 +512,7 @@ export const delivery = {
       diff: '版本差异',
     },
     facts: {
+      product: '产品编码',
       digest: '清单摘要',
       creator: '引入人',
       createdAt: '引入时间',
@@ -624,7 +634,6 @@ export const delivery = {
       history: '参数历史',
     },
     version: '产品版本',
-    selectVersion: '先选择要规划的产品版本',
     noVersionTitle: '还没有可用的产品版本',
     noVersionDesc: '引入版本后，可按服务清单规划部署目标和参数。',
     planCols: {
@@ -653,6 +662,7 @@ export const delivery = {
     paramUnit: '参数',
     serviceUnit: '服务',
     redeploy: '重新部署',
+    fill: '去填写',
     validation: (problems: string) => `${problems}。部署前要补齐，可以分几次保存。`,
     paramCols: {
       key: '参数',
@@ -681,6 +691,8 @@ export const delivery = {
     services: '服务',
     specCols: { planned: '本次规格', running: '运行中' },
     instances: (count: number) => `${count} 个实例`,
+    specCpu: 'CPU',
+    specMem: '内存',
     specCpuApply: 'CPU 申请',
     specCpuLimit: 'CPU 限制',
     specMemApply: '内存申请',

@@ -3,9 +3,7 @@ import { msg } from '@/i18n'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import {
   type Column,
-  CopyText,
   DataTable,
-  DescriptionList,
   Digits,
   LOADED,
   Mono,
@@ -51,8 +49,18 @@ export const planColumns = {
     key: 'ex',
     phone: 'corner',
     title: D.run.cols.exec,
-    width: 116,
-    render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
+    width: 128,
+    // 重试过的写明现在是第几次，第一次不写
+    render: (_, r) => (
+      <StatusDot tone={r.tone}>
+        {r.label}
+        {(r.attemptCount ?? 0) > 1 && (
+          <span className="ml-1.5 text-13 text-muted-foreground">
+            {D.detail.attemptNoLabel(r.attemptCount)}
+          </span>
+        )}
+      </StatusDot>
+    ),
   },
   check: {
     key: 'ck',
@@ -153,26 +161,19 @@ export function PlanPreview({
       {issues.length > 0 && (
         <Notice type="error">{D.precheck.planIssueNotice(issues.length)}</Notice>
       )}
-      <SectionTitle>{readOnly ? L.frozenPlan : D.precheck.planPreview}</SectionTitle>
-      {project.planDigest && (
-        <DescriptionList
-          columns={4}
-          items={[
-            {
-              label: D.precheck.digest,
-              value: <CopyText value={project.planDigest} head={8} tail={4} />,
-            },
-            {
-              label: D.precheck.executable,
-              value:
-                project.summary?.executableItems ??
-                rows.filter((r) => r.action !== 'skip' && r.action !== 'check').length,
-            },
-            { label: D.run.action.skip, value: unchanged },
-            { label: msg.status.execution.skipped, value: skipped },
-          ]}
-        />
-      )}
+      <SectionTitle
+        hint={
+          project.planDigest &&
+          D.precheck.planCount(
+            project.summary?.executableItems ??
+              rows.filter((r) => r.action !== 'skip' && r.action !== 'check').length,
+            unchanged,
+            skipped,
+          )
+        }
+      >
+        {readOnly ? L.frozenPlan : D.precheck.planPreview}
+      </SectionTitle>
       <DataTable<PlanRow>
         variant="inset"
         expansion={expansion}

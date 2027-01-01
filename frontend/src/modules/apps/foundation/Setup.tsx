@@ -40,7 +40,13 @@ function RegisterLink({ env, scripts = false }: { env: string; scripts?: boolean
   )
 }
 
-export function EnablePreset({ env, preset, close, saved }: Props & { preset: FoundationPreset }) {
+export function EnablePreset({
+  env,
+  preset,
+  close,
+  saved,
+  proceed,
+}: Props & { preset: FoundationPreset; proceed: boolean }) {
   const [user, setUser] = useState('')
   const act = useSetup({ env, close, saved }, T.setupSuccess)
   return (
@@ -49,13 +55,13 @@ export function EnablePreset({ env, preset, close, saved }: Props & { preset: Fo
       title={T.setupTitle.replace('{name}', preset.name + ' ' + preset.version)}
       onClose={close}
       submitDisabled={!user}
-      submitText={T.setup}
+      submitText={proceed ? T.setupNext : T.setup}
       submitting={act.isPending}
       error={problem(act.error)}
       onSubmit={() => user && act.mutate({ preset: preset.code, executeUser: user })}
     >
       <div className="flex flex-col gap-4">
-        <Notice>{preset.description}</Notice>
+        <Hint>{preset.description}</Hint>
         <Field required label={T.account} help={T.accountTip}>
           <AccountSelect
             env={env}

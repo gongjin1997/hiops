@@ -361,18 +361,20 @@ type DeliveryLedgerPage struct {
 
 func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedgerPage, error) {
 	after, limit := q.after, q.limit
+	name := productName("r.product", "r.version_id")
 	items, next, err := store.CursorPage(ctx, s.DB, limit, func(rows *sql.Rows, e *LedgerEntry) error {
 		return rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
-			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
+			&e.Product, &e.ProductName, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
 			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt)
 	}, func(last *LedgerEntry) string { return q.cursor(last.ID, last.AcceptedAt) }, `SELECT r.id, r.environment_id, r.project_id, p.name,
- r.product, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
+ r.product, `+name+`, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 JOIN delivery_v2_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
 WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
  AND ($3='' OR r.version=$3 OR (r.scenario='rollback' AND r.snapshot_json->'rollbackVersions' @> jsonb_build_array(jsonb_build_object('version',$3::text))))
- AND ($5::text='' OR strpos(lower(r.product),lower($5))>0 OR strpos(lower(r.version),lower($5))>0 OR strpos(lower(p.name),lower($5))>0)
+ AND ($5::text='' OR strpos(lower(r.product),lower($5))>0 OR strpos(lower(r.version),lower($5))>0 OR strpos(lower(p.name),lower($5))>0
+   OR strpos(lower(`+name+`),lower($5))>0)
  AND ($6::text='' OR (r.accepted_at,r.id)<($7::timestamptz,$6))
 ORDER BY r.accepted_at DESC, r.id DESC
 LIMIT $8`, q.env, q.product, q.version, q.scenario, q.search, after.ID, after.At, limit+1)

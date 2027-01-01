@@ -441,10 +441,13 @@ export function SegmentBar({
   legend = true,
   selected,
   onSelect,
+  extra,
 }: {
   parts: SegmentPart[]
   total?: number
   legend?: boolean
+  /** 和图例同一行，靠右：切换视图、去看检查项这类只管下面这张表的控件 */
+  extra?: React.ReactNode
   selected?: string
   onSelect?: (key: string | undefined) => void
 }) {
@@ -467,9 +470,9 @@ export function SegmentBar({
             />
           ))}
       </div>
-      {legend && (
-        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-13">
-          {parts.map((p) => {
+      {(legend || extra) && (
+        <div className="mt-2 flex min-h-8 flex-wrap items-center gap-x-5 gap-y-1.5 text-13">
+          {(legend ? parts : []).map((p) => {
             const key = p.key ?? p.label
             const dot = (
               <StatusDot key={key} tone={p.tone}>
@@ -490,6 +493,7 @@ export function SegmentBar({
               </button>
             )
           })}
+          {extra && <div className="ml-auto flex items-center gap-3">{extra}</div>}
         </div>
       )}
     </div>

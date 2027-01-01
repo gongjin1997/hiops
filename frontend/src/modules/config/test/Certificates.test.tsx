@@ -57,3 +57,35 @@ it('现场时区显示并保存已有证书，只读用户没有登记或编辑�
     'GET /config-center/certificates',
   ])
 })
+
+it('按名称、服务和主题搜索，状态筛选把服务端的两套写法算作同一种', async () => {
+  const cert = (name: string, expiryStatus: string, serviceName = '') => ({
+    id: name,
+    name,
+    serviceName,
+    expiryStatus,
+    expiresAt: '2030-02-01T01:02:03Z',
+    daysRemaining: 1,
+  })
+  mountEnv({
+    page: Component,
+    at: 'config/certificates?status=expiring_soon',
+    perms: ['config.item:read'],
+    routes: {
+      '/config-center/certificates': {
+        items: [
+          cert('site', 'ok', 'web'),
+          cert('gateway', 'expiring', 'api'),
+          cert('report', 'expiring_soon', 'web'),
+        ],
+      },
+    },
+  })
+  expect(await screen.findByText('gateway')).toBeTruthy()
+  expect(screen.getByText('report')).toBeTruthy()
+  expect(screen.queryByText('site')).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'WEB' } })
+  fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
+  await waitFor(() => expect(screen.queryByText('gateway')).toBeNull())
+  expect(screen.getByText('report')).toBeTruthy()
+})

@@ -201,11 +201,10 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
         key: 'precheck:' + fp.id,
         label: H.kindPrecheck,
         tone: 'warning',
-        title: H.precheckTitle(fp.product, fp.failedCount),
-        // 说不出版本时就不写：类别已经写着“预检未通过”
-        source:
-          [readableLabel(fp.versionId), readableLabel(fp.id)].filter(Boolean).join(' · ') ||
-          undefined,
+        title: [fp.productName || fp.product, fp.version || readableLabel(fp.versionId)]
+          .filter(Boolean)
+          .join(' '),
+        source: H.precheckFailed(fp.failedCount),
         at: fp.createdAt,
         check:
           has('delivery.project:read') && fp.product && fp.versionId

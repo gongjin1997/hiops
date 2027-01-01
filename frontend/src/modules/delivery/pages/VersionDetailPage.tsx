@@ -210,7 +210,11 @@ export function VersionDetailPage() {
       side={
         <>
           <ObjectSummary
-            name={<Digits>{pv.version}</Digits>}
+            name={
+              <>
+                {pv.name || pv.product} <Digits>{pv.version}</Digits>
+              </>
+            }
             actions={
               !perms.error && (
                 <>
@@ -225,7 +229,6 @@ export function VersionDetailPage() {
             }
             meta={
               <div className="flex flex-wrap items-center gap-2">
-                <Tag>{pv.product}</Tag>
                 {pv.disabledAt && <Tag>{V.disabledTag}</Tag>}
                 <StatusDot tone={pv.signedVerified ? 'success' : 'neutral'}>
                   {pv.signedVerified ? V.signed : V.unsigned}
@@ -233,6 +236,7 @@ export function VersionDetailPage() {
               </div>
             }
             facts={[
+              ...(pv.name ? [{ label: V.facts.product, value: pv.product }] : []),
               {
                 label: V.facts.digest,
                 value: <CopyText value={pv.manifestSha256} head={8} tail={4} />,

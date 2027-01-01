@@ -290,6 +290,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       return {
         width: c.width === undefined ? undefined : c.width + outer,
         maxWidth: c.maxWidth && c.maxWidth + outer,
+        fixed: isActionColumn(c),
       }
     }),
     width - extraWidth,
@@ -721,7 +722,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         </div>
       )}
       {notice && (
-        <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4 max-md:pt-2">{notice}</div>
+        <div
+          className={cn('space-y-2 pb-3 empty:hidden', !inset && 'px-5 max-md:px-4 max-md:pt-2')}
+        >
+          {notice}
+        </div>
       )}
       {query.isFetching && !firstLoad && (
         <div

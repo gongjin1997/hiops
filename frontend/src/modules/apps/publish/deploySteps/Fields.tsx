@@ -12,7 +12,20 @@ import { MAX_RELEASE_NODES } from '../nodeLimit'
 import { maintenanceNames, MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { validReleaseName } from '../util'
 import L from './messages.json'
-import { Button, Checkbox, Field, Hint, Input, Notice, NumberInput, Select } from '@/kit'
+import {
+  Button,
+  Checkbox,
+  DataTable,
+  Field,
+  Hint,
+  Input,
+  LOADED,
+  Notice,
+  NumberInput,
+  SectionTitle,
+  Select,
+  Tag,
+} from '@/kit'
 
 const labels = [L.binary, 'Elasticsearch', L.generic]
 const R = msg.release.releases
@@ -27,6 +40,14 @@ type Props = {
   groupError?: string
 }
 
+const useSources = ({ env, key, deploy }: Session) =>
+  useQuery({
+    ...fresh,
+    queryKey: [env, 'release', 'fixed', key],
+    enabled: deploy,
+    queryFn: ({ signal }) => sources(env, signal),
+  })
+
 export function DeployFields({
   session,
   value,
@@ -36,15 +57,10 @@ export function DeployFields({
   fieldErrors,
   groupError,
 }: Props) {
-  const { env, key, deploy } = session
+  const { deploy } = session
   const merged = { ...value, ...override?.binding }
   const release = { ...merged, nodeIds: Array.isArray(merged.nodeIds) ? merged.nodeIds : [] }
-  const base = useQuery({
-    ...fresh,
-    queryKey: [env, 'release', 'fixed', key],
-    enabled: deploy,
-    queryFn: ({ signal }) => sources(env, signal),
-  })
+  const base = useSources(session)
   const app = value.application
   if (!deploy) return <Notice type="warning">{L.denied}</Notice>
   const baseData = !base.error && !base.isFetching ? base.data : undefined
@@ -94,7 +110,7 @@ export function DeployFields({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Hint>
           {override
-            ? value.application + ' · ' + value.name
+            ? [value.application, value.name].filter(Boolean).join(msg.common.titleSep)
             : value.application
               ? L.changeApp
               : L.chooseApp}
@@ -292,14 +308,18 @@ export function DeployFields({
 }
 
 export function EffectiveBindings({
+  session,
   template,
   row,
   detail,
 }: {
+  session: Session
   template?: FlowTemplateRow
   row: ScheduleRecord
   detail?: ScheduleRecord
 }) {
+  // 制品、配置和节点写名称；读不到目录或已经被删的写编号
+  const catalog = useSources(session).data
   if (
     !detail ||
     !template ||
@@ -308,32 +328,62 @@ export function EffectiveBindings({
     template.revision !== detail.revision
   )
     return <Notice type="warning">{L.unreadable}</Notice>
-  let values
+  let values: ReturnType<typeof effective>
   try {
     values = effective(template, detail.bindings)
   } catch {
     return <Notice type="warning">{L.unreadable}</Notice>
   }
-  return values.length ? (
-    <div className="flex flex-col gap-2">
-      <strong>{L.effective}</strong>
-      {values.map(({ key, release }) => (
-        <div key={key}>
-          <strong>
-            {key} · {release.application}
-          </strong>
-          {fields.map((field) => (
-            <div key={field}>
-              {L[field]} ·{' '}
-              {Object.hasOwn(detail.bindings[key] ?? {}, field) ? L.override : L.inherit}
-              {' · '}
-              {field === 'nodeIds'
-                ? release.nodeIds.join(msg.common.listSep)
-                : release[field] || msg.common.empty}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  ) : null
+  if (!values.length) return null
+  const text = {
+    artifactId: ({ artifactId }: ReleaseInput) => {
+      const found = catalog?.artifacts.find((a) => a.id === artifactId)
+      return found ? `${found.name} ${found.version}` : artifactId
+    },
+    configVersionId: ({ configVersionId }: ReleaseInput) => {
+      const found = catalog?.history.find((v) => v.versionId === configVersionId)
+      return found ? `${found.name} v${found.version}` : configVersionId || L.lastConfig
+    },
+    nodeIds: ({ nodeIds }: ReleaseInput) =>
+      nodeIds
+        .map((id) => catalog?.nodes.find((n) => n.id === id)?.name ?? id)
+        .join(msg.common.listSep),
+  }
+  return (
+    <section className="flex flex-col gap-3">
+      <SectionTitle hint={L.effectiveHint}>{L.effective}</SectionTitle>
+      <DataTable
+        variant="inset"
+        noFoot
+        rowKey={(r) => r.key}
+        data={values}
+        query={LOADED}
+        empty={{ title: msg.common.empty }}
+        ariaLabel={L.effective}
+        columns={[
+          {
+            key: 'step',
+            title: L.step,
+            render: (_, { key, release }) => (
+              <div className="flex flex-col">
+                <span>{key}</span>
+                <Hint>{release.application}</Hint>
+              </div>
+            ),
+          },
+          ...fields.map((field) => ({
+            key: field,
+            title: L[field],
+            width: 184,
+            render: (_: unknown, { key, release }: (typeof values)[number]) => (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="break-words">{text[field](release)}</span>
+                {Object.hasOwn(detail.bindings[key] ?? {}, field) && <Tag>{L.own}</Tag>}
+              </div>
+            ),
+          })),
+        ]}
+      />
+    </section>
+  )
 }

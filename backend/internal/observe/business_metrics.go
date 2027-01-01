@@ -41,8 +41,10 @@ type FailedPrecheckSummary struct {
 	ProjectID   string    `json:"projectId,omitempty"`
 	ID          string    `json:"id"`
 	EnvID       string    `json:"envId"`
-	Product     string    `json:"product"`
+	Product     string    `json:"product" label:"产品编码"`
+	ProductName string    `json:"productName,omitempty" label:"产品名称" desc:"取版本清单里的名称，没有写时不返回"`
 	VersionID   string    `json:"versionId"`
+	Version     string    `json:"version,omitempty" label:"版本号" desc:"版本已不可用时不返回"`
 	FailedCount int       `json:"failedCount"`
 	CreatedAt   time.Time `json:"createdAt"`
 }
@@ -190,10 +192,10 @@ func (q queueMetrics) readPrechecks(ctx context.Context, tx *sql.Tx, report *Bus
 ), latest AS (
  SELECT * FROM failed ORDER BY created_at DESC,id DESC LIMIT 100
 )
-SELECT id,environment_id,product,version_id,failed_count,created_at,`+project+`,0 AS total
-FROM latest
+SELECT latest.id,latest.environment_id,latest.product,coalesce(v.name,''),latest.version_id,coalesce(v.version,''),latest.failed_count,latest.created_at,`+project+`,0 AS total
+FROM latest LEFT JOIN delivery_product_versions v ON v.id=latest.version_id AND v.product=latest.product AND v.status='ready'
 UNION ALL
-SELECT '',environment_id,'','',0,now(),'',count(*) FROM failed GROUP BY environment_id
+SELECT '',environment_id,'','','','',0,now(),'',count(*) FROM failed GROUP BY environment_id
 ORDER BY total,created_at DESC,id DESC`, report.EnvID)
 	if err != nil {
 		return err
@@ -202,7 +204,7 @@ ORDER BY total,created_at DESC,id DESC`, report.EnvID)
 	for rows.Next() {
 		var fp FailedPrecheckSummary
 		var total int64
-		if err := rows.Scan(&fp.ID, &fp.EnvID, &fp.Product, &fp.VersionID, &fp.FailedCount, &fp.CreatedAt, &fp.ProjectID, &total); err != nil {
+		if err := rows.Scan(&fp.ID, &fp.EnvID, &fp.Product, &fp.ProductName, &fp.VersionID, &fp.Version, &fp.FailedCount, &fp.CreatedAt, &fp.ProjectID, &total); err != nil {
 			return err
 		}
 		if total == 0 {

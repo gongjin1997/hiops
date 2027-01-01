@@ -134,10 +134,12 @@ export function Media({
   env,
   plan,
   close,
+  next,
 }: {
   env: string
   plan: FoundationPlan
   close: () => void
+  next?: (mediaId: string, host?: string) => void
 }) {
   const hosts = useHosts(env)
   const confirm = useConfirm()
@@ -155,7 +157,18 @@ export function Media({
   const intent = useIntent()
   const save = useAction(
     (input: FoundationMediaInput) => addMedia(env, plan.id, input, intent.key(env, plan.id, input)),
-    { invalidate: refresh(env), success: T.mediaDone, errorToast: false, onSuccess: close },
+    {
+      invalidate: refresh(env),
+      success: T.mediaDone,
+      errorToast: false,
+      onSuccess: (media) => {
+        if (!next) return close()
+        const h = hosts.data?.find(
+          (item) => item.id === source && item.nodeId && !item.nodeDisabled,
+        )
+        next(media.id, h?.hostName)
+      },
+    },
   )
   const remove = useAction(
     (id: string) => archiveMedia(env, plan.id, id, intent.key(env, plan.id, id)),
@@ -230,7 +243,7 @@ export function Media({
         submitting={busy}
         dirty={!!(files.length || arch || d.id || d.version || d.variant || d.build)}
         onSubmit={submit}
-        submitText={T.mediaAdd}
+        submitText={next ? T.mediaNext : T.mediaAdd}
         error={problem(save.error) ?? problem(remove.error)}
       >
         <div className="flex flex-col gap-4">

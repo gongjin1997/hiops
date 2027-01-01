@@ -107,6 +107,8 @@ const pageActions = ({ actions, create }: Pick<ToolbarProps, 'actions' | 'create
   )
 
 export interface ToolbarProps {
+  /** 决定整页是哪份数据的控件（选版本、切换两种列表），排在搜索前面；几个控件用片段并排，不要再包一层 */
+  lead?: React.ReactNode
   search?: { value: string; onChange: (v: string) => void; placeholder: string; width?: number }
   /** 按顺序排，放不下的收进“更多筛选” */
   filters?: FilterDef[]
@@ -644,7 +646,7 @@ export const onlyRefresh = (props: ToolbarProps | undefined) =>
  * 键盘上的“搜索”就是查询；改了还没查时，刷新的位置换成“查询”，这一行不变宽、不折行。
  */
 function PhoneToolbar(props: ToolbarProps) {
-  const { onRefresh, refreshing, tools, children, inset } = props
+  const { lead, onRefresh, refreshing, tools, children, inset } = props
   const actions = pageActions(props)
   const conditions = useConditions(props)
   const { search, moreFields, range } = conditions
@@ -674,19 +676,23 @@ function PhoneToolbar(props: ToolbarProps) {
       document.body,
     )
   const alone = !scopes.length && !search && !hasPanel
-  if (alone && !extra && !onRefresh && !tools && (!actions || bottom)) return bar || null
+  if (alone && !lead && !extra && !onRefresh && !tools && (!actions || bottom)) return bar || null
   return (
     <div
       role="toolbar"
       className={cn('flex shrink-0 flex-wrap items-center gap-2 pb-1 pt-3', !inset && 'px-4')}
     >
+      {/* 第一个控件和刷新同一行，其余各占一行，搜索和筛选再往下 */}
+      {lead && (
+        <div className="contents [&>*+*]:order-2 [&>*+*]:basis-full [&>*]:max-w-full">{lead}</div>
+      )}
       {scopes.map(({ key, ...f }) => (
         <div key={key} className={cn('min-w-28 flex-1', search && 'basis-full')}>
           <FilterSelect {...f} size="sm" block />
         </div>
       ))}
       {search && (
-        <div className="min-w-28 flex-1">
+        <div className={cn('flex-1', lead ? 'order-3 min-w-[60%]' : 'min-w-28')}>
           <KeywordInput {...search} width="100%" onSubmit={conditions.submit} />
         </div>
       )}
@@ -694,7 +700,7 @@ function PhoneToolbar(props: ToolbarProps) {
         <Button
           variant="outline"
           size="sm"
-          className="relative"
+          className={cn('relative', lead && 'order-3')}
           aria-haspopup="dialog"
           onClick={() => setOpen(true)}
         >
@@ -706,7 +712,7 @@ function PhoneToolbar(props: ToolbarProps) {
       )}
       {extra && alone && <div className="min-w-0 flex-1 text-13">{children}</div>}
       {(ask || onRefresh || tools) && (
-        <span className="ml-auto flex items-center gap-0.5">
+        <span className={cn('ml-auto flex items-center gap-0.5', lead && 'order-1')}>
           {ask ? (
             <Button
               variant="outline"
@@ -770,10 +776,12 @@ export function Toolbar(props: ToolbarProps) {
 }
 
 function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
-  const { updatedAt, onRefresh, refreshing, tools, children, batch, inset } = props
+  const { lead, updatedAt, onRefresh, refreshing, tools, children, batch, inset } = props
   const actions = pageActions(props)
   const conditions = useConditions(props)
   const { search, filters, moreFields, range } = conditions
+  // 没有搜索和筛选的列表，更新时间放到左边，这一行不会只剩右边几个按钮
+  const bare = !batch && !lead && !search && !conditions.any && !children
   const bar = React.useRef<HTMLDivElement>(null)
   const left = React.useRef<HTMLDivElement>(null)
   const right = React.useRef<HTMLDivElement>(null)
@@ -782,8 +790,8 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
   const rightWidth = useElementWidth(right)
   const fixed = useFixedWidth(left)
   // 右边不算“更新于”的宽度；它是第一个让位的，让位以后时间写在刷新按钮的提示里
-  const rest = rightWidth - (shownTime.current ? UPDATED_WIDTH : 0)
-  const room = width - (inset ? 24 : 40) - 16 - rest - fixed
+  const rest = rightWidth - (shownTime.current && !bare ? UPDATED_WIDTH : 0)
+  const room = width - (inset ? 0 : 40) - 16 - rest - fixed
   const showTime =
     !!updatedAt &&
     !phone &&
@@ -813,7 +821,8 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
       data-batch={batch ? '' : undefined}
       className={cn(
         'flex min-h-14 shrink-0 items-center justify-between gap-4 py-2.5',
-        inset ? 'px-3' : 'px-5 max-md:px-4',
+        // 正文里的表格没有左右边，搜索框和表头的底色对齐；勾选后的批量条有底色，留出内边距
+        inset ? batch && 'px-3' : 'px-5 max-md:px-4',
         phone && 'flex-wrap',
       )}
     >
@@ -825,6 +834,7 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
           />
         ) : (
           <>
+            {lead && <span className="flex shrink-0 items-center gap-2">{lead}</span>}
             {search && (
               <span
                 data-natural={search.width ?? SEARCH_WIDTH}
@@ -866,11 +876,12 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
               </span>
             )}
             {children}
+            {bare && showTime && <UpdatedAt at={updatedAt} />}
           </>
         )}
       </div>
       <div ref={right} className="flex shrink-0 items-center gap-3">
-        {showTime && <UpdatedAt at={updatedAt} />}
+        {showTime && !bare && <UpdatedAt at={updatedAt} />}
         {(onRefresh || tools) && (
           <span className="flex items-center gap-0.5">
             {onRefresh && (

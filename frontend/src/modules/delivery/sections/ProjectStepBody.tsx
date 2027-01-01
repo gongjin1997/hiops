@@ -1,7 +1,7 @@
 import { PlanPreview, OneLine, checkResult, planColumns, planNote, remarkText } from './PlanPreview'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染服务范围、现场规划、部署前检查、分层部署、服务调测和验收报告。
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
 import { useAction } from '@/lib/query/action'
@@ -15,6 +15,7 @@ import { formatMs, formatTarget } from '@/lib/format'
 import { CheckGrid } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
+import { enc } from '@/lib/request/client'
 import { useResultPage } from './ResultView'
 import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { ServiceScope } from './ServiceScope'
@@ -56,7 +57,6 @@ import s from '../delivery.module.css'
 import {
   Button,
   type Column,
-  CopyText,
   DataTable,
   DescriptionList,
   Digits,
@@ -79,7 +79,6 @@ import {
   Loading,
   type RowActionDef,
   RowActions,
-  SectionTitle,
   SegmentBar,
   Status,
   StatusDot,
@@ -144,6 +143,7 @@ export function ProjectStepBody({
         env={env}
         project={project}
         canExec={canExec}
+        canWrite={canWrite}
       />
     )
   }
@@ -270,19 +270,17 @@ function PlanWarnings({ project }: { project: DeliveryProject }) {
 }
 
 // 只把实际通过的检查计入通过率。调测与验收按同一份工程汇总展示。
-function checkFacts(
-  summary: Partial<ReturnType<typeof checkSummary>> | undefined,
-  compact = false,
-): (Figure | false)[] {
+function checkFacts(summary: DeliveryProject['summary']): (Figure | false)[] {
   const labels = D.accept.summary
   const failed = summary?.checksFailed ?? 0
   const pending = summary?.checksPending ?? 0
   const unconfigured = summary?.checksUnconfigured ?? 0
-  const skipped = summary?.checksSkipped ?? 0
   const waived = summary?.checksWaived ?? 0
+  // 不变的项本来就不用调测，只写有人选择跳过的
+  const skipped = (summary?.checksSkipped ?? 0) - (summary?.skippedItems ?? 0)
   return [
     { label: labels.checksPassed, value: summary?.checksPassed ?? 0 },
-    (!compact || failed > 0) && { label: labels.checksFailed, value: failed, tone: 'error' },
+    failed > 0 && { label: labels.checksFailed, value: failed, tone: 'error' },
     unconfigured > 0 && {
       label: labels.checksUnconfigured,
       value: unconfigured,
@@ -292,6 +290,19 @@ function checkFacts(
     skipped > 0 && { label: labels.checksSkipped, value: skipped },
     waived > 0 && { label: labels.checksWaived, value: waived },
   ]
+}
+
+// 调测和部署、预检用同一种进度条：一个计划项算一份，各部分加起来就是计划项总数。
+function checkParts(summary: Partial<ReturnType<typeof checkSummary>> | undefined) {
+  const labels = D.verify.legend
+  return [
+    { label: labels.passed, count: summary?.checksPassed, tone: 'success' as const },
+    { label: labels.failed, count: summary?.checksFailed, tone: 'error' as const },
+    { label: labels.unconfigured, count: summary?.checksUnconfigured, tone: 'warning' as const },
+    { label: labels.pending, count: summary?.checksPending, tone: 'neutral' as const },
+    { label: labels.skipped, count: summary?.checksSkipped, tone: 'neutral' as const },
+    { label: labels.waived, count: summary?.checksWaived, tone: 'neutral' as const },
+  ].flatMap((part) => (part.count ? [{ ...part, count: part.count }] : []))
 }
 
 // 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
@@ -317,8 +328,9 @@ function PrecheckStep({
   env,
   project,
   canExec,
+  canWrite,
   scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'scope' | 'prechecks'>) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'canWrite' | 'scope' | 'prechecks'>) {
   const readOnly = projectReadOnly(project)
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
@@ -328,6 +340,18 @@ function PrecheckStep({
     canExec &&
     ['plan', 'replan', 'start', 'retry'].some((action) => projectAllows(project, action))
   const rows = useMemo(() => planRows(project), [project])
+  // 新生成的计划接着就检查，不用再点一次“执行检查”
+  const ready = canCheck && !missing.length && targets.length > 0
+  const { plans, takeCheck } = scope
+  const [auto, setAuto] = useState(0)
+  useEffect(() => {
+    if (ready && plans && takeCheck(plans)) setAuto(plans)
+  }, [ready, plans, takeCheck])
+  const steps = project.stepTree ?? []
+  const planning =
+    canWrite && !readOnly && steps.some((s) => s.key === 'site_plan_params')
+      ? envHref(env, `delivery/projects/${enc(project.id)}/site_plan_params`)
+      : undefined
   const defaultScope =
     !readOnly &&
     !project.selectedServices?.length &&
@@ -345,9 +369,10 @@ function PrecheckStep({
           label={D.precheck.versionResults(target.version, index + 1, targets.length)}
           blocked={project.precheckPassed?.[target.versionId] === false}
           canExec={canCheck && !missing.length}
+          auto={auto}
+          planning={planning}
         />
       ))}
-      {canCheck && !missing.length && <Hint>{D.precheck.waivers}</Hint>}
       {rows.some((r) => r.targetKind === 'host' && r.action !== 'skip') && (
         <Hint>{D.precheck.hostScope}</Hint>
       )}
@@ -451,24 +476,6 @@ function DeployRunStep({
     [groups],
   )
 
-  const active = groups.filter(([, rows]) =>
-    rows.some((row) => row.action !== 'skip' && row.action !== 'check'),
-  )
-  const mode = active.some(([key]) => key === 'M3')
-    ? active.length > 1
-      ? D.run.mode.mixed
-      : D.run.mode.parallel
-    : active.length
-      ? D.run.mode.serial
-      : msg.common.empty
-  const intro =
-    !manualOnly &&
-    !projectReadOnly(project) &&
-    (active.length === 1
-      ? D.run.intro[active[0][0]]
-      : active.length > 1 &&
-        project.scenario !== 'rollback' &&
-        D.run.order(active.map(([key]) => key)))
   const runCounts = Object.fromEntries(progress.map((p) => [p.state, p.count]))
   const runLabels = {
     ok: D.run.legend.ok,
@@ -554,13 +561,9 @@ function DeployRunStep({
           legend={!hex}
           selected={only}
           onSelect={setState}
+          extra={<ViewSwitch hex={hex} onChange={setHex} />}
         />
       )}
-
-      <div className="flex items-center justify-between gap-4">
-        <Hint>{intro}</Hint>
-        <ViewSwitch hex={hex} onChange={setHex} />
-      </div>
 
       {hex ? (
         <div className="flex flex-col gap-3">
@@ -634,26 +637,6 @@ function DeployRunStep({
           empty={{ title: D.run.empty, description: D.run.emptyDesc }}
         />
       )}
-
-      {/* 执行方式、摘要这些对照用的放在最后，第一屏留给失败、进度和明细 */}
-      <DescriptionList
-        columns={4}
-        items={[
-          {
-            label: D.run.facts.mode,
-            value: manualOnly ? msg.status.execution.pending_manual_confirm : mode,
-          },
-          { label: D.run.facts.items, value: filtered.length },
-          {
-            label: D.run.facts.attempts,
-            value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
-          },
-          {
-            label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} />,
-          },
-        ]}
-      />
 
       {dialog}
 
@@ -905,44 +888,27 @@ function VerifyStep({
   const checks = useCheckView(filtered, tier, items)
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const summary = tier ? checkSummary(filtered) : project.summary
-  const rate = verifyPassRate(summary) ?? msg.common.empty
+  const rate = verifyPassRate(summary)
 
   return (
     <div className="flex flex-col gap-4">
       <FailureNotice items={checks.failures} onSelect={checks.open} />
-      <Figures items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(summary)]} />
-      {dialing && (
-        <DescriptionList
-          layout="inline"
-          items={[
-            { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
-            {
-              label: D.run.facts.attempts,
-              value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
-            },
-          ]}
+      {dialing && <PlanWarnings project={project} />}
+      {items.length > 0 && (
+        <SegmentBar
+          parts={checkParts(summary)}
+          extra={
+            <>
+              {rate && <Hint>{D.verify.passRate(rate, !!summary?.checksUnconfigured)}</Hint>}
+              <TextLink to={planServices(env, 'checks', project.targetVersionId, items)}>
+                {D.run.viewChecks}
+              </TextLink>
+              {checks.switcher}
+            </>
+          }
         />
       )}
-
-      {dialing && <PlanWarnings project={project} />}
-      <SectionTitle
-        hint={
-          <>
-            {D.verify.intro}
-            {checks.switcher && D.verify.markHint}
-          </>
-        }
-        extra={
-          <div className="flex flex-wrap items-center gap-3">
-            <TextLink to={planServices(env, 'checks', project.targetVersionId, items)}>
-              {D.run.viewChecks}
-            </TextLink>
-            {checks.switcher}
-          </div>
-        }
-      >
-        {D.verify.details}
-      </SectionTitle>
+      {checks.switcher && <Hint>{D.verify.markHint}</Hint>}
       <CheckDetail
         env={env}
         versionId={project.targetVersionId}
@@ -1040,23 +1006,36 @@ function AcceptStep({
         <Figures
           items={[
             { label: D.accept.summary.total, value: sum.totalItems },
-            { label: D.accept.summary.succeeded, value: sum.succeededItems },
-            !manualOnly && {
-              label: D.accept.summary.failed,
-              value: sum.failedItems,
-              tone: 'error',
+            // 只做调测的工程没有部署结果，不写“成功 0”
+            sum.executableItems > 0 && {
+              label: D.accept.summary.succeeded,
+              value: sum.succeededItems,
             },
+            sum.executableItems > 0 &&
+              !manualOnly && {
+                label: D.accept.summary.failed,
+                value: sum.failedItems,
+                tone: 'error',
+              },
             sum.cancelledItems > 0 && {
               label: msg.status.execution.cancelled,
               value: sum.cancelledItems,
+            },
+            // 不变的项没有执行，单独列出来，几个数加起来才等于计划项
+            sum.skippedItems > 0 && {
+              label: D.accept.summary.unchanged,
+              value: sum.skippedItems,
             },
             sum.unconfirmedItems > 0 && {
               label: msg.status.execution.unconfirmed,
               value: sum.unconfirmedItems,
               tone: 'warning',
             },
-            { label: D.accept.summary.waived, value: sum.waivedItems },
-            ...checkFacts(sum, true),
+            sum.executableItems > 0 && {
+              label: D.accept.summary.waived,
+              value: sum.waivedItems,
+            },
+            ...checkFacts(sum),
           ]}
         />
       )}

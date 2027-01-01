@@ -484,7 +484,7 @@ export function SectionTitle({
 }: {
   children: React.ReactNode
   extra?: React.ReactNode
-  /** 标题下面的一句说明 */
+  /** 标题后面的一句说明，和卡片标题的副标题同一种写法；一行放不下就落到标题下面 */
   hint?: React.ReactNode
   topic?: Topic
   id?: string
@@ -503,15 +503,15 @@ export function SectionTitle({
       data-section-title=""
       className={cn(
         '-mb-1 flex flex-wrap justify-between gap-x-4 gap-y-2 [&:not(:first-child)]:mt-4',
-        // 有说明时操作和标题那一行对齐，不落到两行中间
-        hint ? 'items-start' : 'items-center',
+        // 有说明时操作和标题那一行的文字对齐，不落到两行中间
+        hint ? 'items-baseline' : 'items-center',
         extra && 'min-h-8',
       )}
     >
       {hint ? (
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-3 gap-y-0.5">
           {heading}
-          <p className="mt-1 text-13 text-muted-foreground">{hint}</p>
+          <p className="min-w-0 text-13 text-muted-foreground">{hint}</p>
         </div>
       ) : (
         heading

@@ -90,7 +90,7 @@ describe('预检与人工检查点定位', () => {
     expect(result.rows).toHaveLength(4)
     expect(taskHref(env, task)).toBe('/console/env/a/apps/workflows/runs/one?step=gate')
     expect(taskHref(env, extra)).toContain('?step=other')
-    expect(result.rows.find((row) => row.key === 'precheck:fail')?.source).toContain('v2')
+    expect(result.rows.find((row) => row.key === 'precheck:fail')?.title).toContain('v2')
   })
   it('分页前计数独立于本页；失去相关权限时不显条数', () => {
     const first = { ...page, items: [task], nextCursor: '+page=' }

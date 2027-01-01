@@ -15,13 +15,13 @@ import {
   useVersionPage,
   type ProductVersionListItem,
 } from '../api'
+import { ProductName } from '../sections/ProductName'
 import { VersionDeployment } from '../sections/VersionDeployment'
 import L from '../versionDeployment.json'
 import {
   type Column,
   DataTable,
   Digits,
-  Hint,
   Mono,
   NameLink,
   Notice,
@@ -68,16 +68,10 @@ function VersionList({ env }: { env: string }) {
       key: 'ver',
       title: V.cols.version,
       render: (_, r) => (
-        <span title={r.name ? `${r.version} ${r.name}` : r.version}>
+        <span title={r.version}>
           <NameLink to={serviceHref(env, r.id, view, service)}>
             <Digits>{r.version}</Digits>
           </NameLink>
-          {r.name && (
-            <>
-              {' '}
-              <Hint>{r.name}</Hint>
-            </>
-          )}
           {r.disabledAt && (
             <>
               {' '}
@@ -87,7 +81,13 @@ function VersionList({ env }: { env: string }) {
         </span>
       ),
     },
-    { key: 'prod', title: V.cols.product, dataIndex: 'product', width: 140 },
+    {
+      key: 'prod',
+      title: V.cols.product,
+      width: 140,
+      maxWidth: 260,
+      render: (_, r) => <ProductName name={r.name} code={r.product} />,
+    },
     {
       key: 'sig',
       title: V.cols.signature,
@@ -162,7 +162,7 @@ function VersionList({ env }: { env: string }) {
                           label: V.disable,
                           onClick: () =>
                             void confirm({
-                              title: V.disableTitle(`${r.product} ${r.version}`),
+                              title: V.disableTitle(`${r.name || r.product} ${r.version}`),
                               content: V.disableConfirm,
                               okText: V.disable,
                               onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }),

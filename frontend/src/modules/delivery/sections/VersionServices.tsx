@@ -118,7 +118,7 @@ function Services({
     </NameLink>
   )
   const serviceCols: Column<ServiceSpec>[] = [
-    { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
+    { key: 'name', title: V.serviceCols.name, dataIndex: 'name', width: 148 },
     {
       key: 'tier',
       title: V.serviceCols.tier,
@@ -128,14 +128,12 @@ function Services({
     {
       key: 'deps',
       title: V.serviceCols.depends,
-      width: 98,
-      maxWidth: 240,
       render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(', ') : msg.common.empty),
     },
     {
       key: 'mode',
       title: V.serviceCols.mode,
-      width: 156,
+      width: 110,
       render: (_, r) => labelOf(V.mode, r.deployMode, 'delivery.deployMode'),
     },
 
@@ -149,7 +147,7 @@ function Services({
     {
       key: 'instances',
       title: C.tabs.instances,
-      width: 88,
+      width: 84,
       render: (_, r) => detailLink(r.name, 'instances', msg.common.view),
     },
   ]
@@ -283,6 +281,7 @@ function Checks({ services, filter }: Selection) {
     {
       key: 'exp',
       title: C.checkCols.expect,
+      optional: true,
       width: 106,
       maxWidth: 240,
       render: (_, r) =>
@@ -291,6 +290,7 @@ function Checks({ services, filter }: Selection) {
     {
       key: 'tm',
       title: C.timing,
+      optional: true,
       width: 166,
       maxWidth: 324,
       render: (_, r) =>
@@ -395,7 +395,8 @@ function Instances({
       title: C.instanceCols.previousVersion,
       width: 96,
       defaultHidden: true,
-      render: (_, r) => (r.previousVersion ? <Digits>{r.previousVersion}</Digits> : msg.common.empty),
+      render: (_, r) =>
+        r.previousVersion ? <Digits>{r.previousVersion}</Digits> : msg.common.empty,
     },
     {
       key: 'installed',
@@ -415,6 +416,7 @@ function Instances({
     {
       key: 'acceptance',
       title: C.instanceCols.acceptance,
+      optional: true,
       width: 100,
       showFrom: 870,
       render: (_, r) =>
@@ -423,6 +425,7 @@ function Instances({
     {
       key: 'tpl',
       title: C.instanceCols.template,
+      optional: true,
       width: 120,
       showFrom: 800,
       render: (_, r) => {
@@ -457,6 +460,7 @@ function Instances({
     {
       key: 'exec',
       title: C.instanceCols.lastExecution,
+      optional: true,
       width: 88,
       render: (_, r) =>
         r.lastExecutionId && perms.has('ops.record:read') ? (
@@ -517,9 +521,7 @@ function Instances({
                   max={1}
                   actions={[{ key: 'live', label: C.live.action, onClick: () => setLiveEntry(r) }]}
                 />
-              ) : (
-                msg.common.empty
-              ),
+              ) : null,
           },
         ]
       : []),

@@ -45,14 +45,18 @@ function mount(
     states = async (): Promise<unknown> => ({
       integrations: { notify: { status: 'configured_tested' } },
     }),
+    grants = [] as string[],
+    answers = {} as Record<string, unknown>,
   } = {},
 ) {
   const permissions = [
     'system.environment:read',
     ...(read ? ['system.integration:read'] : []),
     ...(write ? ['system.integration:write', 'env.settings:write'] : []),
+    ...grants,
   ]
   const get = vi.spyOn(api, 'get').mockImplementation(async (url, options) => {
+    if (url in answers) return answers[url]
     if (url === '/me') return { user: { id: 'actor', isAdmin: admin } }
     if (url === '/me/navigation' && path.endsWith('/k8s')) {
       const platformPermissions = [
@@ -120,6 +124,52 @@ it('未知集成分区保持原地址，显示页面不存在且不请求连接�
   await screen.findByText('页面不存在')
   expect(router.state.location.pathname).toBe(path)
   expect(get.mock.calls.some(([url]) => url.startsWith('/system/'))).toBe(false)
+})
+
+it('单点登录一次只填一种方式，先打开使用中的那种，切换后没保存的内容还在', async () => {
+  const provider = (kind: string, enabled: boolean) => ({
+    kind,
+    enabled,
+    name: kind.toUpperCase(),
+    autoProvision: false,
+    hasSecret: false,
+    config: {},
+  })
+  mount(base + 'integrations/sso', {
+    grants: ['system.user:read', 'system.user:write'],
+    answers: { '/system/sso': { items: [provider('oidc', false), provider('ldap', true)] } },
+  })
+  const S = msg.admin.integrations.sso
+  expect(
+    (await screen.findByRole('radio', { name: S.inUse('LDAP') })).getAttribute('aria-checked'),
+  ).toBe('true')
+  expect(screen.getAllByRole('button', { name: msg.admin.common.save })).toHaveLength(1)
+  fireEvent.change(screen.getByRole('textbox', { name: new RegExp(S.userDnTemplate) }), {
+    target: { value: 'uid={0}' },
+  })
+  fireEvent.click(screen.getByRole('radio', { name: 'OIDC' }))
+  expect(screen.queryByRole('textbox', { name: new RegExp(S.userDnTemplate) })).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: S.inUse('LDAP') }))
+  expect(
+    screen.getByRole<HTMLInputElement>('textbox', { name: new RegExp(S.userDnTemplate) }).value,
+  ).toBe('uid={0}')
+})
+
+it('用户详情列出能进入的环境和级别，点环境去它的成员列表', async () => {
+  mount(base + 'users/u1/profile', {
+    grants: ['system.user:read'],
+    answers: {
+      '/accounts': [
+        { id: 'u1', name: '周明远', username: 'zhou', status: 'active', isAdmin: false },
+      ],
+      '/accounts/u1/environments': {
+        items: [{ id: 'e1', name: '华东', class: 'production', level: 'operate' }],
+      },
+    },
+  })
+  const link = await screen.findByRole('link', { name: '华东' })
+  expect(link.getAttribute('href')).toBe(base + 'environments/e1/members')
+  expect(link.closest('tr')!.textContent).toContain(msg.common.envLevels.operate)
 })
 
 describe('通知分区与权限', () => {

@@ -9,12 +9,12 @@ import { labelOf } from '@/lib/status'
 import { useSchedulerStatus, useSystemEnvironments } from '../api'
 import L from './messages.json'
 import {
-  Button,
   type Column,
   DataTable,
   Hint,
   LOADED,
   Mono,
+  RefreshButton,
   rowExpansion,
   SectionTitle,
   Status,
@@ -132,19 +132,11 @@ export function SchedulerStatus() {
         topic="schedule"
         extra={
           <>
-            {status.data?.generatedAt && (
-              <Hint>
-                {L.updated} <Time value={status.data.generatedAt} />
-              </Hint>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void status.refetch()}
-              loading={status.isFetching}
-            >
-              {msg.common.refresh}
-            </Button>
+            <RefreshButton
+              onRefresh={() => void status.refetch()}
+              refreshing={status.isFetching}
+              updatedAt={Date.parse(status.data?.generatedAt ?? '') || undefined}
+            />
           </>
         }
       >

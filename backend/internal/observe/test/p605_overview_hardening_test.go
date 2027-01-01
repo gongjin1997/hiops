@@ -197,8 +197,10 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services) VALUES
  ('fail-x',$1,'fail-prod','fail-ver','failed',false,2,now()-interval '10 minutes','p-fail-x','{"svc-x"}'),
  ('pass-y',$1,'fail-prod','fail-ver','passed',true,0,now(),'p-pass-y','{"svc-y"}')`, env)
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,name,version,manifest_sha256) VALUES('fail-ver','fail-prod','费用报销','3.8.2','sha')`)
 	rep := readMetrics()
 	if rep.FailedPrecheckCount != 1 || len(rep.FailedPrechecks) != 1 ||
+		rep.FailedPrechecks[0].ProductName != "费用报销" || rep.FailedPrechecks[0].Version != "3.8.2" ||
 		rep.FailedPrechecks[0].ID != "fail-x" || rep.FailedPrechecks[0].ProjectID != "p-fail-x" {
 		t.Fatalf("disjoint pass shadowed scoped failed precheck: count=%d items=%d", rep.FailedPrecheckCount, len(rep.FailedPrechecks))
 	}

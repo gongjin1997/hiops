@@ -10,8 +10,10 @@ it('没写宽度的列先留够，多出来的按差额分给写了 maxWidth 的
   expect(columnWidths(columns, tight + 75)).toEqual([undefined, 170, 125, 80])
 })
 
-it('放宽到 maxWidth 为止，再多就归没写宽度的列', () => {
-  expect(columnWidths(columns, 2000)).toEqual([undefined, 220, 150, 80])
+it('都放宽到 maxWidth 还有余量时，各列按宽度的比例分，操作列不变', () => {
+  expect(columnWidths(columns, 2000)).toEqual([undefined, 670, 457, 243])
+  const actions = [{}, { width: 120 }, { width: 80, fixed: true }]
+  expect(columnWidths(actions, 1060)).toEqual([undefined, 360, 80])
 })
 
 it('量不到宽度时用原来的宽度', () => {

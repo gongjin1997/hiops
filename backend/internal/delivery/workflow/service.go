@@ -340,11 +340,12 @@ func (p Project) canAbandon() bool {
 }
 
 func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
-	const filter = ` FROM delivery_v2_projects p
+	filter := ` FROM delivery_v2_projects p
  WHERE environment_id=$1 AND ($2='' OR scenario=$2)
  AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($5,$6)))
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
-      OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)`
+      OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0
+      OR strpos(lower(` + projectProductName + `),lower($4))>0)`
 	query := `SELECT ` + projectListColumns + `, execution_run_id, verify_run_id,` + projectClosureColumns + filter
 	order := ` ORDER BY ` + q.order + `created_at DESC,id DESC LIMIT $7`
 	args := []any{q.env, q.scenario, q.status, q.search, StatusRunning, StatusVerifying}
@@ -900,12 +901,22 @@ func (p *Project) availableCommands(sum ProjectSummary, precheckOK bool) []strin
 	return actions
 }
 
+// 工程和台账只记产品编码，名称写在版本清单里。先看指定的版本，没有就看最近引入的。
+// 子查询里把版本表的 product 改了名，外层没有别名的 product 才不会指到版本表。
+func productName(product, versionID string) string {
+	return `coalesce((SELECT v.name FROM (SELECT id, name, created_at, product AS versioned
+ FROM delivery_product_versions WHERE status='ready') v
+ WHERE v.versioned=` + product + ` ORDER BY v.id=` + versionID + ` DESC, v.created_at DESC, v.id DESC LIMIT 1), '')`
+}
+
+var projectProductName = productName("product", "target_version_id")
+
 // Keep all three project queries in the same order as scanProjectRow.
-var projectListColumns = `id, environment_id, name, product, scenario, target_version_id, target_version, status,
+var projectListColumns = `id, environment_id, name, product, ` + projectProductName + `, scenario, target_version_id, target_version, status,
  current_step, ` + store.PersonName("created_by") + `, created_at, updated_at`
 
 func (p *DeliveryProjectItem) listFields() []any {
-	return []any{&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
+	return []any{&p.ID, &p.EnvID, &p.Name, &p.Product, &p.ProductName, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt}
 }
 

@@ -1354,6 +1354,38 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	}
 }
 
+// 工程和台账只存产品编码。名称取指定版本的清单，没有指定时取最近引入的可用版本，能按名称搜到。
+func TestProductNamePostgres(t *testing.T) {
+	f := setupLedger(t)
+	f.sql(`INSERT INTO delivery_product_versions(id,product,name,version,manifest_sha256,created_at,status) VALUES
+ ('edge-old','EdgeProduct','旧名称','1.0','a','2026-01-01','ready'),
+ ('edge-new','EdgeProduct','订单中心','2.0','b','2026-02-01','ready'),
+ ('edge-wip','EdgeProduct','还在引入','3.0','c','2026-03-01','importing'),
+ ('other-new','OtherProduct','别的产品','9.0','d','2026-04-01','ready')`)
+	search := func(name string) {
+		t.Helper()
+		page := f.candidates("projects", candidatesPath+"?q="+url.QueryEscape(name))
+		if len(page.Items) != 1 || page.Items[0].ID != "project-001" || page.Items[0].ProductName != name {
+			t.Fatalf("search projects by %q: %+v", name, page.Items)
+		}
+	}
+	search("订单中心")
+	report := f.page("ledger", envLedgerPath+"?q="+url.QueryEscape("订单中心"))
+	if len(report.Items) != 1 || report.Items[0].ID != "report-001" || report.Items[0].ProductName != "订单中心" {
+		t.Fatalf("search ledger by product name: %+v", report.Items)
+	}
+	f.sql(`UPDATE delivery_v2_projects SET target_version_id='edge-old' WHERE id='project-001'`)
+	search("旧名称")
+	var detail workflow.Project
+	raw := f.read("detail", candidatesPath+"/project-001", 200)
+	if json.Unmarshal(raw, &detail) != nil || detail.Product != "EdgeProduct" || detail.ProductName != "旧名称" {
+		t.Fatalf("project detail %q %q", detail.Product, detail.ProductName)
+	}
+	if page := f.candidates("no version", candidatesPath+"?q=project-002"); len(page.Items) != 1 || page.Items[0].ProductName != "" {
+		t.Fatal("a product without an imported version must not borrow a name")
+	}
+}
+
 func TestProjectOverviewPostgres(t *testing.T) {
 	f := setupLedger(t)
 	const path = "/api/v1/environments/main/delivery/project-overview"

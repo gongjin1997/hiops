@@ -40,17 +40,25 @@ export function OptionCards({
       className={cn(
         'grid gap-3',
         columns === 2 && 'sm:grid-cols-2',
-        columns === 3 && 'sm:grid-cols-2 lg:grid-cols-3',
+        columns === 3 && 'sm:grid-cols-2 lg:grid-cols-6',
       )}
     >
-      {options.map((o) => (
+      {options.map((o, i) => (
         <RadioPrimitive.Item
           key={o.value}
           value={o.value}
           disabled={o.disabled}
           aria-labelledby={`${base}-${o.value}-t`}
           aria-describedby={o.description ? `${base}-${o.value}-d` : undefined}
-          className="group/card flex items-start gap-2.5 rounded-lg border bg-card p-3.5 text-left outline-none transition-colors hover:border-input-hover hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground disabled:hover:border-border disabled:hover:bg-card data-[state=checked]:border-check data-[state=checked]:bg-selected/60 data-[state=checked]:shadow-[inset_0_0_0_1px_hsl(var(--check))]"
+          className={cn(
+            'group/card flex items-start gap-2.5 rounded-lg border bg-card p-3.5 text-left outline-none transition-colors hover:border-input-hover hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground disabled:hover:border-border disabled:hover:bg-card data-[state=checked]:border-check data-[state=checked]:bg-selected/60 data-[state=checked]:shadow-[inset_0_0_0_1px_hsl(var(--check))]',
+            // 排不满一行时最后几张放宽，右边不留缺口
+            columns > 1 && options.length % 2 === 1 && 'sm:last:col-span-2',
+            columns === 3 &&
+              (i < options.length - ({ 1: 4, 2: 2 }[options.length % 3] ?? 0)
+                ? 'lg:!col-span-2'
+                : 'lg:!col-span-3'),
+          )}
         >
           <span
             aria-hidden

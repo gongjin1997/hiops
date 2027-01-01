@@ -35,7 +35,7 @@ export const home = {
     kindExecution: '待核对执行',
     kindManual: '需人工处理',
     kindPrecheck: '预检未通过',
-    precheckTitle: (product: string, failed: number) => `${product}（${failed} 项未通过）`,
+    precheckFailed: (failed: number) => `${failed} 项未通过`,
     emptyTitle: '当前没有需要处理的事项',
     emptyDesc: '执行、预检、告警及有权处理的清单与下线事项会汇总在这里。',
     removalTitle: (service: string, host: string, project: string) =>

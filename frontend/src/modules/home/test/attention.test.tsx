@@ -126,7 +126,7 @@ describe('同环境待办合并', () => {
       '下线 a',
       '提议 b',
       '提议 a',
-      '产品（1 项未通过）',
+      '产品 v',
       '告警',
     ])
     expect(m.rows.slice(0, 5).map((r) => r.label)).toEqual([

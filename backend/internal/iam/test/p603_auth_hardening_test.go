@@ -15,6 +15,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	iamtoken "hiops/internal/iam/token"
 	"hiops/internal/iam/totp"
 	"hiops/internal/testkit"
@@ -119,6 +120,24 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	}, &adminAuth, "", 201)
 	_ = json.Unmarshal(recU1.Body.Bytes(), &u1)
 	doReq("bind-legacy-user", "198.51.100.1", "PUT", "/api/v1/system/environments/main/members/"+u1.Account.ID, map[string]string{"level": "operate"}, &adminAuth, "", 200)
+
+	// 用户详情要能看到这个人能进哪些环境、是什么级别；平台管理员不看成员表，能进全部环境。
+	environmentsOf := func(stage, account string) []iam.AccountEnvironment {
+		var page struct{ Items []iam.AccountEnvironment }
+		rec := doReq(stage, "198.51.100.1", "GET", "/api/v1/accounts/"+account+"/environments", nil, &adminAuth, "", 200)
+		_ = json.Unmarshal(rec.Body.Bytes(), &page)
+		return page.Items
+	}
+	if got := environmentsOf("member-environments", u1.Account.ID); len(got) != 1 || got[0].ID != "main" || got[0].Level != "operate" {
+		t.Fatalf("stage=member-environments got=%+v", got)
+	}
+	var adminID string
+	if err := db.QueryRow(`SELECT id FROM iam_users WHERE username='admin'`).Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	if got := environmentsOf("admin-environments", adminID); len(got) == 0 || got[0].Level != "manage" {
+		t.Fatalf("stage=admin-environments got=%+v", got)
+	}
 
 	u1TempAuth := extractPair("temp-login", doReq("temp-login", "198.51.100.2", "POST", "/api/v1/login", map[string]string{
 		"username": "p603-legacy-gate", "password": u1.TemporaryPassword,

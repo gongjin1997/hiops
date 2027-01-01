@@ -14,7 +14,7 @@ import { platformLabel } from '@/domain/RepositoryFiles/platform'
 import { forHost, hostPlatform } from './platform'
 import T from './messages.json'
 
-export type Start = { plan: FoundationPlan } & (
+export type Start = { plan: FoundationPlan; preferredHost?: string; preferredMedia?: string } & (
   { action: 'install' | 'existing' } | { action: 'recheck'; instance: FoundationInstance }
 )
 type Props = {
@@ -32,7 +32,7 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
   const install = action === 'install'
   const fields = install ? plan.installInputs : plan.checkInputs
   const [name, setName] = useState(previous?.name ?? '')
-  const [host, setHost] = useState(previous?.host ?? '')
+  const [host, setHost] = useState(previous?.host ?? target.preferredHost ?? '')
   const [values, setValues] = useState<Record<string, string>>({})
   const params = Object.fromEntries(
     fields.map((f) => [f.key, values[f.key] ?? f.defaultValue ?? '']),
@@ -59,7 +59,7 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
   const needMedia = install && plan.requiresMedia
   const platform = hostPlatform(index.get(host))
   const media = needMedia && current ? forHost(current, platform) : undefined
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState(target.preferredMedia)
   const choose = (value: string) => {
     setHost(value)
     setSelected(
@@ -127,7 +127,8 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
       dirty={!previous && !!(name || host || Object.keys(values).length)}
     >
       <div className="flex flex-col gap-4">
-        <Notice>{hint}</Notice>
+        {/* 安装是他自己点的，只写一句说明；接入和重新检查有要先确认的事 */}
+        {install ? <Hint>{hint}</Hint> : <Notice>{hint}</Notice>}
         {plan.description && <Hint>{plan.description}</Hint>}
         {previous ? (
           <DescriptionList

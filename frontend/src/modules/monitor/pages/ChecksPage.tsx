@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import T from '../incidentMessages.json'
 import { hueOf } from '@/lib/kind'
-import { useLocation } from '@/lib/router'
+import { Link, useLocation } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
@@ -39,6 +39,7 @@ import {
   TIME_WIDTH,
   toast,
   useConfirm,
+  Button,
 } from '@/kit'
 
 const M = msg.monitor
@@ -325,7 +326,9 @@ function EnvironmentChecks({
           },
           refreshing: checks.isFetching,
           actions: catalog && (
-            <NameLink to={serviceHref(env, undefined, 'checks')}>{T.delivery}</NameLink>
+            <Button variant="outline" asChild>
+              <Link to={serviceHref(env, undefined, 'checks')}>{T.delivery}</Link>
+            </Button>
           ),
           create: editable && { label: C.create, onClick: () => setDrawer({}) },
         }}
