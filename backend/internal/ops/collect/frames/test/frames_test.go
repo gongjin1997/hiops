@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 
+	"hiops/internal/artifact"
 	"hiops/internal/ops/collect/frames"
 	"hiops/internal/store"
 )
@@ -26,7 +27,7 @@ func encode(t *testing.T, key string, data []byte) []byte {
 
 func TestCollectionFrameSizesAndFailures(t *testing.T) {
 	key := store.UID() + store.UID()
-	for _, n := range []int{1, frames.Size - 1, frames.Size, frames.Size + 1, frames.Size * 2} {
+	for _, n := range []int{1, artifact.BlockBytes - 1, artifact.BlockBytes, artifact.BlockBytes + 1, artifact.BlockBytes * 2} {
 		data := bytes.Repeat([]byte{7}, n)
 		file := identity(data)
 		raw := encode(t, key, data)
@@ -36,7 +37,7 @@ func TestCollectionFrameSizesAndFailures(t *testing.T) {
 		}
 		for _, bad := range [][]byte{data[:n-1], append(bytes.Clone(data), 1), bytes.Repeat([]byte{8}, n)} {
 			var parts int
-			if file.Seal(t.Context(), key, bytes.NewReader(bad), func(i int64, b []byte) ([]byte, error) { parts++; return b, nil }) == nil || parts > (n-1)/frames.Size {
+			if file.Seal(t.Context(), key, bytes.NewReader(bad), func(i int64, b []byte) ([]byte, error) { parts++; return b, nil }) == nil || parts > (n-1)/artifact.BlockBytes {
 				t.Fatal("bad input released last frame")
 			}
 		}
@@ -52,7 +53,7 @@ func TestCollectionFrameSizesAndFailures(t *testing.T) {
 
 func TestCollectionFrameIntegrity(t *testing.T) {
 	key := store.UID() + store.UID()
-	data := bytes.Repeat([]byte{44}, 2*frames.Size)
+	data := bytes.Repeat([]byte{44}, 2*artifact.BlockBytes)
 	f := identity(data)
 	raw := encode(t, key, data)
 	if bytes.Equal(raw, encode(t, key, data)) {

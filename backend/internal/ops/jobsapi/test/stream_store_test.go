@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/operation"
+	"hiops/internal/artifact"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/collect/frames"
@@ -74,7 +75,7 @@ func (s *streamStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer os.Remove(f.Name())
 		defer f.Close()
-		n, err := io.CopyN(f, r.Body, min(int64(frames.Size), r.ContentLength))
+		n, err := io.CopyN(f, r.Body, min(int64(artifact.BlockBytes), r.ContentLength))
 		if err != nil {
 			w.WriteHeader(400)
 			return
@@ -194,7 +195,7 @@ func streamNode(t *testing.T, h *sampleproduct.ClusterHarness, name string, size
 	if f.Truncate(size) != nil {
 		t.Fatal("sample length")
 	}
-	for i, offset := range []int64{0, frames.Size - 9, size / 2, size - 128} {
+	for i, offset := range []int64{0, artifact.BlockBytes - 9, size / 2, size - 128} {
 		if _, err = f.WriteAt([]byte(fmt.Sprintf("private-marker-%02d-synthetic", i)), offset); err != nil {
 			t.Fatal("sample data")
 		}
@@ -287,7 +288,7 @@ func exerciseSize(t *testing.T, size int64) {
 	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
 		t.Fatal("sample node failed")
 	}
-	if int64(a.created.Load()) != (size-1)/frames.Size+1 || b.attempts.Load() != 0 {
+	if int64(a.created.Load()) != (size-1)/artifact.BlockBytes+1 || b.attempts.Load() != 0 {
 		t.Fatalf("wrong upload count: attempts %d created %d", a.attempts.Load(), a.created.Load())
 	}
 	link := receiptLink(t, h, run)
@@ -306,8 +307,8 @@ FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, diges
 	_, err = f.Read(sample[:])
 	stat, statErr := f.Stat()
 	f.Close()
-	count := (size + frames.Size - 1) / frames.Size
-	if err != nil || statErr != nil || bytes.Contains(sample[:], []byte("private-marker")) || stat.Size() <= min(size, int64(frames.Size)) || stat.Size() > frames.MaxSealed {
+	count := (size + artifact.BlockBytes - 1) / artifact.BlockBytes
+	if err != nil || statErr != nil || bytes.Contains(sample[:], []byte("private-marker")) || stat.Size() <= min(size, int64(artifact.BlockBytes)) || stat.Size() > frames.MaxSealed {
 		t.Fatal("invalid envelope")
 	}
 	checkStreamDownload(t, h, link, path, size, digest)
@@ -351,7 +352,7 @@ func TestFileStreamMinIOPostgres(t *testing.T) {
 	form := collectMap{"name": "local-expiring", "envId": h.EnvID, "config": collectMap{"endpoint": remote.Endpoint, "bucket": remote.Bucket, "region": ""}, "credentials": collectMap{"accessKey": remote.AccessKey, "secretKey": remote.SecretKey}}
 	collectRequest(t, h, "POST", fileStores, form, nil, 201, &saved)
 	mustBind(t, h, saved.ID, 1, 0)
-	size := int64(2*frames.Size + 1)
+	size := int64(2*artifact.BlockBytes + 1)
 	if os.Getenv("HIOPS_TEST_COLLECTION_GIB") == "1" {
 		size = (1 << 30) + 1
 	}
@@ -374,7 +375,7 @@ func TestFileStreamMinIOPostgres(t *testing.T) {
 	digest := fileDigest(t, path)
 	checkStreamDownload(t, h, link, path, size, digest)
 	var count int64
-	if err := h.DB.QueryRow(`SELECT reserved_parts FROM ops_collection_objects WHERE target_id=$1`, target).Scan(&count); err != nil || count != (size-1)/frames.Size+1 {
+	if err := h.DB.QueryRow(`SELECT reserved_parts FROM ops_collection_objects WHERE target_id=$1`, target).Scan(&count); err != nil || count != (size-1)/artifact.BlockBytes+1 {
 		t.Fatal("wrong block count", count, err)
 	}
 	if err := purge(); err != nil {

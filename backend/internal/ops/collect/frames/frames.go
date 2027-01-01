@@ -16,10 +16,8 @@ import (
 	"hiops/internal/keyring"
 )
 
-const Size = artifact.BlockBytes
-
 // Only the envelope overhead is bounded, independently of file size.
-const MaxSealed = Size + 512
+const MaxSealed = artifact.BlockBytes + 512
 
 var ErrInvalid = errors.New("收集文件流未通过完整性验证")
 
@@ -47,14 +45,14 @@ func (f Identity) Seal(ctx context.Context, key string, src io.Reader, put func(
 	if !f.valid() {
 		return ErrInvalid
 	}
-	plain := make([]byte, min(int64(Size), f.Length))
+	plain := make([]byte, min(int64(artifact.BlockBytes), f.Length))
 	defer clear(plain)
 	sum := sha256.New()
 	for offset := int64(0); offset < f.Length; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		n := min(int64(Size), f.Length-offset)
+		n := min(int64(artifact.BlockBytes), f.Length-offset)
 		if _, err := io.ReadFull(src, plain[:n]); err != nil {
 			return ErrInvalid
 		}
@@ -72,7 +70,7 @@ func (f Identity) Seal(ctx context.Context, key string, src io.Reader, put func(
 		// Read back the stored object before advancing to the next block.
 		// A lost acknowledgment can leave an earlier, independently sealed
 		// copy. In that case authenticate it and compare the exact bytes.
-		stored, err := put(offset/Size, data)
+		stored, err := put(offset/artifact.BlockBytes, data)
 		if err != nil {
 			return err
 		}
@@ -101,11 +99,11 @@ func (f Identity) Open(ctx context.Context, key string, get func(int64) ([]byte,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, err := get(offset / Size)
+		data, err := get(offset / artifact.BlockBytes)
 		if err != nil {
 			return err
 		}
-		n := min(int64(Size), f.Length-offset)
+		n := min(int64(artifact.BlockBytes), f.Length-offset)
 		if len(data) > MaxSealed {
 			return ErrInvalid
 		}

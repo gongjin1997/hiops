@@ -15,9 +15,9 @@ import (
 
 	"hiops/internal/agent/operation"
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/execution"
 	"hiops/internal/ops/collect"
-	"hiops/internal/ops/collect/frames"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -160,7 +160,7 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	status := make(chan int, 1)
-	go func() { status <- putStream(ctx, p, w, bytes.Repeat([]byte{53}, 3*frames.Size/16), false) }()
+	go func() { status <- putStream(ctx, p, w, bytes.Repeat([]byte{53}, 3*artifact.BlockBytes/16), false) }()
 	select {
 	case <-s.first:
 	case <-ctx.Done():
