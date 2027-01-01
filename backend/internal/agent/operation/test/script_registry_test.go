@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 				ExecuteUser: currentUser.Username,
 				ScriptType:  "shell",
 				Digest:      digest,
-				Content:     scriptBody,
+				SizeBytes:   int64(len(scriptBody)),
 				Parameters:  map[string]string{"TARGET": `^[a-z0-9-]+$`},
 			},
 		},
@@ -89,6 +90,8 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	acks := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case agentproto.ScriptRegistryFilePrefix + digest:
+			_, _ = w.Write([]byte(scriptBody))
 		case agentproto.ScriptRegistryKeyPath:
 			mu.Lock()
 			defer mu.Unlock()
@@ -171,6 +174,21 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 		t.Fatalf("unexpected output: %q", out)
 	}
 
+	// A file of the same length changed after synchronization must never be
+	// interpreted. The next sync must repair it even if the directory is unchanged.
+	cacheFile := filepath.Join(a.Opts.Root, operation.ScriptCacheDirectory, digest)
+	if err := os.WriteFile(cacheFile, []byte(strings.Repeat(" ", len(scriptBody))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.RunRegisteredOperationForTest(t.Context(), work); err == nil || !strings.Contains(err.Error(), "与已登记摘要不符") {
+		t.Fatalf("damaged cache: %v", err)
+	}
+	if err := a.SyncScriptRegistry(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.RunRegisteredOperationForTest(t.Context(), work); err != nil || got != "hello:web-01" {
+		t.Fatalf("cache repair failed, got %q: %v", got, err)
+	}
 	// Parameter violating registered regex must be rejected.
 	badParam := *work
 	badParam.Parameters = map[string]string{"TARGET": "bad;whoami"}
@@ -240,7 +258,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		Revision:   1,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptRevision: 1, ScriptID: "s1", ScriptName: "ok", ScriptType: "shell", Digest: digest, Content: scriptBody},
+			{ScriptRevision: 1, ScriptID: "s1", ScriptName: "ok", ScriptType: "shell", Digest: digest, SizeBytes: int64(len(scriptBody))},
 		},
 		Signature: "",
 	}
@@ -264,7 +282,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	// 3. Tampered script body with original signature must be rejected.
 	tamperedBody := signedV1
 	tamperedBody.Scripts = append([]agentproto.SignedScriptEntry(nil), signedV1.Scripts...)
-	tamperedBody.Scripts[0].Content = "echo pwned\n"
+	tamperedBody.Scripts[0].SizeBytes++
 	a3 := makeAgent(t, keyV1, 1, tamperedBody)
 	if _, err := a3.RunRegisteredOperationForTest(context.Background(), work); err == nil {
 		t.Fatal("expected tampered body rejection")
@@ -427,7 +445,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	otherDigest := agentproto.ScriptContentDigest(other)
 	row := func(id, account, content string, params map[string]string) agentproto.SignedScriptEntry {
 		return agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: id, ScriptName: id, Environment: "prod",
-			ExecuteUser: account, ScriptType: "shell", Digest: agentproto.ScriptContentDigest(content), Content: content, Parameters: params}
+			ExecuteUser: account, ScriptType: "shell", Digest: agentproto.ScriptContentDigest(content), SizeBytes: int64(len(content)), Parameters: params}
 	}
 	bundle := agentproto.SignedScriptRegistry{
 		Version: agentproto.ScriptRegistryVersion, NodeID: nodeID, ProjectID: "main", KeyVersion: 1, Revision: 3, IssuedAt: time.Now().UTC(),
@@ -441,8 +459,15 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	if err := agentproto.SignScriptRegistry(&bundle, signingKey); err != nil {
 		t.Fatal(err)
 	}
+	var reads, otherReads atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case agentproto.ScriptRegistryFilePrefix + digest:
+			reads.Add(1)
+			_, _ = w.Write([]byte(body))
+		case agentproto.ScriptRegistryFilePrefix + otherDigest:
+			otherReads.Add(1)
+			_, _ = w.Write([]byte(other))
 		case agentproto.ScriptRegistryKeyPath:
 			_ = json.NewEncoder(w).Encode(agentproto.ScriptSigningKeyProvision{NodeID: nodeID, KeyVersion: 1, KeyHex: hex.EncodeToString(signingKey), IssuedAt: time.Now().UTC()})
 		case agentproto.ScriptRegistryPath:
@@ -462,6 +487,14 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	if err := a.SyncScriptRegistry(context.Background()); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
+	// A full metadata refresh must verify the two local files, not download four.
+	if err := a.SyncScriptRegistry(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 1 || otherReads.Load() != 1 {
+		t.Fatalf("file requests %d/%d for four registrations", reads.Load(), otherReads.Load())
+	}
+
 	run := func(id, account, digest string, rev int64, params map[string]string) (string, error) {
 		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Environment: "prod",
 			User: account, ScriptBinding: agentproto.BindScript(id, rev, "shell", digest), Parameters: params, Timeout: 10})

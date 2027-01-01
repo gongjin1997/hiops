@@ -2,6 +2,8 @@ package agent_test
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +20,59 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
+
+func TestScriptTransferKeepsPolling(t *testing.T) {
+	const node = "script-busy"
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	key := []byte(strings.Repeat("x", agentproto.ScriptSigningKeyBytes))
+	digest := agentproto.ScriptContentDigest("echo ok")
+	reg := agentproto.SignedScriptRegistry{
+		NodeID: node, ProjectID: "main", KeyVersion: 1, Revision: 1, IssuedAt: time.Now().UTC(),
+		Scripts: []agentproto.SignedScriptEntry{{Environment: "main", ScriptRevision: 1, ScriptID: "one", ScriptName: "demo", ScriptType: "shell", Digest: digest, SizeBytes: 7}},
+	}
+	if err := agentproto.SignScriptRegistry(&reg, key); err != nil {
+		t.Fatal(err)
+	}
+	var claims, downloads, receipts atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case agentproto.ReleaseClaimPath:
+			if downloads.Load() > 0 && claims.Add(1) == 3 {
+				cancel()
+			}
+			_, _ = io.WriteString(w, `{"work":null,"pending":[]}`)
+		case agentproto.ScriptRegistryKeyPath:
+			_ = json.NewEncoder(w).Encode(agentproto.ScriptSigningKeyProvision{NodeID: node, KeyVersion: 1, KeyHex: hex.EncodeToString(key), IssuedAt: time.Now().UTC()})
+		case agentproto.ScriptRegistryPath:
+			_ = json.NewEncoder(w).Encode(reg)
+		case agentproto.ScriptRegistryFilePrefix + digest:
+			downloads.Add(1)
+			select {
+			case <-ctx.Done():
+			case <-r.Context().Done():
+			}
+		case agentproto.ScriptRegistryAckPath:
+			receipts.Add(1)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer api.Close()
+	p, err := enroll.Directory(filepath.Join(t.TempDir(), "node"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = enroll.SaveProfile(p, enroll.Profile{Version: 1, Phase: "online", ID: "enroll-script", NodeID: node, Name: "worker", Address: "127.0.0.1", AgentSHA256: strings.Repeat("b", 64), Server: api.URL, Credential: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if err = agent.Run(ctx, transport.Options{EnrollmentDir: p, PollInterval: 10 * time.Millisecond, SkipInventory: true}); err != nil {
+		t.Fatal(err)
+	}
+	if claims.Load() < 3 || downloads.Load() != 1 || receipts.Load() != 0 {
+		t.Fatalf("claims=%d downloads=%d receipts=%d", claims.Load(), downloads.Load(), receipts.Load())
+	}
+}
 
 func TestHeartbeatRequiresRegisteredRoute(t *testing.T) {
 	api := httptest.NewServer(http.NotFoundHandler())

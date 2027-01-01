@@ -7,6 +7,7 @@ const record: OpsScript = {
   id: 's',
   envId: 'a',
   revision: 1,
+  sizeBytes: 10,
   scriptName: 'sample',
   scriptDesc: '',
   type: 'shell',

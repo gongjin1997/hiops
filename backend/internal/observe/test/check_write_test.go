@@ -364,7 +364,7 @@ func TestServiceCheckScriptLabelsPostgres(t *testing.T) {
 		ID       string
 		Revision int64
 	}
-	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", checkBody{"scriptName": "probe", "type": "shell", "content": "echo private-marker"}, 201, &script)
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", checkBody{"scriptName": "probe", "type": "shell", "uploadId": h.UploadScript("echo private-marker")}, 201, &script)
 	testURL := checksURL(h.EnvID)
 	item := savedCheck(t, h, "", checkBody{"name": "探活", "checkType": "script", "config": checkBody{"scriptId": script.ID}})
 	assertLabel := func(want string) {
@@ -382,6 +382,6 @@ func TestServiceCheckScriptLabelsPostgres(t *testing.T) {
 		t.Fatal("check lost its registration")
 	}
 	assertLabel("probe")
-	h.API("PUT", "/api/v1/environments/"+h.EnvID+"/ops/scripts/"+script.ID, checkBody{"revision": script.Revision, "scriptName": "probe-renamed", "type": "shell", "content": "echo private-marker"}, 200, nil)
+	h.API("PUT", "/api/v1/environments/"+h.EnvID+"/ops/scripts/"+script.ID, checkBody{"revision": script.Revision, "scriptName": "probe-renamed", "type": "shell", "uploadId": h.UploadScript("echo private-marker")}, 200, nil)
 	assertLabel("probe-renamed")
 }

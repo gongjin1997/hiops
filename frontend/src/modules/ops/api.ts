@@ -15,7 +15,6 @@ import type {
   OpsScriptRevokeRequest,
   Run as KernelRun,
   ScriptPrecheckResult,
-  ScriptRecord,
   ScriptSummary as OpsScript,
   Step as KernelRunStep,
   Target as KernelRunTarget,
@@ -169,7 +168,7 @@ export const executeKernelAction = (
 export type { OpsScript }
 
 export const revokeOpsScript = (env: string, { id, revision }: OpsScript) =>
-  api.post<ScriptRecord>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), {
+  api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), {
     revision,
   } satisfies OpsScriptRevokeRequest)
 

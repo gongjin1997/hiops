@@ -215,6 +215,7 @@ it('新增方案仅提交登记脚本的修订号和选定输出，安装参数�
   const script: ScriptSummary = {
     id: 'i',
     envId: 'lab',
+    sizeBytes: 10,
     scriptName: 'init',
     revision: 2,
     scriptDesc: '',

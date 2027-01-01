@@ -22,6 +22,7 @@ const original: OpsScript = {
   id: 'script-300',
   envId: 'main',
   revision: 1,
+  sizeBytes: 10,
   scriptName: 'demo-300',
   scriptDesc: '',
   type: 'shell',

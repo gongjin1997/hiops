@@ -32,10 +32,12 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bodies := map[string]string{}
 	entry := func(name, content string) agentproto.SignedScriptEntry {
+		bodies["s-"+name] = content
 		return agentproto.SignedScriptEntry{
 			ScriptRevision: 1, ScriptID: "s-" + name, ScriptName: name, Environment: "prod",
-			ExecuteUser: currentUser.Username, ScriptType: "shell", Content: content,
+			ExecuteUser: currentUser.Username, ScriptType: "shell",
 		}
 	}
 	longSrc := "echo first line\ni=0\nwhile [ $i -lt 4000 ]; do echo \"copy file $i\"; i=$((i+1)); done\necho 'port 6379 already in use'\nexit 7\n"
@@ -45,11 +47,11 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 		entry("sleep", "sleep 5\n"),
 		entry("long", longSrc),
 	}
-	a := registeredScripts(t, entries...)
+	a := registeredScripts(t, bodies, entries...)
 	run := func(ctx context.Context, script agentproto.SignedScriptEntry, timeout int) agentproto.OperationResult {
 		res, _ := a.ApplyBasicOperation(ctx, &agentproto.OperationWork{
 			Kind: "runscript", Environment: script.Environment, User: script.ExecuteUser, Timeout: timeout,
-			ScriptBinding: agentproto.BindScript(script.ScriptID, script.ScriptRevision, script.ScriptType, agentproto.ScriptContentDigest(script.Content)),
+			ScriptBinding: agentproto.BindScript(script.ScriptID, script.ScriptRevision, script.ScriptType, script.Digest),
 		})
 		return res
 	}

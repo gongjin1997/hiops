@@ -231,7 +231,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	if err != nil {
 		return execution.DispatchResult{}, errors.New("核验当前环境脚本风险规则失败，拒绝下发")
 	}
-	if _, err := riskRules.Check(&script.Content); err != nil {
+	if err := script.Source.Check(ctx, tx, s.options.Delivery.CredentialKey, riskRules); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	execUser := script.User

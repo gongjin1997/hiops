@@ -39,7 +39,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 				ScriptRevision: 1, ScriptID: "s1",
 				ScriptName: "health-check",
 				ScriptType: "shell",
-				Content:    "echo ok\n",
+				Digest:     agentproto.ScriptContentDigest("echo ok\n"), SizeBytes: int64(len("echo ok\n")),
 				Parameters: map[string]string{"TARGET": `^[a-z0-9-]+$`},
 			},
 		},
@@ -54,7 +54,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 		t.Fatalf("verify valid registry failed: %v", err)
 	}
 
-	for _, invalid := range []agentproto.SignedScriptEntry{reg.Scripts[0], {ScriptID: "other", ScriptRevision: 0, ScriptType: "shell", Content: reg.Scripts[0].Content, Digest: reg.Scripts[0].Digest}} {
+	for _, invalid := range []agentproto.SignedScriptEntry{reg.Scripts[0], {ScriptID: "other", ScriptRevision: 0, ScriptType: "shell", SizeBytes: reg.Scripts[0].SizeBytes, Digest: reg.Scripts[0].Digest}} {
 		duplicate := *reg
 		duplicate.Scripts = []agentproto.SignedScriptEntry{reg.Scripts[0], invalid}
 		if err := agentproto.SignScriptRegistry(&duplicate, keyV1); err == nil && agentproto.VerifyScriptRegistry(&duplicate, "node-1", keyV1, 1) == nil {
@@ -107,10 +107,10 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 	if err := agentproto.VerifyScriptRegistry(&unsigned, "node-1", keyV1, 1); err == nil {
 		t.Fatal("expected unsigned registry to fail")
 	}
-	// Reject tampered script content even if digest unchanged.
+	// Reject a modified length even with an unchanged digest.
 	tampered := *reg
 	tampered.Scripts = append([]agentproto.SignedScriptEntry(nil), reg.Scripts...)
-	tampered.Scripts[0].Content = "rm -rf /\n"
+	tampered.Scripts[0].SizeBytes++
 	if err := agentproto.VerifyScriptRegistry(&tampered, "node-1", keyV1, 1); err == nil {
 		t.Fatal("expected tampered script content to fail")
 	}
@@ -201,7 +201,7 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 			ScriptName: "conflict-demo",
 			ScriptType: "shell",
 			Digest:     digest,
-			Content:    body,
+			SizeBytes:  int64(len(body)),
 		}},
 	}
 	if err := agentproto.SignScriptRegistry(conflict, key); err != nil {
@@ -212,7 +212,7 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		t.Fatalf("expected registration conflict wording without 批准, got err=%v", err)
 	}
 
-	// 2. Signed bundle whose stored entry Digest disagrees with Content must be rejected with registration wording.
+	// 2. Even a correctly signed directory must not point at an invalid file.
 	mismatch := &agentproto.SignedScriptRegistry{
 		Version:    agentproto.ScriptRegistryVersion,
 		NodeID:     "node-wording-1",
@@ -224,8 +224,8 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 			ScriptRevision: 1, ScriptID: "s-mismatch",
 			ScriptName: "mismatch-demo",
 			ScriptType: "shell",
-			Digest:     strings.Repeat("a", 64),
-			Content:    body,
+			Digest:     strings.Repeat("a", 63),
+			SizeBytes:  int64(len(body)),
 		}},
 	}
 	payload, err := json.Marshal(mismatch)
@@ -233,11 +233,11 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte("hiops-script-registry-v2\n"))
+	_, _ = mac.Write([]byte("hiops-script-registry-v3\n"))
 	_, _ = mac.Write(payload)
 	mismatch.Signature = hex.EncodeToString(mac.Sum(nil))
 	err = agentproto.VerifyScriptRegistry(mismatch, "node-wording-1", key, 1)
-	if err == nil || !strings.Contains(err.Error(), "与已登记摘要不符") || strings.Contains(err.Error(), "批准") {
+	if err == nil || !strings.Contains(err.Error(), "文件摘要或字节数无效") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("expected registration digest mismatch wording without 批准, got err=%v", err)
 	}
 }

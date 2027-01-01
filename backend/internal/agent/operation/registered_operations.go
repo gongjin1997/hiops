@@ -1,7 +1,6 @@
 package operation
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -19,19 +18,28 @@ import (
 	"hiops/internal/agentproto"
 )
 
-func readLocalOperationFile(name string, limit int64) ([]byte, error) {
+func openLocalOperationFile(name string) (*os.File, error) {
 	if !filepath.IsAbs(name) {
 		return nil, basicFileError("节点未配置对应的本地运维文件")
 	}
-	f, e := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, e := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, basicFileError("无法读取已登记的运维文件")
 	}
-	defer f.Close()
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > limit {
-		return nil, basicFileError("本地运维文件的类型、权限或大小无效")
+	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+		_ = f.Close()
+		return nil, basicFileError("本地运维文件的类型或权限无效")
 	}
+	return f, nil
+}
+
+func readLocalOperationFile(name string, limit int64) ([]byte, error) {
+	f, e := openLocalOperationFile(name)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
 	data, e := io.ReadAll(io.LimitReader(f, limit+1))
 	if e != nil || int64(len(data)) > limit {
 		return nil, basicFileError("本地运维文件读取失败")
@@ -121,7 +129,8 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 
 // Both operations and service checks run a registered script. A nil command
 // means the inputs were rejected before execution. Callers interpret exit codes.
-func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptEntry, source []byte, user string, values map[string]string) (*exec.Cmd, string, error) {
+func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptEntry, source *os.File, user string, values map[string]string) (*exec.Cmd, string, error) {
+	defer source.Close()
 	var interpreter string
 	var arguments []string
 	switch signed.ScriptType {
@@ -151,7 +160,7 @@ func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptE
 	cmd := exec.CommandContext(ctx, interpreter, arguments...)
 	// Only the verified local file is interpreted. Request values are separate
 	// environment entries and are never appended to the script or its command line.
-	cmd.Stdin = bytes.NewReader(source)
+	cmd.Stdin = io.LimitReader(source, signed.SizeBytes)
 	cmd.Env = env
 	cmd.Dir = filepath.Clean(a.Opts.Root)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

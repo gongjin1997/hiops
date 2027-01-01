@@ -56,6 +56,7 @@ export function identity(s?: ScriptSummary) {
       s.revision,
       s.updatedAt,
       s.sha256,
+      s.sizeBytes,
       s.approvedSha256,
       s.status,
       s.digestMismatch,

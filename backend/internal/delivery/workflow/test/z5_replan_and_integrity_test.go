@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
@@ -225,11 +224,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	// 4. The selected registration is verified at admission and again on dispatch.
 	// Product deployments can declare connection credentials. Use an ordinary
 	// registered operation for the text-only command contract.
-	sc := version.ScriptEntry{Name: "z5-standalone", Type: "shell", Content: "#!/bin/sh\necho z5-standalone\n"}
-	cfgDigest := agentproto.ScriptContentDigest(sc.Content)
 	user := sampleproduct.CurrentOSUser(t)
-	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{sc}, user)
-	req := jobsapi.OpsCommandRequest{Name: "z5-registration-change", Hosts: []string{h.Agents[0].Name}, ScriptID: ids[sc.Name], ScriptName: sc.Name, ScriptType: sc.Type, ExecuteUser: user, ScriptDigest: cfgDigest}
+	sc := h.RegisterShell("z5-standalone", "#!/bin/sh\necho z5-standalone\n", user)
+	cfgDigest := sc.Digest
+	req := jobsapi.OpsCommandRequest{Name: "z5-registration-change", Hosts: []string{h.Agents[0].Name}, ScriptID: sc.ID, ScriptName: sc.Name, ScriptType: sc.Type, ExecuteUser: user, ScriptDigest: cfgDigest}
 	ack := h.SubmitCommand("z5-check", req)
 	cachePath := filepath.Join(h.Agents[0].RootDir, "script-registry.signed.json")
 	rawCache, rerr := os.ReadFile(cachePath)
@@ -242,7 +240,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatal(err)
 	}
 	// Also tamper content in env ops_scripts without updating sha256 so the server skips it when re-signing.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_scripts SET content = content || E'\n# tampered' WHERE environment_id=$1 AND lower(sha256)=$2`, h.EnvID, cfgDigest); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_scripts SET file_id=$3 WHERE environment_id=$1 AND lower(sha256)=$2`, h.EnvID, cfgDigest, testkit.ScriptFile(t, h.DB, h.EnvID, "# tampered")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision = revision + 1, updated_at = now()`); err != nil {

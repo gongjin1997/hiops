@@ -334,12 +334,13 @@ func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badScript := "rm -rf /"
-	if _, err := rules.Check(&badScript); err == nil {
-		t.Fatal("expected platform script risk rule to reject rm -rf /")
+	for _, badScript := range []string{"rm -rf /", strings.Repeat(" ", 64*1024-5) + "rm -\\\nrf /"} {
+		if _, err := rules.Check(ctx, func() io.Reader { return strings.NewReader(badScript) }); err == nil || !strings.Contains(err.Error(), "禁止强制删根") {
+			t.Fatalf("risk rule did not detect a continued line at a reader boundary: %v", err)
+		}
 	}
 	safeScript := "echo safe"
-	if _, err := rules.Check(&safeScript); err != nil {
+	if _, err := rules.Check(ctx, func() io.Reader { return strings.NewReader(safeScript) }); err != nil {
 		t.Fatalf("delivery namespace entry leaked into platform script rules: %v", err)
 	}
 

@@ -27,6 +27,7 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/observe"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -461,7 +462,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		}
 		h.API(http.MethodPost, base+"/ops/scripts", map[string]any{
 			"scriptName": name, "type": "shell",
-			"executeUser": execUser, "content": content, "paramRules": paramRules,
+			"executeUser": execUser, "uploadId": h.UploadScript(content), "paramRules": paramRules,
 		}, http.StatusCreated, &reg)
 		deadline := time.Now().Add(15 * time.Second)
 		for {
@@ -760,8 +761,8 @@ func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 
 func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'main', 'second','第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,execute_user,param_rules)
+ SELECT 'main', 'second','第二项',type,file_id,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
  INSERT INTO deploy_template_stack_commands(environment_id,id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
  SELECT 'main', 'cmd-'||i,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
  FROM deploy_template_stack_commands CROSS JOIN generate_series(2,64) i WHERE id='cmd-1'`)
@@ -772,7 +773,7 @@ func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
 	if binding() != before {
 		t.Fatal("display-only edits changed command binding")
 	}
-	seed(t, f.db, `UPDATE ops_scripts SET content=content||'变化' WHERE id='second'`)
+	seed(t, f.db, `UPDATE ops_scripts SET file_id=$1 WHERE id='second'`, testkit.ScriptFile(t, f.db, "main", "SYNTHETIC变化"))
 	changed := binding()
 	if changed == before {
 		t.Fatal("referenced script body change went unnoticed")
@@ -813,11 +814,11 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	user2Sum := sha256.Sum256([]byte(user2Content))
 	user2Digest := hex.EncodeToString(user2Sum[:])
 
-	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,execute_user,param_rules,registry_revision)
 		VALUES
 		('main','script-alt','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
 		('main','script-runner2','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
-		altContent, altDigest, user2Content, user2Digest)
+		testkit.ScriptFile(t, f.db, "main", altContent), altDigest, testkit.ScriptFile(t, f.db, "main", user2Content), user2Digest)
 
 	queuedCount := func() int {
 		var n int
@@ -952,7 +953,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	v2Content := "#!/bin/sh\necho runner2-script-v2\n"
 	v2Sum := sha256.Sum256([]byte(v2Content))
 	v2Digest := hex.EncodeToString(v2Sum[:])
-	seed(t, f.db, `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=10 WHERE id='script-runner2'`, v2Content, v2Digest)
+	seed(t, f.db, `UPDATE ops_scripts SET file_id=$1, sha256=$2, registry_revision=10 WHERE id='script-runner2'`, testkit.ScriptFile(t, f.db, "main", v2Content), v2Digest)
 	bindAfterScriptV2 := f.read(t, newURL)["commandBinding"].(string)
 	if bindAfterScriptV2 == prevBind {
 		t.Fatal("commandBinding did not change after ops_scripts content/revision update")
@@ -1067,6 +1068,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	altV2Sum := sha256.Sum256([]byte(altV2Content))
 	altV2Digest := hex.EncodeToString(altV2Sum[:])
 
+	altV2File := testkit.ScriptFile(t, f.db, "main", altV2Content)
 	tx2, err := f.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1075,7 +1077,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}
-	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE id='script-alt'`, altV2Content, altV2Digest); err != nil {
+	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET file_id=$1, sha256=$2, registry_revision=16 WHERE id='script-alt'`, altV2File, altV2Digest); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}

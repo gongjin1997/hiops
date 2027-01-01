@@ -2,9 +2,7 @@ package workflow
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,8 +119,7 @@ func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductV
 	it.ScriptName = ""
 	it.Reason = "规划中已移除该主机：现网版本未提供卸载脚本，需人工处理后确认已下线"
 	if sc := pv.ScriptForPlan(it.ServiceName, ActionRemove); sc != nil {
-		digest := sha256.Sum256([]byte(sc.Content))
-		if strings.TrimSpace(sc.Content) == "" || !strings.EqualFold(hex.EncodeToString(digest[:]), sc.SHA256) {
+		if sc.FileID == "" || sc.SizeBytes <= 0 {
 			return staleSource(*it, "现网卸载脚本为空或摘要不符")
 		}
 		for _, ref := range sv.ArtifactRefs {
@@ -270,7 +267,7 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old, work
 			tx.Rollback()
 		}
 	}()
-	batch, err := version.LockPlanVersions(ctx, tx, before.EnvID, actor, command != "plan", hosts)
+	batch, err := version.LockPlanVersions(ctx, tx, before.EnvID, s.VersionService.CredentialKey, actor, command != "plan", hosts)
 	if err != nil {
 		return nil, nil, registrationGate(err)
 	}

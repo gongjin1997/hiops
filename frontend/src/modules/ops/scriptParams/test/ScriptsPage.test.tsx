@@ -1,3 +1,5 @@
+import { stagedFile } from '@/testing/upload'
+import { readSlice } from '@/lib/transfer/digest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -17,7 +19,6 @@ const path = '/api/v1/environments/main/ops/scripts'
 const draft = {
   scriptName: 'sample',
   scriptDesc: ' note ',
-  content: '# fixture\r\n',
   type: 'python',
   grade: 'danger',
   paramRules: { role: '[ab]' },
@@ -27,7 +28,9 @@ const row = {
   id: 'id + 1',
   revision: 7,
   envId: 'main',
-  sha256: 'a'.repeat(64),
+  content: '# fixture\r\n',
+  sha256: '71e126452f4a1445753ed8962fc8714f55c1d7911b00b4ca08a62024b7d4509b',
+  sizeBytes: 11,
   status: 'approved',
   ...draft,
 }
@@ -36,7 +39,11 @@ const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name)
 const fill = (name: string, v: string) => fireEvent.change(field(name), { target: { value: v } })
 const save = () =>
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(创建|保存)$/ }))
-function mount(patch: object = {}, permissions = rights, reject?: () => Promise<Response>) {
+function mount(
+  patch: object = {},
+  permissions = rights,
+  reject?: () => Promise<Response> | undefined,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -49,16 +56,25 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
   const writes: { path: string; method: string; body: OpsScriptInput }[] = []
   const calls: string[] = []
   let current = { ...row, ...patch }
+  const staged = stagedFile()
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const p = new URL(url, 'http://fixture.invalid').pathname
     calls.push(p)
+    const response = staged.respond(p, init)
+    if (response) return response
     if (init.method === 'GET') {
       if (p.endsWith('/accounts')) return Response.json({ items: [] })
       const lab = path.replace('/main/', '/lab/')
       const entry = p.startsWith(lab) ? { ...row, envId: 'lab', scriptName: 'lab' } : current
       if (p === path || p === lab)
         return Response.json({ items: [{ ...entry, content: undefined }] })
-      if (p === (p.startsWith(lab) ? lab : path) + '/id%20%2B%201') return Response.json(entry)
+      const detail = (p.startsWith(lab) ? lab : path) + '/id%20%2B%201'
+      if (p === detail) return Response.json({ ...entry, content: undefined })
+      if (p === detail + '/content') {
+        if (new URL(url, 'http://test').searchParams.get('revision') !== String(entry.revision))
+          return new Response(null, { status: 409 })
+        return new Response(entry.content)
+      }
     }
     if (init.method === 'POST' && p === path + '/id%20%2B%201/actions/revoke') {
       writes.push({ method: init.method, path: p, body: JSON.parse(String(init.body)) })
@@ -70,9 +86,18 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
     ) {
       const body = JSON.parse(String(init.body))
       writes.push({ path: p, method: init.method, body })
-      if (reject) return reject()
-      current = { ...current, ...body }
-      return Response.json(current, { status: init.method === 'PUT' ? 200 : 201 })
+      const rejected = reject?.()
+      if (rejected) return rejected
+      current = {
+        ...current,
+        ...body,
+        ...(body.uploadId ? staged.receipt() : undefined),
+        revision: current.revision + 1,
+      }
+      return Response.json(
+        { ...current, content: undefined },
+        { status: init.method === 'PUT' ? 200 : 201 },
+      )
     }
     throw Error('unexpected request')
   })
@@ -90,6 +115,7 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
   return {
     writes,
     calls,
+    staged,
     nav,
     router,
     refresh: async () => {
@@ -146,7 +172,7 @@ it('新建使用 ordinary 和显式空输出，保留表达式', async () => {
         scriptName: 'demo',
         scriptDesc: '',
         type: 'shell',
-        content: '# sample',
+        uploadId: 'upload-1',
         grade: 'ordinary',
         executeUser: '',
         paramRules: { _port: ' (?i)word ' },
@@ -354,4 +380,71 @@ it('停用时提交列表中的登记修订号', async () => {
       { method: 'POST', path: path + '/id%20%2B%201/actions/revoke', body: { revision: 7 } },
     ]),
   )
+})
+
+it('文件登记按原字节传输，声明中没有正文', async () => {
+  const bytes = '\ufeff#!/bin/sh\r\necho 中文\r\n'
+  const file = new File([bytes], '原始.sh', { type: 'text/plain' })
+  const { writes, staged } = mount()
+  await click(S.add)
+  fill(S.name, 'file')
+  fireEvent.change(await screen.findByLabelText(D.choose), { target: { files: [file] } })
+  expect(screen.queryByLabelText(S.content)).toBeNull()
+  save()
+  await closed()
+  expect(writes).toHaveLength(1)
+  expect(writes[0].body).toMatchObject({ uploadId: 'upload-1', scriptName: 'file' })
+  expect(writes[0].body).not.toHaveProperty('content')
+  expect(Array.from(new Uint8Array(await readSlice(staged.parts[0])))).toEqual(
+    Array.from(new TextEncoder().encode(bytes)),
+  )
+})
+it('大脚本修改说明不加载或上传正文，仍可完整下载或按需编辑', async () => {
+  const { writes, calls } = mount({ sizeBytes: 10737418241 })
+  await click(S.edit)
+  await screen.findByText(D.keep)
+  expect((await screen.findByRole('link', { name: D.download })).getAttribute('href')).toBe(
+    path + '/id%20%2B%201/content?revision=7',
+  )
+  expect(screen.getByRole('button', { name: D.load })).toBeTruthy()
+  fill(S.description, 'big')
+  save()
+  await closed()
+  expect(writes).toHaveLength(1)
+  expect(writes[0].body).not.toHaveProperty('uploadId')
+  expect(calls.some((p) => p.includes('/uploads') || p.endsWith('/content'))).toBe(false)
+})
+it('下载到等长但内容改变的文件时拒绝编辑', async () => {
+  const { writes } = mount({ content: '# changed\r\n' })
+  await click(S.edit)
+  await screen.findByText(D.loadError)
+  expect(screen.queryByLabelText(S.content)).toBeNull()
+  expect(writes).toHaveLength(0)
+})
+
+it('上传完成后登记被拒绝时保留所选文件，可修正名称再保存', async () => {
+  let count = 0
+  const { writes } = mount({}, rights, () =>
+    count++ === 0
+      ? Promise.resolve(
+          Response.json(
+            { error: { message: '名称重复', code: 'VALIDATION_FAILED' } },
+            { status: 422 },
+          ),
+        )
+      : undefined,
+  )
+  await click(S.add)
+  fill(S.name, 'duplicate')
+  fireEvent.change(await screen.findByLabelText(D.choose), {
+    target: { files: [new File(['echo sample'], 'sample.sh')] },
+  })
+  save()
+  await screen.findByText('名称重复')
+  expect(screen.getByText('sample.sh')).toBeTruthy()
+  fill(S.name, 'standalone')
+  save()
+  await closed()
+  expect(writes.map((w) => w.body.scriptName)).toEqual(['duplicate', 'standalone'])
+  expect(writes.every((w) => !('content' in w.body))).toBe(true)
 })

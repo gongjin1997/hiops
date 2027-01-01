@@ -88,7 +88,7 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	sum := sha256.Sum256([]byte(scriptContent))
 	scriptDigest := hex.EncodeToString(sum[:])
 
-	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,grade,created_by,created_date,approved_by,approved_at)
+	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,file_id,sha256,execute_user,param_rules,script_status,grade,created_by,created_date,approved_by,approved_at)
  VALUES('main','chk-script-1','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -326,8 +326,8 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	// 3. An approved script check queues the host with an agent and fails the other one at once.
 	scriptBody := "#!/bin/sh\necho mix-script-ok\n"
 	scriptDigest := releaseHash([]byte(scriptBody))
-	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
- VALUES('main','mix-chk-script','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, scriptBody, scriptDigest); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,execute_user,script_status,approved_by,approved_at)
+ VALUES('main','mix-chk-script','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, testkit.ScriptFile(t, s.DB, "main", scriptBody), scriptDigest); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)

@@ -11,7 +11,11 @@ export type Report = (progress: Progress) => void
 
 const chunkBytes = 4 * 1024 * 1024
 
-async function hash(blob: Blob, signal: AbortSignal, progress: (v: number) => void) {
+export async function hashFile(
+  blob: Blob,
+  signal: AbortSignal,
+  progress: (v: number) => void = () => {},
+) {
   checkSignal(signal)
   if (blob.size <= chunkBytes && globalThis.crypto?.subtle) {
     const buf = await readSlice(blob)
@@ -34,13 +38,13 @@ export type Uploaded = UploadReference & { sha256: string }
 // file or bucket credential is stored in the browser.
 export async function uploadFile(
   base: string,
-  file: File,
+  file: Blob,
   signal: AbortSignal,
   report?: Report,
 ): Promise<Uploaded> {
   const root = base + '/uploads'
   report?.({ phase: 'digest', percent: 0 })
-  const sha256 = await hash(file, signal, (percent) => report?.({ phase: 'digest', percent }))
+  const sha256 = await hashFile(file, signal, (percent) => report?.({ phase: 'digest', percent }))
   checkSignal(signal)
   const start = { sizeBytes: String(file.size), sha256 } satisfies StartUpload
   const options = {
@@ -81,7 +85,7 @@ export async function uploadFile(
     const end = Math.min(file.size, received + status.chunkBytes)
     const chunk = file.slice(received, end, 'application/octet-stream')
     if (chunk.size !== end - received) throw new Error(t.changed)
-    const digest = chunk.size === file.size ? sha256 : await hash(chunk, signal, () => {})
+    const digest = chunk.size === file.size ? sha256 : await hashFile(chunk, signal, () => {})
     checkSignal(signal)
     try {
       status = await api.put<UploadProgress>(

@@ -1,3 +1,4 @@
+import { stagedFile } from '@/testing/upload'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -23,7 +24,8 @@ const baseScript = {
   scriptDesc: '说明',
   type: 'shell',
   content: '#!/usr/bin/env bash\necho ok\n',
-  sha256: 'a'.repeat(64),
+  sha256: '0d7a2a90fd5f06a2eaf2b41ab8ee127b13dafa466f48f7f92ad624edce3942be',
+  sizeBytes: 28,
   grade: 'ordinary',
   status: 'approved',
   paramRules: {} as Record<string, string>,
@@ -54,6 +56,7 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
   const writes: { method: string; path: string; body: OpsScriptInput }[] = []
   let currentMain = { ...initialScript }
 
+  const staged = stagedFile()
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const u = new URL(input, 'http://fixture.invalid')
     const method = init.method ?? 'GET'
@@ -74,6 +77,8 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
       })
       return candidates(u, env, init.signal!)
     }
+    const response = staged.respond(u.pathname, init)
+    if (response) return response
     if (method === 'GET') {
       const lab = u.pathname.startsWith('/api/v1/environments/lab/')
       const script = lab
@@ -87,12 +92,20 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
         : currentMain
       if (u.pathname.endsWith('/ops/scripts'))
         return Response.json({ items: [{ ...script, content: undefined }] })
-      if (u.pathname.endsWith('/ops/scripts/' + script.id)) return Response.json(script)
+      if (u.pathname.endsWith('/ops/scripts/' + script.id))
+        return Response.json({ ...script, content: undefined })
+      if (u.pathname.endsWith('/ops/scripts/' + script.id + '/content'))
+        return new Response(script.content)
     }
     if ((method === 'POST' || method === 'PUT') && u.pathname.includes('/ops/scripts')) {
       const body = JSON.parse(String(init.body)) as OpsScriptInput
       writes.push({ method, path: u.pathname, body })
-      currentMain = { ...currentMain, ...body }
+      currentMain = {
+        ...currentMain,
+        ...body,
+        ...staged.receipt(),
+        revision: currentMain.revision + 1,
+      }
       return Response.json(currentMain, { status: method === 'POST' ? 201 : 200 })
     }
     throw new Error(`unexpected request: ${method} ${u.pathname}${u.search}`)

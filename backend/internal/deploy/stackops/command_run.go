@@ -94,7 +94,7 @@ func (s *Service) runStackCommand(
 	work := agentproto.OperationWork{
 		User: user, ScriptBinding: script.ScriptBinding, Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
 	}
-	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, script.Content, work)
+	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, script.Source, work)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -165,8 +165,8 @@ func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, env, stackID, comman
 	return active, err
 }
 
-func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job, script string, work agentproto.OperationWork) ([]exec.Receipt, error) {
-	if err := ops.CheckBasicScriptRules(ctx, tx, b.Env, script); err != nil {
+func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job string, script scriptread.File, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	if err := ops.CheckBasicScriptRules(ctx, tx, b.Env, s.CredentialKey, script); err != nil {
 		return nil, err
 	}
 	wire, err := json.Marshal(work)
@@ -176,7 +176,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBi
 	fp := stackCommandFingerprintPrefix + b.ID + "/" + job
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,size_bytes,digest,requester,fingerprint,deadline)
  VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,clock_timestamp()+make_interval(secs=>$9))`, b.Env,
-		job, "堆栈运维:"+cmd.CommandName, string(wire), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
+		job, "堆栈运维:"+cmd.CommandName, string(wire), script.Size, work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
 		return nil, err
 	}
 	// DispatchScriptTargets 通过 ResolveTargetsTx 批量锁定并核对每个指定的 NodeID。

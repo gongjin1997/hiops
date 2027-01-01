@@ -115,10 +115,12 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		return &http.Client{Jar: jar, Timeout: 25 * time.Second}
 	}
 	adminClient := newClient()
-	doJSON := func(c *http.Client, method, path string, body any, headers map[string]string) (*http.Response, []byte) {
+	doRequest := func(c *http.Client, method, path string, body any, headers map[string]string) *http.Response {
 		t.Helper()
 		var reader io.Reader
-		if body != nil {
+		if stream, ok := body.(io.Reader); ok {
+			reader = stream
+		} else if body != nil {
 			raw, merr := json.Marshal(body)
 			if merr != nil {
 				t.Fatal(merr)
@@ -140,6 +142,11 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		if derr != nil {
 			t.Fatalf("HTTP %s %s failed: %v", method, path, derr)
 		}
+		return resp
+	}
+	doJSON := func(c *http.Client, method, path string, body any, headers map[string]string) (*http.Response, []byte) {
+		t.Helper()
+		resp := doRequest(c, method, path, body, headers)
 		raw, rerr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if rerr != nil {
@@ -418,13 +425,15 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	configSHA := candidates.Items[0].SHA256
 
 	// Register 4 scripts via real /ops/scripts API (auto-registered as approved; hiops-agent nodes auto-sync signed cache).
-	registerScript := func(name, desc, content string, rules map[string]string) ops.ScriptRecord {
+	registerScript := func(name, desc, content string, rules map[string]string) ops.ScriptSummary {
 		t.Helper()
 		r, b := doJSON(adminClient, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
-			"scriptName":  name,
-			"scriptDesc":  desc,
-			"type":        "shell",
-			"content":     content,
+			"scriptName": name,
+			"scriptDesc": desc,
+			"type":       "shell",
+			"uploadId": testkit.UploadFile(t, "/api/v1/environments/main/ops/scripts/uploads", []byte(content), func(method, path string, body any, headers map[string]string) *http.Response {
+				return doRequest(adminClient, method, path, body, headers)
+			}),
 			"executeUser": currentUser.Username,
 			"grade":       "ordinary",
 			"paramRules":  rules,
@@ -432,7 +441,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		if r.StatusCode != http.StatusCreated {
 			t.Fatalf("register script %s failed: status=%d", name, r.StatusCode)
 		}
-		var rec ops.ScriptRecord
+		var rec ops.ScriptSummary
 		if err := json.Unmarshal(b, &rec); err != nil || rec.ID == "" || rec.Status != scriptread.Approved {
 			t.Fatalf("decode script %s failed: err=%v status=%s", name, err, rec.Status)
 		}

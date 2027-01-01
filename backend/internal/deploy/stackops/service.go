@@ -14,9 +14,10 @@ import (
 
 // Service serves stack ops configuration/execution APIs and stack status checks.
 type Service struct {
-	DB          *sql.DB
-	Routes      *httpx.RouteRegistry
-	ProjectAuth httpx.ProjectAuth
+	CredentialKey string
+	DB            *sql.DB
+	Routes        *httpx.RouteRegistry
+	ProjectAuth   httpx.ProjectAuth
 
 	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)
 

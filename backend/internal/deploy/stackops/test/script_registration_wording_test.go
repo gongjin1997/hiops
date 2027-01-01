@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
+	"hiops/internal/testkit"
 )
 
 func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
@@ -16,11 +17,11 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 
 	// 1. stack.SaveTemplateStackOpsTx: missing scriptId / non-existent script / non-approved script
 	//    all return registration wording ("已登记"/"保存登记") without legacy "批准".
-	seed(t, f.db, `ALTER TABLE ops_scripts ADD COLUMN IF NOT EXISTS created_date timestamptz DEFAULT now();
- INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+	seed(t, f.db, `ALTER TABLE ops_scripts ADD COLUMN IF NOT EXISTS created_date timestamptz DEFAULT now();`)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,execute_user,param_rules,registry_revision)
  VALUES
-   ('main','script-revoked','revoked-demo','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3),
-   ('main','script-tampered','tampered-demo','shell','echo modified',encode(sha256('echo original'::bytea),'hex'),'approved','runner','{}'::jsonb,4)`)
+   ('main','script-revoked','revoked-demo','shell',$1,encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3),
+   ('main','script-tampered','tampered-demo','shell',$2,encode(sha256('echo original'::bytea),'hex'),'approved','runner','{}'::jsonb,4)`, testkit.ScriptFile(t, f.db, "main", "echo revoked"), testkit.ScriptFile(t, f.db, "main", "echo modified"))
 
 	saveCases := []struct {
 		name     string
@@ -62,7 +63,7 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 	f.expect(t, "PUT", cfgURL, cmdPayload, 200)
 
 	// Tamper script-demo content without updating sha256.
-	seed(t, f.db, `UPDATE ops_scripts SET content='TAMPERED_BODY' WHERE id='script-demo'`)
+	seed(t, f.db, `UPDATE ops_scripts SET file_id=$1 WHERE id='script-demo'`, testkit.ScriptFile(t, f.db, "main", "TAMPERED_BODY"))
 
 	// Send the current commandBinding so the binding check passes and the digest check is reached.
 	view := f.read(t, newURL)

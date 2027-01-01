@@ -83,10 +83,10 @@ func newJobFixture(t *testing.T) *jobFixture {
 
 func commandFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
-	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('main','script-300','demo-300','shell','runner','synthetic-script-300',
-        $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules)
-	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
- VALUES ('other','foreign','demo-300','shell','runner','synthetic-script-300',$1,$2,'approved',99,now())`, commandRequest().ScriptDigest, sampleRules)
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('main','script-300','demo-300','shell','runner',$3,
+        $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules, testkit.ScriptFile(t, f.db, "main", "synthetic-script-300"))
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,param_rules,script_status,registry_revision,created_date)
+ VALUES ('other','foreign','demo-300','shell','runner',$3,$1,$2,'approved',99,now())`, commandRequest().ScriptDigest, sampleRules, testkit.ScriptFile(t, f.db, "other", "synthetic-script-300"))
 	return f
 }
 
@@ -103,8 +103,8 @@ func plainCommand(t *testing.T, srv *app.Server, env string) jobsapi.OpsCommandR
 	db := srv.DB
 	req := commandRequest()
 	req.Name, req.ExecuteUser, req.Params = "测试命令", "", nil
-	jobSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
- VALUES ($1,$2,$3,$4,'','synthetic-script-300',$5,'{}','approved',1,now())`, env, req.ScriptID, req.ScriptName, req.ScriptType, req.ScriptDigest)
+	jobSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,param_rules,script_status,registry_revision,created_date)
+ VALUES ($1,$2,$3,$4,'',$6,$5,'{}','approved',1,now())`, env, req.ScriptID, req.ScriptName, req.ScriptType, req.ScriptDigest, testkit.ScriptFile(t, db, env, "synthetic-script-300"))
 	return req
 }
 
@@ -116,8 +116,8 @@ func TestScriptPlatformParamsPostgres(t *testing.T) {
 	rules["HIOPS_REGION"] = ".+"
 	rules["ZONE"] = "west|east|"
 	rules["DIR"] = ".*"
-	var rec ops.ScriptRecord
-	h.API("POST", path, map[string]any{"scriptName": "platform-params", "type": "shell", "content": "echo ready", "paramRules": rules}, 201, &rec)
+	var rec ops.ScriptSummary
+	h.API("POST", path, map[string]any{"scriptName": "platform-params", "type": "shell", "uploadId": h.UploadScript("echo ready"), "paramRules": rules}, 201, &rec)
 	want := []string{"HIOPS_ACTION", "HIOPS_ARTIFACT_DIR", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_PORT", "HIOPS_PRODUCT", "HIOPS_SERVICE", "HIOPS_VERSION"}
 	if !slices.Equal(rec.PlatformParams, want) || !slices.Equal(rec.OptionalParams, []string{"DIR", "ZONE"}) || !maps.Equal(rec.ParamRules, rules) {
 		t.Errorf("parameter declaration lost its sources: %v", rec.PlatformParams)
@@ -343,7 +343,7 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 
 func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'main', 'second','demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+	jobSQL(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'main', 'second','demo-second',type,'other',file_id,sha256,param_rules,script_status,4,now()
  FROM ops_scripts WHERE environment_id='main' AND id='script-300'`)
 	f.expect(t, commandURL, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
 	f.expect(t, commandURL, "first", sampleCommand, 202, "")
@@ -364,8 +364,8 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	if _, err := scriptread.ResolveCommand(t.Context(), tx, "main", commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
 		t.Fatal("ambiguous command should require a selection")
 	}
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision)
- SELECT environment_id,'updated','updated',type,execute_user,content,sha256,'{}',script_status,5 FROM ops_scripts WHERE environment_id='main' AND id='script-300'`); err != nil {
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,param_rules,script_status,registry_revision)
+ SELECT environment_id,'updated','updated',type,execute_user,file_id,sha256,'{}',script_status,5 FROM ops_scripts WHERE environment_id='main' AND id='script-300'`); err != nil {
 		t.Fatal(err)
 	}
 	digest := commandRequest().ScriptDigest
@@ -388,9 +388,9 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 409, "")
 	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='revoked'`)
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved',content='changed' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET script_status='approved',file_id=$1 WHERE id='script-300'`, testkit.ScriptFile(t, f.db, "main", "changed"))
 	f.expect(t, commandURL, "key", sampleCommand, 409, "")
-	jobSQL(t, f.db, `UPDATE ops_scripts SET content='synthetic-script-300',execute_user='' WHERE id='script-300'`)
+	jobSQL(t, f.db, `UPDATE ops_scripts SET file_id=$1,execute_user='' WHERE id='script-300'`, testkit.ScriptFile(t, f.db, "main", "synthetic-script-300"))
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "away", 1), 422, "executeUser")
 	f.counts(t, 0)
 	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
@@ -552,8 +552,8 @@ func TestScriptClaimRegistrationPostgres(t *testing.T) {
 	ctx := t.Context()
 	peer := newPeer(t, h, "queued-script")
 	env := h.EnvID
-	var script ops.ScriptRecord
-	h.API("POST", "/api/v1/environments/"+env+"/ops/scripts", map[string]string{"scriptName": "queued", "type": "shell", "content": "echo ok"}, 201, &script)
+	var script ops.ScriptSummary
+	h.API("POST", "/api/v1/environments/"+env+"/ops/scripts", map[string]string{"scriptName": "queued", "type": "shell", "uploadId": h.UploadScript("echo ok")}, 201, &script)
 	dispatcher, ok := h.Server.Execution.Registry.Get("script")
 	if !ok {
 		t.Fatal("missing script executor")

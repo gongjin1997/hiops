@@ -1,13 +1,14 @@
 import { stepTypesKey } from '@/lib/query/steps'
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
-import { api, enc } from '@/lib/request/client'
+import { hashFile, uploadFile, type Progress } from '@/lib/transfer/upload'
+import { readSlice } from '@/lib/transfer/digest'
+import { api, apiUrl, enc } from '@/lib/request/client'
 import { authKeys, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi, envKeys, type Environment } from '@/lib/env'
 import type {
   OpsScriptMutationRequest,
   OpsScriptUpdateRequest,
   ScriptList,
-  ScriptRecord,
   ScriptSummary,
 } from '@/api/schema'
 import { identity } from './binding'
@@ -96,7 +97,16 @@ export function useRegisteredScripts(env: string, enabled = true) {
   return useRegistry(useScope(env), enabled)
 }
 
-export function useScriptContent(env: string, script?: ScriptSummary) {
+// Only defer automatic hydration of a large editor. Reading, downloading and
+// replacing the original file remain available at every size.
+export const autoPreview = (script: ScriptSummary) => script.sizeBytes <= 1024 * 1024
+function contentPath(env: string, script: ScriptSummary) {
+  return envApi(env, '/ops/scripts/' + enc(script.id) + '/content')
+}
+export const scriptDownload = (env: string, script: ScriptSummary) =>
+  apiUrl(contentPath(env, script), { revision: script.revision })
+
+export function useScriptContent(env: string, script?: ScriptSummary, enabled = true) {
   const scope = useScope(env)
   return useQuery({
     queryKey: [
@@ -107,8 +117,9 @@ export function useScriptContent(env: string, script?: ScriptSummary) {
       script?.id,
       script?.revision,
       script?.sha256,
+      script?.sizeBytes,
     ],
-    enabled: !!script,
+    enabled: enabled && !!script,
     retry: false,
     gcTime: 0,
     structuralSharing: false,
@@ -123,45 +134,82 @@ export function useScriptContent(env: string, script?: ScriptSummary) {
         /[\\/]/.test(script.id)
       )
         throw new Error(L.invalid)
-      const detail = await api.get<ScriptRecord>(envApi(env, '/ops/scripts/' + enc(script.id)), {
+      const detail = await api.get<ScriptSummary>(envApi(env, '/ops/scripts/' + enc(script.id)), {
         signal,
         expectedStatus: 200,
         get skipAuthRedirect() {
           return signal.aborted
         },
       })
+      if (!detail || identity(detail) !== identity(script) || detail.digestMismatch)
+        throw new Error(L.invalid)
+      const file = await api.get<Blob>(contentPath(env, script), {
+        signal,
+        query: { revision: script.revision },
+        responseType: 'blob',
+        expectedStatus: 200,
+        get skipAuthRedirect() {
+          return signal.aborted
+        },
+      })
       if (
-        !detail ||
-        identity(detail) !== identity(script) ||
-        typeof detail.content !== 'string' ||
-        !detail.content.trim()
+        file.size !== script.sizeBytes ||
+        (await hashFile(file, signal)) !== script.sha256.toLowerCase()
       )
         throw new Error(L.invalid)
-      return detail.content
+      const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        await readSlice(file),
+      )
+      if (!body.trim()) throw new Error(L.invalid)
+      return body
     },
   })
 }
 
-export type OpsScriptInput = Required<OpsScriptMutationRequest>
+export type OpsScriptInput = Omit<Required<OpsScriptMutationRequest>, 'uploadId'>
 
-export function submitScript(
+export async function submitScript(
   env: string,
   initial: ScriptSummary | undefined,
   input: OpsScriptInput,
+  file: Blob | undefined,
   signal: AbortSignal,
+  report: (value?: Progress) => void,
 ) {
   const path = envApi(env, '/ops/scripts')
-  return initial
-    ? api.put<ScriptRecord>(
-        path + '/' + enc(initial.id),
-        { ...input, revision: initial.revision } satisfies OpsScriptUpdateRequest,
-        {
-          signal,
-          expectedStatus: 200,
-          skipAuthRedirect: true,
-        },
-      )
-    : api.post<ScriptRecord>(path, input, { signal, expectedStatus: 201, skipAuthRedirect: true })
+  const staged = file ? await uploadFile(path, file, signal, report) : undefined
+  report()
+  const options = { signal, skipAuthRedirect: true }
+  let result: ScriptSummary
+  if (initial) {
+    result = await api.put<ScriptSummary>(
+      path + '/' + enc(initial.id),
+      {
+        ...input,
+        revision: initial.revision,
+        uploadId: staged?.uploadId,
+      } satisfies OpsScriptUpdateRequest,
+      { ...options, expectedStatus: 200 },
+    )
+  } else {
+    if (!staged) throw new Error(L.invalid)
+    result = await api.post<ScriptSummary>(
+      path,
+      { ...input, uploadId: staged.uploadId } satisfies OpsScriptMutationRequest,
+      { ...options, expectedStatus: 201 },
+    )
+  }
+  if (
+    !result ||
+    result.sha256 !== (staged?.sha256 ?? initial?.sha256) ||
+    result.sizeBytes !== (file?.size ?? initial?.sizeBytes) ||
+    result.scriptName !== input.scriptName ||
+    result.type !== input.type ||
+    result.status !== 'approved' ||
+    (initial && (result.id !== initial.id || result.revision <= initial.revision))
+  )
+    return
+  return result
 }
 
 export function useScriptRegistration(env: string) {

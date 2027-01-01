@@ -3,7 +3,6 @@ package version_test
 import (
 	"context"
 	"encoding/base64"
-	"hiops/internal/store"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +13,8 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/release"
+	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -316,15 +317,15 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 func TestScriptForPlanOrderPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
- ('z1','local','install-z','z','install',repeat('a',64)),
- ('h1','local','install-h','主机','install',repeat('b',64)),
- ('a1','local','install-a','a','install',repeat('c',64)),
- ('x1','local','install-X','X','install',repeat('d',64)),
- ('h2','local','remove-h','主机','uninstall',repeat('e',64)),
- ('x2','local','upgrade-X','X','upgrade',repeat('f',64)),
- ('a2','other','remove-a','a','uninstall',repeat('0',64)),
- ('g1','local','general','','install',repeat('1',64))`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, file_id, sha256) VALUES
+ ('z1','local','install-z','z','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('h1','local','install-h','主机','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('a1','local','install-a','a','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('x1','local','install-X','X','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('h2','local','remove-h','主机','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('x2','local','upgrade-X','X','upgrade',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('a2','other','remove-a','a','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('g1','local','general','','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1))`, testkit.ScriptFile(t, h.DB, "", "echo ok"))
 	all, err := h.Server.Versions.RequireVersions(t.Context(), "local", "other")
 	if err != nil {
 		t.Fatal(err)
@@ -372,12 +373,24 @@ func TestServiceOrderMergedVersions(t *testing.T) {
 
 func TestVersionSourceDocumentsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	// The first block ends after $PORT. The second ends midway through a
+	// braced variable and the last variable is terminated only by EOF.
+	script := "#" + strings.Repeat("x", (4<<20)-6) + "$PORT_NAME "
+	script += strings.Repeat("x", (8<<20)-len(script)-5) + "${REGION} 'PY_ONLY' $LAST"
+	var params []map[string]string
+	for _, name := range []string{"PORT", "PORT_NAME", "REGION", "PY_ONLY", "LAST"} {
+		params = append(params, map[string]string{"key": name, "type": "string", "scope": "environment"})
+	}
 	yaml := "#" + strings.Repeat("a", 8<<20) + "\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n"
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "demo", map[string]any{
 		"formatVersion": 2, "product": "demo", "version": "v1",
-		"services": []map[string]any{{"name": "web", "containerManifest": "web.yaml"}},
-		"scripts":  []map[string]string{{"name": "install", "service": "web", "type": "shell", "path": "start.sh", "sha256": sampleproduct.Checksum("exit 0")}},
-	}, map[string]string{"web.yaml": yaml, "start.sh": "exit 0"})
+		"services":   []map[string]any{{"name": "web", "containerManifest": "web.yaml"}},
+		"parameters": params,
+		"scripts": []map[string]string{
+			{"name": "install", "service": "web", "type": "shell", "path": "start.sh", "sha256": sampleproduct.Checksum(script)},
+			{"name": "patch", "service": "web", "action": "upgrade", "type": "python", "path": "start.sh", "sha256": sampleproduct.Checksum(script)},
+		},
+	}, map[string]string{"web.yaml": yaml, "start.sh": script})
 	path := filepath.Join(h.KitRoot, rel)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -387,22 +400,16 @@ func TestVersionSourceDocumentsPostgres(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(h.KitRoot, "demo", "start.sh")
-	if err := os.Truncate(script, 64<<10+1); err != nil {
-		t.Fatal(err)
-	}
-	resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, nil)
-	msg, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), "64 KiB") || !strings.Contains(string(msg), "start.sh") {
-		t.Fatalf("invalid registry text accepted: HTTP %d %s", resp.StatusCode, msg)
-	}
-	if err := os.WriteFile(script, []byte("exit 0"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, 201, &pv)
-	if pv.ManifestSHA256 != sampleproduct.Checksum(raw) || len(pv.Files) != 1 || pv.Files[0].SizeBytes != int64(len(yaml)) || pv.Files[0].SHA256 != sampleproduct.Checksum(yaml) {
+	if len(pv.Scripts) != 2 || pv.Scripts[0].SHA256 != sampleproduct.Checksum(script) || pv.ManifestSHA256 != sampleproduct.Checksum(raw) || len(pv.Files) != 1 || pv.Files[0].SizeBytes != int64(len(yaml)) || pv.Files[0].SHA256 != sampleproduct.Checksum(yaml) {
 		t.Fatal("large manifest or YAML changed during import")
+	}
+	var valid bool
+	if err := h.DB.QueryRow(`SELECT count(*)=2 AND count(DISTINCT file_id)=1 AND bool_and(
+  referenced_params=CASE script_type WHEN 'shell' THEN ARRAY['LAST','PORT_NAME','REGION']
+  ELSE ARRAY['LAST','PORT_NAME','PY_ONLY','REGION'] END)
+  FROM delivery_version_scripts WHERE version_id=$1`, pv.ID).Scan(&valid); err != nil || !valid {
+		t.Fatal("cross-part references or shared source changed", err)
 	}
 }

@@ -24,9 +24,9 @@ func TestSharedSchemaJobLifecyclePostgres(t *testing.T) {
     VALUES($1,$1,'worker','192.0.2.1',$2)`, env, store.TokenDigest("fixture-"+env)); err != nil {
 			t.Fatal(err)
 		}
+		statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,execute_user,script_status,registry_revision)
+ VALUES ($1,'script','install','shell',$2,encode(sha256(convert_to($1::text,'UTF8')),'hex'),$1,'approved',1)`, env, testkit.ScriptFile(t, db, env, env))
 		testkit.ExecEnv(t, db, env,
-			`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,script_status,registry_revision)
- VALUES ($1,'script','install','shell',$1,encode(sha256(convert_to($1::text,'UTF8')),'hex'),$1,'approved',1)`,
 			`INSERT INTO ops_jobs(environment_id,id,name,kind,requester,request_key,fingerprint,parameters,deadline)
    SELECT $1,'job','install','runscript','operator','same','fp',
  jsonb_build_object('user',execute_user,'scriptId',id,'scriptType',type,'scriptRevision',registry_revision,'scriptDigest',sha256),now()+interval '10 minutes'

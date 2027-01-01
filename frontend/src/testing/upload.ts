@@ -14,3 +14,23 @@ export function uploadResponse(path: string, init?: RequestInit) {
     return Response.json({ ...reply, ready: true, receivedBytes: String(init.body.size) })
   }
 }
+
+// Keep the metadata from the actual upload so a registration cannot substitute
+// JSON text or silently change CRLF, Unicode or the selected file.
+export function stagedFile() {
+  let receipt: { sizeBytes: number; sha256: string } | undefined
+  const parts: Blob[] = []
+  return {
+    parts,
+    respond(path: string, init: RequestInit) {
+      const reply = uploadResponse(path, init)
+      if (reply && init.method === 'POST') {
+        const { sizeBytes, sha256 } = JSON.parse(String(init.body))
+        receipt = { sizeBytes: Number(sizeBytes), sha256 }
+      }
+      if (reply && init.method === 'PUT') parts.push(init.body as Blob)
+      return reply
+    },
+    receipt: () => receipt,
+  }
+}

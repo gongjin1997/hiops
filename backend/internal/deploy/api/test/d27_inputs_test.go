@@ -222,9 +222,9 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 	const source = "echo sample"
 	const contents = "local fixture only"
 	var selected struct{ ID string }
-	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &selected)
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "uploadId": h.UploadScript(source), "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &selected)
 	for i, user := range []string{"other", ""} {
-		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": fmt.Sprintf("alternative-%d", i), "type": "shell", "content": source, "executeUser": user}, 201, nil)
+		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": fmt.Sprintf("alternative-%d", i), "type": "shell", "uploadId": h.UploadScript(source), "executeUser": user}, 201, nil)
 	}
 	digest := seedRepositoryFile(t, h, "settings", []byte(contents))
 	var tpl deployapi.TemplateRecord
@@ -309,13 +309,16 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	writeFixture(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
  VALUES('local-d27',$1,'node-1','192.0.2.44',$2,clock_timestamp())`, h.EnvID, store.TokenDigest(store.UID()))
 	var reg struct{ ID, SHA256 string }
-	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "content": "echo sample", "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &reg)
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "uploadId": h.UploadScript("echo sample"), "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &reg)
 	if reg.ID == "" || reg.SHA256 == "" {
 		t.Fatal("missing script registration")
 	}
-	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "other-account", "type": "shell", "content": "echo sample", "executeUser": "another"}, 201, nil)
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "other-account", "type": "shell", "uploadId": h.UploadScript("echo sample"), "executeUser": "another"}, 201, nil)
 	var foreign struct{ ID string }
-	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "content": "echo sample", "executeUser": "another"}, 201, &foreign)
+	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "uploadId": h.UploadScript("echo sample"), "executeUser": "another"}, 409, nil)
+	mainEnv := *h
+	mainEnv.EnvID = "main"
+	h.API("POST", "/api/v1/environments/main/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "uploadId": mainEnv.UploadScript("echo sample"), "executeUser": "another"}, 201, &foreign)
 	build := func(typ string, cfg stepMap) stepMap {
 		return stepMap{"name": "local-" + store.UID(), "steps": []stepMap{{"key": "step", "type": typ, "name": "dispatch", "config": cfg, "policy": stepMap{"timeoutSeconds": 37}}}}
 	}
@@ -363,7 +366,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		return work, string(data)
 	}
 	// 同一账号同一正文也能有不同参数规则，只准使用所选的登记。
-	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "different-rules", "type": "shell", "content": "echo sample", "executeUser": "service"}, 201, nil)
+	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "different-rules", "type": "shell", "uploadId": h.UploadScript("echo sample"), "executeUser": "service"}, 201, nil)
 	badStep(t, h, "POST", base+"/templates", build("script", stepMap{"scriptContent": "echo sample", "execUser": "service", "hosts": []string{"node-1"}}), "steps[0].config.scriptContent", "steps[0].config.scriptId")
 	job, _ := dispatch(saved.ID, "runscript")
 	if job.ScriptID != reg.ID || job.ScriptRevision <= 0 || job.ScriptDigest != reg.SHA256 || job.ScriptType != "shell" || job.User != "service" || job.Parameters["FLAVOR"] != "blue" {
@@ -427,7 +430,7 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 		badStep(t, h, "POST", base+"/templates", stepMap{"name": fmt.Sprintf("off-%d", i), "steps": []stepMap{bad}}, "steps[0].config.params")
 	}
 	var reg struct{ ID string }
-	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{"scriptName": "sample", "type": "shell", "content": "echo sample"}, 201, &reg)
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{"scriptName": "sample", "type": "shell", "uploadId": h.UploadScript("echo sample")}, 201, &reg)
 	disabled := stepMap{"key": "off", "type": "script", "name": "disabled", "disable": true, "config": stepMap{"scriptId": reg.ID}}
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "off", "steps": []stepMap{disabled}}, 201, &tpl)
@@ -455,7 +458,7 @@ func TestTemplatePreviewCrossEnvironmentPostgres(t *testing.T) {
 	register := func(env, user string) string {
 		t.Helper()
 		var reg struct{ ID string }
-		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "setup-db", "type": "shell", "content": "echo setup", "executeUser": user}, 201, &reg)
+		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "setup-db", "type": "shell", "uploadId": h.UploadScript("echo setup"), "executeUser": user}, 201, &reg)
 		return reg.ID
 	}
 	original, local := register(source, "installer"), register(target, "other")
@@ -954,7 +957,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\nOPTION=%
 	h.API("POST", env+"/ops/scripts", stepMap{
 		"scriptName":  "dual",
 		"type":        "shell",
-		"content":     scriptBody,
+		"uploadId":    h.UploadScript(scriptBody),
 		"executeUser": execUser,
 		"paramRules":  paramRules,
 	}, 201, &reg)

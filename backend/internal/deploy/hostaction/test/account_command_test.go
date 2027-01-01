@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 )
 
 const missingAccountTool = "主机操作失败：目标节点缺少所需的系统账号管理工具，请确认 /usr/sbin 或 /sbin 下对应工具可用"
@@ -261,6 +262,12 @@ func TestAccountRegistrationPostgres(t *testing.T) {
 	f := setup(t, true)
 	addUser := actions()[6:7]
 	f.register(addUser)
+	var id string
+	if err := f.db.QueryRow(`SELECT file_id FROM ops_scripts`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	content := testkit.ScriptBody(t, f.db, "main", id)
+	altered := testkit.ScriptFile(t, f.db, "main", content+"\n# tampered")
 	tpl := f.api("", "POST", "templates", doc{"name": "add user", "version": "1.0", "steps": addUser}, 201)
 	stack := doc{"templateId": tpl["id"], "templateVersion": "1.0"}
 
@@ -268,7 +275,7 @@ func TestAccountRegistrationPostgres(t *testing.T) {
 		{`UPDATE ops_scripts SET execute_user='other'`, `UPDATE ops_scripts SET execute_user='runner'`},
 		{`UPDATE ops_scripts SET param_rules=param_rules||'{"EXTRA":".+"}'`, `UPDATE ops_scripts SET param_rules=param_rules-'EXTRA'`},
 		{`UPDATE ops_scripts SET param_rules='{}'`, `UPDATE ops_scripts SET param_rules='{"HIOPS_BUILTIN_SECRET_PASS":".+"}'`},
-		{`UPDATE ops_scripts SET content=content||E'\n# tampered'`, `UPDATE ops_scripts SET content=replace(content,E'\n# tampered','')`},
+		{"UPDATE ops_scripts SET file_id='" + altered + "'", "UPDATE ops_scripts SET file_id='" + id + "'"},
 		{`INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,ext_value1,order_num)
  VALUES('main','risk-root','platform',NULL,'script_risk_patterns','风险规则','true','true',1),
        ('main','risk-1','platform','script_risk_patterns','deny_chpasswd','禁止改密','chpasswd','chpasswd',10)`,
@@ -281,12 +288,8 @@ func TestAccountRegistrationPostgres(t *testing.T) {
 		f.sql(q[1])
 	}
 	// Two approved registrations of the same content are ambiguous.
-	var content string
-	if err := f.db.QueryRow(`SELECT content FROM ops_scripts`).Scan(&content); err != nil {
-		t.Fatal(err)
-	}
-	f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{Name: "twin", Type: "shell", Content: content,
-		ExecuteUser: "runner", ParamRules: map[string]string{"HIOPS_BUILTIN_SECRET_PASS": ".+"}}, nil, 201)
+	f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{UploadID: testkit.ScriptUpload(t, f.db, "main", "initial-admin", content), ScriptSettings: ops.ScriptSettings{Name: "twin", Type: "shell",
+		ExecuteUser: "runner", ParamRules: map[string]string{"HIOPS_BUILTIN_SECRET_PASS": ".+"}}}, nil, 201)
 	f.api("", "POST", "stacks", stack, 422)
 	f.sql(`DELETE FROM ops_scripts WHERE script_name='twin'`)
 	f.count("SELECT count(*) FROM exec_runs", 0)

@@ -36,10 +36,10 @@ func statusSQL(t *testing.T, db *sql.DB, text string, args ...any) {
 
 func insertAcks(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(environment_id,revision) VALUES ('main',9);
-      INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,registry_revision,approved_at)
-      VALUES ('main','script-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
-      INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
+	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(environment_id,revision) VALUES ('main',9);`)
+	statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,registry_revision,approved_at)
+      VALUES ('main','script-demo','sample','shell',$1,encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z')`, testkit.ScriptFile(t, db, "main", "registry-demo"))
+	statusSQL(t, db, `INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
       SELECT id,'main',name,CASE WHEN id='node-003' THEN 6 ELSE 7 END,'2026-10-02 03:04:05+00',
           CASE WHEN id='node-002' THEN jsonb_build_array(repeat('b',64))
           ELSE jsonb_build_array(repeat('b',64),encode(sha256('registry-demo'::bytea),'hex')) END
@@ -254,6 +254,7 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 
 func TestScriptCandidateRegistrationPostgres(t *testing.T) {
 	f := newStatusFixture(t)
+	original := testkit.ScriptFile(t, f.db, "main", "registry-demo")
 	const list = "/api/v1/environments/main/ops/scripts/candidates?limit=1"
 	for _, tc := range []struct {
 		name, update string
@@ -264,15 +265,19 @@ func TestScriptCandidateRegistrationPostgres(t *testing.T) {
 		{"ahead", "registry_revision=10", false},
 		{"future", "approved_at=now()+interval '1 day'", false},
 		{"infinite", "approved_at='infinity'", false},
-		{"spaces", "content='   ',sha256=encode(sha256('   '::bytea),'hex')", false},
+		{"spaces", "file_id=$1,sha256=encode(sha256('   '::bytea),'hex')", false},
 		{"no_type", "type=NULL", false},
 		{"padded_type", "type=' shell '", false},
 		{"registered", "type='Python3',registry_revision=9", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			statusSQL(t, f.db, `UPDATE ops_scripts SET type='shell',content='registry-demo',
-				sha256=encode(sha256('registry-demo'::bytea),'hex'),approved_at=now(),registry_revision=7`)
-			statusSQL(t, f.db, "UPDATE ops_scripts SET "+tc.update)
+			statusSQL(t, f.db, `UPDATE ops_scripts SET type='shell',file_id=$1,
+				sha256=encode(sha256('registry-demo'::bytea),'hex'),approved_at=now(),registry_revision=7`, original)
+			if tc.name == "spaces" {
+				statusSQL(t, f.db, "UPDATE ops_scripts SET "+tc.update, testkit.ScriptFile(t, f.db, "main", "   "))
+			} else {
+				statusSQL(t, f.db, "UPDATE ops_scripts SET "+tc.update)
+			}
 			var page scriptread.ScriptCandidateListResponse
 			raw := statusRead(t, f.mux, nil, list, 200, "")
 			if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != "script-demo" {
@@ -292,14 +297,14 @@ func TestScriptCandidateRegistrationPostgres(t *testing.T) {
 
 func TestScriptNodeInvalidRegistrationPostgres(t *testing.T) {
 	f := newStatusFixture(t)
-	for _, expr := range []string{"content='PRIVATE_MARK'", "script_status='revoked'", "type='unknown'", "registry_revision=0", "registry_revision=10"} {
+	for _, expr := range []string{"sha256=repeat('a',64)", "script_status='revoked'", "type='unknown'", "registry_revision=0", "registry_revision=10"} {
 		statusSQL(t, f.db, "UPDATE ops_scripts SET "+expr)
 		statusRead(t, f.mux, nil, statusPath, 409, "")
-		statusSQL(t, f.db, "UPDATE ops_scripts SET content='registry-demo',type='shell',script_status='approved',registry_revision=7")
+		statusSQL(t, f.db, "UPDATE ops_scripts SET sha256=encode(sha256('registry-demo'::bytea),'hex'),type='shell',script_status='approved',registry_revision=7")
 	}
 	statusSQL(t, f.db, "DELETE FROM ops_scripts")
 	statusRead(t, f.mux, nil, statusPath, 404, "")
-	statusSQL(t, f.db, "ALTER TABLE ops_scripts RENAME COLUMN content TO private_mark")
+	statusSQL(t, f.db, "ALTER VIEW ops_script_sources RENAME TO private_mark")
 	statusRead(t, f.mux, nil, statusPath, 500, "")
 	t.Log("evidence invalid scripts never confirmed, stale digest and revisions 409, deleted 404, DB error sanitized")
 }

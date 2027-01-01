@@ -141,14 +141,14 @@ func b1DoBearer(t *testing.T, h *sampleproduct.ClusterHarness, token, method, pa
 	return status, raw
 }
 
-func b1RegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, content, execUser string, paramRules map[string]string, waitSync bool) ops.ScriptRecord {
+func b1RegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, content, execUser string, paramRules map[string]string, waitSync bool) ops.ScriptSummary {
 	t.Helper()
-	var rec ops.ScriptRecord
+	var rec ops.ScriptSummary
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", b1Map{
 		"scriptName":  name,
 		"scriptDesc":  "S-P608D-B1 独立验收脚本 " + name,
 		"type":        "shell",
-		"content":     content,
+		"uploadId":    h.UploadScript(content),
 		"executeUser": execUser,
 		"paramRules":  paramRules,
 		"grade":       "ordinary",

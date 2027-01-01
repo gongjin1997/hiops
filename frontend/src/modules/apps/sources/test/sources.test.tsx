@@ -29,8 +29,9 @@ const script = {
   scriptName: '清理日志',
   type: 'shell',
   status: 'approved',
-  sha256: 'a'.repeat(64),
-  content: 'rm -f "$1"',
+  revision: 1,
+  sha256: '0f48d8ddffab7be02c539a659c142f6897c99c15f7339390674fce2bbd29adff',
+  sizeBytes: 10,
   paramRules: { DAYS: '^\\d+$', DIR: '.*' },
 }
 const bound = { ...script, id: 's2', scriptName: '重启', executeUser: 'svc', paramRules: {} }
@@ -82,6 +83,7 @@ function mount(
     routes: {
       '/ops/scripts': { items: [script, bound].map((s) => ({ ...s, content: undefined })) },
       '/ops/scripts/s1': script,
+      '/ops/scripts/s1/content': () => new Response('rm -f "$1"'),
       ...o.routes,
     },
   })
@@ -201,7 +203,7 @@ it('可以查看已选脚本的正文', async () => {
   await screen.findByRole('button', { name: msg.common.view })
   expect(reads('/ops/scripts/s1')).toBe(0)
   await click(msg.common.view)
-  expect((await screen.findByText(script.content)).tagName).toBe('PRE')
+  expect((await screen.findByText('rm -f "$1"')).tagName).toBe('PRE')
   expect(reads('/ops/scripts/s1')).toBe(1)
 })
 it('脚本读取失败时说明原因，可以重试', async () => {
@@ -514,6 +516,6 @@ it.each([{ envId: 'other' }, { id: 's2' }, { revision: 99 }, { sha256: 'b'.repea
     )
     await click(msg.common.view)
     await screen.findByText(/无法核对脚本正文/)
-    expect(screen.queryByText(script.content)).toBeNull()
+    expect(screen.queryByText('rm -f "$1"')).toBeNull()
   },
 )

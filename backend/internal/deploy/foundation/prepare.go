@@ -23,7 +23,7 @@ import (
 
 type Blueprint struct {
 	FoundationSetup
-	InstallScript, CheckScript ops.ScriptRecord
+	InstallScript, CheckScript ops.ScriptSummary
 	Defaults                   map[string]string
 }
 
@@ -39,13 +39,12 @@ func validName(s string) bool {
 	return len(s) > 0 && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= 80 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-func registered(ctx context.Context, tx *sql.Tx, env, id string, rev int64, fallback string) (ops.ScriptRecord, error) {
+func registered(ctx context.Context, tx *sql.Tx, env, id string, rev int64, fallback string) (ops.ScriptSummary, error) {
 	row, err := ops.GetScriptTx(ctx, tx, env, id)
 	if err != nil {
 		return row, err
 	}
-	if rev <= 0 || row.Revision != rev || row.Status != scriptread.Approved || row.DigestMismatch ||
-		row.Digest != agentproto.ScriptContentDigest(row.Content) {
+	if rev <= 0 || row.Revision != rev || row.Status != scriptread.Approved || row.DigestMismatch || row.SizeBytes <= 0 {
 		return row, staleRecord()
 	}
 	if row.ExecuteUser == "" {
@@ -63,13 +62,13 @@ func registered(ctx context.Context, tx *sql.Tx, env, id string, rev int64, fall
 }
 
 // 调用方在部署模型锁内保存两个普通模板版本以及方案，任何一步失败全部撤销。
-func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSetup) (b Blueprint, err error) {
+func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSetup, files *PresetFiles) (b Blueprint, err error) {
 	if in.Preset == "" {
 		if err = store.LockScripts(ctx, tx, env, true); err != nil {
 			return
 		}
 	}
-	b.Defaults, err = in.resolvePreset(ctx, tx, env, actor)
+	b.Defaults, err = in.resolvePreset(ctx, tx, env, actor, files)
 	if err != nil {
 		return
 	}
@@ -95,7 +94,7 @@ func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSe
 			return b, ops.BasicInvalid("安装与检查脚本对同名参数 " + key + " 的规则不一致")
 		}
 	}
-	for _, script := range []ops.ScriptRecord{b.InstallScript, b.CheckScript} {
+	for _, script := range []ops.ScriptSummary{b.InstallScript, b.CheckScript} {
 		for k, v := range script.ParamRules {
 			rule, e := agentproto.CompileScriptParamRule(k, v)
 			if e == nil && scriptread.IsPlatformParam(k) {
@@ -140,7 +139,7 @@ func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSe
 
 func (b Blueprint) Params(install bool) []contract.TemplateParam {
 	defs := map[string]bool{}
-	scripts := []ops.ScriptRecord{b.CheckScript}
+	scripts := []ops.ScriptSummary{b.CheckScript}
 	if install {
 		scripts = append(scripts, b.InstallScript)
 	}
@@ -159,7 +158,7 @@ func (b Blueprint) Params(install bool) []contract.TemplateParam {
 	return out
 }
 
-func ScriptConfig(s ops.ScriptRecord) map[string]any {
+func ScriptConfig(s ops.ScriptSummary) map[string]any {
 	inputs := make(map[string]any, len(s.ParamRules))
 	for k := range s.ParamRules {
 		if scriptread.IsPlatformParam(k) {

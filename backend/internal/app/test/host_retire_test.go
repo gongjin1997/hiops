@@ -8,6 +8,7 @@ import (
 	"hiops/internal/cmdb/host"
 	"hiops/internal/exec"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 )
 
 // 主机上还有没跑完的发布、节点操作或作业时不能退役；退役以后发布、命令、执行都不再接受它。
@@ -54,8 +55,8 @@ VALUES('main','job','check','runscript','{}','initial-admin','fp',now()+interval
 	if !strings.Contains(refused, "app-01（已退役）") {
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
-	script := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}}
-	exec1(`INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ('main',$1,$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
+	script := ops.ScriptSummary{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}
+	exec1(`INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,created_by,created_date) VALUES ('main',$1,$2,'shell',$4,$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest, testkit.ScriptFile(t, s.DB, "main", "hostname"))
 	run, why := runRegisteredScript(t, s, h, admin, script, "app-01", nil)
 	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(why, "退役") {
 		t.Fatalf("命令没有拒绝已退役主机：%s, %+v", why, run)

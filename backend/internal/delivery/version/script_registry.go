@@ -116,7 +116,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 		return nil, nil, err
 	}
 	query := `SELECT id,coalesce(script_name,''),lower(sha256),coalesce(type,'shell'),coalesce(execute_user,''),
-  coalesce(script_status,''),coalesce(content,''),param_rules FROM ops_scripts
+  coalesce(script_status,''),file_digest,text_nonblank,param_rules FROM ops_script_sources
   WHERE environment_id=$1 AND lower(sha256)=ANY($2)
   ORDER BY registry_revision DESC,created_date DESC,id DESC`
 	if write {
@@ -124,9 +124,10 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 	}
 	err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var row registryScript
-		var digest, status, content string
+		var digest, status, fileDigest string
+		var nonblank bool
 		var rules []byte
-		if err := rows.Scan(&row.id, &row.name, &digest, &row.kind, &row.user, &status, &content, &rules); err != nil {
+		if err := rows.Scan(&row.id, &row.name, &digest, &row.kind, &row.user, &status, &fileDigest, &nonblank, &rules); err != nil {
 			return err
 		}
 		row.kind = agentproto.CanonicalScriptType(row.kind)
@@ -138,7 +139,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 		}
 		row.invalid = row.id == "" || row.name == "" ||
 			(row.kind != "shell" && row.kind != "python") || (row.user != "" && !executionAccount.MatchString(row.user)) ||
-			strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
+			!nonblank || fileDigest != digest ||
 			json.Unmarshal(rules, &row.rules) != nil || row.rules == nil
 		scripts[digest] = append(scripts[digest], row)
 		return nil
@@ -175,7 +176,7 @@ func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string, 
 
 func (r registryScript) matches(sc ScriptEntry, rules map[string]string) bool {
 	return !r.invalid && r.id != "" && r.kind == scriptKind(sc.Type) &&
-		strings.EqualFold(agentproto.ScriptContentDigest(sc.Content), sc.SHA256) && maps.Equal(r.rules, rules)
+		sc.FileID != "" && maps.Equal(r.rules, rules)
 }
 
 func (l scriptLink) matches(sc ScriptEntry, r registryScript) bool {
@@ -192,10 +193,10 @@ func registryName(pv ProductVersion, sc ScriptEntry) string {
 	return string(prefix[:min(len(prefix), 15)]) + "-" + store.TokenDigest(key)[:16]
 }
 
-func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, user string) ops.OpsScriptMutationRequest {
-	return ops.OpsScriptMutationRequest{
+func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, user string) ops.ScriptSettings {
+	return ops.ScriptSettings{
 		Name: registryName(pv, sc), Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
-		Type: scriptKind(sc.Type), Content: sc.Content, ParamRules: rules, ExecuteUser: user,
+		Type: scriptKind(sc.Type), ParamRules: rules, ExecuteUser: user,
 	}
 }
 
@@ -219,7 +220,7 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 	if exists {
 		return registryScript{}, errRegistrationConflict
 	}
-	rec, err := ops.CreateScriptTx(ctx, tx, t.env, actor, in)
+	rec, err := ops.CreateScriptTx(ctx, tx, t.env, actor, t.key, scriptread.File{ID: sc.FileID, Size: sc.SizeBytes, Digest: sc.SHA256}, in)
 	if err != nil {
 		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
@@ -245,7 +246,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 		registered := 0
 		for _, sc := range pv.Scripts {
 			digest := strings.ToLower(sc.SHA256)
-			if agentproto.ScriptContentDigest(sc.Content) != digest {
+			if sc.FileID == "" || sc.SizeBytes <= 0 {
 				return errInvalidScript
 			}
 			rules := ComputeScriptParamRules(sc, pv.Parameters)

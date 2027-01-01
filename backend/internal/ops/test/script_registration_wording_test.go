@@ -82,12 +82,12 @@ func TestOpsModelAndCheckScriptRegistrationWordingPostgres(t *testing.T) {
 	testkit.AddEnvironment(t, db, "main")
 	statusSQL(t, db, `
 INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('node-1','main','host-unsynced','192.0.2.10','fixture');
-INSERT INTO ops_script_registry_meta(environment_id,revision) VALUES('main',4);
-INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
+INSERT INTO ops_script_registry_meta(environment_id,revision) VALUES('main',4);`)
+	statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES
-  ('main','scr-ok','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
-  ('main','scr-tampered','tampered-script','shell','echo changed',encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
-  ('main','scr-revoked','revoked-script','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4);`)
+  ('main','scr-ok','ok-script','shell',$1,encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
+  ('main','scr-tampered','tampered-script','shell',$2,encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
+  ('main','scr-revoked','revoked-script','shell',$3,encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4)`, testkit.ScriptFile(t, db, "main", "echo ok"), testkit.ScriptFile(t, db, "main", "echo changed"), testkit.ScriptFile(t, db, "main", "echo revoked"))
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

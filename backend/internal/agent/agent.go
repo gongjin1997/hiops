@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +26,23 @@ type agent struct {
 	sw            *software.Manager
 	op            *operation.Runner
 	peerEndpoints map[peerEndpoint]bool
+}
+
+func (a *agent) keepScripts(ctx context.Context) {
+	interval := min(30*time.Second, max(100*time.Millisecond, 4*a.Opts.PollInterval))
+	timer := time.NewTimer(time.Duration(rand.Float64() * float64(a.Opts.PollInterval)))
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("hiops-agent: 同步脚本登记: %v", err)
+			}
+			timer.Reset(interval)
+		}
+	}
 }
 
 func Run(ctx context.Context, opts transport.Options) error {
@@ -64,25 +82,20 @@ func Run(ctx context.Context, opts transport.Options) error {
 	cleanup := time.NewTimer(time.Duration(rand.Float64() * float64(a.Opts.PollInterval)))
 	defer cleanup.Stop()
 	failures := 0
-	// 领取任务被阻塞时，独立的心跳仍会更新在线状态。
-	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
-	defer stopHeartbeat()
-	go a.KeepHeartbeat(heartbeatCtx)
+	// 下载脚本可能持续很久。领取作业、上报心跳和同步登记彼此独立，
+	// 停机时先结束后台读写，再释放节点工作目录。
+	bg, stop := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() { stop(); workers.Wait() }()
+	workers.Go(func() { a.KeepHeartbeat(bg) })
+	workers.Go(func() { a.keepScripts(bg) })
 	inventoryInterval := opts.InventoryInterval
 	if inventoryInterval <= 0 {
 		inventoryInterval = 5 * time.Minute
 	}
-	scriptSyncInterval := a.Opts.PollInterval * 4
-	if scriptSyncInterval < 100*time.Millisecond {
-		scriptSyncInterval = 100 * time.Millisecond
-	}
-	if scriptSyncInterval > 30*time.Second {
-		scriptSyncInterval = 30 * time.Second
-	}
 	installedLifecycle := a.sw.HasInstalledServicePolicies()
 	localLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
-	var nextScriptSync time.Time
 	var stage stageProbe
 	idleRounds := 0
 	for {
@@ -135,12 +148,6 @@ func Run(ctx context.Context, opts transport.Options) error {
 			if len(a.peerEndpoints) > 0 && wants(agentproto.PendingPeerProbes) {
 				if err := a.servePeerProbe(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 节点连接回执: %v", err)
-				}
-			}
-			if !time.Now().Before(nextScriptSync) {
-				nextScriptSync = time.Now().Add(scriptSyncInterval)
-				if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("hiops-agent: 同步脚本登记: %v", err)
 				}
 			}
 			if slices.Contains(reply.Pending, agentproto.PendingOperations) {

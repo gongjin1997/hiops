@@ -182,11 +182,11 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
 
 	// 1a. Register an approved shell script and wait for sync to both real hiops-agents.
-	var baseScript ops.ScriptRecord
+	var baseScript ops.ScriptSummary
 	h.API(http.MethodPost, envBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-base-script",
 		"type":        "shell",
-		"content":     "#!/bin/sh\nset -eu\necho W05_BASE_OK\n",
+		"uploadId":    h.UploadScript("#!/bin/sh\nset -eu\necho W05_BASE_OK\n"),
 		"executeUser": execUser,
 	}, http.StatusCreated, &baseScript)
 	w05WaitSync(t, db, h.EnvID, []string{node1, node2}, []string{baseScript.Digest})
@@ -400,11 +400,11 @@ spec:
 	bareBase := bareEnvBase + "/deploy"
 
 	testkit.SeedHost(t, bareDB, hBare.EnvID, "bare-node", "192.0.2.51")
-	var bareScript ops.ScriptRecord
+	var bareScript ops.ScriptSummary
 	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-bare-env-script",
 		"type":        "shell",
-		"content":     "#!/bin/sh\necho SHOULD_NOT_RUN\n",
+		"uploadId":    hBare.UploadScript("#!/bin/sh\necho SHOULD_NOT_RUN\n"),
 		"executeUser": execUser,
 	}, http.StatusCreated, &bareScript)
 	bareFile := seedRepositoryFile(t, hBare, "bare-att.conf", []byte("SAMPLE=NO\n"))
@@ -472,11 +472,11 @@ spec:
 	if err != nil {
 		t.Fatalf("CompileRegisteredAction(copyFile): %v", err)
 	}
-	var copyActScript ops.ScriptRecord
+	var copyActScript ops.ScriptSummary
 	h.API(http.MethodPost, envBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-copy-action",
 		"type":        "shell",
-		"content":     compiledCopy,
+		"uploadId":    h.UploadScript(compiledCopy),
 		"executeUser": execUser,
 	}, http.StatusCreated, &copyActScript)
 	w05WaitSync(t, db, h.EnvID, []string{node1, node2}, []string{copyActScript.Digest})
@@ -533,11 +533,11 @@ spec:
 	tBase := tEnvBase + "/deploy"
 	writeFixture(t, hTamper.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
 		VALUES('w05-t-node',$1,'t-node-1','192.0.2.71','w05-tok-hash',now())`, hTamper.EnvID)
-	var tCopyScript ops.ScriptRecord
+	var tCopyScript ops.ScriptSummary
 	hTamper.API(http.MethodPost, tEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-tamper-copy",
 		"type":        "shell",
-		"content":     compiledCopy,
+		"uploadId":    hTamper.UploadScript(compiledCopy),
 		"executeUser": execUser,
 	}, http.StatusCreated, &tCopyScript)
 	writeFixture(t, tDB, `INSERT INTO ops_node_script_sync(environment_id,node_id,node_name,synced_revision,synced_digests,synced_at)
@@ -622,11 +622,11 @@ spec:
 	writeFixture(t, db, `DELETE FROM cmdb_hosts WHERE id=$1`, retired)
 
 	// 3C-2. Script risk rules (config_dictionaries.script_risk_patterns) block BOTH hostaction (422) AND script (dispatch fail-closed).
-	var riskyScript ops.ScriptRecord
+	var riskyScript ops.ScriptSummary
 	h.API(http.MethodPost, envBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-risky-script",
 		"type":        "shell",
-		"content":     "#!/bin/sh\necho W05_FORBIDDEN_DANGER_TOKEN\n",
+		"uploadId":    h.UploadScript("#!/bin/sh\necho W05_FORBIDDEN_DANGER_TOKEN\n"),
 		"executeUser": execUser,
 	}, http.StatusCreated, &riskyScript)
 	w05WaitSync(t, db, h.EnvID, []string{node1, node2}, []string{riskyScript.Digest})
@@ -670,7 +670,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1 AND environment_id=$2`, baseScript.ID, h.EnvID)
+	writeFixture(t, db, `UPDATE ops_scripts SET file_id=$3 WHERE id=$1 AND environment_id=$2`, baseScript.ID, h.EnvID, testkit.ScriptFile(t, db, h.EnvID, "#!/bin/sh\necho TAMPERED\n"))
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, "steps[0].config.scriptDigest")
 	executor, ok := h.Server.Execution.Registry.Get("script")

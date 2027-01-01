@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/ops"
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
@@ -29,7 +30,8 @@ var redisConfig string
 
 type preset struct {
 	FoundationPreset
-	install, check ops.OpsScriptMutationRequest
+	install, check ops.ScriptSettings
+	sources        map[string]string
 	defaults       map[string]string
 }
 
@@ -39,11 +41,11 @@ func presets() []preset {
 		FoundationPreset: FoundationPreset{Code: "redis-local-7.4", Name: "Redis 单机", Version: "7.4.12",
 			Description: "open-hand/middleware 单机配置。Linux 与 Python 3。安装另需本机 Docker、对应执行权限和可用的固定镜像。仅回环访问，独立持久卷，无认证，供同机演练。可接入已有 Redis 7.4 单机。",
 			Outputs:     []string{"REDIS_HOST", "REDIS_PORT"}, LocalOnly: true},
-		install: ops.OpsScriptMutationRequest{Name: "hiops.redis74.install", Description: "在所选节点启动独立 Redis 7.4.12 容器", Type: "python",
-			Content:    strings.NewReplacer("@REDIS_LICENSE@", redisLicense, "@REDIS_CONFIG@", strings.TrimSpace(redisConfig)).Replace(redisInstall),
+		install: ops.ScriptSettings{Name: "hiops.redis74.install", Description: "在所选节点启动独立 Redis 7.4.12 容器", Type: "python",
 			ParamRules: map[string]string{InstanceParam: `[a-f0-9]{32}`, "REDIS_PORT": port}},
-		check: ops.OpsScriptMutationRequest{Name: "hiops.redis74.check", Description: "只读核对 Redis 7.4 单机的 PING 和服务信息", Type: "python",
-			Content: redisCheck, ParamRules: map[string]string{"REDIS_HOST": `127\.0\.0\.1`, "REDIS_PORT": port}},
+		check: ops.ScriptSettings{Name: "hiops.redis74.check", Description: "只读核对 Redis 7.4 单机的 PING 和服务信息", Type: "python",
+			ParamRules: map[string]string{"REDIS_HOST": `127\.0\.0\.1`, "REDIS_PORT": port}},
+		sources:  map[string]string{"hiops.redis74.install": strings.NewReplacer("@REDIS_LICENSE@", redisLicense, "@REDIS_CONFIG@", strings.TrimSpace(redisConfig)).Replace(redisInstall), "hiops.redis74.check": redisCheck},
 		defaults: map[string]string{"REDIS_PORT": "6379", "REDIS_HOST": "127.0.0.1"},
 	}}
 }
@@ -56,28 +58,67 @@ func Presets() []FoundationPreset {
 	return out
 }
 
+// Stage missing built-ins before taking the deployment model lock.
+// A concurrent setup may win. Discard only the private, unused files.
+type PresetFiles struct {
+	artifact.Batch
+	ids map[string]string
+}
+
+func (files *PresetFiles) StagePreset(ctx context.Context, code string) error {
+	for _, p := range presets() {
+		if p.Code != code {
+			continue
+		}
+		files.ids = map[string]string{}
+		for name, source := range p.sources {
+			var found bool
+			if err := files.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE environment_id=$1 AND script_name=$2)`, files.Owner.Env, name).Scan(&found); err != nil {
+				return err
+			}
+			if found {
+				continue
+			}
+			f, err := files.Stage(ctx, strings.NewReader(source))
+			if err != nil {
+				return err
+			}
+			files.ids[name] = f.ID
+		}
+		return nil
+	}
+	return ops.BasicInvalid("请选择当前支持的内置软件")
+}
+
 // 只复用同环境完全一致的有效登记。人工撤销、同名异文或执行身份变化均不替换。
-func ensureScript(ctx context.Context, tx *sql.Tx, env, actor string, in ops.OpsScriptMutationRequest) (ops.ScriptRecord, error) {
+func (files *PresetFiles) ensureScript(ctx context.Context, tx *sql.Tx, env, actor string, in ops.ScriptSettings, source string) (ops.ScriptSummary, error) {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM ops_scripts WHERE environment_id=$1 AND script_name=$2`, env, in.Name).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ops.CreateScriptTx(ctx, tx, env, actor, in)
+		f, err := artifact.Publish(ctx, tx, files.Owner, files.ids[in.Name])
+		if err != nil {
+			return ops.ScriptSummary{}, err
+		}
+		if !f.Nonblank || f.SHA256 != agentproto.ScriptContentDigest(source) {
+			return ops.ScriptSummary{}, artifact.ErrIntegrity
+		}
+		return ops.CreateScriptTx(ctx, tx, env, actor, files.Store.Key, scriptread.File{ID: f.ID, Digest: f.SHA256, Scope: env, Size: f.Size}, in)
 	}
 	if err != nil {
-		return ops.ScriptRecord{}, err
+		return ops.ScriptSummary{}, err
 	}
 	row, err := ops.GetScriptTx(ctx, tx, env, id)
 	if err != nil {
 		return row, err
 	}
-	if row.Status != scriptread.Approved || row.Content != in.Content || row.Digest != agentproto.ScriptContentDigest(in.Content) ||
+	if row.Status != scriptread.Approved || row.DigestMismatch || row.Digest != agentproto.ScriptContentDigest(source) ||
 		row.Type != in.Type || row.ExecuteUser != in.ExecuteUser || !maps.Equal(row.ParamRules, in.ParamRules) {
 		return row, ops.BasicInvalid("内置脚本 " + in.Name + " 与现有登记不一致，请先核对脚本")
 	}
 	return row, nil
 }
 
-func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, actor string) (map[string]string, error) {
+func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, actor string, files *PresetFiles) (map[string]string, error) {
 	if s.Preset == "" {
 		return nil, nil
 	}
@@ -91,11 +132,11 @@ func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, ac
 		if err := store.LockScripts(ctx, tx, env, false); err != nil {
 			return nil, err
 		}
-		install, err := ensureScript(ctx, tx, env, actor, p.install)
+		install, err := files.ensureScript(ctx, tx, env, actor, p.install, p.sources[p.install.Name])
 		if err != nil {
 			return nil, err
 		}
-		check, err := ensureScript(ctx, tx, env, actor, p.check)
+		check, err := files.ensureScript(ctx, tx, env, actor, p.check, p.sources[p.check.Name])
 		if err != nil {
 			return nil, err
 		}

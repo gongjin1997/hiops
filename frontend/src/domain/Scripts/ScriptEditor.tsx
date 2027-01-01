@@ -9,12 +9,14 @@ import { isApiError } from '@/lib/request/errors'
 import type { ScriptSummary } from '@/api/schema'
 import type { Choice } from '@/domain/AccountSelect/candidates'
 import { JobAccountField } from '@/domain/AccountSelect/JobAccountField'
-import { scriptCodeLanguage } from './ScriptContent'
-import { useScriptContent, scriptQueries, submitScript } from './registry'
+import type { Progress } from '@/lib/transfer/upload'
+import T from '@/lib/transfer/messages.json'
+import { FileActions, scriptCodeLanguage } from './ScriptContent'
+import { autoPreview, useScriptContent, scriptQueries, submitScript } from './registry'
 import { readRows, rulesForSave, type Row } from './declarations'
 import { Rules } from './Rules'
 import L from './messages.json'
-import { Button, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
+import { Button, FileField, Hint, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
 
 const S = msg.ops.scripts
 type Props = {
@@ -30,8 +32,9 @@ type Props = {
 export function ScriptEditor(props: Props) {
   const { initial, env, close } = props
   const initialRows = initial ? readRows(initial, env) : []
-  const query = useScriptContent(env, initialRows ? initial : undefined)
-  if (initial && (!initialRows || !query.data))
+  const auto = !!initial && autoPreview(initial)
+  const query = useScriptContent(env, initialRows ? initial : undefined, auto)
+  if (initial && (!initialRows || (auto && !query.data)))
     return (
       <FormDrawer
         open
@@ -63,18 +66,18 @@ export function ScriptEditor(props: Props) {
         )}
       </FormDrawer>
     )
-  return <Editor {...props} initialContent={query.data} initialRows={initialRows ?? []} />
+  return <Editor {...props} query={query} initialRows={initialRows ?? []} />
 }
 
 function Editor({
   env,
   initial,
-  initialContent,
+  query,
   latest,
   close,
   onSaved,
   initialRows,
-}: Props & { initialContent?: string; initialRows: Row[] }) {
+}: Props & { query: ReturnType<typeof useScriptContent>; initialRows: Row[] }) {
   const client = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -86,17 +89,21 @@ function Editor({
     initial?.executeUser ? { id: initial.executeUser, name: initial.executeUser } : undefined,
   )
   const [accountInvalid, setAccountInvalid] = useState<string>()
-  const [content, setContent] = useState(
-    initialContent ?? '#!/usr/bin/env bash\nset -euo pipefail\n',
-  )
-  const [original] = useState({ rows, name, desc, type, user: account?.id, content })
+  const [draft, setDraft] = useState<string>()
+  const [file, setFile] = useState<File>()
+  const [transfer, setTransfer] = useState<Progress>()
+  const originalContent = initial ? query.data : '#!/usr/bin/env bash\nset -euo pipefail\n'
+  const content = draft ?? originalContent
+  const [original] = useState({ rows, name, desc, type, user: account?.id })
+  const empty = file ? file.size === 0 : content !== undefined && !content.trim()
   const dirty =
     original.rows !== rows ||
     original.name !== name ||
     original.desc !== desc ||
     original.type !== type ||
     original.user !== account?.id ||
-    original.content !== content
+    !!file ||
+    originalContent !== content
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [conflict, setConflict] = useState(false)
@@ -125,7 +132,7 @@ function Editor({
     setTried(true)
     setError('')
     const paramRules = rulesForSave(rows)
-    if (!paramRules || !name.trim() || !content.trim()) return
+    if (!paramRules || !name.trim() || empty) return
     const controller = new AbortController()
     const { signal } = controller
     pending.current = controller
@@ -138,26 +145,26 @@ function Editor({
           scriptName: name.trim(),
           scriptDesc: desc,
           type: scriptCodeLanguage(type),
-          content,
           executeUser: account?.id ?? '',
           paramRules,
           grade:
             initial?.grade === 'danger' || initial?.grade === 'update' ? initial.grade : 'ordinary',
         },
+        file ??
+          (content !== undefined && (!initial || content !== originalContent)
+            ? new Blob([content])
+            : undefined),
         signal,
+        (value) => {
+          if (!signal.aborted) setTransfer(value)
+        },
       )
       if (signal.aborted || !allowed()) return
-      if (
-        !result ||
-        result.content !== content ||
-        (initial && result.id !== initial.id) ||
-        !readRows(result, env)
-      ) {
+      if (!result || !readRows(result, env)) {
         setError(L.response)
         return
       }
-      const { content: _body, ...summary } = result
-      onSaved?.(summary)
+      onSaved?.(result)
       close()
       void toast.success(S.saved)
       refreshRegistry()
@@ -182,10 +189,13 @@ function Editor({
       }
     } finally {
       pending.current = null
-      if (!signal.aborted) setBusy(false)
+      if (!signal.aborted) {
+        setBusy(false)
+        setTransfer(undefined)
+      }
     }
   }
-  const display = content.replace(/\r\n?/g, '\n')
+  const display = content?.replace(/\r\n?/g, '\n')
   return (
     <FormDrawer
       open
@@ -268,19 +278,69 @@ function Editor({
         <Field
           label={S.content}
           required
-          error={tried && !content.trim() ? msg.common.fieldRequired(S.content) : undefined}
+          error={
+            tried && empty ? (file ? L.emptyFile : msg.common.fieldRequired(S.content)) : undefined
+          }
         >
-          <CodeEditor
-            value={display}
-            onChange={(v) => {
-              if (!busy && v !== display) setContent(v)
-            }}
-            language={scriptCodeLanguage(type)}
-            readOnly={busy}
-            ariaLabel={S.content}
-            minHeight={320}
-            placeholder={msg.common.scriptPlaceholder}
-          />
+          <div className="flex flex-col gap-2">
+            <FileField
+              aria-label={L.choose}
+              disabled={busy}
+              value={file}
+              onChange={(next) => {
+                setFile(next)
+                setError('')
+              }}
+            />
+            {file ? (
+              <Hint>{L.replace}</Hint>
+            ) : display !== undefined ? (
+              <CodeEditor
+                value={display}
+                onChange={(v) => {
+                  if (!busy && v !== display) setDraft(v)
+                }}
+                language={scriptCodeLanguage(type)}
+                readOnly={busy}
+                ariaLabel={S.content}
+                minHeight={320}
+                placeholder={msg.common.scriptPlaceholder}
+              />
+            ) : (
+              initial && (
+                <>
+                  <Hint>{L.keep}</Hint>
+                  <FileActions
+                    env={env}
+                    script={initial}
+                    load={() => void query.refetch()}
+                    disabled={busy || query.isFetching}
+                  />
+                  {query.isFetching && <Hint>{msg.common.loading}</Hint>}
+                  {query.isError && <Notice type="warning">{L.loadError}</Notice>}
+                </>
+              )
+            )}
+            {transfer && !(transfer.phase === 'upload' && transfer.percent === 100) && (
+              <div role="status" className="flex items-center gap-2">
+                <Hint>
+                  {T[transfer.phase]} {transfer.percent}%
+                </Hint>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    pending.current?.abort()
+                    setBusy(false)
+                    setTransfer(undefined)
+                    setError(T.resume)
+                  }}
+                >
+                  {T.cancel}
+                </Button>
+              </div>
+            )}
+          </div>
         </Field>
       </div>
     </FormDrawer>

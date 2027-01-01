@@ -1,4 +1,4 @@
-import type { ScriptRecord } from '@/api/schema'
+import type { ScriptSummary } from '@/api/schema'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { msg } from '@/i18n'
@@ -10,7 +10,7 @@ import L from '../messages.json'
 
 vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
-const install: ScriptRecord = {
+const install: ScriptSummary = {
   id: 'a',
   scriptName: '安装基础库',
   envId: 'lab',
@@ -21,7 +21,7 @@ const install: ScriptRecord = {
   revision: 1,
   status: 'approved',
   statusLabel: '',
-  content: 'setup-database',
+  sizeBytes: 14,
   platformParams: ['HIOPS_HOST', 'HIOPS_PORT', 'HIOPS_PRODUCT'],
   paramRules: {
     HIOPS_HOST: '.+',
@@ -32,13 +32,13 @@ const install: ScriptRecord = {
   },
   grade: 'ordinary',
 }
-const check: ScriptRecord = {
+const check: ScriptSummary = {
   ...install,
   id: 'b',
   scriptName: '验证数据库',
   sha256: 'b'.repeat(64),
   executeUser: 'service',
-  content: 'check-database',
+  sizeBytes: 14,
   paramRules: { DB_PORT: '[0-9]+', DB_JDBC_URL: '.+' },
 }
 const permissions = [
@@ -48,11 +48,7 @@ const permissions = [
   'config.item:read',
   'config.item:write',
 ]
-function page(
-  scripts: Omit<ScriptRecord, 'content'>[] = [install, check],
-  perms = permissions,
-  online = true,
-) {
+function page(scripts: ScriptSummary[] = [install, check], perms = permissions, online = true) {
   return mountEnv({
     page: Component,
     at: 'apps/templates/new',
@@ -190,19 +186,26 @@ it('空环境明确指向脚本仓库，不虚构安装步骤', async () => {
 it.each([true, false])(
   '空环境在原草稿登记脚本后按当前环境核对执行条件，只保存引用，节点在线 %s',
   async (online) => {
-    const items: Omit<ScriptRecord, 'content'>[] = []
+    const items: ScriptSummary[] = []
     const view = page(items, [...permissions, 'ops.script:write'], online)
     view.answer('/ops/accounts/candidates', list([{ id: 'svc', name: 'svc', disabled: false }]))
+    let staged: { sha256: string; sizeBytes: number }
+    view.answer('POST /ops/scripts/uploads', ({ body }: Call) => {
+      staged = { sha256: body.sha256, sizeBytes: Number(body.sizeBytes) }
+      return { id: 'u', chunkBytes: 4194304, ready: true, receivedBytes: body.sizeBytes }
+    })
     view.answer('POST /ops/scripts', ({ body }: Call) => {
-      const { content, ...summary } = {
+      expect(body.uploadId).toBe('u')
+      expect(body.content).toBeUndefined()
+      const summary = {
         ...install,
         ...body,
         id: 'script-' + items.length,
-        sha256: String(items.length + 1).repeat(64),
+        ...staged,
         platformParams: [],
       }
       items.push(summary)
-      return Response.json({ ...summary, content }, { status: 201 })
+      return Response.json(summary, { status: 201 })
     })
     await click(L.start)
     await select(L.kind, L.mq)
@@ -226,11 +229,16 @@ it.each([true, false])(
     )
     await click(L.apply)
     await waitFor(() => expect(screen.queryByText(L.start)).toBeNull())
-    expect(view.writes().map(({ path }) => path)).toEqual(['/ops/scripts', '/ops/scripts'])
+    expect(view.writes().map(({ path }) => path)).toEqual([
+      '/ops/scripts/uploads',
+      '/ops/scripts',
+      '/ops/scripts/uploads',
+      '/ops/scripts',
+    ])
     await waitFor(() => expect(!!screen.queryByText(/2 个步骤缺执行条件/)).toBe(!online))
     await click('保存模板')
     await screen.findByText('名称已被占用')
-    const { parameters, steps } = view.writes()[2].body
+    const { parameters, steps } = view.writes()[4].body
     expect(parameters[0].key).toBe('mq.hosts')
     expect(steps).toMatchObject(
       items.map(({ id, sha256 }) => ({

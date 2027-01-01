@@ -306,12 +306,9 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	scriptBody := "#!/bin/sh\nset -eu\necho b09-ops-change\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
-		{Name: "b09-hotfix-cmd", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
-	}, execUser)
-
+	registered := h.RegisterShell("b09-hotfix-cmd", scriptBody, execUser)
 	ack := h.SubmitCommand("b09", jobsapi.OpsCommandRequest{
-		Name: "B09 应急命令作业", Hosts: []string{nodeName}, ScriptID: ids["b09-hotfix-cmd"], ScriptName: "b09-hotfix-cmd", ScriptDigest: digest,
+		Name: "B09 应急命令作业", Hosts: []string{nodeName}, ScriptID: registered.ID, ScriptName: "b09-hotfix-cmd", ScriptDigest: digest,
 		ScriptType: "shell", ExecuteUser: execUser,
 	})
 	cmdRun := h.WaitJob(ack.ID)

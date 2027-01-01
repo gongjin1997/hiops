@@ -2417,7 +2417,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	u1Cookie := loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s1", "type": "shell", "content": "echo ok",
+		"scriptName": "ss-s1", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u1ID, "echo ok"),
 	}, u1Cookie, 201, nil)
 
 	identityRequest(t, h, "GET", "/api/v1/environments/main/bindings", nil, adminCookie, 404, nil)
@@ -2430,7 +2430,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	u1Cookie = loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, http.StatusNotFound, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s1-revoked", "type": "shell", "content": "echo no",
+		"scriptName": "ss-s1-revoked", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u1ID, "echo no"),
 	}, u1Cookie, http.StatusNotFound, nil)
 
 	// Scenario 2: operate level writes, and removing the member takes everything back.
@@ -2440,10 +2440,10 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}, adminCookie, 200, nil)
 	u2Cookie := loginAs("ss-user2", u2Pass)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s2-v1-custom", "type": "shell", "content": "echo custom-v1",
+		"scriptName": "ss-s2-v1-custom", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u2ID, "echo custom-v1"),
 	}, u2Cookie, 201, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s2-custom", "type": "shell", "content": "echo custom",
+		"scriptName": "ss-s2-custom", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u2ID, "echo custom"),
 	}, u2Cookie, 201, nil)
 
 	var removeResp struct {
@@ -2456,10 +2456,10 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	u2Cookie = loginAs("ss-user2", u2Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u2Cookie, http.StatusNotFound, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s2-v1-revoked", "type": "shell", "content": "echo no",
+		"scriptName": "ss-s2-v1-revoked", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u2ID, "echo no"),
 	}, u2Cookie, http.StatusNotFound, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s2-revoked", "type": "shell", "content": "echo no",
+		"scriptName": "ss-s2-revoked", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u2ID, "echo no"),
 	}, u2Cookie, http.StatusNotFound, nil)
 
 	// Scenario 3 (Z7): Grant operate level via /members -> legacy operator endpoints allow and iam_memberships reflects operator/operate.
@@ -2473,7 +2473,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}
 	u3Cookie := loginAs("ss-user3", u3Pass)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
-		"scriptName": "ss-s3-member-operate", "type": "shell", "content": "echo ok",
+		"scriptName": "ss-s3-member-operate", "type": "shell", "uploadId": testkit.ScriptUpload(t, db, "main", u3ID, "echo ok"),
 	}, u3Cookie, 201, nil)
 
 	// Scenario 4: initial-admin, env creator, platform admin revocation via PATCH /accounts/{id}, and AdminInitAccount.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"regexp"
 	"time"
 
@@ -119,9 +120,25 @@ func (s Store) Discard(ctx context.Context, o Owner, id string) error {
 	return err
 }
 
-// PublishBatch makes every staged member of a product version visible in the
-// caller's transaction. Missing, stale and duplicate IDs abort the whole import.
-func PublishBatch(ctx context.Context, tx *sql.Tx, o Owner, ids []string) error {
+// Batch tracks an import across validation and publication. Staging
+// happens outside the business transaction. Defer Discard before opening
+// that transaction so even a failed commit cannot strand private files.
+type Batch struct {
+	Store Store
+	Owner Owner
+	ids   []string
+}
+
+func (b *Batch) Stage(ctx context.Context, src io.Reader) (File, error) {
+	f, err := b.Store.Stage(ctx, b.Owner, src)
+	if err == nil {
+		b.ids = append(b.ids, f.ID)
+	}
+	return f, err
+}
+
+func (b *Batch) Publish(ctx context.Context, tx *sql.Tx) error {
+	o, ids := b.Owner, b.ids
 	if len(ids) == 0 {
 		return nil
 	}
@@ -137,10 +154,15 @@ func PublishBatch(ctx context.Context, tx *sql.Tx, o Owner, ids []string) error 
 	return err
 }
 
-func (s Store) DiscardBatch(ctx context.Context, o Owner, ids []string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM artifact_files WHERE scope=$1 AND owner_id=$2 AND purpose=$3
- AND published_at IS NULL AND id=ANY($4)`, o.Env, o.Actor, o.Purpose, store.TextList(ids))
-	return err
+func (b *Batch) Discard(ctx context.Context) {
+	if len(b.ids) == 0 {
+		return
+	}
+	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	o := b.Owner
+	_, _ = b.Store.DB.ExecContext(clean, `DELETE FROM artifact_files WHERE scope=$1 AND owner_id=$2 AND purpose=$3
+ AND published_at IS NULL AND id=ANY($4)`, o.Env, o.Actor, o.Purpose, store.TextList(b.ids))
 }
 
 // Sweep abandons idle sessions and releases unreachable database blocks. A

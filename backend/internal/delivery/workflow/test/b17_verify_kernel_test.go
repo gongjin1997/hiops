@@ -19,6 +19,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -315,8 +316,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('elsewhere','other',$1,$2)`, otherDigest, otherValues)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
 	const body = "echo ok"
-	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,param_rules,script_status) VALUES
- ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, body, agentproto.ScriptContentDigest(body))
+	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,param_rules,script_status) VALUES
+ ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, testkit.ScriptFile(t, env, h.EnvID, body), agentproto.ScriptContentDigest(body))
 	input := func(env, name, kind, target string) json.RawMessage {
 		t.Helper()
 		raw, err := json.Marshal(map[string]any{"envId": env, "projectId": "checks", "product": "sample", "targetKind": "host", "serviceName": "api", "versionId": "v-health", "version": "v1", "paramSnapshotId": "frozen", "check": map[string]any{"name": name, "kind": kind, "execution": "node", "target": target}})
@@ -384,15 +385,15 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		t.Errorf("expected check action with declared values only: %v", args)
 	}
 	// 另一个账号登记同名同内容的脚本。环境名称不能猜，版本的原绑定仍能精确选中。
-	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,registry_revision)
- SELECT environment_id,'another',script_name,type,'runner',content,sha256,'approved',2 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
+	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,script_status,registry_revision)
+ SELECT environment_id,'another',script_name,type,'runner',file_id,sha256,'approved',2 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
 	req.AttemptNo++
 	result, err = check.Dispatch(ctx, req)
 	if err != nil || !result.Done || result.Status != execution.StatusFailed || !strings.Contains(result.Message, "同名") {
 		t.Fatalf("accepted ambiguous check: %+v %v", result, err)
 	}
-	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,sha256)
- SELECT 'check','v-health','health','api',sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID)
+	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,file_id,sha256)
+ SELECT 'check','v-health','health','api',$2,sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID, testkit.ScriptFile(t, env, "", body))
 	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,execute_user,reused_existing)
  SELECT $1,version_id,script_name,sha256,'health','',true FROM delivery_version_scripts WHERE id='check'`, h.EnvID)
 	verify := func(product, service, envID string, ok bool) {

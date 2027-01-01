@@ -2708,13 +2708,13 @@ export interface OpsCommandRequest {
 }
 
 export interface OpsScriptMutationRequest {
-  content: string;
   executeUser?: string;
   grade?: "ordinary" | "danger" | "update";
   paramRules?: Record<string, string>;
   scriptDesc?: string;
   scriptName: string;
   type: "shell" | "python";
+  uploadId: string;
 }
 
 export interface OpsScriptPrecheckRequest {
@@ -2728,7 +2728,6 @@ export interface OpsScriptRevokeRequest {
 }
 
 export interface OpsScriptUpdateRequest {
-  content: string;
   executeUser?: string;
   grade?: "ordinary" | "danger" | "update";
   paramRules?: Record<string, string>;
@@ -2736,6 +2735,7 @@ export interface OpsScriptUpdateRequest {
   scriptDesc?: string;
   scriptName: string;
   type: "shell" | "python";
+  uploadId?: string;
 }
 
 export interface OutdatedService {
@@ -3855,36 +3855,6 @@ export interface ScriptPrecheckResult {
   sha256?: string;
 }
 
-export interface ScriptRecord {
-  approvedAt?: string;
-  approvedBy?: string;
-  approvedSha256?: string;
-  content: string;
-  createdAt?: string;
-  createdBy?: string;
-  digestMismatch?: boolean;
-  envId: string;
-  executeUser?: string;
-  grade: string;
-  id: string;
-  optionalParams?: string[];
-  paramRules?: Record<string, string>;
-  platformParams?: string[];
-  revision: number;
-  revokeComment?: string;
-  revokedAt?: string;
-  revokedBy?: string;
-  scriptDesc: string;
-  scriptName: string;
-  sha256: string;
-  status: string;
-  statusLabel: string;
-  type: string;
-  updatedAt?: string;
-  updatedBy?: string;
-  warning?: string;
-}
-
 export interface ScriptSummary {
   approvedAt?: string;
   approvedBy?: string;
@@ -3906,6 +3876,7 @@ export interface ScriptSummary {
   scriptDesc: string;
   scriptName: string;
   sha256: string;
+  sizeBytes: number;
   status: string;
   statusLabel: string;
   type: string;
@@ -5619,12 +5590,24 @@ export interface APIPaths {
   "/environments/{environment}/ops/scripts/precheck": {
     post: { operationId: "postEnvironmentsEnvironmentOpsScriptsPrecheck"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/ops/scripts/uploads": {
+    post: { operationId: "postEnvironmentsEnvironmentOpsScriptsUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/scripts/uploads/{upload}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentOpsScriptsUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/scripts/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putEnvironmentsEnvironmentOpsScriptsUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/ops/scripts/{scriptId}": {
     get: { operationId: "getEnvironmentsEnvironmentOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke": {
     post: { operationId: "postEnvironmentsEnvironmentOpsScriptsScriptIdActionsRevoke"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/scripts/{scriptId}/content": {
+    get: { operationId: "getEnvironmentsEnvironmentOpsScriptsScriptIdContent"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/scripts/{scriptId}/node-status": {
     get: { operationId: "listOpsScriptNodeStatus"; scope: "environment"; error: ErrorEnvelope };

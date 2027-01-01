@@ -30,9 +30,9 @@ type refFixture struct {
 // command and a check that use it.
 func refSeed(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,script_status,registry_revision,sha256) VALUES
-     ('main','script-demo','demo','approved',7,repeat('a',64)),('main','same-digest','twin','approved',7,repeat('a',64));
-    INSERT INTO deploy_templates(environment_id,id,current_version) SELECT 'main', 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
+	statusSQL(t, db, `INSERT INTO ops_scripts(environment_id,id,script_name,script_status,registry_revision,file_id,sha256) VALUES
+     ('main','script-demo','demo','approved',7,$1,encode(sha256('demo'::bytea),'hex')),('main','same-digest','twin','approved',7,$1,encode(sha256('demo'::bytea),'hex'))`, testkit.ScriptFile(t, db, "main", "demo"))
+	statusSQL(t, db, `INSERT INTO deploy_templates(environment_id,id,current_version) SELECT 'main', 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
     INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
       SELECT 'main', 'tpl-'||lpad(i::text,3,'0'),'r','v2',true,CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,'[{"key":"PRIVATE_MARK"}]',
        '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"type":"script","config":{"scriptId":"script-demo"}}]',now(),now()

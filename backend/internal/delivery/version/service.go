@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
@@ -118,7 +117,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer prodRoot.Close()
 	var rawManifest []byte
 	if file != "" {
-		rawManifest, err = readKitText(ctx, prodRoot, file, false)
+		rawManifest, err = readKitText(ctx, prodRoot, file)
 	} else {
 		if req.RequireSignature || len(parsedKey) > 0 {
 			return ProductVersion{}, httpx.Rejection("校验签名需要已签名的 manifest-v2.json 或具体的清单文件路径")
@@ -142,27 +141,25 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if exists {
 		return ProductVersion{}, errVersionExists
 	}
-	storage := artifact.Store{DB: s.DB, Key: s.CredentialKey}
-	owner := artifact.Owner{Actor: actorID, Purpose: "product-version"}
-	ids := make([]string, len(manifest.Artifactory))
-	defer func() {
-		if len(ids) > 0 {
-			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_ = storage.DiscardBatch(clean, owner, ids)
-		}
-	}()
-	versionFiles, err := manifest.stageFiles(ctx, prodRoot, storage, owner)
-	for _, f := range versionFiles {
-		ids = append(ids, f.FileID)
+	batch := &artifact.Batch{Store: artifact.Store{DB: s.DB, Key: s.CredentialKey}, Owner: artifact.Owner{Actor: actorID, Purpose: "product-version"}}
+	defer batch.Discard(ctx)
+	if err := manifest.stageScripts(ctx, prodRoot, batch); err != nil {
+		return ProductVersion{}, err
 	}
+	declared := len(manifest.Scripts)
+	versionFiles, err := manifest.stageFiles(ctx, prodRoot, batch)
 	if err != nil {
 		return ProductVersion{}, err
 	}
-	if err := s.stageArtifacts(ctx, prodRoot, storage, owner, &manifest, ids); err != nil {
+	if err := s.stageArtifacts(ctx, prodRoot, batch, &manifest); err != nil {
 		return ProductVersion{}, err
 	}
 
+	if len(manifest.Scripts) > declared {
+		if err := manifest.stageScripts(ctx, prodRoot, batch); err != nil {
+			return ProductVersion{}, err
+		}
+	}
 	verID := store.UID()
 	connectionsJSON, _ := json.Marshal(manifest.Connections)
 	if len(manifest.Connections) == 0 {
@@ -189,10 +186,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 		return ProductVersion{}, err
 	}
-	if err := artifact.PublishBatch(ctx, tx, owner, ids); err != nil {
+	if err := batch.Publish(ctx, tx); err != nil {
 		return ProductVersion{}, err
 	}
-	if err := manifest.insertRows(ctx, tx, verID, ids, versionFiles); err != nil {
+	if err := manifest.insertRows(ctx, tx, verID, versionFiles); err != nil {
 		return ProductVersion{}, err
 	}
 	imported, err := loadVersion(ctx, tx, verID)
@@ -214,13 +211,12 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if err := tx.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
-	ids = nil
 	return imported, nil
 }
 
 // Each non-empty manifest section is one COPY on the publishing transaction.
 // Text and JSON travel as text, so the driver never encodes them as bytea.
-func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID string, ids []string, files []VersionFile) error {
+func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID string, files []VersionFile) error {
 	if err := store.CopyRows(ctx, tx, "delivery_version_services", []string{
 		"id", "version_id", "service_name", "app", "tier", "depends_on", "deploy_mode", "template_ref", "template_doc",
 		"artifact_refs", "default_replicas", "default_spec", "deploy_timeout_seconds", "failure_policy", "checks",
@@ -251,16 +247,16 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID strin
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_scripts", []string{
-		"id", "version_id", "script_name", "service_name", "action", "script_type", "script_path", "content", "sha256", "params",
+		"id", "version_id", "script_name", "service_name", "action", "script_type", "script_path", "file_id", "sha256", "params", "referenced_params",
 	}, m.Scripts, func(_ int, sc ScriptEntry) ([]any, error) {
-		return []any{store.UID(), versionID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params)}, nil
+		return []any{store.UID(), versionID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.FileID, sc.SHA256, store.TextList(sc.Params), store.TextList(sc.referenced)}, nil
 	}); err != nil {
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
 		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "file_id",
-	}, m.Artifactory, func(i int, a ArtifactEntry) ([]any, error) {
-		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, ids[i]}, nil
+	}, m.Artifactory, func(_ int, a ArtifactEntry) ([]any, error) {
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.fileID}, nil
 	}); err != nil {
 		return err
 	}

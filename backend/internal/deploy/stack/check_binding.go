@@ -216,8 +216,8 @@ func (b *OpsBinding) commandBinding(ctx context.Context, tx *sql.Tx, members []s
 		// 多条命令可以引用同一个脚本。按固定顺序锁定，每个脚本只核对一次正文，正文不出库。
 		query := `SELECT coalesce(jsonb_object_agg(id,registration),'{}') FROM (
   SELECT id,jsonb_build_array(script_status,registry_revision,type,sha256,
-    encode(sha256(convert_to(content,'UTF8')),'hex'),execute_user,param_rules) AS registration
-  FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2::text[]) ORDER BY id`
+    file_digest,execute_user,param_rules) AS registration
+  FROM ops_script_sources WHERE environment_id=$1 AND id=ANY($2::text[]) ORDER BY id`
 		if lock {
 			query += " FOR SHARE"
 		}

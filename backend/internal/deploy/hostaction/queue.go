@@ -102,7 +102,7 @@ func Dispatch(ctx context.Context, db *sql.DB, kind string, r execution.Dispatch
 	if err != nil || !matchesVersion(source, input, p) || authorize(ctx, tx, p) != nil {
 		return fail, nil
 	}
-	if _, err = registration(ctx, tx, &p, false); err != nil {
+	if _, err = registration(ctx, tx, &p, nil); err != nil {
 		return fail, nil
 	}
 	targets, err := resolve(ctx, tx, &p, []string{r.TargetKey}, false)
@@ -161,7 +161,7 @@ func Claim(ctx context.Context, tx *sql.Tx, key, env, node, host, id, job, fp st
 	if err != nil || p.Env != env || p.Actor != actor || p.Step != step || fp != b.fingerprint(p) || !matchesVersion(source, input, p) || authorize(ctx, tx, p) != nil {
 		return no, false
 	}
-	re, err := registration(ctx, tx, &p, false)
+	re, err := registration(ctx, tx, &p, nil)
 	if err != nil {
 		return no, false
 	}

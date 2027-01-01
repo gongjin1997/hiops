@@ -16,9 +16,9 @@ const versions = `
 
 const available = `i.live AND c.live AND NOT EXISTS (
  SELECT 1 FROM (VALUES (i.steps->0->'config',f.install_binding),(c.steps->0->'config',f.check_binding)) b(cfg,rev)
- WHERE NOT EXISTS (SELECT 1 FROM ops_scripts s WHERE s.environment_id=f.environment_id
+ WHERE NOT EXISTS (SELECT 1 FROM ops_script_sources s WHERE s.environment_id=f.environment_id
      AND s.id=b.cfg->>'scriptId' AND s.registry_revision=b.rev AND s.script_status='approved'
-     AND s.sha256=b.cfg->>'scriptDigest' AND s.sha256=encode(sha256(convert_to(s.content,'UTF8')),'hex'))
+     AND s.sha256=b.cfg->>'scriptDigest' AND s.sha256=s.file_digest)
     OR NOT EXISTS (SELECT 1 FROM ops_execution_accounts u WHERE u.environment_id=f.environment_id
      AND u.username=b.cfg->>'execUser' AND u.deleted_at IS NULL))`
 

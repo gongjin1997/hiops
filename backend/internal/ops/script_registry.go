@@ -16,15 +16,10 @@ import (
 	"hiops/internal/store"
 )
 
-const MaxScriptBytes = 64 << 10
-
-type ScriptRecord struct {
-	ScriptSummary
-	Content string `json:"content"`
-}
-
 // ScriptSummary is sufficient for selection and parameter mapping.
 type ScriptSummary struct {
+	SizeBytes      int64             `json:"sizeBytes"`
+	Source         scriptread.File   `json:"-"`
 	ID             string            `json:"id"`
 	EnvID          string            `json:"envId"`
 	Name           string            `json:"scriptName"`
@@ -53,12 +48,12 @@ type ScriptSummary struct {
 	UpdatedAt      string            `json:"updatedAt,omitempty"`
 }
 
-// OpsScriptMutationRequest holds editable registration fields.
-type OpsScriptMutationRequest struct {
-	Name        string            `json:"scriptName" label:"脚本名称" desc:"1 至 32 位中文、字母、数字或 . _ -" required:"true" minLength:"1" maxLength:"32"`
-	Description string            `json:"scriptDesc" label:"脚本说明" desc:"脚本用途与备注说明"`
-	Type        string            `json:"type" label:"脚本类型" desc:"脚本解释器类型，支持 shell 或 python" required:"true" enum:"shell,python"`
-	Content     string            `json:"content" label:"脚本内容" desc:"脚本文本内容，非空且不超过 64 KiB" required:"true" minLength:"1" maxLength:"65536"`
+// ScriptSettings holds editable registration fields.
+type ScriptSettings struct {
+	Name        string `json:"scriptName" label:"脚本名称" desc:"1 至 32 位中文、字母、数字或 . _ -" required:"true" minLength:"1" maxLength:"32"`
+	Description string `json:"scriptDesc" label:"脚本说明" desc:"脚本用途与备注说明"`
+	Type        string `json:"type" label:"脚本类型" desc:"脚本解释器类型，支持 shell 或 python" required:"true" enum:"shell,python"`
+
 	ExecuteUser string            `json:"executeUser" label:"默认执行账号" desc:"可选的默认系统执行账号名" maxLength:"32"`
 	Grade       string            `json:"grade" label:"脚本等级" desc:"脚本风险等级，留空默认为 ordinary" enum:"ordinary,danger,update"`
 	ParamRules  map[string]string `json:"paramRules" label:"参数校验规则" desc:"参数名到正则表达式的校验规则映射，最多 64 项"`
@@ -102,7 +97,7 @@ func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID stri
 }
 
 // Normalize validates the same script definition for product and library inputs.
-func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
+func (in *ScriptSettings) Normalize() *httpx.FieldErrors {
 	var fe httpx.FieldErrors
 	in.Name = strings.TrimSpace(in.Name)
 	if !dictName.MatchString(in.Name) {
@@ -111,9 +106,6 @@ func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	in.Type = agentproto.CanonicalScriptType(in.Type)
 	if in.Type != "shell" && in.Type != "python" {
 		fe.Add("type", "脚本类型仅支持 shell 或 python")
-	}
-	if strings.TrimSpace(in.Content) == "" || len(in.Content) > MaxScriptBytes || strings.ContainsRune(in.Content, '\x00') {
-		fe.Add("content", "脚本内容不能为空且不超过 64KB")
 	}
 	in.ExecuteUser = strings.TrimSpace(in.ExecuteUser)
 	if in.ExecuteUser != "" && (!basicIdentity.MatchString(in.ExecuteUser) || len(in.ExecuteUser) > 32) {
@@ -146,31 +138,29 @@ func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	return &fe
 }
 
-func (rec *ScriptSummary) scan(envID string, scan func(dest ...any) error, content *string) error {
+func (rec *ScriptSummary) scan(envID string, scan func(dest ...any) error) error {
 	rec.EnvID = envID
 	var rawRules []byte
 	var storedDigest string
 	var approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
 	dest := []any{
-		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Digest, &storedDigest,
+		&rec.Source.ID, &rec.Source.Scope, &rec.SizeBytes, &rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Digest, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rec.Status,
 		&rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.RevokeComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
 	}
-	if content != nil {
-		dest = append(dest, content)
-	}
 	if err := scan(dest...); err != nil {
 		return err
 	}
+	rec.Source.Digest, rec.Source.Size = rec.Digest, rec.SizeBytes
 	rec.StatusLabel = scriptread.StatusLabel(rec.Status)
 	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
 	if rec.Status == scriptread.Approved {
 		rec.ApprovedDigest = storedDigest
-		if storedDigest == "" || storedDigest != rec.Digest {
-			rec.DigestMismatch = true
-			rec.Warning = "内容与登记时不一致"
-		}
+	}
+	if storedDigest == "" || storedDigest != rec.Digest {
+		rec.DigestMismatch = true
+		rec.Warning = "内容与登记时不一致"
 	}
 	rec.ParamRules = map[string]string{}
 	if len(rawRules) > 0 {
@@ -200,46 +190,38 @@ func (rec *ScriptSummary) scan(envID string, scan func(dest ...any) error, conte
 	return nil
 }
 
-// Compute the actual digest in PostgreSQL, including for revoked scripts,
-// without transferring every script body to the server for the directory.
-const scriptSummaryColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
- coalesce(type,'shell'), encode(sha256(convert_to(coalesce(content,''),'UTF8')),'hex'), coalesce(sha256,''), coalesce(execute_user,''),
+const scriptSummaryColumns = `file_id,file_scope,size_bytes,id, coalesce(script_name,''), coalesce(script_desc,''),
+ coalesce(type,'shell'), CASE WHEN text_nonblank THEN file_digest ELSE '' END, coalesce(sha256,''), coalesce(execute_user,''),
  coalesce(grade,'ordinary'), coalesce(param_rules,'{}'::jsonb),
  script_status, approved_by, approved_at,
  revoked_by, revoked_at, revoke_comment, registry_revision,
  coalesce(created_by,''), created_date, coalesce(last_updated_by,''), last_updated_date`
 
-const scriptSelectColumns = scriptSummaryColumns + `,coalesce(content,'')`
-
 func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptSummary, error) {
 	return store.Rows(ctx, tx, func(rows *sql.Rows, rec *ScriptSummary) error {
-		return rec.scan(envID, rows.Scan, nil)
-	}, `SELECT `+scriptSummaryColumns+` FROM ops_scripts
+		return rec.scan(envID, rows.Scan)
+	}, `SELECT `+scriptSummaryColumns+` FROM ops_script_sources
  WHERE environment_id=$1 AND ($2='' OR strpos(lower(script_name),lower($2))>0 OR strpos(lower(script_desc),lower($2))>0)
  AND ($3='' OR script_status=$3)
  ORDER BY created_date DESC NULLS LAST, id`, envID, strings.TrimSpace(q), strings.ToLower(strings.TrimSpace(status)))
 }
 
-func GetScriptTx(ctx context.Context, tx *sql.Tx, envID, id string) (ScriptRecord, error) {
-	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE environment_id=$1 AND id=$2`, envID, id)
-	return scriptRow(envID, row)
-}
-
-func scriptRow(envID string, row *sql.Row) (ScriptRecord, error) {
-	var rec ScriptRecord
-	err := rec.scan(envID, row.Scan, &rec.Content)
+func GetScriptTx(ctx context.Context, tx *sql.Tx, envID, id string) (ScriptSummary, error) {
+	row := tx.QueryRowContext(ctx, `SELECT `+scriptSummaryColumns+` FROM ops_script_sources WHERE environment_id=$1 AND id=$2`, envID, id)
+	var rec ScriptSummary
+	err := rec.scan(envID, row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ScriptRecord{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
+		return ScriptSummary{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
 	}
 	return rec, err
 }
 
 // CreateScriptTx registers a script from a product version.
-func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
+func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor, key string, file scriptread.File, in ScriptSettings) (ScriptSummary, error) {
 	if fe := in.Normalize(); fe.Any() {
-		return ScriptRecord{}, BasicInvalid(fe.Error())
+		return ScriptSummary{}, BasicInvalid(fe.Error())
 	}
-	return saveScriptTx(ctx, tx, envID, "", actor, OpsScriptUpdateRequest{OpsScriptMutationRequest: in})
+	return saveScriptTx(ctx, tx, envID, "", actor, key, file, OpsScriptUpdateRequest{ScriptSettings: in})
 }
 
 // The lock serializes edits with product registrations. Read the specific
@@ -266,30 +248,45 @@ func lockScriptRevision(ctx context.Context, tx *sql.Tx, env, id string, revisio
 }
 
 // saveScriptTx registers normalized input on both create and update.
-func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptUpdateRequest) (ScriptRecord, error) {
-	if err := CheckBasicScriptRules(ctx, tx, envID, in.Content); err != nil {
-		return ScriptRecord{}, err
+func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, key string, file scriptread.File, in OpsScriptUpdateRequest) (ScriptSummary, error) {
+	// A metadata-only edit keeps the exact immutable source. The revision is
+	// checked again under the write lock after the streaming risk check.
+	if file.ID == "" {
+		if id == "" {
+			return ScriptSummary{}, BasicInvalid("请先上传脚本文件")
+		}
+		current, err := GetScriptTx(ctx, tx, envID, id)
+		if err != nil {
+			return ScriptSummary{}, err
+		}
+		if current.Revision != in.Revision || current.DigestMismatch {
+			return ScriptSummary{}, &httpx.ReleaseError{Status: 409, Message: "脚本登记已变化，请刷新后重新核对"}
+		}
+		file = current.Source
+	}
+	if err := CheckBasicScriptRules(ctx, tx, envID, key, file); err != nil {
+		return ScriptSummary{}, err
 	}
 	if _, err := lockScriptRevision(ctx, tx, envID, id, in.Revision); err != nil {
-		return ScriptRecord{}, err
+		return ScriptSummary{}, err
 	}
 	var duplicate bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE environment_id=$1 AND script_name=$2 AND id<>$3)`, envID, in.Name, id).Scan(&duplicate); err != nil {
-		return ScriptRecord{}, err
+		return ScriptSummary{}, err
 	}
 	if duplicate {
-		return ScriptRecord{}, BasicInvalid("脚本名称已存在: " + in.Name)
+		return ScriptSummary{}, BasicInvalid("脚本名称已存在: " + in.Name)
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
-		return ScriptRecord{}, err
+		return ScriptSummary{}, err
 	}
 
 	const create = `INSERT INTO ops_scripts
- (environment_id,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::text,now(),$13::text,now(),$13::text,now())`
+ (environment_id,id,script_name,script_desc,type,file_id,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date,platform_file)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::text,now(),$13::text,now(),$13::text,now(),$14)`
 	const update = `UPDATE ops_scripts
- SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
+ SET script_name=$3, script_desc=$4, type=$5,file_id=$6,platform_file=$14,sha256=$7, execute_user=$8,
      param_rules=$9::jsonb, grade=$10, script_status=$11, registry_revision=$12,
      approved_by=$13::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
      last_updated_by=$13::text, last_updated_date=now()
@@ -297,30 +294,37 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	statement := update
 	if id == "" {
 		id, statement = store.UID(), create
+	} else if _, err := tx.ExecContext(ctx, `UPDATE artifact_files SET retired_at=now()
+      WHERE id=(SELECT file_id FROM ops_scripts WHERE environment_id=$1 AND id=$2 AND NOT platform_file) AND scope=$1 AND id<>$3
+      AND NOT EXISTS(SELECT 1 FROM ops_scripts s WHERE s.environment_id=$1 AND s.id<>$2 AND s.file_id=artifact_files.id)`, envID, id, file.ID); err != nil {
+		return ScriptSummary{}, err
 	}
 	rules, _ := json.Marshal(in.ParamRules)
-	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, envID, id, in.Name, in.Description, in.Type, in.Content,
-		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, scriptread.Approved, rev, actor)
-	return scriptRow(envID, row)
+	if err := store.RequireOne(tx.ExecContext(ctx, statement, envID, id, in.Name, in.Description, in.Type, file.ID, file.Digest, in.ExecuteUser, string(rules), in.Grade, scriptread.Approved, rev, actor, file.Scope == "")); err != nil {
+		return ScriptSummary{}, err
+	}
+	return GetScriptTx(ctx, tx, envID, id)
 }
 
-func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptRevokeRequest) (ScriptRecord, error) {
+func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptRevokeRequest) (ScriptSummary, error) {
 	status, err := lockScriptRevision(ctx, tx, envID, id, in.Revision)
 	if err != nil {
-		return ScriptRecord{}, err
+		return ScriptSummary{}, err
 	}
 	if status != scriptread.Approved {
-		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + scriptread.StatusLabel(status) + "）")
+		return ScriptSummary{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + scriptread.StatusLabel(status) + "）")
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
 	if err != nil {
-		return ScriptRecord{}, err
+		return ScriptSummary{}, err
 	}
-	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE ops_scripts
  SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
      registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
- WHERE environment_id=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, scriptread.Revoked, actor, strings.TrimSpace(in.Comment), rev)
-	return scriptRow(envID, row)
+ WHERE environment_id=$1 AND id=$2`, envID, id, scriptread.Revoked, actor, strings.TrimSpace(in.Comment), rev)); err != nil {
+		return ScriptSummary{}, err
+	}
+	return GetScriptTx(ctx, tx, envID, id)
 }
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
@@ -330,9 +334,9 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
+	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'),file_digest,size_bytes,text_nonblank,
  coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,''),registry_revision
- FROM ops_scripts
+ FROM ops_script_sources
  WHERE environment_id=$1 ORDER BY id`, envID)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
@@ -342,16 +346,17 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 	approvedDigests := map[string]bool{}
 	rawRevoked := make([]string, 0)
 	for rows.Next() {
-		var id, name, kind, content, storedDigest, execUser, status string
-		var revision int64
+		var id, name, kind, digest, storedDigest, execUser, status string
+		var revision, size int64
+		var nonblank bool
 		var rawRules []byte
-		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status, &revision); err != nil {
+		if err := rows.Scan(&id, &name, &kind, &digest, &size, &nonblank, &storedDigest, &execUser, &rawRules, &status, &revision); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
 		if status == scriptread.Revoked {
 			d := strings.ToLower(strings.TrimSpace(storedDigest))
-			if d == "" && content != "" {
-				d = agentproto.ScriptContentDigest(content)
+			if d == "" {
+				d = digest
 			}
 			if len(d) == 64 {
 				rawRevoked = append(rawRevoked, d)
@@ -360,10 +365,9 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		// Only explicitly approved scripts whose current content SHA-256 matches the
 		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
-		if status != scriptread.Approved || id == "" || revision < 1 || strings.TrimSpace(content) == "" {
+		if status != scriptread.Approved || id == "" || revision < 1 || !nonblank {
 			continue
 		}
-		digest := agentproto.ScriptContentDigest(content)
 		if !strings.EqualFold(strings.TrimSpace(storedDigest), digest) {
 			continue
 		}
@@ -385,7 +389,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 			ExecuteUser:    execUser,
 			ScriptType:     st,
 			Digest:         digest,
-			Content:        content,
+			SizeBytes:      size,
 			Parameters:     paramRules,
 		})
 	}

@@ -75,10 +75,10 @@ func setup(t *testing.T) *fixture {
 	seed(t, f.db, `
     UPDATE env_environments SET name='Main',environment_class='development';
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
-        SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
-    INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
-        VALUES ('main','script-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
-    INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
+        SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;`)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,execute_user,param_rules,registry_revision)
+        VALUES ('main','script-demo','demo','shell',$1,encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7)`, testkit.ScriptFile(t, f.db, "main", "SYNTHETIC"))
+	seed(t, f.db, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
         SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)

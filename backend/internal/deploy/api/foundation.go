@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"hiops/internal/artifact"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/foundation"
@@ -62,6 +63,25 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx := r.Context()
+	var files foundation.PresetFiles
+	if in.Preset != "" {
+		decision, err := iam.Evaluate(ctx, scope.db, iam.AuthzRequest{SubjectID: scope.actor.ID, EnvID: scope.env, Permission: perm.PermOpsScriptWrite, ScopeType: perm.ScopeEnvironment})
+		if err != nil {
+			httpx.ReadError(w, r, err)
+			return
+		}
+		if !decision.Allowed {
+			httpx.Fail(w, 403, "当前账号没有所需的脚本仓库权限")
+			return
+		}
+		files.Store = artifact.Store{DB: s.DB, Key: s.CredentialKey}
+		files.Owner = artifact.Owner{Env: scope.env, Actor: scope.actor.ID, Purpose: "foundation-preset"}
+		defer files.Discard(ctx)
+		if err := files.StagePreset(ctx, in.Preset); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+	}
 	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
 	if tx == nil {
 		return
@@ -75,7 +95,7 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, 403, "当前账号没有所需的脚本仓库权限")
 		return
 	}
-	b, err := foundation.Prepare(ctx, tx, scope.env, scope.actor.ID, in)
+	b, err := foundation.Prepare(ctx, tx, scope.env, scope.actor.ID, in, &files)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

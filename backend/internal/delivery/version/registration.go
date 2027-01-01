@@ -54,6 +54,7 @@ func registrationComment(raw string) (string, error) {
 }
 
 type registrationTarget struct {
+	key     string
 	env     string
 	request RegisterVersionScriptsRequest
 }
@@ -70,11 +71,11 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 	if err != nil {
 		return registrationTarget{}, err
 	}
-	return registrationTarget{env: env, request: req}, nil
+	return registrationTarget{env: env, request: req, key: s.CredentialKey}, nil
 }
 
 // The two registration actions need only the identity of a version.
-// Load script content and parameters only when working with the script library.
+// Load script file references and parameters only when working with the script library.
 func readRegistrationVersion(ctx context.Context, tx *sql.Tx, id string, lock bool) (ProductVersion, error) {
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows

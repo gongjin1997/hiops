@@ -102,10 +102,10 @@ func TestFoundationRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	path := configURL(h) + "/foundations"
 	user := softwareAccount(t, h)
-	script := func(name, content string) ops.ScriptRecord {
-		var row ops.ScriptRecord
+	script := func(name, content string) ops.ScriptSummary {
+		var row ops.ScriptSummary
 		h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{
-			"scriptName": name, "type": "shell", "content": content, "executeUser": user,
+			"scriptName": name, "type": "shell", "uploadId": h.UploadScript(content), "executeUser": user,
 			"paramRules": map[string]string{"SERVICE_PORT_BASE": "[0-9]{4,5}"},
 		}, 201, &row)
 		return row
@@ -266,9 +266,9 @@ func verifyLocalSoftware(t *testing.T, h *sampleproduct.ClusterHarness, stack, p
 }
 
 // CI uses a real node and a small deterministic pair of scripts, with no Docker socket on the node.
-func saveSoftwareScript(h *sampleproduct.ClusterHarness, name, body string, rules map[string]string) ops.ScriptRecord {
-	var row ops.ScriptRecord
-	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{"scriptName": name, "content": body, "type": "shell", "paramRules": rules}, 201, &row)
+func saveSoftwareScript(h *sampleproduct.ClusterHarness, name, body string, rules map[string]string) ops.ScriptSummary {
+	var row ops.ScriptSummary
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", stepMap{"scriptName": name, "uploadId": h.UploadScript(body), "type": "shell", "paramRules": rules}, 201, &row)
 	return row
 }
 

@@ -73,8 +73,8 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m
 	}
 	digest := strings.ToLower(in.Digest)
 	if in.Content != "" {
-		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
-			return errors.New("脚本内容不能为空或超过 64 KiB，且不能包含空字符")
+		if strings.TrimSpace(in.Content) == "" || strings.ContainsRune(in.Content, 0) {
+			return errors.New("脚本内容不能为空或包含空字符")
 		}
 		sum := agentproto.ScriptContentDigest(in.Content)
 		if digest != "" && digest != sum {
@@ -113,8 +113,11 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m
 		if in.Content == "" || conflict {
 			return errors.New("请提供本服务的脚本内容或已声明的安装脚本摘要，并避免使用模板自动生成的脚本名")
 		}
-		m.Scripts = append(m.Scripts, ScriptEntry{Name: name, Service: svc.Name, Type: typ, Action: action, Path: "art-" + svc.TemplateRef + "#" + st.Key, SHA256: digest, Content: in.Content})
+		m.Scripts = append(m.Scripts, ScriptEntry{Name: name, Service: svc.Name, Type: typ, Action: action, Path: "art-" + svc.TemplateRef + "#" + st.Key, SHA256: digest, inline: in.Content})
 		sc = &m.Scripts[len(m.Scripts)-1]
+		probe := newScriptParams(m.Parameters)
+		_, _ = probe.Write([]byte(sc.inline))
+		sc.referenced = probe.used(typ)
 	}
 	kind := agentproto.CanonicalScriptType(sc.Type)
 	if typ != "" && kind != typ {
@@ -142,7 +145,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m
 		return "", ""
 	}
 	for _, k := range slices.Sorted(maps.Keys(visible)) {
-		if _, ok := rules[k]; !ok || visible[k].IsSensitive() || !ScriptReferencesParam(kind, sc.Content, k) {
+		if _, ok := rules[k]; !ok || visible[k].IsSensitive() || !sc.uses(k) {
 			continue
 		}
 		if _, ok := params[k]; !ok {
@@ -177,7 +180,7 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m
 			if scriptread.IsPlatformParam(k) {
 				continue
 			}
-			if _, mapped := params[k]; !mapped && !ScriptReferencesParam(kind, sc.Content, k) {
+			if _, mapped := params[k]; !mapped && !sc.uses(k) {
 				continue
 			}
 			keys = append(keys, k)

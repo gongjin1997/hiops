@@ -172,18 +172,21 @@ func TestVersionAtomicVisibilityPostgres(t *testing.T) {
 	seedVisibleVersions(t, h)
 	admin := versionClient{h: h}
 	env := h.EnvID
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
- VALUES ('n06-platform','platform','check','bin/test','sample-platform',repeat('a',64));
- UPDATE delivery_product_versions SET upgrade_from=ARRAY['v3'] WHERE id='platform'`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,file_id,sha256)
+ SELECT 'n06-platform','platform','check','bin/test',id,sha256 FROM artifact_files WHERE id=$1`, testkit.ScriptFile(t, h.DB, "", "sample-platform"))
+	execVersionFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from=ARRAY['v3'] WHERE id='platform'`)
+	incoming := testkit.ScriptFile(t, h.DB, "", "sample-incoming")
 	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
- VALUES('incoming','sample','v3','sample');
- INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
- VALUES('n06-incoming','incoming','check','bin/test','sample-incoming',repeat('b',64))`); err != nil {
+ VALUES('incoming','sample','v3','sample')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,file_id,sha256)
+ SELECT 'n06-incoming','incoming','check','bin/test',id,sha256 FROM artifact_files WHERE id=$1`, incoming); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{n06System, n06List(env)} {
@@ -299,8 +302,8 @@ func TestVersionManifestShapePostgres(t *testing.T) {
 func TestVersionTextListsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name) VALUES('svc','platform','api');
-    INSERT INTO delivery_version_scripts(id,version_id,script_name,sha256) VALUES('script','platform','start','digest')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name) VALUES('svc','platform','api')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,file_id,sha256) SELECT 'script','platform','start',id,sha256 FROM artifact_files WHERE id=$1`, testkit.ScriptFile(t, h.DB, "", "sample"))
 	for _, column := range []string{
 		"delivery_product_versions SET upgrade_from",
 		"delivery_version_services SET depends_on",
@@ -341,7 +344,7 @@ func TestPlanVersionBatchPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, httpx.Actor{ID: "initial-admin", Username: "tester"}, false, nil)
+		batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, "", httpx.Actor{ID: "initial-admin", Username: "tester"}, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,11 +391,11 @@ func TestVersionScriptChangeBaselinePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	admin := versionClient{h: h}
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,manifest_sha256) VALUES ('same','sample','v5','sample','fixture');
- INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
- SELECT 'diff-'||id,id,CASE WHEN id='other' THEN 'different' ELSE 'check' END,'bin/test',CASE WHEN id='same' THEN 'sample-platform' ELSE 'sample-'||id END,
- CASE WHEN id='local' THEN repeat('a',64) ELSE repeat('b',64) END
- FROM delivery_product_versions WHERE id IN ('local','other','platform','same')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,manifest_sha256) VALUES ('same','sample','v5','sample','fixture')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,file_id,sha256)
+ SELECT 'diff-'||v.id,v.id,CASE WHEN v.id='other' THEN 'different' ELSE 'check' END,'bin/test',f.id,f.sha256
+ FROM delivery_product_versions v JOIN artifact_files f ON f.id=CASE WHEN v.id='local' THEN $1::text ELSE $2 END
+ WHERE v.id IN ('local','other','platform','same')`, testkit.ScriptFile(t, h.DB, "", "sample-local"), testkit.ScriptFile(t, h.DB, "", "sample-platform"))
 	for _, tc := range []struct {
 		label   string
 		changed bool

@@ -28,6 +28,7 @@ func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
 	httpx.HandleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/heartbeat", s.heartbeatBasicOperation)
 	httpx.HandleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
 	httpx.HandleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
+	httpx.HandleAgentRoute(m, "GET", agentproto.ScriptRegistryFilePrefix+"{digest}", s.scriptRegistryFile)
 	httpx.HandleAgentRoute(m, "POST", agentproto.ScriptRegistryKeyPath, s.claimSignedScriptRegistryKey)
 	httpx.HandleAgentRoute(m, "POST", agentproto.ScriptRegistryAckPath, s.ackSignedScriptRegistry)
 }

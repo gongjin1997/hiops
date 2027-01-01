@@ -417,11 +417,11 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 		"#!/bin/sh\nset -eu\nprintf 'HOST=%%s\\nBUILD_TAG=%%s\\nENABLED=%%s\\n' \"$HIOPS_HOST\" \"$BUILD_TAG\" \"$ENABLED\" > %q/\"$HIOPS_HOST\".out\n",
 		scriptOutDir,
 	)
-	var wfScript ops.ScriptRecord
+	var wfScript ops.ScriptSummary
 	h.API(http.MethodPost, envBase+"/ops/scripts", doc{
 		"scriptName":  "w04-wf-script",
 		"type":        "shell",
-		"content":     wfScriptBody,
+		"uploadId":    h.UploadScript(wfScriptBody),
 		"executeUser": execUser,
 		"paramRules": map[string]string{
 			"HIOPS_HOST": "^[A-Za-z0-9._-]+$",
@@ -643,10 +643,10 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}
-		var created ops.ScriptRecord
-		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{
-			Name: fmt.Sprintf("w04-fileop-%d-%s", i, st["type"]), Type: "shell", Content: compiled, ExecuteUser: execUser,
-		}, http.StatusCreated, &created)
+		var created ops.ScriptSummary
+		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{UploadID: h.UploadScript(compiled), ScriptSettings: ops.ScriptSettings{
+			Name: fmt.Sprintf("w04-fileop-%d-%s", i, st["type"]), Type: "shell", ExecuteUser: execUser,
+		}}, http.StatusCreated, &created)
 		fileDigests = append(fileDigests, created.Digest)
 	}
 	waitForDualAgentSync(t, db, h.EnvID, node1, node2, fileDigests)
@@ -734,7 +734,7 @@ WHERE o.run_id=$1 AND o.requester='execution-kernel' AND t.status='success' AND 
 	allAcctSteps := append(append([]doc{}, idempotentAcctSteps...), secretAcctSteps...)
 
 	var acctDigests []string
-	var secretScriptRecords []ops.ScriptRecord
+	var secretScriptRecords []ops.ScriptSummary
 	for i, st := range allAcctSteps {
 		rawCfg, _ := json.Marshal(st["config"])
 		var m contract.Document
@@ -747,10 +747,10 @@ WHERE o.run_id=$1 AND o.requester='execution-kernel' AND t.status='success' AND 
 		if m["password"] != nil {
 			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
 		}
-		var created ops.ScriptRecord
-		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{
-			Name: fmt.Sprintf("w04-acct-%d-%s", i, st["type"]), Type: "shell", Content: compiled, ExecuteUser: execUser, ParamRules: rules,
-		}, http.StatusCreated, &created)
+		var created ops.ScriptSummary
+		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{UploadID: h.UploadScript(compiled), ScriptSettings: ops.ScriptSettings{
+			Name: fmt.Sprintf("w04-acct-%d-%s", i, st["type"]), Type: "shell", ExecuteUser: execUser, ParamRules: rules,
+		}}, http.StatusCreated, &created)
 		acctDigests = append(acctDigests, created.Digest)
 		if i >= len(idempotentAcctSteps) {
 			secretScriptRecords = append(secretScriptRecords, created)

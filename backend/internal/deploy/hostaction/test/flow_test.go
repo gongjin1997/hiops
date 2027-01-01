@@ -161,9 +161,9 @@ func (f *fixture) register(list []doc) {
 		if m["password"] != nil {
 			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
 		}
-		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{Name: fmt.Sprintf("act-%d", i), Type: "shell", Content: script, ExecuteUser: "runner", ParamRules: rules}, nil, 201)
-		var created ops.ScriptRecord
-		if json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Status != "approved" || created.Digest != digest || strings.Contains(created.Content, secret) {
+		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{UploadID: testkit.ScriptUpload(f.t, f.db, "main", "initial-admin", script), ScriptSettings: ops.ScriptSettings{Name: fmt.Sprintf("act-%d", i), Type: "shell", ExecuteUser: "runner", ParamRules: rules}}, nil, 201)
+		var created ops.ScriptSummary
+		if json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Status != "approved" || created.Digest != digest || strings.Contains(w.Body.String(), secret) || strings.Contains(script, secret) {
 			f.t.Fatal("registration mismatch")
 		}
 	}

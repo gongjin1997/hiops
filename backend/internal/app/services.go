@@ -57,6 +57,7 @@ func (s *Server) EnvironmentService() *environment.Service {
 
 func (s *Server) StackOpsService() *stackops.Service {
 	return &stackops.Service{
+		CredentialKey:          s.options.Delivery.CredentialKey,
 		DB:                     s.DB,
 		Routes:                 s.Routes,
 		ProjectAuth:            s.IAM.Project,

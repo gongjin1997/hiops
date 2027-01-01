@@ -45,10 +45,10 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 	doc.Operation("GET /environments/{environment}/ops/scripts")
 	doc.Operation("GET /environments/{environment}/ops/scripts/candidates")
-	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
+	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "uploadId")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}")
 	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}/node-status")
-	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptUpdateRequest", true, "scriptName", "type", "content", "revision")
+	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptUpdateRequest", true, "scriptName", "type", "revision")
 	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", true, "revision")
 	props := doc.Request("POST /environments/{environment}/ops/scripts/precheck", "OpsScriptPrecheckRequest", true, "scriptId", "targetHosts")
 	if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
@@ -87,7 +87,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		{http.MethodPost, revoke, `{"comment":"reload"}`, 422},
 		{http.MethodPost, revoke, `{"revision":1,"revision":2}`, 422},
 		{http.MethodPost, revoke, `{"revision":-1}`, 422},
-		{http.MethodPut, base + "/script-1", `{"scriptName":"demo","type":"shell","content":"echo ok"}`, 422},
+		{http.MethodPut, base + "/script-1", `{"scriptName":"demo","type":"shell","uploadId":"abc"}`, 422},
 		{http.MethodPost, revoke, `{"comment":null}`, 422},
 		{http.MethodPost, revoke, `{"comment":"first","comment":"second"}`, 422},
 		{http.MethodPost, revoke, `{"reason":"other"}`, 422},
@@ -95,8 +95,8 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		{http.MethodPost, base, `{"unknown":"field"}`, 400},
 		{http.MethodPut, base + "/script-1", `{} true`, 400},
 		{http.MethodPost, base + "/precheck", `{} {}`, 400},
-		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","content":"echo ok","paramRules":{"LANG":".*"}}`, 422},
-		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","content":"echo ok","paramRules":{"arg":"a"," arg ":"b"}}`, 422},
+		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","uploadId":"abc","paramRules":{"LANG":".*"}}`, 422},
+		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","uploadId":"abc","paramRules":{"arg":"a"," arg ":"b"}}`, 422},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -114,14 +114,14 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		{http.MethodPost, "/api/v1/environments/env-synth/ops/scripts"},
 		{http.MethodPut, "/api/v1/environments/env-synth/ops/scripts/script-1"},
 	} {
-		payload, _ := json.Marshal(ops.OpsScriptMutationRequest{
-			Name:        "bad name with spaces!",
-			Type:        "ruby",
-			Content:     "",
+		payload, _ := json.Marshal(ops.OpsScriptMutationRequest{UploadID: "", ScriptSettings: ops.ScriptSettings{
+			Name: "bad name with spaces!",
+			Type: "ruby",
+
 			ExecuteUser: "bad user!",
 			Grade:       "invalid-grade",
 			ParamRules:  map[string]string{"1bad": "[unclosed"},
-		})
+		}})
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -147,7 +147,11 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		for _, f := range env.Error.Details.Fields {
 			got = append(got, f.Field)
 		}
-		for _, want := range []string{"scriptName", "type", "content", "executeUser", "grade", "paramRules"} {
+		required := "uploadId"
+		if tc.method == http.MethodPut {
+			required = "revision"
+		}
+		for _, want := range []string{"scriptName", "type", required, "executeUser", "grade", "paramRules"} {
 			if !slices.Contains(got, want) {
 				t.Fatalf("%s %s missing field error %q in %v", tc.method, tc.path, want, got)
 			}

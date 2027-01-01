@@ -245,10 +245,10 @@ func scriptRegistry(ctx context.Context, tx *sql.Tx, env string, cfg contract.St
 	query := `SELECT coalesce(jsonb_object_agg(id,to_jsonb(r)-'id'),'{}') FROM (
  SELECT id,script_status AS status,execute_user AS "user",param_rules AS rules,
         script_name AS name,type AS kind,lower(sha256) AS digest,registry_revision AS revision
- FROM ops_scripts WHERE environment_id=$1 AND id=ANY($2::text[])`
+ FROM ops_script_sources WHERE environment_id=$1 AND id=ANY($2::text[])`
 	if checking {
-		query += ` AND script_status='approved' AND registry_revision>0 AND content ~ '[^[:space:]]'
- AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex') ORDER BY id FOR SHARE`
+		query += ` AND script_status='approved' AND registry_revision>0 AND text_nonblank
+ AND lower(sha256)=file_digest ORDER BY id FOR SHARE`
 	}
 	var data []byte
 	if err := tx.QueryRowContext(ctx, query+") r", env, pq.Array(ids)).Scan(&data); err != nil {

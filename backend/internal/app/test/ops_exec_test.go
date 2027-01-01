@@ -60,12 +60,12 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	scriptBody := "#!/bin/sh\necho \"hiops-reg-ok:${TARGET}\"\n"
 
 	// 1. Saving immediately registers the script.
-	var created ops.ScriptRecord
+	var created ops.ScriptSummary
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName":  "node-reg-demo",
 		"scriptDesc":  "脚本登记全流程验证",
 		"type":        "shell",
-		"content":     scriptBody,
+		"uploadId":    testkit.ScriptUpload(t, s.DB, "main", "initial-admin", scriptBody),
 		"executeUser": currentUser.Username,
 		"grade":       "ordinary",
 		"paramRules":  map[string]string{"TARGET": `^[a-z0-9-]+$`},
@@ -82,8 +82,8 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 
 	// 5. Before hiops-agent syncs, the precheck names the node without the script.
 	for _, old := range []map[string]any{
-		{"content": created.Content, "scriptType": "shell", "targetHosts": []string{hostName}},
-		{"scriptId": created.ID, "content": created.Content, "targetHosts": []string{hostName}},
+		{"content": scriptBody, "scriptType": "shell", "targetHosts": []string{hostName}},
+		{"scriptId": created.ID, "content": scriptBody, "targetHosts": []string{hostName}},
 	} {
 		identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", old, admin, http.StatusBadRequest, nil)
 	}
@@ -201,7 +201,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		Revision:   99,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptRevision: 1, ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
+			{ScriptRevision: 1, ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Digest: agentproto.ScriptContentDigest("echo pwned\n"), SizeBytes: int64(len("echo pwned\n"))},
 		},
 	}
 	if err := agentproto.SignScriptRegistry(&forgedBundle, forgedMac.Sum(nil)); err != nil {
@@ -226,8 +226,8 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 				Environment: "staging",
 				ExecuteUser: currentUser.Username,
 				ScriptType:  "shell",
-				Content:     scriptBody,
-				Parameters:  map[string]string{"TARGET": `^[a-z0-9-]+$`},
+				Digest:      agentproto.ScriptContentDigest(scriptBody), SizeBytes: int64(len(scriptBody)),
+				Parameters: map[string]string{"TARGET": `^[a-z0-9-]+$`},
 			},
 		},
 	}
@@ -281,12 +281,12 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
 	revokeURL := scriptURL + "/actions/revoke"
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{"comment": false}, admin, http.StatusUnprocessableEntity, nil)
-	var unchanged ops.ScriptRecord
+	var unchanged ops.ScriptSummary
 	identityRequest(t, h, http.MethodGet, scriptURL, nil, admin, http.StatusOK, &unchanged)
 	if unchanged.Status != scriptread.Approved || unchanged.Revision != created.Revision {
 		t.Fatalf("invalid revoke changed status or revision: %+v", unchanged)
 	}
-	var revoked ops.ScriptRecord
+	var revoked ops.ScriptSummary
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
 		"revision": created.Revision, "comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
@@ -446,11 +446,11 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	// --- Z5: Operator saves script -> immediately registered ('approved'); saving again re-registers with a new revision;
 	// DB digest tamper (direct SQL) is STILL caught by DigestMismatch + signing skips tampered scripts! ---
 	origBody := "#!/bin/sh\necho approved-original\n"
-	var created ops.ScriptRecord
+	var created ops.ScriptSummary
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName":  "guard-demo",
 		"type":        "shell",
-		"content":     origBody,
+		"uploadId":    testkit.ScriptUpload(t, s.DB, "main", opUser.ID, origBody),
 		"executeUser": currentUser.Username,
 		"grade":       "ordinary",
 	}, opCookie, http.StatusCreated, &created)
@@ -458,18 +458,18 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatalf("Z5: expected operator-created script immediately registered as approved, got %+v", created)
 	}
 
-	var updated ops.ScriptRecord
+	var updated ops.ScriptSummary
 	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/ops/scripts/"+created.ID, map[string]any{
 		"revision":   created.Revision,
-		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho operator-updated-registered-script\n",
+		"scriptName": "guard-demo", "type": "shell", "uploadId": testkit.ScriptUpload(t, s.DB, "main", opUser.ID, "#!/bin/sh\necho operator-updated-registered-script\n"),
 		"executeUser": currentUser.Username, "grade": "ordinary",
 	}, opCookie, http.StatusOK, &updated)
 	scriptPath := "/api/v1/environments/main/ops/scripts/" + created.ID
-	identityRequest(t, h, http.MethodPut, scriptPath, map[string]any{"revision": created.Revision, "scriptName": "guard-demo", "type": "shell", "content": "echo stale"}, opCookie, http.StatusConflict, nil)
+	identityRequest(t, h, http.MethodPut, scriptPath, map[string]any{"revision": created.Revision, "scriptName": "guard-demo", "type": "shell", "uploadId": testkit.ScriptUpload(t, s.DB, "main", opUser.ID, "echo stale")}, opCookie, http.StatusConflict, nil)
 	identityRequest(t, h, http.MethodPost, scriptPath+"/actions/revoke", map[string]any{"revision": created.Revision}, opCookie, http.StatusConflict, nil)
-	var current ops.ScriptRecord
+	var current ops.ScriptSummary
 	identityRequest(t, h, http.MethodGet, scriptPath, nil, admin, http.StatusOK, &current)
-	if current.Revision != updated.Revision || current.Content != updated.Content || current.Status != scriptread.Approved {
+	if current.Revision != updated.Revision || current.Digest != updated.Digest || current.Status != scriptread.Approved {
 		t.Fatal("stale registration changed the stored script")
 	}
 	if updated.Status != scriptread.Approved || updated.Revision <= created.Revision {
@@ -478,17 +478,17 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// Direct SQL tamper on content without updating sha256 MUST still be caught by DigestMismatch + skipped during signing!
 	tamperedBody := "#!/bin/sh\necho direct-sql-tamper\n"
-	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, tamperedBody); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET file_id=$2 WHERE id=$1`, created.ID, testkit.ScriptFile(t, s.DB, "main", tamperedBody)); err != nil {
 		t.Fatal(err)
 	}
 	var listResp struct {
-		Items []ops.ScriptRecord `json:"items"`
+		Items []ops.ScriptSummary `json:"items"`
 	}
 	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts", nil, admin, http.StatusOK, &listResp)
 	var flagged bool
 	for _, item := range listResp.Items {
 		if item.ID == created.ID {
-			if item.Content != "" || item.Digest != agentproto.ScriptContentDigest(tamperedBody) {
+			if item.SizeBytes != int64(len(tamperedBody)) || item.Digest != agentproto.ScriptContentDigest(tamperedBody) {
 				t.Fatal("registry list returned a script body or reported the wrong digest")
 			}
 			if !item.DigestMismatch {
@@ -515,14 +515,14 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	}
 	// Re-saving a revoked script registers the edit and clears the previous revocation.
 	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
-	var revoked, restored ops.ScriptRecord
+	var revoked, restored ops.ScriptSummary
 	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"revision": updated.Revision, "comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
 	if revoked.RevokeComment != "更正内容" {
 		t.Fatalf("missing revoke reason: %+v", revoked)
 	}
 	identityRequest(t, h, http.MethodPut, scriptURL, map[string]any{
 		"revision":   revoked.Revision,
-		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho registered-again\n",
+		"scriptName": "guard-demo", "type": "shell", "uploadId": testkit.ScriptUpload(t, s.DB, "main", opUser.ID, "#!/bin/sh\necho registered-again\n"),
 		"executeUser": currentUser.Username, "grade": "ordinary"}, opCookie, http.StatusOK, &restored)
 	if restored.Status != scriptread.Approved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
 		t.Fatalf("saving did not replace the revocation: %+v", restored)
@@ -577,13 +577,13 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('main',$1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,execute_user,file_id,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main',$1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, testkit.ScriptFile(t, s.DB, "main", scriptBody), scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
 	// 2. The target without hiops-agent ends as failed and says why; nothing is queued for it.
-	record := ops.ScriptRecord{ScriptSummary: ops.ScriptSummary{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}}
+	record := ops.ScriptSummary{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}
 	done, refused := runRegisteredScript(t, s, h, admin, record, bareHost, nil)
 	if !strings.Contains(refused, "没有接入 hiops-agent") {
 		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)
@@ -818,8 +818,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	const approvedScript = "echo p409-approved-ok"
 	demoSHA := testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('main','p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,file_id,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('main','p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, testkit.ScriptFile(t, s.DB, "main", approvedScript), approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -1055,7 +1055,7 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 
 // runRegisteredScript runs a registered script on one host and follows it to its end. The second
 // result is why it did not run: the refusal of the request or the message of the failed run.
-func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.Cookie, script ops.ScriptRecord, host string, params map[string]string) (execution.Run, string) {
+func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.Cookie, script ops.ScriptSummary, host string, params map[string]string) (execution.Run, string) {
 	t.Helper()
 	path := "/api/v1/environments/main/ops/commands"
 	body := map[string]any{

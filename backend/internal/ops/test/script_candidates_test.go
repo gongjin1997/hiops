@@ -222,7 +222,7 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 			"scriptName": name,
 			"scriptDesc": desc,
 			"type":       "shell",
-			"content":    body,
+			"uploadId":   testkit.ScriptUpload(t, db, eid, "initial-admin", body),
 		}, []*http.Cookie{adminSess}, nil)
 		if r.Code != http.StatusCreated {
 			t.Fatalf("seed script %s on %s failed: %d %s", name, eid, r.Code, r.Body.String())
@@ -240,9 +240,9 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	insertScript := func(env, id, name, desc, typ, content, sha, status string, createdAt *time.Time) {
 		t.Helper()
 		q := `INSERT INTO ops_scripts
-(environment_id,id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+(environment_id,id, script_name, script_desc, type, file_id, sha256, execute_user, param_rules, grade, script_status, created_date)
 VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::jsonb,'ordinary',$7,$8)`
-		if _, err := db.ExecContext(ctx, q, id, name, desc, typ, content, sha, status, createdAt, env); err != nil {
+		if _, err := db.ExecContext(ctx, q, id, name, desc, typ, testkit.ScriptFile(t, db, env, content), sha, status, createdAt, env); err != nil {
 			t.Fatalf("insert script %s (%s): %v", id, name, err)
 		}
 	}
@@ -386,8 +386,12 @@ VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 
 	// D. GET /ops/scripts/{scriptId} and GET /ops/scripts still work with no route clash!
 	detailRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/sc-01", nil, []*http.Cookie{userASess}, nil)
-	if detailRec.Code != http.StatusOK || !strings.Contains(detailRec.Body.String(), "SECRET_BODY_MARKER_9911") {
+	if detailRec.Code != http.StatusOK || strings.Contains(detailRec.Body.String(), "SECRET_BODY_MARKER_9911") || !strings.Contains(detailRec.Body.String(), `"sizeBytes"`) {
 		t.Fatalf("GET /ops/scripts/sc-01 broken: HTTP %d %s", detailRec.Code, detailRec.Body.String())
+	}
+	file := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/sc-01/content?revision=1", nil, []*http.Cookie{userASess}, nil)
+	if file.Code != http.StatusOK || file.Body.String() != bodyA {
+		t.Fatalf("GET script file HTTP %d, bytes %d", file.Code, file.Body.Len())
 	}
 	listRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts", nil, []*http.Cookie{userASess}, nil)
 	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), `"content"`) ||
@@ -507,12 +511,13 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	body := "#!/bin/sh\necho ok\n"
 	digest := sha256Hex(body)
 	t1 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	fileID := testkit.ScriptFile(t, db, "main", body)
 	insert := func(id, name, desc string) {
 		t.Helper()
 		q := `INSERT INTO ops_scripts
-(environment_id,id, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+(environment_id,id, script_name, script_desc, type, file_id, sha256, execute_user, param_rules, grade, script_status, created_date)
  VALUES ('main',$1,$2,$3,'shell',$4,$5,'opsuser','{}'::jsonb,'ordinary','approved',$6)`
-		if _, err := db.ExecContext(ctx, q, id, name, desc, body, digest, t1); err != nil {
+		if _, err := db.ExecContext(ctx, q, id, name, desc, fileID, digest, t1); err != nil {
 			t.Fatalf("insert %s (%q): %v", id, name, err)
 		}
 	}

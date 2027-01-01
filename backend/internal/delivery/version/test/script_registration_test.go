@@ -453,10 +453,10 @@ func TestImportIndependentOfEnvironmentsPostgres(t *testing.T) {
 	if _, err := h.Server.Versions.ImportManifestV2(t.Context(), req, uid, "script-writer", "user"); err == nil {
 		t.Fatal("an operator published a platform version")
 	}
-	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER VIEW ops_script_sources RENAME TO temporarily_unavailable`)
 	var pv version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", req, 201, &pv)
-	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER VIEW temporarily_unavailable RENAME TO ops_script_sources`)
 	assertNoRegistration(t, h, pv)
 	registrationAPI(t, operator.h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", nil, 200, nil)
 	assertRegistration(t, h, pv, "")
@@ -504,9 +504,9 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			t.Fatal("missing write left registration or success audit")
 		}
 	})
-	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER VIEW ops_script_sources RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
-	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER VIEW temporarily_unavailable RENAME TO ops_script_sources`)
 	assertNoRegistration(t, h, pv)
 	registrationAPI(t, h, "POST", n06Scripts(other.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, &other, pv, "sample-runner")
@@ -522,15 +522,17 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 	if len(first.Items) != 4 {
 		t.Fatal("need four live bindings")
 	}
-	execVersionFixture(t, h.DB, `CREATE TABLE registration_fixture AS SELECT * FROM ops_scripts`)
+	const fields = `environment_id,id,script_name,script_desc,type,file_id,platform_file,script_status,grade,created_date,created_by,
+ last_updated_by,last_updated_date,sha256,execute_user,param_rules,approved_by,approved_at,revoked_by,revoked_at,revoke_comment,registry_revision`
+	execVersionFixture(t, h.DB, `CREATE TABLE registration_fixture AS SELECT `+fields+` FROM ops_scripts`)
 	for i, tc := range []struct{ name, statement string }{
 		{"deleted", `DELETE FROM ops_scripts WHERE id=$1`},
 		{"revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`},
-		{"changed", `UPDATE ops_scripts SET content='private-marker' WHERE id=$1`},
+		{"changed", `UPDATE ops_scripts SET file_id=(SELECT file_id FROM registration_fixture WHERE id<>$1 AND sha256<>ops_scripts.sha256 LIMIT 1) WHERE id=$1`},
 		{"boundRuleChange", `UPDATE ops_scripts SET param_rules='{}' WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer execVersionFixture(t, h.DB, `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts SELECT * FROM registration_fixture`)
+			defer execVersionFixture(t, h.DB, `DELETE FROM ops_scripts WHERE id IN (SELECT id FROM registration_fixture) OR id='other-script'; INSERT INTO ops_scripts (`+fields+`) SELECT * FROM registration_fixture`)
 			execVersionFixture(t, h.DB, tc.statement, first.Items[i].OpsScriptID)
 			before := registrationSnapshot(t, h)
 			var view registeredView
@@ -546,8 +548,8 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 	}
 	t.Run("independentAccount", func(t *testing.T) {
 		id := first.Items[0].OpsScriptID
-		execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
- SELECT environment_id,'other-script','different',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE environment_id=$1 AND id=$2`, h.EnvID, id)
+		execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,platform_file,sha256,execute_user,param_rules,script_status,registry_revision)
+ SELECT environment_id,'other-script','different',type,file_id,platform_file,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE environment_id=$1 AND id=$2`, h.EnvID, id)
 		before := registrationSnapshot(t, h)
 		var view registeredView
 		registrationAPI(t, h, "POST", path+"/register", map[string]string{}, 200, &view)
@@ -565,10 +567,10 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 			t.Fatal("explicit account did not reuse its registration")
 		}
 	})
-	execVersionFixture(t, h.DB, `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	execVersionFixture(t, h.DB, `ALTER VIEW ops_script_sources RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "GET", path, nil, 500, nil)
 	registrationAPI(t, h, "POST", path+"/register", nil, 500, nil)
-	execVersionFixture(t, h.DB, `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	execVersionFixture(t, h.DB, `ALTER VIEW temporarily_unavailable RENAME TO ops_script_sources`)
 }
 
 func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
@@ -585,8 +587,8 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 	if len(view.Items) != 4 || view.Items[3].OpsScriptName == "" || len([]rune(view.Items[3].ScriptName)) < 44 {
 		t.Fatal("long original name not preserved")
 	}
-	execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,script_status)
-  VALUES($1,'reserved',$2,'shell','private-marker','revoked')`, h.EnvID, view.Items[3].OpsScriptName)
+	execVersionFixture(t, h.DB, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,script_status)
+  VALUES($1,'reserved',$2,'shell',$3,'revoked')`, h.EnvID, view.Items[3].OpsScriptName, testkit.ScriptFile(t, h.DB, h.EnvID, "private-marker"))
 	before := registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {
@@ -873,8 +875,8 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 		if i == 2 {
 			content = "echo next"
 		}
-		execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,content,sha256)
-  VALUES($1,$1,'install',$2,$3)`, v, content, agentproto.ScriptContentDigest(content))
+		execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,file_id,sha256)
+  VALUES($1,$1,'install',$2,$3)`, v, testkit.ScriptFile(t, h.DB, "", content), agentproto.ScriptContentDigest(content))
 	}
 	run := func(verify bool) error {
 		t.Helper()
@@ -884,7 +886,7 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 		}
 		defer tx.Rollback()
 		hosts := map[version.ServiceKey]bool{{VersionID: "platform"}: true, {VersionID: "local"}: true, {VersionID: "other"}: true}
-		batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, httpx.Actor{ID: "initial-admin", Username: "tester"}, true, hosts)
+		batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, "", httpx.Actor{ID: "initial-admin", Username: "tester"}, true, hosts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -942,7 +944,7 @@ func TestPlanSourceVersionLocksPostgres(t *testing.T) {
 	if new(version.PlanRegistration).CheckSources(ctx, "sample", refs) == nil {
 		t.Fatal("source check before registration lock")
 	}
-	batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, httpx.Actor{ID: "initial-admin", Username: "tester"}, false, nil)
+	batch, err := version.LockPlanVersions(ctx, tx, h.EnvID, "", httpx.Actor{ID: "initial-admin", Username: "tester"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

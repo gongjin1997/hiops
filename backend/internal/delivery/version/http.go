@@ -271,7 +271,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	versions, err := s.readVersions(r.Context(), []string{id}, readDetail)
+	versions, err := s.readVersions(r.Context(), []string{id}, readRequired)
 	if versionFailure(w, err) {
 		return
 	}

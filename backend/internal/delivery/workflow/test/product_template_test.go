@@ -38,7 +38,7 @@ func prepareDatabaseAddress(t *testing.T, h *sampleproduct.ClusterHarness) {
 	type obj = map[string]any
 	script := func(name, cmd string) obj {
 		t.Helper()
-		var reg ops.ScriptRecord
+		var reg ops.ScriptSummary
 		h.API("POST", env+"/ops/scripts", obj{
 			"scriptName": name, "executeUser": who.Username, "type": "shell",
 			"content":    fmt.Sprintf("set -eu\npath=%q\n%s\n", file, cmd),

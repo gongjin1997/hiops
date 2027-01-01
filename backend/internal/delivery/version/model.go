@@ -67,18 +67,22 @@ func (p FailurePolicySpec) StepPolicy() execution.StepPolicy {
 
 // ScriptEntry describes a script shipped in Manifest v2 with its SHA-256 digest.
 type ScriptEntry struct {
-	Name    string   `json:"name"`
-	Service string   `json:"service"`
-	Action  string   `json:"action,omitempty"` // prepare 只由版本模板的准备步骤生成。
-	Type    string   `json:"type"`             // "shell", "sh", "python", "sql"
-	Path    string   `json:"path"`
-	Content string   `json:"-"`
-	SHA256  string   `json:"sha256"`
-	Params  []string `json:"params,omitempty"`
+	Name       string `json:"name"`
+	Service    string `json:"service"`
+	Action     string `json:"action,omitempty"` // prepare 只由版本模板的准备步骤生成。
+	Type       string `json:"type"`             // "shell", "sh", "python", "sql"
+	Path       string `json:"path"`
+	FileID     string `json:"-"`
+	SizeBytes  int64  `json:"-"`
+	referenced []string
+	inline     string
+	SHA256     string   `json:"sha256"`
+	Params     []string `json:"params,omitempty"`
 }
 
 // ArtifactEntry describes one artifact in the product manifest.
 type ArtifactEntry struct {
+	fileID         string
 	ID             string `json:"id"`
 	Type           string `json:"type"`
 	Name           string `json:"name"`

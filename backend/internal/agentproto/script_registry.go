@@ -14,27 +14,26 @@ import (
 )
 
 const (
-	// ScriptRegistryVersion identifies the v2 signed registry protocol using
-	// per-node random 32-byte signing keys (encrypted at rest by platform
-	// CredentialKey). Legacy v1 bundles derived from nodes.token_hash are
-	// permanently rejected.
-	ScriptRegistryVersion  = "2"
-	ScriptRegistryHeader   = "X-HiOPS-Script-Registry"
-	ScriptKeyVersionHeader = "X-HiOPS-Script-Key-Version"
-	ScriptKeyPendingHeader = "X-HiOPS-Script-Key-Pending"
-	ScriptRegistryPath     = OperationPrefix + "scripts"
-	ScriptRegistryAckPath  = OperationPrefix + "scripts/ack"
-	ScriptRegistryKeyPath  = OperationPrefix + "scripts/key"
-	ScriptSigningKeyBytes  = 32
-	MaxSignedScripts       = 512
-	MaxScriptParams        = 64
-	MaxScriptValueBytes    = 2048
-	MaxRevokedDigests      = 2048
+	// The signed directory pins the digest and exact size of each separate
+	// script. Nodes verify all cached bytes before acknowledging a revision.
+	ScriptRegistryVersion    = "3"
+	ScriptRegistryFilePrefix = OperationPrefix + "scripts/files/"
+	ScriptRegistryHeader     = "X-HiOPS-Script-Registry"
+	ScriptKeyVersionHeader   = "X-HiOPS-Script-Key-Version"
+	ScriptKeyPendingHeader   = "X-HiOPS-Script-Key-Pending"
+	ScriptRegistryPath       = OperationPrefix + "scripts"
+	ScriptRegistryAckPath    = OperationPrefix + "scripts/ack"
+	ScriptRegistryKeyPath    = OperationPrefix + "scripts/key"
+	ScriptSigningKeyBytes    = 32
+	MaxSignedScripts         = 512
+	MaxScriptParams          = 64
+	MaxScriptValueBytes      = 2048
+	MaxRevokedDigests        = 2048
 )
 
 const (
-	scriptRegistryDomainV2 = "hiops-script-registry-v2\n"
-	scriptKeyRotateDomain  = "hiops-script-key-rotate-v2\n"
+	scriptRegistryDomain  = "hiops-script-registry-v3\n"
+	scriptKeyRotateDomain = "hiops-script-key-rotate-v2\n"
 )
 
 var (
@@ -51,7 +50,7 @@ type SignedScriptEntry struct {
 	ExecuteUser    string            `json:"executeUser,omitempty"`
 	ScriptType     string            `json:"scriptType"`
 	Digest         string            `json:"sha256"`
-	Content        string            `json:"content"`
+	SizeBytes      int64             `json:"sizeBytes"`
 	Parameters     map[string]string `json:"parameters,omitempty"`
 }
 
@@ -84,6 +83,8 @@ type ScriptSigningKeyProvision struct {
 	IssuedAt         time.Time `json:"issuedAt"`
 	PrevKeySignature string    `json:"prevKeySignature,omitempty"`
 }
+
+func ValidScriptDigest(digest string) bool { return sha256HexPattern.MatchString(digest) }
 
 // ScriptContentDigest computes the lowercase SHA-256 hex digest of script content.
 func ScriptContentDigest(content string) string {
@@ -229,13 +230,8 @@ func SignScriptRegistry(reg *SignedScriptRegistry, signingKey []byte) error {
 		if entry.ScriptType != "shell" && entry.ScriptType != "python" {
 			return errors.New("脚本登记包含不支持的脚本类型")
 		}
-		computed := ScriptContentDigest(entry.Content)
-		if entry.Digest == "" {
-			entry.Digest = computed
-		} else if !strings.EqualFold(entry.Digest, computed) {
-			return errors.New("脚本摘要与内容不一致")
-		} else {
-			entry.Digest = computed
+		if !ValidScriptDigest(entry.Digest) || entry.SizeBytes <= 0 {
+			return errors.New("脚本登记需包含有效的文件摘要与字节数")
 		}
 		if err := validateSignedEntryParams(entry.Parameters); err != nil {
 			return err
@@ -263,20 +259,20 @@ func SignScriptRegistry(reg *SignedScriptRegistry, signingKey []byte) error {
 		return err
 	}
 	mac := hmac.New(sha256.New, signingKey)
-	_, _ = mac.Write([]byte(scriptRegistryDomainV2))
+	_, _ = mac.Write([]byte(scriptRegistryDomain))
 	_, _ = mac.Write(payload)
 	reg.Signature = hex.EncodeToString(mac.Sum(nil))
 	return nil
 }
 
-// VerifyScriptRegistry verifies the v2 HMAC-SHA256 signature, monotonic key version,
+// VerifyScriptRegistry verifies the directory HMAC-SHA256 signature, monotonic key version,
 // revoked digests, and every script digest in the bundle using the node's random 32-byte key.
 func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, signingKey []byte, minKeyVersion int) error {
 	if reg == nil {
 		return errors.New("节点脚本登记缓存为空")
 	}
 	if reg.Version != ScriptRegistryVersion {
-		return errors.New("节点脚本登记缓存版本不受支持（仅接受 v2 签名登记包）")
+		return errors.New("节点脚本登记缓存版本不受支持")
 	}
 	if strings.TrimSpace(expectedNodeID) != "" && reg.NodeID != expectedNodeID {
 		return errors.New("节点脚本登记缓存与当前节点编号不符")
@@ -308,7 +304,7 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 		return errors.New("节点脚本登记缓存序列化失败")
 	}
 	mac := hmac.New(sha256.New, signingKey)
-	_, _ = mac.Write([]byte(scriptRegistryDomainV2))
+	_, _ = mac.Write([]byte(scriptRegistryDomain))
 	_, _ = mac.Write(payload)
 	expectedSig := mac.Sum(nil)
 	if !hmac.Equal(gotSig, expectedSig) {
@@ -331,9 +327,8 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 		if st != "shell" && st != "python" {
 			return errors.New("节点脚本登记缓存包含不支持的脚本类型")
 		}
-		computed := ScriptContentDigest(entry.Content)
-		if entry.Digest == "" || entry.Digest != computed {
-			return errors.New("节点脚本内容与已登记摘要不符")
+		if !ValidScriptDigest(entry.Digest) || entry.SizeBytes <= 0 {
+			return errors.New("节点脚本登记中的文件摘要或字节数无效")
 		}
 		if revokedSet[entry.Digest] {
 			return errors.New("节点脚本登记缓存中已登记条目与已撤销摘要冲突")

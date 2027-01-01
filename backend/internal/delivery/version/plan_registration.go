@@ -38,12 +38,12 @@ func planRegistryError(err error) error {
 
 // LockPlanVersions checks current permissions before the workflow locks the
 // project. Only a plan that dispatches host scripts needs the script registry.
-func LockPlanVersions(ctx context.Context, tx *sql.Tx, env string, caller httpx.Actor, execute bool, hosts map[ServiceKey]bool) (*PlanRegistration, error) {
+func LockPlanVersions(ctx context.Context, tx *sql.Tx, env, key string, caller httpx.Actor, execute bool, hosts map[ServiceKey]bool) (*PlanRegistration, error) {
 	if tx == nil || env == "" {
 		return nil, planRegistryError(errRegistrationConflict)
 	}
 	p := &PlanRegistration{
-		tx: tx, hosts: hosts, target: registrationTarget{env: env},
+		tx: tx, hosts: hosts, target: registrationTarget{env: env, key: key},
 		actor: registrationActor{caller.ID, caller.Username, caller.SubjectType},
 	}
 	permission := perm.PermDeliveryProjectWrite
@@ -79,7 +79,7 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if err := checkVersions(ctx, p.tx, keys, true); err != nil {
 		return nil, planRegistryError(err)
 	}
-	versions, err := loadVersions(ctx, p.tx, keys, readRequired)
+	versions, err := loadVersions(ctx, p.tx, keys)
 	if err != nil {
 		return nil, planRegistryError(err)
 	}

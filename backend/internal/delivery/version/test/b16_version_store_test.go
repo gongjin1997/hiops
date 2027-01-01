@@ -165,7 +165,7 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 		t.Helper()
 		var extra int
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM artifact_files f WHERE purpose='product-version' AND
- (published_at IS NULL OR (NOT EXISTS (SELECT 1 FROM delivery_version_artifacts a WHERE a.file_id=f.id) AND NOT EXISTS (SELECT 1 FROM delivery_version_files v WHERE v.file_id=f.id)))`).Scan(&extra); err != nil || extra != 0 {
+ (published_at IS NULL OR (NOT EXISTS (SELECT 1 FROM delivery_version_artifacts a WHERE a.file_id=f.id) AND NOT EXISTS (SELECT 1 FROM delivery_version_files v WHERE v.file_id=f.id) AND NOT EXISTS(SELECT 1 FROM delivery_version_scripts s WHERE s.file_id=f.id)))`).Scan(&extra); err != nil || extra != 0 {
 			t.Fatalf("leaked staged/abandoned files %d, err=%v", extra, err)
 		}
 	}
@@ -203,9 +203,9 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 		t.Fatalf("concurrent import result: %v", err)
 	}
 	noStagedFiles()
-	// Two packages shared between versions, plus SQL, rollback SQL and YAML.
+	// Two packages shared between versions, plus one shared script, SQL, rollback SQL and YAML.
 	var versions, blocks int
-	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod'),(SELECT count(*) FROM artifact_blocks)`).Scan(&versions, &blocks); err != nil || versions != 2 || blocks != 2+len(v1.Files) {
+	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod'),(SELECT count(*) FROM artifact_blocks)`).Scan(&versions, &blocks); err != nil || versions != 2 || blocks != 2+len(v1.Files)+len(v1.Scripts) {
 		t.Fatalf("published versions=%d, distinct blocks=%d, err=%v", versions, blocks, err)
 	}
 
@@ -299,7 +299,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			}
 		}
 		internal, err := h.Server.Versions.GetVersion(t.Context(), id)
-		if err != nil || len(internal.Scripts) != 1 || internal.Scripts[0].Content != script ||
+		if err != nil || len(internal.Scripts) != 1 || internal.Scripts[0].SHA256 != sampleproduct.Checksum(script) || internal.Scripts[0].FileID == "" ||
 			len(internal.Services) != 1 || len(internal.Services[0].TemplateDoc) == 0 {
 			t.Fatalf("missing internal script or template: %v", err)
 		}

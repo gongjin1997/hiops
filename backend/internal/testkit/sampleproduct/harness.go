@@ -27,9 +27,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
-	"hiops/internal/artifact"
 	"hiops/internal/delivery/site"
-	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -39,7 +37,6 @@ import (
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -348,31 +345,18 @@ func (h *ClusterHarness) UseArtifactMinIO() string {
 // receipt path as the web application, including the empty file case.
 func (h *ClusterHarness) UploadDispatch(data []byte) string {
 	h.T.Helper()
-	base := "/api/v1/environments/" + h.EnvID + "/ops/file-dispatch/uploads"
-	send := func(method, url string, body any, headers map[string]string) artifact.UploadProgress {
-		res := h.DoRaw(method, url, body, headers)
-		defer res.Body.Close()
-		var progress artifact.UploadProgress
-		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&progress) != nil || progress.ID == "" || progress.ChunkBytes != artifact.BlockBytes {
-			h.T.Fatalf("dispatch upload HTTP %d", res.StatusCode)
-		}
-		return progress
-	}
-	progress := send("POST", base, artifact.StartUpload{Size: fmt.Sprint(len(data)), SHA256: store.SHA256Hex(data)}, nil)
-	for !progress.Ready {
-		var offset int
-		if _, err := fmt.Sscan(progress.Received, &offset); err != nil || offset < 0 || offset >= len(data) {
-			h.T.Fatal("invalid upload cursor")
-		}
-		part := data[offset:min(len(data), offset+progress.ChunkBytes)]
-		url := fmt.Sprintf("%s/%s/parts/%d/%s", base, progress.ID, offset, store.SHA256Hex(part))
-		next := send("PUT", url, bytes.NewReader(part), map[string]string{"Content-Type": "application/octet-stream"})
-		if next.ID != progress.ID || next.Received != fmt.Sprint(offset+len(part)) {
-			h.T.Fatal("dispatch upload receipt")
-		}
-		progress = next
-	}
-	return progress.ID
+	return h.upload("/ops/file-dispatch/uploads", data)
+}
+
+func (h *ClusterHarness) UploadScript(body string) string {
+	h.T.Helper()
+	return h.upload("/ops/scripts/uploads", []byte(body))
+}
+
+func (h *ClusterHarness) upload(suffix string, data []byte) string {
+	h.T.Helper()
+	base := "/api/v1/environments/" + h.EnvID + suffix
+	return testkit.UploadFile(h.T, base, data, h.DoRaw)
 }
 
 func (h *ClusterHarness) SubmitFile(key string, req map[string]any) execution.Run {
@@ -690,49 +674,28 @@ func (h *ClusterHarness) PGTargetSchema() (jdbcURL, username, password, schema s
 	return jdbcURL, username, password, schema
 }
 
-// RegisterApproveAndSyncScripts registers scripts into the environment script library,
-// approves them, and blocks until every running real hiops-agent has synced them.
-func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []version.ScriptEntry, execUser string) map[string]string {
+// RegisterShell uploads actual bytes and waits for the signed node receipts.
+func (h *ClusterHarness) RegisterShell(name, body, execUser string) ops.ScriptSummary {
 	h.T.Helper()
-	ids := make(map[string]string, len(scripts))
+	base := "/api/v1/environments/" + h.EnvID + "/ops/scripts"
+	var created ops.ScriptSummary
+	h.API(http.MethodPost, base, ops.OpsScriptMutationRequest{UploadID: h.UploadScript(body), ScriptSettings: ops.ScriptSettings{
+		Name: name, Description: "样例产品脚本 " + name, Type: "shell", ExecuteUser: execUser, Grade: "ordinary",
+	}}, http.StatusCreated, &created)
+	if created.Status != scriptread.Approved || created.SizeBytes != int64(len(body)) || created.Digest != Checksum(body) {
+		h.T.Fatalf("script %s was not registered with its original content", name)
+	}
 	hosts := h.AgentNames()
-	for _, sc := range scripts {
-		var created ops.ScriptRecord
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", map[string]any{
-			"scriptName":  sc.Name,
-			"scriptDesc":  "样例产品脚本 " + sc.Name,
-			"type":        sc.Type,
-			"content":     sc.Content,
-			"executeUser": execUser,
-			"grade":       "ordinary",
-		}, http.StatusCreated, &created)
-		// Z5: saving a script immediately registers it as executable (approved), no submit/approve step.
-		if created.Status != scriptread.Approved {
-			h.T.Fatalf("expected created script %s to be immediately registered (approved), got %+v", sc.Name, created)
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+		var pre ops.ScriptPrecheckResult
+		h.API(http.MethodPost, base+"/precheck", map[string]any{"scriptId": created.ID, "targetHosts": hosts}, http.StatusOK, &pre)
+		if pre.Ready && len(pre.MissingNodes) == 0 {
+			return created
 		}
-		ids[sc.Name] = created.ID
+		time.Sleep(150 * time.Millisecond)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for _, sc := range scripts {
-		id := ids[sc.Name]
-		synced := false
-		for time.Now().Before(deadline) {
-			var pre ops.ScriptPrecheckResult
-			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts/precheck", map[string]any{
-				"scriptId":    id,
-				"targetHosts": hosts,
-			}, http.StatusOK, &pre)
-			if pre.Ready && len(pre.MissingNodes) == 0 {
-				synced = true
-				break
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-		if !synced {
-			h.T.Fatalf("timed out waiting for real agents to sync script %s (%s)", sc.Name, id)
-		}
-	}
-	return ids
+	h.T.Fatalf("timed out waiting for real agents to sync script %s (%s)", name, created.ID)
+	return ops.ScriptSummary{}
 }
 
 // StartScheduler starts a unified background scheduler runner

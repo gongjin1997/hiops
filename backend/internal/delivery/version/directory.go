@@ -16,7 +16,6 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 const defaultManifest = "manifest-v2.json"
@@ -138,11 +137,11 @@ type directoryFiles struct {
 
 func (m *ManifestV2) addDirectoryScript(files *directoryFiles, name, key string) error {
 	if _, seen := files.scripts[key]; !seen {
-		data, err := readKitText(files.ctx, files.root, key, true)
+		_, digest, err := (ArtifactEntry{Path: key}).inspect(files.ctx, files.root, make([]byte, artifactBufferSize))
 		if err != nil {
 			return err
 		}
-		files.scripts[key] = store.SHA256Hex(data)
+		files.scripts[key] = digest
 	}
 	action := strings.TrimSuffix(path.Base(key), ".sh")
 	m.Scripts = append(m.Scripts, ScriptEntry{Name: name + "-" + action, Service: name, Action: action, Type: "shell", Path: key, SHA256: files.scripts[key]})

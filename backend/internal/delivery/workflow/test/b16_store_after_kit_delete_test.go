@@ -54,6 +54,7 @@ func exerciseStoredSQL(t *testing.T, remote bool) {
 	var storeID string
 	if remote {
 		storeID = h.UseArtifactMinIO()
+		sc += strings.Repeat("# "+strings.Repeat("x", 1020)+"\n", 8400)
 		padding := "/*" + strings.Repeat("填", 3<<20) + "*/\n"
 		sql100 = padding + sql100
 		sql110RB = padding + sql110RB

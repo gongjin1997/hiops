@@ -56,7 +56,7 @@ type versionRead uint8
 const (
 	readRequired  versionRead = iota // 规划和执行需要完整版本。
 	readAvailable                    // 核对台账时跳过缺失版本。
-	readDetail                       // 页面详情只取元数据。
+
 )
 
 func (s *Service) readVersions(ctx context.Context, ids []string, mode versionRead) (map[string]ProductVersion, error) {
@@ -76,7 +76,7 @@ func (s *Service) readVersions(ctx context.Context, ids []string, mode versionRe
 			}
 		}
 		var err error
-		result, err = loadVersions(ctx, tx, keys, mode)
+		result, err = loadVersions(ctx, tx, keys)
 		return err
 	})
 	return result, err
@@ -99,7 +99,7 @@ func checkVersions(ctx context.Context, tx *sql.Tx, keys pq.StringArray, lock bo
 
 // 仅在调用方已经锁定版本或刚完成引入的事务中使用。
 func loadVersion(ctx context.Context, tx *sql.Tx, id string) (ProductVersion, error) {
-	versions, err := loadVersions(ctx, tx, pq.StringArray{id}, readRequired)
+	versions, err := loadVersions(ctx, tx, pq.StringArray{id})
 	pv, ok := versions[id]
 	if err == nil && !ok {
 		return ProductVersion{}, sql.ErrNoRows
@@ -117,7 +117,7 @@ func (f jsonField) Scan(src any) error {
 	return json.Unmarshal(raw, f.dest)
 }
 
-func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray, mode versionRead) (map[string]ProductVersion, error) {
+func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray) (map[string]ProductVersion, error) {
 	heads, err := store.Rows(ctx, tx, func(r *sql.Rows, p *ProductVersion) error {
 		return r.Scan(&p.ID, &p.Product, &p.Name, &p.Version, &p.Description, &p.ManifestSHA256,
 			pq.Array(&p.UpgradeFrom), jsonField{&p.Connections}, &p.SignedVerified, &p.SignatureAlg,
@@ -132,7 +132,7 @@ func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray, mode vers
 	if len(heads) == 0 {
 		return out, nil
 	}
-	batch := versionBatch{ids: make(pq.StringArray, len(heads)), byID: make(map[string]*ProductVersion, len(heads)), mode: mode}
+	batch := versionBatch{ids: make(pq.StringArray, len(heads)), byID: make(map[string]*ProductVersion, len(heads))}
 	for i := range heads {
 		batch.ids[i] = heads[i].ID
 		batch.byID[heads[i].ID] = &heads[i]
@@ -152,7 +152,6 @@ func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray, mode vers
 type versionBatch struct {
 	ids  pq.StringArray
 	byID map[string]*ProductVersion
-	mode versionRead
 }
 
 func singleVersion(id string, pv *ProductVersion) versionBatch {
@@ -192,20 +191,22 @@ func (b versionBatch) parameters(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (b versionBatch) scripts(ctx context.Context, tx *sql.Tx) error {
-	body := "content"
-	if b.mode == readDetail {
-		body = "''"
-	}
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var s ScriptEntry
-		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.Content, &s.SHA256, pq.Array(&s.Params)); err != nil {
+		var valid bool
+		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.FileID, &s.SHA256, pq.Array(&s.Params), pq.Array(&s.referenced), &s.SizeBytes, &valid); err != nil {
 			return err
+		}
+		if !valid {
+			return fmt.Errorf("版本脚本 %s 为空或摘要与登记不符", s.Name)
 		}
 		b.byID[id].Scripts = append(b.byID[id].Scripts, s)
 		return nil
-	}, `SELECT version_id,script_name,service_name,action,script_type,script_path,`+body+`,sha256,params
- FROM delivery_version_scripts WHERE version_id=ANY($1) ORDER BY version_id,service_name COLLATE "C",script_name`, b.ids)
+	}, `SELECT s.version_id,s.script_name,s.service_name,s.action,s.script_type,s.script_path,s.file_id,s.sha256,s.params,s.referenced_params,
+ f.size_bytes,f.text_nonblank AND f.sha256=lower(s.sha256) AND f.published_at IS NOT NULL
+ FROM delivery_version_scripts s JOIN artifact_files f ON f.id=s.file_id
+ WHERE s.version_id=ANY($1) ORDER BY s.version_id,s.service_name COLLATE "C",s.script_name`, b.ids)
 }
 
 func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {

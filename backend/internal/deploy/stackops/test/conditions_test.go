@@ -382,13 +382,13 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 	for _, change := range []string{
 		"execute_user='another'",
 		"script_status='revoked'",
-		"content='modified'",
+		"sha256=repeat('a',64)",
 		`param_rules='{"zone":"digits[0-9]+"}'`,
 		`param_rules='{"zone":".*","unknown":".*"}'`,
 	} {
 		seed(t, f.db, "UPDATE ops_scripts SET "+change)
 		f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
-		seed(t, f.db, `UPDATE ops_scripts SET execute_user='runner',script_status='approved',content='SYNTHETIC',param_rules='{"zone":".*"}'`)
+		seed(t, f.db, `UPDATE ops_scripts SET execute_user='runner',script_status='approved',sha256=encode(sha256('SYNTHETIC'::bytea),'hex'),param_rules='{"zone":".*"}'`)
 	}
 	if f.calls.Load() != 0 || f.read(t, newURL)["checkSequence"] != float64(0) {
 		t.Fatal("partial checks before invalid script")
@@ -398,8 +398,8 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 
 func TestBoundStackBatchScriptChecksPostgres(t *testing.T) {
 	f := setup(t)
-	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'main', 'other','other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
+	seed(t, f.db, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,script_status,execute_user,param_rules)
+ SELECT 'main', 'other','other',type,file_id,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
 	f.expect(t, "PUT", cfgURL, `{"statusChecks":[
  {"name":"A","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"a"}}},
  {"name":"B","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"b"}}},

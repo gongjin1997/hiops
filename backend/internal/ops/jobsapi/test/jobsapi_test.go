@@ -8,14 +8,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -58,12 +60,9 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	scriptBody := "#!/bin/sh\nset -eu\necho \"p509-kernel-cmd-ok\"\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
-		{Name: "p509-echo", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
-	}, execUser)
-
+	registered := h.RegisterShell("p509-echo", scriptBody, execUser)
 	ack := h.SubmitCommand("p509-echo", jobsapi.OpsCommandRequest{
-		Name: "内核命令执行验证", Hosts: []string{h.Agents[0].Name}, ScriptID: ids["p509-echo"], ScriptName: "p509-echo", ScriptDigest: digest,
+		Name: "内核命令执行验证", Hosts: []string{h.Agents[0].Name}, ScriptID: registered.ID, ScriptName: "p509-echo", ScriptDigest: digest,
 		ScriptType: "shell", ExecuteUser: execUser, Policy: execution.StepPolicy{RetryCount: 1, RetryIntervalSeconds: 1},
 	})
 	cmdRun := h.WaitJob(ack.ID)
@@ -225,4 +224,57 @@ func TestOpsDispatchBinaryAndEmptyPostgres(t *testing.T) {
 		}
 		t.Logf("MinIO=%t real Agents=%d bytes=%d SHA-256=%x", storeID != "", jobs, len(sample.data), sha256.Sum256(sample.data))
 	}
+}
+
+func TestScriptFileStreamPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	remote := ""
+	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") != "" {
+		remote = h.UseArtifactMinIO()
+	}
+	body := strings.Repeat("# "+strings.Repeat("x", 1020)+"\n", 8400) + "echo hiops-script-stream\n"
+	rec := h.RegisterShell("script-stream", body, sampleproduct.CurrentOSUser(t))
+	var stored bool
+	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM ops_scripts s JOIN artifact_files f ON f.id=s.file_id
+     WHERE s.id=$1 AND f.target=$2 AND f.scope=$3 AND f.sha256=s.sha256 AND f.published_at IS NOT NULL`, rec.ID, remote, h.EnvID).Scan(&stored); err != nil || !stored {
+		t.Fatal("missing script artifact", err)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/ops/scripts/" + rec.ID + "/content?revision="
+	for _, tc := range []struct {
+		rev     int64
+		sub     string
+		want    int
+		content string
+	}{
+		{rec.Revision, "", 200, body},
+		{rec.Revision, "bytes=4194299-4194311", 206, body[4194299:4194312]},
+		{rec.Revision + 1, "", 409, ""},
+	} {
+		resp := h.DoRaw(http.MethodGet, base+fmt.Sprint(tc.rev), nil, map[string]string{"Range": tc.sub})
+		got, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != tc.want || tc.content != "" && string(got) != tc.content || tc.content == "" && bytes.Contains(got, []byte("echo hiops-script-stream")) {
+			t.Fatalf("script revision=%d range=%s status=%d bytes=%d err=%v", tc.rev, tc.sub, resp.StatusCode, len(got), err)
+		}
+	}
+	ack := h.SubmitCommand("script-stream", jobsapi.OpsCommandRequest{
+		Name: "大脚本", Hosts: h.AgentNames(), ScriptID: rec.ID, ScriptName: rec.Name, ScriptDigest: rec.Digest, ScriptType: rec.Type, ExecuteUser: rec.ExecuteUser,
+	})
+	if run := h.WaitJob(ack.ID); run.Status != execution.StatusSucceeded {
+		t.Fatalf("script status %s", run.Status)
+	}
+	// Editing only metadata must not upload or copy a second large file.
+	path := "/api/v1/environments/" + h.EnvID + "/ops/scripts/" + rec.ID
+	input := map[string]any{"revision": rec.Revision, "scriptName": rec.Name, "type": "shell", "scriptDesc": "描述已变更", "executeUser": rec.ExecuteUser}
+	var edited ops.ScriptSummary
+	h.API(http.MethodPut, path, input, 200, &edited)
+	if edited.ID != rec.ID || edited.Revision <= rec.Revision || edited.Digest != rec.Digest || edited.SizeBytes != rec.SizeBytes || edited.Description != "描述已变更" {
+		t.Fatal("metadata update changed the source")
+	}
+	h.API(http.MethodPut, path, input, 409, nil)
+	if err := h.DB.QueryRow(`SELECT count(*)=1 AND bool_and(f.retired_at IS NULL AND f.id=s.file_id)
+    FROM artifact_files f LEFT JOIN ops_scripts s ON s.id=$1 AND s.file_id=f.id WHERE f.scope=$2 AND f.sha256=$3`, rec.ID, h.EnvID, rec.Digest).Scan(&stored); err != nil || !stored {
+		t.Fatal("updated script duplicated or retired its file", err)
+	}
+	t.Logf("MinIO=%t, real agent, script size=%d, SHA-256=%s", remote != "", rec.SizeBytes, rec.Digest)
 }

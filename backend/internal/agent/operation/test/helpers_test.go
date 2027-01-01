@@ -22,13 +22,23 @@ func newAgent(opts transport.Options) (*operation.Runner, error) {
 
 // registeredScripts returns a node whose signed local cache holds the given
 // scripts. The server is unreachable, so the node must work from the cache.
-func registeredScripts(t *testing.T, scripts ...agentproto.SignedScriptEntry) *operation.Runner {
+func registeredScripts(t *testing.T, bodies map[string]string, scripts ...agentproto.SignedScriptEntry) *operation.Runner {
 	t.Helper()
 	const node = "node-registered-scripts"
 	root, key := t.TempDir(), randomAgentTestKey(t)
 	writeTestKeyFile(t, root, node, key, 1)
+	dir := filepath.Join(root, operation.ScriptCacheDirectory)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	for i := range scripts {
-		scripts[i].Digest = agentproto.ScriptContentDigest(scripts[i].Content)
+		sc := &scripts[i]
+		data := bodies[sc.ScriptID]
+		sc.Digest = agentproto.ScriptContentDigest(data)
+		sc.SizeBytes = int64(len(data))
+		if err := os.WriteFile(filepath.Join(dir, sc.Digest), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bundle := agentproto.SignedScriptRegistry{Version: agentproto.ScriptRegistryVersion, NodeID: node, ProjectID: "main",
 		KeyVersion: 1, Revision: 1, IssuedAt: time.Now().UTC(), Scripts: scripts}

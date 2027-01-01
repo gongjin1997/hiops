@@ -230,8 +230,8 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	}
 	scriptBody := "#!/bin/sh\necho \"ok-$SVC\"\nexit ${WANT_CODE}\n"
 	digest := agentproto.ScriptContentDigest(scriptBody)
-	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: "check", ScriptName: "check", Environment: "prod",
-		ExecuteUser: cur.Username, ScriptType: "shell", Content: scriptBody,
+	a := registeredScripts(t, map[string]string{"check": scriptBody}, agentproto.SignedScriptEntry{ScriptRevision: 1, ScriptID: "check", ScriptName: "check", Environment: "prod",
+		ExecuteUser: cur.Username, ScriptType: "shell",
 		Parameters: map[string]string{"SVC": `[a-z0-9-]+`, "WANT_CODE": `[0-9]+`}})
 	zero := 0
 	out := a.RunServiceCheck(context.Background(), &agentproto.OperationWork{

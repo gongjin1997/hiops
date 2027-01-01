@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
+	"strings"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/exec"
@@ -49,22 +51,23 @@ func authorize(ctx context.Context, tx *sql.Tx, p hoststep.Plan) error {
 
 // Keep the original approved row and revision, including its argument rules.
 // A second registration for the same digest is ambiguous even if it is newer.
-func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial bool) (*regexp.Regexp, error) {
-	var script, id, user, kind string
+func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, source func() io.Reader) (*regexp.Regexp, error) {
+	var digest, id, user, kind string
 	var revision int64
 	var rules []byte
-	err := tx.QueryRowContext(ctx, `SELECT id,registry_revision,execute_user,type,content,param_rules FROM ops_scripts
- WHERE environment_id=$2 AND lower(sha256)=$1 AND script_status='approved'
+	err := tx.QueryRowContext(ctx, `SELECT id,registry_revision,execute_user,type,file_digest,param_rules FROM ops_script_sources
+ WHERE environment_id=$2 AND lower(sha256)=$1 AND script_status='approved' AND text_nonblank
  AND (SELECT count(*) FROM ops_scripts WHERE environment_id=$2 AND lower(sha256)=$1 AND script_status='approved')=1
- FOR SHARE NOWAIT`, p.Digest, p.Env).Scan(&id, &revision, &user, &kind, &script, &rules)
-	if err != nil || user != p.User || id == "" || revision <= 0 || agentproto.CanonicalScriptType(kind) != "shell" || agentproto.ScriptContentDigest(script) != p.Digest {
+ FOR SHARE NOWAIT`, p.Digest, p.Env).Scan(&id, &revision, &user, &kind, &digest, &rules)
+	if err != nil || user != p.User || id == "" || revision <= 0 || agentproto.CanonicalScriptType(kind) != "shell" || digest != p.Digest {
 		return nil, errRegistry
 	}
 	risk, err := exec.ReadScriptRules(ctx, tx, p.Env)
 	if err != nil {
 		return nil, errRegistry
 	}
-	if _, err = risk.Check(&script); err != nil {
+	riskStamp, err := risk.Check(ctx, source)
+	if err != nil {
 		return nil, errRegistry
 	}
 	var params map[string]string
@@ -72,8 +75,8 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial boo
 		return nil, errRegistry
 	}
 	data, _ := json.Marshal(params)
-	stamp := store.TokenDigest(string(data))
-	if initial {
+	stamp := store.TokenDigest(riskStamp + string(data))
+	if source != nil {
 		p.ScriptID, p.Revision, p.RuleDigest = id, revision, stamp
 	}
 	if p.ScriptID != id || p.Revision != revision || p.RuleDigest != stamp {
@@ -149,7 +152,7 @@ func Prepare(ctx context.Context, db *sql.DB, p *hoststep.Plan, script string) e
 		return err
 	}
 	p.Digest = agentproto.ScriptContentDigest(script)
-	if _, err = registration(ctx, tx, p, true); err != nil {
+	if _, err = registration(ctx, tx, p, func() io.Reader { return strings.NewReader(script) }); err != nil {
 		return err
 	}
 	p.Nodes = make(map[string]string, len(p.Hosts))
@@ -165,7 +168,7 @@ func Recheck(ctx context.Context, tx *sql.Tx, env, actor string, spec execution.
 	if err = authorize(ctx, tx, p); err != nil {
 		return err
 	}
-	if _, err = registration(ctx, tx, &p, false); err != nil {
+	if _, err = registration(ctx, tx, &p, nil); err != nil {
 		return err
 	}
 	_, err = resolve(ctx, tx, &p, p.Hosts, false)

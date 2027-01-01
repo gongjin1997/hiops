@@ -182,15 +182,16 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	})
 
 	// 4. Scripts with SHA-256 digests
+	bodies := map[string]string{"cfg-core": cfgScriptBody, "auth-svc": authScriptBody, "order-api": orderScriptBody, "report-worker": reportScriptBody}
 	scriptDefs := []deliveryversion.ScriptEntry{
-		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
-		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "scripts/auth-svc-deploy.sh", Content: authScriptBody},
-		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "scripts/order-api-deploy.sh", Content: orderScriptBody},
-		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "scripts/report-worker-deploy.sh", Content: reportScriptBody},
+		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "scripts/cfg-core-deploy.sh"},
+		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "scripts/auth-svc-deploy.sh"},
+		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "scripts/order-api-deploy.sh"},
+		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "scripts/report-worker-deploy.sh"},
 	}
 	scriptsMap := make(map[string]deliveryversion.ScriptEntry, len(scriptDefs))
 	for i := range scriptDefs {
-		sum, _, err := writeText(scriptDefs[i].Path, scriptDefs[i].Content)
+		sum, _, err := writeText(scriptDefs[i].Path, bodies[scriptDefs[i].Service])
 		if err != nil {
 			return nil, err
 		}
@@ -209,7 +210,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
 	addScript := func(service, v, title string) {
 		script := scriptsMap[service+"-deploy"]
-		addTemplate(service, v, title, "script", map[string]any{"scriptContent": script.Content})
+		addTemplate(service, v, title, "script", map[string]any{"scriptDigest": script.SHA256})
 	}
 	addScript("cfg-core", "1.0.0", "执行核心配置脚本")
 	addScript("auth-svc", authVer, "执行认证服务脚本")

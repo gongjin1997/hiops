@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -19,9 +20,15 @@ type OpsScriptRevokeRequest struct {
 	Comment  string `json:"comment,omitempty" label:"撤销说明" desc:"撤销脚本登记的原因说明"`
 }
 
+type OpsScriptMutationRequest struct {
+	ScriptSettings
+	UploadID string `json:"uploadId" label:"脚本文件上传编号" desc:"从本环境脚本上传接口取得，内容需为非空 UTF-8 文本" required:"true"`
+}
+
 type OpsScriptUpdateRequest struct {
-	OpsScriptMutationRequest
-	Revision int64 `json:"revision" label:"编辑时的脚本修订号" required:"true" min:"1"`
+	ScriptSettings
+	UploadID string `json:"uploadId,omitempty" label:"脚本文件上传编号" desc:"不替换正文时省略，保留所选修订的文件"`
+	Revision int64  `json:"revision" label:"编辑时的脚本修订号" required:"true" min:"1"`
 }
 
 type OpsScriptPrecheckRequest struct {
@@ -56,10 +63,11 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	}
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
 	scriptread.Register(reg, a.ProjectAuth, a.Ops.DB)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptUpdateRequest{}}, a.saveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
+	a.fileRoutes(m)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptSummary{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptSummary{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptSummary{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptUpdateRequest{}}, a.saveOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptSummary{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/precheck", Response: ScriptPrecheckResult{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
 	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
 }
@@ -118,10 +126,17 @@ func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request)
 		if !httpx.DecodeLimit(w, r, &in, 1<<20) {
 			return
 		}
-	} else if !httpx.DecodeLimit(w, r, &in.OpsScriptMutationRequest, 1<<20) {
-		return
+	} else {
+		var create OpsScriptMutationRequest
+		if !httpx.DecodeLimit(w, r, &create, 1<<20) {
+			return
+		}
+		in.ScriptSettings, in.UploadID = create.ScriptSettings, create.UploadID
 	}
 	fe := in.Normalize()
+	if r.Method == http.MethodPost && in.UploadID == "" {
+		fe.Add("uploadId", "请先上传脚本文件或填写脚本内容")
+	}
 	if r.Method == http.MethodPut && in.Revision < 1 {
 		fe.Add("revision", "请刷新后再编辑脚本")
 	}
@@ -143,7 +158,25 @@ func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	rec, err := saveScriptTx(r.Context(), tx, r.PathValue("environment"), id, actor.ID, in)
+	ctx, env := r.Context(), r.PathValue("environment")
+	if err := httpx.AuthorizeChange(ctx, tx, env, actor.ID, perm.LevelOperate); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	var file scriptread.File
+	if in.UploadID != "" {
+		uploaded, err := artifact.Publish(ctx, tx, scriptOwner(env, actor.ID), in.UploadID)
+		if err != nil {
+			artifact.RespondError(w, err)
+			return
+		}
+		if !uploaded.Nonblank {
+			httpx.FailField(w, "uploadId", "请提供非空且不含空字节的 UTF-8 脚本")
+			return
+		}
+		file = scriptread.File{ID: uploaded.ID, Scope: env, Size: uploaded.Size, Digest: uploaded.SHA256}
+	}
+	rec, err := saveScriptTx(ctx, tx, env, id, actor.ID, a.Ops.CredentialKey, file, in)
 	writeScriptResult(w, r, tx, actor.ID, action, status, rec, err)
 }
 
@@ -177,7 +210,7 @@ func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Reques
 	writeScriptResult(w, r, tx, actor.ID, "ops.script.revoke", http.StatusOK, rec, err)
 }
 
-func writeScriptResult(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor, action string, status int, rec ScriptRecord, err error) {
+func writeScriptResult(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor, action string, status int, rec ScriptSummary, err error) {
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

@@ -7,7 +7,10 @@ CREATE TABLE ops_scripts (
  script_name varchar(32) NOT NULL,
  script_desc text,
  type varchar(32),
- content text,
+ file_id text NOT NULL,
+ platform_file boolean NOT NULL DEFAULT false,
+ file_scope text GENERATED ALWAYS AS (CASE WHEN platform_file THEN '' ELSE environment_id END) STORED,
+ FOREIGN KEY (file_scope,file_id) REFERENCES artifact_files(scope,id),
  script_status varchar(32) NOT NULL CHECK (script_status IN ('approved','revoked')),
  grade varchar(32),
  created_date timestamp(6),
@@ -28,6 +31,12 @@ CREATE TABLE ops_scripts (
 );
 CREATE INDEX ON ops_scripts (environment_id, script_name, id);
 CREATE INDEX ON ops_scripts (environment_id, lower(sha256)) WHERE script_status='approved';
+
+-- 登记时确认的摘要和当前文件分开核对。列表、计划、签名均不读取正文。
+CREATE VIEW ops_script_sources AS
+ SELECT s.*, f.size_bytes, f.sha256 AS file_digest, f.text_nonblank
+ FROM ops_scripts s JOIN artifact_files f ON f.id=s.file_id AND f.scope=s.file_scope
+ WHERE f.published_at IS NOT NULL AND f.retired_at IS NULL;
 
 -- 脚本目录的版本号，节点按它判断要不要同步。
 CREATE TABLE ops_script_registry_meta (

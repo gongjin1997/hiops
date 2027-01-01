@@ -141,14 +141,14 @@ func p608PFCreateMemberClient(t *testing.T, h *sampleproduct.ClusterHarness, use
 	return &member, created.Account.ID
 }
 
-func p608PFRegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, content, execUser string, paramRules map[string]string, waitSync bool) ops.ScriptRecord {
+func p608PFRegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, content, execUser string, paramRules map[string]string, waitSync bool) ops.ScriptSummary {
 	t.Helper()
-	var rec ops.ScriptRecord
+	var rec ops.ScriptSummary
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", map[string]any{
 		"scriptName":  name,
 		"scriptDesc":  "P6-08 修后门禁脚本 " + name,
 		"type":        "shell",
-		"content":     content,
+		"uploadId":    h.UploadScript(content),
 		"executeUser": execUser,
 		"paramRules":  paramRules,
 		"grade":       "ordinary",

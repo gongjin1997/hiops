@@ -17,7 +17,6 @@ import (
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/library"
 	"hiops/internal/httpx"
-	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
@@ -28,17 +27,14 @@ func kitPath(key string) bool {
 	return library.ValidKey(key) && !strings.ContainsRune(key, ':')
 }
 
-// Only structured documents and registered script text are parsed in memory.
+// Only structured documents are parsed in memory.
 // Files sent to hosts and database scripts use the block stream directly.
-func readKitText(ctx context.Context, root *os.Root, key string, script bool) ([]byte, error) {
+func readKitText(ctx context.Context, root *os.Root, key string) ([]byte, error) {
 	f, size, err := (ArtifactEntry{Path: key}).openSource(root)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if script && size > ops.MaxScriptBytes {
-		return nil, httpx.Rejection(fmt.Sprintf("脚本 %s 需要 %d KiB 以内的登记文本", key, ops.MaxScriptBytes>>10))
-	}
 	var buf bytes.Buffer
 	n, _, err := agentproto.CopyPayload(ctx, &buf, f, size, make([]byte, artifactBufferSize))
 	if err != nil {
@@ -53,27 +49,7 @@ func readKitText(ctx context.Context, root *os.Root, key string, script bool) ([
 	return buf.Bytes(), nil
 }
 
-// The caller discards the returned file IDs on every unsuccessful import.
-func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner) ([]VersionFile, error) {
-	// 同一相对路径只读取一次。每个服务声明的摘要仍要与实际文件逐一核对。
-	type scriptFile struct{ content, digest string }
-	scripts := make(map[string]scriptFile, len(m.Scripts))
-	for i := range m.Scripts {
-		sc := &m.Scripts[i]
-		file, ok := scripts[sc.Path]
-		if !ok {
-			data, err := readKitText(ctx, root, sc.Path, true)
-			if err != nil {
-				return nil, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, err)
-			}
-			file = scriptFile{string(data), store.SHA256Hex(data)}
-			scripts[sc.Path] = file
-		}
-		if file.digest != sc.SHA256 {
-			return nil, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, file.digest)
-		}
-		sc.Content = file.content
-	}
+func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, batch *artifact.Batch) ([]VersionFile, error) {
 	var files []VersionFile
 	for _, svc := range m.Services {
 		for _, ref := range svc.files() {
@@ -83,23 +59,21 @@ func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, storage arti
 			var file artifact.File
 			var err error
 			if ref.kind == "container_manifest" {
-				file, err = m.stageManifest(ctx, root, storage, owner, svc.Name, ref.path)
+				file, err = m.stageManifest(ctx, root, batch, svc.Name, ref.path)
 			} else {
-				file, err = stageSQL(ctx, root, storage, owner, ref.path)
-			}
-			if file.ID != "" {
-				files = append(files, VersionFile{ID: store.UID(), ServiceName: svc.Name, Kind: ref.kind, RelPath: ref.path, FileID: file.ID})
+				file, err = stageSQL(ctx, root, batch, ref.path)
 			}
 			if err != nil {
-				return files, fmt.Errorf("服务 %s 的 %s 文件 %s 读取失败: %w", svc.Name, ref.kind, ref.path, err)
+				return nil, fmt.Errorf("服务 %s 的 %s 文件 %s 读取失败: %w", svc.Name, ref.kind, ref.path, err)
 			}
+			files = append(files, VersionFile{ID: store.UID(), ServiceName: svc.Name, Kind: ref.kind, RelPath: ref.path, FileID: file.ID})
 		}
 	}
 	return files, nil
 }
 
-func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, service, rel string) (artifact.File, error) {
-	data, err := readKitText(ctx, root, rel, false)
+func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, batch *artifact.Batch, service, rel string) (artifact.File, error) {
+	data, err := readKitText(ctx, root, rel)
 	if err != nil {
 		return artifact.File{}, err
 	}
@@ -112,12 +86,12 @@ func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, storage a
 	if _, err := ParseContainerManifest(string(data)); err != nil {
 		return artifact.File{}, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", service, rel))
 	}
-	return storage.Stage(ctx, owner, bytes.NewReader(data))
+	return batch.Stage(ctx, bytes.NewReader(data))
 }
 
 // Validate a statement at a time and pin the exact bytes checked. Reading the
 // same open descriptor twice avoids storing a second copy of the SQL file.
-func stageSQL(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, rel string) (artifact.File, error) {
+func stageSQL(ctx context.Context, root *os.Root, batch *artifact.Batch, rel string) (artifact.File, error) {
 	src, size, err := (ArtifactEntry{ID: rel, Path: rel}).openSource(root)
 	if err != nil {
 		return artifact.File{}, err
@@ -130,7 +104,7 @@ func stageSQL(ctx context.Context, root *os.Root, storage artifact.Store, owner 
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return artifact.File{}, err
 	}
-	file, err := storage.Stage(ctx, owner, src)
+	file, err := batch.Stage(ctx, src)
 	if err == nil && !file.UTF8Text {
 		return file, httpx.Rejection(fmt.Sprintf("SQL 文件 %s 需要不含空字节的 UTF-8 文本", rel))
 	}
@@ -177,7 +151,7 @@ func (a ArtifactEntry) inspect(ctx context.Context, src *os.Root, buf []byte) (i
 	return n, sum, err
 }
 
-func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, m *ManifestV2, ids []string) error {
+func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, batch *artifact.Batch, m *ManifestV2) error {
 	templates := make(map[string][]*ServiceSpec)
 	for i := range m.Services {
 		svc := &m.Services[i]
@@ -197,8 +171,8 @@ func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, storage art
 			}
 		}
 		consumers := templates[a.ID]
-		file, err := a.stage(ctx, root, storage, owner, m, consumers)
-		ids[i] = file.ID
+		file, err := a.stage(ctx, root, batch, m, consumers)
+		a.fileID = file.ID
 		if err != nil {
 			return err
 		}
@@ -212,7 +186,7 @@ func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, storage art
 
 // Parse only templates that are actually used. Check the hash of the
 // decoded stream against the same manifest as the persisted bytes.
-func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, m *ManifestV2, consumers []*ServiceSpec) (artifact.File, error) {
+func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, batch *artifact.Batch, m *ManifestV2, consumers []*ServiceSpec) (artifact.File, error) {
 	f, size, err := a.openSource(root)
 	if err != nil {
 		return artifact.File{}, err
@@ -230,7 +204,7 @@ func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, storage artifac
 			return artifact.File{}, err
 		}
 	}
-	file, err := storage.Stage(ctx, owner, f)
+	file, err := batch.Stage(ctx, f)
 	if err != nil {
 		return file, err
 	}

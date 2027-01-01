@@ -55,7 +55,7 @@ const registrationIssue = `CASE
       OR s.approved_at IS NOT NULL AND (NOT isfinite(s.approved_at) OR s.approved_at>now())
       THEN '脚本登记版本或时间无效，请前往脚本仓库重新登记'
  WHEN lower(coalesce(s.type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
- WHEN coalesce(s.content,'') !~ '[^[:space:]]' OR lower(s.sha256) <> encode(sha256(convert_to(s.content,'UTF8')),'hex')
+ WHEN NOT s.text_nonblank OR lower(s.sha256) <> s.file_digest
       THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
  ELSE '' END`
 
@@ -64,7 +64,7 @@ func (q scriptQuery) registered(ctx context.Context, tx *sql.Tx) (registration, 
 	var valid bool
 	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(s.sha256),s.registry_revision,
 		coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,`+registrationIssue+`=''
-		FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.environment_id=s.environment_id WHERE s.environment_id=$1 AND s.id=$2`,
+		FROM ops_script_sources s LEFT JOIN ops_script_registry_meta m ON m.environment_id=s.environment_id WHERE s.environment_id=$1 AND s.id=$2`,
 		q.env, q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &valid)
 	if err != nil {
 		return s, "", err
