@@ -1,3 +1,4 @@
+import { samePlatform } from './platform'
 import { validSegment } from '@/lib/request/identifiers'
 import type { CatalogArtifact as SoftwareArtifact, SoftwareArchiveReceipt } from '@/api/schema'
 import { utf8Bytes } from '@/lib/utf8'
@@ -16,6 +17,7 @@ export function matches(expected: SoftwareArtifact, actual?: SoftwareArtifact) {
     actual.name === expected.name &&
     actual.filename === expected.filename &&
     actual.version === expected.version &&
+    samePlatform(actual.platform, expected.platform) &&
     actual.sha256 === expected.sha256 &&
     actual.size === expected.size
   )
@@ -27,10 +29,11 @@ export const registerPackage = (
   filename: string,
   uploadId: string,
   signal: AbortSignal,
+  platform?: SoftwareArtifact['platform'],
 ) =>
   api.post<SoftwareArtifact>(
     envApi(env, '/artifacts'),
-    { name, version, filename, uploadId },
+    { name, version, filename, uploadId, platform },
     { signal, expectedStatus: 201 },
   )
 

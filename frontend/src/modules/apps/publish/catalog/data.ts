@@ -80,8 +80,8 @@ export async function artifacts(s: Access, signal: AbortSignal) {
   return unique(
     (await list<Artifact>(s, '/artifacts', signal)).map((a) => {
       if (!validArtifact(a)) throw new Error(L.invalid)
-      const { id, name, version, filename, size, sha256, fromVersion } = a
-      return { id, name, version, filename, size, sha256, fromVersion, ...metadata(a) }
+      const { id, name, version, filename, size, sha256, fromVersion, platform } = a
+      return { id, name, version, filename, size, sha256, fromVersion, platform, ...metadata(a) }
     }),
     (a) => a.id,
   )

@@ -22,6 +22,7 @@ const plan: FoundationPlan = {
   name: 'Redis',
   version: '7.4.12',
   available: true,
+  requiresMedia: false,
   description: '单机练习',
   installRevision: 'a',
   checkRevision: 'b',
@@ -261,4 +262,162 @@ it('新增方案仅提交登记脚本的修订号和选定输出，安装参数�
     checkRevision: 5,
     outputs: ['MQ_HOST'],
   })
+})
+const debian = { id: 'debian', version: '12' }
+const packageFile = {
+  id: 'first-file',
+  name: 'database.tar.gz',
+  software: 'database',
+  version: '16.6',
+  sizeBytes: 4294967297,
+  sha256: '1'.repeat(64),
+}
+const dep = { ...packageFile, id: 'second-file', name: 'libs.tar', sha256: '2'.repeat(64) }
+const media = { id: 'set-01', arch: 'amd64', distribution: debian, files: [packageFile, dep] }
+const offline = { ...plan, requiresMedia: true, media: [media] }
+const targets = list([
+  {
+    id: 'd1',
+    hostName: 'db1',
+    nodeId: 'nx',
+    nodeOnline: true,
+    arch: 'amd64',
+    distribution: debian,
+    lifecycleStatus: 'active',
+  },
+  {
+    id: 'd2',
+    hostName: 'db2',
+    nodeId: 'na',
+    nodeOnline: true,
+    arch: 'arm64',
+    distribution: debian,
+    lifecycleStatus: 'active',
+  },
+  {
+    id: 'd3',
+    hostName: 'db3',
+    nodeId: 'nc',
+    nodeOnline: true,
+    arch: 'arm64',
+    lifecycleStatus: 'active',
+  },
+])
+it('登记介质可以从主机填写平台，主包和依赖只提交仓库编号及摘要', async () => {
+  const env = mount({ plans: [{ ...offline, media: [] }] })
+  env.answer('/hosts', targets)
+  env.answer('/deploy/software-files/candidates', { items: [packageFile, dep] })
+  env.answer('POST /deploy/foundations/redis/media', media)
+  await click(T.media)
+  await choose(T.mediaHost, 'db1 · debian 12 · amd64')
+  expect((screen.getByLabelText(T.mediaDistro) as HTMLInputElement).value).toBe('debian')
+  await choose(T.mediaFiles, packageFile.name)
+  fireEvent.click(await findOption(dep.name))
+  fireEvent.keyDown(screen.getByRole('combobox', { name: T.mediaFiles }), { key: 'Escape' })
+  await click(T.mediaAdd)
+  await waitFor(() => expect(env.writes()).toHaveLength(1))
+  expect(env.writes()[0]?.body).toEqual({
+    arch: 'amd64',
+    distribution: debian,
+    files: media.files.map(({ id, sha256 }) => ({ id, sha256 })),
+  })
+})
+it('主机平台变化时清除旧选择，检查主机信息缺失、架构不足和完整的安装请求', async () => {
+  const env = mount({ plans: [offline] })
+  env.answer('/hosts', targets)
+  await click(T.install)
+  fill(T.instanceName, 'new')
+  fill('INSTALL_DIR', '/data')
+  const button = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.install,
+  }) as HTMLButtonElement
+  await choose(T.host, 'db1')
+  expect(button.disabled).toBe(false)
+  expect(screen.getByText(dep.sha256)).toBeTruthy()
+  await choose(T.host, 'db2')
+  expect(button.disabled).toBe(true)
+  expect(screen.getByText(T.mediaMissing)).toBeTruthy()
+  expect(screen.queryByText(dep.sha256)).toBeNull()
+  await choose(T.host, 'db3')
+  expect(button.disabled).toBe(true)
+  expect(screen.getByText(T.mediaUnknown)).toBeTruthy()
+  await choose(T.host, 'db1')
+  fireEvent.click(button)
+  await waitFor(() => expect(env.writes()).toHaveLength(1))
+  expect(env.writes()[0]?.body).toEqual({
+    planId: plan.id,
+    action: 'install',
+    name: 'new',
+    host: 'db1',
+    mediaId: media.id,
+    parameters: { ...instance.values, INSTALL_DIR: '/data' },
+  })
+})
+it('不允许重叠登记，移出一套介质须确认，对应的仓库文件不会删除', async () => {
+  const env = mount({ plans: [offline] })
+  env.answer('/hosts', targets)
+  env.answer('DELETE /deploy/foundations/redis/media/set-01', { archived: true })
+  await click(T.media)
+  await choose(T.mediaHost, 'db1 · debian 12 · amd64')
+  expect(screen.getByText(T.mediaConflict)).toBeTruthy()
+  await click(T.discard)
+  expect(await screen.findByText(T.mediaRemoveHint)).toBeTruthy()
+  expect(env.writes()).toEqual([])
+  fireEvent.click(screen.getAllByRole('button', { name: T.discard }).at(-1)!)
+  await waitFor(() => expect(env.writes()[0]?.path).toBe('/deploy/foundations/redis/media/set-01'))
+})
+it('没有读取仓库权限时不能配置介质和安装，已有实例仍能接入', async () => {
+  const env = mount({
+    plans: [{ ...offline, media: undefined }],
+    perms: access.filter((p) => p !== 'ops.record:read'),
+  })
+  await click(T.existing)
+  expect(screen.queryByText(T.media)).toBeNull()
+  fill(T.instanceName, 'reuse')
+  await choose(T.host, 'first · 192.0.2.8')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: T.existing }))
+  await waitFor(() =>
+    expect(env.writes()[0]?.body).toEqual({
+      action: 'existing',
+      planId: 'redis',
+      name: 'reuse',
+      host: 'first',
+      parameters: instance.values,
+    }),
+  )
+})
+
+it('主机资产尚未关联节点时仍可手工备包，提供登记入口', async () => {
+  const env = mount({ plans: [{ ...offline, media: [] }] })
+  env.answer('/hosts', list([]))
+  await click(T.media)
+  expect((await screen.findByRole('link', { name: T.assetLink })).getAttribute('href')).toBe(
+    '/console/env/lab/assets/hosts',
+  )
+  fill(T.mediaDistro, 'Ubuntu')
+  fill(T.mediaRelease, '24.04')
+  await choose(T.mediaArch, 'ARM64 (aarch64)')
+  expect((screen.getByLabelText(T.mediaDistro) as HTMLInputElement).value).toBe('ubuntu')
+  expect(env.writes()).toEqual([])
+})
+it('已选介质带平台约束，换架构须重选，不能混入同名依赖', async () => {
+  const env = mount({ plans: [{ ...offline, media: [] }] })
+  env.answer('/hosts', targets)
+  env.answer('/deploy/software-files/candidates', {
+    items: [
+      { ...packageFile, platform: { arch: 'amd64', distribution: debian } },
+      { ...dep, name: packageFile.name },
+    ],
+  })
+  await click(T.media)
+  await choose(T.mediaHost, 'db1 · debian 12 · amd64')
+  await choose(T.mediaFiles, packageFile.name)
+  expect(await screen.findByText(T.mediaDuplicate)).toBeTruthy()
+  fireEvent.keyDown(screen.getByRole('combobox', { name: T.mediaFiles }), { key: 'Escape' })
+  await choose(T.mediaHost, 'db2 · debian 12 · arm64')
+  expect(await screen.findByText(T.mediaIncompatible)).toBeTruthy()
+  expect((screen.getByRole('button', { name: T.mediaAdd }) as HTMLButtonElement).disabled).toBe(
+    true,
+  )
+  expect(env.writes()).toEqual([])
 })

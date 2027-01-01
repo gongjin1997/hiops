@@ -295,6 +295,21 @@ it('回读摘要不符拒绝判成功，也不会再次写入', async () => {
   expect(posts).toHaveLength(1)
 })
 
+it('同一软件版本的其他文件和其他平台不冒充当前登记，允许继续上传并定位新文件', async () => {
+  const related = [
+    { ...artifact, id: 'checksum', filename: 'checksums.txt' },
+    {
+      ...artifact,
+      id: 'arm',
+      platform: { arch: 'arm64', distribution: { id: 'kylin', version: 'V10' } },
+    },
+  ]
+  const { posts } = mount({ get: (i) => list(i === 1 ? related : [...related, artifact]) })
+  await start()
+  await screen.findByText('软件包已上传')
+  expect(posts).toHaveLength(1)
+})
+
 it('同名同版本先核对摘要，相同则不传文件并定位原记录', async () => {
   const { uploads, posts } = mount({ get: () => list([artifact]) })
   await start()

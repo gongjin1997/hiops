@@ -1,4 +1,5 @@
 import { validId } from '@/lib/request/identifiers'
+import { validArtifact } from '@/domain/RepositoryFiles/catalog'
 import { belongsToEnv } from '@/lib/env'
 import { readApplications } from '@/domain/ApplicationSelect/api'
 import { isApiError } from '@/lib/request/errors'
@@ -42,9 +43,10 @@ export async function sources(env: string, signal: AbortSignal) {
     configs(scope, signal),
   ])
   const artifacts = unique(
-    raw.map(({ id, name, version }) => {
-      if (!validId(name) || !validId(version)) throw new Error(L.unavailable)
-      return { id, name, version }
+    raw.map((a) => {
+      if (!validArtifact(a)) throw new Error(L.unavailable)
+      const { id, name, version, filename, platform } = a
+      return { id, name, version, filename, platform }
     }),
     (r) => r.id,
   )

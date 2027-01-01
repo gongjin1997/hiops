@@ -1,3 +1,4 @@
+import { validPlatform } from './platform'
 import type { CatalogArtifact } from '@/api/schema'
 import { validSegment } from '@/lib/request/identifiers'
 
@@ -9,6 +10,7 @@ export const releasePackages = (env: string) => [...softwareCatalog(env), 'relea
 export function validArtifact(a: CatalogArtifact) {
   return (
     validSegment(a?.id) &&
+    validPlatform(a.platform) &&
     typeof a.name === 'string' &&
     !!a.name &&
     typeof a.version === 'string' &&

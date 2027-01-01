@@ -1,3 +1,4 @@
+import { validPlatform } from './platform'
 import type { DistributionFile, SoftwareFileCandidates } from '@/api/schema'
 
 export const filePageSize = 20
@@ -5,9 +6,10 @@ export const filePageSize = 20
 // 模板和直接分发都只接受可分发文件的元数据，不能将正文或存储位置放入候选缓存。
 export function validFile(item: DistributionFile) {
   if (!item) return false
-  const { id, name, software, version, sizeBytes, sha256, ...extra } = item
+  const { id, name, software, version, sizeBytes, sha256, platform, ...extra } = item
   return (
     !Object.keys(extra).length &&
+    validPlatform(platform) &&
     typeof id === 'string' &&
     /^[A-Za-z0-9._-]{1,128}$/.test(id) &&
     id !== '.' &&

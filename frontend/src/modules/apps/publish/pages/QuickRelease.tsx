@@ -1,3 +1,4 @@
+import { platformLabel } from '@/domain/RepositoryFiles/platform'
 import { validSegment } from '@/lib/request/identifiers'
 import { useIntent } from '../../intent'
 // 快速发布只负责选定制品、配置修订和节点，受理后打开部署记录的安装详情。
@@ -306,7 +307,8 @@ export function QuickRelease({ s, onClose }: { s: Access; onClose: () => void })
                   a.name,
                   a.version,
                   a.fromVersion && L.delivery,
-                  a.fromVersion && a.filename,
+                  a.filename,
+                  a.platform && platformLabel(a.platform),
                   formatName(a.packageFormat),
                 ]
                   .filter(Boolean)

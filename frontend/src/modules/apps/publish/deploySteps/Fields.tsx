@@ -1,3 +1,4 @@
+import { platformLabel } from '@/domain/RepositoryFiles/platform'
 import { useQuery } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
@@ -158,7 +159,15 @@ export function DeployFields({
               aria-invalid={!!fe('artifactId')}
               options={(baseData?.artifacts ?? []).map((a) => ({
                 value: a.id,
-                label: [a.name, a.version, a.id].join(' · '),
+                label: [
+                  a.name,
+                  a.version,
+                  a.filename,
+                  a.platform && platformLabel(a.platform),
+                  a.id,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
               }))}
               value={release.artifactId || undefined}
               onChange={(artifactId) => mutate({ artifactId })}

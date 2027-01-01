@@ -1,3 +1,4 @@
+import { platformLabel } from '@/domain/RepositoryFiles/platform'
 // 软件仓库（页面设计「软件仓库」，列表模式）：管理不可覆盖的发布软件包制品，支持上传制品与清单对应的归档、SHA-256 复制与下载。
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -9,7 +10,8 @@ import { useMe, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useListState, localPage } from '@/lib/list'
-import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from '../api'
+import { useSoftwarePackages } from '@/domain/RepositoryFiles/warehouse'
+import { softwareDownloadUrl, type SoftwareArtifact } from '../api'
 import { PackageUploadDrawer } from '@/domain/RepositoryFiles/PackageUploadDrawer'
 import t from '@/domain/RepositoryFiles/packageUpload.json'
 import {
@@ -71,7 +73,8 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
         !kw ||
         r.name.toLowerCase().includes(kw) ||
         r.version.toLowerCase().includes(kw) ||
-        r.filename.toLowerCase().includes(kw),
+        r.filename.toLowerCase().includes(kw) ||
+        (r.platform && platformLabel(r.platform).toLowerCase().includes(kw)),
     )
   }, [query.data, list.q])
 
@@ -90,7 +93,15 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
       width: 100,
       render: (_, r) => <Digits>{r.version}</Digits>,
     },
-    { key: 'file', title: P.cols.filename, render: (_, r) => <Mono>{r.filename}</Mono> },
+    {
+      key: 'file',
+      title: P.cols.filename,
+      render: (_, r) => (
+        <Mono>
+          {[r.filename, r.platform && platformLabel(r.platform)].filter(Boolean).join(' · ')}
+        </Mono>
+      ),
+    },
     {
       key: 'sha',
       title: P.cols.digest,

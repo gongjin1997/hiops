@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type {
   FoundationCatalog,
+  FoundationMedia,
+  FoundationMediaInput,
   FoundationSetup,
   FoundationPlan,
   FoundationRemoval,
@@ -29,6 +31,15 @@ export const useFoundations = (env: string) =>
   })
 export const setup = (env: string, body: FoundationSetup, idempotencyKey: string) =>
   api.post<FoundationPlan>(path(env), body, { idempotencyKey })
+const mediaPath = (env: string, plan: string) => path(env) + '/' + enc(plan) + '/media'
+export const addMedia = (
+  env: string,
+  plan: string,
+  body: FoundationMediaInput,
+  idempotencyKey: string,
+) => api.post<FoundationMedia>(mediaPath(env, plan), body, { idempotencyKey })
+export const archiveMedia = (env: string, plan: string, id: string, idempotencyKey: string) =>
+  api.delete<FoundationRemoval>(mediaPath(env, plan) + '/' + enc(id), { idempotencyKey })
 export const launch = (env: string, body: FoundationStart, idempotencyKey: string) =>
   api.post<StackRecord>(path(env) + '/instances', body, { idempotencyKey })
 export const archive = (

@@ -176,7 +176,16 @@ it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
           { ...config, versionId: mode === 'wrongVersion' ? 'wrong' : 'cfg-1' },
           { ...config, application: 'other', id: 'prod', versionId: 'foreign-config' },
         ],
-        artifacts: [{ id: 'pkg', name: 'package', version: '1' }],
+        artifacts: [
+          {
+            id: 'pkg',
+            name: 'package',
+            version: '1',
+            filename: 'demo',
+            size: 3,
+            sha256: 'a'.repeat(64),
+          },
+        ],
       }[path]
       return Response.json({ items })
     })

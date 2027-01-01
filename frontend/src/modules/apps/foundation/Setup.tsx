@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FoundationSetup, FoundationPreset } from '@/api/schema'
+import type { FoundationPlan, FoundationSetup, FoundationPreset } from '@/api/schema'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
@@ -12,15 +12,15 @@ import { validVersion } from '../versions/requests'
 import { setup, setupRefresh, problem } from './api'
 import T from './messages.json'
 
-type Props = { env: string; close: () => void }
+type Props = { env: string; close: () => void; saved: (p: FoundationPlan) => void }
 
-function useSetup({ env, close }: Props, success: string) {
+function useSetup({ env, saved }: Props, success: string) {
   const intent = useIntent()
   return useAction((body: FoundationSetup) => setup(env, body, intent.key(env, body)), {
     success,
     invalidate: setupRefresh(env),
     errorToast: false,
-    onSuccess: close,
+    onSuccess: saved,
   })
 }
 
@@ -40,9 +40,9 @@ function RegisterLink({ env, scripts = false }: { env: string; scripts?: boolean
   )
 }
 
-export function EnablePreset({ env, preset, close }: Props & { preset: FoundationPreset }) {
+export function EnablePreset({ env, preset, close, saved }: Props & { preset: FoundationPreset }) {
   const [user, setUser] = useState('')
-  const act = useSetup({ env, close }, T.setupSuccess)
+  const act = useSetup({ env, close, saved }, T.setupSuccess)
   return (
     <FormModal
       open
@@ -72,15 +72,17 @@ export function EnablePreset({ env, preset, close }: Props & { preset: Foundatio
   )
 }
 
-export function NewPlan({ env, close }: Props) {
+export function NewPlan({ env, close, saved }: Props) {
   const [name, setName] = useState('')
   const [ver, setVer] = useState('1.0.0')
   const [description, setDescription] = useState('')
   const [localOnly, setLocalOnly] = useState(true)
   const pair = useScriptPair(env, true, { label: T.publish, help: T.outputs })
-  const act = useSetup({ env, close }, T.created)
+  const act = useSetup({ env, close, saved }, T.created)
   const versionOk = validVersion(ver) && validVersion(ver + '.check')
-  const valid = !!name.trim() && versionOk && pair.valid && pair.published.length > 0
+  const checkUsesMedia = pair.check?.platformParams?.includes('HIOPS_ARTIFACT_DIR')
+  const valid =
+    !checkUsesMedia && !!name.trim() && versionOk && pair.valid && pair.published.length > 0
   const save = () => {
     const { install, check, account, published } = pair
     if (!valid || !install || !check) return
@@ -114,6 +116,10 @@ export function NewPlan({ env, close }: Props) {
         <div>
           <Hint>{T.customHint}</Hint> <RegisterLink env={env} scripts />
         </div>
+        {pair.install?.platformParams?.includes('HIOPS_ARTIFACT_DIR') && (
+          <Notice>{T.mediaDeclaration}</Notice>
+        )}
+        {checkUsesMedia && <Notice type="warning">{T.mediaWrongCheck}</Notice>}
         <div className="grid gap-4 md:grid-cols-2">
           <Field label={T.name} required>
             <Input

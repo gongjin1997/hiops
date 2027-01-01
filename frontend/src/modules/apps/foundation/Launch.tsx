@@ -9,6 +9,9 @@ import { useAction } from '@/lib/query/action'
 import { useHosts } from '@/lib/query/hosts'
 import { useIntent } from '../intent'
 import { launch, refresh, problem } from './api'
+import { MediaFiles, HostHint } from './Media'
+import { platformLabel } from '@/domain/RepositoryFiles/platform'
+import { forHost, hostPlatform } from './platform'
 import T from './messages.json'
 
 export type Start = { plan: FoundationPlan } & (
@@ -17,12 +20,13 @@ export type Start = { plan: FoundationPlan } & (
 type Props = {
   env: string
   target: Start
+  current?: FoundationPlan
   onStarted: () => void
   close: () => void
   changed: boolean
 }
 
-export function Launch({ env, target, onStarted, close, changed }: Props) {
+export function Launch({ env, target, current, onStarted, close, changed }: Props) {
   const { action, plan } = target
   const previous = target.action === 'recheck' ? target.instance : undefined
   const install = action === 'install'
@@ -47,8 +51,26 @@ export function Launch({ env, target, onStarted, close, changed }: Props) {
         .join(msg.common.titleSep),
       value: h.hostName,
     }))
+  const needMedia = install && plan.requiresMedia
+  const platform = hostPlatform(index.get(host))
+  const media = needMedia && current ? forHost(current, platform) : undefined
+  const [selected, setSelected] = useState<string>()
+  const choose = (value: string) => {
+    setHost(value)
+    setSelected(
+      needMedia && current ? forHost(current, hostPlatform(index.get(value)))?.id : undefined,
+    )
+  }
+  const mediaError = !platform
+    ? T.mediaUnknown
+    : !media
+      ? T.mediaMissing
+      : media.id !== selected
+        ? T.mediaChanged
+        : undefined
   const ready =
     !changed &&
+    (!needMedia || !mediaError) &&
     !!name.trim() &&
     !!host &&
     (previous ||
@@ -79,6 +101,7 @@ export function Launch({ env, target, onStarted, close, changed }: Props) {
       return
     act.mutate({
       planId: plan.id,
+      mediaId: media?.id,
       action,
       confirmEnvironment: prod.confirmEnvironment,
       ...(previous
@@ -124,12 +147,12 @@ export function Launch({ env, target, onStarted, close, changed }: Props) {
               label={T.host}
               required
               error={problem(hosts.error)}
-              help={hosts.isSuccess && options.length === 0 ? T.noNode : undefined}
+              help={hosts.isSuccess && options.length === 0 ? <HostHint env={env} /> : undefined}
             >
               <Select
                 aria-label={T.host}
                 value={host || undefined}
-                onChange={setHost}
+                onChange={choose}
                 searchable
                 options={options}
                 placeholder={T.hostPrompt}
@@ -139,6 +162,24 @@ export function Launch({ env, target, onStarted, close, changed }: Props) {
             </Field>
           </div>
         )}
+        {needMedia &&
+          (!host ? (
+            <Hint>{T.mediaAuto}</Hint>
+          ) : (
+            <>
+              {platform && (
+                <DescriptionList
+                  columns={1}
+                  items={[{ label: T.mediaScope, value: platformLabel(platform) }]}
+                />
+              )}
+              {mediaError ? (
+                <Notice type="warning">{mediaError}</Notice>
+              ) : (
+                media && <MediaFiles files={media.files} />
+              )}
+            </>
+          ))}
         <MaintenanceNotice names={maintainingHosts(index, [host])} />
         <DescriptionList
           columns={2}

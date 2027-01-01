@@ -2,7 +2,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type {
   CatalogArtifact as SoftwareArtifact,
-  CatalogArtifactList,
   CheckRun,
   ExecutionAccountPage,
   ExecutionAccountView,
@@ -19,7 +18,6 @@ import type {
   Step as KernelRunStep,
   Target as KernelRunTarget,
 } from '@/api/schema'
-import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
 import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
@@ -178,13 +176,6 @@ export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =
 // ───────────── 软件仓库 ─────────────
 
 export type { SoftwareArtifact }
-
-export const useSoftwarePackages = (env: string) =>
-  useQuery({
-    queryKey: warehousePackages(env),
-    queryFn: ({ signal }) => api.get<CatalogArtifactList>(envApi(env, '/artifacts'), { signal }),
-    select: (data) => data.items,
-  })
 
 export const softwareDownloadUrl = (env: string, id: string) =>
   apiUrl(envApi(env, `/artifacts/${enc(id)}/download`))

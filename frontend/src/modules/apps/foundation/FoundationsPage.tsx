@@ -38,6 +38,7 @@ import { useIntent } from '../intent'
 import { archive, refresh, useFoundations } from './api'
 import { EnablePreset, NewPlan } from './Setup'
 import { Launch, type Start } from './Launch'
+import { Media } from './Media'
 import T from './messages.json'
 
 type Software = FoundationPlan | FoundationPreset
@@ -45,6 +46,7 @@ type Dialog =
   | { type: 'new' }
   | { type: 'setup'; preset: FoundationPreset }
   | { type: 'plan'; id: string }
+  | { type: 'media'; id: string }
   | { type: 'view'; id: string }
   | { type: 'start'; target: Start }
 const sep = msg.common.titleSep
@@ -130,6 +132,9 @@ function Foundations({ env }: { env: string }) {
   const counts = new Map<string, number>()
   for (const item of items ?? []) counts.set(item.planId, (counts.get(item.planId) ?? 0) + 1)
   const perms = usePermissions(env)
+  const saved = (p: FoundationPlan) =>
+    p.requiresMedia ? setDialog({ type: 'media', id: p.id }) : close()
+  const readFiles = !perms.error && perms.has('ops.record:read')
   const write = !perms.error && perms.all('deploy.template:write', 'ops.record:read')
   const enable = write && perms.has('ops.script:write')
   const execute = !perms.error && perms.has('deploy.stack:execute')
@@ -210,6 +215,8 @@ function Foundations({ env }: { env: string }) {
       render: (_, r) =>
         'code' in r ? (
           <StatusDot tone="neutral">{T.pending}</StatusDot>
+        ) : r.available && readFiles && r.requiresMedia && !r.media?.length ? (
+          <StatusDot tone="warning">{T.mediaNone}</StatusDot>
         ) : (
           <StatusDot tone={r.available ? 'success' : 'warning'}>
             {r.available ? T.ready : T.disabled}
@@ -221,7 +228,7 @@ function Foundations({ env }: { env: string }) {
     planColumns.push({
       key: 'ops',
       title: T.actions,
-      width: 215,
+      width: plans?.some((p) => 'id' in p && p.requiresMedia) && write && execute ? 272 : 215,
       render: (_, r) =>
         'code' in r ? (
           <RowActions
@@ -235,17 +242,33 @@ function Foundations({ env }: { env: string }) {
           />
         ) : (
           <RowActions
+            max={4}
             actions={[
               ...(['install', 'existing'] as const).map(
                 (action) =>
-                  execute && {
+                  execute &&
+                  !(action === 'install' && write && r.requiresMedia && !r.media?.length) && {
                     key: action,
                     label: T[action],
-                    disabled: !r.available,
-                    disabledReason: T.notAvailable,
+                    disabled:
+                      !r.available ||
+                      (action === 'install' && r.requiresMedia && (!readFiles || !r.media?.length)),
+                    disabledReason: !r.available
+                      ? T.notAvailable
+                      : !readFiles
+                        ? T.mediaNeedRead
+                        : T.mediaMissing,
                     onClick: () => setDialog({ type: 'start', target: { plan: r, action } }),
                   },
               ),
+              write &&
+                r.requiresMedia && {
+                  key: 'media',
+                  label: T.media,
+                  onClick: () => setDialog({ type: 'media', id: r.id }),
+                  disabled: !r.available,
+                  disabledReason: T.notAvailable,
+                },
               write && discard(r, counts.has(r.id) ? T.hasInstances : ''),
             ]}
           />
@@ -344,6 +367,7 @@ function Foundations({ env }: { env: string }) {
     noMatch: list.filtered && { title: T.noMatch, onClear: list.reset },
   }
   const target = dialog?.type === 'start' ? dialog.target : undefined
+  const mediaPlan = dialog?.type === 'media' && write ? byId.get(dialog.id) : undefined
   const detail =
     dialog?.type === 'view'
       ? items?.find((r) => r.id === dialog.id)
@@ -409,14 +433,16 @@ function Foundations({ env }: { env: string }) {
           />
         )}
       </Panel>
-      {dialog?.type === 'new' && write && <NewPlan env={env} close={close} />}
+      {dialog?.type === 'new' && write && <NewPlan env={env} saved={saved} close={close} />}
       {dialog?.type === 'setup' && enable && (
-        <EnablePreset env={env} preset={dialog.preset} close={close} />
+        <EnablePreset env={env} preset={dialog.preset} saved={saved} close={close} />
       )}
+      {mediaPlan && <Media env={env} plan={mediaPlan} close={close} />}
       {target && execute && (
         <Launch
           env={env}
           target={target}
+          current={byId.get(target.plan.id)}
           changed={
             !byId.get(target.plan.id)?.available ||
             (target.action === 'recheck' &&

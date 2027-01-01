@@ -24,6 +24,8 @@ import {
   useDraftChanges,
 } from '@/kit'
 
+import { samePlatform, platformLabel } from './platform'
+
 const P = msg.ops.packages
 const bytes = new TextEncoder()
 type Metadata = { name: string; version: string }
@@ -31,6 +33,8 @@ type Selection = { file: File; start: (values: Metadata) => void }
 type Attempt = Metadata & { file: File; receipt?: SoftwareArtifact; reused?: boolean }
 type Props = {
   env: string
+  defaults?: Metadata
+  platform?: SoftwareArtifact['platform']
   archive?: SoftwareArtifact
   release?: { current: () => boolean }
   known: readonly SoftwareArtifact[] | undefined
@@ -62,6 +66,8 @@ function sameFile(item: SoftwareArtifact, attempt: Attempt) {
 export function PackageUploadDrawer({
   env,
   archive,
+  defaults,
+  platform,
   release,
   read,
   onClose,
@@ -191,7 +197,11 @@ export function PackageUploadDrawer({
     // A package imported from a product has its own identity. It cannot
     // stand in for a manually registered software release.
     const candidate = (item: SoftwareArtifact) =>
-      !item.fromVersion && item.name === name && item.version === version
+      !item.fromVersion &&
+      item.name === name &&
+      item.version === version &&
+      item.filename === file.name &&
+      samePlatform(item.platform, platform)
     async function lookup() {
       checkAccess()
       const items = await read().catch((error) => failed(error, t.readFailed))
@@ -231,7 +241,7 @@ export function PackageUploadDrawer({
     const { uploadId, sha256: digest } = await transferPackage()
     let receipt: SoftwareArtifact
     try {
-      receipt = await registerPackage(env, name, version, file.name, uploadId, signal)
+      receipt = await registerPackage(env, name, version, file.name, uploadId, signal, platform)
     } catch (error) {
       checkSignal(signal)
       if (!isApiError(error) || error.status === 0 || error.status >= 500)
@@ -245,7 +255,12 @@ export function PackageUploadDrawer({
       throw error
     }
     checkAccess()
-    if (!validArtifact(receipt) || !belongsToEnv(receipt, env) || !sameFile(receipt, attempt)) {
+    if (
+      !validArtifact(receipt) ||
+      !belongsToEnv(receipt, env) ||
+      !sameFile(receipt, attempt) ||
+      !samePlatform(receipt.platform, platform)
+    ) {
       throw new ApiError(0, t.uncertain)
     }
     if (digest !== receipt.sha256) throw new ApiError(409, t.invalidDigest)
@@ -282,6 +297,7 @@ export function PackageUploadDrawer({
     >
       <Form
         form={form}
+        initialValues={defaults}
         scrollToFirstError={{ focus: true, block: 'center' }}
         onValuesChange={metadata.markDirty}
         onFinish={(values) => {
@@ -293,6 +309,11 @@ export function PackageUploadDrawer({
           setReady(undefined)
         }}
       >
+        {platform && (
+          <Field label={t.platform}>
+            <span className="break-all">{platformLabel(platform)}</span>
+          </Field>
+        )}
         {archive ? (
           <Field label={t.manifest}>
             <div className="[overflow-wrap:anywhere]">

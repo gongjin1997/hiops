@@ -1,3 +1,4 @@
+import { platformLabel } from '@/domain/RepositoryFiles/platform'
 import type { DistributionFile, SoftwareFileCandidates } from '@/api/schema'
 
 import { filePage, filePageSize } from '@/domain/RepositoryFiles/candidates'
@@ -9,6 +10,38 @@ import { fieldError, repositoryDigest, repositoryId, text } from '../stepInputs'
 import type { SourceProps } from './props'
 import L from './messages.json'
 import { Field, RemoteSelect } from '@/kit'
+
+export function repositoryOptions(env: string) {
+  return {
+    placeholder: L.fileSearch,
+    queryKey: [env, 'apps', 'software-files'],
+    fetchPage: async (q: string, cursor: string, signal: AbortSignal) => {
+      const data = await api.get<SoftwareFileCandidates>(
+        envApi(env, '/deploy/software-files/candidates'),
+        { query: { q, limit: filePageSize, cursor }, signal },
+      )
+      const page = filePage(data, cursor)
+      if (!page) throw new Error(msg.common.select.failed)
+      return {
+        ...page,
+        items: page.items.map((file) => ({
+          ...file,
+          description: [
+            file.software,
+            file.version,
+            file.platform && platformLabel(file.platform),
+            formatBytes(file.sizeBytes),
+            file.id,
+            file.sha256,
+          ]
+            .filter(Boolean)
+            .join(msg.common.titleSep),
+        })),
+      }
+    },
+    emptyHint: L.fileEmpty,
+  }
+}
 
 /** 文件分发的来源：软件仓库里的一个文件，步骤里只存编号和摘要。 */
 export function RepositoryFile({ env, config, issues, readOnly, update }: SourceProps) {
@@ -26,34 +59,9 @@ export function RepositoryFile({ env, config, issues, readOnly, update }: Source
       <RemoteSelect<DistributionFile & { description: string }>
         aria-label={L.file}
         aria-invalid={!!error}
-        placeholder={L.fileSearch}
+        {...repositoryOptions(env)}
         clearable={false}
         disabled={readOnly}
-        queryKey={[env, 'apps', 'software-files']}
-        fetchPage={async (q, cursor, signal) => {
-          const data = await api.get<SoftwareFileCandidates>(
-            envApi(env, '/deploy/software-files/candidates'),
-            { query: { q, limit: filePageSize, cursor }, signal },
-          )
-          const page = filePage(data, cursor)
-          if (!page) throw new Error(msg.common.select.failed)
-          return {
-            ...page,
-            items: page.items.map((file) => ({
-              ...file,
-              description: [
-                file.software,
-                file.version,
-                formatBytes(file.sizeBytes),
-                file.id,
-                file.sha256,
-              ]
-                .filter(Boolean)
-                .join(msg.common.titleSep),
-            })),
-          }
-        }}
-        emptyHint={L.fileEmpty}
         value={id || undefined}
         onChange={(_, file) => {
           if (file) update({ ...config, [repositoryId]: file.id, [repositoryDigest]: file.sha256 })
