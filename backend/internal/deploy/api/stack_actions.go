@@ -108,7 +108,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err = foundation.CheckRun(ctx, scope.db, scope.env, runID, ""); err != nil {
-			foundationFailure(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		run, err = s.ExecutionService.RetryObservedRun(ctx, current, in)

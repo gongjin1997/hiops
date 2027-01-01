@@ -46,7 +46,7 @@ func registered(ctx context.Context, tx *sql.Tx, env, id string, rev int64, fall
 	}
 	if rev <= 0 || row.Revision != rev || row.Status != scriptread.Approved || row.DigestMismatch ||
 		row.Digest != agentproto.ScriptContentDigest(row.Content) {
-		return row, ErrChanged
+		return row, staleRecord()
 	}
 	if row.ExecuteUser == "" {
 		row.ExecuteUser = fallback

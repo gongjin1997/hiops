@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 
 	"hiops/internal/deploy/api/stackparams"
@@ -13,15 +12,6 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
-
-func foundationFailure(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, foundation.ErrChanged), errors.Is(err, foundation.ErrInUse), errors.Is(err, foundation.ErrActive), errors.Is(err, foundation.ErrBusy):
-		httpx.Fail(w, http.StatusConflict, err.Error())
-	default:
-		httpx.RespondReleaseError(w, err)
-	}
-}
 
 func (s *Service) handleFoundations(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelRead)
@@ -87,7 +77,7 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 	}
 	b, err := foundation.Prepare(ctx, tx, scope.env, scope.actor.ID, in)
 	if err != nil {
-		foundationFailure(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	id := store.UID()
@@ -109,12 +99,12 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 		err = b.Save(ctx, tx, scope.env, id, install.Revision, check.Revision)
 	}
 	if err != nil {
-		foundationFailure(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	plan, err := foundation.Plan(ctx, tx, scope.env, id)
 	if err != nil {
-		foundationFailure(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	detail := map[string]any{"preset": plan.Preset, "version": plan.Version, "installScriptId": b.InstallScriptID, "checkScriptId": b.CheckScriptID}
@@ -134,7 +124,7 @@ func (s *Service) handleStartFoundation(w http.ResponseWriter, r *http.Request) 
 	}
 	a, err := foundation.Resolve(r.Context(), scope.db, scope.env, in)
 	if err != nil {
-		foundationFailure(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	s.createStack(w, r, scope, stackparams.CreateInput{
@@ -169,7 +159,7 @@ func (s *Service) handleArchiveFoundation(w http.ResponseWriter, r *http.Request
 		err = foundation.ArchivePlan(r.Context(), tx, scope.env, id)
 	}
 	if err != nil {
-		foundationFailure(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if scope.commit(w, r, tx, action, id, map[string]any{"stackId": stack}) {

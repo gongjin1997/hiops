@@ -2,10 +2,7 @@
 // 执行状态和普通参数始终从被核对的部署堆栈读取。
 package foundation
 
-import (
-	"errors"
-	"hiops/internal/deploy/contract"
-)
+import "hiops/internal/deploy/contract"
 
 const (
 	HostParam     = "software.host"
@@ -13,13 +10,6 @@ const (
 	Install       = "install"
 	Existing      = "existing"
 	Recheck       = "recheck"
-)
-
-var (
-	ErrChanged = errors.New("方案、脚本或检查记录已变化，请刷新后重新核对")
-	ErrInUse   = errors.New("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
-	ErrBusy    = errors.New("部署仍在执行或等待核对，请先在部署记录处理")
-	ErrActive  = errors.New("请先核对并移出该方案的在用实例")
 )
 
 // FoundationSetup 不接收脚本正文。内置方案按代号选择，自定义只引用本环境已登记的脚本。

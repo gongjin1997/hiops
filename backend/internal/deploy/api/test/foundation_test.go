@@ -128,17 +128,25 @@ exit 2`)
 	if len(got.Instances) != 1 || got.Instances[0].CheckedAt == "" || got.Instances[0].Values["SERVICE_PORT_BASE"] != "19090" {
 		t.Fatalf("not verified: %+v", got.Instances)
 	}
-	h.API("DELETE", path+"/"+plan.ID, nil, 409, nil)
+	conflict := func(method, route string, body any, want string) {
+		t.Helper()
+		var result apiErrorEnvelope
+		h.API(method, route, body, 409, &result)
+		if result.Error.Code != "CONFLICT" || result.Error.Message != want {
+			t.Fatalf("%s %s: got %s %q, want CONFLICT %q", method, route, result.Error.Code, result.Error.Message, want)
+		}
+	}
+	conflict("DELETE", path+"/"+plan.ID, nil, "请先核对并移出该方案的在用实例")
 	start.Name = "alias"
-	h.API("POST", path+"/instances", start, 409, nil)
+	conflict("POST", path+"/instances", start, "实例名称或连接目标已登记，请复用原实例，或先核对原记录")
 	checkAgain := foundation.FoundationStart{PlanID: plan.ID, Action: foundation.Recheck, PreviousStackID: stack.ID}
 	var next api.StackRecord
 	h.API("POST", path+"/instances", checkAgain, 202, &next)
 	if again := h.WaitJob(next.ExecutionRunID); again.Status != execution.StatusSucceeded || len(again.Steps) != 1 {
 		t.Fatal("recheck")
 	}
-	h.API("POST", path+"/instances", checkAgain, 409, nil)
-	h.API("DELETE", path+"/instances/"+stack.ID, nil, 409, nil)
+	conflict("POST", path+"/instances", checkAgain, "方案、脚本或检查记录已变化，请刷新后重新核对")
+	conflict("DELETE", path+"/instances/"+stack.ID, nil, "方案、脚本或检查记录已变化，请刷新后重新核对")
 	pv := softwareProduct(t, h)
 	siteURL := "/api/v1/environments/" + h.EnvID + "/site/plan"
 	var view site.SitePlanView

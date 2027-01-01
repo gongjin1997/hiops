@@ -5,8 +5,13 @@ import (
 	"database/sql"
 	"errors"
 
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
+
+func staleRecord() error {
+	return httpx.ReleaseConflict("方案、脚本或检查记录已变化，请刷新后重新核对")
+}
 
 // 仅移出登记。保留堆栈、执行事件、脚本和节点上的服务与数据。
 func ArchiveInstance(ctx context.Context, tx *sql.Tx, env, stack string) (string, error) {
@@ -27,12 +32,12 @@ func ArchivePlan(ctx context.Context, tx *sql.Tx, env, id string) error {
 		return err
 	}
 	if used {
-		return ErrActive
+		return httpx.ReleaseConflict("请先核对并移出该方案的在用实例")
 	}
 	err = store.RequireOne(tx.ExecContext(ctx, `UPDATE deploy_foundations SET archived_at=now()
  WHERE environment_id=$1 AND template_id=$2 AND archived_at IS NULL`, env, id))
 	if errors.Is(err, store.ErrWriteCount) {
-		return ErrChanged
+		return staleRecord()
 	}
 	if err != nil {
 		return err
@@ -51,7 +56,7 @@ func CheckRun(ctx context.Context, q store.Queryer, env, run, node string) error
 			return err
 		}
 		if !ok {
-			return ErrChanged
+			return staleRecord()
 		}
 		return nil
 	}, `SELECT f.archived_at IS NULL AND `+available+` AND EXISTS (

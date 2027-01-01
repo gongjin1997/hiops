@@ -52,7 +52,7 @@ func Plan(ctx context.Context, q store.Queryer, env, id string) (FoundationPlan,
 		return FoundationPlan{}, sql.ErrNoRows
 	}
 	if !rows[0].Available {
-		return FoundationPlan{}, ErrChanged
+		return FoundationPlan{}, staleRecord()
 	}
 	return rows[0], nil
 }

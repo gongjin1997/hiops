@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/store"
 )
@@ -40,13 +41,13 @@ func prior(ctx context.Context, q rowReader, env, plan, stack string, lock bool)
 	var status string
 	err = q.QueryRowContext(ctx, query, env, stack, plan).Scan(&p.id, &p.name, &p.host, &p.node, &p.endpoint, &data, &status)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, ErrChanged
+		return p, staleRecord()
 	}
 	if err != nil {
 		return
 	}
 	if !execution.IsTerminalStatus(status) {
-		return p, ErrBusy
+		return p, httpx.ReleaseConflict("部署仍在执行或等待核对，请先在部署记录处理")
 	}
 	err = json.Unmarshal(data, &p.params)
 	return
@@ -126,7 +127,7 @@ func (a *Launch) checkedNode(ctx context.Context, tx *sql.Tx, env string, p Foun
 			return "", ops.BasicInvalid(sync.Reason + "。" + sync.ActionHint)
 		}
 		if len(sync.Nodes) != 1 || sync.Nodes[0].NodeID != node {
-			return "", ErrChanged
+			return "", staleRecord()
 		}
 	}
 	return node, nil
@@ -135,7 +136,7 @@ func (a *Launch) checkedNode(ctx context.Context, tx *sql.Tx, env string, p Foun
 // Bind 与堆栈、运行及审计在同一环境写事务内提交。节点尚未收到脚本时不会留下半个实例。
 func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision string, params map[string]string) error {
 	if revision != a.Revision || params[HostParam] != a.host {
-		return ErrChanged
+		return staleRecord()
 	}
 	if err := store.LockScripts(ctx, tx, env, true); err != nil {
 		return err
@@ -166,7 +167,7 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
 			return err
 		}
 		if old.id != a.ID || old.node != node || old.endpoint != key || old.host != a.host {
-			return ErrChanged
+			return staleRecord()
 		}
 		return store.RequireOne(tx.ExecContext(ctx, `UPDATE deploy_foundation_instances SET stack_id=$4
  WHERE environment_id=$1 AND id=$2 AND stack_id=$3 AND archived_at IS NULL`, env, a.ID, a.previous, stack))
@@ -175,7 +176,7 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
  (environment_id,id,name,template_id,node_id,endpoint,source,stack_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
 		env, a.ID, a.Name, p.ID, node, key, a.source, stack)
 	if err = store.RequireOne(result, err); errors.Is(err, store.ErrWriteCount) {
-		return ErrInUse
+		return httpx.ReleaseConflict("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
 	}
 	return err
 }
