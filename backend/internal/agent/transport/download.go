@@ -9,11 +9,45 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
+
+	"hiops/internal/agentproto"
 )
 
+func RetryableTransfer(err error) bool {
+	var response *ResponseError
+	if errors.As(err, &response) {
+		return response.Temporary()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	// Do not match bare net.Error on filesystem errors: Go's syscall.Errno implements
+	// net.Error (even when Timeout() and Temporary() are both false), which previously
+	// misclassified local EACCES/ENOSPC/EROFS stage failures as transient network errors.
+	var urlErr *url.Error
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &dnsErr) {
+		return true
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
+	var network net.Error
+	return errors.As(err, &network) && network.Timeout()
+}
+
 var (
+	ErrDownloadSpace  = errors.New("目标磁盘可用空间不足，清理空间后重试")
 	ErrDownloadDigest = errors.New("下载文件与源快照的摘要不符")
 	ErrDownloadLength = errors.New("下载文件长度或续传范围与源快照不符")
 )
@@ -39,6 +73,11 @@ func (c *Client) Download(ctx context.Context, path, lease string, dst io.Writer
 		return ErrDownloadLength
 	}
 	d := transfer{dst: io.MultiWriter(dst, digest), total: size, buf: make([]byte, 128<<10)}
+	if file, ok := dst.(*os.File); ok {
+		if err := d.resume(ctx, file, digest); err != nil {
+			return err
+		}
+	}
 	for failures := 0; ; {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -81,6 +120,55 @@ type transfer struct {
 	dst           io.Writer
 	total, offset int64
 	buf           []byte
+	file          *os.File
+}
+
+// Hash the on-disk prefix again. Even a complete checkpoint has to fetch at
+// least one byte with this attempt's lease before it can be published.
+func (d *transfer) resume(ctx context.Context, file *os.File, digest hash.Hash) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	d.file = file
+	d.offset = info.Size()
+	if d.total >= 0 && d.offset > d.total {
+		return ErrDownloadLength
+	}
+	if d.offset > 0 && (d.total < 0 || d.offset == d.total) {
+		d.offset--
+	}
+	if err := d.space(); err != nil {
+		return err
+	}
+	if d.offset > 0 {
+		r := io.NewSectionReader(file, 0, d.offset)
+		n, err := io.CopyBuffer(digest, agentproto.PayloadReader(ctx, r), d.buf)
+		if err != nil {
+			return err
+		}
+		if n != d.offset {
+			return ErrDownloadLength
+		}
+	}
+	_, err = file.Seek(d.offset, io.SeekStart)
+	return err
+}
+
+// Block size, free space and quotas belong to the destination filesystem.
+// Never infer a maximum from the file size, the agent root or a preset.
+func (d *transfer) space() error {
+	if d.file == nil || d.total <= d.offset {
+		return nil
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Fstatfs(int(d.file.Fd()), &fs); err != nil {
+		return err
+	}
+	if fs.Blocks > 0 && fs.Bsize > 0 && uint64((d.total-d.offset-1)/int64(fs.Bsize)) >= uint64(fs.Bavail) {
+		return ErrDownloadSpace
+	}
+	return nil
 }
 
 // Only an idle read expires. A slow stream that keeps making progress follows
@@ -115,12 +203,24 @@ func (d *transfer) read(parent context.Context, c *Client, path, lease string) (
 			d.total = res.ContentLength
 		}
 	} else {
-		if d.total < 0 || res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", d.offset, d.total-1, d.total) {
+		header := res.Header.Get("Content-Range")
+		if d.total < 0 {
+			_, raw, _ := strings.Cut(header, "/")
+			total, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || total <= d.offset {
+				return false, ErrDownloadLength
+			}
+			d.total = total
+		}
+		if res.StatusCode != http.StatusPartialContent || header != fmt.Sprintf("bytes %d-%d/%d", d.offset, d.total-1, d.total) {
 			return false, ErrDownloadLength
 		}
 	}
 	if res.ContentLength >= 0 && res.ContentLength != d.total-d.offset {
 		return false, ErrDownloadLength
+	}
+	if err := d.space(); err != nil {
+		return false, err
 	}
 	for {
 		timer.Reset(idle)
@@ -134,7 +234,7 @@ func (d *transfer) read(parent context.Context, c *Client, path, lease string) (
 			}
 			written, err := d.dst.Write(d.buf[:n])
 			if err != nil {
-				return false, err
+				return false, diskError(err)
 			}
 			if written != n {
 				return false, io.ErrShortWrite

@@ -3,7 +3,6 @@ package operation
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -225,7 +224,9 @@ func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.Operatio
 		// File-system errors can contain the private local installation root.
 		out.Message = "节点未完成作业"
 		var rejected basicFileError
-		if errors.As(err, &rejected) {
+		if errors.Is(err, transport.ErrDownloadSpace) {
+			out.Message = transport.ErrDownloadSpace.Error()
+		} else if errors.As(err, &rejected) {
 			out.Message = rejected.Error()
 		}
 	} else {
@@ -317,41 +318,37 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 	if e := root.MkdirAll(dir, dirMode); e != nil {
 		return e
 	}
-	tmp := filepath.Join(dir, ".hiops-"+rand.Text())
-	f, e := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	base, e := root.OpenRoot(dir)
 	if e != nil {
 		return e
 	}
-	defer root.Remove(tmp)
-	if err := a.Download(ctx, agentproto.OperationPrefix+w.ID+"/file", w.Lease, f, w.Size, w.SHA256); err != nil {
-		f.Close()
+	defer base.Close()
+	f, err := a.Receive(ctx, base, agentproto.OperationPrefix+w.ID+"/file", w.Lease, w.Size, w.SHA256)
+	if err != nil {
 		if errors.Is(err, transport.ErrDownloadDigest) || errors.Is(err, transport.ErrDownloadLength) {
 			return basicFileError(err.Error())
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		var local *os.PathError
+		if errors.As(err, &local) || errors.Is(err, transport.ErrDownloadSpace) {
+			return err
+		}
 		return basicFileError("无法获取已登记的源文件，下载已中断")
 	}
+	defer f.Close()
 	if w.User != "" || w.Group != "" {
 		uid, gid, e := fileOwnership(w.User, w.Group)
 		if e == nil {
 			e = f.Chown(uid, gid)
 		}
 		if e != nil {
-			f.Close()
 			return basicFileError("无法按请求设置目标文件的本地账号或用户组")
 		}
 	}
-	if e = f.Chmod(os.FileMode(w.Mode)); e == nil {
-		e = f.Sync()
-	}
-	closeErr := f.Close()
-	if e != nil {
+	if e = f.Chmod(os.FileMode(w.Mode)); e != nil {
 		return e
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -378,15 +375,7 @@ func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name strin
 			}
 		}
 	}
-	if e = root.Rename(tmp, name); e != nil {
-		return e
-	}
-	d, e := root.Open(dir)
-	if e != nil {
-		return e
-	}
-	defer d.Close()
-	return d.Sync()
+	return f.Publish(ctx, filepath.Base(name), true)
 }
 
 func fileOwnership(account, group string) (int, int, error) {

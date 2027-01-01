@@ -70,10 +70,10 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 			os.RemoveAll(stage)
 		}
 	}()
-	if err = a.downloadReleaseFile(ctx, w, filepath.Join(stage, "payload"), agentproto.TaskArtifact, w.Size, w.SHA256); err != nil {
+	if err = a.DownloadTo(ctx, versions, filepath.Join(filepath.Base(stage), "payload"), agentproto.TaskPath(w.TaskID)+agentproto.TaskArtifact, w.LeaseToken, w.Size, w.SHA256, true); err != nil {
 		return "", err
 	}
-	if err = a.downloadReleaseFile(ctx, w, filepath.Join(stage, "config"), agentproto.TaskConfig, w.ConfigSize, w.ConfigSHA256); err != nil {
+	if err = a.DownloadTo(ctx, versions, filepath.Join(filepath.Base(stage), "config"), agentproto.TaskPath(w.TaskID)+agentproto.TaskConfig, w.LeaseToken, w.ConfigSize, w.ConfigSHA256, true); err != nil {
 		return "", err
 	}
 	if policy != nil && policy.Format == SoftwareElasticTar {
@@ -101,21 +101,6 @@ func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string,
 	}
 	success = true
 	return stage, nil
-}
-
-func (a *Manager) downloadReleaseFile(ctx context.Context, w *agentproto.ReleaseWork, path, route string, size int64, digest string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	err = a.Download(ctx, agentproto.TaskPath(w.TaskID)+route, w.LeaseToken, f, size, digest)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
 }
 
 func verifyVersion(dir string, w *agentproto.ReleaseWork) error {

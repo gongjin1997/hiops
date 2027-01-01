@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,7 +127,7 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	}
 }
 
-// 大小边界只验证开始传输。服务端故意返回小文件，验证不完整的内容不能替换原件。
+// 服务端少传、磁盘空间不足、摘要不符都不能替换原件。空间不足可在发起下载前判断。
 func TestProductArtifactDelivery(t *testing.T) {
 	var downloads atomic.Int32
 	data := []byte("jar-content")
@@ -151,23 +152,24 @@ func TestProductArtifactDelivery(t *testing.T) {
 	}
 	check(t.Context(), true, false, 1)
 	check(t.Context(), true, true, 1)
-	work.Size = 1 << 30
-	check(t.Context(), false, false, 2)
-	work.Size = 10 << 30
-	check(t.Context(), false, false, 3)
 	work.Size++
-	check(t.Context(), false, false, 4)
+	check(t.Context(), false, false, 2)
+	work.Size = math.MaxInt64
+	if r, _ := a.ApplyBasicOperation(t.Context(), &work); r.Success || r.Message != transport.ErrDownloadSpace.Error() || downloads.Load() != 2 {
+		t.Fatal("insufficient space should be reported before downloading", r)
+	}
+	check(t.Context(), false, false, 2)
 	work.Size = int64(len(data))
 	cancelCtx, stop := context.WithCancel(t.Context())
 	stop()
-	check(cancelCtx, false, false, 4)
+	check(cancelCtx, false, false, 2)
 	work.SHA256 = strings.Repeat("0", 64)
-	check(t.Context(), false, false, 5)
+	check(t.Context(), false, false, 3)
 	stage.RelPath = "../app.jar"
-	check(t.Context(), false, false, 5)
+	check(t.Context(), false, false, 3)
 	stage.RelPath, stage.StageRoot = "app.jar", file
 	result, _ := a.ApplyBasicOperation(t.Context(), &work)
-	if result.Success || !strings.Contains(result.Message, "制品暂存根目录") || strings.Contains(result.Message, dir) || downloads.Load() != 5 {
+	if result.Success || !strings.Contains(result.Message, "制品暂存根目录") || strings.Contains(result.Message, dir) || downloads.Load() != 3 {
 		t.Fatal("staging directory error must be actionable before download")
 	}
 }

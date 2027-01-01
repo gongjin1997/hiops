@@ -78,9 +78,7 @@ func (a *Runner) cacheScripts(ctx context.Context, reg *agentproto.SignedScriptR
 			return nil, ctx.Err()
 		}
 		if err := a.copyScript(ctx, entry, io.Discard); err != nil {
-			if err := writeCacheFile(a.scriptFile(hash), func(w io.Writer) error {
-				return a.Download(ctx, agentproto.ScriptRegistryFilePrefix+hash, "", w, entry.SizeBytes, hash)
-			}); err != nil {
+			if err := a.DownloadTo(ctx, dir, hash, agentproto.ScriptRegistryFilePrefix+hash, "", entry.SizeBytes, hash, true); err != nil {
 				return nil, err
 			}
 		}

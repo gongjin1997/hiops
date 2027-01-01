@@ -236,10 +236,6 @@ func (a *Runner) SyncScriptRegistry(ctx context.Context) error {
 }
 
 func writeSignedScriptCacheAtomic(target string, data []byte) error {
-	return writeCacheFile(target, func(w io.Writer) error { _, err := w.Write(data); return err })
-}
-
-func writeCacheFile(target string, write func(io.Writer) error) error {
 	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".script-registry-*.tmp")
 	if err != nil {
@@ -256,7 +252,7 @@ func writeCacheFile(target string, write func(io.Writer) error) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := write(tmp); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}
