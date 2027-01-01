@@ -1,0 +1,27 @@
+# 开始前在“模板管理 › 基础软件”启用这两个版本，给实际主机所在平台登记安装包。
+# 本例仅限同机使用。请将主机名和端口改成现场值。版本号和普通参数用字符串。
+name: 订单环境准备
+steps:
+  - key: db
+    kind: foundation
+    foundation:
+      action: install
+      template: PostgreSQL 单机
+      version: "16.16"
+      instance: orders-db
+      host: delivery-01
+      parameters:
+        PG_PORT: "15432"
+  - key: cache
+    kind: foundation
+    foundation:
+      action: install
+      template: Redis 二进制单机
+      version: "7.4.12"
+      instance: orders-cache
+      host: delivery-01
+      parameters:
+        REDIS_PORT: "16379"
+  - key: confirm
+    kind: checkpoint
+    after: [db, cache]

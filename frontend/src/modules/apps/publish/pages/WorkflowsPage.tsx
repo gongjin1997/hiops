@@ -19,6 +19,7 @@ import { newDeclaration, rename, validDeclaration } from '../software/model'
 import R from '../software/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
 import { StartWorkflow } from '../StartWorkflow'
+import { Definition } from '../definition/Definition'
 import { WorkflowSteps, RevisionNotice } from '../WorkflowSteps'
 import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from '../deploySteps/model'
 import { useRequiredEnvId } from '@/lib/env'
@@ -589,7 +590,10 @@ function Workspace({ session }: { session: Session }) {
         {runsOf && (
           <>
             {historyRevision.data && !historyRevision.error ? (
-              <WorkflowSteps steps={historyRevision.data.spec.steps} />
+              <WorkflowSteps
+                steps={historyRevision.data.spec.steps}
+                extra={<Definition spec={historyRevision.data.spec} />}
+              />
             ) : (
               <PaneSection>
                 <RevisionNotice query={historyRevision} />
@@ -622,18 +626,35 @@ function Workspace({ session }: { session: Session }) {
           <div className="flex flex-col gap-6" ref={panel} onChange={() => clearValidation()}>
             {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
             {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
-            <Field data-field="spec.name" label={W.name} required error={nameError}>
-              <Input
-                aria-label={W.name}
-                disabled={!!drawer?.id}
-                value={tplName}
-                aria-invalid={!!nameError}
-                onChange={(e) => {
-                  clearValidation()
-                  setTplName(e.target.value)
-                }}
-              />
-            </Field>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-0 flex-1">
+                <Field data-field="spec.name" label={W.name} required error={nameError}>
+                  <Input
+                    aria-label={W.name}
+                    disabled={!!drawer?.id}
+                    value={tplName}
+                    aria-invalid={!!nameError}
+                    onChange={(e) => {
+                      clearValidation()
+                      setTplName(e.target.value)
+                    }}
+                  />
+                </Field>
+              </div>
+              {drawer && (
+                <Definition
+                  spec={{ name: tplName, steps }}
+                  fixed={!!drawer.id}
+                  apply={(spec) => {
+                    clearValidation()
+                    setTried(false)
+                    setTplName(spec.name)
+                    setSteps(spec.steps)
+                    setStepUids(spec.steps.map(() => nextStepUid.current++))
+                  }}
+                />
+              )}
+            </div>
             {steps.map((st, idx) => (
               <FormGroup
                 key={idx < stepUids.length ? stepUids[idx] : idx}
