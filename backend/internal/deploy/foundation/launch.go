@@ -60,6 +60,20 @@ func Resolve(ctx context.Context, db *sql.DB, env string, in FoundationStart) (*
 	if err != nil {
 		return nil, err
 	}
+	a, err := resolve(ctx, db, env, p, in)
+	if err == nil && a.Installation != nil && a.Installation.ID != in.MediaID {
+		return nil, httpx.ReleaseConflict("适用安装介质已变化，请重新选择节点并确认介质")
+	}
+	return a, err
+}
+
+type registry interface {
+	store.Queryer
+	rowReader
+}
+
+func resolve(ctx context.Context, db registry, env string, p FoundationPlan, in FoundationStart) (*Launch, error) {
+	var err error
 	a := &Launch{ID: store.UID(), Name: in.Name, source: in.Action, host: in.Host, planID: p.ID, previous: in.PreviousStackID,
 		Version: p.CheckVersion, Revision: p.CheckRevision, Parameters: map[string]json.RawMessage{}}
 	fields := p.CheckInputs
@@ -100,7 +114,7 @@ func Resolve(ctx context.Context, db *sql.DB, env string, in FoundationStart) (*
 		a.set(key, value)
 	}
 	if a.source == Install && p.RequiresMedia {
-		a.Installation, err = a.selectMedia(ctx, db, env, in.MediaID, false)
+		a.Installation, err = a.selectMedia(ctx, db, env, false)
 		if err != nil {
 			return nil, err
 		}

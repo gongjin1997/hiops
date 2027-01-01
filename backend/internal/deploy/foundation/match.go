@@ -105,10 +105,7 @@ type Installation struct {
 	platform platform
 }
 
-func (a *Launch) selectMedia(ctx context.Context, q interface {
-	store.Queryer
-	rowReader
-}, env, expected string, lock bool) (*Installation, error) {
+func (a *Launch) selectMedia(ctx context.Context, q registry, env string, lock bool) (*Installation, error) {
 	stmt := `SELECT ` + installPlatform + `,coalesce(n.reported_stage_access,'') FROM node_agents n
  JOIN node_reports p ON p.node_id=n.id AND p.os='linux' AND p.distribution IS NOT NULL
  JOIN env_environments e ON e.id=n.environment_id WHERE n.environment_id=$1 AND n.name=$2
@@ -150,9 +147,6 @@ func (a *Launch) selectMedia(ctx context.Context, q interface {
 	if result == nil {
 		return nil, ops.BasicInvalid("没有匹配该主机系统与架构的介质，请先登记安装文件")
 	}
-	if expected == "" || result.ID != expected {
-		return nil, httpx.ReleaseConflict("适用安装介质已变化，请重新选择节点并确认介质")
-	}
 	return result, nil
 }
 
@@ -167,11 +161,11 @@ func (a *Launch) verifyMedia(ctx context.Context, tx *sql.Tx, env string, p Foun
 	if orig == nil {
 		return "", nil, staleRecord()
 	}
-	selected, err := a.selectMedia(ctx, tx, env, orig.ID, true)
+	selected, err := a.selectMedia(ctx, tx, env, true)
 	if err != nil {
 		return "", nil, err
 	}
-	if selected.platform.NodeID != node || orig.platform != selected.platform || !slices.EqualFunc(orig.Files, selected.Files, software.DistributionFile.Equal) {
+	if selected.ID != orig.ID || selected.platform.NodeID != node || orig.platform != selected.platform || !slices.EqualFunc(orig.Files, selected.Files, software.DistributionFile.Equal) {
 		return "", nil, staleRecord()
 	}
 	data, err := json.Marshal(selected.platform)

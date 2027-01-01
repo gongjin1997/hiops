@@ -13,7 +13,6 @@ func TestFoundationReservationsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
 	user := softwareAccount(t, h)
 	path := configURL(h) + "/foundations"
-	var first api.StackRecord
 	var items []foundation.FoundationPlan
 	dir := t.TempDir()
 	for _, prefix := range []string{"SQL", "CACHE"} {
@@ -37,8 +36,46 @@ func TestFoundationReservationsPostgres(t *testing.T) {
 		}
 		return rec
 	}
-	first = submit(foundation.FoundationStart{PlanID: items[0].ID, Host: h.AgentNames()[0], Name: "db", Action: "install", Parameters: map[string]string{"SQL_HOST": "127.0.0.1", "SQL_PORT": "3333", "SERVICE_DIR": dir}}, 202)
+	review := func(d foundation.FoundationDeclaration, claims foundation.ClaimSet, want string) foundation.FoundationTarget {
+		t.Helper()
+		tx, err := h.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		_, preview, err := d.Resolve(t.Context(), tx, h.EnvID, claims)
+		if (err == nil) != (want != "") || err == nil && preview.Action != want {
+			t.Fatalf("review: %+v, wanted %q, got %q (%v)", d, want, preview.Action, err)
+		}
+		return preview
+	}
+	d := foundation.FoundationDeclaration{Template: "SQL", Version: "1", Instance: "db", Host: h.AgentNames()[0], Action: "install", Parameters: map[string]string{"SQL_HOST": "127.0.0.1", "SQL_PORT": "3333", "SERVICE_DIR": dir}}
+	reuse := foundation.FoundationDeclaration{Template: "SQL", Version: "1", Instance: "db", Action: "reuse"}
+	review(reuse, foundation.ClaimSet{}, "")
+	claims := foundation.ClaimSet{}
+	review(d, claims, "install")
+	review(d, claims, "")
+	bad := d
+	bad.Version = "2"
+	review(bad, foundation.ClaimSet{}, "")
+	bad = d
+	bad.Parameters = map[string]string{"PASSWORD": "dummy"}
+	review(bad, foundation.ClaimSet{}, "")
+	if len(softwareCatalog(h).Instances) != 0 {
+		t.Fatal("preview registered an instance")
+	}
+	first := submit(foundation.FoundationStart{PlanID: items[0].ID, Host: d.Host, Name: d.Instance, Action: d.Action, Parameters: d.Parameters}, 202)
 	checked := submit(foundation.FoundationStart{PlanID: items[0].ID, Action: "recheck", PreviousStackID: first.ID}, 202)
+	for _, req := range []foundation.FoundationDeclaration{d, reuse} {
+		target := review(req, foundation.ClaimSet{}, "recheck")
+		if target.PreviousStackID != checked.ID || target.Media != nil || target.Parameters["SERVICE_DIR"] != "" {
+			t.Fatal(target)
+		}
+	}
+	d.Parameters["SERVICE_DIR"] = t.TempDir()
+	review(d, foundation.ClaimSet{}, "")
+	reuse.Host = h.AgentNames()[1]
+	review(reuse, foundation.ClaimSet{}, "")
 	var origin, saved string
 	if err := h.DB.QueryRow(`SELECT a.origin_stack_id,s.parameters->>'SERVICE_DIR' FROM deploy_foundation_instances a JOIN deploy_stacks s ON (s.environment_id,s.id)=(a.environment_id,a.origin_stack_id) WHERE a.environment_id=$1 AND a.stack_id=$2`, h.EnvID, checked.ID).Scan(&origin, &saved); err != nil || origin != first.ID || saved != dir {
 		t.Fatal("lost installation identity", err)
