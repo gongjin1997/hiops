@@ -6,13 +6,17 @@ import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
-import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
+import { useFileTransfer } from '@/domain/FileUpload/useFileTransfer'
+import { useManifestView } from '@/domain/Manifests/view'
+import { ReplaceManifest } from './ReplaceManifest'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
 import {
   manifestChangeKeys,
+  manifestSource,
+  manifestUploads,
   k8sManifestApi,
   useAdoptManifest,
   useManifestRevisions,
@@ -193,21 +197,34 @@ function ManifestServiceDetail({
     )
   const [compare, setCompare] = useState<ManifestRevision | null>(null)
 
+  const [replace, setReplace] = useState<ManifestRevision>()
+  const shown = viewing ?? target ?? revisions[0]
+  const source = useManifestView(env, scope, tab === 'content' ? shown : undefined, undefined, true)
+  const diff = useManifestView(env, scope, compare ? active : undefined, compare ?? undefined)
+  const upload = useFileTransfer(manifestUploads(env))
   const edit = useRevisionEditor({
-    current: target && {
-      id: target.id,
-      label: M.revLabel(target.revision),
-      content: target.content,
-      revision: target,
-    },
+    current:
+      target && !viewing && source.text !== undefined
+        ? {
+            id: target.id,
+            label: M.revLabel(target.revision),
+            content: source.text,
+            revision: target,
+          }
+        : undefined,
     name: service,
     language: 'yaml',
     editable: canWrite && !viewing,
     manifest: true,
     invalidate: manifestChangeKeys(env),
+    progress: upload.progress,
     save: async (base, content) =>
       M.saved(
-        (await k8sManifestApi.save(env, scope, { baseRevisionId: base.id, content })).revision,
+        (
+          await upload.send(new Blob([content]), (uploadId, signal) =>
+            k8sManifestApi.save(env, scope, { baseRevisionId: base.id, uploadId }, signal),
+          )
+        ).revision,
       ),
     onSaved: () => setViewing(null),
     error: revs.error,
@@ -240,7 +257,7 @@ function ManifestServiceDetail({
       onOk: () => ignore.mutateAsync(r.id),
     })
 
-  const currentRev = edit.base?.revision ?? viewing ?? target ?? revisions[0]
+  const currentRev = edit.base?.revision ?? shown
   if (revs.error && !edit.base)
     return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
   if (revs.isLoading)
@@ -350,6 +367,21 @@ function ManifestServiceDetail({
             <SectionTitle
               extra={
                 <>
+                  {!edit.base && (
+                    <Button variant="outline" asChild>
+                      <a
+                        download={service + '.yaml'}
+                        href={manifestSource(env, scope, currentRev.id)}
+                      >
+                        {M.download}
+                      </a>
+                    </Button>
+                  )}
+                  {canWrite && !viewing && !edit.base && target && (
+                    <Button variant="outline" onClick={() => setReplace(target)}>
+                      {F.upload}
+                    </Button>
+                  )}
                   {edit.actions}
                   {canWrite && !edit.base && currentRev.status !== 'active' && (
                     <Button onClick={() => confirmAdopt(currentRev)}>{M.adopt}</Button>
@@ -392,11 +424,7 @@ function ManifestServiceDetail({
               </Notice>
             )}
           </PaneSection>
-          <PaneFill>
-            {edit.editor ?? (
-              <CodeViewer value={currentRev.content} language="yaml" ariaLabel={service} fill />
-            )}
-          </PaneFill>
+          <PaneFill>{edit.editor ?? source.view}</PaneFill>
         </>
       )}
       {tab === 'preview' &&
@@ -450,6 +478,18 @@ function ManifestServiceDetail({
         />
       )}
       {edit.modal}
+      {replace && (
+        <ReplaceManifest
+          env={env}
+          scope={scope}
+          base={replace}
+          onClose={() => setReplace(undefined)}
+          onSaved={() => {
+            setReplace(undefined)
+            showActive()
+          }}
+        />
+      )}
       <FormModal
         open={!!compare}
         title={
@@ -462,9 +502,7 @@ function ManifestServiceDetail({
         onSubmit={() => setCompare(null)}
         readOnly
       >
-        {compare && active && (
-          <DiffViewer before={active.content} after={compare.content} language="yaml" />
-        )}
+        {compare && active && diff.view}
       </FormModal>
     </>
   )

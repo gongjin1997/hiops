@@ -70,9 +70,21 @@ export const readPreviewSnapshots = (
 export const previewManifest = (env: string, service: ManifestRef, body: ManifestPreviewRequest) =>
   api.post<ManifestPreview>(manifestPath(env, service) + '/preview', body)
 
+export const manifestSource = (env: string, service: ManifestRef, id: string) =>
+  `${manifestPath(env, service)}/revisions/${enc(id)}/content`
+export const manifestUploads = (env: string) => envApi(env, '/k8s/manifests')
+
 export const k8sManifestApi = {
-  save: (env: string, service: ManifestRef, body: SaveManifestRevisionRequest) =>
-    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
+  save: (
+    env: string,
+    service: ManifestRef,
+    body: SaveManifestRevisionRequest,
+    signal: AbortSignal,
+  ) =>
+    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body, {
+      signal,
+      expectedStatus: 201,
+    }),
   adopt: (env: string, service: ManifestRef, id: string) =>
     api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
   ignore: (env: string, service: ManifestRef, id: string) =>

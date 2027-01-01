@@ -186,6 +186,12 @@ export const config = {
     appOption: (name: string, slug: string) => `${name}（${slug}）`,
     manifests: {
       listLabel: '容器清单',
+      download: '下载脱敏清单',
+      choose: '选择本地清单',
+      requiredFile: '请选择 UTF-8 YAML 文件',
+      replacing: (service: string, rev: number) =>
+        `基于 ${service} 的 R${rev} 创建并采用新修订。请填写 Secret 原值，下载的脱敏占位符不能直接提交。`,
+      deferred: '清单较大，打开全文后可在线查看和比较。',
       search: '搜索产品或容器服务',
       plan: '前往部署规划',
       emptyTitle: '还没有容器清单',

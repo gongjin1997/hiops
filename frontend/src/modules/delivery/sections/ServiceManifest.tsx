@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from '@/lib/router'
 import { Button, ErrorState, FormModal, Notice, PageLoading } from '@/kit'
 import { useAdoptManifest, useManifestRevisions } from '@/domain/Manifests/requests'
-import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
+import { useManifestView } from '@/domain/Manifests/view'
 import { usePermissions } from '@/lib/auth'
 import { manifestHref, manifestLabel } from '@/lib/env/product'
 import { msg } from '@/i18n'
@@ -101,8 +101,14 @@ function Review({
         r.sourceVersionId === version ||
         (digest && current?.contentSha256 !== digest && r.contentSha256 === digest),
     )
+  const source = useManifestView(
+    env,
+    scope,
+    current || proposed || undefined,
+    (current && proposed) || undefined,
+  )
   const failed = query.error ? query : original.error ? original : undefined
-  const busy = query.isFetching || original.isFetching
+  const busy = query.isFetching || original.isFetching || !source.ready
   const canAdopt = !readOnly && !failed && !!proposed
   return (
     <FormModal
@@ -144,18 +150,14 @@ function Review({
                   </div>
                 )}
               </Notice>
-              {current ? (
-                <DiffViewer before={current.content} after={proposed.content} language="yaml" />
-              ) : (
-                <CodeViewer value={proposed.content} language="yaml" ariaLabel={service} />
-              )}
+              {source.view}
             </>
           ) : current ? (
             <>
               <Notice type="info">
                 {L.activeManifest} {M.revLabel(current.revision)} · {L.noProposal}
               </Notice>
-              <CodeViewer value={current.content} language="yaml" ariaLabel={service} />
+              {source.view}
             </>
           ) : (
             <Notice type="warning">{L.needProposal}</Notice>

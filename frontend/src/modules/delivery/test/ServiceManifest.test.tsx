@@ -43,7 +43,11 @@ const other = {
 }
 const detail = '/system/product-versions/v2'
 const digest = 'a'.repeat(64)
-const mount = (items: unknown[], perms = permission, frozen = false) =>
+const mount = <T extends { id: string; content: string }>(
+  items: T[],
+  perms = permission,
+  frozen = false,
+) =>
   mountEnv({
     page: function Page() {
       const [card, setCard] = useState(false)
@@ -68,7 +72,15 @@ const mount = (items: unknown[], perms = permission, frozen = false) =>
     at: 'delivery/projects/one/precheck',
     perms,
     routes: {
-      [revisions]: { items },
+      [revisions]: {
+        items: items.map((r) => ({ ...r, sizeBytes: r.content.length, content: undefined })),
+      },
+      ...Object.fromEntries(
+        items.map((row) => [
+          revisions + '/' + row.id + '/content',
+          () => new Response(row.content),
+        ]),
+      ),
       [detail]: {
         id: 'v2',
         product: 'erp',

@@ -1,14 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
 import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
-import { TransferProgress } from '@/domain/FileUpload/TransferProgress'
+import { useFileTransfer } from '@/domain/FileUpload/useFileTransfer'
 import { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import { FileField, Form, FormDrawer, Input, Notice } from '@/kit'
 import { useAction, errorText } from '@/lib/query/action'
 import { envApi } from '@/lib/env'
-import { uploadFile, type Progress } from '@/lib/transfer/upload'
-import { checkSignal } from '@/lib/transfer/worker'
 import t from '@/lib/transfer/messages.json'
 import { configKeys, fileApi, type ConfigSummary } from '../api'
 import { languageOf } from '../util'
@@ -16,42 +14,7 @@ import { languageOf } from '../util'
 const F = msg.config.files
 
 export function useConfigUpload(env: string) {
-  const current = useRef<AbortController | null>(null)
-  const [value, setValue] = useState<Progress>()
-  useLayoutEffect(() => () => current.current?.abort(), [])
-  async function send(
-    blob: Blob,
-    commit: (id: string, signal: AbortSignal) => Promise<ConfigSummary>,
-  ) {
-    const task = new AbortController()
-    const { signal } = task
-    current.current = task
-    try {
-      const receipt = await uploadFile(
-        envApi(env, '/config-center/files'),
-        blob,
-        signal,
-        (progress) => {
-          if (!signal.aborted) setValue(progress)
-        },
-      )
-      checkSignal(signal)
-      setValue(undefined)
-      return await commit(receipt.uploadId, signal)
-    } catch (e) {
-      if (signal.aborted) throw new Error(t.resume)
-      throw e
-    } finally {
-      if (current.current === task) {
-        current.current = null
-        setValue(undefined)
-      }
-    }
-  }
-  return {
-    send,
-    progress: <TransferProgress value={value} pause={() => current.current?.abort()} />,
-  }
+  return useFileTransfer(envApi(env, '/config-center/files'))
 }
 
 type NewFile = { name: string; application?: Selection; content?: string; file?: File }

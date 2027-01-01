@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { manifestKeys } from '@/domain/Manifests/requests'
+import { readSlice } from '@/lib/transfer/digest'
+import { stagedFile } from '@/testing/upload'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -31,6 +33,7 @@ const rev = (
   revision: n,
   status,
   content,
+  sizeBytes: new TextEncoder().encode(content).length,
   contentSha256: 'x' + n,
   sourceKind: status === 'pending' ? 'version_baseline' : 'manual',
   sourceVersion: status === 'pending' ? 'billing 2.4.0' : undefined,
@@ -84,8 +87,21 @@ function mount(
       ...(canPlan ? ['delivery.param:read'] : []),
     ],
   })
+  const upload = stagedFile()
+  const reads: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
+    const receipt = upload.respond(path, init)
+    if (receipt) return receipt
+    const item = history.find(
+      (r) => path === root + '/k8s/manifests/erp/billing/revisions/' + r.id + '/content',
+    )
+    if (item) {
+      reads.push(item.id)
+      return new Response(item.content, {
+        headers: { 'Content-Type': 'application/yaml; charset=utf-8' },
+      })
+    }
     if (path === root + '/k8s/manifests/erp/billing/revisions') {
       const response = revisionRequest?.(init)
       if (response) return response
@@ -94,7 +110,7 @@ function mount(
     if (path === root + '/k8s/manifests')
       return Response.json({ items: history.length ? summaries : [] })
     if (path === root + '/k8s/manifests/erp/billing/revisions')
-      return Response.json({ items: history })
+      return Response.json({ items: history.map((r) => ({ ...r, content: undefined })) })
     return Response.json({}, { status: 404 })
   })
   const router = createMemoryRouter(
@@ -124,7 +140,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { router, client }
+  return { router, client, upload, reads }
 }
 
 it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满右栏，不套第二层卡片', async () => {
@@ -148,7 +164,7 @@ it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满�
   expect(screen.getByText(`${M.revLabel(2)} · ${M.status.active}`)).toBeTruthy()
   expect(screen.getByText(M.pendingNotice(2))).toBeTruthy()
   expect(screen.queryByText(M.needsAdoption)).toBeNull()
-  expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: F.edit })).toBeTruthy()
 })
 
 it('修订历史是一张表：生效修订没有操作，待确认的提议可以查看、对比、采用、忽略', async () => {
@@ -182,7 +198,7 @@ it('从修订历史查看旧修订：回到内容页签，提示正在看的修�
   expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: F.backCurrent }))
   await waitFor(() => expect(router.state.location.search).toBe(''))
-  expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: F.edit })).toBeTruthy()
 })
 
 it('目录加载后修订状态已变化，正文和修订号都以本次读取的历史为准', async () => {
@@ -248,7 +264,7 @@ it.each([false, true])(
     const draft = 'kind: Deployment # my changes'
     const posts: unknown[] = []
     let rejectRead = false
-    const { client } = mount(undefined, history, true, (req) => {
+    const { client, upload } = mount(undefined, history, true, (req) => {
       if (req.method === 'POST') {
         posts.push(JSON.parse(String(req.body)))
         if (posts.length === 1) {
@@ -285,7 +301,7 @@ it.each([false, true])(
     const resume = await screen.findByRole('button', { name: F.rebaseLatest(M.revLabel(4)) })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(editor().value).toBe(draft)
-    expect(posts).toEqual([{ baseRevisionId: active.id, content: draft }])
+    expect(posts).toEqual([{ baseRevisionId: active.id, uploadId: 'upload-1' }])
     expect(screen.getByRole('button', { name: F.save }).hasAttribute('disabled')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: F.compareLatest }))
     const compare = within(await screen.findByRole('dialog'))
@@ -295,8 +311,44 @@ it.each([false, true])(
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(resume)
     await review(later.content)
-    await waitFor(() => expect(posts[1]).toEqual({ baseRevisionId: later.id, content: draft }))
+    await waitFor(() =>
+      expect(posts[1]).toEqual({ baseRevisionId: later.id, uploadId: 'upload-1' }),
+    )
     expect((await screen.findByLabelText('billing', { selector: 'pre' })).textContent).toBe(draft)
+    expect(upload.parts).toHaveLength(2)
+    for (const part of upload.parts)
+      expect(new TextDecoder().decode(await readSlice(part))).toBe(draft)
     expect(client.getQueryState(precheck)?.isInvalidated).toBe(true)
   },
 )
+
+it('大清单不预读正文，能直接下载脱敏副本或上传新修订，保存只发送基准和上传编号', async () => {
+  const base = { ...active, sizeBytes: 1024 * 1024 * 8 + 1 }
+  const history = [base, old]
+  const content = 'kind: Deployment\r\n# 新的镜像\r\n'
+  const saved = rev(4, 'active', content)
+  const posts: unknown[] = []
+  const { upload, reads } = mount(undefined, history, true, (req) => {
+    if (req.method === 'POST') {
+      posts.push(JSON.parse(String(req.body)))
+      history.splice(0, history.length, saved, old)
+      return Response.json({ ...saved, content: undefined }, { status: 201 })
+    }
+  })
+  await screen.findByText(M.deferred)
+  expect(reads).toEqual([])
+  expect(screen.getByRole('link', { name: M.download }).getAttribute('href')).toContain(
+    '/revisions/r2/content',
+  )
+  expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: F.upload }))
+  const modal = within(await screen.findByRole('dialog'))
+  fireEvent.change(modal.getByLabelText(M.choose, { selector: 'input[type=file]' }), {
+    target: { files: [new File([content], 'web.yaml')] },
+  })
+  fireEvent.click(modal.getByRole('button', { name: F.save }))
+  expect((await screen.findByLabelText('billing', { selector: 'pre' })).textContent).toBe(content)
+  expect(reads).toEqual([saved.id])
+  expect(posts).toEqual([{ baseRevisionId: base.id, uploadId: 'upload-1' }])
+  expect(new TextDecoder().decode(await readSlice(upload.parts[0]))).toBe(content)
+})
