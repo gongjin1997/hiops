@@ -128,7 +128,10 @@ function RunDetail({ access }: { access: RunAccess }) {
   const specs = new Map(run.spec?.steps?.map((s) => [s.key, s.foundation]))
   const links = new Map(steps.map((row) => [row.key, reference(row)]))
   const hasLink = steps.some((row) => links.get(row.key))
-  const baseWidth = 544 + (hasLink ? 128 : 0)
+  const software = steps.some((step) => step.target)
+  const linkWidth =
+    software && !steps.some((step) => step.releaseId || step.deliveryProjectId) ? 96 : 128
+  const baseWidth = 544 + (hasLink ? linkWidth : 0)
   const stepCols: Column<FlowStepRow>[] = [
     {
       key: 'k',
@@ -172,7 +175,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       key: 'duration',
       optional: true,
       title: W.runCols.duration,
-      width: 116,
+      width: software ? 92 : 116,
       align: 'right',
       render: (_, r) => (
         <WorkflowDuration
@@ -187,7 +190,7 @@ function RunDetail({ access }: { access: RunAccess }) {
     {
       key: 'ref',
       title: D.stepCols.ref,
-      width: 128,
+      width: linkWidth,
       render: (_, r) => links.get(r.key) ?? msg.common.empty,
     },
     {
@@ -195,15 +198,24 @@ function RunDetail({ access }: { access: RunAccess }) {
       optional: true,
       title: D.stepCols.reason,
       dataIndex: 'reason',
-      ellipsis: true,
+      ellipsis: !software,
       render: (v, r) =>
-        r.target
-          ? [T[r.target.action], specs.get(r.key)?.instance, r.target.host, v]
+        r.target ? (
+          <span className="whitespace-normal break-words" title={r.reason}>
+            {[
+              T[r.target.action],
+              specs.get(r.key)?.instance,
+              r.target.host,
+              (phone || r.state !== 'succeeded') && v,
+            ]
               .filter(Boolean)
-              .join(msg.common.titleSep)
-          : v
-            ? String(v)
-            : msg.common.empty,
+              .join(msg.common.titleSep)}
+          </span>
+        ) : v ? (
+          String(v)
+        ) : (
+          msg.common.empty
+        ),
     },
   ]
 

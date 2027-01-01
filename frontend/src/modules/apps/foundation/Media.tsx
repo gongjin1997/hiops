@@ -60,14 +60,11 @@ export function MediaFiles({ files }: { files: DistributionFile[] }) {
         value: (
           <div className="flex min-w-0 flex-col gap-1 break-all">
             <span>
-              {[
-                file.software,
-                file.version,
-                file.platform && platformLabel(file.platform),
-                formatBytes(file.sizeBytes),
-              ]
+              {[file.software, file.version, file.platform && platformLabel(file.platform)]
                 .filter(Boolean)
                 .join(msg.common.titleSep)}
+              {msg.common.titleSep}
+              <span className="inline-block whitespace-nowrap">{formatBytes(file.sizeBytes)}</span>
             </span>
             <Hint>{file.sha256}</Hint>
           </div>

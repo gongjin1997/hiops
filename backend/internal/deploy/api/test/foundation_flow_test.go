@@ -109,7 +109,13 @@ func (f *softwareFlow) advance(state string) map[string]flow.WorkflowStep {
 		f.T.Fatalf("expected workflow %s, got %s: %+v", state, out.Run.State, out.Steps)
 	}
 	steps := make(map[string]flow.WorkflowStep)
-	for _, r := range out.Steps {
+	if len(out.Steps) != len(out.Run.Spec.Steps) {
+		f.T.Fatal("different numbers of steps in run and revision")
+	}
+	for i, r := range out.Steps {
+		if r.Key != out.Run.Spec.Steps[i].Key {
+			f.T.Fatalf("workflow detail must preserve revision order at %d, got %q", i, r.Key)
+		}
 		steps[r.Key] = r
 	}
 	return steps

@@ -473,3 +473,42 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   expect(screen.queryByRole('button', { name: '终止运行' })).toBeNull()
   expect(screen.queryByRole('button', { name: '重试失败步骤' })).toBeNull()
 })
+
+it.each([true, false])(
+  '基础软件保留实际操作、主机和实例，仅授权成员可打开原堆栈 %s',
+  async (allowed) => {
+    const detail = data()
+    detail.run.spec.steps[2] = {
+      key: 'scheduled',
+      kind: 'foundation',
+      after: [],
+      foundation: { action: 'reuse', instance: 'orders-cache', template: 'Redis', version: '7.4' },
+    }
+    detail.steps[2] = {
+      ...step('scheduled', 'foundation', 'succeeded'),
+      stackId: 'one-stack',
+      reason: '节点检查通过',
+      target: {
+        host: 'node-02',
+        planId: 'cache',
+        revision: '1',
+        nodeId: 'two',
+        environmentClass: 'test',
+        environmentName: '甲',
+        localOnly: true,
+        maintenance: false,
+        user: 'agent',
+        action: 'recheck',
+        parameters: {},
+      },
+    }
+    mount(() => Response.json(detail), allowed ? nav() : nav('a', [read]))
+    expect((await screen.findByText(/重新检查.*orders-cache.*node-02/)).getAttribute('title')).toBe(
+      '节点检查通过',
+    )
+    const link = screen.queryByRole('link', { name: '部署记录' })
+    if (allowed)
+      expect(link?.getAttribute('href')).toBe('/console/env/a/apps/records/stacks/one-stack')
+    else expect(link).toBeNull()
+  },
+)

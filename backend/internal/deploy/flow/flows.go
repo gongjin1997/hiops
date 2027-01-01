@@ -522,6 +522,10 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		keys := make([]string, len(run.Spec.Steps))
+		for i, step := range run.Spec.Steps {
+			keys[i] = step.Key
+		}
 		out.Steps, err = store.Rows(ctx, tx, func(row *sql.Rows, item *WorkflowStep) error {
 			var raw []byte
 			if err := row.Scan(&item.Key, &item.Kind, &item.State, &item.ReleaseID, &item.DeliveryProjectID, &item.Reason, &item.StartedAt, &item.EndedAt, &item.StackID, &raw); err != nil {
@@ -535,7 +539,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
  CASE WHEN s.state='running' AND r.status='unconfirmed' THEN r.status ELSE s.state END,
  s.release_id,s.delivery_project_id,s.reason,s.started_at,s.ended_at,s.stack_id,s.foundation_target
  FROM flow_steps s LEFT JOIN release_activity r ON r.environment_id=s.environment_id AND r.id=s.release_id
- WHERE s.environment_id=$1 AND s.run_id=$2 ORDER BY s.key`, p, id)
+ WHERE s.environment_id=$1 AND s.run_id=$2 ORDER BY array_position($3::text[],s.key),s.key`, p, id, pq.Array(keys))
 		if err != nil {
 			return err
 		}
