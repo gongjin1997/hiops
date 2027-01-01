@@ -383,7 +383,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 		h.EnvID, run.ID, collectPath, a.host, b.host, a.username, b.username).Scan(&safe); err != nil || !safe {
 		t.Fatal("acceptance audit misses the file, nodes or node accounts")
 	}
-	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NULL AND j.parameters->>'archivePin'<>'')
+	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.file_id IS NULL AND j.parameters->>'archivePin'<>'')
  AND NOT EXISTS(SELECT 1 FROM delivery_files) FROM ops_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
 		t.Fatal("unsafe storage or replay created duplicates")
 	}
@@ -557,7 +557,7 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 		t.Fatalf("revoked run=%s", run.Status)
 	}
 	var clean bool
-	if h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE payload IS NOT NULL)`).Scan(&clean) != nil || !clean {
+	if h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE file_id IS NOT NULL)`).Scan(&clean) != nil || !clean {
 		t.Fatal("archive after revocation")
 	}
 	t.Log("after claim read check 200, revocation read check 403, no upload or archive")
@@ -765,7 +765,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 		}
 		var bound bool
 		if err := h.DB.QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
-  AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
+  AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.file_id IS NULL AND j.parameters->>'archivePin'<>''
   FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
 			t.Fatal("missing authenticated agent receipt or sealed bytes")
 		}

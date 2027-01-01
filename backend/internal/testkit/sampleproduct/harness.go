@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
+	"hiops/internal/artifact"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
@@ -38,6 +39,7 @@ import (
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -278,7 +280,9 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 func (h *ClusterHarness) DoRaw(method, path string, body any, extraHeaders map[string]string) *http.Response {
 	h.T.Helper()
 	var reader io.Reader
-	if body != nil {
+	if data, ok := body.(io.Reader); ok {
+		reader = data
+	} else if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			h.T.Fatalf("marshal body: %v", err)
@@ -315,6 +319,37 @@ func (h *ClusterHarness) DoRaw(method, path string, body any, extraHeaders map[s
 func (h *ClusterHarness) SubmitCommand(key string, req jobsapi.OpsCommandRequest) execution.Run {
 	h.T.Helper()
 	return h.submitJob("commands", key, req)
+}
+
+// UploadDispatch follows the same authenticated session, binary PUTs and
+// receipt path as the web application, including the empty file case.
+func (h *ClusterHarness) UploadDispatch(data []byte) string {
+	h.T.Helper()
+	base := "/api/v1/environments/" + h.EnvID + "/ops/file-dispatch/uploads"
+	send := func(method, url string, body any, headers map[string]string) artifact.UploadProgress {
+		res := h.DoRaw(method, url, body, headers)
+		defer res.Body.Close()
+		var progress artifact.UploadProgress
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&progress) != nil || progress.ID == "" || progress.ChunkBytes != artifact.BlockBytes {
+			h.T.Fatalf("dispatch upload HTTP %d", res.StatusCode)
+		}
+		return progress
+	}
+	progress := send("POST", base, artifact.StartUpload{Size: fmt.Sprint(len(data)), SHA256: store.SHA256Hex(data)}, nil)
+	for !progress.Ready {
+		var offset int
+		if _, err := fmt.Sscan(progress.Received, &offset); err != nil || offset < 0 || offset >= len(data) {
+			h.T.Fatal("invalid upload cursor")
+		}
+		part := data[offset:min(len(data), offset+progress.ChunkBytes)]
+		url := fmt.Sprintf("%s/%s/parts/%d/%s", base, progress.ID, offset, store.SHA256Hex(part))
+		next := send("PUT", url, bytes.NewReader(part), map[string]string{"Content-Type": "application/octet-stream"})
+		if next.ID != progress.ID || next.Received != fmt.Sprint(offset+len(part)) {
+			h.T.Fatal("dispatch upload receipt")
+		}
+		progress = next
+	}
+	return progress.ID
 }
 
 func (h *ClusterHarness) SubmitFile(key string, req map[string]any) execution.Run {

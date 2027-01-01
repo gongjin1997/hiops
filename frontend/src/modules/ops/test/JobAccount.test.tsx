@@ -40,6 +40,15 @@ function mount(
     client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const u = new URL(input, 'http://localhost')
+    if (u.pathname.endsWith('/ops/file-dispatch/uploads')) {
+      expect(JSON.parse(String(init.body)).sizeBytes).toBe('0')
+      return Response.json({
+        id: 'f'.repeat(32),
+        chunkBytes: 4 * 1024 ** 2,
+        receivedBytes: '0',
+        ready: true,
+      })
+    }
     if (u.pathname.endsWith(endpoint)) {
       calls.push(u)
       return read(u, init.signal!)
@@ -244,7 +253,7 @@ it('分发明确确认属主，属组和权限独立，生产环境确认后只�
       body: {
         hosts: ['local'],
         path: '/opt/hiops/files/example',
-        content: '',
+        uploadId: 'f'.repeat(32),
         mode: 420,
         executeUser: 'appsvc',
         confirmEnvironment: '甲区',

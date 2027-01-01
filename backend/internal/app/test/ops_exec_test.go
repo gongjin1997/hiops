@@ -816,7 +816,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
+	demoSHA := testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
 	execSQL(`INSERT INTO ops_scripts(environment_id,id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
  VALUES('main','p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
@@ -855,7 +855,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		path  string
 		input map[string]any
 	}{
-		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644}},
+		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "repositoryFileId": "p409-file", "repositoryFileSha256": demoSHA, "mode": 0644}},
 		{"file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
 		{"commands", map[string]any{"name": "p409-cmd", "scriptId": "p409-script-1", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
 	} {

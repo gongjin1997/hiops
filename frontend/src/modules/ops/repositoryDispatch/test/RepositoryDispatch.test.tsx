@@ -6,6 +6,9 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
+import { createHash } from 'node:crypto'
+import { readSlice } from '@/lib/transfer/digest'
+import Transfer from '@/lib/transfer/messages.json'
 import { msg } from '@/i18n'
 import { ApiError } from '@/lib/request/errors'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
@@ -41,7 +44,10 @@ const ok = () =>
     { status: 202 },
   )
 const calls: { url: URL; init: RequestInit }[] = []
-const writes = () => calls.filter((c) => c.init.method === 'POST')
+const writes = () => calls.filter((c) => c.url.pathname === endpoint && c.init.method === 'POST')
+const uploads = endpoint + '/uploads'
+const starts = () => calls.filter((c) => c.url.pathname === uploads)
+const puts = () => calls.filter((c) => c.init.method === 'PUT')
 const reads = () => calls.filter((c) => c.url.pathname === catalog)
 const D = msg.ops.dispatch
 const dialog = () => within(screen.getByRole('dialog'))
@@ -63,6 +69,9 @@ function mount(
   client.setQueryData(envKeys.list, [{ id: 'main', class: 'staging', name: '本环境' }])
   client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions })
   client.setQueryData(authKeys.me, { user: { id: 'member', subjectType: 'user' } })
+  let size = 0,
+    received = 0,
+    id = ''
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input, 'http://local')
     calls.push({ url, init })
@@ -70,6 +79,26 @@ function mount(
       return Response.json({
         items: [{ id: 'h', hostName: 'node-demo', nodeId: 'n1', nodeOnline: true }],
       })
+    if (url.pathname === uploads) {
+      size = Number(JSON.parse(String(init.body)).sizeBytes)
+      received = 0
+      id = String(starts().length).padStart(32, '0')
+      return Response.json({ id, ready: size === 0, receivedBytes: '0', chunkBytes: 4 * 1024 ** 2 })
+    }
+    if (url.pathname.startsWith(uploads + '/') && init.method === 'PUT') {
+      const part = init.body as Blob
+      const digest = createHash('sha256')
+        .update(new Uint8Array(await readSlice(part)))
+        .digest('hex')
+      if (url.pathname !== [uploads, id, 'parts', received, digest].join('/')) return fail(422)
+      received += part.size
+      return Response.json({
+        id,
+        ready: received === size,
+        receivedBytes: String(received),
+        chunkBytes: 4 * 1024 ** 2,
+      })
+    }
     if (url.pathname === catalog) return get(url.searchParams)
     if (url.pathname === endpoint) return send()
     return fail(405)
@@ -105,19 +134,55 @@ async function ready(repository = true) {
   await click(L.apply)
   await screen.findByText(L.replace)
 }
-it('读本地文件失败后不能误发上次的草稿，手工修改可恢复', async () => {
+it('本地二进制按原字节上传，任务只传编号，不会把此前的草稿当作正文', async () => {
   mount()
   await ready(false)
   const input = document.querySelector('input[type=file]')!
-  fireEvent.change(input, { target: { files: [new File([new Uint8Array([0, 4])], 'broken.txt')] } })
-  await screen.findByText(D.localNotText)
+  const binary = new Uint8Array(4 * 1024 ** 2 + 5)
+  binary.set([0, 255, 254, 88])
+  fireEvent.change(input, { target: { files: [new File([binary], 'binary.tar')] } })
+  await screen.findByText(L.draft)
+  expect(screen.queryByDisplayValue('draft-marker')).toBeNull()
+  expect(starts()).toHaveLength(0)
+  await submit()
+  await screen.findByText('内存回执', {}, { timeout: 5000 })
+  expect(puts()).toHaveLength(2)
+  expect(JSON.parse(String(starts()[0].init.body))).toEqual({
+    sizeBytes: String(binary.length),
+    sha256: createHash('sha256').update(binary).digest('hex'),
+  })
+  expect(JSON.parse(String(writes()[0].init.body))).toMatchObject({
+    uploadId: '1'.padStart(32, '0'),
+  })
+  expect(String(writes()[0].init.body)).not.toMatch(/draft-marker|content|binary.tar/)
+})
+
+it('本地选择可退回原手写内容，暂停不会发起作业', async () => {
+  mount()
+  await ready(false)
+  fireEvent.change(document.querySelector('input[type=file]')!, {
+    target: { files: [new File(['x'], 'note')] },
+  })
+  await click(L.back)
   expect(screen.getByDisplayValue('draft-marker')).toBeTruthy()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: D.submit }).disabled).toBe(true)
+  const get = globalThis.fetch
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === uploads)
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('', 'AbortError')), {
+          once: true,
+        })
+      })
+    return get(path, init)
+  })
+  await submit()
+  await click(Transfer.cancel)
+  await screen.findAllByText(L.paused)
   expect(writes()).toHaveLength(0)
-  set(D.content, 'updated')
+  vi.stubGlobal('fetch', get)
   await submit()
   await screen.findByText('内存回执')
-  expect(JSON.parse(String(writes()[0].init.body)).content).toBe('updated')
+  expect(writes()).toHaveLength(1)
 })
 
 beforeEach(() => {
@@ -136,6 +201,7 @@ afterEach(() => {
         c.url.pathname.endsWith('/hosts') ||
         // 选择主机时可以按动态分组筛
         c.url.pathname.endsWith('/cmdb/dynamic-groups') ||
+        c.url.pathname.startsWith(uploads) ||
         c.url.pathname === catalog ||
         c.url.pathname === endpoint,
     ),
@@ -159,6 +225,7 @@ it('文本回执丢失后重试复用原键，换文本后重新提交', async (
   await submit()
   await screen.findByText('内存回执')
   const keys = writes().map((c) => new Headers(c.init.headers).get('Idempotency-Key'))
+  expect(starts()).toHaveLength(2)
   expect(keys).toHaveLength(3)
   expect(keys[0]).toBe(keys[1])
   expect(keys[2]).not.toBe(keys[1])
@@ -169,22 +236,21 @@ it('文本回执丢失后重试复用原键，换文本后重新提交', async (
     path: '/opt/hiops/files/demo.conf',
     mode: 420,
     group: 'ops',
-    content: 'second text',
+    uploadId: '2'.padStart(32, '0'),
   })
 })
 
-it('手工输入超出 1 MiB 时留在表单，修正后能提交', async () => {
+it('超过 1 MiB 的手写文本走文件上传，作业请求大小与文本无关', async () => {
   mount()
   await ready(false)
-  set(D.content, '界'.repeat(350000))
-  await click(D.submit)
-  await screen.findByText(D.localTooLarge)
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(writes()).toHaveLength(0)
-  set(D.content, 'ok')
+  const value = '界'.repeat(350000)
+  set(D.content, value)
   await submit()
-  await screen.findByText('内存回执')
+  await screen.findByText('内存回执', {}, { timeout: 5000 })
+  expect(starts()).toHaveLength(1)
+  expect(JSON.parse(String(starts()[0].init.body)).sizeBytes).toBe('1050000')
   expect(writes()).toHaveLength(1)
+  expect(String(writes()[0].init.body).length).toBeLessThan(500)
 })
 
 it('文本不接受其他环境的受理回执', async () => {

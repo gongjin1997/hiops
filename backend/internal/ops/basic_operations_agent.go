@@ -355,49 +355,33 @@ func (s *Service) downloadJobFile(w http.ResponseWriter, r *http.Request, tx *sq
 			httpx.Fail(w, 409, "制品与作业快照不一致")
 			return
 		}
+	} else if c.fileID == "" || c.fileScope != c.env {
+		httpx.Fail(w, 409, "作业缺少当前环境的分发文件")
+		return
 	}
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if c.fileID != "" {
-		file, err := artifact.Open(ctx, s.DB, s.CredentialKey, c.fileScope, c.fileID)
-		if err != nil {
-			artifact.RespondError(w, err)
-			return
-		}
-		if file.Size != c.size || file.SHA256 != c.digest {
-			httpx.Fail(w, 409, "制品与作业快照不一致")
-			return
-		}
-		file.Serve(w, r, "")
+	file, err := artifact.Open(ctx, s.DB, s.CredentialKey, c.fileScope, c.fileID)
+	if err != nil {
+		artifact.RespondError(w, err)
 		return
 	}
-	// 仅手写文本使用作业内联正文。
-	if c.size == 0 {
-		httpx.AgentFileHeaders(w, 0)
+	if file.Size != c.size || file.SHA256 != c.digest {
+		httpx.Fail(w, 409, "制品与作业快照不一致")
 		return
 	}
-	for offset := int64(0); offset < c.size; offset += 1 << 20 {
-		var chunk []byte
-		err := s.DB.QueryRowContext(ctx, `SELECT substring(j.payload FROM $4::integer FOR 1048576)
- FROM ops_jobs j JOIN ops_job_targets t ON t.environment_id=j.environment_id AND t.job=j.id
+	// Recheck cancellation between blocks, never holding the job lock or
+	// a pooled connection while the node is reading a slow response.
+	file.BeforeBlock = func(ctx context.Context) error {
+		var id string
+		return s.DB.QueryRowContext(ctx, `SELECT j.id FROM ops_jobs j JOIN ops_job_targets t ON t.environment_id=j.environment_id AND t.job=j.id
  WHERE j.environment_id=$1 AND j.id=$2 AND t.id=$3 AND j.status='running' AND t.status='running'
- AND j.digest=$5 AND j.fingerprint=$6 AND t.cancel_requested_at IS NULL AND j.deadline>clock_timestamp()`,
-			c.env, c.job, c.id, offset+1, c.digest, c.fingerprint).Scan(&chunk)
-		if err != nil || int64(len(chunk)) != min(c.size-offset, 1<<20) {
-			if offset == 0 {
-				httpx.Fail(w, 409, "作业已停止或源文件与快照不一致")
-			}
-			return
-		}
-		if offset == 0 {
-			httpx.AgentFileHeaders(w, c.size)
-		}
-		if _, err = w.Write(chunk); err != nil {
-			return
-		}
+ AND j.file_id=$4 AND j.digest=$5 AND j.fingerprint=$6 AND t.cancel_requested_at IS NULL AND j.deadline>clock_timestamp()`,
+			c.env, c.job, c.id, c.fileID, c.digest, c.fingerprint).Scan(&id)
 	}
+	file.Serve(w, r, "")
 }
 
 // heartbeatBasicOperation handles periodic 5s Agent heartbeats during long-running
@@ -540,12 +524,12 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, out agen
 }
 
 // The caller holds the job row lock. While any node is still working the job
-// is already running. Only the last completion releases the payload and logs.
+// is already running. Only the last completion finishes the job.
 func finishBasicJob(ctx context.Context, tx *sql.Tx, env, job string) error {
 	_, err := tx.ExecContext(ctx, `WITH updated AS (
  UPDATE ops_jobs SET status=CASE WHEN (
    SELECT bool_and(status='success') FROM ops_job_targets WHERE environment_id=$1 AND job=$2
- ) THEN 'success' ELSE 'fail' END,finished_at=clock_timestamp(),payload=NULL
+ ) THEN 'success' ELSE 'fail' END,finished_at=clock_timestamp()
  WHERE environment_id=$1 AND id=$2 AND status='running' AND NOT EXISTS (
    SELECT 1 FROM ops_job_targets WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running')
  ) RETURNING id,status

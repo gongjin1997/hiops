@@ -1,4 +1,4 @@
-// 文件分发（页面设计「文件分发」，整页表单模式）：向在线主机下发文本或配置文件，经统一执行内核推进并跳至执行详情。
+// 文件分发（页面设计「文件分发」，整页表单模式）：向在线主机分发本地文件、手写文本或仓库文件，经统一执行内核推进并跳至执行详情。
 // 两栏（D25）：左边填写，右边摘要栏写将要写到哪里、权限和属主、内容大小、目标主机在线情况。
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
@@ -14,7 +14,7 @@ import L from '../repositoryDispatch/messages.json'
 import { formatNumber } from '@/lib/format'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useAccountJob } from '../JobAccount'
-import { localTextLimit, readLocalText } from '../localText'
+import Transfer from '@/lib/transfer/messages.json'
 import { isValidAbsolutePath, parseOctalMode } from '../util'
 import {
   AsideSection,
@@ -63,23 +63,19 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const repo = useRepository(env, scope)
   const { file, issues, clear } = repo
   const hidden = issues.source === L.denied
-  const [reading, setReading] = useState(false)
-  const [localError, setLocalError] = useState('')
+  const [local, setLocal] = useState<File>()
+  const selected = file || local
+  const label = file ? L.source : local ? L.local : D.content
   /** 点过一次“发起分发”以后，没填好的栏位才标红 */
   const [tried, setTried] = useState(false)
   const fields = useRef<HTMLDivElement>(null)
   const showErrors = useErrorFocus(fields)
-  const { contentSize, lineCount } = useMemo(() => {
+  const { draft, lineCount } = useMemo(() => {
     let lines = content ? 1 : 0
     for (let i = 0; i < content.length; i++) if (content[i] === '\n') lines++
-    return { contentSize: new Blob([content]).size, lineCount: lines }
+    return { draft: new File([content], 'content.txt', { type: 'text/plain' }), lineCount: lines }
   }, [content])
-  const contentError =
-    contentSize > localTextLimit
-      ? D.localTooLarge
-      : content.includes('\0')
-        ? L.content
-        : issues.content
+  const contentError = !selected && content.includes('\0') ? L.content : undefined
   const hostError = tried && !hosts.length ? D.needHosts : issues.hosts
   const pathError = tried && !isValidAbsolutePath(path) ? D.needPath : issues.path
   const job = useAccountJob(env, {
@@ -91,7 +87,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
       mode !== '0644' ||
       backup ||
       !!content ||
-      !!file,
+      !!selected,
     success: D.submitted,
     send: (signal, executeUser, confirmEnvironment) => {
       const target = {
@@ -104,28 +100,24 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         backup: backup || undefined,
         confirmEnvironment,
       }
-      return repo.send(signal, target, content)
+      return repo.send(signal, target, local ?? draft)
     },
   })
 
-  const handleLoadFile = async (file: File | undefined) => {
-    if (!file || reading || job.busy || repo.open) return
-    setReading(true)
-    setLocalError('')
-    clear('content')
-    try {
-      setContent(await readLocalText(file))
-    } catch (error) {
-      setLocalError((error as Error).message)
-    } finally {
-      setReading(false)
-    }
+  const pickLocal = (next?: File) => {
+    if (job.busy || repo.open || !next) return
+    setLocal(next)
+    repo.choose()
+  }
+  const editText = () => {
+    setLocal(undefined)
+    repo.choose()
   }
 
   const handleSubmit = async () => {
-    if (reading || repo.open || issues.source || !scope) return
+    if (repo.open || issues.source || !scope) return
     setTried(true)
-    if (!hosts.length || !isValidAbsolutePath(path) || (!file && (contentError || localError))) {
+    if (!hosts.length || !isValidAbsolutePath(path) || contentError) {
       showErrors()
       return
     }
@@ -138,6 +130,14 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
             <DescriptionList
               columns={1}
               items={[
+                ...(local
+                  ? [
+                      {
+                        label: L.local,
+                        value: local.name + ' · ' + formatNumber(local.size) + ' ' + L.bytes,
+                      },
+                    ]
+                  : []),
                 { label: D.owner, value: job.username || D.defaultAccount },
                 { label: D.group, value: group.trim() || D.defaultGroup },
               ]}
@@ -158,23 +158,24 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
       fieldsRef={fields}
       actions={
         <>
-          <Button variant="outline" onClick={() => navigate(envHref(env, 'ops/runs'))}>
-            {msg.common.cancel}
-          </Button>
+          {repo.progress ? (
+            <Button variant="outline" onClick={repo.pause}>
+              {Transfer.cancel}
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => navigate(envHref(env, 'ops/runs'))}>
+              {msg.common.cancel}
+            </Button>
+          )}
           <Button
             aria-label={D.submit}
             loading={job.busy}
-            disabled={
-              job.blocked ||
-              (!file && !!localError) ||
-              !scope ||
-              !!issues.source ||
-              reading ||
-              repo.open
-            }
+            disabled={job.blocked || !scope || !!issues.source || repo.open}
             onClick={() => void handleSubmit()}
           >
-            {D.submit}
+            {repo.progress
+              ? Transfer[repo.progress.phase] + ' ' + repo.progress.percent + '%'
+              : D.submit}
           </Button>
         </>
       }
@@ -192,8 +193,8 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                 { label: D.mode, value: <Digits>{mode}</Digits> },
                 { label: D.owner, value: job.username || D.defaultAccount },
                 { label: D.group, value: group.trim() || D.defaultGroup },
-                ...(file && !hidden
-                  ? [{ label: L.source, value: file.name, span: 'all' as const }]
+                ...(selected && !hidden
+                  ? [{ label, value: selected.name, span: 'all' as const }]
                   : []),
                 ...(!hidden
                   ? [
@@ -201,9 +202,11 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                         label: D.size,
                         value: file
                           ? formatNumber(file.sizeBytes) + ' ' + L.bytes
-                          : content
-                            ? D.sizeValue(lineCount, contentSize)
-                            : D.emptyContent,
+                          : local
+                            ? formatNumber(local.size) + ' ' + L.bytes
+                            : content
+                              ? D.sizeValue(lineCount, draft.size)
+                              : D.emptyContent,
                       },
                     ]
                   : []),
@@ -222,32 +225,30 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-1 text-13 font-medium">
-            {file ? L.source : D.content}
+            {label}
             <span aria-hidden className="text-destructive">
               *
             </span>
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {file ? (
-              <Button variant="outline" size="sm" disabled={job.busy} onClick={() => repo.choose()}>
+            {selected && (
+              <Button variant="outline" size="sm" disabled={job.busy} onClick={editText}>
                 {L.back}
               </Button>
-            ) : (
-              <FileButton
-                size="sm"
-                disabled={job.busy}
-                loading={reading}
-                icon={<Upload aria-hidden />}
-                onPick={(f) => void handleLoadFile(f)}
-              >
-                {D.loadFile}
-              </FileButton>
             )}
+            <FileButton
+              size="sm"
+              disabled={job.busy}
+              icon={<Upload aria-hidden />}
+              onPick={pickLocal}
+            >
+              {local ? L.replaceLocal : D.loadFile}
+            </FileButton>
             {scope && (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={job.busy || reading}
+                disabled={job.busy}
                 onClick={() => repo.setOpen(true)}
               >
                 <FolderOpen aria-hidden />
@@ -256,29 +257,38 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
             )}
           </div>
         </div>
-        {file ? (
+        {selected ? (
           <>
-            {!hidden && <FileSummary file={file} />}
+            {!hidden && file && <FileSummary file={file} />}
+            {!hidden && local && (
+              <DescriptionList
+                columns={1}
+                items={[
+                  { label: L.local, value: local.name },
+                  { label: D.size, value: formatNumber(local.size) + ' ' + L.bytes },
+                ]}
+              />
+            )}
             {!hidden && content && <span className="text-13 text-muted-foreground">{L.draft}</span>}
+            {!hidden && local && (
+              <span className="text-13 text-muted-foreground">{Transfer.resume}</span>
+            )}
           </>
         ) : (
           <Textarea
             aria-label={D.content}
             aria-invalid={(tried && !!contentError) || undefined}
-            disabled={job.busy || reading}
+            disabled={job.busy}
             rows={10}
             value={content}
             onChange={(e) => {
               setContent(e.target.value)
-              setLocalError('')
-              clear('content')
+              clear()
             }}
             className="font-mono text-13"
           />
         )}
-        {!file && (localError || (tried && contentError)) && (
-          <Notice type="error">{localError || contentError}</Notice>
-        )}
+        {tried && contentError && <Notice type="error">{contentError}</Notice>}
         {(issues.source || issues.form) && (
           <Notice type="error">{issues.source || issues.form}</Notice>
         )}
@@ -286,7 +296,10 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
           <FilePicker
             env={env}
             scope={scope}
-            apply={repo.choose}
+            apply={(candidate) => {
+              repo.choose(candidate)
+              setLocal(undefined)
+            }}
             denied={repo.denied}
             close={() => repo.setOpen(false)}
           />

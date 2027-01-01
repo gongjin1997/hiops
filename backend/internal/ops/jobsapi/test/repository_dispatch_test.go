@@ -148,7 +148,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	step := f.inspect(t, w)
 	var in execution.FileInput
 	if json.Unmarshal(step.Input, &in) != nil || step.StepKey != execution.StepOpsFile || step.ExecutorType != "sendFile" ||
-		step.Policy.RetryCount != 2 || in.Content != "" || in.RepositoryFileID != p.Items[0].ID || in.RepositoryFileSHA256 != p.Items[0].SHA256 || in.Path != "/opt/hiops/files/PRIVATE_MARK.conf" ||
+		step.Policy.RetryCount != 2 || in.UploadID != "" || in.RepositoryFileID != p.Items[0].ID || in.RepositoryFileSHA256 != p.Items[0].SHA256 || in.Path != "/opt/hiops/files/PRIVATE_MARK.conf" ||
 		in.User != "runner" || in.Group != "ops" || in.Mode == nil || *in.Mode != 420 || len(in.Hosts) != 1 || in.Hosts[0] != "node-demo" {
 		t.Fatal("private input mismatch")
 	}
@@ -168,7 +168,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	f := repoFixture(t)
 	for _, tc := range []struct{ prefix, field string }{
-		{`"content":"PRIVATE_MARK"`, "content"}, {`"content":null`, "content"}, {`"Content":""`, "body"}, {`"filePath":"/PRIVATE_MARK"`, "body"}, {`"repositoryFileId":"x"`, "repositoryFileId"}, {`"appId":"foreign"`, "body"}} {
+		{`"content":"PRIVATE_MARK"`, "body"}, {`"uploadId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`, "uploadId"}, {`"uploadId":null`, "uploadId"}, {`"Content":""`, "body"}, {`"filePath":"/PRIVATE_MARK"`, "body"}, {`"repositoryFileId":"x"`, "repositoryFileId"}, {`"appId":"foreign"`, "body"}} {
 		f.expect(t, filePost, "bad", "{"+tc.prefix+","+repoRequest[1:], 422, tc.field)
 	}
 	for old, bad := range map[string][2]string{"node-demo": {"", "hosts"}, "repo-221": {"../x", "repositoryFileId"}, sampleSHA: {strings.ToUpper(sampleSHA), "repositoryFileSha256"},
@@ -259,7 +259,7 @@ func checkRepositoryBytes(t *testing.T, body []byte) {
 	w := f.expect(t, filePost, "key", req, 202, "")
 	step := f.inspect(t, w)
 	var in execution.FileInput
-	if len(step.Input) > 1024 || json.Unmarshal(step.Input, &in) != nil || in.Content != "" || in.RepositoryFileID != "binary" || in.RepositoryFileSHA256 != digest {
+	if len(step.Input) > 1024 || json.Unmarshal(step.Input, &in) != nil || in.UploadID != "" || in.RepositoryFileID != "binary" || in.RepositoryFileSHA256 != digest {
 		t.Fatal("job should store a reference independent of payload size")
 	}
 	f.counts(t, 1)
@@ -322,7 +322,7 @@ func TestOpsRepositoryContract(t *testing.T) {
 	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == base }); len(p) != 0 {
 		t.Fatal(p)
 	}
-	for path, method := range map[string]string{"/repository-files": "get", "": "post"} {
+	for path, method := range map[string]string{"/repository-files": "get", "": "post", "/uploads": "post", "/uploads/{upload}/parts/{offset}/{sha256}": "put", "/uploads/{upload}": "delete"} {
 		op := doc.Paths[base+path][method].(map[string]any)
 		if op["x-hiops-permissions"].([]string)[0] != perm.PermOpsDispatchExecute {
 			t.Fatal("permission")
@@ -333,7 +333,7 @@ func TestOpsRepositoryContract(t *testing.T) {
 		t.Fatal("模板和运维分发应使用相同的仓库候选结构")
 	}
 	props := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)["properties"].(map[string]any)
-	for _, k := range []string{"content", "path"} {
+	for _, k := range []string{"uploadId", "path"} {
 		if props[k].(map[string]any)["writeOnly"] != true {
 			t.Fatal("public field", k)
 		}

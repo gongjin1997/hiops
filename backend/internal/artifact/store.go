@@ -101,6 +101,17 @@ func Publish(ctx context.Context, tx *sql.Tx, o Owner, id string) (File, error) 
 	return u.File, err
 }
 
+// Published checks the immutable file against the job's original actor and
+// purpose. Only internal references can be handed off to a node.
+func Published(ctx context.Context, tx *sql.Tx, o Owner, id string) (File, error) {
+	u, err := scan(tx.QueryRowContext(ctx, "SELECT "+uploadColumns+` FROM artifact_files
+ WHERE id=$1 AND scope=$2 AND owner_id=$3 AND purpose=$4 AND published_at IS NOT NULL AND retired_at IS NULL FOR SHARE`, id, o.Env, o.Actor, o.Purpose))
+	if errors.Is(err, sql.ErrNoRows) {
+		return File{}, ErrIncomplete
+	}
+	return u.File, err
+}
+
 func (s Store) Discard(ctx context.Context, o Owner, id string) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM artifact_files WHERE id=$1 AND scope=$2 AND owner_id=$3 AND purpose=$4 AND published_at IS NULL`, id, o.Env, o.Actor, o.Purpose)
 	return err

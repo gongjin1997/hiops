@@ -61,11 +61,10 @@ CREATE TABLE ops_jobs (
  request_key text,
  fingerprint text NOT NULL,
  parameters jsonb NOT NULL CHECK ((kind='check') = (parameters ? 'serviceCheck')),
- payload bytea,
  file_id text,
  file_scope text,
- CHECK ((file_id IS NULL AND file_scope IS NULL) OR
-        (file_id IS NOT NULL AND file_scope IS NOT NULL AND file_scope IN ('',environment_id) AND kind='sendfile' AND payload IS NULL)),
+ CHECK ((file_id IS NULL AND file_scope IS NULL AND kind<>'sendfile') OR
+        (file_id IS NOT NULL AND file_scope IS NOT NULL AND file_scope IN ('',environment_id) AND kind='sendfile' AND digest IS NOT NULL AND size_bytes IS NOT NULL)),
  FOREIGN KEY (file_scope,file_id) REFERENCES artifact_files(scope,id),
  digest text,
  size_bytes bigint,

@@ -354,7 +354,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		h.API("POST", base+"/stacks", stepMap{"templateId": id}, 202, &stack)
 		var raw, data []byte
 		var work agentproto.OperationWork
-		err := db.QueryRow(`SELECT b.parameters,CASE WHEN b.payload IS NULL THEN f.sha256 END FROM ops_jobs b LEFT JOIN artifact_files f ON f.id=b.file_id
+		err := db.QueryRow(`SELECT b.parameters,f.sha256 FROM ops_jobs b LEFT JOIN artifact_files f ON f.id=b.file_id
    JOIN ops_job_targets t ON t.environment_id=b.environment_id AND t.job=b.id WHERE b.environment_id=$3 AND b.run_id=$1 AND b.kind=$2 AND t.node_id='local-d27' AND t.status='queued'`, stack.ExecutionRunID, kind, h.EnvID).Scan(&raw, &data)
 		if err != nil || json.Unmarshal(raw, &work) != nil || work.Timeout != 37 {
 			t.Fatalf("adapter %s queue status %s error=%v", kind, stack.Status, err)

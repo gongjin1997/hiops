@@ -11,7 +11,7 @@ import (
 type FileInput struct {
 	Hosts                []string `json:"hosts"`
 	Path                 string   `json:"path"`
-	Content              string   `json:"content,omitempty"`
+	UploadID             string   `json:"uploadId,omitempty"`
 	RepositoryFileID     string   `json:"repositoryFileId,omitempty"`
 	RepositoryFileSHA256 string   `json:"repositoryFileSha256,omitempty"`
 	User                 string   `json:"user,omitempty"`
@@ -35,7 +35,7 @@ func FileMode(mode *int) (uint32, error) {
 // StepOpsCommand is set by the registered-command endpoint only.
 const StepOpsCommand = "command-exec"
 
-// StepOpsFile identifies text and repository files admitted by operations.
+// StepOpsFile identifies uploaded and repository files admitted by operations.
 const StepOpsFile = "file-dispatch"
 
 // Do not expose the sealed admission envelope through stack detail, live run

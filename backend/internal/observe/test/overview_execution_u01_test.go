@@ -599,7 +599,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	}
 	var linked bool
 	if err := h.DB.QueryRow(`SELECT count(*)=1 AND bool_and(j.kind='pushfile' AND t.id=$2 AND t.node_id=$3 AND t.status='success'
- AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NULL AND j.parameters->>'archivePin'<>'' AND j.requester=$6)
+ AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.file_id IS NULL AND j.parameters->>'archivePin'<>'' AND j.requester=$6)
  FROM ops_jobs j JOIN ops_job_targets t ON (t.environment_id,t.job)=(j.environment_id,j.id) WHERE j.run_id=$1 AND j.environment_id=$7`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor, envID).Scan(&linked); err != nil || !linked {
 		t.Fatal("missing kernel transport or live node receipt")
 	}

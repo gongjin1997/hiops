@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -28,15 +29,24 @@ func init() {
 			Description:     "只返回本环境软件仓库里的制品，不返回内容，需同时具备作业记录读取和分发权限。",
 			QueryParameters: openapi.CandidateParameters("按文件名、软件名称、版本或编号检索，按字面匹配", httpx.DefaultPageSize),
 		},
-		"POST " + dispatchBase: {SuccessStatus: "202", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
+		"POST " + dispatchBase: {SuccessStatus: "202", QueryParameters: jobKeyHeader(), Description: "上传文件或手写文本后提交 uploadId，也可提供仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
 	}})
 }
 
-func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
+func (src jobSource) dispatchOwner() artifact.Owner {
+	return artifact.Owner{Env: src.env, Actor: src.actor.ID, Purpose: execution.StepOpsFile}
+}
+
+func (s *Service) repositoryRoutes(m *http.ServeMux, reg func(httpx.RouteSpec, http.HandlerFunc)) {
+	files := artifact.Store{DB: s.DB, Key: s.CredentialKey}
+	files.RegisterUploads(m, s.Routes, dispatchBase, perm.PermOpsDispatchExecute, func(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
+		src, ok := s.openJobSource(w, r, perm.PermOpsDispatchExecute)
+		return src.dispatchOwner(), ok && src.allowed(w, r, s.DB)
+	})
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文件",
 		Response: software.SoftwareFileCandidates{}}, s.listRepositoryFiles)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: dispatchBase, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsFile",
-		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}, Response: execution.Run{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
+		Summary: "核对上传或仓库文件并受理分发", Request: FileDispatchRequest{}, Response: execution.Run{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
 }
 
 func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
@@ -70,14 +80,14 @@ func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {
 		fe.Add("mode", err.Error())
 	}
 	switch {
-	case req.Content != nil:
+	case req.UploadID != nil:
 		if req.RepositoryFileID != nil || req.RepositoryFileSHA256 != nil {
-			fe.Add("content", "只能选择文本或仓库文件中的一种")
-		} else if len(*req.Content) > 1<<20 || strings.ContainsRune(*req.Content, 0) {
-			fe.Add("content", "请提供不含空字符、大小不超过 1 MiB 的文本")
+			fe.Add("uploadId", "只能选择一个分发来源")
+		} else if _, err := hex.DecodeString(*req.UploadID); err != nil || len(*req.UploadID) != 32 || strings.ToLower(*req.UploadID) != *req.UploadID {
+			fe.Add("uploadId", "请提供有效的上传编号")
 		}
 	case req.RepositoryFileID == nil && req.RepositoryFileSHA256 == nil:
-		fe.Add("content", "请提供文件内容或选择仓库文件")
+		fe.Add("uploadId", "请先上传文件或选择仓库文件")
 	default:
 		if req.RepositoryFileID == nil || !software.ValidDistributionID(*req.RepositoryFileID) {
 			fe.Add("repositoryFileId", "请选择本环境可分发的仓库文件")
@@ -119,13 +129,13 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 		return
 	}
 	ctx := r.Context()
-	if !src.allowed(w, r, tx) {
-		return
-	}
 	step := execution.FileInput{Hosts: req.Hosts, Path: req.Path, User: req.ExecuteUser, Group: req.Group, Mode: req.Mode, Backup: req.Backup}
-	if req.Content != nil {
-		step.Content = *req.Content
-	} else {
+	if req.UploadID == nil {
+		// Resolve the repository row before taking membership locks. If its
+		// version is changing, recheck grants after waiting for that writer.
+		if !src.allowed(w, r, tx) {
+			return
+		}
 		ref, err := software.ResolveDistribution(ctx, tx, src.env, *req.RepositoryFileID, *req.RepositoryFileSHA256, true)
 		if !fileAvailable(w, err) {
 			return
@@ -134,6 +144,18 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 	}
 	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
+	}
+	if req.UploadID != nil {
+		file, err := artifact.Publish(ctx, tx, src.dispatchOwner(), *req.UploadID)
+		if errors.Is(err, artifact.ErrIncomplete) {
+			httpx.FailCode(w, 409, "UPLOAD_UNAVAILABLE", "分发上传不可用，请重新提交", nil)
+			return
+		}
+		if err != nil {
+			artifact.RespondError(w, err)
+			return
+		}
+		step.UploadID = file.ID
 	}
 	input, err := json.Marshal(step)
 	if err != nil {

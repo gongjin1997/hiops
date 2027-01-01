@@ -648,7 +648,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	// runs, and the real test agent maps its exchange prefix into t.TempDir().
 	h.StartRealAgents(1)
 	run := h.SubmitFile("import-review", map[string]any{
-		"hosts": h.AgentNames(), "path": "/opt/hiops/files/review.sql", "content": string(data), "mode": 0600,
+		"hosts": h.AgentNames(), "path": "/opt/hiops/files/review.sql", "uploadId": h.UploadDispatch(data), "mode": 0600,
 	})
 	result := h.WaitJob(run.ID)
 	if result.Status != execution.StatusSucceeded {

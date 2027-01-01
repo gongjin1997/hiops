@@ -12,7 +12,6 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -217,14 +216,6 @@ func AllowLongTransfer(w http.ResponseWriter) {
 	deadline := time.Now().Add(LongTransferTimeout)
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
-}
-
-// AgentFileHeaders 用于节点领取的分块文件和制品。
-func AgentFileHeaders(w http.ResponseWriter, size int64) {
-	AllowLongTransfer(w)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 }
 
 // ServeTransfer implements byte ranges for immutable files and keeps slow

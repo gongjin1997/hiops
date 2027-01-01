@@ -162,7 +162,7 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 		t.Fatal("unauthorized read reached S3")
 	}
 	var clean bool
-	if err = h.DB.QueryRow(`SELECT count(*)=8 AND bool_and(payload IS NULL AND parameters->>'archivePin' IS NOT NULL
+	if err = h.DB.QueryRow(`SELECT count(*)=8 AND bool_and(file_id IS NULL AND parameters->>'archivePin' IS NOT NULL
  AND parameters->'collectionRange' IS NOT NULL AND position('private-marker' in parameters::text)=0) FROM ops_jobs`).Scan(&clean); err != nil || !clean {
 		t.Fatal("physical root or payload in transport")
 	}

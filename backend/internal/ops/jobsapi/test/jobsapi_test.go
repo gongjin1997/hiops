@@ -1,6 +1,7 @@
 package jobsapi_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -72,11 +73,11 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 
 	// 2) Dispatch a file via POST /ops/file-dispatch on Execution Kernel -> verify file lands on agent!
 	fileRun := h.SubmitFile("kernel-test", map[string]any{
-		"name":    "内核文件分发验证",
-		"hosts":   []string{h.Agents[0].Name},
-		"path":    "/opt/hiops/files/p509-dispatched.txt",
-		"content": "hello-from-p509-kernel\n",
-		"mode":    0o600,
+		"name":     "内核文件分发验证",
+		"hosts":    []string{h.Agents[0].Name},
+		"path":     "/opt/hiops/files/p509-dispatched.txt",
+		"uploadId": h.UploadDispatch([]byte("hello-from-p509-kernel\n")),
+		"mode":     0o600,
 	})
 	fileRun = h.WaitJob(fileRun.ID)
 	if fileRun.Status != execution.StatusSucceeded {
@@ -146,7 +147,7 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	send := func(content string, backup bool) string {
 		t.Helper()
 		run := h.SubmitFile("backup-"+strings.TrimSpace(content), map[string]any{
-			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "content": content, "mode": 0o600, "backup": backup,
+			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "uploadId": h.UploadDispatch([]byte(content)), "mode": 0o600, "backup": backup,
 		})
 		run = h.WaitJob(run.ID)
 		if run.Status != execution.StatusSucceeded || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
@@ -180,5 +181,53 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	}
 	if message = send("three\n", false); strings.Contains(message, "备份") || len(backups()) != 1 {
 		t.Fatalf("没选备份时不该再留：%q %v", message, backups())
+	}
+}
+
+func TestOpsDispatchBinaryAndEmptyPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 2)
+	endpoint := os.Getenv("HIOPS_TEST_MINIO_ENDPOINT")
+	var bucket struct {
+		ID       string
+		Revision int
+	}
+	if endpoint != "" {
+		h.API("POST", fileStores, collectMap{"name": "artifact-test", "envId": "", "forArtifacts": true, "config": collectMap{"endpoint": endpoint, "bucket": os.Getenv("HIOPS_TEST_MINIO_BUCKET"), "region": ""}, "credentials": collectMap{"accessKey": os.Getenv("HIOPS_TEST_MINIO_ACCESS_KEY"), "secretKey": os.Getenv("HIOPS_TEST_MINIO_SECRET_KEY")}}, 201, &bucket)
+		h.API("PUT", "/api/v1/system/integrations/artifact-storage", selection(bucket.ID, bucket.Revision, 1), 200, nil)
+	}
+	for _, sample := range []struct {
+		name string
+		data []byte
+	}{
+		{"binary.bin", append(bytes.Repeat([]byte{0xff, 0, 0x42, 0x80}, 2<<20), 9, 2, 4)},
+		{"empty.bin", nil},
+	} {
+		id := h.UploadDispatch(sample.data)
+		var unpublished bool
+		if err := h.DB.QueryRow(`SELECT count(*)=1 AND bool_and(sealed_at IS NOT NULL AND published_at IS NULL AND coalesce(store_id,'')=$2)
+ FROM artifact_files WHERE id=$1 AND purpose='file-dispatch' AND scope=$3`, id, bucket.ID, h.EnvID).Scan(&unpublished); err != nil || !unpublished {
+			t.Fatal("staging metadata", err)
+		}
+		body := map[string]any{"name": "agent-" + sample.name, "hosts": h.AgentNames(), "path": "/opt/hiops/files/" + sample.name, "uploadId": id}
+		run := h.SubmitFile("check-"+sample.name, body)
+		replay := h.SubmitFile("check-"+sample.name, body)
+		if replay.ID != run.ID {
+			t.Fatal("replay dispatched twice")
+		}
+		run = h.WaitJob(run.ID)
+		if run.Status != execution.StatusSucceeded {
+			t.Fatalf("dispatch failed for %s: %s", sample.name, run.Status)
+		}
+		for _, node := range h.Agents {
+			actual, err := os.ReadFile(filepath.Join(node.ExchangeDir, h.EnvID, sample.name))
+			if err != nil || !bytes.Equal(actual, sample.data) {
+				t.Fatal("agent file mismatch", err)
+			}
+		}
+		var jobs, files int
+		if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT file_id) FROM ops_jobs WHERE run_id=$1 AND file_id=$2 AND file_scope=$3`, run.ID, id, h.EnvID).Scan(&jobs, &files); err != nil || jobs != 2 || files != 1 {
+			t.Fatal("multi-target upload was not shared", jobs, files, err)
+		}
+		t.Logf("MinIO=%t real Agents=%d bytes=%d SHA-256=%x", endpoint != "", jobs, len(sample.data), sha256.Sum256(sample.data))
 	}
 }

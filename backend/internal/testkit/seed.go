@@ -22,6 +22,15 @@ type Artifact struct {
 	CreatedBy                        string
 }
 
+func StageDispatch(t testing.TB, db *sql.DB, env, actor, body string) string {
+	t.Helper()
+	f, err := (artifact.Store{DB: db}).Stage(t.Context(), artifact.Owner{Env: env, Actor: actor, Purpose: "file-dispatch"}, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.ID
+}
+
 // SeedArtifact uses the production manifest writer. Fixtures must obey the same
 // scope, ownership and publication invariants as uploads.
 func SeedArtifact(t testing.TB, db *sql.DB, a Artifact) string {

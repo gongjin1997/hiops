@@ -128,8 +128,7 @@ func (b binding) owner() string {
 }
 
 func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size int64, complete func(agentproto.OperationResult) error) error {
-	// The final receipt clears transport buffers. Publish only after it has
-	// finished, in this same transaction, with no plaintext in receipts.
+	// Publish the digest only after the receipt succeeds in this transaction.
 	err := complete(agentproto.OperationResult{Success: true, Message: "已核验受管文件", FileUser: b.User, SHA256: digest})
 	if err != nil {
 		return err
@@ -145,7 +144,7 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	if err != nil {
 		return err
 	}
-	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET payload=NULL,digest=$3,size_bytes=$4,
+	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET digest=$3,size_bytes=$4,
  parameters=jsonb_set(parameters,'{collectionRange}',$5::jsonb)
  WHERE environment_id=$1 AND id=$2 AND deadline>clock_timestamp() RETURNING id`, b.Env, b.Job, digest, size, raw).Scan(&saved)
 }

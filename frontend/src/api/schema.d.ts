@@ -1650,8 +1650,6 @@ export interface FileCollectRequest {
 export interface FileDispatchRequest {
   backup?: boolean;
   confirmEnvironment?: string;
-  /** @writeOnly */
-  content?: string;
   executeUser?: string;
   group?: string;
   hosts: string[];
@@ -1662,6 +1660,8 @@ export interface FileDispatchRequest {
   policy?: StepPolicy;
   repositoryFileId?: string;
   repositoryFileSha256?: string;
+  /** @writeOnly */
+  uploadId?: string;
 }
 
 export interface FileStoreConfig {
@@ -5593,6 +5593,15 @@ export interface APIPaths {
   };
   "/environments/{environment}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/file-dispatch/uploads": {
+    post: { operationId: "postEnvironmentsEnvironmentOpsFileDispatchUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/file-dispatch/uploads/{upload}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentOpsFileDispatchUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/ops/file-dispatch/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putEnvironmentsEnvironmentOpsFileDispatchUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/jobs/{id}": {
     get: { operationId: "getEnvironmentsEnvironmentOpsJobsId"; scope: "environment"; error: ErrorEnvelope };

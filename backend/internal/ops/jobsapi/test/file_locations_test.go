@@ -76,7 +76,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	l1, l2 := receiptLink(t, h, first), receiptLink(t, h, second)
 	var ok bool
-	if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM delivery_files)
+	if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(file_id IS NULL) AND NOT EXISTS(SELECT 1 FROM delivery_files)
  FROM ops_jobs WHERE starts_with(fingerprint,$1)`, collectionPrefix).Scan(&ok); err != nil || !ok {
 		t.Fatal("file persisted in SQL")
 	}
@@ -173,7 +173,7 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	}
 	prior := s.Read(key)
 	var clean bool
-	if err := db.QueryRow(`SELECT t.status='running' AND j.digest IS NULL AND j.payload IS NULL FROM ops_job_targets t
+	if err := db.QueryRow(`SELECT t.status='running' AND j.digest IS NULL AND j.file_id IS NULL FROM ops_job_targets t
  JOIN ops_jobs j ON j.id=t.job WHERE t.id=$1`, work.ID).Scan(&clean); err != nil || !clean || len(prior) == 0 || !archived(t, h, work.ID) {
 		t.Fatal("partial receipt, fallback, or lost locator")
 	}

@@ -875,7 +875,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	before := snapshotOpsDB(t, ctx, db)
 	for _, tc := range []struct{ end, body string }{
 		{"commands", string(command)},
-		{"file-dispatch", `{"executeUser":"shared-runner","hosts":["fixture"],"content":"x","path":"/tmp/test"}`},
+		{"file-dispatch", `{"executeUser":"shared-runner","hosts":["fixture"],"uploadId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":"/tmp/test"}`},
 	} {
 		rec, raw := callRaw("removed-"+tc.end, http.MethodPost, jobBase+"/ops/"+tc.end, tc.body, operateMain, map[string]string{"Idempotency-Key": "removed-" + tc.end}, 422)
 		assertG05Validation(t, tc.end, rec.Code, raw, []string{"executeUser"})

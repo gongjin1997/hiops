@@ -14,7 +14,7 @@ type FileDispatchRequest struct {
 	Name                 string               `json:"name,omitempty" label:"作业名称"`
 	Hosts                []string             `json:"hosts" label:"目标主机" required:"true"`
 	Path                 string               `json:"path" label:"目标绝对路径" required:"true" minLength:"1" writeOnly:"true"`
-	Content              *string              `json:"content,omitempty" label:"UTF-8 文本内容" desc:"最多 1 MiB，空文件传空字符串。与仓库文件互斥" writeOnly:"true"`
+	UploadID             *string              `json:"uploadId,omitempty" label:"已校验的分发上传编号" desc:"本环境本人上传的文件，与仓库文件互斥" writeOnly:"true"`
 	RepositoryFileID     *string              `json:"repositoryFileId,omitempty" label:"仓库文件编号" desc:"选择仓库文件时与摘要一起提交"`
 	RepositoryFileSHA256 *string              `json:"repositoryFileSha256,omitempty" label:"选取时的文件摘要" pattern:"^[0-9a-f]{64}$"`
 	ExecuteUser          string               `json:"executeUser,omitempty" label:"目标文件属主" desc:"目标文件属主的系统用户名，须对应本环境可用的执行账号，省略时不指定属主，不切换执行身份"`

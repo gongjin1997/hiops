@@ -41,7 +41,7 @@ func TestNodeFileTransferPostgres(t *testing.T) {
 	testkit.AddEnvironment(t, db, "east")
 	mux := http.NewServeMux()
 	(&app.Server{DB: db}).OpsService().RegisterBasicAgent(mux)
-	body := strings.Repeat("a", 1<<20+7)
+	body := strings.Repeat("a", artifact.BlockBytes+7)
 	o := artifact.Owner{Actor: "admin", Purpose: "product-version"}
 	file, err := (artifact.Store{DB: db}).Stage(t.Context(), o, strings.NewReader(body))
 	if err != nil {
@@ -77,7 +77,7 @@ func TestNodeFileTransferPostgres(t *testing.T) {
 		rec := &fileRecorder{ResponseRecorder: httptest.NewRecorder(), db: db}
 		expected := body
 		if cancelDuringWrite {
-			expected = body[:1<<20]
+			expected = body[:artifact.BlockBytes]
 			rec.afterFirstWrite = func() {
 				exec(`UPDATE ops_job_targets SET cancel_requested_at=now() WHERE environment_id='east' AND id='target'`)
 			}
@@ -93,7 +93,15 @@ func TestNodeFileTransferPostgres(t *testing.T) {
 	get(200, false)
 	exec(`UPDATE delivery_version_artifacts SET artifact_id='different' WHERE id='a'`)
 	get(409, false)
-	exec(`UPDATE ops_jobs SET parameters='{}',file_id=null,file_scope=null,payload=$1 WHERE environment_id='east' AND id='j'`, []byte(body))
+	exec(`UPDATE ops_jobs SET parameters='{}' WHERE environment_id='east' AND id='j'`)
+	get(409, false)
+	o = artifact.Owner{Env: "east", Actor: "admin", Purpose: "file-dispatch"}
+	local, err := (artifact.Store{DB: db}).Stage(t.Context(), o, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.InTx(t, db, func(tx *sql.Tx) error { _, err := artifact.Publish(t.Context(), tx, o, local.ID); return err })
+	exec(`UPDATE ops_jobs SET file_id=$1,file_scope='east' WHERE environment_id='east' AND id='j'`, local.ID)
 	get(200, false)
 	get(200, true)
 	get(409, false)

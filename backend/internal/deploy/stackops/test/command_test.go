@@ -630,10 +630,10 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	}
 	for job, want := range map[string]string{runOK.JobID: "success", run42.JobID: "fail"} {
 		var settled bool
-		if err := db.QueryRow(`SELECT o.status=$2 AND o.payload IS NULL AND o.finished_at IS NOT NULL AND jsonb_array_length(l.running_log::jsonb)=2
+		if err := db.QueryRow(`SELECT o.status=$2 AND o.file_id IS NULL AND o.finished_at IS NOT NULL AND jsonb_array_length(l.running_log::jsonb)=2
  AND l.running_log::jsonb#>>'{1,taskType}'='end' AND l.running_log::jsonb#>>'{1,message}'=$2
  FROM ops_jobs o JOIN ops_job_logs l ON l.job=o.id WHERE o.id=$1`, job, want).Scan(&settled); err != nil || !settled {
-			t.Fatalf("expected %s with payload cleared and one terminal entry for %s: %v", want, job, err)
+			t.Fatalf("expected %s with no file attached and one terminal entry for %s: %v", want, job, err)
 		}
 	}
 
@@ -657,8 +657,8 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	synJob := "0123456789abcdef0123456789abcdef"
 	synTarget := "tgt-" + synJob
 	synLease := strings.Repeat("a", 64)
-	if _, err := db.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-VALUES($1,$2,'exitcode-validation','runscript','{}',convert_to('echo hi','UTF8'),7,$3,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, h.EnvID, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,$2,'exitcode-validation','runscript','{}',7,$3,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, h.EnvID, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
 		t.Fatal(err)
 	}
 	var credHash, node1Addr string

@@ -174,9 +174,9 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBi
 		return nil, err
 	}
 	fp := stackCommandFingerprintPrefix + b.ID + "/" + job
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,$9,clock_timestamp()+make_interval(secs=>$10))`, b.Env,
-		job, "堆栈运维:"+cmd.CommandName, string(wire), []byte(script), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(environment_id,id,name,kind,parameters,size_bytes,digest,requester,fingerprint,deadline)
+ VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,clock_timestamp()+make_interval(secs=>$9))`, b.Env,
+		job, "堆栈运维:"+cmd.CommandName, string(wire), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
 		return nil, err
 	}
 	// DispatchScriptTargets 通过 ResolveTargetsTx 批量锁定并核对每个指定的 NodeID。

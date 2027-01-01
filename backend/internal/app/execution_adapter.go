@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
@@ -311,7 +312,6 @@ type kernelJob struct {
 	fileID, fileScope                string
 	kind, name, fingerprint, message string
 	work                             agentproto.OperationWork
-	payload                          any
 	size                             int64
 	digest                           string
 }
@@ -330,14 +330,14 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 	}
 	var targetID string
 	err = tx.QueryRowContext(ctx, `WITH queued AS (
-INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline,file_id,file_scope)
-VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $4='sendfile' THEN $8::bigint END,NULLIF($9,''),
- 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11),nullif($17,''),CASE WHEN $17<>'' THEN $18 END) RETURNING id
+INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,size_bytes,digest,requester,fingerprint,deadline,file_id,file_scope)
+VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $4='sendfile' THEN $7::bigint END,NULLIF($8,''),
+ 'execution-kernel',$9,clock_timestamp()+make_interval(secs=>$10),nullif($16,''),CASE WHEN $16<>'' THEN $17 END) RETURNING id
 )
 INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
-SELECT $1,$12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`, req.EnvID,
+SELECT $1,$11,id,$12,$13,$14,$15,'queued' FROM queued RETURNING id`, req.EnvID,
 		store.UID(), job.name, job.kind, req.RunID,
-		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
+		string(params), job.size, job.digest, job.fingerprint, lease,
 		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash, job.fileID, job.fileScope).Scan(&targetID)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -357,7 +357,8 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if host == "" || strings.TrimSpace(in.Path) == "" {
 		return execution.DispatchResult{}, errors.New("sendFile 步骤缺少目标主机或目标路径")
 	}
-	if (in.RepositoryFileID == "") != (in.RepositoryFileSHA256 == "") || in.RepositoryFileID != "" && in.Content != "" {
+	if (in.RepositoryFileID == "") != (in.RepositoryFileSHA256 == "") || (in.RepositoryFileID != "") == (in.UploadID != "") ||
+		(in.UploadID != "" && (req.RunKind != execution.KindOpsJob || req.StepKey != execution.StepOpsFile)) {
 		return execution.DispatchResult{}, errors.New("分发文件来源不明确")
 	}
 	timeout := in.Timeout
@@ -401,8 +402,11 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		}
 		job.fileID, job.fileScope, job.size, job.digest = file.FileID, file.Scope, file.SizeBytes, file.SHA256
 	} else {
-		data := []byte(in.Content)
-		job.payload, job.size, job.digest = data, int64(len(data)), store.SHA256Hex(data)
+		file, err := artifact.Published(ctx, tx, artifact.Owner{Env: req.EnvID, Actor: req.Actor, Purpose: execution.StepOpsFile}, in.UploadID)
+		if err != nil {
+			return execution.DispatchResult{}, errors.New("当前作业的分发文件不可用")
+		}
+		job.fileID, job.fileScope, job.size, job.digest = file.ID, req.EnvID, file.Size, file.SHA256
 	}
 	return commitKernelJob(ctx, tx, req, agentTarget, job)
 }

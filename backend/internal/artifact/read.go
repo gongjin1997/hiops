@@ -17,6 +17,8 @@ import (
 // anywhere in the file without reading or allocating the prefix.
 type Reader struct {
 	File
+	// BeforeBlock lets a transfer recheck a short-lived execution lease.
+	BeforeBlock   func(context.Context) error
 	ctx           context.Context
 	q             Queryer
 	scope, target string
@@ -45,6 +47,11 @@ func Open(ctx context.Context, q Queryer, key, scope, id string) (*Reader, error
 func (r *Reader) load(part int64) error {
 	if part == r.part {
 		return nil
+	}
+	if r.BeforeBlock != nil {
+		if err := r.BeforeBlock(r.ctx); err != nil {
+			return err
+		}
 	}
 	var digest, version string
 	var size int

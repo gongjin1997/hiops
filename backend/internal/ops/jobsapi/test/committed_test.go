@@ -1,27 +1,33 @@
 package jobsapi_test
 
 import (
+	"hiops/internal/testkit"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
 const filePost = jobBase + "/ops/file-dispatch"
-const inlineRequest = `{"hosts":["node"],"path":"/tmp/PRIVATE_MARK","content":"PRIVATE_MARK","executeUser":"local"}`
+
+func uploadRequest(t *testing.T, f *jobFixture) string {
+	id := testkit.StageDispatch(t, f.db, "main", "alice", "PRIVATE_BODY")
+	return `{"hosts":["node"],"path":"/tmp/PRIVATE_MARK","uploadId":"` + id + `","executeUser":"local"}`
+}
 
 func TestOpsCommittedResponsePostgres(t *testing.T) {
 	f := newJobFixture(t)
-	first := f.expect(t, filePost, "send", inlineRequest, 202, "")
+	request := uploadRequest(t, f)
+	first := f.expect(t, filePost, "send", request, 202, "")
 	step := f.inspect(t, first)
-	if step.StepKey != "file-dispatch" || step.ExecutorType != "sendFile" || !strings.Contains(string(step.Input), "PRIVATE_MARK") {
+	if step.StepKey != "file-dispatch" || step.ExecutorType != "sendFile" || !strings.Contains(string(step.Input), "PRIVATE_MARK") || strings.Contains(string(step.Input), "PRIVATE_BODY") || !strings.Contains(string(step.Input), "uploadId") {
 		t.Fatal("wrong file input")
 	}
 	// A lost response must replay the original receipt without dispatching again.
-	retry := f.expect(t, filePost, "send", inlineRequest, 202, "")
+	retry := f.expect(t, filePost, "send", request, 202, "")
 	if retry.Header().Get("Idempotency-Replayed") != "true" || retry.Body.String() != first.Body.String() {
 		t.Fatal("missing replay")
 	}
-	f.expect(t, filePost, "send", strings.Replace(inlineRequest, "node", "other", 1), 409, "")
+	f.expect(t, filePost, "send", strings.Replace(request, "node", "other", 1), 409, "")
 	var match bool
 	if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_env_events WHERE environment_id='main' AND actor_id='alice'
  AND action='ops.file_dispatch.create' AND resource_type='ops_job' AND resource_id=$1 AND outcome='success'
@@ -33,11 +39,16 @@ func TestOpsCommittedResponsePostgres(t *testing.T) {
 
 func TestDispatchSourcesPostgres(t *testing.T) {
 	f := newJobFixture(t)
-	f.expect(t, filePost, "", inlineRequest, 400, "")
-	f.expect(t, filePost, "bad", strings.Replace(inlineRequest, "local", "unknown", 1), 422, "executeUser")
-	f.expect(t, filePost, "bad", strings.Replace(inlineRequest, `"content":"PRIVATE_MARK"`, `"repositoryFileId":"x"`, 1), 422, "repositoryFileSha256")
-	f.expect(t, filePost, "bad", strings.Replace(inlineRequest, `"content":"PRIVATE_MARK"`, `"content":"a\u0000b"`, 1), 422, "content")
-	f.expect(t, filePost, "bad", strings.Replace(inlineRequest, `"content":"PRIVATE_MARK"`, `"content":"`+strings.Repeat("x", (1<<20)+1)+`"`, 1), 422, "content")
+	request := uploadRequest(t, f)
+	f.expect(t, filePost, "", request, 400, "")
+	f.expect(t, filePost, "bad", strings.Replace(request, "local", "unknown", 1), 422, "executeUser")
+	field := `"uploadId":"` + strings.Split(request, `"uploadId":"`)[1][:32] + `"`
+	for source, want := range map[string]string{`"content":"PRIVATE_MARK"`: "body", `"repositoryFileId":"x"`: "repositoryFileSha256", `"uploadId":"../x"`: "uploadId", `"uploadId":null`: "uploadId", `"uploadId":""`: "uploadId"} {
+		f.expect(t, filePost, "bad", strings.Replace(request, field, source, 1), 422, want)
+	}
+	for _, id := range []string{testkit.StageDispatch(t, f.db, "main", "bob", "PRIVATE_BODY"), testkit.StageDispatch(t, f.db, "other", "alice", "PRIVATE_BODY"), strings.Repeat("9", 32)} {
+		f.expect(t, filePost, "foreign", strings.Replace(request, field, `"uploadId":"`+id+`"`, 1), 409, "")
+	}
 	f.counts(t, 0)
 }
 
@@ -55,7 +66,12 @@ func TestOpsJobAdmissionAtomicPostgres(t *testing.T) {
 				ddl += `CREATE TRIGGER failed_audit BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
 			}
 			jobSQL(t, f.db, ddl)
-			f.expect(t, filePost, "atomic", inlineRequest, 500, "")
+			request := uploadRequest(t, f)
+			f.expect(t, filePost, "atomic", request, 500, "")
+			var pending int
+			if err := f.db.QueryRow(`SELECT count(*) FROM artifact_files WHERE published_at IS NULL AND sealed_at IS NOT NULL AND purpose='file-dispatch'`).Scan(&pending); err != nil || pending != 1 {
+				t.Fatal("upload was not rolled back", err)
+			}
 			f.counts(t, 0)
 			var n int
 			if err := f.db.QueryRow(`SELECT count(*) FROM exec_target_locks`).Scan(&n); err != nil || n != 0 {

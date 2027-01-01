@@ -71,7 +71,7 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 		t.Fatal("failed authorization uploaded data")
 	}
 	var safe bool
-	if err := h.DB.QueryRow(`SELECT bool_and(payload IS NULL AND digest IS NULL) FROM ops_jobs`).Scan(&safe); err != nil || !safe {
+	if err := h.DB.QueryRow(`SELECT bool_and(file_id IS NULL AND digest IS NULL) FROM ops_jobs`).Scan(&safe); err != nil || !safe {
 		t.Fatal("published data after revocation")
 	}
 	t.Log("revoked before claim or before read and changed handoff rejected; unsupported claim after admission received no work")

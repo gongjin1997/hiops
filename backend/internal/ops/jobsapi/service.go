@@ -88,7 +88,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	s.directoryRoutes(reg)
 	s.commandRoute(reg)
-	s.repositoryRoutes(reg)
+	s.repositoryRoutes(m, reg)
 	base := "/environments/{environment}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
 		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.DB, Key: s.CredentialKey})

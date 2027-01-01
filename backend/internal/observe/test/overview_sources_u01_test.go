@@ -28,7 +28,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 	const name = "u01-dispatched.txt"
 	ack := h.SubmitFile("u01-text", map[string]any{
 		"name": "U01 文件分发", "hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/" + name,
-		"content": content, "mode": 0o600,
+		"uploadId": h.UploadDispatch([]byte(content)), "mode": 0o600,
 	})
 	run := h.WaitJob(ack.ID)
 	if run.Status != execution.StatusSucceeded || run.FinishedAt == nil {

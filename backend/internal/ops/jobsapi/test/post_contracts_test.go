@@ -339,18 +339,19 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 	var minDispatch execution.Run
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
 		"hosts": []string{"sample-local-host-1"},
-		"path":  "/opt/sample/min.conf", "content": "",
+		"path":  "/opt/sample/min.conf", "uploadId": testkit.StageDispatch(t, db, "main", "initial-admin", ""),
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "empty-file"}, http.StatusAccepted, &minDispatch)
 	if minDispatch.Kind != execution.KindOpsJob || minDispatch.Name != "文件分发" {
 		t.Fatalf("unexpected minimal file-dispatch run: %+v", minDispatch)
 	}
 
 	var fullDispatch execution.Run
+	fileID := testkit.StageDispatch(t, db, "main", "initial-admin", "key=value\n")
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
 		"name":        "完整字段文件分发",
 		"hosts":       []string{"sample-local-host-1", "sample-local-host-2"},
 		"path":        "/etc/sample/app.ini",
-		"content":     "key=value\n",
+		"uploadId":    fileID,
 		"executeUser": "ops-default",
 		"group":       "opsgrp",
 		"mode":        0o644,
@@ -372,19 +373,19 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 		t.Fatalf("query file-dispatch exec_steps: %v", err)
 	}
 	var gotInput struct {
-		Hosts   []string `json:"hosts"`
-		Path    string   `json:"path"`
-		Content string   `json:"content"`
-		User    string   `json:"user"`
-		Group   string   `json:"group"`
-		Mode    int      `json:"mode"`
+		Hosts    []string `json:"hosts"`
+		Path     string   `json:"path"`
+		UploadID string   `json:"uploadId"`
+		User     string   `json:"user"`
+		Group    string   `json:"group"`
+		Mode     int      `json:"mode"`
 	}
 	if err := json.Unmarshal(stepInputRaw, &gotInput); err != nil {
 		t.Fatalf("decode file-dispatch input_json: %v", err)
 	}
 	if !slices.Equal(gotInput.Hosts, []string{"sample-local-host-1", "sample-local-host-2"}) ||
 		gotInput.Path != "/etc/sample/app.ini" ||
-		gotInput.Content != "key=value\n" ||
+		gotInput.UploadID != fileID || strings.Contains(string(stepInputRaw), "key=value") ||
 		gotInput.User != "ops-default" ||
 		gotInput.Group != "opsgrp" ||
 		gotInput.Mode != 0o644 {
@@ -408,14 +409,14 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 
 	// Validation & permission checks on file-dispatch.
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
-		"hosts":   []string{},
-		"path":    "/etc/sample/app.ini",
-		"content": "ok",
+		"hosts":    []string{},
+		"path":     "/etc/sample/app.ini",
+		"uploadId": fileID,
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "invalid-hosts"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
-		"hosts":   []string{"sample-local-host-1"},
-		"path":    "   ",
-		"content": "ok",
+		"hosts":    []string{"sample-local-host-1"},
+		"path":     "   ",
+		"uploadId": fileID,
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "invalid-path"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
 		"hosts": []string{"sample-local-host-1"},
@@ -431,15 +432,15 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 		"class": "production",
 	}, admin, nil, http.StatusCreated, &prodEnv)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", map[string]any{
-		"hosts":   []string{"sample-prod-host"},
-		"path":    "/opt/sample/prod.conf",
-		"content": "ok",
+		"hosts":    []string{"sample-prod-host"},
+		"path":     "/opt/sample/prod.conf",
+		"uploadId": fileID,
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", map[string]any{
 		"hosts":              []string{"sample-prod-host"},
 		"path":               "/opt/sample/prod.conf",
 		"confirmEnvironment": "契约生产环境",
-		"content":            "ok",
+		"uploadId":           testkit.StageDispatch(t, db, prodEnv.ID, "initial-admin", "ok"),
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod"}, http.StatusAccepted, nil)
 
 	// Collection without a registered directory is limited to the exchange area.
