@@ -121,10 +121,6 @@ launch(){
  docker run -d --name "$name" --restart unless-stopped --label "hiops.instance=$stamp" --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:nosuid,nodev,size=12m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m --mount "type=bind,src=$state/bin/$bin,dst=/$bin,readonly" --entrypoint "/$bin" "$@" "$image" >/dev/null
 }
 
-software_store="${HIOPS_SOFTWARE_PACKAGE_ROOT:-$state/software-packages}"
-mkdir -p "$software_store"
-software_store="$(realpath "$software_store")"
-export HIOPS_SOFTWARE_PACKAGE_ROOT=/host-software
 export HIOPS_SOFTWARE_STAGE_DIR=/download-stage
 
 enrollment_binary="${HIOPS_SERVER_AGENT_BINARY:-}"
@@ -178,7 +174,7 @@ api_settings=(
   HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE HIOPS_SECURITY_CREDENTIAL_KEY_FILE
   HIOPS_SECURITY_CREDENTIAL_KEY_ID HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID
   HIOPS_DELIVERY_KIT_ROOT
-  HIOPS_SOFTWARE_PACKAGE_ROOT HIOPS_SOFTWARE_STAGE_DIR
+  HIOPS_SOFTWARE_STAGE_DIR
   HIOPS_AUDIT_HMAC_KEY_FILE HIOPS_AUDIT_HMAC_KEY_ID HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID
   HIOPS_AUDIT_GM_HMAC_ENABLED HIOPS_AUDIT_GM_HMAC_KEY_FILE HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE
   HIOPS_UPGRADE_STATE_DIR HIOPS_UPGRADE_DIR HIOPS_UPGRADE_DIGEST
@@ -200,7 +196,6 @@ launch hiops "$api" ./cmd/hiops \
   --mount "type=bind,src=$state/secrets,dst=/run/secrets,readonly" \
   --mount "type=bind,src=$enrollment_binary,dst=/enrollment/hiops-agent,readonly" \
   "${enrollment_arm_mount[@]}" \
-  --mount "type=bind,src=$software_store,dst=/host-software" \
   --mount "type=bind,src=$state/download-stage,dst=/download-stage" \
   --mount "type=bind,src=$delivery_root,dst=/delivery-source,readonly" \
   "${site_mount[@]}" "${api_env[@]}"

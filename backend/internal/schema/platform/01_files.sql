@@ -67,7 +67,7 @@ CREATE TABLE artifact_parts (
  target text NOT NULL,
  sha256 text NOT NULL,
  PRIMARY KEY (file_id,part_no),
- FOREIGN KEY (scope,target,file_id) REFERENCES artifact_files(scope,target,id) ON DELETE CASCADE,
+ FOREIGN KEY (scope,target,file_id) REFERENCES artifact_files(scope,target,id) ON UPDATE CASCADE ON DELETE CASCADE,
  FOREIGN KEY (scope,target,sha256) REFERENCES artifact_blocks
 );
 CREATE INDEX ON artifact_parts (scope,target,sha256);

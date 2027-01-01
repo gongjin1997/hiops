@@ -3,7 +3,6 @@ Run: python3 -B scripts/test_ci_e2e.py
 """
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-import gzip
 import hashlib
 import json
 import os
@@ -88,7 +87,7 @@ class CiE2EScriptTest(unittest.TestCase):
                 return path
 
             write("scripts/package", (SCRIPTS_DIR / "package").read_text()).chmod(0o700)
-            for name in ("local", "backup", "restore", "restore-host-content", "content-queries.sh"):
+            for name in ("local", "backup", "restore", "restore-host-content", "artifact-transfer"):
                 write("scripts/" + name, name)
             for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
                 write("docs/" + name + ".md", name)
@@ -243,16 +242,10 @@ func main(){
                          ["delivery.versions", "delivery.projects"])
         self.assertNotIn("release.changes", children)
 
-    def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):
+    def test_verify_restored_versions_after_backup(self):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
-        idx_staging = src.index('staging_dir=versions_dir/".staging"/"verify-transient"')
-        idx_lock = src.index('lock_file=versions_dir/".locks"/f"sample-erp@{ver}"')
-        idx_upload = src.index('upload_tmp=scope/".upload-verify-transient.tmp"')
         idx_backup = src.index('"$root/scripts/backup" "$verify_dir/backup"')
         idx_check = src.index('python3 "$root/scripts/verify_restore_versions.py"')
-        self.assertLess(idx_upload, idx_backup)
-        self.assertLess(idx_lock, idx_backup)
-        self.assertLess(idx_staging, idx_backup)
         self.assertLess(idx_backup, idx_check)
         self.assertIn('--restored-origin "http://127.0.0.1:$restored_port"', src)
         self.assertIn('--repeated-origin "http://127.0.0.1:$repeated_port"', src)
@@ -261,17 +254,12 @@ func main(){
 
 class VerifyRestoreVersionsTest(unittest.TestCase):
     def _build_fixture_tree(self, tmp: Path):
-        env_hash = hashlib.sha256(b"main").hexdigest()
-        pkg_bytes = gzip.compress(b"isolated software package backup verification", mtime=0)
-        pkg_name = hashlib.sha512(pkg_bytes).hexdigest() + ".tar.gz"
-        art_bytes = b"console inspection fixture\n"
+        art_bytes = b"sample"
         art_sha = hashlib.sha256(art_bytes).hexdigest()
         product = "sample-erp"
         version = "2.4.6.8"
         ver_id = "ver-sample-001"
         manifest_sha = hashlib.sha256(b"manifest-v2-sample").hexdigest()
-        storage_loc = f"/host-software/versions/{product}/{version}/artifact-0"
-
         ver_row = {
             "id": ver_id,
             "product": product,
@@ -285,7 +273,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                 "relPath": "sample.txt",
                 "sha256": art_sha,
                 "size": len(art_bytes),
-                "storageLocation": storage_loc,
+                "fileId": "sample-file-id",
             }
         ]
 
@@ -293,37 +281,9 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
         restored = tmp / "restored"
         repeated = tmp / "restored-twice"
 
-        for inst in (src, restored, repeated):
-            sw = inst / "software-packages"
-            (sw / env_hash).mkdir(parents=True, exist_ok=True)
-            pkg = sw / env_hash / pkg_name
-            pkg.write_bytes(pkg_bytes)
-            pkg.chmod(0o400)
-            art_path = sw / "versions" / product / version / "artifact-0"
-            art_path.parent.mkdir(parents=True, exist_ok=True)
-            art_path.write_bytes(art_bytes)
-            art_path.chmod(0o400)
-
-        # Transient fixtures exist ONLY on source before backup (matching host_software_packages.go:68 & import_lock.go).
-        src_sw = src / "software-packages"
-        (src_sw / env_hash / ".upload-verify-transient.tmp").write_bytes(b"tmp")
-        (src_sw / "versions" / ".locks").mkdir(parents=True, exist_ok=True)
-        (src_sw / "versions" / ".locks" / f"{product}@{version}").write_bytes(b"")
-        (src_sw / "versions" / ".staging" / "verify-transient").mkdir(parents=True, exist_ok=True)
-        (src_sw / "versions" / ".staging" / "verify-transient" / "partial.bin").write_bytes(b"partial")
-
         return {
-            "src": src,
-            "restored": restored,
-            "repeated": repeated,
-            "env_hash": env_hash,
-            "pkg_name": pkg_name,
-            "pkg_bytes": pkg_bytes,
-            "art_bytes": art_bytes,
-            "product": product,
-            "version": version,
-            "ver_row": ver_row,
-            "art_rows": art_rows,
+            "src": src, "restored": restored, "repeated": repeated,
+            "product": product, "version": version, "ver_row": ver_row, "art_rows": art_rows,
         }
 
     def _start_mock_api(self, ver_row: dict, art_rows: list[dict], *, mutate_detail=None, keep_session_after_logout=False):
@@ -425,17 +385,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
     def test_positive_end_to_end_fs_db_and_api(self):
         with tempfile.TemporaryDirectory() as td:
             fx = self._build_fixture_tree(Path(td))
-            src_sw = fx["src"] / "software-packages"
-            rest_sw = fx["restored"] / "software-packages"
-            rep_sw = fx["repeated"] / "software-packages"
-
-            vrv.verify_source_transient_fixtures_present(src_sw, 0, fx["product"], fx["version"])
-            vrv.verify_source_transient_fixtures_present(src_sw, 1, fx["product"], fx["version"])
-            self.assertEqual(vrv.verify_env_software_packages(src_sw, rest_sw), 1)
-            self.assertEqual(vrv.verify_env_software_packages(src_sw, rep_sw, distinct_from=[rest_sw]), 1)
-            vrv.verify_no_locks_or_staging(rest_sw)
-            vrv.verify_no_locks_or_staging(rep_sw)
-
             def read_sql(_state_dir: Path, sql: str) -> str:
                 if "delivery_product_versions" in sql:
                     return json.dumps(fx["ver_row"])
@@ -449,9 +398,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             self.assertEqual(ver, fx["ver_row"])
             self.assertEqual(arts, fx["art_rows"])
 
-            self.assertEqual(vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, arts), 1)
-            self.assertEqual(vrv.verify_product_version_artifacts_on_disk(src_sw, rep_sw, arts, distinct_from=[rest_sw]), 1)
-
             server, thread, origin, state = self._start_mock_api(ver, arts)
             try:
                 vrv.verify_restored_version_api(origin, "pw-test-123", ver, arts)
@@ -464,67 +410,14 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             self.assertTrue(state["logout_empty_body"])
             self.assertFalse(state["logged_in"])
 
-    def test_negative_env_package_missing_tampered_or_hardlinked(self):
-        with tempfile.TemporaryDirectory() as td:
-            fx = self._build_fixture_tree(Path(td))
-            src_sw = fx["src"] / "software-packages"
-            rest_sw = fx["restored"] / "software-packages"
-            pkg = rest_sw / fx["env_hash"] / fx["pkg_name"]
-
-            # 1-byte tamper -> SHA-512 mismatch
-            pkg.chmod(0o600)
-            pkg.write_bytes(fx["pkg_bytes"][:-1] + bytes([fx["pkg_bytes"][-1] ^ 0x01]))
+    def test_reassemble_restored_content(self):
+        digest = hashlib.sha256(b"123").hexdigest()
+        rows = [("a", digest, "3", "0", "3132"), ("a", digest, "3", "1", "33"),
+                ("b", hashlib.sha256(b"").hexdigest(), "0", "-", "")]
+        self.assertEqual(vrv.check_file_rows(rows), 2)
+        for broken in [rows[1:], rows[:1], rows[::-1], rows + [("c", digest, "3", "0", "31323334")]]:
             with self.assertRaises(AssertionError):
-                vrv.verify_env_software_packages(src_sw, rest_sw)
-
-            # Hardlink to source -> inode isolation failure
-            pkg.unlink()
-            os.link(src_sw / fx["env_hash"] / fx["pkg_name"], pkg)
-            with self.assertRaises(AssertionError):
-                vrv.verify_env_software_packages(src_sw, rest_sw)
-
-            # Missing package -> failure
-            pkg.unlink()
-            with self.assertRaises(AssertionError):
-                vrv.verify_env_software_packages(src_sw, rest_sw)
-
-    def test_negative_locks_staging_upload_and_symlink_rejected(self):
-        for rel_path, kind in (
-            ("versions/.locks/sample-erp@2.4.6.8", "file"),
-            ("versions/.locks", "dir"),
-            ("versions/.staging/verify-transient/partial.bin", "file"),
-            ("versions/.staging", "dir"),
-            (f"{hashlib.sha256(b'main').hexdigest()}/.upload-leaked.tmp", "file"),
-            (".upload-leaked.tmp", "file"),
-            ("versions/sample-erp/2.4.6.8/escape-link", "symlink"),
-        ):
-            with self.subTest(leaked=rel_path, kind=kind), tempfile.TemporaryDirectory() as td:
-                fx = self._build_fixture_tree(Path(td))
-                rest_sw = fx["restored"] / "software-packages"
-                target = rest_sw / rel_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if kind == "dir":
-                    target.mkdir(exist_ok=True)
-                elif kind == "file":
-                    target.write_bytes(b"leaked")
-                else:
-                    os.symlink("/etc/hosts", target)
-                with self.assertRaises(AssertionError):
-                    vrv.verify_no_locks_or_staging(rest_sw)
-
-    def test_negative_missing_source_transient_fixtures_rejected(self):
-        main_hash = hashlib.sha256(b"main").hexdigest()
-        for drop_rel in (
-            f"{main_hash}/.upload-verify-transient.tmp",
-            "versions/.locks/sample-erp@2.4.6.8",
-            "versions/.staging/verify-transient/partial.bin",
-        ):
-            with self.subTest(drop=drop_rel), tempfile.TemporaryDirectory() as td:
-                fx = self._build_fixture_tree(Path(td))
-                src_sw = fx["src"] / "software-packages"
-                (src_sw / drop_rel).unlink()
-                with self.assertRaises(AssertionError):
-                    vrv.verify_source_transient_fixtures_present(src_sw, 1, fx["product"], fx["version"])
+                vrv.check_file_rows(broken)
 
     def test_negative_db_record_missing_unready_or_tampered(self):
         with tempfile.TemporaryDirectory() as td:
@@ -560,8 +453,8 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(tampered_manifest, fx["src"], [fx["restored"]], fx["product"], fx["version"])
 
-            # A ready version must have a local file for every artifact
-            bad_arts = [dict(fx["art_rows"][0], storageLocation=" ")]
+            # A version must have a file reference for every artifact
+            bad_arts = [dict(fx["art_rows"][0], fileId=" ")]
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(
                     lambda _d, sql: json.dumps(fx["ver_row"] if "delivery_product_versions" in sql else bad_arts),
@@ -570,47 +463,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                     fx["product"],
                     fx["version"],
                 )
-
-    def test_negative_version_artifact_disk_tampered_hardlinked_or_unsafe_path(self):
-        with tempfile.TemporaryDirectory() as td:
-            fx = self._build_fixture_tree(Path(td))
-            src_sw = fx["src"] / "software-packages"
-            rest_sw = fx["restored"] / "software-packages"
-            art_file = rest_sw / "versions" / fx["product"] / fx["version"] / "artifact-0"
-
-            # 1-byte tamper -> SHA-256 mismatch
-            art_file.chmod(0o600)
-            art_file.write_bytes(fx["art_bytes"][:-1] + b"X")
-            with self.assertRaises(AssertionError):
-                vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
-
-            # Hardlink to source -> inode isolation failure
-            art_file.unlink()
-            os.link(src_sw / "versions" / fx["product"] / fx["version"] / "artifact-0", art_file)
-            with self.assertRaises(AssertionError):
-                vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
-
-            # Unreadable file (when non-root)
-            art_file.unlink()
-            art_file.write_bytes(fx["art_bytes"])
-            if os.geteuid() != 0:
-                art_file.chmod(0o000)
-                try:
-                    with self.assertRaises(AssertionError):
-                        vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
-                finally:
-                    art_file.chmod(0o600)
-
-            # Unsafe storage_location paths
-            for bad_loc in (
-                "/etc/passwd",
-                "/host-software/versions/../../etc/passwd",
-                "/host-software/versions/.locks/sample-erp@2.4.6.8",
-                "/host-software/versions/.staging/x/sample.txt",
-                "/host-software/other/sample.txt",
-            ):
-                with self.subTest(bad_loc=bad_loc), self.assertRaises(AssertionError):
-                    vrv.host_path_for_storage_location(rest_sw, bad_loc)
 
     def test_negative_api_non_loopback_tampered_digest_and_stuck_session(self):
         with tempfile.TemporaryDirectory() as td:
@@ -622,7 +474,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                 vrv.verify_restored_version_api("http://example.com:17880", "pw-test-123", ver, arts)
 
             # The API must return the digest but never expose an internal storage path.
-            for patch in ({"checksum_sha256": "f" * 64}, {"storageLocation": arts[0]["storageLocation"]}):
+            for patch in ({"checksum_sha256": "f" * 64}, {"fileId": arts[0]["fileId"]}, {"storageLocation": "private"}):
                 server, thread, origin, state = self._start_mock_api(
                     ver, arts, mutate_detail=lambda d: d["artifacts"][0].update(patch)
                 )
@@ -645,48 +497,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                 server2.shutdown()
                 server2.server_close()
                 thread2.join(timeout=3)
-
-    def test_container_readability_positive_and_negative(self):
-        with tempfile.TemporaryDirectory() as td:
-            fx = self._build_fixture_tree(Path(td))
-            restored = fx["restored"]
-            arts = fx["art_rows"]
-            stamp = vrv.instance_stamp(restored)
-            orig_check_output = vrv.subprocess.check_output
-
-            def fake_ok(cmd, text=True):
-                if cmd[:2] == ["docker", "inspect"]:
-                    return stamp + "\n"
-                if cmd[:2] == ["docker", "exec"]:
-                    self.assertEqual(cmd[2], "hiops-web-" + stamp)
-                    self.assertEqual(cmd[-1], arts[0]["storageLocation"])
-                    return f"{arts[0]['sha256']}  {arts[0]['storageLocation']}\n"
-                raise AssertionError(f"unexpected cmd: {cmd}")
-
-            def fake_wrong_label(cmd, text=True):
-                if cmd[:2] == ["docker", "inspect"]:
-                    return "deadbeef0000\n"
-                raise AssertionError(f"unexpected cmd: {cmd}")
-
-            def fake_wrong_sha(cmd, text=True):
-                if cmd[:2] == ["docker", "inspect"]:
-                    return stamp + "\n"
-                return f"{'0' * 64}  {arts[0]['storageLocation']}\n"
-
-            try:
-                vrv.subprocess.check_output = fake_ok
-                vrv.verify_container_artifact_readability(restored, arts)
-
-                vrv.subprocess.check_output = fake_wrong_label
-                with self.assertRaises(AssertionError):
-                    vrv.verify_container_artifact_readability(restored, arts)
-
-                vrv.subprocess.check_output = fake_wrong_sha
-                with self.assertRaises(AssertionError):
-                    vrv.verify_container_artifact_readability(restored, arts)
-            finally:
-                vrv.subprocess.check_output = orig_check_output
-
 
 if __name__ == "__main__":
     unittest.main()

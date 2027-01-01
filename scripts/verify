@@ -209,35 +209,6 @@ enrollment = request(api + "/environments/" + original + "/node-enrollments",
 assert enrollment["status"] == "issued" and enrollment["token"] and enrollment["nodeId"]
 print("PASS v1 delivery commands and event history in two independent environments")
 PY
-# Include persisted repository bytes and transient staging/upload fixtures in source
-# before backup so restoration independently verifies preserved packages/versions
-# and verifies transient locks, staging, and upload temps are NOT restored.
-python3 - "$verify_dir/source/software-packages" "$browser" "${HIOPS_UI_CATALOG_VERSION:-2.4.6.8}" <<'PY'
-import gzip, hashlib, pathlib, sys
-root=pathlib.Path(sys.argv[1])
-browser=int(sys.argv[2])
-ver=sys.argv[3]
-scope=root/hashlib.sha256(b"main").hexdigest()
-scope.mkdir(mode=0o700,exist_ok=True)
-body=gzip.compress(b"isolated software package backup verification",mtime=0)
-f=scope/(hashlib.sha512(body).hexdigest()+".tar.gz")
-f.write_bytes(body)
-f.chmod(0o400)
-upload_tmp=scope/".upload-verify-transient.tmp"
-upload_tmp.write_bytes(b"transient upload fixture")
-upload_tmp.chmod(0o600)
-if browser==1:
- versions_dir=root/"versions"
- sample_dir=versions_dir/"sample-erp"/ver
- lock_file=versions_dir/".locks"/f"sample-erp@{ver}"
- assert sample_dir.is_dir() and any(sample_dir.iterdir()), f"missing source product version dir: {sample_dir}"
- assert lock_file.is_file(), f"missing source product version lock file: {lock_file}"
- staging_dir=versions_dir/".staging"/"verify-transient"
- staging_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
- partial=staging_dir/"partial.bin"
- partial.write_bytes(b"transient version staging fixture")
- partial.chmod(0o600)
-PY
 # Restore must settle the two synthetic service actions without dispatching either.
 # Release fixtures transfer plain files, so use a fixed service format for the actions.
 docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL'
@@ -380,7 +351,7 @@ q="SELECT environment_id,md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM
 snapshot=read(src,q)
 assert len(snapshot.splitlines())>=2 and snapshot==read(dst,q), "environment topology"
 assert read(dst,"select count(*) from iam_sessions")=='0'
-q="SELECT environment_id,id,digest FROM software_artifacts ORDER BY environment_id,id"
+q="SELECT a.environment_id,a.id,f.sha256 FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id ORDER BY a.environment_id,a.id"
 assert read(src,q)==read(dst,q), "environment artifacts"
 pointers=list((src/'node').rglob('current'));assert pointers
 for a in pointers:

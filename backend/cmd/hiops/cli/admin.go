@@ -24,7 +24,7 @@ import (
 	"hiops/internal/schema"
 )
 
-const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|verify> [--config <配置文件>]"
+const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|artifacts|verify> [--config <配置文件>]"
 
 func writeAdminHelp(w io.Writer) error {
 	_, err := io.WriteString(w, `平台管理命令（hiops admin）
@@ -37,6 +37,7 @@ func writeAdminHelp(w io.Writer) error {
   init            初始化数据库架构与首个平台管理员账号，并写出 0600 初始口令文件
   reset-password  离线重置指定本地账号口令并吊销全部活跃会话
   key rotate      使用新主密钥全库重加密所有密文凭据
+  artifacts       备份外部制品或恢复到隔离候选库
   verify          校验全库凭据密文与审计日志签名完整性
 
 查看各子命令详细参数:
@@ -61,6 +62,8 @@ func runAdmin(args []string, stdout io.Writer) error {
 		return runAdminResetPassword(args[1:], stdout)
 	case len(args) >= 2 && args[0] == "key" && args[1] == "rotate":
 		return runAdminKeyRotate(args[2:], stdout)
+	case args[0] == "artifacts":
+		return runAdminArtifacts(args[1:], stdout)
 	case args[0] == "verify":
 		return runAdminVerify(args[1:], stdout)
 	default:

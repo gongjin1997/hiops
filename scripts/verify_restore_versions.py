@@ -1,47 +1,20 @@
-"""Independent verification of restored environment packages and product versions.
-
-Invoked by scripts/verify after restored and repeated-restored instances start.
-Verifies:
-  1. Environment software packages (<sha256(env)>/<sha512>.tar.gz) preserved with SHA-512 & inode isolation.
-  2. Sample product version DB records (delivery_product_versions & delivery_version_artifacts) intact.
-  3. Restored product version artifacts on host disk AND inside the running web container match SHA-256 & are readable.
-  4. Restored web API serves the sample product version metadata and artifact manifest cleanly (then logs out).
-  5. Pre-backup transient locks (.locks), staging (.staging), upload temps (.upload-*), and symlinks were NOT restored.
-"""
+"""Recheck restored artifact bytes, version identities and authenticated APIs."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import http.cookiejar
 import json
+from itertools import groupby
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
-CONTAINER_SOFTWARE_PREFIX = "/host-software/"
-ENV_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-PKG_NAME_RE = re.compile(r"^[0-9a-f]{128}\.tar\.gz$")
 IDENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def sha512_file(path: Path) -> str:
-    h = hashlib.sha512()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def instance_stamp(state_dir: Path) -> str:
@@ -57,112 +30,6 @@ def _assert_container_owned(container: str, expected_stamp: str) -> None:
         raise AssertionError(
             f"container {container} does not belong to isolated instance {expected_stamp} (label={label!r})"
         )
-
-
-def verify_env_software_packages(
-    src_sw: Path,
-    dst_sw: Path,
-    distinct_from: list[Path] | None = None,
-) -> int:
-    items = sorted(
-        p for p in src_sw.glob("*/*.tar.gz")
-        if ENV_HASH_RE.fullmatch(p.parent.name) and PKG_NAME_RE.fullmatch(p.name)
-    )
-    if not items:
-        raise AssertionError(f"no source environment software packages found under {src_sw}")
-    peer_roots = [src_sw] + list(distinct_from or [])
-    for src_pkg in items:
-        rel = src_pkg.relative_to(src_sw)
-        dst_pkg = dst_sw / rel
-        if not dst_pkg.exists() or dst_pkg.is_symlink() or not dst_pkg.is_file():
-            raise AssertionError(f"missing or invalid restored environment package: {dst_pkg}")
-        for peer_root in peer_roots:
-            peer_pkg = peer_root / rel
-            if peer_pkg.exists() and dst_pkg.samefile(peer_pkg):
-                raise AssertionError(f"restored package shares inode with {peer_pkg}: {dst_pkg}")
-        if dst_pkg.stat().st_size != src_pkg.stat().st_size:
-            raise AssertionError(f"size mismatch for {rel}: {dst_pkg.stat().st_size} != {src_pkg.stat().st_size}")
-        got_sha512 = sha512_file(dst_pkg)
-        if got_sha512 + ".tar.gz" != src_pkg.name:
-            raise AssertionError(f"SHA-512 mismatch for {rel}: {got_sha512}")
-    return len(items)
-
-
-def verify_no_locks_or_staging(dst_sw: Path) -> None:
-    if dst_sw.is_symlink() or not dst_sw.is_dir():
-        raise AssertionError(f"restored software-packages directory missing or invalid: {dst_sw}")
-    for root, dirs, files in os.walk(dst_sw, followlinks=False):
-        root_path = Path(root)
-        for name in dirs + files:
-            p = root_path / name
-            if p.is_symlink():
-                raise AssertionError(f"unexpected symlink in restored software-packages: {p}")
-            if name in (".locks", ".staging") or name.startswith(".upload-"):
-                raise AssertionError(f"transient lock/staging/upload entry was restored: {p}")
-
-
-def verify_source_transient_fixtures_present(
-    src_sw: Path,
-    browser: int,
-    product: str,
-    version: str,
-) -> None:
-    main_scope = src_sw / hashlib.sha256(b"main").hexdigest()
-    upload_tmp = main_scope / ".upload-verify-transient.tmp"
-    if not upload_tmp.is_file() or upload_tmp.is_symlink():
-        raise AssertionError(f"expected pre-backup upload temp fixture to exist on source: {upload_tmp}")
-    if browser == 1:
-        lock_file = src_sw / "versions" / ".locks" / f"{product}@{version}"
-        staging_dir = src_sw / "versions" / ".staging"
-        if not lock_file.is_file() or lock_file.is_symlink():
-            raise AssertionError(f"expected pre-backup lock file to exist on source: {lock_file}")
-        if not staging_dir.is_dir() or not any(p.is_file() for p in staging_dir.rglob("*")):
-            raise AssertionError(f"expected pre-backup transient staging file under source: {staging_dir}")
-
-
-def host_path_for_storage_location(sw_root: Path, storage_location: str) -> Path:
-    if not storage_location.startswith(CONTAINER_SOFTWARE_PREFIX):
-        raise AssertionError(f"unexpected artifact storage_location outside {CONTAINER_SOFTWARE_PREFIX}: {storage_location}")
-    rel = PurePosixPath(storage_location[len(CONTAINER_SOFTWARE_PREFIX):])
-    if rel.is_absolute() or ".." in rel.parts or not rel.parts or rel.parts[0] != "versions":
-        raise AssertionError(f"unsafe artifact storage_location: {storage_location}")
-    if any(part in (".locks", ".staging") or part.startswith(".upload-") for part in rel.parts):
-        raise AssertionError(f"artifact storage_location points into transient directory: {storage_location}")
-    return sw_root.joinpath(*rel.parts)
-
-
-def verify_product_version_artifacts_on_disk(
-    src_sw: Path,
-    dst_sw: Path,
-    expected_artifacts: list[dict],
-    distinct_from: list[Path] | None = None,
-) -> int:
-    if not expected_artifacts:
-        raise AssertionError("expected at least one product version artifact")
-    peer_roots = [src_sw] + list(distinct_from or [])
-    for art in expected_artifacts:
-        loc = art["storageLocation"]
-        src_file = host_path_for_storage_location(src_sw, loc)
-        dst_file = host_path_for_storage_location(dst_sw, loc)
-        if not src_file.is_file() or src_file.is_symlink():
-            raise AssertionError(f"source version artifact missing or invalid: {src_file}")
-        if not dst_file.exists() or dst_file.is_symlink() or not dst_file.is_file():
-            raise AssertionError(f"restored version artifact missing or invalid: {dst_file}")
-        if not os.access(dst_file, os.R_OK):
-            raise AssertionError(f"restored version artifact not readable: {dst_file}")
-        for peer_root in peer_roots:
-            peer_file = host_path_for_storage_location(peer_root, loc)
-            if peer_file.exists() and dst_file.samefile(peer_file):
-                raise AssertionError(f"restored version artifact shares inode with {peer_file}: {dst_file}")
-        src_size = src_file.stat().st_size
-        dst_size = dst_file.stat().st_size
-        if dst_size != src_size or dst_size != int(art["size"]):
-            raise AssertionError(f"artifact size mismatch for {loc}: dst={dst_size} src={src_size} db={art['size']}")
-        got_sha = sha256_file(dst_file)
-        want_sha = art["sha256"]
-        if got_sha != want_sha or sha256_file(src_file) != want_sha:
-            raise AssertionError(f"artifact SHA-256 mismatch for {loc}: got={got_sha} want={want_sha}")
-    return len(expected_artifacts)
 
 
 def _read_sql_default(state_dir: Path, sql: str) -> str:
@@ -197,14 +64,14 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
     art_sql = (
         "SELECT coalesce(json_agg(json_build_object("
         "'id', artifact_id, 'relPath', rel_path, 'sha256', sha256, "
-        "'size', size_bytes, 'storageLocation', storage_location"
+        "'size', size_bytes, 'fileId', file_id"
         ") ORDER BY artifact_id), '[]'::json)::text "
-        "FROM delivery_version_artifacts "
+         "FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id "
         f"WHERE version_id = '{ver_id}'"
     )
     arts = json.loads(read_sql(state_dir, art_sql) or "[]")
-    if not arts or any(not (a.get("storageLocation") or "").strip() for a in arts):
-        raise AssertionError(f"missing version artifacts or storage location in {state_dir}: {arts}")
+    if not arts or any(not (a.get("fileId") or "").strip() for a in arts):
+        raise AssertionError(f"missing version artifacts or file reference in {state_dir}: {arts}")
     return ver, arts
 
 
@@ -225,29 +92,44 @@ def verify_product_version_records_db(
     return src_ver, src_arts
 
 
-def verify_container_artifact_readability(state_dir: Path, expected_artifacts: list[dict]) -> None:
-    stamp = instance_stamp(state_dir)
-    web_container = "hiops-web-" + stamp
-    _assert_container_owned(web_container, stamp)
-    for art in expected_artifacts:
-        loc = art["storageLocation"]
-        host_path_for_storage_location(state_dir / "software-packages", loc)
-        out = subprocess.check_output(
-            [
-                "docker",
-                "exec",
-                web_container,
-                "sh",
-                "-ec",
-                'test -f "$1" && test ! -L "$1" && test -r "$1" && sha256sum "$1"',
-                "_",
-                loc,
-            ],
-            text=True,
-        ).strip()
-        got_sha = out.split()[0] if out else ""
-        if got_sha != art["sha256"]:
-            raise AssertionError(f"container {web_container} artifact SHA-256 mismatch at {loc}: {got_sha} != {art['sha256']}")
+def check_file_rows(rows):
+    """Reconstruct a file one block at a time without trusting per-block checks."""
+    count = 0
+    for file_id, parts in groupby(rows, key=lambda row: row[0]):
+        digest = hashlib.sha256()
+        size = 0
+        for index, (_, expected, length, part, data) in enumerate(parts):
+            if part != str(index) and not (part == "-" and length == "0"):
+                raise AssertionError(f"missing block in {file_id}")
+            block = bytes.fromhex(data)
+            size += len(block)
+            digest.update(block)
+        if digest.hexdigest() != expected or size != int(length):
+            raise AssertionError(f"restored file mismatch for {file_id}")
+        count += 1
+    return count
+
+
+def verify_local_bytes(instance):
+    stamp = instance_stamp(instance)
+    db = "hiops-db-" + stamp
+    _assert_container_owned(db, stamp)
+    query = """SELECT f.id,f.sha256,f.size_bytes,coalesce(p.part_no::text,'-'),
+        coalesce(encode(b.body,'hex'),'') FROM artifact_files f
+        LEFT JOIN artifact_parts p ON p.file_id=f.id
+        LEFT JOIN artifact_blocks b ON (b.scope,b.target,b.sha256)=(p.scope,p.target,p.sha256)
+        WHERE f.published_at IS NOT NULL ORDER BY f.id,p.part_no"""
+    cmd = ["docker", "exec", db, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "hiops",
+           "-d", "hiops", "-Atqc", query]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            count = check_file_rows(row.rstrip("\n").split("|") for row in proc.stdout)
+        except BaseException:
+            proc.kill()
+            raise
+        if proc.wait() != 0 or count == 0:
+            raise AssertionError(f"no verified files at {instance}")
+    return count
 
 
 def verify_restored_version_api(
@@ -316,7 +198,7 @@ def verify_restored_version_api(
                 got.get("path") != exp["relPath"]
                 or got.get("checksum_sha256") != exp["sha256"]
                 or got.get("size") != int(exp["size"])
-                or "storageLocation" in got
+                or "storageLocation" in got or "fileId" in got
             ):
                 raise AssertionError(f"restored version artifact metadata mismatch at {origin}: got={got} want={exp}")
     finally:
@@ -343,18 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     restored = base / "restored"
     repeated = base / "restored-twice"
 
-    src_sw = src / "software-packages"
-    restored_sw = restored / "software-packages"
-    repeated_sw = repeated / "software-packages"
-
-    verify_source_transient_fixtures_present(src_sw, args.browser, args.product, args.version)
-    for target_name, dst_sw, peers in (
-        ("restored", restored_sw, []),
-        ("restored-twice", repeated_sw, [restored_sw]),
-    ):
-        pkg_count = verify_env_software_packages(src_sw, dst_sw, distinct_from=peers)
-        verify_no_locks_or_staging(dst_sw)
-        print(f"PASS {target_name}: verified {pkg_count} environment software package(s) and zero locks/staging")
+    files = "SELECT id,sha256,size_bytes FROM artifact_files WHERE published_at IS NOT NULL ORDER BY id"
+    expected = _read_sql_default(src, files)
+    for dst in [restored, repeated]:
+        if _read_sql_default(dst, files) != expected:
+            raise AssertionError("restored manifest differs from source")
+        print(f"PASS {dst.name} verified {verify_local_bytes(dst)} files by streaming SHA-256")
 
     if args.browser == 1:
         src_ver, src_arts = verify_product_version_records_db(
@@ -363,19 +239,10 @@ def main(argv: list[str] | None = None) -> int:
         admin_pw = os.environ.get("HIOPS_ADMIN_PASSWORD", "")
         if not admin_pw:
             raise AssertionError("HIOPS_ADMIN_PASSWORD is required for restored API verification")
-        for target_name, dst, dst_sw, peers, origin in (
-            ("restored", restored, restored_sw, [], args.restored_origin),
-            ("restored-twice", repeated, repeated_sw, [restored_sw], args.repeated_origin),
-        ):
-            art_count = verify_product_version_artifacts_on_disk(src_sw, dst_sw, src_arts, distinct_from=peers)
-            verify_container_artifact_readability(dst, src_arts)
+        for origin in (args.restored_origin, args.repeated_origin):
             verify_restored_version_api(origin, admin_pw, src_ver, src_arts)
-            print(
-                f"PASS {target_name}: verified sample product version {args.product} {args.version} "
-                f"({art_count} artifact(s) host+container SHA-256, DB & API readability, zero locks/staging)"
-            )
+            print(f"PASS {origin} verified product version {args.product} {args.version}")
 
-    print("PASS restored independent environment software package repository and digest identity")
     return 0
 
 

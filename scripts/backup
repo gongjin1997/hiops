@@ -3,15 +3,11 @@ set -euo pipefail
 umask 077
 if [[ $# != 1 ]];then echo '用法：scripts/backup 输出目录' >&2;exit 2;fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-source "$root/scripts/content-queries.sh"
 state="$(cd "${HIOPS_STATE_DIR:-$root/.local}" && pwd)"
 dest="$(realpath -m "$1")"
 if [[ -e "$dest" || "$dest/" == "$state/"* ]];then echo "请指定实例状态目录外的新目录" >&2;exit 2;fi
 mkdir -p "$(dirname "$dest")"
 staging="$(mktemp -d "$(dirname "$dest")/.hiops-backup.XXXXXX")"
-meta_ready=""
-meta_importing=""
-meta_release=""
 clean_staging=1
 stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)";db="hiops-db-$stamp";api="hiops-web-$stamp";agent="hiops-node-$stamp"
 exec 9>"$state/control.lock";flock -w 120 9
@@ -24,7 +20,6 @@ was_api=0;was_node=0;if is_running "$api";then was_api=1;fi;if is_running "$agen
 resume(){ if [[ "$was_api" == 1 ]];then docker start "$api" >/dev/null || return 1;fi;if [[ "$was_node" == 1 ]];then docker start "$agent" >/dev/null || return 1;fi; }
 on_exit(){
  local rc=$?
- rm -f -- "${meta_ready:-}" "${meta_importing:-}" "${meta_release:-}"
  if [[ "$rc" != 0 && "$clean_staging" == 1 && -d "$staging" ]];then rm -rf -- "$staging";fi
  resume || rc=1
  exit "$rc"
@@ -34,37 +29,10 @@ if [[ "$was_node" == 1 ]];then docker stop -t 12 "$agent" >/dev/null;fi
 if [[ "$was_api" == 1 ]];then docker stop -t 12 "$api" >/dev/null;fi
 docker exec "$db" pg_dump --format=custom --no-owner -U hiops -d hiops > "$staging/database.dump"
 tar -C "$state/node" -cf "$staging/node.tar" .
-backup_items=(database.dump node.tar)
-# Archive verified environment packages, DB-confirmed ready product versions,
-# and local release artifacts without following symlinks, excluding temporary
-# uploads (.upload-*, .incoming-*), locks, and in-progress staging.
-software_root="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/host-software"}}{{.Source}}{{end}}{{end}}' "$api")"
-if [[ -n "$software_root" ]];then
- meta_ready="$(mktemp)"
- meta_importing="$(mktemp)"
- meta_release="$(mktemp)"
- write_content_metadata hiops "$meta_ready" "$meta_importing" "$meta_release"
- python3 - "$software_root" "$staging/software.tar" "$meta_ready" "$meta_importing" "$meta_release" "$root/scripts/restore-host-content" <<'PY'
-import pathlib, runpy, sys
-software_root, archive_path, ready_file, importing_file, release_file, helper = sys.argv[1:7]
-mod = runpy.run_path(helper)
-ready, importing, releases = mod['parse_version_manifest_json'](
-    pathlib.Path(ready_file).read_text(encoding='utf-8'),
-    pathlib.Path(importing_file).read_text(encoding='utf-8'),
-    pathlib.Path(release_file).read_text(encoding='utf-8'),
-)
-mod['backup_software_content'](
-    software_root,
-    archive_path,
-    version_artifacts=ready,
-    importing_versions=importing,
-    release_artifacts=releases,
-)
-PY
- rm -f -- "$meta_ready" "$meta_importing" "$meta_release"
- meta_ready=""; meta_importing=""; meta_release=""
- backup_items+=(software.tar)
-fi
+# The dump contains ordered manifests and the built-in blocks. Pin and
+# verify every referenced remote version while writers remain stopped.
+"$root/scripts/artifact-transfer" export "$state" > "$staging/artifacts.bin"
+backup_items=(database.dump node.tar artifacts.bin)
 (cd "$staging" && sha256sum "${backup_items[@]}" > SHA256SUMS)
 clean_staging=0
 mv -Tn "$staging" "$dest"

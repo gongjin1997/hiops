@@ -4,7 +4,6 @@ umask 077
 if [[ $# != 3 ]];then echo '用法：HIOPS_PORT=新端口 HIOPS_DB_PORT=新数据库端口 scripts/restore 备份目录 原实例hiops.env 全新状态目录' >&2;exit 2;fi
 : "${HIOPS_PORT:?需指定新端口}" "${HIOPS_DB_PORT:?需指定新的数据库端口}"
 root="$(cd "$(dirname "$0")/.." && pwd)";backup="$(cd "$1" && pwd)";keys="$(realpath "$2")";dest="$(realpath -m "$3")"
-source "$root/scripts/content-queries.sh"
 stamp="$(printf '%s' "$dest" | sha256sum | cut -c1-12)";db="hiops-db-$stamp"
 signature="$(python3 - "$backup/SHA256SUMS" "$keys" "$HIOPS_PORT" "$HIOPS_DB_PORT" <<'PY'
 import hashlib, pathlib, sys
@@ -23,12 +22,7 @@ same_restore(){
  return 1
 }
 prepared=""
-meta_ready=""
-meta_importing=""
-meta_release=""
-rewrite_sql=""
 cleanup(){
- rm -f -- "${meta_ready:-}" "${meta_importing:-}" "${meta_release:-}" "${rewrite_sql:-}"
  if [[ -n "$prepared" ]];then rm -rf -- "$prepared";fi
 }
 trap 'cleanup' EXIT
@@ -49,13 +43,12 @@ fi
 python3 - "$backup" "$keys" "$work" "$resume" "$root/scripts/restore-host-content" <<'PY'
 import hashlib, os, pathlib, re, secrets, socket, sys
 src,keys,dest=map(pathlib.Path,sys.argv[1:4])
-files={'database.dump','node.tar'}
+files={'database.dump','node.tar','artifacts.bin'}
 manifest={}
 for line in (src/'SHA256SUMS').read_text().splitlines():
- match=re.fullmatch(r'([0-9a-f]{64})  (database\.dump|node\.tar|software\.tar)',line)
+ match=re.fullmatch(r'([0-9a-f]{64})  (database\.dump|node\.tar|artifacts\.bin)',line)
  if not match or match[2] in manifest: raise SystemExit('备份校验清单无效')
  manifest[match[2]]=match[1]
-if 'software.tar' in manifest:files.add('software.tar')
 if set(manifest)!=files: raise SystemExit('备份文件不完整')
 for name in files:
  h=hashlib.sha256()
@@ -78,7 +71,6 @@ if 'HIOPS_CREDENTIAL_KEY' in v:
 import runpy
 restore=runpy.run_path(sys.argv[5])
 restore['node_content'](src/'node.tar',dest/'node')
-if 'software.tar' in files:restore['environment_packages'](src/'software.tar',dest/'software-packages')
 PY
 if [[ "$resume" == 0 ]];then
  printf '%s\n' "$signature" > "$prepared/.restore-pending"
@@ -89,7 +81,7 @@ fi
 exec 8>"$dest/restore.lock"
 if ! flock -n 8;then echo '该实例正在恢复' >&2;exit 1;fi
 same_restore || { echo '恢复状态已变化' >&2;exit 1; }
-export HIOPS_STATE_DIR="$dest" HIOPS_SOFTWARE_PACKAGE_ROOT="$dest/software-packages";"$root/scripts/local" database >/dev/null
+export HIOPS_STATE_DIR="$dest";"$root/scripts/local" database >/dev/null
 sql(){ docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d "$1" -c "$2"; }
 # PostgreSQL 16 releases DDL locks after each archive item. Only the completed
 # database takes the service name, in one transaction after credential cleanup.
@@ -112,64 +104,8 @@ if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts W
       result_reason=CASE WHEN status='leased' THEN 'action-unconfirmed' END,
       finished_at=clock_timestamp(), lease_hash=NULL, lease_until=NULL
   WHERE installed_task_id IS NOT NULL AND status IN ('queued','leased')"
- # Verify and stage ready product version artifacts and local release artifacts
- # against the candidate DB before promoting the database to hiops.
- meta_ready="$(mktemp)"
- meta_importing="$(mktemp)"
- meta_release="$(mktemp)"
- rewrite_sql="$(mktemp)"
- write_content_metadata hiops_restore_candidate "$meta_ready" "$meta_importing" "$meta_release"
- software_archive=""
- if grep -Eq '^[0-9a-f]{64}  software\.tar$' "$backup/SHA256SUMS";then
-  software_archive="$backup/software.tar"
- fi
- if ! python3 - "$meta_ready" "$meta_importing" "$meta_release" "$rewrite_sql" "$root/scripts/restore-host-content" <<'PY'
-import pathlib, runpy, sys
-ready_file, importing_file, release_file, rewrite_file, helper = sys.argv[1:6]
-mod = runpy.run_path(helper)
-_, _, releases = mod['parse_version_manifest_json'](
-    pathlib.Path(ready_file).read_text(encoding='utf-8'),
-    pathlib.Path(importing_file).read_text(encoding='utf-8'),
-    pathlib.Path(release_file).read_text(encoding='utf-8'),
-)
-sql_text = mod['build_release_location_rewrite_sql'](releases, target_root='/host-software')
-pathlib.Path(rewrite_file).write_text(sql_text, encoding='utf-8')
-PY
- then
-  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
-  exit 1
- fi
- if [[ -s "$rewrite_sql" ]];then
-  if ! docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate < "$rewrite_sql";then
-   docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
-   exit 1
-  fi
- fi
- if ! python3 - "$software_archive" "$dest/software-packages" "$meta_ready" "$meta_importing" "$meta_release" "$resume" "$root/scripts/restore-host-content" <<'PY'
-import pathlib, runpy, sys
-archive_arg, pkg_dir, ready_file, importing_file, release_file, resume_flag, helper = sys.argv[1:8]
-mod = runpy.run_path(helper)
-ready, importing, releases = mod['parse_version_manifest_json'](
-    pathlib.Path(ready_file).read_text(encoding='utf-8'),
-    pathlib.Path(importing_file).read_text(encoding='utf-8'),
-    pathlib.Path(release_file).read_text(encoding='utf-8'),
-)
-archive = pathlib.Path(archive_arg) if archive_arg else None
-mod['db_verified_software_content'](
-    archive,
-    pkg_dir,
-    version_artifacts=ready,
-    importing_versions=importing,
-    release_artifacts=releases,
-    replace_existing=(resume_flag == '1'),
-)
-PY
- then
-  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
-  exit 1
- fi
- rm -f -- "$meta_ready" "$meta_importing" "$meta_release" "$rewrite_sql"
- meta_ready=""; meta_importing=""; meta_release=""; rewrite_sql=""
+ # Restore external blocks locally. No lookup or mutation of the source bucket.
+ "$root/scripts/artifact-transfer" restore "$dest" < "$backup/artifacts.bin"
  sql postgres "BEGIN; ALTER DATABASE hiops RENAME TO hiops_restore_previous; ALTER DATABASE hiops_restore_candidate RENAME TO hiops; INSERT INTO public.hiops_restore_receipts VALUES ('$signature'); COMMIT"
 fi
 if [[ -f "$marker" ]];then mv -- "$marker" "$ready";fi
