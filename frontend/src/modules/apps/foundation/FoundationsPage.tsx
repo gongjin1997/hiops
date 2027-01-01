@@ -279,7 +279,7 @@ function Foundations({ env }: { env: string }) {
     {
       key: 'software',
       title: T.plans,
-      width: 139,
+      width: 130,
       maxWidth: 270,
       render: (_, r) => r.software + ' ' + r.version,
     },
@@ -288,7 +288,7 @@ function Foundations({ env }: { env: string }) {
     {
       key: 'status',
       title: T.outcome,
-      width: 103,
+      width: 99,
       render: (_, r) =>
         r.status !== 'succeeded' ? (
           <Status domain="execution" value={r.status} />

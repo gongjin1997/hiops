@@ -84,7 +84,7 @@ function VersionList({ env }: { env: string }) {
     {
       key: 'prod',
       title: V.cols.product,
-      width: 176,
+      width: 140,
       maxWidth: 260,
       render: (_, r) => <ProductName name={r.name} code={r.product} />,
     },
