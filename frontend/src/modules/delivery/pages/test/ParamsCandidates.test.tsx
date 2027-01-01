@@ -915,6 +915,8 @@ describe('工程参数的部署规划与服务候选', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: F.choose }))
     const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText('方案版本')).toBeTruthy()
+    expect(dialog.getByText('7.4.12')).toBeTruthy()
     expect(dialog.getByText(/node-a.*仅限同一主机/)).toBeTruthy()
     expect(dialog.getByText('6379')).toBeTruthy()
     expect(dialog.getByText('127.0.0.1')).toBeTruthy()

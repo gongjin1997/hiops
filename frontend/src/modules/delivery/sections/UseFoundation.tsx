@@ -48,7 +48,7 @@ export function UseFoundation({
     },
   )
   const label = (s: FoundationSuggestion) =>
-    [s.name, s.software + ' ' + s.version, scope(s)].join(msg.common.titleSep)
+    [s.name, s.software, scope(s)].join(msg.common.titleSep)
   return (
     <FormModal
       open
@@ -80,6 +80,7 @@ export function UseFoundation({
             items={[
               { label: T.target, value: [product, scope(selected)].join(msg.common.titleSep) },
               { label: T.source, value: T[selected.source] },
+              { label: T.planVersion, value: selected.version },
               {
                 label: T.node,
                 value: selected.host + (selected.localOnly ? msg.common.titleSep + T.local : ''),

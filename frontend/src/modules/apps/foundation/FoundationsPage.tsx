@@ -78,7 +78,7 @@ function Details({ item, close }: { item: Software | FoundationInstance; close: 
   const instance = 'stackId' in item
   const items = instance
     ? [
-        { label: T.planName, value: item.software + ' ' + item.version },
+        { label: T.plans, value: item.software + ' ' + item.version },
         { label: T.host, value: item.host },
         { label: T.source, value: source(item) },
         { label: T.lastTime, value: <Time value={item.checkedAt} /> },
@@ -262,7 +262,7 @@ function Foundations({ env }: { env: string }) {
     },
     {
       key: 'software',
-      title: T.planName,
+      title: T.plans,
       width: 139,
       maxWidth: 270,
       render: (_, r) => r.software + ' ' + r.version,
