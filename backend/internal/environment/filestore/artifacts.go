@@ -54,6 +54,18 @@ func checkBucket(ctx context.Context, client objectstore.Store) error {
 	return err
 }
 
+func probeFailure(err error) (int, string) {
+	if errors.Is(err, objectstore.ErrCapacity) {
+		return http.StatusInsufficientStorage, objectstore.ErrCapacity.Error()
+	}
+	for _, problem := range []error{objectstore.ErrAccess, objectstore.ErrVersioning, objectstore.ErrConditionUnsupported, objectstore.ErrIntegrity} {
+		if errors.Is(err, problem) {
+			return http.StatusConflict, problem.Error()
+		}
+	}
+	return http.StatusConflict, "对象存储测试失败，请核对端点、桶名和访问权限"
+}
+
 func (a API) selectArtifacts(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor) (any, error) {
 	var in CollectionBindingInput
 	if !httpx.DecodeLimit(w, r, &in, 4096) {
@@ -80,7 +92,7 @@ func (a API) selectArtifacts(w http.ResponseWriter, r *http.Request, tx *sql.Tx,
 		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if err = checkBucket(probeCtx, client); err != nil {
-			return nil, httpx.Reject(409, "制品桶检查未通过，请确认已开启版本控制，账号可写入并读取指定版本")
+			return nil, httpx.Reject(probeFailure(err))
 		}
 	}
 	out := ArtifactStorage{StoreID: id}

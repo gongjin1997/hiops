@@ -42,6 +42,7 @@ type Request = {
   signal: AbortSignal
 }
 type Options = {
+  partError?: number
   permissions?: string[]
   put?: (init: RequestInit) => Response | Promise<Response>
   post?: (index: number) => Response | Promise<Response>
@@ -66,13 +67,14 @@ function mount(opts: Options = {}) {
     const part = uploadResponse(url, init)
     if (part) {
       uploads.push(url)
+      if (opts.partError && url.includes('/parts/'))
+        return error(opts.partError, 'private-storage-details')
       return part
     }
     calls.push(init.method + ' ' + url)
     if (url === '/api/v1/environments/other/artifacts' && init.method === 'GET') return list([])
     if (init.method === 'POST' && url.endsWith('/archive') && opts.put) return opts.put(init)
-    if (url !== path)
-      throw new Error('unexpected URL')
+    if (url !== path) throw new Error('unexpected URL')
     if (init.method === 'GET')
       return opts.get ? opts.get(++gets) : list(posts.length ? [artifact] : [])
     if (init.method !== 'POST') throw new Error('unexpected write')
@@ -309,6 +311,15 @@ it('同名同版本且长度一致但摘要不同，保留文件供更正，不�
   expect(uploads).toEqual([])
   expect(posts).toEqual([])
   expect(drawer().getByRole('button', { name: '重试 demo.bin' })).toBeTruthy()
+})
+
+it('存储空间不足时说明可续传，不盲目重发也不登记软件包', async () => {
+  const { posts, uploads } = mount({ partError: 507 })
+  await start()
+  await screen.findByText(/对象存储可用空间不足/)
+  expect(screen.queryByText('private-storage-details')).toBeNull()
+  expect(uploads).toHaveLength(2)
+  expect(posts).toHaveLength(0)
 })
 
 it('提交结果未知时，核对同名版本的文件和摘要后只读复用', async () => {

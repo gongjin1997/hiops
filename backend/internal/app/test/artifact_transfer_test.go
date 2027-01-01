@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/artifact"
 	"hiops/internal/environment/filestore"
+	"hiops/internal/objectstore"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
@@ -89,5 +90,40 @@ func TestArtifactStorageHTTPPostgres(t *testing.T) {
 	w := request(http.MethodGet, file, nil, 206, map[string]string{"Range": "bytes=3-8"})
 	if w.Header().Get("ETag") != `"`+hash+`"` || !bytes.Equal(data[3:9], w.Body.Bytes()) {
 		t.Fatal("range mismatch")
+	}
+}
+
+func TestArtifactStorageFullPostgres(t *testing.T) {
+	t.Cleanup(func() { outbound.SetDefaultCache(nil); outbound.SetPlatformRegisteredProvider(nil) })
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Query().Has("versioning") {
+			fmt.Fprint(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+			return
+		}
+		w.WriteHeader(http.StatusInsufficientStorage)
+		fmt.Fprint(w, "<Error><Code>XMinioStorageFull</Code><Message>private-storage-details</Message></Error>")
+	}))
+	defer endpoint.Close()
+	_, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const stores = testNativeAPI + "/system/integrations/object-stores"
+	form := fileStoreForm(endpoint.URL, "full-bucket", "sample", "sample")
+	form["envId"], form["forArtifacts"] = "", true
+	var bucket filestore.FileStoreEntry
+	identityRequest(t, h, "POST", stores, form, admin, 201, &bucket)
+	var result filestore.FileStoreTestResult
+	identityRequest(t, h, "POST", stores+"/"+bucket.ID+"/test", map[string]int64{"revision": bucket.Revision}, admin, 200, &result)
+	if result.Passed || result.Message != objectstore.ErrCapacity.Error() {
+		t.Fatal(result)
+	}
+	body := map[string]any{"storeId": bucket.ID, "storeRevision": bucket.Revision, "revision": 1}
+	w := identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/artifact-storage", body, admin, 507, nil)
+	if !bytes.Contains(w.Body.Bytes(), []byte("STORAGE_FULL")) || bytes.Contains(w.Body.Bytes(), []byte("private-storage-details")) {
+		t.Fatal(w.Body.String())
+	}
+	var list filestore.FileStoreList
+	identityRequest(t, h, "GET", stores, nil, admin, 200, &list)
+	if list.Artifacts.StoreID != "" || list.Artifacts.Revision != 1 {
+		t.Fatal("failed test changed storage binding")
 	}
 }

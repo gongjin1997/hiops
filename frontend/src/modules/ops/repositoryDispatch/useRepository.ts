@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { DistributionFile, FileDispatchRequest } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { uploadFile, type Progress } from '@/lib/transfer/upload'
+import { transferFailure, uploadFile, type Progress } from '@/lib/transfer/upload'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { submitJob, type JobIntent } from '../api'
@@ -106,7 +106,7 @@ export function useRepository(env: string, scope?: string) {
           ? L.denied
           : op.signal.aborted
             ? L.paused
-            : L.transferFailed
+            : transferFailure(error, L.transferFailed)
       if (current()) setIssues({ form: message })
       throw new Error(message)
     } finally {

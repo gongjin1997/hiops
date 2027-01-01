@@ -5,6 +5,7 @@ import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DeliveryFileEntry } from '@/api/schema'
+import transfer from '@/lib/transfer/messages.json'
 import L from '../messages.json'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -87,7 +88,10 @@ function mount(
     if (call.path === target('b') + '/uploads')
       return Response.json({ id: 'u', ready: false, receivedBytes: '0', chunkBytes: 4194304 })
     if (call.path.startsWith(target('b') + '/uploads/u/parts/0/'))
-      return Response.json({ id: 'u', ready: true, receivedBytes: '3', chunkBytes: 4194304 })
+      return (
+        respond?.(call) ??
+        Response.json({ id: 'u', ready: true, receivedBytes: '3', chunkBytes: 4194304 })
+      )
     const custom = respond?.(call)
     if (custom) return custom
     if (u.pathname === '/api/v1/me/navigation') return Response.json(nav(call.env!))
@@ -232,6 +236,14 @@ it.each(['撤权', '换人'])('等待确认期间%s不得复用旧确认', async
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes()).toEqual([])
 })
+it('桶空间不足时保留本地文件并提示续传，不提交新版本', async () => {
+  mount((c) => (c.path.includes('/parts/') ? fail(507) : undefined))
+  fireEvent.click(await replace())
+  await screen.findByText(transfer.capacity)
+  expect(screen.getByText('picked.dat')).toBeTruthy()
+  expect(writes()).toHaveLength(2)
+})
+
 it.each([412, 428])('替换遇到 %i 保留原文件，仅查看差异不重发', async (status) => {
   const newer = file('app.txt', 'b')
   mount((c) =>

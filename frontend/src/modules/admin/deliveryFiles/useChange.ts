@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { uploadFile, type Progress } from '@/lib/transfer/upload'
+import { transferFailure, uploadFile, type Progress } from '@/lib/transfer/upload'
+import transfer from '@/lib/transfer/messages.json'
 import { enc } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
@@ -149,7 +150,7 @@ export function useChange(
       if (!valid()) return
       const status = isApiError(e) ? e.status : undefined
       if (uploading && ![401, 403, 404].includes(status ?? 0)) {
-        setError(status === 503 ? L.storage : L.interrupted)
+        setError(transferFailure(e))
         return
       }
       if (
@@ -184,7 +185,7 @@ export function useChange(
     pause: () => {
       if (progress) {
         operation.current?.abort()
-        setError(L.interrupted)
+        setError(transfer.interrupted)
       }
     },
     dirty,

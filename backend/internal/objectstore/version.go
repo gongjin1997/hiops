@@ -25,6 +25,9 @@ func (s Store) RequireVersioning(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if denied(resp) {
+		return ErrAccess
+	}
 	var cfg struct{ Status string }
 	if resp.StatusCode != http.StatusOK || xml.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&cfg) != nil || cfg.Status != "Enabled" {
 		return ErrVersioning
@@ -61,6 +64,9 @@ func (s Store) PutBlock(ctx context.Context, key string, data []byte) (string, e
 			return "", err
 		}
 		head.Body.Close()
+		if denied(head) {
+			return "", ErrAccess
+		}
 		if head.StatusCode != http.StatusOK {
 			return "", ErrNotFound
 		}
@@ -73,10 +79,7 @@ func (s Store) PutBlock(ctx context.Context, key string, data []byte) (string, e
 		}
 		return version, nil
 	default:
-		if conditionUnsupported(resp) {
-			return "", ErrConditionUnsupported
-		}
-		return "", errors.New("对象存储未确认制品写入")
+		return "", writeError(resp)
 	}
 }
 
@@ -91,6 +94,9 @@ func (s Store) ReadBlock(ctx context.Context, key, version string, size int, dig
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if denied(resp) {
+		return nil, ErrAccess
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}

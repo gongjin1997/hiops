@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/artifact"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -230,6 +231,10 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())
+			return
+		}
+		if errors.Is(err, artifact.ErrStorage) {
+			artifact.RespondError(w, err)
 			return
 		}
 		if errors.Is(err, store.ErrWriteCount) || errors.Is(err, errRegistrationDenied) {

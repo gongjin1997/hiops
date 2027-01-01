@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
+	"hiops/internal/objectstore"
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
@@ -599,6 +600,10 @@ func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.
 	}
 	httpx.StreamBody(w, r)
 	if err = transfer.Send(r.Context(), s.DB, r.Body); err != nil {
+		if errors.Is(err, objectstore.ErrCapacity) {
+			artifact.RespondError(w, err)
+			return
+		}
 		if errors.Is(err, collect.ErrStreamStore) {
 			httpx.Fail(w, 503, "文件暂未存入，请重试")
 			return

@@ -120,7 +120,7 @@ def bind(client, directory):
     if active["storeId"]:
         result = client.call("POST", STORES + "/" + match["id"] + "/test", {"revision": match["revision"]})
         if not result["passed"]:
-            raise ValueError("制品桶读写测试失败，请在系统对象存储页核对访问凭据")
+            raise ValueError(result.get("message") or "制品桶读写测试失败，请在系统对象存储页核对访问凭据")
     else:
         client.call("PUT", "/system/integrations/artifact-storage", {
             "revision": active["revision"], "storeId": match["id"], "storeRevision": match["revision"],

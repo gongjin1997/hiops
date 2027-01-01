@@ -77,7 +77,7 @@ func (t *Transfer) Send(ctx context.Context, db *sql.DB, src io.Reader) error {
 		}
 		err = t.loc.remote.Create(ctx, t.loc.part(index), bytes.NewReader(data), int64(len(data)))
 		if err != nil && !errors.Is(err, objectstore.ErrExists) {
-			return nil, ErrStreamStore
+			return nil, errors.Join(ErrStreamStore, err)
 		}
 		return t.loc.readPart(ctx, index)
 	})

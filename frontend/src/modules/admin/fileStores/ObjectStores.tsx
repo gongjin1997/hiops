@@ -38,10 +38,10 @@ export function ObjectStores() {
     })
   }
   const test = useAction(testStore, {
-    onSuccess: ({ passed }, store) =>
+    onSuccess: ({ passed, message }, store) =>
       void (passed
         ? toast.success(L.passed + store.name)
-        : toast.error(store.envId ? L.failed + store.name : L.artifactFailed)),
+        : toast.error(message || (store.envId ? L.failed + store.name : L.artifactFailed))),
   })
   const remove = useAction(removeStore, { invalidate: [storeKeys.list], success: C.deleted })
   const askRemove = (store: FileStoreEntry) =>

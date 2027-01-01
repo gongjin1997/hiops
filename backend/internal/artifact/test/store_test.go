@@ -20,6 +20,7 @@ import (
 	"hiops/internal/artifact"
 	"hiops/internal/environment/filestore"
 	"hiops/internal/keyring"
+	"hiops/internal/objectstore"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
@@ -275,5 +276,13 @@ func TestTextWhitespaceAcrossPartsPostgres(t *testing.T) {
 		if err != nil || f.UTF8Text != tc.valid || f.Nonblank != tc.nonblank {
 			t.Fatalf("nonblank=%v, utf8=%v: %v", f.Nonblank, f.UTF8Text, err)
 		}
+	}
+}
+
+func TestStorageFullResponse(t *testing.T) {
+	w := httptest.NewRecorder()
+	artifact.RespondError(w, errors.Join(artifact.ErrStorage, objectstore.ErrCapacity, errors.New("never-echo")))
+	if w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "STORAGE_FULL") || !strings.Contains(w.Body.String(), objectstore.ErrCapacity.Error()) || strings.Contains(w.Body.String(), "never-echo") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

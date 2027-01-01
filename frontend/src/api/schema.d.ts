@@ -1694,6 +1694,7 @@ export interface FileStoreSummary {
 }
 
 export interface FileStoreTestResult {
+  message?: string;
   passed: boolean;
   revision: number;
 }

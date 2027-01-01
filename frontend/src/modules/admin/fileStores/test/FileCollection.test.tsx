@@ -147,6 +147,13 @@ it('测试连接说清通过还是失败；正在用的存储删不掉，写明�
   await screen.findByText('归档存储')
   await more(C.test)
   await screen.findByText(L.failed + '归档存储')
+  page.answer(`POST ${STORES}/s1/test`, {
+    revision: 3,
+    passed: false,
+    message: '对象存储可用空间不足',
+  })
+  await more(C.test)
+  await screen.findByText('对象存储可用空间不足')
   page.answer(`POST ${STORES}/s1/test`, { revision: 3, passed: true })
   await more(C.test)
   await screen.findByText(L.passed + '归档存储')

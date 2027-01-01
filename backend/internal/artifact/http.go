@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
+	"hiops/internal/objectstore"
 )
 
 type StartUpload struct {
@@ -110,6 +111,8 @@ func progress(w http.ResponseWriter, u Upload, err error) {
 
 func RespondError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, objectstore.ErrCapacity):
+		httpx.Fail(w, http.StatusInsufficientStorage, objectstore.ErrCapacity.Error())
 	case errors.Is(err, ErrStorage):
 		httpx.Fail(w, 503, ErrStorage.Error())
 	case errors.Is(err, ErrInvalid):

@@ -45,8 +45,9 @@ type FileStoreRevision struct {
 	Revision int64 `json:"revision" label:"对象存储修订号" required:"true"`
 }
 type FileStoreTestResult struct {
-	Revision int64 `json:"revision" required:"true"`
-	Passed   bool  `json:"passed" required:"true"`
+	Revision int64  `json:"revision" required:"true"`
+	Passed   bool   `json:"passed" required:"true"`
+	Message  string `json:"message,omitempty" label:"检查失败的处理建议"`
 }
 type FileStoreDeletion struct {
 	ID string `json:"id" required:"true"`
@@ -333,16 +334,18 @@ func (a API) probe(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor htt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	passed, outcome := true, "success"
+	outcome := "success"
 	if s.Env == "" {
 		err = checkBucket(ctx, client)
 	} else {
 		err = client.Probe(ctx)
 	}
+	result := FileStoreTestResult{Revision: s.Revision, Passed: err == nil}
 	if err != nil {
-		passed, outcome = false, "failure"
+		outcome = "failure"
+		_, result.Message = probeFailure(err)
 	}
-	return FileStoreTestResult{s.Revision, passed}, record(r.Context(), tx, actor, "test", s.FileStoreEntry, outcome)
+	return result, record(r.Context(), tx, actor, "test", s.FileStoreEntry, outcome)
 }
 
 // expected reads the revision that the caller saw.

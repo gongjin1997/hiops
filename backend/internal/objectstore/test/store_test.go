@@ -226,3 +226,29 @@ func TestStoreMustBeComplete(t *testing.T) {
 		t.Error("requests:", srv.calls)
 	}
 }
+
+func TestStorageWriteFailures(t *testing.T) {
+	srv, client := start(t)
+	for _, test := range []struct {
+		status int
+		body   string
+		want   error
+	}{
+		{507, "do-not-show", objectstore.ErrCapacity},
+		{400, "<Error><Code>XMinioStorageFull</Code><Message>do-not-show</Message></Error>", objectstore.ErrCapacity},
+		{403, `{"Code":"XMinioAdminBucketQuotaExceeded","Message":"do-not-show"}`, objectstore.ErrCapacity},
+		{403, "do-not-show", objectstore.ErrAccess},
+	} {
+		srv.reply = func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(test.status)
+			io.WriteString(w, test.body)
+			return true
+		}
+		_, put := client.PutBlock(t.Context(), "part", []byte("x"))
+		for _, got := range []error{put, client.Create(t.Context(), "part", strings.NewReader("x"), 1)} {
+			if got != test.want {
+				t.Fatalf("status=%d got=%v want=%v", test.status, got, test.want)
+			}
+		}
+	}
+}

@@ -5,7 +5,7 @@ import { FileUpload, type UploadItem, type UploadRequest } from '@/domain/FileUp
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import type { CatalogArtifact as SoftwareArtifact } from '@/api/schema'
-import { hashFile, uploadFile } from '@/lib/transfer/upload'
+import { hashFile, transferFailure, uploadFile } from '@/lib/transfer/upload'
 import { checkSignal } from '@/lib/transfer/worker'
 import transfer from '@/lib/transfer/messages.json'
 import { belongsToEnv, envApi } from '@/lib/env'
@@ -159,10 +159,7 @@ export function PackageUploadDrawer({
       } catch (error) {
         checkSignal(signal)
         if (isApiError(error) && error.status > 0 && error.status < 500) throw error
-        return failed(
-          error,
-          error instanceof ApiError && error.status === 503 ? t.storage : t.interrupted,
-        )
+        return failed(error, transferFailure(error))
       } finally {
         if (!signal.aborted) setChecking(undefined)
       }

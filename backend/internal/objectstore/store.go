@@ -19,6 +19,8 @@ import (
 )
 
 var (
+	ErrCapacity             = errors.New("对象存储可用空间不足或已达桶配额，请释放空间或扩容后重试")
+	ErrAccess               = errors.New("对象存储拒绝访问，请核对凭据和桶权限")
 	ErrConfiguration        = errors.New("对象存储配置缺失或无效")
 	ErrNotFound             = errors.New("对象不存在")
 	ErrExists               = errors.New("同名对象已存在")
@@ -56,6 +58,9 @@ func (s Store) Probe(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if denied(resp) {
+		return ErrAccess
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return errors.New("对象存储连接测试失败（HTTP " + http.StatusText(resp.StatusCode) + "）")
@@ -73,6 +78,9 @@ func (s Store) Open(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		return resp.Body, resp.ContentLength, nil
 	}
 	resp.Body.Close()
+	if denied(resp) {
+		return nil, 0, ErrAccess
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, 0, ErrNotFound
 	}
@@ -112,25 +120,45 @@ func (s Store) Create(ctx context.Context, key string, body io.Reader, size int6
 		return nil
 	case resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusConflict:
 		return ErrExists
-	case conditionUnsupported(resp):
-		return ErrConditionUnsupported
+	default:
+		return writeError(resp)
 	}
-	return errors.New("对象存储未确认写入")
 }
 
-func conditionUnsupported(resp *http.Response) bool {
-	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotImplemented {
-		return false
+func denied(resp *http.Response) bool {
+	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
+// Only translate known storage errors. Error bodies may contain request
+// details, paths and credentials and must never reach a caller.
+func writeError(resp *http.Response) error {
+	if resp.StatusCode == http.StatusInsufficientStorage {
+		return ErrCapacity
 	}
 	var reply struct{ Code string }
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
-	if err != nil {
-		return false
+	if err == nil {
+		if xml.Unmarshal(body, &reply) != nil && json.Unmarshal(body, &reply) != nil {
+			if resp.StatusCode == http.StatusNotImplemented && len(bytes.TrimSpace(body)) == 0 {
+				return ErrConditionUnsupported
+			}
+		} else {
+			switch reply.Code {
+			case "XMinioStorageFull", "XMinioAdminBucketQuotaExceeded", "QuotaExceeded":
+				return ErrCapacity
+			case "NotImplemented", "UnsupportedHeader", "NotSupported":
+				if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotImplemented {
+					return ErrConditionUnsupported
+				}
+			case "AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId":
+				return ErrAccess
+			}
+		}
 	}
-	if xml.Unmarshal(body, &reply) != nil && json.Unmarshal(body, &reply) != nil {
-		return resp.StatusCode == http.StatusNotImplemented && len(bytes.TrimSpace(body)) == 0
+	if denied(resp) {
+		return ErrAccess
 	}
-	return reply.Code == "NotImplemented" || reply.Code == "UnsupportedHeader" || reply.Code == "NotSupported"
+	return errors.New("对象存储未确认写入")
 }
 
 // Delete removes one object. A missing object counts as removed.

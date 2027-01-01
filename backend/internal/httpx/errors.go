@@ -37,6 +37,7 @@ const (
 	ErrCodeInternal             = "INTERNAL_ERROR"
 	ErrCodeBadGateway           = "BAD_GATEWAY"
 	ErrCodeServiceUnavailable   = "SERVICE_UNAVAILABLE"
+	ErrCodeStorageFull          = "STORAGE_FULL"
 )
 
 // ErrorBody is the structured error object required by 方案 3.4:
@@ -233,6 +234,8 @@ func DefaultErrorCode(status int) string {
 		return ErrCodeBadGateway
 	case http.StatusServiceUnavailable:
 		return ErrCodeServiceUnavailable
+	case http.StatusInsufficientStorage:
+		return ErrCodeStorageFull
 	default:
 		if status >= 400 && status < 500 {
 			return ErrCodeBadRequest

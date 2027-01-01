@@ -9,6 +9,14 @@ export type Progress =
   { phase: 'digest'; percent: number } | { phase: 'upload'; percent: number; bytes: number }
 export type Report = (progress: Progress) => void
 
+export function transferFailure(error: unknown, fallback = t.interrupted): string {
+  if (isApiError(error)) {
+    if (error.status === 507) return t.capacity
+    if (error.status === 503) return t.storage
+  }
+  return fallback
+}
+
 const chunkBytes = 4 * 1024 * 1024
 
 export async function hashFile(
