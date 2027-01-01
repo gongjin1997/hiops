@@ -121,6 +121,20 @@ class InstallerTest(unittest.TestCase):
             self.install()
         self.assertFalse(self.dest.exists())
 
+    def test_official_binary_must_be_a_single_regular_file_at_the_expected_path(self):
+        unpack = self.ns["unpack"]
+        path = Path("bin/server")
+        out = self.root / "program"
+        unpack([self.package], out, path)
+        self.assertEqual((out / path).read_bytes(), b"example")
+        with self.assertRaisesRegex(SystemExit, "一个完整"):
+            unpack([self.package, self.package], self.root / "two", path)
+        with self.assertRaisesRegex(SystemExit, "未找到指定程序"):
+            unpack([self.package], self.root / "wrong", Path("other"))
+        self.media("bin/server", kind=tarfile.SYMTYPE)
+        with self.assertRaisesRegex(SystemExit, "链接"):
+            unpack([self.package], self.root / "linked", path)
+
 
 if __name__ == "__main__":
     unittest.main()

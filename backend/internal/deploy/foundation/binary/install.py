@@ -27,20 +27,28 @@ def verify_media():
     return source, files
 
 
-def unpack(files, dest):
+def unpack(files, dest, member=None):
     # Only regular files in a newly created directory. No archive path may
     # replace another dependency, traverse a link or escape the installation.
     dest.mkdir(mode=0o700)
     for package in files:
-        require(package.name.endswith(".tar.gz"), "请用 scripts/artifacts pack 准备程序和离线依赖")
+        if member is None:
+            require(package.name.endswith(".tar.gz"), "请用 scripts/artifacts pack 准备程序和离线依赖")
+        else:
+            require(len(files) == 1 and package.name.endswith((".tgz", ".tar.gz")),
+                    "此方案只需要一个完整的官方程序包")
         with tarfile.open(str(package), "r|gz") as tar:
             for entry in tar:
                 path = PurePosixPath(entry.name)
                 require(path.parts and not path.is_absolute() and ".." not in path.parts
                         and "\\" not in entry.name and entry.name.isprintable(),
                         "离线包中的路径不符合要求")
+                # Some official archives also ship symlinks and auxiliary
+                # commands. Extract only the exact regular file requested.
+                if member is not None and path != member:
+                    continue
                 target = dest.joinpath(*path.parts)
-                if entry.isdir():
+                if entry.isdir() and member is None:
                     target.mkdir(mode=0o700, parents=True, exist_ok=True)
                     continue
                 require(entry.isreg() and entry.size >= 0, "离线包不能含链接或特殊文件")
@@ -50,6 +58,8 @@ def unpack(files, dest):
                     shutil.copyfileobj(src, out, 1024 * 1024)
                     require(out.tell() == entry.size, "离线包截断")
                 target.chmod(0o700 if entry.mode & 0o111 else 0o600)
+    if member is not None:
+        require((dest / member).is_file(), "官方安装包中未找到指定程序，请核对版本")
 
 
 def available(port):
@@ -95,9 +105,9 @@ def user_unit(stage, settings, command, environment, signal="SIGTERM"):
               "RestartSec=5", "TimeoutStopSec=180", "[Install]", "WantedBy=default.target", sep="\n", file=f)
 
 
-def install(root, settings, initialize, start):
+def install(root, settings, initialize, start, member=None):
     try:
-        install_locked(root, settings, initialize, start)
+        install_locked(root, settings, initialize, start, member)
     except (EOFError, tarfile.TarError):
         sys.exit("安装包损坏，请检查 tar.gz 内容")
     except BlockingIOError:
@@ -108,7 +118,7 @@ def install(root, settings, initialize, start):
         sys.exit("安装文件不可用，请检查目录权限、磁盘空间和介质内容：" + type(error).__name__)
 
 
-def install_locked(root, settings, initialize, start):
+def install_locked(root, settings, initialize, start, member):
     os.umask(0o077)
     source, files = verify_media()
     identity = dict(settings, instance=os.environ["INSTANCE_ID"], media=source.name)
@@ -140,7 +150,7 @@ def install_locked(root, settings, initialize, start):
             with tempfile.TemporaryDirectory(dir=str(root), prefix=".prepare-") as temp:
                 stage = Path(temp) / "instance"
                 stage.mkdir(mode=0o700)
-                unpack(files, stage / "program")
+                unpack(files, stage / "program", member)
                 initialize(stage, runtime, settings)
                 stage.rename(runtime)
         owned(runtime, directory=True)

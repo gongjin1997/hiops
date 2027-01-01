@@ -11,7 +11,7 @@ import (
 	"hiops/internal/ops"
 )
 
-//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py redis/LICENSE redis/redis.conf
+//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py clickhouse/*.py redis/LICENSE redis/redis.conf
 var programs embed.FS
 
 func script(path string) string {
@@ -85,12 +85,21 @@ func sqlPreset(name, version, key string) preset {
 		fields: map[string]string{prefix + "_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,31}`}, defaults: map[string]string{prefix + "_USER": "hiops"}})
 }
 
+func clickHousePreset() preset {
+	return offlinePreset(localService{
+		code: "clickhouse-local-26.8", key: "ch268", name: "ClickHouse 单机", version: "26.8.83.3",
+		description: "新装只需官方 clickhouse-common-static 26.8.83.3 TGZ 文件。接入已有 26.8 实例时准备客户端与本机连接配置。用原生 TCP 端口登录并检查版本。",
+		engine:      "clickhouse", prefix: "CLICKHOUSE", port: "9000",
+		client: script("clickhouse/client.py"), install: script("clickhouse/install.py"), check: script("clickhouse/check.py"),
+		fields: map[string]string{"CLICKHOUSE_USER": `[a-zA-Z_][a-zA-Z0-9_]{0,62}`}, defaults: map[string]string{"CLICKHOUSE_USER": "hiops"}})
+}
+
 func describePreset(p *contract.TemplateParam) {
 	switch {
 	case p.Key == "SERVICE_DIR":
 		p.Label = "实例目录"
 		p.Description = "新装时填尚不存在的绝对路径，留空使用执行账号家目录下的独立目录。接入外部安装的服务请留空。"
-	case p.Key == "MYSQL_USER" || p.Key == "MARIADB_USER":
+	case p.Key == "MYSQL_USER" || p.Key == "MARIADB_USER" || p.Key == "CLICKHOUSE_USER":
 		p.Label = "数据库账号"
 		p.Description = "新装时创建管理员。接入已有服务时填写检查账号，口令保留在节点。"
 	case p.Key == "PG_USER":

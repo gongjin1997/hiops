@@ -24,8 +24,16 @@ type preset struct {
 
 const servicePort = `(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])`
 
-func presets() []preset {
-	return []preset{{
+// Assemble immutable source snapshots once. Reading a catalog never needs
+// to concatenate the runtime and the engine's scripts again.
+var builtins = []preset{
+	redisContainerPreset(), postgresPreset(), redisBinaryPreset(), rabbitPreset(),
+	sqlPreset("MySQL", "8.4.13", "mysql84"), sqlPreset("MariaDB", "11.8.9", "maria118"),
+	clickHousePreset(),
+}
+
+func redisContainerPreset() preset {
+	return preset{
 		FoundationPreset: FoundationPreset{Code: "redis-local-7.4", Name: "Redis 容器单机", Version: "7.4.12",
 			Description: "open-hand/middleware 单机配置。Linux 与 Python 3。安装另需本机 Docker、对应执行权限和可用的固定镜像。仅回环访问，独立持久卷，无认证，供同机演练。可接入已有 Redis 7.4 单机。",
 			Outputs:     []string{"REDIS_HOST", "REDIS_PORT"}, LocalOnly: true},
@@ -35,13 +43,15 @@ func presets() []preset {
 			ParamRules: map[string]string{"REDIS_HOST": `127\.0\.0\.1`, "REDIS_PORT": servicePort}},
 		sources:  map[string]string{"hiops.redis74.install": strings.NewReplacer("@REDIS_LICENSE@", script("redis/LICENSE"), "@REDIS_CONFIG@", strings.TrimSpace(script("redis/redis.conf"))).Replace(script("redis/install.py")), "hiops.redis74.check": script("redis/probe.py") + "\n" + script("redis/check.py")},
 		defaults: map[string]string{"REDIS_PORT": "6379", "REDIS_HOST": "127.0.0.1"},
-	}, postgresPreset(), redisBinaryPreset(), rabbitPreset(), sqlPreset("MySQL", "8.4.13", "mysql84"), sqlPreset("MariaDB", "11.8.9", "maria118")}
+	}
 }
 
 func Presets() []FoundationPreset {
 	var out []FoundationPreset
-	for _, p := range presets() {
-		out = append(out, p.FoundationPreset)
+	for _, p := range builtins {
+		entry := p.FoundationPreset
+		entry.Outputs = slices.Clone(entry.Outputs)
+		out = append(out, entry)
 	}
 	return out
 }
@@ -54,7 +64,7 @@ type PresetFiles struct {
 }
 
 func (files *PresetFiles) StagePreset(ctx context.Context, code string) error {
-	for _, p := range presets() {
+	for _, p := range builtins {
 		if p.Code != code {
 			continue
 		}
@@ -90,6 +100,7 @@ func (files *PresetFiles) ensureScript(ctx context.Context, tx *sql.Tx, env, act
 		if !f.Nonblank || f.SHA256 != agentproto.ScriptContentDigest(source) {
 			return ops.ScriptSummary{}, artifact.ErrIntegrity
 		}
+		in.ParamRules = maps.Clone(in.ParamRules)
 		return ops.CreateScriptTx(ctx, tx, env, actor, files.Store.Key, scriptread.File{ID: f.ID, Digest: f.SHA256, Scope: env, Size: f.Size}, in)
 	}
 	if err != nil {
@@ -113,7 +124,7 @@ func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, ac
 	if s.InstallScriptID != "" || s.CheckScriptID != "" || s.Name != "" || s.Version != "" || s.Description != "" || s.LocalOnly || len(s.Outputs) != 0 || s.CheckRevision != 0 || s.InstallRevision != 0 {
 		return nil, ops.BasicInvalid("启用内置软件只需选择软件与执行账号")
 	}
-	for _, p := range presets() {
+	for _, p := range builtins {
 		if p.Code != s.Preset {
 			continue
 		}
@@ -131,7 +142,7 @@ func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, ac
 		s.Name, s.Version, s.Description, s.LocalOnly, s.Outputs = p.Name, p.Version, p.Description, p.LocalOnly, slices.Clone(p.Outputs)
 		s.InstallScriptID, s.InstallRevision = install.ID, install.Revision
 		s.CheckScriptID, s.CheckRevision = check.ID, check.Revision
-		return p.defaults, nil
+		return maps.Clone(p.defaults), nil
 	}
 	return nil, ops.BasicInvalid("请选择当前支持的内置软件")
 }
