@@ -1,0 +1,11 @@
+[
+  {
+    "name": "注册中心服务发现接口",
+    "kind": "http",
+    "execution": "node",
+    "target": "http://127.0.0.1:${HIOPS_PORT}/service-instances/hiops",
+    "expectedCode": 200,
+    "expectedContent": "[]",
+    "timeoutSeconds": 10
+  }
+]
