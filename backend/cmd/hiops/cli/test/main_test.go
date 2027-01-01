@@ -23,6 +23,7 @@ func writeTempSecret(t *testing.T, name, value string) string {
 }
 
 func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
+	clearHiopsEnv(t)
 	oldMask := syscall.Umask(0077)
 	t.Cleanup(func() { syscall.Umask(oldMask) })
 	dir := t.TempDir()
@@ -46,6 +47,7 @@ func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
 }
 
 func TestStageDirFromYAMLOnlyUsedByDownloadStage(t *testing.T) {
+	clearHiopsEnv(t)
 	stageDir := filepath.Join(t.TempDir(), "yaml-stage")
 	if err := os.Mkdir(stageDir, 0700); err != nil {
 		t.Fatal(err)
@@ -78,6 +80,7 @@ func TestStageDirFromYAMLOnlyUsedByDownloadStage(t *testing.T) {
 }
 
 func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
+	clearHiopsEnv(t)
 	dbFile := writeTempSecret(t, "db.url", "postgres://hiops:super-db-pass@127.0.0.1:5432/hiops?sslmode=disable")
 	credFile := writeTempSecret(t, "cred.key", strings.Repeat("a1", 32))
 	gmFile := writeTempSecret(t, "gm.key", "secret-gm-key-value")
@@ -108,6 +111,7 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 }
 
 func TestAdminConfigCheckFailsWhenRequiredFieldsMissing(t *testing.T) {
+	clearHiopsEnv(t)
 	t.Setenv("HIOPS_DATABASE_URL", "")
 	t.Setenv("HIOPS_DATABASE_URL_FILE", "")
 	t.Setenv("HIOPS_SECURITY_CREDENTIAL_KEY_FILE", "")

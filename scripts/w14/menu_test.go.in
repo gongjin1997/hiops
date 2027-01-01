@@ -51,7 +51,7 @@ func TestW14FreshMenus(t *testing.T) {
 	}
 	pass := "Qa!" + randomW14(t)[:24]
 	member := "Qr!" + randomW14(t)[:24]
-	srv, e := app.New(t.Context(), db, app.Options{AdminPassword: pass, DSN: dsn, SoftwarePackageRoot: t.TempDir(), SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: randomW14(t), VersionSourceDir: t.TempDir()}})
+	srv, e := app.New(t.Context(), db, app.Options{AdminPassword: pass, DSN: dsn, SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: randomW14(t), VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal("W14_APP_INIT")
 	}

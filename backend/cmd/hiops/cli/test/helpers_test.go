@@ -10,7 +10,7 @@ func clearHiopsEnv(t *testing.T) {
 	t.Helper()
 	for _, entry := range os.Environ() {
 		k, _, ok := strings.Cut(entry, "=")
-		if ok && strings.HasPrefix(k, "HIOPS_") && !strings.HasPrefix(k, "HIOPS_TEST_") {
+		if ok && strings.HasPrefix(k, "HIOPS_") {
 			t.Setenv(k, "")
 			_ = os.Unsetenv(k)
 		}

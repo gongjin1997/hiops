@@ -17,11 +17,12 @@ import (
 
 	"hiops/cmd/hiops/cli"
 	"hiops/internal/app"
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
-	"hiops/internal/configcenter"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/keyring"
+	"hiops/internal/testkit"
 )
 
 func isolatedSchemaDSN(t *testing.T) (string, *sql.DB, string) {
@@ -236,18 +237,16 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
  VALUES('main','https://reg.invalid','hiops','','basic',$1,1)`, registry); err != nil {
 		t.Fatal(err)
 	}
-	revision, err := keyring.SealCredential(k1, configcenter.FileSecretOwner("main", "cfg-1"), "secret-app-config=true")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := srv.DB.Exec(`INSERT INTO config_files(environment_id,id,application,file_name,current_version) VALUES('main','cfg-1','default','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.DB.Exec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES('main','cfg-1',1,'cfg-1:v1',$1,'sealed')`, revision); err != nil {
+	testkit.SeedConfigRevision(t, srv.DB, k1, "main", "cfg-1", "cfg-1:v1", 1, "secret-app-config=true")
+	var fileID string
+	if err := srv.DB.QueryRow(`SELECT artifact_id FROM config_file_revisions WHERE file_id='cfg-1' AND revision=1`).Scan(&fileID); err != nil {
 		t.Fatal(err)
 	}
-	// A published revision is read-only for everything except the rotation.
-	if _, err := srv.DB.Exec(`UPDATE config_file_revisions SET contents=$1 WHERE file_id='cfg-1' AND revision=1`, []byte("tampered")); err == nil {
+	// Rotating a file key never modifies its published revision.
+	if _, err := srv.DB.Exec(`UPDATE config_file_revisions SET artifact_id=$1 WHERE file_id='cfg-1' AND revision=1`, fileID); err == nil {
 		t.Fatal("a published revision was changed")
 	}
 	// This row was already rotated when the previous run stopped.
@@ -308,6 +307,13 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	newKey, err := keyring.EncodeSpec("k2", map[string]string{"k2": k2})
 	if err != nil {
 		t.Fatal(err)
+	}
+	reader, err := artifact.Open(t.Context(), srv.DB, newKey, "main", fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := reader.Text(); err != nil || value != "secret-app-config=true" {
+		t.Fatalf("config file did not survive rotation: %v", err)
 	}
 	if err := db.QueryRow(`SELECT sealed_credentials FROM env_registries WHERE environment_id='main'`).Scan(&registry); err != nil {
 		t.Fatal(err)
