@@ -497,8 +497,7 @@ describe('工程参数的部署规划与服务候选', () => {
     })
     const row = (await screen.findByText('api')).closest('tr')!
     const identity = within(row).getAllByRole('cell')[0]!
-    expect(within(identity).getByText('M2')).toBeTruthy()
-    expect(within(identity).getByText(msg.delivery.versions.mode.host)).toBeTruthy()
+    expect(within(identity).getByText(`M2 核心 · ${msg.delivery.versions.mode.host}`)).toBeTruthy()
     expect(parseInt(row.closest('table')!.style.minWidth, 10)).toBeLessThanOrEqual(690)
     expect(screen.getAllByRole('button', { name: P.editBinding })).toHaveLength(1)
     fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))

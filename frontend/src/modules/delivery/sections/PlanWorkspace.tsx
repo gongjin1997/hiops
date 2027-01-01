@@ -4,7 +4,6 @@ import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { useServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { hueOf } from '@/lib/kind'
 import { resourceSummary } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
@@ -27,7 +26,7 @@ import { RegisterConnection } from '@/domain/DatabaseSelect/RegisterConnection'
 import { DatabaseBindings, type DatabaseDraft } from './DatabaseBindings'
 import { BindingHosts } from './BindingHosts'
 import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
-import { projectAllows, planRows, type PlanRow } from '../util'
+import { projectAllows, planRows, tierLabel, type PlanRow } from '../util'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { RedactedParamEntry } from '@/api/schema'
 import { OneLine, PlanPreview } from './PlanPreview'
@@ -385,7 +384,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       optional: true,
       width: TIME_WIDTH,
       render: (_, r) => (
-        <div className="flex flex-col items-start gap-1">
+        <div className="flex flex-col items-start leading-5">
           {r.source || msg.common.empty}
           {r.updatedAt && (
             <Hint>
@@ -566,20 +565,20 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
               width: 148,
               maxWidth: 240,
               render: (_, r) => (
-                <div className="flex min-w-0 flex-col gap-1">
+                <div className="flex min-w-0 flex-col leading-5">
                   <div className="truncate">
                     <OneLine value={r.name} />
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>
-                    <Hint>
-                      {labelOf(
+                  <Hint className="truncate">
+                    {[
+                      tierLabel(r.tier),
+                      labelOf(
                         V.mode,
                         r.targetKind === 'external' ? 'none' : r.targetKind,
                         'delivery.deployMode',
-                      )}
-                    </Hint>
-                  </div>
+                      ),
+                    ].join(msg.common.titleSep)}
+                  </Hint>
                 </div>
               ),
             },
@@ -592,7 +591,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                   case 'database': {
                     const d = databaseByName.get(r.connection ?? '')
                     return (
-                      <div className="flex min-w-0 flex-col items-start gap-1">
+                      <div className="flex min-w-0 flex-col items-start leading-5">
                         <div className="max-w-full truncate">
                           <OneLine value={d?.connection ?? r.connection} />
                         </div>
