@@ -81,7 +81,7 @@ func (a ScriptRegistryAPI) scriptContent(w http.ResponseWriter, r *http.Request)
 func (s *Service) scriptRegistryFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	digest := r.PathValue("digest")
-	if !agentproto.ValidScriptDigest(digest) {
+	if !agentproto.ValidSHA256(digest) {
 		http.NotFound(w, r)
 		return
 	}

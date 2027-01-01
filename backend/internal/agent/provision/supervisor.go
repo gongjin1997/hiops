@@ -146,7 +146,7 @@ func (s *Supervisor) candidate() (agentproto.ProvisionCandidate, error) {
 	if err != nil {
 		return value, err
 	}
-	if !agentproto.ValidProvisionVersion(value.Version) || !agentproto.ValidProvisionDigest(value.Digest) || trust[value.Version] != value.Digest {
+	if !agentproto.ValidProvisionVersion(value.Version) || !agentproto.ValidSHA256(value.Digest) || trust[value.Version] != value.Digest {
 		return value, errors.New("节点发行不在本地可信摘要政策内")
 	}
 	f, err := s.openCandidate(value.Version)
@@ -221,7 +221,7 @@ func (s *Supervisor) poll(ctx context.Context) error {
 		return err
 	}
 	work := *payload.Work
-	if !transport.SafeComponent(work.ID, 128) || !agentproto.ValidProvisionDigest(work.Lease) || !agentproto.ValidProvisionAction(work.Action) {
+	if !transport.SafeComponent(work.ID, 128) || !agentproto.ValidSHA256(work.Lease) || !agentproto.ValidProvisionAction(work.Action) {
 		return errors.New("节点维护任务格式无效")
 	}
 	result := s.apply(ctx, work)
@@ -248,7 +248,7 @@ func (s *Supervisor) loadClaimLease() error {
 		if err = transport.WriteJSON(path, token); err != nil {
 			return err
 		}
-	} else if err != nil || !agentproto.ValidProvisionDigest(token) {
+	} else if err != nil || !agentproto.ValidSHA256(token) {
 		return errors.New("节点维护领取凭据无效")
 	}
 	s.claimLease = token
@@ -290,7 +290,7 @@ func (s *Supervisor) removeProvisionFile(name string) error {
 
 func (s *Supervisor) Stage(spec agentproto.ProvisionCandidate) (string, error) {
 	trust, err := readLocalProvisionJSON[map[string]string](s.opts.TrustFile)
-	if err != nil || !agentproto.ValidProvisionVersion(spec.Version) || !agentproto.ValidProvisionDigest(spec.Digest) || trust[spec.Version] != spec.Digest {
+	if err != nil || !agentproto.ValidProvisionVersion(spec.Version) || !agentproto.ValidSHA256(spec.Digest) || trust[spec.Version] != spec.Digest {
 		return "", errors.New("任务候选不在当前本地许可内")
 	}
 	in, err := s.openCandidate(spec.Version)
@@ -456,7 +456,7 @@ func (s *Supervisor) Launch(ctx context.Context) (string, string, error) {
 			return "", "", errors.New("节点子进程未完成启动回执")
 		case <-ticker.C:
 			b, err := os.ReadFile(marker)
-			if err == nil && agentproto.ValidProvisionDigest(string(b)) {
+			if err == nil && agentproto.ValidSHA256(string(b)) {
 				select {
 				case <-done:
 					return "", "", errors.New("节点子进程随后退出")

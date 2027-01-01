@@ -25,7 +25,6 @@ import (
 )
 
 var (
-	sha256HexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	// ParamPlaceholder matches a product parameter inside a template, manifest or check target.
 	ParamPlaceholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -216,7 +215,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if !kitPath(a.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
-		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
+		if !agentproto.ValidSHA256(a.ChecksumSHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
 		}
 	}
@@ -346,7 +345,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			}
 			svcActionSeen[pairKey] = sc.Name
 		}
-		if !sha256HexPattern.MatchString(sc.SHA256) {
+		if !agentproto.ValidSHA256(sc.SHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
 		}
 		if !kitPath(sc.Path) {

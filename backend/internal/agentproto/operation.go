@@ -47,7 +47,7 @@ func BindScript(id string, revision int64, kind, digest string) ScriptBinding {
 
 func (b ScriptBinding) Valid() bool {
 	return b.ScriptID != "" && len(b.ScriptID) <= 128 && b.ScriptRevision > 0 &&
-		(b.ScriptType == "shell" || b.ScriptType == "python") && sha256HexPattern.MatchString(b.ScriptDigest)
+		(b.ScriptType == "shell" || b.ScriptType == "python") && ValidSHA256(b.ScriptDigest)
 }
 
 type ServiceCheckWork struct {
@@ -188,7 +188,7 @@ func StageAccess(root string, writable bool) string {
 
 func ValidStageAccess(value string) bool {
 	state, digest, ok := strings.Cut(value, ":")
-	return ok && (state == "writable" || state == "blocked") && sha256HexPattern.MatchString(digest)
+	return ok && (state == "writable" || state == "blocked") && ValidSHA256(digest)
 }
 
 type StageArtifactWork struct {

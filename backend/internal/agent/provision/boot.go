@@ -19,7 +19,7 @@ func ReportBoot(ctx context.Context, a *transport.Client) error {
 	if nonce == "" && directory == "" {
 		return nil
 	}
-	if !agentproto.ValidProvisionDigest(nonce) || !filepath.IsAbs(directory) {
+	if !agentproto.ValidSHA256(nonce) || !filepath.IsAbs(directory) {
 		return errors.New("节点监督器启动参数无效")
 	}
 	file, err := os.Open("/proc/self/exe")

@@ -46,7 +46,7 @@ func (a *agent) keepScripts(ctx context.Context) {
 }
 
 func Run(ctx context.Context, opts transport.Options) error {
-	if os.Getenv(transport.ProvisionExecFD) == "3" && agentproto.ValidProvisionDigest(os.Getenv(transport.ProvisionBootNonce)) {
+	if os.Getenv(transport.ProvisionExecFD) == "3" && agentproto.ValidSHA256(os.Getenv(transport.ProvisionBootNonce)) {
 		syscall.CloseOnExec(3)
 	}
 	var enrolled enroll.Profile

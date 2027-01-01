@@ -7,9 +7,9 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"regexp"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/environment/filestore"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
@@ -26,7 +26,6 @@ var (
 	ErrIntegrity  = errors.New("制品内容与校验值不符，请重新选择文件")
 	ErrIncomplete = errors.New("制品未上传完成或已提交")
 	ErrStorage    = errors.New("无法读写指定的制品存储，请检查连接、凭据和桶版本")
-	digestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 )
 
 type Store struct {
@@ -68,7 +67,7 @@ func scan(row *sql.Row) (Upload, error) {
 // Begin resumes only this actor's matching, unpublished file. The selected
 // target is copied once, even when a binding changes between retries.
 func (s Store) Begin(ctx context.Context, o Owner, size int64, digest string) (Upload, error) {
-	if size < 0 || !digestPattern.MatchString(digest) {
+	if size < 0 || !agentproto.ValidSHA256(digest) {
 		return Upload{}, ErrInvalid
 	}
 	u, err := s.begin(ctx, o, size, digest)

@@ -38,7 +38,6 @@ const (
 
 var (
 	scriptParamNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
-	sha256HexPattern       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // SignedScriptEntry describes one platform-approved script cached on a hiops-agent node.
@@ -84,7 +83,19 @@ type ScriptSigningKeyProvision struct {
 	PrevKeySignature string    `json:"prevKeySignature,omitempty"`
 }
 
-func ValidScriptDigest(digest string) bool { return sha256HexPattern.MatchString(digest) }
+// ValidSHA256 checks the canonical digest shared by the platform and Agent.
+func ValidSHA256(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b < '0' || b > '9') && (b < 'a' || b > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // ScriptContentDigest computes the lowercase SHA-256 hex digest of script content.
 func ScriptContentDigest(content string) string {
@@ -230,7 +241,7 @@ func SignScriptRegistry(reg *SignedScriptRegistry, signingKey []byte) error {
 		if entry.ScriptType != "shell" && entry.ScriptType != "python" {
 			return errors.New("脚本登记包含不支持的脚本类型")
 		}
-		if !ValidScriptDigest(entry.Digest) || entry.SizeBytes <= 0 {
+		if !ValidSHA256(entry.Digest) || entry.SizeBytes <= 0 {
 			return errors.New("脚本登记需包含有效的文件摘要与字节数")
 		}
 		if err := validateSignedEntryParams(entry.Parameters); err != nil {
@@ -312,7 +323,7 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 	}
 	revokedSet := make(map[string]bool, len(reg.RevokedDigests))
 	for _, d := range reg.RevokedDigests {
-		if !sha256HexPattern.MatchString(d) {
+		if !ValidSHA256(d) {
 			return errors.New("节点脚本登记缓存包含无效的已撤销摘要")
 		}
 		revokedSet[d] = true
@@ -327,7 +338,7 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 		if st != "shell" && st != "python" {
 			return errors.New("节点脚本登记缓存包含不支持的脚本类型")
 		}
-		if !ValidScriptDigest(entry.Digest) || entry.SizeBytes <= 0 {
+		if !ValidSHA256(entry.Digest) || entry.SizeBytes <= 0 {
 			return errors.New("节点脚本登记中的文件摘要或字节数无效")
 		}
 		if revokedSet[entry.Digest] {
@@ -351,7 +362,7 @@ func normalizeRevokedDigests(in []string) ([]string, error) {
 		if d == "" {
 			continue
 		}
-		if !sha256HexPattern.MatchString(d) {
+		if !ValidSHA256(d) {
 			return nil, errors.New("已撤销脚本摘要格式无效")
 		}
 		if !seen[d] {

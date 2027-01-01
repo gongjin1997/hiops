@@ -102,3 +102,24 @@ func TestBackupVerifiesLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSpoolIndependentReaders(t *testing.T) {
+	const data = "select '主机';\n"
+	f, err := artifact.Spool(strings.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err = f.Seek(1, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []io.Reader{f.Reader(), f.Reader()} {
+		raw, err := io.ReadAll(r)
+		if err != nil || string(raw) != data {
+			t.Fatal("unexpected file content", err)
+		}
+	}
+	if pos, err := f.Seek(0, io.SeekCurrent); err != nil || pos != 1 {
+		t.Fatal("independent read changed parser offset", pos, err)
+	}
+}

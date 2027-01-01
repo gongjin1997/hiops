@@ -5,5 +5,5 @@
 # alias <目录> <跨包别名数> [# 原因]：跨包别名（type/const/var X = pkg.Y），只能缩减，不可新增。
 # forwarder <目录> <一行转发数> [# 原因]：一行转发函数，只能缩减，不可新增。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md「目录规则」。
-forwarder backend/internal/agentproto 5
+forwarder backend/internal/agentproto 4
 forwarder backend/internal/httpx 1

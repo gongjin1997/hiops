@@ -149,12 +149,11 @@ func (u *Upload) take(ctx context.Context, part *multipart.Part) error {
 			return problem("文件暂存失败，请检查磁盘空间或重新选择文件")
 		}
 		defer file.Close()
-		src := file.Section()
-		if src.Size() == 0 {
+		if file.Size() == 0 {
 			return problem("请选择要导入的表格")
 		}
 		u.fileHash = file.SHA256()
-		return u.parse(ctx, src)
+		return u.parse(ctx, file.SectionReader)
 	case "previewId":
 		data, err := io.ReadAll(io.LimitReader(part, maxPreviewID+1))
 		if err != nil {

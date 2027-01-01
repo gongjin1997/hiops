@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -240,7 +241,7 @@ func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		key := [3]string{f.VersionID, f.ServiceName, f.Kind}
-		if path, ok := paths[key]; !ok || path != f.RelPath || !sha256HexPattern.MatchString(f.SHA256) {
+		if path, ok := paths[key]; !ok || path != f.RelPath || !agentproto.ValidSHA256(f.SHA256) {
 			return fmt.Errorf("版本 %s 的服务 %s 的 %s 文件与清单不符", f.VersionID, f.ServiceName, f.Kind)
 		}
 		delete(paths, key)

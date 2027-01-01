@@ -11,15 +11,14 @@ import (
 // entire file before touching the target database. It is never linked to a
 // deployment directory. Close releases the space, including on cancellation.
 type Snapshot struct {
-	file   *os.File
-	size   int64
+	*io.SectionReader
+	io.Closer
 	digest [sha256.Size]byte
 }
 
-func (s *Snapshot) Reader() io.Reader          { return s.Section() }
-func (s *Snapshot) Section() *io.SectionReader { return io.NewSectionReader(s.file, 0, s.size) }
-func (s *Snapshot) SHA256() [sha256.Size]byte  { return s.digest }
-func (s *Snapshot) Close() error               { return s.file.Close() }
+// Reader starts at zero regardless of where the previous validation stopped.
+func (s *Snapshot) Reader() io.Reader         { return io.NewSectionReader(s, 0, s.Size()) }
+func (s *Snapshot) SHA256() [sha256.Size]byte { return s.digest }
 
 // PrivateFile returns an unlinked spool. The server sets TMPDIR to the
 // instance staging volume. Closing the handle or exiting releases the file.
@@ -49,7 +48,7 @@ func Spool(src io.Reader) (*Snapshot, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	s := &Snapshot{file: f, size: size}
+	s := &Snapshot{SectionReader: io.NewSectionReader(f, 0, size), Closer: f}
 	h.Sum(s.digest[:0])
 	return s, nil
 }
@@ -62,7 +61,7 @@ func (r *Reader) Snapshot() (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.size != r.Size || hex.EncodeToString(s.digest[:]) != r.SHA256 {
+	if s.Size() != r.Size || hex.EncodeToString(s.digest[:]) != r.SHA256 {
 		_ = s.Close()
 		return nil, ErrIntegrity
 	}

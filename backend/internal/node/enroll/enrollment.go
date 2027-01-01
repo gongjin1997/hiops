@@ -344,7 +344,7 @@ func enrollmentHashEqual(expected, incoming string) bool {
 
 func enrollmentBearer(r *http.Request) string {
 	value := strings.Fields(r.Header.Get("Authorization"))
-	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !agentproto.ValidProvisionDigest(value[1]) {
+	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !agentproto.ValidSHA256(value[1]) {
 		return ""
 	}
 	return store.TokenDigest(value[1])

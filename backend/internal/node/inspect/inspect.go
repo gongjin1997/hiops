@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -63,8 +62,6 @@ type HostFinding struct {
 	node       string
 }
 
-var sha256Syntax = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 func (in *InspectRequest) check() error {
 	var fields httpx.FieldErrors
 	if n := len(in.HostIDs); n < 1 || n > maxHosts {
@@ -82,7 +79,7 @@ func (in *InspectRequest) check() error {
 		if !agentproto.ValidOperationPath(in.File.Path) {
 			fields.Add("file.path", "请填写文件的绝对路径")
 		}
-		if in.File.SHA256 = strings.ToLower(in.File.SHA256); !sha256Syntax.MatchString(in.File.SHA256) {
+		if in.File.SHA256 = strings.ToLower(in.File.SHA256); !agentproto.ValidSHA256(in.File.SHA256) {
 			fields.Add("file.sha256", "请填写 64 位十六进制的 SHA-256 摘要")
 		}
 	}

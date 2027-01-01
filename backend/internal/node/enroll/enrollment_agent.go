@@ -124,7 +124,7 @@ func (s *Service) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !agentproto.ValidProvisionDigest(in.CredentialHash) || in.CredentialHash == store.TokenDigest("") {
+	if !agentproto.ValidSHA256(in.CredentialHash) || in.CredentialHash == store.TokenDigest("") {
 		httpx.Fail(w, 422, "节点凭据摘要无效")
 		return
 	}
@@ -140,7 +140,7 @@ func (s *Service) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) processNodeEnrollment(w http.ResponseWriter, r *http.Request, id, name, address, agentSHA, credential string, observe bool) {
-	if !httpx.ValidText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
+	if !httpx.ValidText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidSHA256(agentSHA) {
 		httpx.Fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
 		return
 	}

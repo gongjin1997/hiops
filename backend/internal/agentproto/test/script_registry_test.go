@@ -262,3 +262,15 @@ func TestScriptParamContract(t *testing.T) {
 		t.Fatal("expected 2048 bytes without NUL")
 	}
 }
+
+func TestCanonicalFileDigest(t *testing.T) {
+	v := agentproto.ScriptContentDigest("sample")
+	if !agentproto.ValidSHA256(v) {
+		t.Fatal("rejected generated digest")
+	}
+	for _, invalid := range []string{"", v[:63], v + "0", strings.ToUpper(v), v[:63] + "g", v[:63] + "/", v[:61] + "中"} {
+		if agentproto.ValidSHA256(invalid) {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}

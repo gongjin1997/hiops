@@ -96,7 +96,7 @@ func (a *Runner) pruneScripts(keep []string) {
 	files, _ := os.ReadDir(a.scriptFile(""))
 	for _, f := range files {
 		name := f.Name()
-		if !live[name] && f.Type().IsRegular() && agentproto.ValidScriptDigest(name) {
+		if !live[name] && f.Type().IsRegular() && agentproto.ValidSHA256(name) {
 			_ = os.Remove(a.scriptFile(name))
 		}
 	}

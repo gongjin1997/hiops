@@ -38,8 +38,6 @@ type ProvisionResult struct {
 }
 
 var provisionVersionSyntax = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
-var provisionDigestSyntax = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func ValidProvisionVersion(v string) bool { return provisionVersionSyntax.MatchString(v) }
-func ValidProvisionDigest(v string) bool  { return provisionDigestSyntax.MatchString(v) }
 func ValidProvisionAction(v string) bool  { return v == "install" || v == "upgrade" || v == "uninstall" }

@@ -2,7 +2,6 @@
 package dictionarybook
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -127,14 +126,10 @@ func Upload(w http.ResponseWriter, r *http.Request, ns string) ([]Row, error) {
 	if _, err = form.NextPart(); err != io.EOF {
 		return nil, field(0, "file", "每次导入一个工作簿")
 	}
-	return parse(r.Context(), data.Section(), ns)
+	return Parse(r.Context(), data.SectionReader, ns)
 }
 
-func Parse(data []byte, ns string) ([]Row, error) {
-	return parse(context.Background(), io.NewSectionReader(bytes.NewReader(data), 0, int64(len(data))), ns)
-}
-
-func parse(ctx context.Context, file *io.SectionReader, ns string) ([]Row, error) {
+func Parse(ctx context.Context, file *io.SectionReader, ns string) ([]Row, error) {
 	var result []Row
 	seen := map[string]int{}
 	header := false

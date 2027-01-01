@@ -164,7 +164,7 @@ func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Reque
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !agentproto.ValidProvisionVersion(in.Version) || !agentproto.ValidProvisionDigest(in.Digest) {
+	if !agentproto.ValidProvisionVersion(in.Version) || !agentproto.ValidSHA256(in.Digest) {
 		httpx.Fail(w, 422, "节点发行候选无效")
 		return
 	}
@@ -273,7 +273,7 @@ func (s *Service) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !agentproto.ValidProvisionDigest(in.Nonce) || !agentproto.ValidProvisionDigest(in.Digest) {
+	if !agentproto.ValidSHA256(in.Nonce) || !agentproto.ValidSHA256(in.Digest) {
 		httpx.Fail(w, 422, "节点启动观察无效")
 		return
 	}
@@ -304,7 +304,7 @@ func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(in.Lease) != 64 || (in.Status != "succeeded" && in.Status != "failed" && in.Status != "rolled_back") ||
-		(in.Digest != "" && !agentproto.ValidProvisionDigest(in.Digest)) || (in.Nonce != "" && !agentproto.ValidProvisionDigest(in.Nonce)) {
+		(in.Digest != "" && !agentproto.ValidSHA256(in.Digest)) || (in.Nonce != "" && !agentproto.ValidSHA256(in.Nonce)) {
 		httpx.Fail(w, 422, "节点安装回执无效")
 		return
 	}

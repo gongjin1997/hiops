@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 )
 
@@ -55,7 +56,7 @@ func (s Store) start(w http.ResponseWriter, r *http.Request, o Owner) {
 		httpx.FailField(w, "sizeBytes", "请提供非负的十进制字节数")
 		return
 	}
-	if !digestPattern.MatchString(in.SHA256) {
+	if !agentproto.ValidSHA256(in.SHA256) {
 		httpx.FailField(w, "sha256", "请提供文件的 SHA-256 小写摘要")
 		return
 	}
@@ -66,7 +67,7 @@ func (s Store) start(w http.ResponseWriter, r *http.Request, o Owner) {
 func (s Store) receive(w http.ResponseWriter, r *http.Request, o Owner) {
 	offset, err := strconv.ParseInt(r.PathValue("offset"), 10, 64)
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || offset < 0 || offset%BlockBytes != 0 || media != "application/octet-stream" || !digestPattern.MatchString(r.PathValue("sha256")) {
+	if err != nil || offset < 0 || offset%BlockBytes != 0 || media != "application/octet-stream" || !agentproto.ValidSHA256(r.PathValue("sha256")) {
 		httpx.Fail(w, 400, "请提供二进制分块、正确的偏移和分块摘要")
 		return
 	}

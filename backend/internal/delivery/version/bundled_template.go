@@ -178,7 +178,7 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 			sql.CheckSource(issue)
 		case "script":
 			var in bundledScript
-			if !svc.Supports("host") || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.Content == "" && !sha256HexPattern.MatchString(in.Digest) {
+			if !svc.Supports("host") || httpx.StrictJSON(bytes.NewReader(input), &in) != nil || in.Content == "" && !agentproto.ValidSHA256(in.Digest) {
 				issue("config", "主机服务请使用本版本的脚本内容或摘要，params 只接受字符串键值，主机由工程分配")
 				break
 			}

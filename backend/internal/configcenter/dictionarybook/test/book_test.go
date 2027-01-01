@@ -201,7 +201,7 @@ func TestParseReadsStaleA1DimensionAndReportsExactFieldErrors(t *testing.T) {
 	if dim := readSheetDimensionXML(t, staleA1); dim != "A1" {
 		t.Fatalf("expected stale A1 fixture, got %q", dim)
 	}
-	parsed, err := dictionarybook.Parse(staleA1, "delivery")
+	parsed, err := dictionarybook.Parse(t.Context(), io.NewSectionReader(bytes.NewReader(staleA1), 0, int64(len(staleA1))), "delivery")
 	if err != nil {
 		t.Fatalf("parse stale A1 workbook failed: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestParseReadsStaleA1DimensionAndReportsExactFieldErrors(t *testing.T) {
 
 	assertFieldErr := func(name string, book []byte, ns, wantField string) {
 		t.Helper()
-		_, err := dictionarybook.Parse(book, ns)
+		_, err := dictionarybook.Parse(t.Context(), io.NewSectionReader(bytes.NewReader(book), 0, int64(len(book))), ns)
 		fe, ok := httpx.AsFieldErrors(err)
 		if !ok || len(fe.List()) == 0 || fe.List()[0].Field != wantField {
 			t.Fatalf("%s: want field %q, got err=%v", name, wantField, err)
