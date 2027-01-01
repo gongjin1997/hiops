@@ -135,7 +135,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	// 引入时读取清单旁的脚本、SQL 和容器清单。之后只使用版本库中冻结的内容。
-	versionFiles, err := manifest.loadFiles(prodRoot)
+	versionFiles, err := manifest.loadFiles(ctx, prodRoot)
 	if err != nil {
 		return ProductVersion{}, err
 	}

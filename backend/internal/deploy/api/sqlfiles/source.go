@@ -3,28 +3,22 @@
 package sqlfiles
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/artifact"
-	"hiops/internal/store"
-	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
 
+	"hiops/internal/artifact"
 	"hiops/internal/environment/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 )
 
-const (
-	maxBytes     = 4 << 20
-	maxReference = 512
-)
+const maxReference = 512
 
 var (
 	ErrDenied      = errors.New("需要交付成员权限")
@@ -79,29 +73,30 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	return nil
 }
 
-// SQL execution is a bounded text operation. The library can still store and
-// transfer larger files; listing candidates never fetches their contents.
+// Selection reads only the text classification computed during upload.
 const sources = `delivery_files d JOIN artifact_files f ON f.id=d.file_id`
-const eligible = `f.single_block_text AND f.size_bytes BETWEEN 1 AND $1 AND f.published_at IS NOT NULL`
+const eligible = `f.text_utf8 AND f.size_bytes>0 AND f.published_at IS NOT NULL`
 
-func (s Source) Load(ctx context.Context, ref string) (string, error) {
+// Load fixes the exact bytes for this execution before a target transaction
+// begins. A file replaced during the transfer cannot change the snapshot.
+func (s Source) Load(ctx context.Context, ref string) (*artifact.Snapshot, error) {
 	key, ok := Key(ref)
 	if !ok || s.DB == nil || s.Env == "" {
-		return "", ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	var id string
-	if err := s.DB.QueryRowContext(ctx, `SELECT file_id FROM `+sources+` WHERE d.environment_id=$3 AND key=$2 AND `+eligible, maxBytes, key, s.Env).Scan(&id); err != nil {
-		return "", ErrUnavailable
+	if err := s.DB.QueryRowContext(ctx, `SELECT file_id FROM `+sources+` WHERE d.environment_id=$1 AND key=$2 AND `+eligible, s.Env, key).Scan(&id); err != nil {
+		return nil, ErrUnavailable
 	}
 	reader, err := artifact.Open(ctx, s.DB, s.CredentialKey, s.Env, id)
-	if err != nil || reader.Size > maxBytes {
-		return "", ErrUnavailable
+	if err != nil {
+		return nil, ErrUnavailable
 	}
-	data, err := io.ReadAll(reader)
-	if err != nil || int64(len(data)) != reader.Size || store.SHA256Hex(data) != reader.SHA256 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return "", ErrUnavailable
+	snapshot, err := reader.Snapshot()
+	if err != nil {
+		return nil, ErrUnavailable
 	}
-	return string(data), nil
+	return snapshot, nil
 }
 
 // Available checks a batch in its environment. Preview only reads. Saving
@@ -110,11 +105,11 @@ func (s Source) Available(ctx context.Context, tx *sql.Tx, keys []string, lock b
 	if err := s.checkMember(ctx, tx, lock); err != nil {
 		return nil, err
 	}
-	query := `SELECT key FROM ` + sources + ` WHERE d.environment_id=$3 AND key=ANY($2::text[]) AND ` + eligible + ` ORDER BY key`
+	query := `SELECT key FROM ` + sources + ` WHERE d.environment_id=$1 AND key=ANY($2::text[]) AND ` + eligible + ` ORDER BY key`
 	if lock {
 		query += " FOR SHARE OF d"
 	}
-	rows, err := tx.QueryContext(ctx, query, maxBytes, pq.Array(keys), s.Env)
+	rows, err := tx.QueryContext(ctx, query, s.Env, pq.Array(keys))
 	if err != nil {
 		return nil, err
 	}

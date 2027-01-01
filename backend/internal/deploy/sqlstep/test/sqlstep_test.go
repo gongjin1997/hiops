@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestApplyConcurrentSameVersionExecutesStrictlyOnce(t *testing.T) {
 	step := sqlstep.Step{
 		Version: "v1.0.0",
 		File:    "v1.sql",
-		Script:  `SELECT pg_sleep(0.15); INSERT INTO runs(tag) VALUES('once');`,
+		Script:  sqlstep.Text(`SELECT pg_sleep(0.15); INSERT INTO runs(tag) VALUES('once');`),
 	}
 
 	var wg sync.WaitGroup
@@ -121,7 +122,7 @@ func TestApplyRespectsLockTimeoutAndStatementTimeout(t *testing.T) {
 	_, err = sqlstep.Apply(ctx, db, sqlstep.Scope{Environment: "lab"}, sqlstep.Step{
 		Version:     "v2.0.0",
 		File:        "alter.sql",
-		Script:      `ALTER TABLE busy_tbl ADD COLUMN note text`,
+		Script:      sqlstep.Text(`ALTER TABLE busy_tbl ADD COLUMN note text`),
 		LockTimeout: 200 * time.Millisecond,
 	})
 	elapsed := time.Since(start)
@@ -137,7 +138,7 @@ func TestApplyRespectsLockTimeoutAndStatementTimeout(t *testing.T) {
 	_, err = sqlstep.Apply(ctx, db, sqlstep.Scope{Environment: "lab"}, sqlstep.Step{
 		Version:          "v2.0.1",
 		File:             "slow.sql",
-		Script:           `SELECT pg_sleep(5)`,
+		Script:           sqlstep.Text(`SELECT pg_sleep(5)`),
 		StatementTimeout: 200 * time.Millisecond,
 	})
 	if !errors.Is(err, sqlstep.ErrStatementTimeout) {
@@ -156,7 +157,7 @@ func TestRejectTransactionControlAndDotDotFilename(t *testing.T) {
 		"END",
 		"PREPARE TRANSACTION 'tx1'",
 	} {
-		if err := sqlstep.ValidateScript("SELECT 1;" + bad); !errors.Is(err, sqlstep.ErrTransactionControl) {
+		if err := sqlstep.ValidateScript(t.Context(), strings.NewReader("SELECT 1;"+bad)); !errors.Is(err, sqlstep.ErrTransactionControl) {
 			t.Fatalf("expected ErrTransactionControl for %q, got %v", bad, err)
 		}
 	}
@@ -165,7 +166,7 @@ func TestRejectTransactionControlAndDotDotFilename(t *testing.T) {
 		"CREATE TABLE t_begin_test (id int)",
 		"/* leading */ INSERT INTO t VALUES (1)",
 	} {
-		if err := sqlstep.ValidateScript(okStmt); err != nil {
+		if err := sqlstep.ValidateScript(t.Context(), strings.NewReader(okStmt)); err != nil {
 			t.Fatalf("unexpected rejection for %q: %v", okStmt, err)
 		}
 	}
@@ -194,8 +195,8 @@ func TestProductSQLVersionScopePostgres(t *testing.T) {
 		{Environment: "prod", Product: "erp", Service: "orders"},
 		{Environment: "lab"},
 	}
-	v1 := sqlstep.Step{Version: "1.0", Script: `INSERT INTO audit_rows VALUES ('all')`}
-	v2 := sqlstep.Step{Version: "2.0", Script: `INSERT INTO audit_rows VALUES ('one'); SET LOCAL search_path TO pg_catalog`}
+	v1 := sqlstep.Step{Version: "1.0", Script: sqlstep.Text(`INSERT INTO audit_rows VALUES ('all')`)}
+	v2 := sqlstep.Step{Version: "2.0", Script: sqlstep.Text(`INSERT INTO audit_rows VALUES ('one'); SET LOCAL search_path TO pg_catalog`)}
 	var from, keep sqlstep.AppliedVersion
 	for _, owner := range owners {
 		first, err := sqlstep.Apply(ctx, db, owner, v1)
@@ -223,15 +224,15 @@ func TestProductSQLVersionScopePostgres(t *testing.T) {
 	}
 	check(10, 5)
 	owner := owners[0]
-	if _, err := sqlstep.Apply(ctx, db, owner, sqlstep.Step{Version: "1.0", Script: "SELECT 1"}); !errors.Is(err, sqlstep.ErrDigestChanged) {
+	if _, err := sqlstep.Apply(ctx, db, owner, sqlstep.Step{Version: "1.0", Script: sqlstep.Text("SELECT 1")}); !errors.Is(err, sqlstep.ErrDigestChanged) {
 		t.Fatal(err)
 	}
-	bad := []sqlstep.Undo{{From: from, Script: `DELETE FROM audit_rows; COMMIT`}}
+	bad := []sqlstep.Undo{{From: from, Script: sqlstep.Text(`DELETE FROM audit_rows; COMMIT`)}}
 	if _, err := sqlstep.Rollback(ctx, db, owner, bad, keep); !errors.Is(err, sqlstep.ErrTransactionControl) {
 		t.Fatal(err)
 	}
 	check(10, 5)
-	undo := []sqlstep.Undo{{From: from, Script: `INSERT INTO audit_rows VALUES ('rollback')`}}
+	undo := []sqlstep.Undo{{From: from, Script: sqlstep.Text(`INSERT INTO audit_rows VALUES ('rollback')`)}}
 	if _, err := sqlstep.Rollback(ctx, db, owner, undo, keep); err != nil {
 		t.Fatal(err)
 	}

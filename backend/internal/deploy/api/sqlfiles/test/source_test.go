@@ -325,7 +325,16 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	file(t, h, sampleKey, sampleBody)
 	expect := func(path, want string) {
 		t.Helper()
-		got, err := s.Load(t.Context(), path)
+		snapshot, err := s.Load(t.Context(), path)
+		got := ""
+		if err == nil {
+			defer snapshot.Close()
+			b, e := io.ReadAll(snapshot.Reader())
+			if e != nil {
+				t.Fatal(e)
+			}
+			got = string(b)
+		}
 		if got != want || (want == "" && err != sqlfiles.ErrUnavailable) || (want != "" && err != nil) {
 			t.Fatalf("unexpected SQL read for %s, length=%d err=%v", path, len(got), err)
 		}
@@ -335,11 +344,14 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 		"41:0:S3File:/" + sampleKey, sourcePrefix + "missing.sql", sourcePrefix + "../" + sampleKey} {
 		expect(path, "")
 	}
+	large := strings.Repeat("x", (4<<20)-1) + "测;SELECT 1;"
+	file(t, h, sampleKey, large)
+	expect(ref, large)
 	file(t, h, sampleKey, "-- changed")
 	expect(ref, "-- changed")
 	execFixture(t, db, `UPDATE artifact_files SET sha256=encode(sha256('other'::bytea),'hex') WHERE id=(SELECT file_id FROM delivery_files WHERE environment_id=$1 AND key=$2)`, h.EnvID, sampleKey)
 	expect(ref, "")
-	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)+1)} {
+	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)-1) + "\xe2" + "x"} {
 		file(t, h, sampleKey, body)
 		expect(ref, "")
 	}

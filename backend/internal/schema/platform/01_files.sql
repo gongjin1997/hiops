@@ -31,7 +31,8 @@ CREATE TABLE artifact_files (
  sealed_at timestamptz,
  published_at timestamptz,
  retired_at timestamptz,
- single_block_text boolean NOT NULL DEFAULT false,
+ text_utf8 boolean NOT NULL DEFAULT true,
+ text_tail bytea CHECK (text_tail IS NULL OR (octet_length(text_tail) BETWEEN 1 AND 3 AND text_utf8 AND sealed_at IS NULL)),
  CHECK (published_at IS NULL OR sealed_at IS NOT NULL),
  CHECK ((sealed_at IS NULL) = (sha256 IS NULL) AND (sealed_at IS NULL) = (sha512 IS NULL)),
  CHECK (sealed_at IS NULL OR ((expected_size IS NULL OR expected_size = size_bytes)

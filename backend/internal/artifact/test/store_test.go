@@ -214,3 +214,47 @@ func TestResumableSizeBeyondOldLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTextUploadSplitUTF8Postgres(t *testing.T) {
+	s := artifact.Store{DB: testkit.Environment(t)}
+	for _, tc := range []struct {
+		end, tail string
+		want      bool
+	}{
+		{"\xf0", "\x9f\xa7\xaa", true},
+		{"\xf0\x9f", "\xa7\xaa", true},
+		{"\xf0\x9f\xa7", "\xaa", true},
+		{"\xe5", "\x92\x8c", true},
+		{"\xe5", "", false},
+		{"\xff", "\x81", false},
+		{"\xe5", "\x92", false},
+		{"a", "\x00", false},
+		{"\x00", "select", false},
+		{"\xef", "\xbf\xbd", true},
+	} {
+		data := []byte(strings.Repeat("a", artifact.BlockBytes-len(tc.end)) + tc.end + tc.tail)
+		n := int64(len(data))
+		digest := store.SHA256Hex(data)
+		u, err := s.Begin(t.Context(), owner, n, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < len(data); i += artifact.BlockBytes {
+			if i > 0 {
+				resume, err := s.Begin(t.Context(), owner, n, digest)
+				if err != nil || resume.Size != int64(i) || resume.ID != u.ID {
+					t.Fatal("bad text resume", err)
+				}
+			}
+			b := data[i:min(i+artifact.BlockBytes, len(data))]
+			if _, err = s.Put(t.Context(), owner, u.ID, int64(i), b, store.SHA256Hex(b)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := publish(t, s, u.ID)
+		var ok bool
+		if err = s.DB.QueryRow(`SELECT text_utf8 FROM artifact_files WHERE id=$1 AND text_tail IS NULL`, f.ID).Scan(&ok); err != nil || ok != tc.want {
+			t.Fatalf("end=%x tail=%x got=%v err=%v", tc.end, tc.tail, ok, err)
+		}
+	}
+}

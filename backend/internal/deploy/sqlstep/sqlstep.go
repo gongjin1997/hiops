@@ -38,7 +38,8 @@ type Scope struct {
 }
 
 type Step struct {
-	Version, File, Script         string
+	Version, File                 string
+	Script                        Source
 	Force                         bool
 	LockTimeout, StatementTimeout time.Duration
 }
@@ -103,17 +104,23 @@ func (l *ledger) recorded(ctx context.Context, version string) (string, error) {
 	return digest, nil
 }
 
-func (l *ledger) execute(ctx context.Context, stmts []string, r *Result) error {
-	for i, stmt := range stmts {
+func (l *ledger) execute(ctx context.Context, script Source, digest string, r *Result) error {
+	n := 0
+	got, err := script.walk(ctx, func(stmt string) error {
+		n++
 		res, err := l.ExecContext(ctx, stmt)
 		if err != nil {
-			return classify(err, fmt.Sprintf("第 %d 条 SQL 执行失败，已回滚", i+1))
+			return classify(err, fmt.Sprintf("第 %d 条 SQL 执行失败，已回滚", n))
 		}
-		n, _ := res.RowsAffected()
-		r.RowsAffected += n
+		affected, _ := res.RowsAffected()
+		r.RowsAffected += affected
 		r.Statements++
+		return nil
+	})
+	if err == nil && got != digest {
+		return ErrDigestChanged
 	}
-	return nil
+	return err
 }
 
 func (l *ledger) finish(start time.Time, r Result) (Result, error) {
@@ -132,7 +139,7 @@ func Apply(ctx context.Context, db *sql.DB, scope Scope, s Step) (Result, error)
 	if scope.Product != "" && (version == "" || s.Force) {
 		return Result{}, errors.New("产品 SQL 需要明确版本且不能强制重复执行")
 	}
-	stmts, err := statements(s.Script)
+	digest, err := s.Script.walk(ctx, nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -141,8 +148,7 @@ func Apply(ctx context.Context, db *sql.DB, scope Scope, s Step) (Result, error)
 		return Result{}, err
 	}
 	defer l.Rollback()
-	sum := sha256.Sum256([]byte(s.Script))
-	r := Result{Digest: hex.EncodeToString(sum[:])}
+	r := Result{Digest: digest}
 	kind := "normal"
 	if scope.Product != "" {
 		kind = "delivery"
@@ -173,7 +179,7 @@ func Apply(ctx context.Context, db *sql.DB, scope Scope, s Step) (Result, error)
 			return Result{}, ErrDigestChanged
 		}
 	}
-	if err := l.execute(ctx, stmts, &r); err != nil {
+	if err := l.execute(ctx, s.Script, digest, &r); err != nil {
 		return Result{}, err
 	}
 	if version != "" {
@@ -191,7 +197,7 @@ func Apply(ctx context.Context, db *sql.DB, scope Scope, s Step) (Result, error)
 type AppliedVersion struct{ Version, Digest string }
 type Undo struct {
 	From    AppliedVersion
-	Script  string
+	Script  Source
 	Timeout time.Duration
 }
 
@@ -201,6 +207,14 @@ func Rollback(ctx context.Context, db *sql.DB, scope Scope, steps []Undo, keep A
 	start := time.Now()
 	if len(steps) == 0 || scope.Product == "" {
 		return Result{}, errors.New("缺少产品数据库回退链")
+	}
+	digests := make([]string, len(steps))
+	for i, s := range steps {
+		digest, err := s.Script.walk(ctx, nil)
+		if err != nil {
+			return Result{}, err
+		}
+		digests[i] = digest
 	}
 	l, err := scope.begin(ctx, db, 0, 0)
 	if err != nil {
@@ -226,17 +240,13 @@ func Rollback(ctx context.Context, db *sql.DB, scope Scope, steps []Undo, keep A
 		}
 	}
 	var r Result
-	for _, s := range steps {
-		stmts, err := statements(s.Script)
-		if err != nil {
-			return Result{}, err
-		}
+	for i, s := range steps {
 		timeout := orDuration(s.Timeout, 5*time.Minute)
 		if err := setLocal(ctx, l.Tx, "statement_timeout", timeout); err != nil {
 			return Result{}, err
 		}
 		stepCtx, cancel := context.WithTimeout(ctx, timeout)
-		err = l.execute(stepCtx, stmts, &r)
+		err = l.execute(stepCtx, s.Script, digests[i], &r)
 		cancel()
 		if err != nil {
 			return Result{}, fmt.Errorf("回退 SQL 版本 %s 失败，%w", s.From.Version, err)

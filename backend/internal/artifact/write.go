@@ -139,8 +139,45 @@ func (u *Upload) advance(data []byte, last bool) error {
 			}
 		}
 	}
+	u.advanceText(data, last)
 	u.Size += int64(len(data))
 	return err
+}
+
+// Keep just an unfinished UTF-8 character across upload requests. A script
+// can be selected by metadata without reading a single block from storage.
+func (u *Upload) advanceText(data []byte, last bool) {
+	if !u.text {
+		return
+	}
+	if len(u.tail) > 0 {
+		n := len(u.tail)
+		var prefix [utf8.UTFMax]byte
+		copy(prefix[:], u.tail)
+		n += copy(prefix[n:], data)
+		r, width := utf8.DecodeRune(prefix[:n])
+		skip := width - len(u.tail)
+		u.tail = nil
+		if (r == utf8.RuneError && width == 1) || skip < 0 {
+			u.text = false
+			return
+		}
+		data = data[skip:]
+	}
+	if !last && len(data) > 0 {
+		start := len(data) - 1
+		for start > 0 && len(data)-start < utf8.UTFMax && !utf8.RuneStart(data[start]) {
+			start--
+		}
+		if !utf8.FullRune(data[start:]) {
+			u.tail = bytes.Clone(data[start:])
+			data = data[:start]
+		}
+	}
+	u.text = bytes.IndexByte(data, 0) < 0 && utf8.Valid(data)
+	if !u.text {
+		u.tail = nil
+	}
 }
 
 func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, digest string, last bool) (Upload, error) {
@@ -162,9 +199,9 @@ func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, 
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE artifact_files SET size_bytes=$2,sha256=nullif($3,''),sha512=nullif($4,''),
- state256=$5,state512=$6,package_format=$7,archive_sha512=$8,modified_at=now(),sealed_at=CASE WHEN $9 THEN now() END
- ,single_block_text=CASE WHEN $11 THEN $12 ELSE single_block_text END
- WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, len(data) > 0, offset == 0 && bytes.IndexByte(data, 0) < 0 && utf8.Valid(data))
+ state256=$5,state512=$6,package_format=$7,archive_sha512=$8,modified_at=now(),sealed_at=CASE WHEN $9 THEN now() END,
+ text_utf8=$11,text_tail=nullif($12::bytea,''::bytea)
+ WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, u.text, u.tail)
 	if err != nil {
 		return Upload{}, err
 	}

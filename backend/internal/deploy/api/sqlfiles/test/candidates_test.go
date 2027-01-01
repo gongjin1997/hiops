@@ -52,7 +52,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 	file(t, h, "目录/1_2.SQL", sampleBody)
 	file(t, h, "目录/102.sql", sampleBody)
 	file(t, h, "big.sql", strings.Repeat("x", 4<<20))
-	file(t, h, "larger.sql", strings.Repeat("x", (4<<20)+1))
+	file(t, h, "larger.sql", strings.Repeat("x", (4<<20)-1)+"好")
 	file(t, h, "empty.sql", "")
 	file(t, h, "binary.sql", "x\x00y")
 	stored := []string{"a.txt", "a${b}.sql", "long/" + strings.Repeat("x", 510) + ".sql"}
@@ -63,13 +63,13 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 	invalid := append(stored, "../file.sql", "a//file.sql", "a/./file.sql", "/file.sql", "a/ file.sql", "a\\bad.sql", "test\n.sql", "a\u202eb.sql")
 	first := list(t, h, "?limit=1")
 	if len(first.Items) != 1 || first.Items[0].Path != "big.sql" || first.Items[0].SizeBytes != 4<<20 || first.NextCursor == "" {
-		t.Fatal("exact limit")
+		t.Fatal("first full block")
 	}
 	tail := list(t, h, "?limit=200&cursor="+url.QueryEscape(first.NextCursor))
-	if len(tail.Items) != 3 || tail.NextCursor != "" || tail.Items[0].Path != sampleKey {
+	if len(tail.Items) != 4 || tail.NextCursor != "" || tail.Items[0].Path != "larger.sql" || tail.Items[0].SizeBytes != (4<<20)+2 || tail.Items[1].Path != sampleKey {
 		t.Fatal("eligibility or pagination", len(tail.Items))
 	}
-	got := tail.Items[0]
+	got := tail.Items[1]
 	if got.SQLFile != sourcePrefix+sampleKey || got.SizeBytes != int64(len(sampleBody)) || got.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(sampleBody))) {
 		t.Fatal("metadata mismatch")
 	}
@@ -88,7 +88,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 			t.Fatal("query field", tc.field)
 		}
 	}
-	for _, key := range []string{"missing.sql", "empty.sql", "binary.sql", "larger.sql"} {
+	for _, key := range []string{"missing.sql", "empty.sql", "binary.sql"} {
 		request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+key), 409, nil, nil)
 	}
 	for _, key := range invalid {
@@ -101,7 +101,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 		t.Fatal("rejections changed data")
 	}
 	request(t, h, "POST", base(h)+"/templates", template(first.Items[0].SQLFile), 201, nil, nil)
-	t.Log("evidence exact 4 MiB selectable, oversize, empty and binary files excluded, invalid paths refused, literal search and cursor boundaries")
+	t.Log("evidence multi-block UTF-8 selectable, empty and binary files excluded, invalid paths refused, literal search and cursor boundaries")
 }
 
 func TestSQLObjectAuthorizationPostgres(t *testing.T) {

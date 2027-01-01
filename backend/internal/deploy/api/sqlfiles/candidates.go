@@ -18,7 +18,7 @@ const Route = "/environments/{environment}/deploy/sql-files/candidates"
 type SQLFileCandidate struct {
 	Path      string `json:"path" label:"显示用相对路径" required:"true"`
 	SQLFile   string `json:"sqlFile" label:"原样保存的 SQL 文件引用" required:"true" maxLength:"512"`
-	SizeBytes int64  `json:"sizeBytes" label:"实际字节数" required:"true" minimum:"1" maximum:"4194304"`
+	SizeBytes int64  `json:"sizeBytes" label:"实际字节数" required:"true" minimum:"1"`
 	SHA256    string `json:"sha256" label:"选择时内容摘要" required:"true" pattern:"^[a-f0-9]{64}$"`
 }
 
@@ -68,13 +68,13 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
 	if err = s.checkMember(ctx, tx, false); err != nil {
 		return page, err
 	}
-	// Sort paths before calculating the digests. Fetch one extra row
+	// Read metadata only, in path order. Fetch one extra row
 	// for lookahead, continuing in batches past ineligible keys. The
 	// cursor belongs only to this read-only transaction and closes on rollback.
 	_, err = tx.ExecContext(ctx, `DECLARE deploy_sql_candidates NO SCROLL CURSOR FOR
  SELECT d.key,f.size_bytes,f.sha256 FROM `+sources+`
- WHERE d.environment_id=$4 AND key>$2 AND lower(right(key,4))='.sql'
- AND ($3='' OR strpos(lower(key),lower($3))>0) AND `+eligible+` ORDER BY key`, maxBytes, after, q, s.Env)
+ WHERE d.environment_id=$1 AND key>$2 AND lower(right(key,4))='.sql'
+ AND ($3='' OR strpos(lower(key),lower($3))>0) AND `+eligible+` ORDER BY key`, s.Env, after, q)
 	if err != nil {
 		return page, err
 	}

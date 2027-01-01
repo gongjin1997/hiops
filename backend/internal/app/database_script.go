@@ -8,6 +8,7 @@ import (
 	"path"
 	"time"
 
+	"hiops/internal/artifact"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/binding"
@@ -28,19 +29,16 @@ func (s *Server) registeredDatabase(ctx context.Context, req execution.DispatchR
 	return c, nil
 }
 
-func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchRequest, cfg step.DatabaseScript) (string, error) {
-	if cfg.SQLFile == "" {
-		return cfg.SQLContent, nil
-	}
+func (s *Server) databaseScriptFile(ctx context.Context, req execution.DispatchRequest, ref string) (*artifact.Snapshot, error) {
 	// 环境文件只供已经受理的部署步骤使用。
 	var known bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+`
  JOIN exec_steps step ON step.run_id=r.id AND step.step_key=$3
  WHERE d.execution_run_id=$1 AND r.environment_id=$2 AND step.executor_type='sqlTool'`, req.RunID, req.EnvID, req.StepKey).Scan(&known); err != nil {
-		return "", errors.New("无法核对数据库脚本的部署记录和步骤")
+		return nil, errors.New("无法核对数据库脚本的部署记录和步骤")
 	}
 	library := sqlfiles.Source{Env: req.EnvID, DB: s.DB, CredentialKey: s.options.Delivery.CredentialKey}
-	return library.Load(ctx, cfg.SQLFile)
+	return library.Load(ctx, ref)
 }
 
 func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
@@ -56,9 +54,14 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	script, err := s.databaseScriptText(ctx, req, cfg)
-	if err != nil {
-		return execution.DispatchResult{}, err
+	script := sqlstep.Text(cfg.SQLContent)
+	if cfg.SQLFile != "" {
+		snapshot, err := s.databaseScriptFile(ctx, req, cfg.SQLFile)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		defer snapshot.Close()
+		script = snapshot.Reader
 	}
 	db, err := c.Open(ctx)
 	if err != nil {
@@ -112,13 +115,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if in.IsRollback {
 		undo := make([]sqlstep.Undo, len(in.RollbackChain))
 		for i, r := range in.RollbackChain {
-			undo[i] = sqlstep.Undo{From: sqlstep.AppliedVersion{Version: r.RollbackFromSQLVersion, Digest: r.ForwardDigest}, Script: r.Content, Timeout: time.Duration(r.TimeoutSeconds) * time.Second}
+			undo[i] = sqlstep.Undo{From: sqlstep.AppliedVersion{Version: r.RollbackFromSQLVersion, Digest: r.ForwardDigest}, Script: sqlstep.Text(r.Content), Timeout: time.Duration(r.TimeoutSeconds) * time.Second}
 		}
 		last := in.RollbackChain[len(in.RollbackChain)-1]
 		result, err = sqlstep.Rollback(runCtx, db, owner, undo, sqlstep.AppliedVersion{Version: last.SQLVersion, Digest: last.TargetSQLDigest})
 		result.Digest = in.RollbackChain[0].RollbackDigest
 	} else {
-		result, err = sqlstep.Apply(runCtx, db, owner, sqlstep.Step{Version: in.SQLVersion, File: path.Base(in.SQLFile), Script: in.SQLContent, StatementTimeout: time.Duration(timeout) * time.Second})
+		result, err = sqlstep.Apply(runCtx, db, owner, sqlstep.Step{Version: in.SQLVersion, File: path.Base(in.SQLFile), Script: sqlstep.Text(in.SQLContent), StatementTimeout: time.Duration(timeout) * time.Second})
 	}
 	if err != nil {
 		return execution.DispatchResult{}, err

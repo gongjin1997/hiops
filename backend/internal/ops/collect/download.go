@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/ops/collect/frames"
@@ -115,14 +116,8 @@ func (e Executor) Download(ctx context.Context, env, actor, run, id string) (*Do
 	if err != nil {
 		return nil, err
 	}
-	// Unlink immediately. A cancellation or process exit releases ciphertext.
-	snapshot, err := os.CreateTemp("", "hiops-collection-*")
+	snapshot, err := artifact.PrivateFile()
 	if err != nil {
-		return nil, err
-	}
-	if err = os.Remove(snapshot.Name()); err != nil {
-		_ = snapshot.Close()
-		_ = os.Remove(snapshot.Name())
 		return nil, err
 	}
 	err = a.verify(ctx, e.DB, snapshot, func(tx *sql.Tx, b binding) error {

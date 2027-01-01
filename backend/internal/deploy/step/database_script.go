@@ -89,9 +89,9 @@ func (c DatabaseScript) CheckSource(add func(string, string)) {
 
 // ExecuteDatabaseScript applies the same replacement and transaction rules
 // to inline text and to files already resolved by the dispatcher.
-func ExecuteDatabaseScript(ctx context.Context, db *sql.DB, env string, c DatabaseScript, script string) (string, bool, error) {
+func ExecuteDatabaseScript(ctx context.Context, db *sql.DB, env string, c DatabaseScript, script sqlstep.Source) (string, bool, error) {
 	for _, r := range c.Replace {
-		script = strings.ReplaceAll(script, r.Key, r.Value)
+		script = script.Replace(r.Key, r.Value)
 	}
 	outcome, err := sqlstep.Apply(ctx, db, sqlstep.Scope{Environment: env}, sqlstep.Step{
 		File: c.SQLFile, Version: c.SQLVersion, Script: script, Force: c.ForceExecute,
