@@ -38,6 +38,9 @@ import {
   planRows,
   projectAllows,
   projectPrechecks,
+  tierKey,
+  tierLabel,
+  tierSteps,
 } from '../util'
 import s from '../delivery.module.css'
 import {
@@ -178,14 +181,27 @@ function ProjectWorkspace({
     },
   )
 
-  const tree = useMemo(
-    () =>
-      projectSteps(project?.stepTree ?? [], (k) =>
-        envHref(env, `delivery/projects/${enc(id)}/${enc(k)}`),
-      ),
-    [project?.stepTree, env, id],
-  )
   const [search] = useSearchParams()
+  const planned = useMemo(() => (project ? planRows(project) : []), [project])
+  const tree = useMemo(() => {
+    const deploying = tierSteps(planned, false)
+    const checking = tierSteps(planned, true)
+    const checkStep = project?.scenario === 'dialingTest' ? 'execute' : 'verify'
+    const tiersOf = (key: string) =>
+      key === 'deploy_run' ? deploying : key === checkStep ? checking : []
+    const shown = step ?? project?.currentStep
+    const href = (key: string, tier?: string) => {
+      const query = new URLSearchParams(tier && { tier })
+      // 在同一步里换层时，保留蜂窝视图和隐藏的状态
+      for (const name of ['view', 'hide']) {
+        const value = key === shown && search.get(name)
+        if (value) query.set(name, value)
+      }
+      const suffix = query.toString()
+      return envHref(env, `delivery/projects/${enc(id)}/${enc(key)}${suffix ? `?${suffix}` : ''}`)
+    }
+    return { ...projectSteps(project?.stepTree ?? [], href, tiersOf), tiersOf }
+  }, [project?.stepTree, project?.scenario, project?.currentStep, planned, search, step, env, id])
   const requested = step === 'precheck' && search.has('precheckId')
   const version = requested ? search.get('versionId') : undefined
   const activeNode =
@@ -193,13 +209,11 @@ function ProjectWorkspace({
     tree.destinations.get(project?.currentStep ?? '') ??
     tree.destinations.get(tree.leaves[0] ?? '')
   const activeKey = activeNode?.key ?? ''
+  const tier = tree.tiersOf(activeKey).find((t) => t.tier === search.get('tier'))?.tier
   const neighbors = tree.neighbors(activeKey)
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
   // 目录中移除的服务只作提示，不参加范围比较。
-  const rows = useMemo(
-    () => (project ? planRows(project).filter((row) => !row.missingService) : []),
-    [project],
-  )
+  const rows = useMemo(() => planned.filter((row) => !row.missingService), [planned])
   const outsideSelection =
     !!project?.selectedServices?.length &&
     !!project.planDigest &&
@@ -342,9 +356,13 @@ function ProjectWorkspace({
   return (
     <>
       <SplitPanel
-        phoneSideLabel={
-          DT.stepsLabel + msg.common.titleSep + statusOf('project', project.status).label
-        }
+        phoneSideLabel={[
+          DT.stepsLabel,
+          tier && tierLabel(tier),
+          statusOf('project', project.status).label,
+        ]
+          .filter(Boolean)
+          .join(msg.common.titleSep)}
         side={
           <>
             <ObjectSummary
@@ -378,7 +396,11 @@ function ProjectWorkspace({
               ]}
             />
             <div className={s.scroll}>
-              <StepTree items={tree.items} active={activeKey} label={DT.stepsLabel} />
+              <StepTree
+                items={tree.items}
+                active={tierKey(activeKey, tier)}
+                label={DT.stepsLabel}
+              />
             </div>
           </>
         }
@@ -387,7 +409,17 @@ function ProjectWorkspace({
             工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
         <Panel
           variant="plain"
-          title={activeNode?.label ?? project.name}
+          title={
+            <>
+              {activeNode?.label ?? project.name}
+              {tier && (
+                <>
+                  {msg.common.titleSep}
+                  <span className="inline-block">{tierLabel(tier)}</span>
+                </>
+              )}
+            </>
+          }
           subtitle={activeNode?.description}
           extra={primaryActions}
           status={
@@ -469,6 +501,7 @@ function ProjectWorkspace({
                 env={env}
                 project={project}
                 stepKey={activeKey}
+                tier={tier}
                 prechecks={checks}
                 requestedItem={activeKey === 'deploy_run' ? item : undefined}
                 canWrite={canWrite}

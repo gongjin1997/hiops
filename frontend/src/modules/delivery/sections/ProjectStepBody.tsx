@@ -12,7 +12,7 @@ import { serviceHref } from '@/lib/env/product'
 import { planServices, usePlanLog } from '../planLinks'
 import { msg } from '@/i18n'
 import { formatMs, formatTarget } from '@/lib/format'
-import { CheckGrid, checkState } from './CheckGrid'
+import { CheckGrid } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
 import { useResultPage } from './ResultView'
@@ -42,6 +42,8 @@ import {
   projectAllows,
   type projectPrechecks,
   checkEntries,
+  checkState,
+  checkSummary,
   planProgress,
   planRows,
   groupByTier,
@@ -79,7 +81,6 @@ import {
   RowActions,
   SectionTitle,
   SegmentBar,
-  Segmented,
   Status,
   StatusDot,
   Textarea,
@@ -95,6 +96,8 @@ interface StepBodyProps {
   env: string
   project: DeliveryProject
   stepKey: string
+  /** 左栏步骤树里选中的层；不传就是全部 */
+  tier?: string
   prechecks: ReturnType<typeof projectPrechecks>
   requestedItem?: string
   canWrite: boolean
@@ -108,6 +111,7 @@ export function ProjectStepBody({
   env,
   project,
   stepKey,
+  tier,
   prechecks,
   requestedItem,
   canWrite,
@@ -144,13 +148,19 @@ export function ProjectStepBody({
     )
   }
   if (stepKey === 'verify' || (stepKey === 'execute' && project.scenario === 'dialingTest')) {
-    return <VerifyStep env={env} project={project} canExec={canExec} />
+    return <VerifyStep env={env} project={project} canExec={canExec} tier={tier} />
   }
   if (stepKey === 'accept') {
     return <AcceptStep env={env} project={project} canExec={canExec} main={main} />
   }
   return (
-    <DeployRunStep env={env} project={project} canExec={canExec} requestedItem={requestedItem} />
+    <DeployRunStep
+      env={env}
+      project={project}
+      canExec={canExec}
+      requestedItem={requestedItem}
+      tier={tier}
+    />
   )
 }
 
@@ -260,7 +270,10 @@ function PlanWarnings({ project }: { project: DeliveryProject }) {
 }
 
 // 只把实际通过的检查计入通过率。调测与验收按同一份工程汇总展示。
-function checkFacts(summary: DeliveryProject['summary'], compact = false): (Figure | false)[] {
+function checkFacts(
+  summary: Partial<ReturnType<typeof checkSummary>> | undefined,
+  compact = false,
+): (Figure | false)[] {
   const labels = D.accept.summary
   const failed = summary?.checksFailed ?? 0
   const pending = summary?.checksPending ?? 0
@@ -367,26 +380,13 @@ function PrecheckStep({
 
 // ───────────── 分层服务部署 ─────────────
 
-// 分层只筛选明细。调测总数和通过率始终来自整个工程。
-function usePlanTier(items: PlanRow[]) {
-  const [selection, setTier] = useState('ALL')
-  const tiers = useMemo(() => groupByTier(items), [items])
-  const chosen = tiers.length > 1 ? tiers.find(([key]) => key === selection) : undefined
-  const tier = chosen?.[0] ?? 'ALL'
-  const filtered = chosen?.[1] ?? items
-  const groups = useMemo(() => (chosen ? [chosen] : tiers), [chosen, tiers])
-  const tierControl = tiers.length > 1 && (
-    <Segmented
-      size="sm"
-      value={tier}
-      onChange={(v) => setTier(String(v))}
-      options={[
-        { value: 'ALL', label: D.run.allTiers },
-        ...tiers.map(([value]) => ({ value, label: tierLabel(value) })),
-      ]}
-    />
-  )
-  return { tier, setTier, filtered, tierControl, groups }
+// 在左栏选中一层时，右侧的进度、汇总和明细都只算这一层；失败汇总仍然覆盖整个工程，免得漏看别的层。
+function usePlanTier(items: PlanRow[], tier?: string) {
+  return useMemo(() => {
+    const tiers = groupByTier(items)
+    const chosen = tiers.find(([key]) => key === tier)
+    return { filtered: chosen?.[1] ?? items, groups: chosen ? [chosen] : tiers }
+  }, [items, tier])
 }
 
 function DeployRunStep({
@@ -394,7 +394,8 @@ function DeployRunStep({
   project,
   canExec,
   requestedItem,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem'>) {
+  tier,
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem' | 'tier'>) {
   const [, setParams] = useSearchParams()
   const [focused, focus] = useState<{ id: string; request: number }>()
   const logFor = usePlanLog(env)
@@ -405,7 +406,7 @@ function DeployRunStep({
   const [state, setState] = useState<string>()
 
   const items = useMemo(() => planRows(project), [project])
-  const { tier, setTier, filtered, tierControl, groups } = usePlanTier(items)
+  const { filtered, groups } = usePlanTier(items, tier)
   const progress = useMemo(() => planProgress(filtered), [filtered])
   // 点图例只看一种状态；那种状态已经没有了就回到全部
   const only = progress.some((p) => p.state === state) ? state : undefined
@@ -422,7 +423,14 @@ function DeployRunStep({
     !hex ? (focused?.id ?? selected?.id) : undefined,
   )
   function locate(id: string) {
-    if (!filtered.some((r) => r.id === id)) setTier('ALL')
+    if (!filtered.some((r) => r.id === id))
+      setParams(
+        (p) => {
+          p.delete('tier')
+          return p
+        },
+        { replace: true },
+      )
     if (!rows.some((r) => r.id === id)) setState(undefined)
     focus((last) => ({ id, request: (last?.request ?? 0) + 1 }))
     setHex(false)
@@ -453,7 +461,14 @@ function DeployRunStep({
     : active.length
       ? D.run.mode.serial
       : msg.common.empty
-  const intro = active.length === 1 && D.run.intro[active[0][0]]
+  const intro =
+    !manualOnly &&
+    !projectReadOnly(project) &&
+    (active.length === 1
+      ? D.run.intro[active[0][0]]
+      : active.length > 1 &&
+        project.scenario !== 'rollback' &&
+        D.run.order(active.map(([key]) => key)))
   const runCounts = Object.fromEntries(progress.map((p) => [p.state, p.count]))
   const runLabels = {
     ok: D.run.legend.ok,
@@ -542,12 +557,11 @@ function DeployRunStep({
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {tierControl}
+      <div className="flex items-center justify-between gap-4">
+        <Hint>{intro}</Hint>
         <ViewSwitch hex={hex} onChange={setHex} />
       </div>
 
-      {!manualOnly && !projectReadOnly(project) && intro && <Hint>{intro}</Hint>}
       {hex ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1">
@@ -822,7 +836,7 @@ function CheckDetail({
 }
 
 // 调测场景使用 execute，其他交付场景使用 verify。只消费详情返回的本工程计划项。
-function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
+function useCheckView(items: PlanRow[], tier: string | undefined, all: PlanRow[]) {
   const { failures, ordered, note } = useResults(all, items, true)
   const [params, setParams] = useSearchParams()
   const [marked, setMarked] = useState<Set<string>>(new Set())
@@ -879,20 +893,24 @@ function useCheckView(items: PlanRow[], tier: string, all: PlanRow[]) {
   }
 }
 
-function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'project' | 'canExec'>) {
+function VerifyStep({
+  env,
+  project,
+  canExec,
+  tier,
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'tier'>) {
   const dialing = project.scenario === 'dialingTest'
   const items = useMemo(() => planRows(project), [project])
-  const { tier, filtered, tierControl } = usePlanTier(items)
-  const checks = useCheckView(dialing ? filtered : items, tier, items)
+  const { filtered } = usePlanTier(items, tier)
+  const checks = useCheckView(filtered, tier, items)
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
-  const rate = verifyPassRate(project.summary) ?? msg.common.empty
+  const summary = tier ? checkSummary(filtered) : project.summary
+  const rate = verifyPassRate(summary) ?? msg.common.empty
 
   return (
     <div className="flex flex-col gap-4">
       <FailureNotice items={checks.failures} onSelect={checks.open} />
-      <Figures
-        items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(project.summary)]}
-      />
+      <Figures items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(summary)]} />
       {dialing && (
         <DescriptionList
           layout="inline"
@@ -900,7 +918,7 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
             { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
             {
               label: D.run.facts.attempts,
-              value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
+              value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
             },
           ]}
         />
@@ -925,7 +943,6 @@ function VerifyStep({ env, project, canExec }: Pick<StepBodyProps, 'env' | 'proj
       >
         {D.verify.details}
       </SectionTitle>
-      {dialing && <div>{tierControl}</div>}
       <CheckDetail
         env={env}
         versionId={project.targetVersionId}

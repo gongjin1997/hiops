@@ -1049,7 +1049,7 @@ describe('已验收回滚和封存报告', () => {
       },
       'deploy_run',
     )
-    fireEvent.click(screen.getByText('M2 核心'))
+    fireEvent.click(screen.getAllByRole('link', { name: /^M2 核心/ })[0])
     expect(screen.queryByRole('row', { name: /host-2/ })).toBeNull()
     expect(document.body.textContent).not.toContain('重试')
     fireEvent.click(screen.getByRole('link', { name: /scene_confirm/ }))

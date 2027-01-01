@@ -389,7 +389,12 @@ export const delivery = {
     facts: { mode: '执行方式', digest: '计划摘要', items: '计划项', attempts: '执行次数' },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: '全部',
-    /** 分层开关上的写法：代号后面写清是哪一层 */
+    order: (tiers: string[]) => `按 ${tiers.join('、')} 的顺序部署，前一层全部成功才开始下一层。`,
+    tierFailed: (n: number) => `失败 ${n}`,
+    tierWaiting: (n: number) => `待处理 ${n}`,
+    tierNoDeploy: '无需部署',
+    tierNoCheck: '无需调测',
+    /** 步骤树里的写法：代号后面写清是哪一层 */
     tierShort: { M1: 'M1 基础', M2: 'M2 核心', M3: 'M3 外围' } as Record<string, string>,
     cols: {
       service: '服务名称',

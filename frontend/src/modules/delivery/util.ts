@@ -7,8 +7,12 @@ import type { DeliveryProjectItem, StepNode } from '@/api/schema'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
 import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
 
-// 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。
-export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) {
+// 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。按层执行的步骤下面再列出各层。
+export function projectSteps(
+  nodes: StepNode[],
+  toFor: (key: string, tier?: string) => string,
+  tiersFor: (key: string) => TierStep[] = () => [],
+) {
   const items: StepTreeItem[] = []
   const destinations = new Map<string, StepNode>()
   // 阶段本身没有额外表单。点击阶段进入第一个待处理的子步骤，已结束时从头复核。
@@ -40,17 +44,26 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
           : children.length
             ? `${done} / ${children.length}`
             : undefined
-      items.push({
-        key,
-        label,
-        level,
-        state: states[status] ?? 'todo',
-        meta,
-        to: toFor(entry.key),
-        reason: gateReason || undefined,
-      })
-      if (children.length) visit(children, level === 1 ? 2 : 3)
-      else leaves.push(key)
+      const state = states[status] ?? 'todo'
+      const reason = gateReason || undefined
+      items.push({ key, label, level, state, meta, to: toFor(entry.key), reason })
+      const inner = level === 1 ? 2 : 3
+      if (children.length) {
+        visit(children, inner)
+        continue
+      }
+      leaves.push(key)
+      for (const { tier, ...step } of tiersFor(key))
+        items.push({
+          ...step,
+          key: tierKey(key, tier),
+          label: tierLabel(tier),
+          level: inner,
+          // 这一步还不能进时，里面的各层也不能进
+          state: state === 'todo' ? 'todo' : step.state,
+          to: toFor(key, tier),
+          reason,
+        })
     }
   }
   visit(nodes, 1)
@@ -76,6 +89,9 @@ export function groupByTier<T extends { tier?: string }>(items: readonly T[]) {
   }
   return [...groups].sort(([a], [b]) => a.localeCompare(b))
 }
+
+/** 步骤树里一层的键：步骤的键加层级 */
+export const tierKey = (step: string, tier?: string) => (tier ? `${step}/${tier}` : step)
 
 export const tierLabel = (tier: string) => labelOf(run.tierShort, tier || 'M3', 'delivery.tier')
 
@@ -339,6 +355,105 @@ export function planProgress(rows: PlanRow[]) {
     else counts.set(state, { state, label, tone, count: 1 })
   }
   return [...counts.values()]
+}
+
+/** 检查结果在蜂窝里的状态；没见过的取值按未检查。 */
+export function checkHex(value: string) {
+  switch (value) {
+    case 'passed':
+      return 'ok'
+    case 'failed':
+    case 'error':
+      return 'err'
+    case 'warning':
+      return 'warn'
+    case 'waived':
+    case 'skipped':
+    case 'unconfigured':
+    case 'pending':
+    case 'running':
+      return value
+    default:
+      return 'idle'
+  }
+}
+// 执行阶段的豁免仍可能有真实检查结果。只读本项检查状态。
+export const checkState = (row: PlanRow) =>
+  row.action === 'skip' || row.action === 'remove' ? 'idle' : checkHex(row.checkStatus)
+
+/** 几项的调测汇总，和工程汇总用同一套算法（后端 workflow/outcome.go 的 countChecks）。 */
+export function checkSummary(rows: PlanRow[]) {
+  const sum = {
+    checksPassed: 0,
+    checksFailed: 0,
+    checksPending: 0,
+    checksUnconfigured: 0,
+    checksSkipped: 0,
+    checksWaived: 0,
+  }
+  for (const { action, executionStatus, checkStatus, waived } of rows) {
+    if (
+      action === 'skip' ||
+      (checkStatus === 'skipped' &&
+        (action === 'remove' || (waived && executionStatus === 'skipped')))
+    )
+      sum.checksSkipped++
+    else if (checkStatus === 'failed') sum.checksFailed++
+    else if (checkStatus === 'waived' && waived) sum.checksWaived++
+    else if (checkStatus === 'unconfigured') sum.checksUnconfigured++
+    else if (checkStatus === 'passed' && action !== 'remove') sum.checksPassed++
+    else sum.checksPending++
+  }
+  return sum
+}
+
+export type TierStep = { tier: string } & Pick<StepTreeItem, 'state' | 'meta' | 'alert'>
+const needsPerson = ['unconfirmed', 'manual_intervention', 'pending_manual_confirm']
+
+function tierCounts(rows: PlanRow[], checking: boolean) {
+  if (checking) {
+    const s = checkSummary(rows)
+    const done = s.checksPassed + s.checksWaived
+    return {
+      done,
+      total: done + s.checksFailed + s.checksPending,
+      failed: s.checksFailed,
+      waiting: 0,
+      running: rows.some((r) => r.checkStatus === 'running'),
+    }
+  }
+  // 不变和不用部署的不算进度；失败后已经豁免的算处理完
+  const due = rows.filter((r) => !['unchanged', 'skipped'].includes(r.status) || r.waived)
+  const count = (test: (r: PlanRow) => boolean) => due.filter(test).length
+  return {
+    done: count((r) => r.waived || ['ok', 'succeeded_with_warnings'].includes(r.hexState)),
+    total: due.length,
+    failed: count((r) => !r.waived && r.hexState === 'err'),
+    waiting: count((r) => !r.waived && needsPerson.includes(r.hexState)),
+    running: due.some((r) => r.hexState === 'run'),
+  }
+}
+
+/** 步骤树里各层的进度。只有一层，或者没有一层要做时不列。 */
+export function tierSteps(rows: PlanRow[], checking: boolean): TierStep[] {
+  const tiers = groupByTier(rows).map(([tier, items]) => ({ tier, ...tierCounts(items, checking) }))
+  if (tiers.length < 2 || tiers.every((t) => !t.total)) return []
+  return tiers.map(({ tier, done, total, failed, waiting, running }) => ({
+    tier,
+    state: failed
+      ? 'failed'
+      : running || waiting
+        ? 'running'
+        : total > 0 && done === total
+          ? 'done'
+          : 'available',
+    meta: total ? `${done} / ${total}` : checking ? run.tierNoCheck : run.tierNoDeploy,
+    alert: failed
+      ? { tone: 'error', text: run.tierFailed(failed) }
+      : waiting
+        ? { tone: 'warning', text: run.tierWaiting(waiting) }
+        : undefined,
+  }))
 }
 
 /** 只统计通过、不通过和仍待调测的目标，排除未配置检查、跳过和豁免。 */

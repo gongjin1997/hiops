@@ -10,7 +10,7 @@ import { msg } from '@/i18n'
 import { Button } from '@/kit'
 import { labelOf } from '@/lib/status'
 import type { PrecheckItem } from '../api'
-import type { PlanRow } from '../util'
+import { checkState, checkHex, type PlanRow } from '../util'
 
 const status = msg.status.check
 const labels = {
@@ -20,31 +20,6 @@ const labels = {
   err: status.failed,
   idle: status.unchecked,
 }
-function state(value: string) {
-  switch (value) {
-    case 'passed':
-      return 'ok'
-    case 'failed':
-    case 'error':
-      return 'err'
-    case 'warning':
-      return 'warn'
-    case 'waived':
-    case 'skipped':
-    case 'unconfigured':
-    case 'pending':
-    case 'running':
-      return value
-    default:
-      return 'idle'
-  }
-}
-
-// 执行阶段的豁免仍可能有真实检查结果。只读本项检查状态。
-export function checkState(row: PlanRow) {
-  return row.action === 'skip' || row.action === 'remove' ? 'idle' : state(row.checkStatus)
-}
-
 type Props = Pick<HexGridProps, 'ariaLabel' | 'selected' | 'onSelect' | 'onOpen'> & {
   items: (PlanRow | PrecheckItem)[]
   hidden: string[]
@@ -63,7 +38,7 @@ export function CheckGrid({ items, hidden, onHidden, ...grid }: Props) {
         ? labelOf(msg.delivery.precheck.category, key, 'delivery.precheckCategory')
         : key
       const group = map.get(key) ?? { key, name, items: [] }
-      const st = pre ? state(it.status === 'pending' ? 'unchecked' : it.status) : checkState(it)
+      const st = pre ? checkHex(it.status === 'pending' ? 'unchecked' : it.status) : checkState(it)
       group.items.push({
         id: it.id,
         state: st,

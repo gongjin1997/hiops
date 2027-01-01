@@ -355,6 +355,14 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
   const [open, setOpen] = React.useState(false)
   const id = React.useId()
   const fold = phone && !!phoneSideLabel
+  const pane = React.useRef<HTMLDivElement>(null)
+  // 手机上展开侧栏时直接滚到当前步骤，它前面的对象信息往回滚就能看到
+  React.useEffect(() => {
+    const box = pane.current
+    const step = fold && open && box?.querySelector('[aria-current="step"]')
+    if (box && step)
+      box.scrollTop += step.getBoundingClientRect().top - box.getBoundingClientRect().top - 8
+  }, [fold, open])
 
   // 两栏始终留在同一层。切换宽度时不重建编辑表单和抽屉。
   return (
@@ -379,6 +387,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
           </button>
         )}
         <div
+          ref={pane}
           data-split-pane="side"
           id={id}
           hidden={fold && !open}

@@ -169,6 +169,12 @@ afterEach(() => {
 })
 
 const row = (name: RegExp) => screen.getByRole('row', { name })
+/** 左栏步骤树里的各层，按步骤先后排；部署在前，调测在后 */
+const tierLinks = (name = '') =>
+  within(screen.getByRole('navigation', { name: '工程步骤' })).queryAllByRole('link', {
+    name: new RegExp('^M\\d.*' + name),
+  })
+const pickTier = (name: string) => fireEvent.click(tierLinks(name)[0])
 const confirmButton = () => screen.queryByRole('button', { name: '确认已下线' })
 
 /** 最先要做的一项直接在行里，其余在“更多”里 */
@@ -605,10 +611,43 @@ describe('交付工程计划项', () => {
   it('按实际部署层级区分混合、串行和并行', () => {
     renderProject(project([item('core', { tier: 'M2' }), item('report', { tier: 'M3' })]))
     expect(descValue('执行方式')).toBe('分层执行，M3 可并行')
-    fireEvent.click(screen.getByText('M2 核心'))
+    pickTier('核心')
     expect(descValue('执行方式')).toBe('逐个执行，失败即停')
-    fireEvent.click(screen.getByText('M3 外围'))
+    pickTier('外围')
     expect(descValue('执行方式')).toBe('按依赖并行')
+  })
+  it('左栏步骤树列出各层的进度和失败数，点一层只看这一层，点步骤回到全部', () => {
+    renderProject(
+      project([
+        item('db', { tier: 'M1', executionStatus: 'succeeded', checkStatus: 'passed' }),
+        item('core', { tier: 'M2', executionStatus: 'failed', lastError: '端口被占用' }),
+        item('api', { tier: 'M2', executionStatus: 'succeeded' }),
+        item('report', { tier: 'M3', executionStatus: 'cancelled' }),
+        item('same', { ...skip, tier: 'M3' }),
+      ]),
+    )
+    expect(tierLinks().map((a) => a.textContent)).toEqual([
+      'M1 基础1 / 1 已完成',
+      'M2 核心失败 1 1 / 2 失败',
+      'M3 外围0 / 1 ',
+      'M1 基础1 / 1 已完成',
+      'M2 核心0 / 2 ',
+      'M3 外围0 / 1 ',
+    ])
+    expect(screen.getByText('按 M1、M2、M3 的顺序部署，前一层全部成功才开始下一层。')).toBeTruthy()
+    pickTier('基础')
+    expect(tierLinks('基础')[0].getAttribute('aria-current')).toBe('step')
+    expect(screen.getByRole('heading', { name: 'deploy_run · M1 基础' })).toBeTruthy()
+    expect(row(/node-db/)).toBeTruthy()
+    expect(screen.queryByRole('row', { name: /node-core/ })).toBeNull()
+    // 别的层失败了，在哪一层都看得见；点它回到全部
+    fireEvent.click(screen.getByRole('button', { name: /查看 core node-core/ }))
+    expect(document.activeElement).toBe(row(/node-core/))
+    expect(tierLinks().some((a) => a.hasAttribute('aria-current'))).toBe(false)
+    pickTier('外围')
+    fireEvent.click(screen.getByRole('link', { name: /^deploy_run/ }))
+    expect(screen.getByRole('heading', { name: 'deploy_run' })).toBeTruthy()
+    expect(row(/node-db/)).toBeTruthy()
   })
   it('只需调测和跳过的层级不改变部署方式', () => {
     renderProject(
@@ -657,7 +696,7 @@ describe('交付工程计划项', () => {
       item('retry', { tier: 'M1', executionStatus: 'failed', lastError: '检查服务端口' }),
     ])
     renderProject(result)
-    fireEvent.click(screen.getByText('M3 外围'))
+    pickTier('外围')
     const reveal = () =>
       fireEvent.click(screen.getByRole('button', { name: /查看 retry node-retry/ }))
     reveal()
@@ -674,7 +713,7 @@ describe('交付工程计划项', () => {
         Array.from({ length: 27 }, (_, i) => item('svc-' + i, { executionStatus: 'succeeded' })),
       ),
     )
-    expect(screen.queryByText('M2 核心')).toBeNull()
+    expect(tierLinks()).toHaveLength(0)
     expect(screen.queryByText('node-svc-25')).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     fireEvent.click(screen.getByRole('gridcell', { name: /node-svc-25/ }))
@@ -1033,7 +1072,7 @@ describe('交付工程计划项', () => {
     expect(screen.getByRole('gridcell', { name: /unchanged.*，不变/ })).toBeTruthy()
     expect(screen.getByRole('gridcell', { name: /stopped.*，已取消/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /已跳过\s*2/ })).toBeTruthy()
-    fireEvent.click(screen.getByText('M2 核心'))
+    pickTier('核心')
     expect(screen.getAllByRole('gridcell')).toHaveLength(4)
     expect(screen.getByRole('img', { name: /已跳过 2/ }).getAttribute('aria-label')).toBe(
       '已跳过 2、不变 1、已取消 1',
@@ -1478,7 +1517,7 @@ describe('交付工程调测豁免', () => {
     })
   })
 
-  it('独立调测失败后可以重测，按层筛选只影响明细', async () => {
+  it('独立调测失败后可以重测，选中一层时汇总只算这一层，别的层失败仍写在最上面', async () => {
     const data = {
       ...dialing,
       status: 'verify_failed',
@@ -1504,7 +1543,12 @@ describe('交付工程调测豁免', () => {
     renderProject(data, 'execute')
     expect(row(/node-api/).textContent).toContain('不通过')
     expect(descValue('通过率')).toBe('50%')
-    fireEvent.click(screen.getByText('M3 外围'))
+    expect(tierLinks().map((a) => a.textContent)).toEqual([
+      'M1 基础失败 1 0 / 1 失败',
+      'M3 外围1 / 1 已完成',
+    ])
+    pickTier('外围')
+    expect(screen.getByRole('heading', { name: /M3 外围/ })).toBeTruthy()
     expect(screen.queryByText('node-api')).toBeNull()
     expect(row(/node-worker/).textContent).toContain('通过')
     fireEvent.click(screen.getByRole('button', { name: /查看 api node-api/ }))
@@ -1513,7 +1557,10 @@ describe('交付工程调测豁免', () => {
     fireEvent.click(failedDetail.getByText('关闭'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByRole('row', { name: /node-api/ })).toBeNull()
+    expect(descValue('通过率')).toBe('100%')
+    fireEvent.click(screen.getByRole('link', { name: /^deploy_run/ }))
     expect(descValue('通过率')).toBe('50%')
+    expect(row(/node-api/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull())
     expect(fetch).toHaveBeenNthCalledWith(

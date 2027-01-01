@@ -10,8 +10,11 @@ import {
   groupByTier,
   tierLabel,
   verifyPassRate,
+  checkSummary,
+  planRows,
+  tierSteps,
 } from '../util'
-import type { StepNode } from '@/api/schema'
+import type { PlanItem, StepNode } from '@/api/schema'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 
 const SAMPLE_TREE: StepNode[] = [
@@ -88,6 +91,35 @@ describe('delivery/util', () => {
     })
   })
 
+  it('各层排在所属步骤下面，不参与上一步和下一步；步骤不能进时各层也不能进', () => {
+    const tree = projectSteps(
+      SAMPLE_TREE,
+      (k, tier) => `/step/${k}${tier ? `?tier=${tier}` : ''}`,
+      (key) =>
+        key === 'verify' || key === 'accept'
+          ? [
+              { tier: 'M1', state: 'done', meta: '2 / 2' },
+              {
+                tier: 'M2',
+                state: 'failed',
+                meta: '1 / 3',
+                alert: { tone: 'error', text: '失败 2' },
+              },
+            ]
+          : [],
+    )
+    expect(tree.items.slice(4).map((x) => [x.key, x.level, x.state, x.to])).toEqual([
+      ['verify', 2, 'running', '/step/verify'],
+      ['verify/M1', 3, 'done', '/step/verify?tier=M1'],
+      ['verify/M2', 3, 'failed', '/step/verify?tier=M2'],
+      ['accept', 1, 'todo', '/step/accept'],
+      ['accept/M1', 2, 'todo', '/step/accept?tier=M1'],
+      ['accept/M2', 2, 'todo', '/step/accept?tier=M2'],
+    ])
+    expect(tree.items.at(-1)?.reason).toBe('等待前序完成')
+    expect(tree.leaves).not.toContain('verify/M1')
+  })
+
   it('步骤未匹配到阶段时不猜进度', () => {
     for (const stageNumber of [0, 5]) {
       expect(
@@ -110,6 +142,90 @@ describe('delivery/util', () => {
       ['M2 核心', ['core']],
       ['M3 外围', ['first', 'second']],
     ])
+  })
+
+  const rowsOf = (items: Partial<PlanItem>[]) =>
+    planRows({
+      id: 'p',
+      envId: 'e',
+      planItems: items.map(
+        (it, i) =>
+          ({
+            id: `i${i}`,
+            projectId: 'p',
+            envId: 'e',
+            serviceName: `s${i}`,
+            targetKey: `n${i}`,
+            action: 'install',
+            tier: 'M1',
+            executionStatus: 'succeeded',
+            checkStatus: 'passed',
+            ...it,
+          }) as PlanItem,
+      ),
+    })
+
+  it('调测汇总和后端同一套算法：跳过、豁免、未配置各算各的，没见过的状态算待调测', () => {
+    expect(
+      checkSummary(
+        rowsOf([
+          {},
+          { action: 'remove' },
+          { action: 'skip' },
+          { action: 'remove', checkStatus: 'skipped' },
+          { waived: true, executionStatus: 'skipped', checkStatus: 'skipped' },
+          { waived: true, checkStatus: 'waived' },
+          { checkStatus: 'waived' },
+          { waived: true, checkStatus: 'failed' },
+          { checkStatus: 'unconfigured' },
+          { checkStatus: 'running' },
+          { checkStatus: 'new' },
+        ]),
+      ),
+    ).toEqual({
+      checksPassed: 1,
+      checksFailed: 1,
+      checksPending: 4,
+      checksUnconfigured: 1,
+      checksSkipped: 3,
+      checksWaived: 1,
+    })
+  })
+
+  it('各层只数要做的项；失败、待处理单独写出来；只有一层或都不用做时不列', () => {
+    const tiers = (items: Partial<PlanItem>[], checking = false) =>
+      tierSteps(rowsOf(items), checking).map((t) => [t.tier, t.state, t.meta, t.alert?.text])
+    expect(
+      tiers([
+        {},
+        { action: 'skip' },
+        { tier: 'M2', executionStatus: 'failed' },
+        { tier: 'M2', executionStatus: 'failed', waived: true },
+        { tier: 'M3', executionStatus: 'unconfirmed' },
+        { tier: 'M4', action: 'check', executionStatus: 'skipped' },
+      ]),
+    ).toEqual([
+      ['M1', 'done', '1 / 1', undefined],
+      ['M2', 'failed', '1 / 2', '失败 1'],
+      ['M3', 'running', '0 / 1', '待处理 1'],
+      ['M4', 'available', '无需部署', undefined],
+    ])
+    expect(
+      tiers(
+        [
+          { checkStatus: 'waived', waived: true },
+          { tier: 'M2', checkStatus: 'running' },
+          { tier: 'M3', checkStatus: 'unconfigured' },
+        ],
+        true,
+      ),
+    ).toEqual([
+      ['M1', 'done', '1 / 1', undefined],
+      ['M2', 'running', '0 / 1', undefined],
+      ['M3', 'available', '无需调测', undefined],
+    ])
+    expect(tiers([{}, {}])).toEqual([])
+    expect(tiers([{ action: 'skip' }, { tier: 'M2', action: 'skip' }])).toEqual([])
   })
 
   it('parses and formats structured CPU/memory quantities', () => {

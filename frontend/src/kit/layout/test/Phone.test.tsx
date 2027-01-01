@@ -406,6 +406,21 @@ it('分栏写了 phoneSideLabel 时，手机上侧栏默认收起成一行，点
   expect(screen.getByText('目录树').closest('[hidden]')).toBeNull()
 })
 
+it('手机上展开步骤时从当前步骤看起', () => {
+  render(
+    <SplitPanel side={<a aria-current="step">部署</a>} phoneSideLabel="工程步骤">
+      <div>主栏</div>
+    </SplitPanel>,
+  )
+  const step = screen.getByText('部署')
+  const pane = step.closest<HTMLElement>('[data-split-pane]')!
+  step.getBoundingClientRect = () => new DOMRect(0, 500, 300, 36)
+  pane.getBoundingClientRect = () => new DOMRect(0, 140, 300, 400)
+  expect(pane.scrollTop).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: '工程步骤' }))
+  expect(pane.scrollTop).toBe(352)
+})
+
 it('侧栏本地搜索未命中当前项时，只过滤抽屉，手机标题仍是当前项和它的计数', async () => {
   const onSelect = vi.fn()
   render(

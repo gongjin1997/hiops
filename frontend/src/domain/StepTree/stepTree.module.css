@@ -57,12 +57,11 @@
 .l3 {
   height: 32px;
   padding-left: 60px;
-  color: hsl(var(--muted-foreground));
 }
 .l3 .node {
-  left: 15px;
-  width: 5px;
-  height: 5px;
+  left: 14px;
+  width: 7px;
+  height: 7px;
   border: 0;
   background: hsl(var(--border-strong));
   box-shadow: 0 0 0 3px hsl(var(--card));
@@ -141,6 +140,12 @@
   height: 11px;
   border: 0;
 }
+.l2.fail .node,
+.l3.fail .node {
+  left: 13px;
+  width: 9px;
+  height: 9px;
+}
 .todo {
   color: hsl(var(--muted-foreground));
   cursor: not-allowed;
@@ -151,6 +156,7 @@
 .meta {
   margin-left: auto;
   flex: none;
+  white-space: nowrap;
   font-size: 0.8125rem;
   line-height: 1.25rem;
   font-weight: 400;
