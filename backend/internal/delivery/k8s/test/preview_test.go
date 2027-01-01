@@ -75,8 +75,8 @@ func TestManifestCatalogPostgres(t *testing.T) {
 	seedCatalogService(t, h, "host", "host", "host")
 	seedCatalogService(t, h, "local", "local", "container")
 	seedCatalogService(t, h, "global", "global", "container")
-	seedCatalogService(t, h, "pending", "pending", "container")
-	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_product_versions SET status='importing' WHERE id='pending';INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('missing','preview-product','missing','x')`); err != nil {
+	seedCatalogService(t, h, "foreign", "foreign", "container")
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_product_versions SET product='other' WHERE id='foreign';INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)VALUES('missing','preview-product','missing','x')`); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/preview-product/"
@@ -85,9 +85,10 @@ func TestManifestCatalogPostgres(t *testing.T) {
 		seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, svc, svc, svc, manifestV1+"\n# original", "actor")
 		return k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: manifestV1}
 	}
-	for _, svc := range []string{"missing", "host", "pending"} {
+	for _, svc := range []string{"missing", "host"} {
 		requirePreviewField(t, h, base+svc+"/revisions", input(svc), "service")
 	}
+	h.API("POST", base+"foreign/revisions", input("foreign"), http.StatusConflict, nil)
 	for _, svc := range []string{"local", "global"} {
 		h.API("POST", base+svc+"/revisions", input(svc), 201, nil)
 	}
@@ -95,7 +96,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND status='active'`, h.EnvID).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("revision count %d err=%v", count, err)
 	}
-	t.Log("ready containers accepted, host/importing/unknown rejected on service; 2 revisions")
+	t.Log("containers accepted, host/foreign/unknown rejected on service; 2 revisions")
 }
 
 func TestManifestPreviewContract(t *testing.T) {
@@ -165,7 +166,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	seedCatalogService(t, h, "v1", "local", "container")
 	seedCatalogService(t, h, "v2", "local", "container")
 	seedCatalogService(t, h, "v3", "different", "container")
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='v2'`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET product='other' WHERE id='v2'`); err != nil {
 		t.Fatal(err)
 	}
 	owner := artifact.Owner{Actor: "admin", Purpose: "product-version"}
@@ -428,9 +429,6 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		req.VersionID = "wrong-format"
 		requirePreviewField(t, h, path, req, "versionId")
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='wrong-format'`); err != nil {
-		t.Fatal(err)
-	}
 	// A sensitive parameter must also be masked outside a Secret. A parser
 	// error after substitution cannot include the offending input in the response.
 	saveSensitive := func(value string) {
@@ -452,7 +450,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	ensureSafe(requirePreviewField(t, h, path, in, "paramsRef"))
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='v1'`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_services SET deploy_mode='host' WHERE version_id='v1'`); err != nil {
 		t.Fatal(err)
 	}
 	requirePreviewField(t, h, path, in, "service")

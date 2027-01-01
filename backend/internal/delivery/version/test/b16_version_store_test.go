@@ -282,7 +282,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 				}
 			}
 		}
-		internal, err := h.Server.Versions.GetReadyVersion(t.Context(), id)
+		internal, err := h.Server.Versions.GetVersion(t.Context(), id)
 		if err != nil || len(internal.Scripts) != 1 || internal.Scripts[0].Content != script ||
 			len(internal.Services) != 1 || len(internal.Services[0].TemplateDoc) == 0 {
 			t.Fatalf("missing internal script or template: %v", err)
@@ -423,7 +423,7 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 		run(`INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
  VALUES($1,'v',$2,$1,$3,$4,'test')`, f.kind, f.name, f.path, sampleproduct.Checksum("test"))
 	}
-	load := func() error { _, err := h.Server.Versions.GetReadyVersion(t.Context(), "v"); return err }
+	load := func() error { _, err := h.Server.Versions.GetVersion(t.Context(), "v"); return err }
 	if err := load(); err != nil {
 		t.Fatal(err)
 	}

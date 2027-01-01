@@ -325,7 +325,7 @@ func TestScriptForPlanOrderPostgres(t *testing.T) {
  ('x2','local','upgrade-X','X','upgrade',repeat('f',64)),
  ('a2','other','remove-a','a','uninstall',repeat('0',64)),
  ('g1','local','general','','install',repeat('1',64))`)
-	all, err := h.Server.Versions.RequireReadyVersions(t.Context(), "local", "other")
+	all, err := h.Server.Versions.RequireVersions(t.Context(), "local", "other")
 	if err != nil {
 		t.Fatal(err)
 	}

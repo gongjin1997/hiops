@@ -166,20 +166,30 @@ func TestVersionReadersPostgres(t *testing.T) {
 	bearer.get(t, n06Detail(pv.ID), 401, nil)
 }
 
-// An unfinished import looks exactly like a version that does not exist.
-func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
+// A transaction publishes the version and its scripts together.
+func TestVersionAtomicVisibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	admin := versionClient{h: h}
 	env := h.EnvID
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
- SELECT 'n06-'||id,id,'check','bin/test','sample-'||id,repeat(CASE id WHEN 'busy' THEN 'b' ELSE 'a' END,64)
- FROM delivery_product_versions WHERE id IN ('busy','platform');
+ VALUES ('n06-platform','platform','check','bin/test','sample-platform',repeat('a',64));
  UPDATE delivery_product_versions SET upgrade_from=ARRAY['v3'] WHERE id='platform'`)
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES('incoming','sample','v3','sample');
+ INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
+ VALUES('n06-incoming','incoming','check','bin/test','sample-incoming',repeat('b',64))`); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{n06System, n06List(env)} {
 		admin.visible(t, path, "platform", "local", "other", "empty")
 	}
-	for _, id := range []string{"busy", "\x00"} {
+	for _, id := range []string{"incoming", "\x00"} {
 		admin.hidden(t, n06Detail(id), n06Detail("absent"))
 		admin.hidden(t, n06Diff(id, "platform"), n06Diff("absent", "platform"))
 		admin.hidden(t, n06Diff("platform", id), n06Diff("platform", "absent"))
@@ -201,7 +211,11 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 		}
 	}
 	check(false)
-	execVersionFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='busy'`)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	admin.get(t, n06Detail("incoming"), 200, nil)
+	admin.get(t, n06Scripts(env, "incoming"), 200, nil)
 	check(true)
 
 	// The registration tab needs the scripts, their parameters and the
@@ -227,8 +241,8 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 func TestVersionCheckedBeforeExpansionPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
-	execVersionFixture(t, db, `CREATE TABLE delivery_product_versions(id text,status text);
- INSERT INTO delivery_product_versions VALUES ('ready','ready'),('busy','importing');
+	execVersionFixture(t, db, `CREATE TABLE delivery_product_versions(id text);
+ INSERT INTO delivery_product_versions VALUES ('ready');
  SET default_transaction_read_only = on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ActorAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) { return httpx.Actor{ID: "reader"}, true }}).RegisterRoutes(mux)
@@ -236,7 +250,7 @@ func TestVersionCheckedBeforeExpansionPostgres(t *testing.T) {
 		path   string
 		status int
 	}{
-		{n06Detail("busy"), 404}, {n06Diff("busy", "ready"), 404}, {n06Detail("ready"), 500}, {n06Diff("ready", "ready"), 500},
+		{n06Detail("missing"), 404}, {n06Diff("missing", "ready"), 404}, {n06Detail("ready"), 500}, {n06Diff("ready", "ready"), 500},
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
@@ -246,14 +260,14 @@ func TestVersionCheckedBeforeExpansionPostgres(t *testing.T) {
 	}
 }
 
-func TestReadyVersionsPostgres(t *testing.T) {
+func TestAvailableVersionsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,checks)
- VALUES('a','platform','api',2,'[]'),('b','platform','worker',1,'[]'),('c','local','api',1,'[]'),('d','busy','broken',1,'{}');
+ VALUES('a','platform','api',2,'[]'),('b','platform','worker',1,'[]'),('c','local','api',1,'[]');
  UPDATE delivery_product_versions SET disabled_at=now() WHERE id='local'`)
-	ids := []string{"busy", "platform", "local", "platform", "absent", "", "\x00"}
-	got, err := h.Server.Versions.ReadyVersions(t.Context(), ids)
+	ids := []string{"platform", "local", "platform", "absent", "", "\x00"}
+	got, err := h.Server.Versions.AvailableVersions(t.Context(), ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +275,7 @@ func TestReadyVersionsPostgres(t *testing.T) {
 	if len(got) != 2 || len(a.Services) != 2 || a.Services[0].Name != "worker" || a.Services[1].Name != "api" || b.DisabledAt == nil || len(b.Services) != 1 || b.Services[0].Name != "api" {
 		t.Fatal("versions not isolated or services out of order")
 	}
-	if _, err := h.Server.Versions.RequireReadyVersions(t.Context(), "platform", "busy"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := h.Server.Versions.RequireVersions(t.Context(), "platform", "missing"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("incomplete version set: %v", err)
 	}
 }
@@ -304,7 +318,7 @@ func TestVersionTextListsPostgres(t *testing.T) {
     UPDATE delivery_version_scripts SET params=ARRAY['port','team'];
     UPDATE delivery_version_services SET depends_on=ARRAY['cache','db']`)
 	execVersionFixture(t, h.DB, `UPDATE delivery_version_services SET artifact_refs=$1`, pq.Array(refs))
-	pv, err := h.Server.Versions.GetReadyVersion(t.Context(), "platform")
+	pv, err := h.Server.Versions.GetVersion(t.Context(), "platform")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +371,7 @@ func TestPlanVersionBatchPostgres(t *testing.T) {
 		status  int
 	}{
 		{"sample", []string{"other"}, 500},
-		{"sample", []string{"other", "busy"}, 404},
+		{"sample", []string{"other", "missing"}, 404},
 		{"sample", []string{"platform", "absent"}, 404},
 		{"sample", []string{"platform", "\x00"}, 404},
 		{"different", []string{"platform"}, 404},
@@ -374,16 +388,16 @@ func TestVersionScriptChangeBaselinePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	admin := versionClient{h: h}
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,name,manifest_sha256) VALUES ('same','sample','v5','ready','sample','fixture');
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,manifest_sha256) VALUES ('same','sample','v5','sample','fixture');
  INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
  SELECT 'diff-'||id,id,CASE WHEN id='other' THEN 'different' ELSE 'check' END,'bin/test',CASE WHEN id='same' THEN 'sample-platform' ELSE 'sample-'||id END,
  CASE WHEN id='local' THEN repeat('a',64) ELSE repeat('b',64) END
- FROM delivery_product_versions WHERE id IN ('local','other','busy','platform','same')`)
+ FROM delivery_product_versions WHERE id IN ('local','other','platform','same')`)
 	for _, tc := range []struct {
 		label   string
 		changed bool
 	}{
-		{"v3", false}, // 未完成引入，没有可比的版本。
+		{"v3", false}, // 缺少基线版本。
 		{"unknown", false},
 		{"v4", true}, // 已就绪，尚无脚本。
 		{"v0", true}, // 只有其他脚本。

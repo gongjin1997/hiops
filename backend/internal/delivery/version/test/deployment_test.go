@@ -52,7 +52,7 @@ func deploymentFixture(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	seedVisibleVersions(t, h)
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position)
- SELECT v.id||n,v.id,'svc-'||n,n FROM (VALUES('local'),('other'),('platform'),('busy')) v(id)
+ SELECT v.id||n,v.id,'svc-'||n,n FROM (VALUES('local'),('other'),('platform')) v(id)
  CROSS JOIN generate_series(1,4) n`)
 }
 
@@ -70,7 +70,7 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
  ($1,'sample','','v2','svc-4','private-target-i','host',1),
  ($1,'sample','local','v1','svc-3','private-target-j','host',1),
  ($1,'sample','other','v0','svc-1','private-target-k','host',1),
- ($1,'sample','busy','v3','svc-1','private-target-l','host',1),
+ ($1,'sample','absent','v3','svc-1','private-target-l','host',1),
  ('main','sample','platform','v2','svc-4','private-target-m','host',1),
  ('main','sample','other','v0','svc-1','private-target-n','host',1)`, h.EnvID)
 	reader, uid := n06Account(t, h, "deployment-reader", h.EnvID, "read")
@@ -105,7 +105,7 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 			t.Fatal("platform deployment data")
 		}
 	}
-	t.Log("evidence 2/4 vs 1/4 across environments, zero replicas, unknown services and unfinished versions ignored, revoked 404")
+	t.Log("evidence 2/4 vs 1/4 across environments, zero replicas, unknown services and missing versions ignored, revoked 404")
 }
 
 func TestVersionDeploymentActivePostgres(t *testing.T) {
@@ -164,8 +164,8 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 
 func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,created_at)
- SELECT 'p'||n,'many','v'||n,'test','ready','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,created_at)
+ SELECT 'p'||n,'many','v'||n,'test','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
  INSERT INTO delivery_version_services(id,version_id,service_name) SELECT id,id,'web' FROM delivery_product_versions WHERE product='many'`)
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version,version_id,service_name,target_key)
  SELECT $1,product,version,id,'web','private-target-'||id FROM delivery_product_versions WHERE product='many'`, h.EnvID)

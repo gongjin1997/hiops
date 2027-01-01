@@ -191,7 +191,7 @@ func lockReportManifests(ctx context.Context, tx *sql.Tx, product string, ids pq
 		out[id] = v
 		return nil
 	}, `SELECT id,version,manifest_sha256,manifest_json FROM delivery_product_versions
- WHERE product=$1 AND status='ready' AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, product, ids)
+ WHERE product=$1 AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, product, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -1578,9 +1578,6 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ProjectPlanRequest{}, httpx.Actor{ID: uid, Username: "scope-op", SubjectType: "service_account"}); err == nil {
 		t.Fatal("service account gained member access")
 	}
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)
-	f.expectRollback(t, "/plan", nil, 404)
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, f.versions[2].ID)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
 	planExec(t, h.DB, `UPDATE ops_scripts SET script_status='revoked' WHERE environment_id=$1 AND sha256=$2`, h.EnvID, f.versions[0].Scripts[0].SHA256)

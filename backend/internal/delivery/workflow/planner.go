@@ -136,7 +136,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			}
 		}
 	}
-	versions, err := s.VersionService.ReadyVersions(ctx, ids)
+	versions, err := s.VersionService.AvailableVersions(ctx, ids)
 	if err != nil {
 		return nil, nil, versionReadError()
 	}
@@ -529,7 +529,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 				oldIDs = append(oldIDs, id)
 			}
 		}
-		old, err := s.VersionService.ReadyVersions(ctx, oldIDs)
+		old, err := s.VersionService.AvailableVersions(ctx, oldIDs)
 		if err != nil {
 			return nil, nil, versionReadError()
 		}

@@ -88,7 +88,7 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (ProductVersi
 			}
 		}
 	}
-	selectPage := `SELECT ` + versionFields + ` FROM delivery_product_versions WHERE ` + readyVersion + versionWindow
+	selectPage := `SELECT ` + versionFields + ` FROM delivery_product_versions` + versionWindow
 	items, err := queryVersions(ctx, db, selectPage, q.args(), inventoryEnv, runs)
 	if err != nil {
 		return ProductVersionList{}, err
@@ -103,7 +103,7 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (ProductVersi
 
 // Perform visibility, search and seek before counting services or checking deployments.
 // The row anchoring the previous page may have disappeared.
-const versionWindow = ` AND ($1='' OR product=$1)
+const versionWindow = ` WHERE ($1='' OR product=$1)
  AND ($6='' OR id=$6)
  AND ($2='' OR strpos(lower(product),lower($2))>0 OR strpos(lower(version),lower($2))>0 OR strpos(lower(name),lower($2))>0)
  AND ($3::timestamptz IS NULL OR (created_at,id COLLATE "C")<($3,$4::text COLLATE "C"))

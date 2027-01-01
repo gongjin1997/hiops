@@ -264,7 +264,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             "id": ver_id,
             "product": product,
             "version": version,
-            "status": "ready",
             "manifestSha256": manifest_sha,
         }
         art_rows = [
@@ -419,7 +418,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.check_file_rows(broken)
 
-    def test_negative_db_record_missing_unready_or_tampered(self):
+    def test_negative_db_record_missing_or_tampered(self):
         with tempfile.TemporaryDirectory() as td:
             fx = self._build_fixture_tree(Path(td))
 
@@ -432,8 +431,8 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(missing_dst, fx["src"], [fx["restored"]], fx["product"], fx["version"])
 
-            # Non-ready status
-            bad_ver = dict(fx["ver_row"], status="importing")
+            # Invalid version identifier
+            bad_ver = dict(fx["ver_row"], id=" ")
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(
                     lambda _d, sql: json.dumps(bad_ver if "delivery_product_versions" in sql else fx["art_rows"]),

@@ -351,12 +351,10 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	req["comment"] = strings.Repeat("字", 256)
 	registrationAPI(t, operator.h, "POST", path, req, 200, nil)
 	assertRegistration(t, h, pv, "sample-runner")
-	execVersionFixture(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, pv.ID)
 	before = registrationSnapshot(t, h)
-	registrationAPI(t, h, "POST", path, req, 404, nil)
-	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 404, nil)
+	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/absent/register-artifacts", nil, 404, nil)
 	if registrationSnapshot(t, h) != before {
-		t.Fatal("unfinished version leaked into registry")
+		t.Fatal("missing version leaked into registry")
 	}
 }
 
@@ -971,6 +969,6 @@ func TestPlanSourceVersionLocksPostgres(t *testing.T) {
 	check("sample", refs, http.StatusConflict)
 	check("sample", version.Labels{"": "v2", "local": "v1"}, http.StatusConflict)
 	check("sample", version.Labels{"local": ""}, http.StatusConflict)
-	check("sample", version.Labels{"busy": "v3"}, http.StatusNotFound)
+	check("sample", version.Labels{"absent": "v3"}, http.StatusNotFound)
 	check("wrong-product", version.Labels{"local": "v1"}, http.StatusNotFound)
 }

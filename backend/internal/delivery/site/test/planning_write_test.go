@@ -116,11 +116,10 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 func sitePlanVersions(t *testing.T) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256) VALUES
- ('shared','app','1','ready',repeat('a',64)),
- ('next','app','2','ready',repeat('b',64)),
- ('unready','app','3','importing',repeat('c',64)),
- ('unrelated','other-product','4','ready',repeat('d',64))`); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES
+ ('shared','app','1',repeat('a',64)),
+ ('next','app','2',repeat('b',64)),
+ ('unrelated','other-product','4',repeat('d',64))`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required)
@@ -183,7 +182,7 @@ func TestSitePlanProductScopePostgres(t *testing.T) {
 func TestSitePlanVersionSelectionPostgres(t *testing.T) {
 	h := sitePlanVersions(t)
 	url := "/api/v1/environments/" + h.EnvID + "/site/plan"
-	for _, tc := range []struct{ id, product string }{{"unrelated", "app"}, {"unready", "app"}, {"absent", "app"}, {"shared", "different"}} {
+	for _, tc := range []struct{ id, product string }{{"unrelated", "app"}, {"absent", "app"}, {"shared", "different"}} {
 		t.Run(tc.id, func(t *testing.T) {
 			r := h.DoRaw(http.MethodGet, url+"?product="+tc.product+"&versionId="+tc.id, nil, nil)
 			r.Body.Close()

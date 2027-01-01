@@ -76,7 +76,7 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if len(keys) == 0 {
 		return map[string]ProductVersion{}, nil
 	}
-	if err := checkReady(ctx, p.tx, keys, true); err != nil {
+	if err := checkVersions(ctx, p.tx, keys, true); err != nil {
 		return nil, planRegistryError(err)
 	}
 	versions, err := loadVersions(ctx, p.tx, keys, readRequired)
@@ -152,7 +152,7 @@ func (v Labels) Match(ctx context.Context, tx *sql.Tx, product string, lock bool
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	q := `SELECT id FROM delivery_product_versions WHERE ` + readyVersion + ` AND product=$1
+	q := `SELECT id FROM delivery_product_versions WHERE product=$1
  AND (id,version) IN (SELECT * FROM unnest($2::text[],$3::text[]))`
 	if lock {
 		q += " ORDER BY id FOR SHARE"

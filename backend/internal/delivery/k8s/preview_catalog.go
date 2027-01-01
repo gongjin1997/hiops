@@ -132,7 +132,7 @@ func (q previewQuery) authorize(ctx context.Context, tx *sql.Tx, actor httpx.Act
 
 // Refine containerCatalog with names that are safe to show and send back.
 // The source itself need not have this service or appear on the requested page.
-const previewVersionScope = `v.status='ready' AND v.product<>'' AND v.product=btrim(v.product) AND v.product !~ '[[:cntrl:]]'`
+const previewVersionScope = `v.product<>'' AND v.product=btrim(v.product) AND v.product !~ '[[:cntrl:]]'`
 
 func (q previewQuery) checkRevision(ctx context.Context, tx *sql.Tx) error {
 	var present int

@@ -27,26 +27,26 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		platVerID      = "abed81fa2483431f622813063940702a"
 		secondVerID    = "da3b0a03303fa115d61f52cb0c14a90d"
 		wrongProdVerID = "8b1ed51ff26904164d75d45579afac5e"
-		importingVerID = "4c81c15438e4750e03e34df5e6051f32"
+		malformedVerID = "4c81c15438e4750e03e34df5e6051f32"
 		missingVerID   = "20c2c4f8cd9c6f71721b7a4bf133a465"
 		otherEnvVerID  = "8bf399ea65d1f0869329c42c9303b2c8"
 	)
 
 	const (
 		canaryWrongProd = "WRONG_PROD_SECRET_VER_8_8"
-		canaryImporting = "IMPORTING_SECRET_VER_7_7"
+		canaryMalformed = "BAD\nLABEL_VER_7_7"
 		canaryOtherEnv  = "OTHER_ENV_VER_5_5"
 	)
 
 	digest := strings.Repeat("a", 64)
-	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,name,version,status,manifest_sha256) VALUES
-		($1,'redis-cluster-native','Redis 集群','2.0.5','ready',$6),
-		($2,'sample-erp','ERP','1.0.2','ready',$6),
-		($3,'other-secret-product','其他产品',$7,'ready',$6),
-		($4,'redis-sentinel','导入中版本',$8,'importing',$6),
-		($5,'other-env-product','他环境产品',$9,'ready',$6)`,
-		platVerID, secondVerID, wrongProdVerID, importingVerID, otherEnvVerID,
-		digest, canaryWrongProd, canaryImporting, canaryOtherEnv)
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,name,version,manifest_sha256) VALUES
+		($1,'redis-cluster-native','Redis 集群','2.0.5',$6),
+		($2,'sample-erp','ERP','1.0.2',$6),
+		($3,'other-secret-product','其他产品',$7,$6),
+		($4,'redis-sentinel','标签异常版本',$8,$6),
+		($5,'other-env-product','他环境产品',$9,$6)`,
+		platVerID, secondVerID, wrongProdVerID, malformedVerID, otherEnvVerID,
+		digest, canaryWrongProd, canaryMalformed, canaryOtherEnv)
 
 	// Attach a unique delivery project to platVerID so projectId jump target is preserved.
 	const projID = "proj-redis-cluster-205"
@@ -60,11 +60,11 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		('pre-plat',$1,'redis-cluster-native',$3,'passed',true,$8),
 		('pre-second',$1,'sample-erp',$4,'passed',true,$9),
 		('pre-wrong-prod',$1,'redis-wrong-ref',$5,'passed',true,$10),
-		('pre-importing',$1,'redis-sentinel',$6,'passed',true,$11),
+		('pre-malformed',$1,'redis-sentinel',$6,'passed',true,$11),
 		('pre-missing',$1,'redis-missing',$12,'passed',true,$13),
 		('pre-other-env',$2,'other-env-product',$7,'passed',true,$8)`,
 		env, otherEnv,
-		platVerID, secondVerID, wrongProdVerID, importingVerID, otherEnvVerID,
+		platVerID, secondVerID, wrongProdVerID, malformedVerID, otherEnvVerID,
 		baseAt,
 		baseAt.Add(-time.Minute),
 		baseAt.Add(-2*time.Minute),
@@ -85,10 +85,10 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		t.Fatalf("unexpected counts/items: total=%d counts=%+v len=%d", out.Total, out.CountsByType, len(out.Items))
 	}
 
-	// Never leak wrong-product, importing or other-environment version strings.
+	// Never leak wrong-product, malformed or other-environment version strings.
 	bodyStr := string(raw)
 	for _, secret := range []string{
-		canaryWrongProd, canaryImporting, canaryOtherEnv,
+		canaryWrongProd, canaryMalformed, canaryOtherEnv,
 		"other-secret-product", "other-env-product", "pre-other-env",
 	} {
 		if strings.Contains(bodyStr, secret) {
@@ -122,7 +122,7 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		t.Fatalf("second version altered: %+v", second)
 	}
 
-	// 2. Wrong-product / importing / missing versions fall back safely
+	// 2. Wrong-product / malformed / missing versions fall back safely
 	//    while retaining original versionId & precheckId references.
 	for _, tc := range []struct {
 		id      string
@@ -131,7 +131,7 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		want    string
 	}{
 		{"pre-wrong-prod", wrongProdVerID, "redis-wrong-ref", "「redis-wrong-ref」的目标版本预检已过期"},
-		{"pre-importing", importingVerID, "redis-sentinel", "「redis-sentinel」的目标版本预检已过期"},
+		{"pre-malformed", malformedVerID, "redis-sentinel", "「redis-sentinel」的目标版本预检已过期"},
 		{"pre-missing", missingVerID, "redis-missing", "「redis-missing」的目标版本预检已过期"},
 	} {
 		it, ok := byPrecheck[tc.id]

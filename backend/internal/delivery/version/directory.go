@@ -61,7 +61,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 	// 标准目录已经确定产品和版本。已就绪的版本不再读包，首次并发引入仍由版本锁和唯一约束裁决。
 	var exists bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delivery_product_versions
- WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, product, release).Scan(&exists); err != nil {
+ WHERE product=$1 AND version=$2)`, product, release).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if exists {

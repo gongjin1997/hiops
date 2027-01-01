@@ -25,12 +25,11 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		}
 	}
 	// Only the explicitly selected version can create a proposal.
-	exec(`INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,created_at) VALUES
- ('shared','app','1','ready',repeat('a',64),now()-interval '3 hours'),
- ('latest','app','2','ready',repeat('b',64),now()-interval '2 hours'),
- ('other','other-product','3','ready',repeat('c',64),now()-interval '1 hour'),
- ('pending','app','4','importing',repeat('d',64),now())`)
-	for _, id := range []string{"shared", "latest", "other", "pending"} {
+	exec(`INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,created_at) VALUES
+ ('shared','app','1',repeat('a',64),now()-interval '3 hours'),
+ ('latest','app','2',repeat('b',64),now()-interval '2 hours'),
+ ('other','other-product','3',repeat('c',64),now()-interval '1 hour')`)
+	for _, id := range []string{"shared", "latest", "other"} {
 		for _, name := range []string{"web", "api", "same", "unbound", "corrupt"} {
 			source := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {value: " + id + "}\n"
 			if name == "same" {
@@ -97,7 +96,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	check("unbound", "", 0)
 	// 格式本身损坏时，读取版本即应拒绝。
 	exec(`UPDATE delivery_version_files SET sha256='missing' WHERE version_id='latest' AND service_name='corrupt'`)
-	if _, err := h.Server.Versions.GetReadyVersion(ctx, "latest"); err == nil {
+	if _, err := h.Server.Versions.GetVersion(ctx, "latest"); err == nil {
 		t.Error("malformed manifest digest accepted")
 	}
 }

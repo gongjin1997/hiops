@@ -41,7 +41,7 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if !validVersionID(id) {
 		return SitePlanVersion{}, sql.ErrNoRows
 	}
-	query := "SELECT product,coalesce(connections,'[]'::jsonb) FROM delivery_product_versions WHERE id=$1 AND " + readyVersion
+	query := "SELECT product,coalesce(connections,'[]'::jsonb) FROM delivery_product_versions WHERE id=$1"
 	if forSave {
 		query += " FOR SHARE"
 	}
@@ -112,7 +112,7 @@ func LockProjectVersion(ctx context.Context, tx *sql.Tx, id string) (ProjectVers
 	}
 	var v ProjectVersion
 	err := tx.QueryRowContext(ctx, `SELECT product, version, disabled_at IS NOT NULL
- FROM delivery_product_versions WHERE id=$1 AND `+readyVersion+` FOR SHARE`, id).Scan(
+ FROM delivery_product_versions WHERE id=$1 FOR SHARE`, id).Scan(
 		&v.Product, &v.Version, &v.Disabled)
 	return v, err
 }
@@ -139,7 +139,7 @@ func SitePlanManifests(ctx context.Context, tx *sql.Tx, product, versionID strin
 	}, `SELECT v.id,v.version,s.service_name,s.container_manifest,coalesce(f.content,''),coalesce(f.sha256,'')
  FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
  LEFT JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest' AND f.rel_path=s.container_manifest
- WHERE v.product=$1 AND v.id=$2 AND `+readyVersion+` AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
+ WHERE v.product=$1 AND v.id=$2 AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
 }
 
@@ -201,7 +201,7 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
  FROM unnest($1::text[], $2::text[]) AS wanted(version_id,service_name)
  JOIN delivery_version_services s USING (version_id,service_name)
  JOIN delivery_product_versions v ON v.id=s.version_id
- WHERE v.product=$3 AND `+readyVersion, pq.Array(ids), pq.Array(names), product)
+ WHERE v.product=$3`, pq.Array(ids), pq.Array(names), product)
 	if err != nil {
 		return nil, err
 	}

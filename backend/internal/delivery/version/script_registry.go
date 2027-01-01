@@ -50,7 +50,7 @@ func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, produc
  FROM delivery_product_versions p
  LEFT JOIN delivery_version_scripts s ON s.version_id=p.id AND s.script_name=$3
  LEFT JOIN delivery_version_script_links l ON l.environment_id=$1 AND l.version_id=p.id AND l.script_name=s.script_name AND lower(l.sha256)=lower(s.sha256)
- WHERE p.id=$2 AND p.product=$4 AND p.`+readyVersion, env, key.VersionID, name, product).
+ WHERE p.id=$2 AND p.product=$4`, env, key.VersionID, name, product).
 			Scan(&declared, &service, &kind, &digest, &id, &user)
 		if errors.Is(err, sql.ErrNoRows) {
 			return scriptread.Registration{}, missing
@@ -339,7 +339,7 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		}, `SELECT c.script_name
  FROM delivery_product_versions v JOIN delivery_version_scripts c ON c.version_id=$3
  LEFT JOIN delivery_version_scripts p ON p.version_id=v.id AND p.script_name=c.script_name
- WHERE v.product=$1 AND v.version=$2 AND v.`+readyVersion+` AND p.sha256 IS DISTINCT FROM c.sha256`, pv.Product, pv.UpgradeFrom[0], pv.ID)
+ WHERE v.product=$1 AND v.version=$2 AND p.sha256 IS DISTINCT FROM c.sha256`, pv.Product, pv.UpgradeFrom[0], pv.ID)
 		if err != nil {
 			return VersionScriptsView{}, err
 		}

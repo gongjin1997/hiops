@@ -152,7 +152,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	_, h, _ := snapshotFixture(t)
 	base := catalogURL(h, "web", "snapshots")
 	path := base + "?revisionId=rev-old&versionId="
-	for _, version := range []string{"other", "source", "busy", "busy-1", "unknown", "host", "another"} {
+	for _, version := range []string{"other", "source", "external-1", "unknown", "host", "another"} {
 		catalogGET(t, h, path+version, 404, nil)
 	}
 	for _, rev := range []string{"rev-ignored", "rev-pending", "rev-else", "rev-api", "unknown"} {
@@ -170,9 +170,9 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='host' WHERE version_id='v-002'`)
 	catalogGET(t, h, next, 404, nil)
 	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='container' WHERE version_id='v-002';
- UPDATE delivery_product_versions SET status='importing' WHERE id='v-001'`)
+ UPDATE delivery_k8s_manifest_revisions SET status='ignored' WHERE id='rev-old'`)
 	catalogGET(t, h, next, 404, nil)
-	t.Log("evidence selected local v1 or shared v2, service, mode, saved revision, source product, selected version and source readiness rechecked on every page")
+	t.Log("evidence selected local v1 or shared v2, service, mode, saved revision, source product, selected version and revision status rechecked on every page")
 }
 
 func TestPreviewSnapshotsAccessPostgres(t *testing.T) {

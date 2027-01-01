@@ -64,7 +64,7 @@ func (s *Service) versionSources(ctx context.Context) (VersionSources, error) {
 		err = s.DB.QueryRowContext(ctx, `SELECT ARRAY(
  SELECT candidate FROM unnest($1::text[]) AS candidate
  WHERE NOT EXISTS (SELECT 1 FROM delivery_product_versions
- WHERE product=split_part(candidate,'/',1) AND version=split_part(candidate,'/',2) AND `+readyVersion+`))`, standard).Scan(&pending)
+ WHERE product=split_part(candidate,'/',1) AND version=split_part(candidate,'/',2)))`, standard).Scan(&pending)
 		if err != nil {
 			return out, err
 		}

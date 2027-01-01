@@ -253,7 +253,7 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "必须提供 from 与 to 版本编号", nil)
 		return
 	}
-	versions, err := s.RequireReadyVersions(r.Context(), fromID, toID)
+	versions, err := s.RequireVersions(r.Context(), fromID, toID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "指定的产品版本不存在", nil)
 		return

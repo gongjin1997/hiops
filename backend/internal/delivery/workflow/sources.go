@@ -461,7 +461,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	if live.VersionID != it.ToVersionID || live.Version != in.Version || live.Version != it.ToVersion || live.TargetKind != "host" || it.ScriptName == "" {
 		return staleSource(it, "下发时现网实例版本已变更")
 	}
-	pv, err := s.VersionService.GetReadyVersion(ctx, live.VersionID)
+	pv, err := s.VersionService.GetVersion(ctx, live.VersionID)
 	if err != nil {
 		return err
 	}
@@ -504,7 +504,7 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 			ids = append(ids, it.ToVersionID)
 		}
 	}
-	versions, err := s.VersionService.RequireReadyVersions(ctx, ids...)
+	versions, err := s.VersionService.RequireVersions(ctx, ids...)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, versionReadError()
 	}

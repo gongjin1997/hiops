@@ -17,8 +17,8 @@ import (
 
 func seedCheckVersion(t testing.TB, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status)
- VALUES ('checks','sample','1.0',repeat('1',64),'ready'), ('no-checks','sample','1.1',repeat('2',64),'ready');
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES ('checks','sample','1.0',repeat('1',64)), ('no-checks','sample','1.1',repeat('2',64));
  INSERT INTO delivery_version_services(id,version_id,service_name,checks)
  VALUES ('web','checks','web','[{"name":"存活","kind":"process","execution":"node","target":"web","timeoutSeconds":10}]'),
  ('worker','checks','worker','[]'), ('unchecked','no-checks','web','[]')`)
@@ -237,18 +237,17 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 func TestDeliveryVerifySourcesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status)
- VALUES ('another','shop','1.0',repeat('1',64),'ready'),
- ('pending','sample','2.0',repeat('2',64),'importing'),
- ('other','different-product','3.0',repeat('3',64),'ready'),
- ('broken','sample','4.0',repeat('4',64),'ready'),
- ('absent','sample','5.0',repeat('5',64),'ready'),
- ('malformed','sample','6.0',repeat('6',64),'ready');
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES ('another','shop','1.0',repeat('1',64)),
+ ('other','different-product','3.0',repeat('3',64)),
+ ('broken','sample','4.0',repeat('4',64)),
+ ('absent','sample','5.0',repeat('5',64)),
+ ('malformed','sample','6.0',repeat('6',64));
  INSERT INTO delivery_version_services(id,version_id,service_name,checks)
  SELECT id,id,'web',CASE id WHEN 'broken' THEN '{}'::jsonb WHEN 'malformed' THEN 'null'::jsonb ELSE '[]'::jsonb END
- FROM delivery_product_versions WHERE id IN ('another','pending','other','broken','malformed')`)
+ FROM delivery_product_versions WHERE id IN ('another','other','broken','malformed')`)
 	for i, tc := range []struct{ id, version string }{
-		{"", "1.0"}, {"checks", ""}, {"", ""}, {"missing", "1.0"}, {"another", "1.0"}, {"pending", "2.0"}, {"other", "3.0"},
+		{"", "1.0"}, {"checks", ""}, {"", ""}, {"missing", "1.0"}, {"another", "1.0"}, {"other", "3.0"},
 		{"broken", "4.0"}, {"absent", "5.0"}, {"malformed", "6.0"}, {"checks", "wrong"},
 	} {
 		t.Run(fmt.Sprintf("source-%d", i), func(t *testing.T) {
@@ -282,8 +281,8 @@ func TestDeliveryVerifyVersionBindingPostgres(t *testing.T) {
 		t.Fatalf("resolved id=%q err=%v", versionID, err)
 	}
 	// Names are unique per product. A stale ID cannot switch to a matching name.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status)
- VALUES('duplicate','sample','1.0',repeat('7',64),'ready')`); err == nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES('duplicate','sample','1.0',repeat('7',64))`); err == nil {
 		t.Fatal("duplicate version within product")
 	}
 }
@@ -294,8 +293,8 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
 	id, path := prepareVerification(t, h, "混合版本调测", true)
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,connections)
- VALUES ('second','sample','2.0',repeat('2',64),'ready',
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,connections)
+ VALUES ('second','sample','2.0',repeat('2',64),
  '[{"name":"newdb","type":"postgres"}]')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='checks';
  INSERT INTO delivery_version_services(id,version_id,service_name,checks,connection_name)

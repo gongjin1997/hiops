@@ -253,7 +253,7 @@ type RegisterVersionScriptsRequest struct {
 	ExecuteUser string `json:"executeUser,omitempty" label:"执行账号" maxLength:"32"`
 }
 
-// RegisterArtifactsRequest registers a ready product version's packages into an environment's software repository.
+// RegisterArtifactsRequest registers a product version's packages into an environment's software repository.
 type RegisterArtifactsRequest struct {
 	Comment string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 }

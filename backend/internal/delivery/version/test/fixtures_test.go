@@ -16,10 +16,9 @@ func execVersionFixture(t *testing.T, db *sql.DB, stmt string, args ...any) {
 
 func seedVisibleVersions(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,description)
- VALUES ('platform','sample','v2','ready','sample','private-fixture'),
- ('local','sample','v1','ready','sample','private-fixture'),
- ('other','sample','v0','ready','sample','private-fixture'),
- ('busy','sample','v3','importing','sample','private-fixture'),
- ('empty','sample','v4','ready','sample','private-fixture')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,description)
+ VALUES ('platform','sample','v2','sample','private-fixture'),
+ ('local','sample','v1','sample','private-fixture'),
+ ('other','sample','v0','sample','private-fixture'),
+ ('empty','sample','v4','sample','private-fixture')`)
 }

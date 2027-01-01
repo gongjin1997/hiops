@@ -73,13 +73,13 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 	return registrationTarget{env: env, request: req}, nil
 }
 
-// The two registration actions need only the identity of a ready version.
+// The two registration actions need only the identity of a version.
 // Load script content and parameters only when working with the script library.
 func readRegistrationVersion(ctx context.Context, tx *sql.Tx, id string, lock bool) (ProductVersion, error) {
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows
 	}
-	query := `SELECT id,product,version,upgrade_from FROM delivery_product_versions WHERE id=$1 AND ` + readyVersion
+	query := `SELECT id,product,version,upgrade_from FROM delivery_product_versions WHERE id=$1`
 	if lock {
 		query += " FOR SHARE"
 	}

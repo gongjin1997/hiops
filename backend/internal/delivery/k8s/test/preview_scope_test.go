@@ -47,15 +47,7 @@ func TestPreviewVersionsAccessPostgres(t *testing.T) {
 			t.Fatal("invalid source accepted", invalid)
 		}
 	}
-	for _, source := range []string{"busy-1", "busy"} {
-		catalogExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET source_version_id=$1 WHERE id='rev-old'`, source)
-		catalogGET(t, h, next, 404, nil)
-	}
-	catalogExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET source_version_id='v-001' WHERE id='rev-old';
- UPDATE delivery_product_versions SET status='importing' WHERE id='v-001'`)
-	catalogGET(t, h, next, 404, nil)
-	catalogExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='v-001';
- UPDATE delivery_k8s_manifest_revisions SET status='ignored' WHERE id='rev-old'`)
+	catalogExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='ignored' WHERE id='rev-old'`)
 	catalogGET(t, h, next, 404, nil)
 	catalogExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='superseded' WHERE id='rev-old'`)
 	catalogGET(t, h, next, 200, nil)
@@ -90,7 +82,7 @@ func TestPreviewVersionsValidationPostgres(t *testing.T) {
 	}
 	catalogGET(t, h, catalogURL(h, "api + 1", "versions")+"?revisionId=rev-api&cursor="+c, 400, nil)
 	// The last result need not remain visible; the next page has a fresh filter.
-	catalogExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id IN ('v-221','v-220')`)
+	catalogExec(t, h.DB, `UPDATE delivery_version_services SET deploy_mode='host' WHERE version_id IN ('v-221','v-220')`)
 	p := versionPage(t, h, base+"?revisionId=rev-old&limit=1&cursor="+c)
 	if len(p.Items) != 1 || p.Items[0].ID != "v-219" {
 		t.Fatal("stale anchor")
@@ -110,13 +102,13 @@ func minimalPreviewCatalog(t *testing.T) (*sql.DB, *http.ServeMux) {
  CREATE TABLE iam_memberships(user_id text,environment_id text,level text);
  CREATE TABLE env_environments(id text,deleted_at timestamptz);
  CREATE TABLE delivery_k8s_manifest_revisions(id text,environment_id text,product text,service_name text,status text,source_version_id text);
- CREATE TABLE delivery_product_versions(id text,product text,version text,name text,status text,created_at timestamptz);
+ CREATE TABLE delivery_product_versions(id text,product text,version text,name text,created_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text,service_name text,deploy_mode text);
  INSERT INTO env_environments(id) VALUES ('one'),('two');
  INSERT INTO iam_users VALUES ('reader',false,'active');
  INSERT INTO iam_memberships VALUES ('reader','one','read'),('reader','two','read');
  INSERT INTO delivery_k8s_manifest_revisions VALUES ('r','one','sample','web','active','v1'),('r','two','sample','web','active','v1');
- INSERT INTO delivery_product_versions VALUES ('v1','sample','1','','ready',now()),('v2','sample','2','','ready',now());
+ INSERT INTO delivery_product_versions VALUES ('v1','sample','1','',now()),('v2','sample','2','',now());
  INSERT INTO delivery_version_services VALUES ('v1','web','container'),('v2','web','container')`)
 	mux := http.NewServeMux()
 	a := k8s.API{DB: db, Routes: httpx.NewRouteRegistry(nil), ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {

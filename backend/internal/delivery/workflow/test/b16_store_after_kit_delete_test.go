@@ -509,7 +509,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	path, plan := snapshotPlan(t, h, pv)
 	// Compute with the same JSONB representation as the planner. The
 	// import HTTP response re-encodes raw documents.
-	storedPV, err := h.Server.Versions.GetReadyVersion(t.Context(), pv.ID)
+	storedPV, err := h.Server.Versions.GetVersion(t.Context(), pv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

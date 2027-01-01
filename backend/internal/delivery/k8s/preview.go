@@ -18,10 +18,10 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-// The environment catalog shows ready versions. A binding alone is not a catalog entry.
+// The environment catalog lists container services. A binding alone is not a catalog entry.
 const containerCatalog = `FROM delivery_version_services s
  JOIN delivery_product_versions v ON v.id=s.version_id
- WHERE v.status='ready' AND v.product=$3 AND s.service_name=$2 AND s.deploy_mode IN ('container','dual')
+ WHERE v.product=$3 AND s.service_name=$2 AND s.deploy_mode IN ('container','dual')
  AND EXISTS (SELECT 1 FROM env_environments WHERE id=$1)`
 
 var (
@@ -251,7 +251,7 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		if a.SiteService == nil {
 			return nil, nil, errors.New("现场参数服务不可用")
 		}
-		// previewInputs already checked the product and ready version in this transaction.
+		// previewInputs already checked the product and version in this transaction.
 		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID}, map[site.ParameterTarget]bool{{VersionID: versionID, ServiceName: svc, TargetKind: "container"}: true})
 		if err != nil {
 			return nil, nil, err

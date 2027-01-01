@@ -363,15 +363,15 @@ func TestPrecheckGateProjectionPostgres(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	// An earlier success cannot make an unfinished import eligible.
-	if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_product_versions SET status='importing' WHERE id=$1", pv.ID); err != nil {
+	// An earlier success cannot approve a missing version.
+	if _, err := h.DB.ExecContext(ctx, "DELETE FROM delivery_product_versions WHERE id=$1", pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); ok || len(issues) != 1 || issues[0].Code != "PRECHECK_DIGEST_ERROR" {
-		t.Error("old precheck approved an unfinished import")
+		t.Error("old precheck approved a missing version")
 	}
 	if _, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user"); err == nil {
-		t.Error("new precheck accepted an unfinished import")
+		t.Error("new precheck accepted a missing version")
 	}
 }
 

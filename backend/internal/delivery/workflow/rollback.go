@@ -88,7 +88,7 @@ func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEn
 		return nil
 	}, `SELECT DISTINCT i.to_version_id,coalesce(src.id,''),i.from_version,i.action
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
- LEFT JOIN delivery_product_versions src ON src.product=p.product AND src.version=i.from_version AND src.status='ready'
+ LEFT JOIN delivery_product_versions src ON src.product=p.product AND src.version=i.from_version
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
  WHERE i.environment_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'
  AND i.execution_status IN ('succeeded','succeeded_with_warnings')
@@ -109,7 +109,7 @@ func (s *Service) databaseVersion(ctx context.Context, product, service string, 
 	if ref.id == "" || ref.label == "" {
 		return databaseVersion{}, errors.New("现网台账缺少完整的版本记录")
 	}
-	pv, err := s.VersionService.GetReadyVersion(ctx, ref.id)
+	pv, err := s.VersionService.GetVersion(ctx, ref.id)
 	if err != nil || pv.Product != product || pv.Version != ref.label {
 		return databaseVersion{}, fmt.Errorf("版本 %s 不存在或与台账不符", ref.label)
 	}

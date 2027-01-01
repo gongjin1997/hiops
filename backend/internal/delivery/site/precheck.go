@@ -46,7 +46,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if s.VersionService == nil {
 		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
 	}
-	pv, err := s.VersionService.GetReadyVersion(ctx, versionID)
+	pv, err := s.VersionService.GetVersion(ctx, versionID)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
 	}

@@ -54,17 +54,16 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
 	viewer.API("POST", "/api/v1/me/password", map[string]string{"current": account.TemporaryPassword, "new": next}, 200, nil)
 	login(next)
 	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,status,created_at,manifest_sha256,description)
+ (id,product,version,name,created_at,manifest_sha256,description)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '本环境预览' ELSE '' END,
- 'ready',
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond','private-fixture','private-fixture'
  FROM generate_series(1,221) n`)
-	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
- SELECT 'busy-'||n,'sample','busy-'||n,'private-fixture','importing','x' FROM generate_series(1,225) n;
- INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
- VALUES ('other','other','X','ready','x'),('busy','sample','busy','importing','x'),
- ('host','sample','host','ready','x'),('another','sample','another','ready','x'),('source','sample','source','ready','x');
+	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,manifest_sha256)
+ SELECT 'external-'||n,'external','external-'||n,'private-fixture','x' FROM generate_series(1,225) n;
+ INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES ('other','other','X','x'),
+ ('host','sample','host','x'),('another','sample','another','x'),('source','sample','source','x');
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode)
  SELECT id,id,CASE WHEN id='another' THEN 'api + 1' ELSE 'web' END,
  CASE WHEN id='host' THEN 'host' ELSE 'container' END
@@ -140,7 +139,7 @@ func TestPreviewVersionsLimitPostgres(t *testing.T) {
 			t.Fatal("unexpected or missing row", i)
 		}
 	}
-	t.Log("evidence 225 newer unfinished versions plus wrong product, mode and service excluded; 200+21 exact rows")
+	t.Log("evidence 225 external versions plus wrong product, mode and service excluded; 200+21 exact rows")
 }
 
 func TestPreviewVersionsSearchPostgres(t *testing.T) {

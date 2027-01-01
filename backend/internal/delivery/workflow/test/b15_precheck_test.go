@@ -575,8 +575,8 @@ func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	s := h.Server.Sites
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,connections)
- VALUES('v','shop','1','ready',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,connections)
+ VALUES('v','shop','1',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
 		t.Fatal(err)
 	}
 	_, primary, _ := h.RegisterProductConnection(h.EnvID, "sales")

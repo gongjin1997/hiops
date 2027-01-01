@@ -13,25 +13,22 @@ import (
 	"github.com/lib/pq"
 )
 
-// 产品版本全平台共用，引入完成（ready）后谁都能看。环境权限由各接口自己判断。
-const readyVersion = `status='ready'`
-
 func validVersionID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
-func (s *Service) GetReadyVersion(ctx context.Context, id string) (ProductVersion, error) {
-	versions, err := s.RequireReadyVersions(ctx, id)
+func (s *Service) GetVersion(ctx context.Context, id string) (ProductVersion, error) {
+	versions, err := s.RequireVersions(ctx, id)
 	return versions[id], err
 }
 
-// RequireReadyVersions 在展开详情前核对全部编号，详情、对比和执行不能缺少任何版本。
-func (s *Service) RequireReadyVersions(ctx context.Context, ids ...string) (map[string]ProductVersion, error) {
+// RequireVersions 在展开详情前核对全部编号，详情、对比和执行不能缺少任何版本。
+func (s *Service) RequireVersions(ctx context.Context, ids ...string) (map[string]ProductVersion, error) {
 	return s.readVersions(ctx, ids, readRequired)
 }
 
-// ReadyVersions 用于核对现网台账。只省略缺失或未就绪的版本，读取错误必须中止规划。
-func (s *Service) ReadyVersions(ctx context.Context, ids []string) (map[string]ProductVersion, error) {
+// AvailableVersions 用于核对现网台账。只省略缺失的版本，读取错误必须中止规划。
+func (s *Service) AvailableVersions(ctx context.Context, ids []string) (map[string]ProductVersion, error) {
 	return s.readVersions(ctx, ids, readAvailable)
 }
 
@@ -58,7 +55,7 @@ type versionRead uint8
 
 const (
 	readRequired  versionRead = iota // 规划和执行需要完整版本。
-	readAvailable                    // 核对台账时跳过未就绪的版本。
+	readAvailable                    // 核对台账时跳过缺失版本。
 	readDetail                       // 页面详情只取元数据。
 )
 
@@ -74,7 +71,7 @@ func (s *Service) readVersions(ctx context.Context, ids []string, mode versionRe
 	var result map[string]ProductVersion
 	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		if required {
-			if err := checkReady(ctx, tx, keys, false); err != nil {
+			if err := checkVersions(ctx, tx, keys, false); err != nil {
 				return err
 			}
 		}
@@ -85,8 +82,8 @@ func (s *Service) readVersions(ctx context.Context, ids []string, mode versionRe
 	return result, err
 }
 
-func checkReady(ctx context.Context, tx *sql.Tx, keys pq.StringArray, lock bool) error {
-	q := `SELECT id FROM delivery_product_versions WHERE id=ANY($1) AND ` + readyVersion
+func checkVersions(ctx context.Context, tx *sql.Tx, keys pq.StringArray, lock bool) error {
+	q := `SELECT id FROM delivery_product_versions WHERE id=ANY($1)`
 	if lock {
 		q += " ORDER BY id FOR SHARE"
 	}
@@ -127,7 +124,7 @@ func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray, mode vers
 			&p.CreatedBy, &p.CreatedAt, &p.DisabledAt, &p.DisabledBy)
 	}, `SELECT id,product,name,version,description,manifest_sha256,upgrade_from,connections,
  signed_verified,signature_alg,`+store.PersonName("created_by")+`,created_at,disabled_at,`+store.PersonName("disabled_by")+`
- FROM delivery_product_versions WHERE id=ANY($1) AND `+readyVersion, ids)
+ FROM delivery_product_versions WHERE id=ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}

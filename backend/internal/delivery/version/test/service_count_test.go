@@ -25,13 +25,13 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, 200, &runtime)
 	checkServiceCountContract(t, runtime)
 	seedVisibleVersions(t, h)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
- VALUES ('another','different','v2','ready','sample')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES ('another','different','v2','sample')`)
 	execVersionFixture(t, h.DB, `UPDATE delivery_product_versions SET created_at='2026-01-01 00:00:00+00',
   upgrade_from=ARRAY['v0'],description='kept',signature_alg='test',signed_verified=true;
  INSERT INTO delivery_version_services(id,version_id,service_name,position,template_ref)
  SELECT v.id||n, v.id, 'service-'||n,n,'private-service-marker'
- FROM (VALUES ('platform',2),('local',5),('other',3),('busy',4),('another',1)) v(id,num)
+ FROM (VALUES ('platform',2),('local',5),('other',3),('another',1)) v(id,num)
  CROSS JOIN LATERAL generate_series(1,v.num) n`)
 	counts := map[string]int{"empty": 0, "platform": 2, "local": 5, "other": 3, "another": 1}
 	reader, uid := n06Account(t, h, "count-reader", h.EnvID, "read")
@@ -86,7 +86,7 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	check(reader, n06System+"?product=different", "another")
 	check(reader, n06List(h.EnvID)+"?product=absent")
 	reader.get(t, n06List("main"), 404, nil)
-	reader.get(t, n06Detail("busy"), 404, nil)
+	reader.get(t, n06Detail("missing"), 404, nil)
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	anon := versionClient{h: &guest}
@@ -96,7 +96,7 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, nil, 200, nil)
 	reader.get(t, n06List(h.EnvID), 404, nil)
 	check(reader, n06System+"?product=sample&limit=1", "platform")
-	t.Log("2, 3, 5, 0 and 1 services, matched details, hidden imports and revocation")
+	t.Log("2, 3, 5, 0 and 1 services, matched details, missing versions and revocation")
 }
 
 func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
@@ -105,12 +105,12 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	execVersionFixture(t, db, `CREATE TABLE delivery_product_versions(
  id text PRIMARY KEY,product text,name text,version text,
  description text,manifest_sha256 text,upgrade_from text[],signed_verified boolean,signature_alg text,
- created_by text,created_at timestamptz,status text,disabled_at timestamptz);
+ created_by text,created_at timestamptz,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,name text,username text);
  CREATE TABLE delivery_version_services(version_id text);
  INSERT INTO delivery_product_versions
  SELECT 'p'||lpad(n::text,3,'0'),'same','product',n::text,'','digest',ARRAY[]::text[],false,'','',
-  '2026-01-01'::timestamptz + (206-n)*interval '1 second','ready' FROM generate_series(1,205) n;
+  '2026-01-01'::timestamptz + (206-n)*interval '1 second' FROM generate_series(1,205) n;
  INSERT INTO delivery_version_services SELECT id FROM delivery_product_versions;
  INSERT INTO delivery_version_services VALUES ('p001')`)
 	mux := http.NewServeMux()

@@ -226,11 +226,11 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	id, path := readyAcceptance(t, h, "验收参数按计划版本编号脱敏")
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
- ('target','sample','2.0',repeat('2',64),'ready'),
- ('alternate','sample','1.0',repeat('1',64),'ready'),
- ('other','sample','9.0',repeat('3',64),'ready'),
- ('catalog','catalog','1.0',repeat('4',64),'ready');
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES
+ ('target','sample','2.0',repeat('2',64)),
+ ('alternate','sample','1.0',repeat('1',64)),
+ ('other','sample','9.0',repeat('3',64)),
+ ('catalog','catalog','1.0',repeat('4',64));
  UPDATE delivery_product_versions SET manifest_json=jsonb_build_object('product',product,'version',version,'formatVersion',2) WHERE id='target'`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,sensitive) VALUES
  ('a','target','ENV','environment','','string',true),
@@ -259,14 +259,13 @@ func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
 
 func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
- ('ready','sample','1.0',repeat('1',64),'ready'),
- ('disabled','sample','2.0',repeat('2',64),'ready'),
- ('alternate','sample','3.0',repeat('3',64),'ready'),
- ('different','catalog','4.0',repeat('4',64),'ready'),
- ('pending','sample','5.0',repeat('5',64),'importing'),
- ('other','different-product','6.0',repeat('6',64),'ready'),
- ('incomplete','sample','7.0','','ready')`)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES
+ ('ready','sample','1.0',repeat('1',64)),
+ ('disabled','sample','2.0',repeat('2',64)),
+ ('alternate','sample','3.0',repeat('3',64)),
+ ('different','catalog','4.0',repeat('4',64)),
+ ('other','different-product','6.0',repeat('6',64)),
+ ('incomplete','sample','7.0','')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='disabled';
  INSERT INTO artifact_files(id,owner_id,purpose,size_bytes,sha256,sha512,sealed_at,published_at) VALUES
  ('fixture','admin','product-version',100,repeat('a',64),repeat('0',128),now(),now());
@@ -281,7 +280,7 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 		accepted bool
 	}{
 		{"missing", "0.1", false}, {"ready", "wrong", false}, {"different", "4.0", false},
-		{"pending", "5.0", false}, {"other", "6.0", false}, {"incomplete", "7.0", false},
+		{"other", "6.0", false}, {"incomplete", "7.0", false},
 		{"ready", "1.0", true}, {"disabled", "2.0", true}, {"alternate", "3.0", true},
 	} {
 		t.Run(tc.id+"/"+tc.ver, func(t *testing.T) {
@@ -312,8 +311,8 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 func TestReportArtifactEvidencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	id, path := readyAcceptance(t, h, "核验制品后验收")
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,manifest_json)
- VALUES('target','sample','1.0',repeat('2',64),'ready',jsonb_build_object('product','sample','version','1.0','formatVersion',2,
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,manifest_json)
+ VALUES('target','sample','1.0',repeat('2',64),jsonb_build_object('product','sample','version','1.0','formatVersion',2,
  'artifactory',jsonb_build_array(jsonb_build_object('id','file','name','文件','service_name',' web ','version','1.0','checksum_sha256',repeat('A',64)))))`)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='1.0' WHERE id=$1`, id)
 	expectRefusal := func() {

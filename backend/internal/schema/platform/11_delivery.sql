@@ -5,7 +5,7 @@ CREATE DOMAIN delivery_text_list AS text[] DEFAULT '{}' CHECK (
  cardinality(VALUE)=0 OR (array_ndims(VALUE)=1 AND array_lower(VALUE,1)=1 AND array_position(VALUE,NULL) IS NULL)
 );
 
--- 产品版本，全平台共用。
+-- 版本、服务和已校验的制品引用在同一事务内提交。产品版本全平台共用。
 CREATE TABLE delivery_product_versions (
  id text PRIMARY KEY,
  product text NOT NULL,
@@ -20,7 +20,6 @@ CREATE TABLE delivery_product_versions (
  signed_verified boolean NOT NULL DEFAULT false,
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
- status text NOT NULL DEFAULT 'ready' CHECK (status IN ('importing','ready')),
  connections jsonb NOT NULL DEFAULT '[]',
  disabled_at timestamptz,
  disabled_by text NOT NULL DEFAULT '',
@@ -28,7 +27,7 @@ CREATE TABLE delivery_product_versions (
  UNIQUE (id, product)
 );
 CREATE INDEX ON delivery_product_versions (product, created_at DESC, id DESC);
-CREATE INDEX ON delivery_product_versions (created_at, id) WHERE status='ready';
+CREATE INDEX ON delivery_product_versions (created_at, id COLLATE "C");
 
 -- 版本里的服务。
 CREATE TABLE delivery_version_services (

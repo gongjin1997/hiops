@@ -77,7 +77,7 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
 		return nil
 	}, `WITH available AS MATERIALIZED (
  SELECT id,version,coalesce(connections,'[]'::jsonb) AS connections
- FROM delivery_product_versions WHERE `+readyVersion+` AND product=$1
+ FROM delivery_product_versions WHERE product=$1
  AND id=ANY($2::text[]) ORDER BY id FOR SHARE
 )
 SELECT q.ord,CASE WHEN coalesce(s.connection_name,'')<>'' OR coalesce(s.sql_file,'')<>'' THEN v.connections END,

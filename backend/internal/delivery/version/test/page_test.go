@@ -15,20 +15,16 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// Newer importing rows are deliberately placed before all valid
-// rows. Tie timestamps inside each page, with a microsecond across groups.
+// Tie timestamps inside each page, with a microsecond across groups.
 func seedLibraryPages(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,status,created_at,manifest_sha256,description,signature)
+ (id,product,version,name,created_at,manifest_sha256,description,signature)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '测试版本' ELSE '' END,
- 'ready',
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond',
  'digest','description','private-fixture'
  FROM generate_series(1,221) n`)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,created_at,manifest_sha256)
- SELECT 'busy-'||n,'sample','invisible-'||n,'private-fixture','importing','2026-05-01','x' FROM generate_series(1,225) n`)
 }
 
 func readLibraryPage(t *testing.T, c versionClient, path string) version.ProductVersionList {
@@ -94,7 +90,7 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 		if len(selected.Items) != 1 || selected.Items[0].ID != "v-001" || selected.Items[0].DisabledAt == nil || selected.NextCursor != "" {
 			t.Fatal("must locate a disabled version beyond page one without dropping its status")
 		}
-		for _, query := range []string{"versionId=busy-1", "versionId=v-001&product=other", "versionId=v-001&q=release", "versionId=none"} {
+		for _, query := range []string{"versionId=v-001&product=other", "versionId=v-001&q=release", "versionId=none"} {
 			var empty version.ProductVersionList
 			c.get(t, base+"?"+query, 200, &empty)
 			if len(empty.Items) != 0 || empty.Total != 0 {
@@ -135,7 +131,7 @@ func TestVersionLibraryLimitPostgres(t *testing.T) {
 			t.Fatal("wrong visible sequence", i)
 		}
 	}
-	t.Log("evidence 225 newer importing rows excluded first, 200 plus 21 exact visible sequence")
+	t.Log("evidence 200 plus 21 exact visible sequence")
 }
 func TestVersionLibrarySearchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -195,8 +191,7 @@ func TestVersionLibraryScopePostgres(t *testing.T) {
 	user.get(t, next+"&q=sample", 400, nil)
 	// An old cursor never confers access to the preceding row or to a
 	// version that ceased to be visible. No anchor lookup is necessary.
-	execVersionFixture(t, h.DB, `DELETE FROM delivery_product_versions WHERE id='v-221';
- UPDATE delivery_product_versions SET status='importing' WHERE id='v-220'`)
+	execVersionFixture(t, h.DB, `DELETE FROM delivery_product_versions WHERE id IN ('v-221','v-220')`)
 	more := readLibraryPage(t, user, next+"&limit=2")
 	if len(more.Items) != 2 || more.Items[0].ID != "v-219" || more.Items[1].ID != "v-218" {
 		t.Fatal("eligibility or tie-break changed")

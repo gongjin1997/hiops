@@ -116,15 +116,14 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.project_id) END
  FROM delivery_precheck_projects p WHERE p.precheck_id=latest.id AND p.status NOT IN ('accepted','abandoned'))`
 
-// Resolve the business version label only from a trusted, ready product version
-// belonging to the same product. Mismatched, importing or missing records yield
+// Resolve the business version label only from a product version
+// belonging to the same product. Mismatched or missing records yield
 // an empty string so raw IDs never leak.
 const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
  FROM delivery_product_versions v
  WHERE v.id=latest.version_id
    AND v.product=latest.product
    AND v.product<>''
-   AND v.status='ready'
    AND btrim(v.version)<>''
    AND v.version !~ '[[:cntrl:]]'), '')`
 

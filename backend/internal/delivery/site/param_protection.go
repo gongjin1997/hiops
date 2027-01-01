@@ -70,7 +70,7 @@ func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, pro
 		}
 		return nil
 	}, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.target_kind,p.param_type,p.sensitive,
- CASE WHEN $3 AND v.status='ready' THEN p.default_value ELSE '' END
+ CASE WHEN $3 THEN p.default_value ELSE '' END
  FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
  WHERE v.product=$1 AND v.id=ANY($2::text[])
  ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), f.Plain != nil)

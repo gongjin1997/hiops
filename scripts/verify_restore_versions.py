@@ -47,7 +47,7 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
         raise AssertionError(f"invalid sample product/version identifier: {product!r} {version!r}")
     ver_sql = (
         "SELECT json_build_object("
-        "'id', id, 'product', product, 'version', version, 'status', status, 'manifestSha256', manifest_sha256"
+        "'id', id, 'product', product, 'version', version, 'manifestSha256', manifest_sha256"
         ")::text FROM delivery_product_versions "
         f"WHERE product = '{product}' AND version = '{version}'"
     )
@@ -55,8 +55,6 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
     if not raw_ver:
         raise AssertionError(f"missing delivery_product_versions record for {product} {version} in {state_dir}")
     ver = json.loads(raw_ver)
-    if ver.get("status") != "ready":
-        raise AssertionError(f"unexpected version row in {state_dir}: {ver}")
     ver_id = str(ver.get("id") or "")
     if not IDENT_RE.fullmatch(ver_id):
         raise AssertionError(f"unexpected version id in {state_dir}: {ver_id!r}")
@@ -66,7 +64,7 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
         "'id', artifact_id, 'relPath', rel_path, 'sha256', sha256, "
         "'size', size_bytes, 'fileId', file_id"
         ") ORDER BY artifact_id), '[]'::json)::text "
-         "FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id "
+        "FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id "
         f"WHERE version_id = '{ver_id}'"
     )
     arts = json.loads(read_sql(state_dir, art_sql) or "[]")

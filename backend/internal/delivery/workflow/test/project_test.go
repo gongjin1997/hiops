@@ -139,13 +139,12 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 func TestProjectVersionIdentityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
- ('p-ready','orders','1.0','orders-1','ready'),
- ('p-pending','orders','2.0','orders-2','importing'),
- ('p-next','orders','3.0','orders-3','ready'),
- ('p-other','different-product','4.0','orders-4','ready')`)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES
+ ('p-ready','orders','1.0','orders-1'),
+ ('p-next','orders','3.0','orders-3'),
+ ('p-other','different-product','4.0','orders-4')`)
 	for _, tc := range []struct{ target, product string }{
-		{"p-ready", "catalog"}, {"p-pending", "orders"}, {"p-other", "orders"}, {"missing", "orders"},
+		{"p-ready", "catalog"}, {"p-other", "orders"}, {"missing", "orders"},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			before := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create")
@@ -1146,8 +1145,8 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 func TestProjectUpgradeSourcePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,upgrade_from)
- VALUES('next','erp','2.0','next-sha','ready',ARRAY['1.0'])`)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,upgrade_from)
+ VALUES('next','erp','2.0','next-sha',ARRAY['1.0'])`)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version,running_replicas)
  VALUES ($1,'erp','erp-api','host','1.5',1),($1,'crm','crm-api','host','1.0',1),($1,'erp','worker','host','1.0',0)`, h.EnvID)
 	check := func(want bool) {
