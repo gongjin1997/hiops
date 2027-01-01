@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -17,27 +16,11 @@ import (
 )
 
 const ManifestName = "release.json"
-const ArchiveName = "hiops-linux-amd64.tar.gz"
 const ArchiveBinaryPath = "hiops/bin/hiops"
-const maxReleaseSize int64 = 256 << 20
-const maxBinarySize int64 = 96 << 20
 
 // VersionedArchiveName returns the canonical versioned release archive filename.
 func VersionedArchiveName(version string) string {
 	return "hiops-" + version + "-linux-amd64.tar.gz"
-}
-
-func openReleaseArchive(root *os.Root, version string) (*os.File, error) {
-	if version != "" {
-		f, err := root.Open(VersionedArchiveName(version))
-		if err == nil {
-			return f, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
-	return root.Open(ArchiveName)
 }
 
 var versionSyntax = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$`)
@@ -83,16 +66,17 @@ func (s Source) Candidate() (Release, error) {
 		return rel, err
 	}
 	defer m.Close()
-	raw, err := io.ReadAll(io.LimitReader(m, 8193))
-	if err != nil {
-		return rel, err
+	info, err := m.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return rel, errors.New("本地发行信息必须是普通文件")
 	}
-	if len(raw) > 8192 || json.Unmarshal(raw, &rel) != nil || VersionValue(rel.Version) == 0 ||
+	decoder := json.NewDecoder(m)
+	if decoder.Decode(&rel) != nil || decoder.Decode(new(struct{})) != io.EOF || VersionValue(rel.Version) == 0 ||
 		!digestSyntax.MatchString(rel.BinaryDigest) || rel.BundleDigest != s.TrustedDigest ||
 		rel.SchemaVersion <= 0 || rel.SchemaVersion > 100000 {
 		return rel, errors.New("本地升级发行信息无效或摘要未获信任")
 	}
-	f, err := openReleaseArchive(root, rel.Version)
+	f, err := root.Open(VersionedArchiveName(rel.Version))
 	if err != nil {
 		return rel, err
 	}
@@ -121,7 +105,7 @@ func (s Source) StageBinary(rel Release, dst *os.File) error {
 	if err := s.Validate(); err != nil {
 		return err
 	}
-	if rel.BundleDigest != s.TrustedDigest {
+	if VersionValue(rel.Version) == 0 || !digestSyntax.MatchString(rel.BinaryDigest) || rel.BundleDigest != s.TrustedDigest {
 		return errors.New("待安装制品的 SHA-256 已变更")
 	}
 	root, err := os.OpenRoot(s.Directory)
@@ -129,7 +113,7 @@ func (s Source) StageBinary(rel Release, dst *os.File) error {
 		return err
 	}
 	defer root.Close()
-	archive, err := openReleaseArchive(root, rel.Version)
+	archive, err := root.Open(VersionedArchiveName(rel.Version))
 	if err != nil {
 		return err
 	}
@@ -145,19 +129,26 @@ func inspectArchive(f *os.File, rel Release, dst io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxReleaseSize {
+	if !st.Mode().IsRegular() || st.Size() <= 0 {
 		return errors.New("升级包必须为有效的本地普通文件")
 	}
-	compressed := &io.LimitedReader{R: f, N: maxReleaseSize + 1}
+	// Authenticate the local archive before expanding it. Hash again as it
+	// streams to detect an in-place change after the first pass.
 	bundleHash := sha256.New()
-	input := io.TeeReader(compressed, bundleHash)
+	if n, err := io.Copy(bundleHash, f); err != nil || n != st.Size() || hex.EncodeToString(bundleHash.Sum(nil)) != rel.BundleDigest {
+		return errors.New("升级包与经信任的 SHA-256 不一致")
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	bundleHash.Reset()
+	input := io.TeeReader(f, bundleHash)
 	reader, err := gzip.NewReader(input)
 	if err != nil {
 		return errors.New("升级包不是可读取的 gzip")
 	}
 	defer reader.Close()
-	tarStream := &io.LimitedReader{R: reader, N: 512<<20 + 1}
-	t := tar.NewReader(tarStream)
+	t := tar.NewReader(reader)
 	found := false
 	for {
 		header, e := t.Next()
@@ -170,7 +161,7 @@ func inspectArchive(f *os.File, rel Release, dst io.Writer) error {
 		if header.Name != ArchiveBinaryPath {
 			continue
 		}
-		if found || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > maxBinarySize {
+		if found || header.Typeflag != tar.TypeReg || header.Size <= 0 {
 			return errors.New("升级包中的 Go 入口文件无效")
 		}
 		found = true
@@ -180,14 +171,14 @@ func inspectArchive(f *os.File, rel Release, dst io.Writer) error {
 			return errors.New("升级包入口文件与声明的 SHA-256 不一致")
 		}
 	}
-	if _, err = io.Copy(io.Discard, tarStream); err != nil || tarStream.N <= 0 {
-		return errors.New("升级包内容超过离线容量限制或已损坏")
+	if _, err = io.Copy(io.Discard, reader); err != nil {
+		return errors.New("升级包内容已损坏")
 	}
 	if _, err = io.Copy(io.Discard, input); err != nil {
 		return err
 	}
-	if !found || compressed.N <= 0 || hex.EncodeToString(bundleHash.Sum(nil)) != rel.BundleDigest {
-		return fmt.Errorf("升级包与经信任的 SHA-256 不一致，或没有 Go 入口")
+	if !found || hex.EncodeToString(bundleHash.Sum(nil)) != rel.BundleDigest {
+		return errors.New("升级包与经信任的 SHA-256 不一致，或没有 Go 入口")
 	}
 	return nil
 }
