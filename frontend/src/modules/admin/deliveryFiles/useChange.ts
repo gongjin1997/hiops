@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
+import { uploadFile, type Progress } from '@/lib/transfer/upload'
+import { enc } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import type { DeliveryFileEntry, DeliveryFilePage } from '@/api/schema'
@@ -32,6 +34,7 @@ export function useChange(
   const [issue, setIssue] = useState<Issue>()
   const [latest, setLatest] = useState<Located>()
   const [busy, setBusy] = useState(false)
+  const [progress, report] = useState<Progress>()
   const running = useRef(false)
   const operation = useRef<AbortController | null>(null)
   const { id } = access
@@ -74,8 +77,6 @@ export function useChange(
     const remove = kind === 'delete'
     if (!validKey(key)) return setError(L.invalid)
     if (!remove && !file) return setError(F.fileRequired)
-    const maximum = view.maxBytes
-    if (file && file.size > maximum) return setError(L.large)
     const entry = latest ? latest.entry : next.entry
     const digest = entry?.sha256
     if (
@@ -89,6 +90,8 @@ export function useChange(
     running.current = true
     setBusy(true)
     setError('')
+    let uploading = false
+    let expectedHash: string | undefined
     let written = false
     try {
       if (!checkOnly) {
@@ -105,11 +108,20 @@ export function useChange(
           return
         if (!valid()) return
         if (remove && digest) await adminApi.deleteDeliveryFile(id, key, digest, ctrl.signal)
-        else if (file && digest)
-          await adminApi.replaceDeliveryFile(id, key, digest, file, ctrl.signal)
-        else if (file && kind === 'upload')
-          await adminApi.uploadDeliveryFile(id, key, file, ctrl.signal)
-        else return
+        else if (file && (digest || kind === 'upload')) {
+          uploading = true
+          const uploaded = await uploadFile(
+            `/system/environments/${enc(id)}/delivery-files`,
+            file,
+            ctrl.signal,
+            report,
+          )
+          if (!valid()) return
+          expectedHash = uploaded.sha256
+          uploading = false
+          report(undefined)
+          await adminApi.commitDeliveryFile(id, key, digest, uploaded.uploadId, ctrl.signal)
+        } else return
         written = true
       }
       if (!valid()) return
@@ -119,7 +131,12 @@ export function useChange(
         setLatest(result)
         return
       }
-      if (!checkOnly && (remove ? !!result.entry : result.entry?.size !== file?.size)) {
+      if (
+        !checkOnly &&
+        (remove
+          ? !!result.entry
+          : result.entry?.size !== file?.size || result.entry?.sha256 !== expectedHash)
+      ) {
         setIssue('follow')
         setDraft(next)
         return
@@ -131,6 +148,10 @@ export function useChange(
     } catch (e) {
       if (!valid()) return
       const status = isApiError(e) ? e.status : undefined
+      if (uploading && ![401, 403, 404].includes(status ?? 0)) {
+        setError(status === 503 ? L.storage : L.interrupted)
+        return
+      }
       if (
         [401, 403, 404, 409, 503].includes(status ?? 0) ||
         (e instanceof Error && e.message === L.changed)
@@ -145,16 +166,27 @@ export function useChange(
       else if (checkOnly) setError(L.failed)
       else if (status === 412 || status === 428) setIssue('conflict')
       else if (!status || status < 400 || status >= 500) setIssue('unknown')
-      else setError(status === 413 ? L.large : L.rejected)
+      else setError(L.rejected)
     } finally {
       running.current = false
-      if (!ctrl.signal.aborted) setBusy(false)
+      if (operation.current === ctrl) {
+        operation.current = null
+        setBusy(false)
+        report(undefined)
+      }
     }
   }
 
   return {
     draft,
     busy,
+    progress,
+    pause: () => {
+      if (progress) {
+        operation.current?.abort()
+        setError(L.interrupted)
+      }
+    },
     dirty,
     issue,
     latest,

@@ -83,7 +83,19 @@ function compress(state: Uint32Array, words: Uint32Array, block: DataView, offse
 // Use the browser byte stream with one caller-owned buffer. Each read transfers the
 // buffer and returns the new view. Short reads must not introduce block padding.
 async function* slices(blob: Blob) {
-  const reader = blob.stream().getReader({ mode: 'byob' })
+  let reader: ReadableStreamBYOBReader
+  try {
+    reader = blob.stream().getReader({ mode: 'byob' })
+  } catch {
+    // Chromium 88 and some embedded browsers cannot provide a BYOB stream.
+    for (let pos = 0; pos < blob.size; pos += sliceSize) {
+      const end = Math.min(blob.size, pos + sliceSize)
+      const data = await readSlice(blob.slice(pos, end))
+      if (data.byteLength !== end - pos) throw new Error('Incomplete slice')
+      yield new DataView(data)
+    }
+    return
+  }
   let buffer = new ArrayBuffer(sliceSize)
   try {
     for (let pos = 0; pos < blob.size; pos += sliceSize) {
@@ -104,7 +116,17 @@ async function* slices(blob: Blob) {
   }
 }
 
-export async function digestCollection(blob: Blob, report: (processed: number) => void) {
+export function readSlice(chunk: Blob): Promise<ArrayBuffer> {
+  if (typeof chunk.arrayBuffer === 'function') return chunk.arrayBuffer()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsArrayBuffer(chunk)
+  })
+}
+
+export async function digestBlob(blob: Blob, report: (processed: number) => void) {
   const state = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ])

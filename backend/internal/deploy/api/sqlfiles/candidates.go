@@ -72,8 +72,8 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
 	// for lookahead, continuing in batches past ineligible keys. The
 	// cursor belongs only to this read-only transaction and closes on rollback.
 	_, err = tx.ExecContext(ctx, `DECLARE deploy_sql_candidates NO SCROLL CURSOR FOR
- SELECT key,octet_length(contents),encode(sha256,'hex') FROM delivery_files
- WHERE environment_id=$4 AND key>$2 AND lower(right(key,4))='.sql'
+ SELECT d.key,f.size_bytes,f.sha256 FROM `+sources+`
+ WHERE d.environment_id=$4 AND key>$2 AND lower(right(key,4))='.sql'
  AND ($3='' OR strpos(lower(key),lower($3))>0) AND `+eligible+` ORDER BY key`, maxBytes, after, q, s.Env)
 	if err != nil {
 		return page, err

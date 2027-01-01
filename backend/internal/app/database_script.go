@@ -39,7 +39,7 @@ func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchR
  WHERE d.execution_run_id=$1 AND r.environment_id=$2 AND step.executor_type='sqlTool'`, req.RunID, req.EnvID, req.StepKey).Scan(&known); err != nil {
 		return "", errors.New("无法核对数据库脚本的部署记录和步骤")
 	}
-	library := sqlfiles.Source{Env: req.EnvID, DB: s.DB}
+	library := sqlfiles.Source{Env: req.EnvID, DB: s.DB, CredentialKey: s.options.Delivery.CredentialKey}
 	return library.Load(ctx, cfg.SQLFile)
 }
 

@@ -34,7 +34,7 @@ func TestSharedEnvironmentRowsPostgres(t *testing.T) {
 		exec("INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES ($1,'host','api','10.0.0.1','active')", env)
 		exec("INSERT INTO config_labels(environment_id,id,name) VALUES ($1,'red','prod')", env)
 		exec("INSERT INTO config_items(environment_id,id,label_id,key,value) VALUES ($1,'1','red','db',$1)", env)
-		exec("INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by) VALUES ($1,'x.sql','a','b','a')", env)
+		testkit.SaveDeliveryFile(t, db, env, "x.sql", "a")
 	}
 	fails("23503", "INSERT INTO exec_runs(id,environment_id,kind) VALUES ('run','missing','template')")
 	exec("INSERT INTO exec_runs(id,environment_id,kind) VALUES ('run','left','template')")

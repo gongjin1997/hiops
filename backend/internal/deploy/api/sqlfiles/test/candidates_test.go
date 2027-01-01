@@ -31,8 +31,9 @@ func list(t *testing.T, h *sampleproduct.ClusterHarness, query string) sqlfiles.
 func TestSQLObjectBoundedPostgres(t *testing.T) {
 	f := newFixture(t)
 	h := f.member
-	execFixture(t, h.DB, `INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by)
- SELECT $1,'script/'||lpad(i::text,3,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(1,430) i`, h.EnvID)
+	file(t, h, "fixture", "-- test")
+	execFixture(t, h.DB, `INSERT INTO delivery_files(environment_id,key,file_id,updated_by)
+ SELECT $1,'script/'||lpad(i::text,3,'0')||'.sql',(SELECT file_id FROM delivery_files WHERE environment_id=$1 AND key='fixture'),'fixture' FROM generate_series(1,430) i`, h.EnvID)
 	page := list(t, h, "?limit=200")
 	if len(page.Items) != 200 || page.NextCursor == "" || page.Items[199].Path != "script/200.sql" {
 		t.Fatal("bounded page")
@@ -212,8 +213,9 @@ func TestSQLObjectContractPostgres(t *testing.T) {
 func TestSQLObjectTraversalPostgres(t *testing.T) {
 	f := newFixture(t)
 	h := f.member
-	execFixture(t, h.DB, `INSERT INTO delivery_files(environment_id,key,contents,sha256,updated_by)
- SELECT $1,CASE WHEN i<1 THEN 'a/'||i||'.txt' ELSE 'b/'||lpad(i::text,4,'0')||'.sql' END,'-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(-224,221) i`, h.EnvID)
+	file(t, h, "fixture", "-- test")
+	execFixture(t, h.DB, `INSERT INTO delivery_files(environment_id,key,file_id,updated_by)
+ SELECT $1,CASE WHEN i<1 THEN 'a/'||i||'.txt' ELSE 'b/'||lpad(i::text,4,'0')||'.sql' END,(SELECT file_id FROM delivery_files WHERE environment_id=$1 AND key='fixture'),'fixture' FROM generate_series(-224,221) i`, h.EnvID)
 	var cursor string
 	seen := 0
 	for _, limit := range []int{1, 200, 20} {

@@ -157,12 +157,12 @@ CREATE INDEX ON software_artifacts (environment_id,name,version,digest);
 CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C")
  WHERE artifact_type='release' AND text_mtime_ns IS NOT NULL;
 
--- 内置交付文件库，地址写成 s3://delivery/<key>。内容不压缩，才能只读中间一段。
+-- 环境交付文件库。路径指向本环境已提交的制品清单。
 CREATE TABLE delivery_files (
  environment_id text NOT NULL REFERENCES env_environments,
  key text COLLATE "C",
- contents bytea STORAGE EXTERNAL NOT NULL,
- sha256 bytea NOT NULL,
+ file_id text NOT NULL,
+ FOREIGN KEY (environment_id,file_id) REFERENCES artifact_files(scope,id),
  updated_by text NOT NULL,
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, key)

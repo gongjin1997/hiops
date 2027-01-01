@@ -4,16 +4,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"io"
-	"log"
-	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/envapi"
 	"hiops/internal/environment/library"
@@ -21,7 +18,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -47,7 +43,6 @@ type DeliveryFilePage struct {
 	Entries  []DeliveryFileEntry `json:"entries" label:"文件夹在前，文件在后" required:"true"`
 	HasMore  bool                `json:"hasMore" label:"后面还有" required:"true"`
 	CanWrite bool                `json:"canWrite" label:"当前账号能否上传和删除" required:"true"`
-	MaxBytes int64               `json:"maxBytes" label:"单个文件的字节数上限" required:"true"`
 }
 
 func init() {
@@ -59,6 +54,9 @@ func init() {
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1}},
 		}},
 		"GET " + deliveryFilePath: {QueryParameters: []map[string]any{key}, SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"ETag": map[string]any{"description": "带引号的文件摘要，替换或删除时原样传回", "schema": map[string]any{"type": "string"}}}},
+		"POST " + deliveryFilePath: {SuccessStatus: "204", ErrorStatuses: conflicts, Description: "新建与替换的前置条件必须且只能选一个。", QueryParameters: []map[string]any{
+			key, openapi.StringParameter("header", "If-None-Match", "新建时传 *", false), openapi.StringParameter("header", "If-Match", "替换时传原 ETag", false),
+		}},
 		"PUT " + deliveryFilePath: {SuccessStatus: "204", ErrorStatuses: conflicts, Description: "新建与替换的前置条件必须且只能选一个。", QueryParameters: []map[string]any{
 			key, openapi.StringParameter("header", "If-None-Match", "新建时传 *", false), openapi.StringParameter("header", "If-Match", "替换时传原 ETag", false),
 		}},
@@ -69,18 +67,26 @@ func init() {
 }
 
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
-	files := deliveryFiles{envapi.API{ProjectAuth: s.IAM.Project, DB: s.DB}}
+	files := deliveryFiles{api: envapi.API{ProjectAuth: s.IAM.Project, DB: s.DB}, storage: artifact.Store{DB: s.DB, Key: s.CredentialKey}}
+	files.storage.RegisterUploads(mux, s.Routes, deliveryFilesPath, perm.PermEnvSettingsWrite, func(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
+		scope, ok := files.manage(w, r)
+		return artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: library.Purpose}, ok
+	})
 	reg := func(method, path, permission, summary string, request any, media string, response any, h http.HandlerFunc) {
 		httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: method, Pattern: path, Request: request, RequestMediaType: media, Response: response,
 			Permission: permission, Scope: httpx.ScopeEnvironment, Summary: summary}, h)
 	}
-	reg("GET", deliveryFilesPath, perm.PermDeliveryProjectRead, "查询指定环境内置交付文件目录列表", nil, "", DeliveryFilePage{}, files.list)
-	reg("GET", deliveryFilePath, perm.PermDeliveryProjectRead, "下载指定环境内置交付文件内容", nil, "", nil, files.download)
-	reg("PUT", deliveryFilePath, perm.PermEnvSettingsWrite, "上传或替换指定环境内置交付文件内容", []byte{}, "application/octet-stream", nil, files.write)
-	reg("DELETE", deliveryFilePath, perm.PermEnvSettingsWrite, "删除指定环境内置交付文件", nil, "", nil, files.write)
+	reg("GET", deliveryFilesPath, perm.PermDeliveryProjectRead, "查询指定环境交付文件目录列表", nil, "", DeliveryFilePage{}, files.list)
+	reg("GET", deliveryFilePath, perm.PermDeliveryProjectRead, "下载指定环境交付文件内容", nil, "", nil, files.download)
+	reg("POST", deliveryFilePath, perm.PermEnvSettingsWrite, "将已上传的制品登记为交付文件", artifact.UploadReference{}, "", nil, files.write)
+	reg("PUT", deliveryFilePath, perm.PermEnvSettingsWrite, "上传或替换指定环境交付文件内容", []byte{}, "application/octet-stream", nil, files.write)
+	reg("DELETE", deliveryFilePath, perm.PermEnvSettingsWrite, "删除指定环境交付文件", nil, "", nil, files.write)
 }
 
-type deliveryFiles struct{ api envapi.API }
+type deliveryFiles struct {
+	api     envapi.API
+	storage artifact.Store
+}
 
 func (f deliveryFiles) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -108,10 +114,10 @@ func (f deliveryFiles) list(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	view := DeliveryFilePage{Prefix: prefix, Page: page, Entries: []DeliveryFileEntry{}, HasMore: len(found) > deliveryFilePageSize, MaxBytes: library.MaxBytes,
+	view := DeliveryFilePage{Prefix: prefix, Page: page, Entries: []DeliveryFileEntry{}, HasMore: len(found) > deliveryFilePageSize,
 		CanWrite: canWrite}
 	for _, e := range found[:min(len(found), deliveryFilePageSize)] {
-		view.Entries = append(view.Entries, DeliveryFileEntry(e))
+		view.Entries = append(view.Entries, DeliveryFileEntry{Key: e.Key, Folder: e.Folder, Modified: e.Modified, Size: e.Size, SHA256: e.SHA256})
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
@@ -131,18 +137,12 @@ func (f deliveryFiles) download(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadOneError(w, r, err, "文件不存在")
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(key)}))
-	w.Header().Set("ETag", `"`+file.SHA256+`"`)
-	if r.Method == http.MethodHead {
+	reader, err := artifact.Open(r.Context(), scope.DB, f.storage.Key, scope.Env, file.FileID)
+	if err != nil {
+		artifact.RespondError(w, err)
 		return
 	}
-	httpx.AllowLongTransfer(w)
-	if _, err := io.Copy(w, library.Open(r.Context(), scope.DB, scope.Env, file)); err != nil && r.Context().Err() == nil {
-		log.Print("环境交付文件下载中断")
-	}
+	reader.Serve(w, r, path.Base(key))
 }
 
 func deliveryFileKey(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -154,13 +154,21 @@ func deliveryFileKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return key, true
 }
 
-func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
+func (f deliveryFiles) manage(w http.ResponseWriter, r *http.Request) (envapi.Scope, bool) {
 	scope, ok := f.api.Manage(w, r)
 	if !ok {
-		return
+		return scope, false
 	}
 	if kind := store.SubjectTypeFromContext(r.Context()); kind != "" && kind != store.SubjectTypeUser {
 		httpx.Fail(w, http.StatusForbidden, "请登录后修改交付文件")
+		return scope, false
+	}
+	return scope, true
+}
+
+func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
+	scope, ok := f.manage(w, r)
+	if !ok {
 		return
 	}
 	key, ok := deliveryFileKey(w, r)
@@ -172,20 +180,26 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body *os.File
-	var size int64
-	if !remove {
-		dir, release, err := software.NewDownloadStage()
+	var ref artifact.UploadReference
+	switch r.Method {
+	case http.MethodPost:
+		if !httpx.DecodeLimit(w, r, &ref, 1024) {
+			return
+		}
+	case http.MethodPut:
+		owner := artifact.Owner{Env: scope.Env, Actor: scope.Actor.ID, Purpose: library.Purpose}
+		artifact.StreamBody(w, r)
+		file, err := f.storage.Stage(r.Context(), owner, r.Body)
 		if err != nil {
-			httpx.InternalError(w, err)
+			artifact.RespondError(w, err)
 			return
 		}
-		defer release()
-		body, size, ok = stageDeliveryFile(w, r, dir)
-		if !ok {
+		ref.UploadID = file.ID
+		defer f.storage.Discard(r.Context(), owner, file.ID)
+		if r.ContentLength >= 0 && r.ContentLength != file.Size {
+			httpx.Fail(w, 400, "文件长度与声明不一致")
 			return
 		}
-		defer body.Close()
 	}
 	ctx := r.Context()
 	if !scope.Write(w, r, "环境不存在", func(tx *sql.Tx) error {
@@ -208,10 +222,14 @@ func (f deliveryFiles) write(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case remove:
 			action, err = "delivery.file.delete", library.Delete(ctx, tx, scope.Env, key)
-		case expected == "":
-			action, err = "delivery.file.create", library.Save(ctx, tx, scope.Env, scope.Actor.ID, key, body, size)
 		default:
-			err = library.Save(ctx, tx, scope.Env, scope.Actor.ID, key, body, size)
+			if expected == "" {
+				action = "delivery.file.create"
+			}
+			err = library.Save(ctx, tx, scope.Env, scope.Actor.ID, key, ref.UploadID)
+			if errors.Is(err, artifact.ErrIncomplete) {
+				return httpx.Reject(409, artifact.ErrIncomplete.Error())
+			}
 		}
 		if err != nil {
 			return err
@@ -242,50 +260,6 @@ func deliveryFilePrecondition(w http.ResponseWriter, r *http.Request, remove boo
 	}
 	httpx.Fail(w, http.StatusUnprocessableEntity, "文件版本条件无效")
 	return "", false
-}
-
-func stageDeliveryFile(w http.ResponseWriter, r *http.Request, dir string) (*os.File, int64, bool) {
-	expected := r.ContentLength
-	if raw := r.Header.Get("X-File-Size"); raw != "" {
-		value, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || value < 0 || expected >= 0 && expected != value {
-			httpx.Fail(w, http.StatusBadRequest, "文件声明大小不一致")
-			return nil, 0, false
-		}
-		expected = value
-	}
-	if expected < 0 {
-		httpx.Fail(w, http.StatusLengthRequired, "请提供完整文件的大小")
-		return nil, 0, false
-	}
-	if expected > library.MaxBytes {
-		httpx.Fail(w, http.StatusRequestEntityTooLarge, "文件超过内置交付文件库的单文件上限")
-		return nil, 0, false
-	}
-	file, err := os.CreateTemp(dir, "file-")
-	if err != nil {
-		httpx.InternalError(w, err)
-		return nil, 0, false
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			file.Close()
-			os.Remove(file.Name())
-		}
-	}()
-	httpx.AllowLongTransfer(w)
-	length, err := io.Copy(file, http.MaxBytesReader(w, r.Body, expected))
-	if err != nil || r.Context().Err() != nil || length != expected {
-		httpx.Fail(w, http.StatusBadRequest, "上传中断或文件大小不符")
-		return nil, 0, false
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		httpx.InternalError(w, err)
-		return nil, 0, false
-	}
-	keep = true
-	return file, length, true
 }
 
 func deliveryFileCanWrite(r *http.Request, q iam.AuthzQueryer, env, actor string) (bool, error) {

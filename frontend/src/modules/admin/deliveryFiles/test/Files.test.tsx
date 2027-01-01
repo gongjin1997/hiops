@@ -37,7 +37,6 @@ const view = (entries: DeliveryFileEntry[], page = 1, hasMore = false) => ({
   prefix: '',
   page,
   hasMore,
-  maxBytes: 16,
   canWrite: true,
 })
 const fail = (status: number) => Response.json({ error: { message: 'private-error' } }, { status })
@@ -85,6 +84,10 @@ function mount(
       headers: new Headers(init.headers),
     }
     calls.push(call)
+    if (call.path === target('b') + '/uploads')
+      return Response.json({ id: 'u', ready: false, receivedBytes: '0', chunkBytes: 4194304 })
+    if (call.path.startsWith(target('b') + '/uploads/u/parts/0/'))
+      return Response.json({ id: 'u', ready: true, receivedBytes: '3', chunkBytes: 4194304 })
     const custom = respond?.(call)
     if (custom) return custom
     if (u.pathname === '/api/v1/me/navigation') return Response.json(nav(call.env!))
@@ -118,10 +121,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   for (const c of calls) {
-    expect(['/api/v1/me/navigation', target('a'), target('b'), target('b') + '/content']).toContain(
-      c.path,
-    )
-    expect(['GET', 'PUT']).toContain(c.method)
+    expect([
+      '/api/v1/me/navigation',
+      target('a'),
+      target('b'),
+      target('b') + '/content',
+      target('b') + '/uploads',
+      target('b') +
+        '/uploads/u/parts/0/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    ]).toContain(c.path)
+    expect(['GET', 'PUT', 'POST']).toContain(c.method)
   }
   expect(document.body.textContent).not.toContain('private-error')
 })
@@ -226,7 +235,7 @@ it.each(['撤权', '换人'])('等待确认期间%s不得复用旧确认', async
 it.each([412, 428])('替换遇到 %i 保留原文件，仅查看差异不重发', async (status) => {
   const newer = file('app.txt', 'b')
   mount((c) =>
-    c.method === 'PUT'
+    c.path.endsWith('/content')
       ? fail(status)
       : c.path === target('b') && writes().length
         ? Response.json(view([newer]))
@@ -237,17 +246,17 @@ it.each([412, 428])('替换遇到 %i 保留原文件，仅查看差异不重发'
   expect(screen.getByText('picked.dat')).toBeTruthy()
   await click('查看差异')
   await screen.findByText(newer.sha256)
-  expect(writes()).toHaveLength(1)
-  expect(writes()[0].headers.get('if-match')).toBe('"' + file('app.txt').sha256 + '"')
-  expect(writes()[0].headers.get('x-file-size')).toBe('3')
-  expect(writes()[0].query.get('key')).toBe('app.txt')
+  expect(writes()).toHaveLength(3)
+  expect(writes()[2].headers.get('if-match')).toBe('"' + file('app.txt').sha256 + '"')
+  expect(writes()[1].headers.get('content-type')).toBe('application/octet-stream')
+  expect(writes()[2].query.get('key')).toBe('app.txt')
   expect(document.body.textContent).not.toContain('private-error')
 })
 it('发出后失权再迟回不刷新旧页、不提示成功或重试', async () => {
   const delayed = pending()
-  const { client } = mount((c) => (c.method === 'PUT' ? delayed.promise : undefined))
+  const { client } = mount((c) => (c.path.endsWith('/content') ? delayed.promise : undefined))
   fireEvent.click(await replace())
-  await waitFor(() => expect(writes()).toHaveLength(1))
+  await waitFor(() => expect(writes()).toHaveLength(3))
   act(() => {
     client.setQueryData(authKeys.navigation('b'), nav('b', []))
   })
@@ -257,6 +266,6 @@ it('发出后失权再迟回不刷新旧页、不提示成功或重试', async (
     await delayed.promise
   })
   expect(reads()).toHaveLength(1)
-  expect(writes()).toHaveLength(1)
+  expect(writes()).toHaveLength(3)
   expect(screen.queryByText('交付文件已替换')).toBeNull()
 })

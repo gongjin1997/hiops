@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/artifact"
 	"hiops/internal/environment/library"
 	"hiops/internal/testkit"
 )
@@ -19,15 +20,31 @@ const piece = 512 << 10
 
 func save(t *testing.T, db *sql.DB, key string, body io.Reader, size int64) error {
 	t.Helper()
+	file, err := (artifact.Store{DB: db}).Stage(t.Context(), artifact.Owner{Env: "main", Actor: "tester", Purpose: library.Purpose}, body)
+	if err != nil {
+		return err
+	}
+	if file.Size != size {
+		return io.ErrUnexpectedEOF
+	}
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = library.Save(t.Context(), tx, "main", "tester", key, body, size); err != nil {
+	if err = library.Save(t.Context(), tx, "main", "tester", key, file.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func openFile(t *testing.T, db *sql.DB, file library.Entry) io.Reader {
+	t.Helper()
+	reader, err := artifact.Open(t.Context(), db, "", "main", file.FileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reader
 }
 
 func put(t *testing.T, db *sql.DB, key string, content []byte) {
@@ -94,14 +111,14 @@ func TestFilesPostgres(t *testing.T) {
 	if err != nil || file.Size != int64(len(content)) || len(file.SHA256) != 64 {
 		t.Fatalf("%+v %v", file, err)
 	}
-	if got, err := io.ReadAll(library.Open(ctx, db, "main", file)); err != nil || !bytes.Equal(got, content) {
+	if got, err := io.ReadAll(openFile(t, db, file)); err != nil || !bytes.Equal(got, content) {
 		t.Fatal("streamed bytes differ", err)
 	}
 	empty, err := library.Find(ctx, db, "main", "packages/empty")
 	if err != nil || empty.Size != 0 {
 		t.Fatal(empty, err)
 	}
-	if got, err := io.ReadAll(library.Open(ctx, db, "main", empty)); err != nil || len(got) != 0 {
+	if got, err := io.ReadAll(openFile(t, db, empty)); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
 	for _, missing := range []string{"packages", "packages/", "none"} {
@@ -114,19 +131,20 @@ func TestFilesPostgres(t *testing.T) {
 
 func TestReplacedFileIsNeverMixedPostgres(t *testing.T) {
 	db := testkit.Environment(t)
-	put(t, db, "package", bytes.Repeat([]byte{1}, 3*piece))
+	put(t, db, "package", bytes.Repeat([]byte{1}, artifact.BlockBytes+piece))
 	file, err := library.Find(t.Context(), db, "main", "package")
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := library.Open(t.Context(), db, "main", file)
+	reader := openFile(t, db, file)
 	if _, err := io.ReadFull(reader, make([]byte, piece)); err != nil {
 		t.Fatal(err)
 	}
-	put(t, db, "package", bytes.Repeat([]byte{2}, 3*piece))
-	if n, err := io.Copy(io.Discard, reader); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal("the rest of a replaced file was read", n, err)
+	put(t, db, "package", bytes.Repeat([]byte{2}, artifact.BlockBytes+piece))
+	if rest, err := io.ReadAll(reader); err != nil || !bytes.Equal(rest, bytes.Repeat([]byte{1}, artifact.BlockBytes)) {
+		t.Fatal("old reader mixed versions", err)
 	}
+
 }
 
 func TestInterruptedUploadChangesNothingPostgres(t *testing.T) {
@@ -140,7 +158,7 @@ func TestInterruptedUploadChangesNothingPostgres(t *testing.T) {
 	}{
 		{strings.NewReader("short"), 9, io.ErrUnexpectedEOF},
 		{io.MultiReader(bytes.NewReader(make([]byte, piece)), errorReader{broken}), 2 * piece, broken},
-		{strings.NewReader(""), library.MaxBytes + 1, library.ErrTooLarge},
+		{strings.NewReader(""), 12 << 30, io.ErrUnexpectedEOF},
 	} {
 		if err := save(t, db, "package", test.body, test.size); !errors.Is(err, test.want) {
 			t.Fatalf("%v, want %v", err, test.want)
@@ -150,7 +168,7 @@ func TestInterruptedUploadChangesNothingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := io.ReadAll(library.Open(t.Context(), db, "main", file)); err != nil || string(got) != "first" {
+	if got, err := io.ReadAll(openFile(t, db, file)); err != nil || string(got) != "first" {
 		t.Fatal(string(got), err)
 	}
 }

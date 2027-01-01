@@ -32,6 +32,7 @@ import { isApiError } from '@/lib/request/errors'
 import type { SettingsAccess } from '@/lib/env/settingsAccess'
 import { ancestors, type Position } from '../deliveryFiles/model'
 import { useChange } from '../deliveryFiles/useChange'
+import Transfer from '@/lib/transfer/messages.json'
 import Files from '../deliveryFiles/messages.json'
 import {
   Button,
@@ -592,7 +593,6 @@ function DirectoryTable({
               {(page > 1 || hasMore) && (
                 <span className="text-muted-foreground">{msg.common.pageOf(page)}</span>
               )}
-              <span className="text-muted-foreground">{F.maxSize(formatBytes(view.maxBytes))}</span>
             </div>
           ),
         }}
@@ -650,6 +650,19 @@ function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
             />
           </Form.Item>
         )}
+        {!remove &&
+          (change.progress ? (
+            <div className="flex items-center gap-2">
+              <span role="status" className="tabular-nums">
+                {Transfer[change.progress.phase]} {change.progress.percent}%
+              </span>
+              <Button size="sm" variant="outline" onClick={change.pause}>
+                {Transfer.cancel}
+              </Button>
+            </div>
+          ) : (
+            <span className="text-13 text-muted-foreground">{Transfer.resume}</span>
+          ))}
         {create && (
           <Form.Item label={F.pathLabel} required>
             <Input

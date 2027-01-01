@@ -3,9 +3,13 @@
 package sqlfiles
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/artifact"
+	"hiops/internal/store"
+	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -29,8 +33,8 @@ var (
 
 // Source reads the files of one environment for one user.
 type Source struct {
-	DB         *sql.DB
-	Env, Actor string
+	DB                        *sql.DB
+	Env, Actor, CredentialKey string
 }
 
 func validKey(key string) bool {
@@ -75,18 +79,26 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	return nil
 }
 
-const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $1
- THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
+// SQL execution is a bounded text operation. The library can still store and
+// transfer larger files; listing candidates never fetches their contents.
+const sources = `delivery_files d JOIN artifact_files f ON f.id=d.file_id`
+const eligible = `f.single_block_text AND f.size_bytes BETWEEN 1 AND $1 AND f.published_at IS NOT NULL`
 
-// Load checks the contents in the selected environment again before dispatch.
 func (s Source) Load(ctx context.Context, ref string) (string, error) {
 	key, ok := Key(ref)
 	if !ok || s.DB == nil || s.Env == "" {
 		return "", ErrUnavailable
 	}
-	var data []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM delivery_files WHERE environment_id=$3 AND key=$2 AND `+eligible, maxBytes, key, s.Env).Scan(&data)
-	if err != nil || !utf8.Valid(data) {
+	var id string
+	if err := s.DB.QueryRowContext(ctx, `SELECT file_id FROM `+sources+` WHERE d.environment_id=$3 AND key=$2 AND `+eligible, maxBytes, key, s.Env).Scan(&id); err != nil {
+		return "", ErrUnavailable
+	}
+	reader, err := artifact.Open(ctx, s.DB, s.CredentialKey, s.Env, id)
+	if err != nil || reader.Size > maxBytes {
+		return "", ErrUnavailable
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil || int64(len(data)) != reader.Size || store.SHA256Hex(data) != reader.SHA256 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return "", ErrUnavailable
 	}
 	return string(data), nil
@@ -98,9 +110,9 @@ func (s Source) Available(ctx context.Context, tx *sql.Tx, keys []string, lock b
 	if err := s.checkMember(ctx, tx, lock); err != nil {
 		return nil, err
 	}
-	query := `SELECT key FROM delivery_files WHERE environment_id=$3 AND key=ANY($2::text[]) AND ` + eligible + ` ORDER BY key`
+	query := `SELECT key FROM ` + sources + ` WHERE d.environment_id=$3 AND key=ANY($2::text[]) AND ` + eligible + ` ORDER BY key`
 	if lock {
-		query += " FOR SHARE"
+		query += " FOR SHARE OF d"
 	}
 	rows, err := tx.QueryContext(ctx, query, maxBytes, pq.Array(keys), s.Env)
 	if err != nil {

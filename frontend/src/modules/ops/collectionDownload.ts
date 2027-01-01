@@ -1,3 +1,4 @@
+import { DigestError, workerDigest } from '@/lib/transfer/worker'
 import { collectedFileResponse } from '@/lib/request/collectedFile'
 import { collectionPath } from './api'
 import { collectionLimit, type FileReceipt } from './collection'
@@ -33,60 +34,6 @@ export function capability(size: number) {
     }
   }
   return ''
-}
-
-function largeDigest(blob: Blob, signal: AbortSignal, progress: (value: number) => void) {
-  return new Promise<string>((resolve, reject) => {
-    signal.throwIfAborted()
-    let worker: Worker
-    try {
-      worker = new Worker(new URL('./collection.worker.ts', import.meta.url), { type: 'module' })
-    } catch {
-      reject(new VerificationError(T.unsupported))
-      return
-    }
-    function cleanup() {
-      worker.onmessage = worker.onerror = worker.onmessageerror = null
-      signal.removeEventListener('abort', abort)
-      worker.terminate()
-    }
-    function abort() {
-      cleanup()
-      reject(signal.reason)
-    }
-    function fail() {
-      cleanup()
-      reject(new VerificationError(T.unsupported))
-    }
-    signal.addEventListener('abort', abort, { once: true })
-    worker.onerror = (event) => {
-      event.preventDefault()
-      fail()
-    }
-    worker.onmessageerror = fail
-    worker.onmessage = ({ data }) => {
-      if (
-        data?.failed ||
-        !Number.isSafeInteger(data?.bytes) ||
-        data.bytes < 0 ||
-        data.bytes > blob.size
-      ) {
-        cleanup()
-        reject(new VerificationError(T.badFile))
-      } else if (data.digest !== undefined) {
-        cleanup()
-        if (data.bytes === blob.size && typeof data.digest === 'string') resolve(data.digest)
-        else reject(new VerificationError(T.badFile))
-      } else {
-        progress(Math.min(99, Math.floor((100 * data.bytes) / blob.size)))
-      }
-    }
-    try {
-      worker.postMessage(blob)
-    } catch {
-      fail()
-    }
-  })
 }
 
 export async function verifyCollection(
@@ -137,7 +84,13 @@ export async function verifyCollection(
   progress(0)
   let digest: string
   if (large) {
-    digest = await largeDigest(blob, signal, progress)
+    try {
+      digest = await workerDigest(blob, signal, progress)
+    } catch (error) {
+      if (error instanceof DigestError)
+        throw new VerificationError(error.invalid ? T.badFile : T.unsupported)
+      throw error
+    }
   } else {
     const data = await blob.arrayBuffer()
     check()

@@ -9,7 +9,7 @@ import {
   VerificationError,
   verifyCollection,
 } from '../collectionDownload'
-import { digestCollection, sliceSize } from '../collectionDigest'
+import { digestBlob, sliceSize } from '@/lib/transfer/digest'
 import T from '../i18n/zh-CN/collect.json'
 
 const digest = createHash('sha256').update('abc').digest('hex')
@@ -76,7 +76,7 @@ it.each([
   inlineDigestLimit + 57,
 ])('SHA-256 与 Node 独立实现一致，覆盖填充和分片边界 %i 字节', async (size) => {
   const contents = Buffer.alloc(size, 'a')
-  const value = await digestCollection(new NodeBlob([contents]) as Blob, () => {})
+  const value = await digestBlob(new NodeBlob([contents]) as Blob, () => {})
   expect(value).toBe(createHash('sha256').update(contents).digest('hex'))
   if (size === 1_000_000)
     expect(value).toBe('cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0')
@@ -103,7 +103,7 @@ it('分块核验只复用 1 MiB 缓冲，非对齐短读拼成整块后处理，
     stream: () => ({ getReader: () => ({ read, cancel, releaseLock }) }),
   }
   const updates: number[] = []
-  const result = await digestCollection(blob as unknown as Blob, (n) => updates.push(n))
+  const result = await digestBlob(blob as unknown as Blob, (n) => updates.push(n))
   expect(result).toBe(createHash('sha256').update(data).digest('hex'))
   expect(new Set(original).size).toBe(1)
   expect(original[0].byteLength).toBe(1024 ** 2)
@@ -124,7 +124,7 @@ it('短读提前结束不发布摘要', async () => {
       }),
     }),
   }
-  await expect(digestCollection(broken as unknown as Blob, vi.fn())).rejects.toThrow()
+  await expect(digestBlob(broken as unknown as Blob, vi.fn())).rejects.toThrow()
 })
 
 it('小文件按回执核对长度、ETag 和摘要再保存', async () => {

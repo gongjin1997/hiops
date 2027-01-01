@@ -480,34 +480,26 @@ export const adminApi = {
     api.put<APICallRule>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`, body),
   deleteApiCallRule: (envId: string, ruleId: string) =>
     api.delete<unknown>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`),
-  uploadDeliveryFile: (envId: string, key: string, file: File, signal: AbortSignal) =>
-    api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
-      query: { key },
-      signal,
-      expectedStatus: 204,
-      get skipAuthRedirect() {
-        return signal.aborted
-      },
-      ifNoneMatch: '*',
-      headers: { 'X-File-Size': String(file.size) },
-    }),
-  replaceDeliveryFile: (
+  commitDeliveryFile: (
     envId: string,
     key: string,
-    sha256: string,
-    file: File,
+    sha256: string | undefined,
+    uploadId: string,
     signal: AbortSignal,
   ) =>
-    api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
-      query: { key },
-      signal,
-      expectedStatus: 204,
-      get skipAuthRedirect() {
-        return signal.aborted
+    api.post<void>(
+      `/system/environments/${enc(envId)}/delivery-files/content`,
+      { uploadId },
+      {
+        query: { key },
+        signal,
+        expectedStatus: 204,
+        get skipAuthRedirect() {
+          return signal.aborted
+        },
+        ...(sha256 ? { ifMatch: `"${sha256}"` } : { ifNoneMatch: '*' }),
       },
-      ifMatch: `"${sha256}"`,
-      headers: { 'X-File-Size': String(file.size) },
-    }),
+    ),
   deleteDeliveryFile: (envId: string, key: string, sha256: string, signal: AbortSignal) =>
     api.delete<void>(`/system/environments/${enc(envId)}/delivery-files/content`, {
       query: { key },

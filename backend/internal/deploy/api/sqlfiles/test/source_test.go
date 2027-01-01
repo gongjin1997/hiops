@@ -337,7 +337,7 @@ func TestSQLDispatchSourcePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- changed")
 	expect(ref, "-- changed")
-	execFixture(t, db, `UPDATE delivery_files SET sha256=sha256('other'::bytea) WHERE environment_id=$1 AND key=$2`, h.EnvID, sampleKey)
+	execFixture(t, db, `UPDATE artifact_files SET sha256=encode(sha256('other'::bytea),'hex') WHERE id=(SELECT file_id FROM delivery_files WHERE environment_id=$1 AND key=$2)`, h.EnvID, sampleKey)
 	expect(ref, "")
 	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)+1)} {
 		file(t, h, sampleKey, body)

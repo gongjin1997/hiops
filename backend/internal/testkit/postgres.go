@@ -16,6 +16,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/environment/library"
 	"hiops/internal/iam"
@@ -215,8 +216,12 @@ func SeedHost(t testing.TB, db *sql.DB, env, name, address string) string {
 // SaveDeliveryFile writes one file to an environment.
 func SaveDeliveryFile(t testing.TB, db *sql.DB, env, key, content string) {
 	t.Helper()
+	file, err := (artifact.Store{DB: db}).Stage(t.Context(), artifact.Owner{Env: env, Actor: "test", Purpose: library.Purpose}, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
 	InTx(t, db, func(tx *sql.Tx) error {
-		return library.Save(t.Context(), tx, env, "test", key, strings.NewReader(content), int64(len(content)))
+		return library.Save(t.Context(), tx, env, "test", key, file.ID)
 	})
 }
 

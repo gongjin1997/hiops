@@ -1110,7 +1110,6 @@ export interface DeliveryFilePage {
   canWrite: boolean;
   entries: DeliveryFileEntry[];
   hasMore: boolean;
-  maxBytes: number;
   page: number;
   prefix: string;
 }
@@ -4298,6 +4297,11 @@ export interface StartHostUseRequest {
   purpose: string;
 }
 
+export interface StartUpload {
+  sha256: string;
+  sizeBytes: string;
+}
+
 export interface StatusReport {
   generatedAt: string;
   kinds?: KindStatus[];
@@ -4688,6 +4692,17 @@ export interface UpdateProjectConfigRequest {
   expectedProjectUpdatedAt?: string;
   forceReinstallServices?: string[];
   selectedServices?: string[];
+}
+
+export interface UploadProgress {
+  chunkBytes: number;
+  id: string;
+  ready: boolean;
+  receivedBytes: string;
+}
+
+export interface UploadReference {
+  uploadId: string;
 }
 
 export interface UpsertCertificateRequest {
@@ -5813,7 +5828,17 @@ export interface APIPaths {
   "/system/environments/{environment}/delivery-files/content": {
     delete: { operationId: "deleteSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/system/environments/{environment}/delivery-files/uploads": {
+    post: { operationId: "postSystemEnvironmentsEnvironmentDeliveryFilesUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/system/environments/{environment}/delivery-files/uploads/{upload}": {
+    delete: { operationId: "deleteSystemEnvironmentsEnvironmentDeliveryFilesUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/system/environments/{environment}/delivery-files/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putSystemEnvironmentsEnvironmentDeliveryFilesUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
   };
   "/system/environments/{environment}/members": {
     get: { operationId: "getSystemEnvironmentsEnvironmentMembers"; scope: "environment"; error: ErrorEnvelope };
