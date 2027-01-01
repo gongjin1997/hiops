@@ -510,9 +510,5 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 		artifact.RespondError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && file.VerifyStart() != nil {
-		httpx.Fail(w, 409, "制品文件缺失或与登记信息不一致")
-		return
-	}
 	file.Serve(w, r, filename)
 }

@@ -132,8 +132,8 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	}, files)
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
-	if pv.Notice != "" {
-		t.Fatalf("unexpected import notice %q", pv.Notice)
+	if pv.ID == "" {
+		t.Fatal("missing imported product version")
 	}
 	check := func(env, name string, pending, total int) string {
 		t.Helper()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -263,20 +262,17 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		t.Fatalf("expected precheck satisfied, got %+v", pre)
 	}
 
-	// Test 4 FIRST (before file is staged on host): flip 1 byte in the version store file -> must fail with "摘要不符"!
-	var storageLoc string
-	if err := h.DB.QueryRowContext(ctx, `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id='art-rw-tar'`, ver.ID).Scan(&storageLoc); err != nil {
+	// Change an actual byte while leaving both recorded digests intact.
+	var digest string
+	if err := h.DB.QueryRowContext(ctx, `SELECT p.sha256 FROM delivery_version_artifacts a JOIN artifact_parts p ON p.file_id=a.file_id
+ WHERE a.version_id=$1 AND a.artifact_id='art-rw-tar' AND p.part_no=0 AND p.scope='' AND p.target=''`, ver.ID).Scan(&digest); err != nil {
 		t.Fatal(err)
 	}
-	origBytes, err := os.ReadFile(storageLoc)
-	if err != nil {
-		t.Fatal(err)
+	flip := func() {
+		planExec(t, h.DB, `UPDATE artifact_blocks SET body=set_byte(body,0,get_byte(body,0)#1)
+ WHERE scope='' AND target='' AND sha256=$1`, digest)
 	}
-	tampered := append([]byte(nil), origBytes...)
-	tampered[0] ^= 0x01
-	if err := os.WriteFile(storageLoc, tampered, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	flip()
 
 	var projTamper workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
@@ -317,9 +313,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	}
 
 	// Restore valid artifact bytes -> retry succeeds and script sees ${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz!
-	if err := os.WriteFile(storageLoc, origBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	flip()
 	h.TakeFileDownloads()
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, nil)
 	finalOK := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)

@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -117,16 +119,52 @@ func (r *Reader) Seek(offset int64, whence int) (int64, error) {
 	return r.offset, nil
 }
 
-// VerifyStart lets a caller reject a damaged object before committing headers.
-func (r *Reader) VerifyStart() error {
-	if r.Size == 0 {
+// Verify the first requested block *before* the response commits to HTTP
+// 200/206. If a later block fails, retrying at that offset exposes the
+// integrity error instead of indefinitely redownloading the wrong prefix.
+// ServeContent remains authoritative for all range and conditional semantics.
+func (r *Reader) verifyStart(req *http.Request) error {
+	if r.Size == 0 || req.Method != http.MethodGet {
 		return nil
 	}
-	return r.load(0)
+	offset := int64(0)
+	rangeHeader := req.Header.Get("Range")
+	validator := req.Header.Get("If-Range")
+	if rangeHeader != "" && (validator == "" || validator == `"`+r.SHA256+`"`) {
+		value, ok := strings.CutPrefix(rangeHeader, "bytes=")
+		if !ok || strings.Contains(value, ",") {
+			return nil
+		}
+		start, end, ok := strings.Cut(strings.TrimSpace(value), "-")
+		if !ok {
+			return nil
+		}
+		if start == "" {
+			n, err := strconv.ParseInt(end, 10, 64)
+			if err != nil || n <= 0 {
+				return nil
+			}
+			offset = max(r.Size-n, 0)
+		} else {
+			n, err := strconv.ParseInt(start, 10, 64)
+			if err != nil || n < 0 || n >= r.Size {
+				return nil
+			}
+			offset = n
+		}
+	}
+	return r.load(offset / BlockBytes)
 }
 
-// Serve uses a sliding idle deadline. A slow but advancing transfer is never
-// cut off after a fixed total time. Agent requests pass an empty filename.
 func (r *Reader) Serve(w http.ResponseWriter, req *http.Request, filename string) {
+	httpx.AllowLongTransfer(w)
+	if err := r.verifyStart(req); err != nil {
+		if errors.Is(err, ErrIntegrity) || errors.Is(err, objectstore.ErrIntegrity) || errors.Is(err, objectstore.ErrNotFound) {
+			httpx.FailCode(w, 409, "ARTIFACT_INTEGRITY", "制品文件缺失或与登记摘要不符", nil)
+		} else {
+			RespondError(w, err)
+		}
+		return
+	}
 	httpx.ServeTransfer(w, req, filename, r.SHA256, r)
 }

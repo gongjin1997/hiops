@@ -353,11 +353,8 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	defer s.downloads.release(release, maxConcDownloads)
 	file, err := artifact.Open(ctx, s.DB, s.CredentialKey, scope, fileID)
 	if err == nil && file.Size == size && file.SHA256 == expected {
-		err = file.VerifyStart()
-		if err == nil {
-			file.Serve(w, r, "")
-			return
-		}
+		file.Serve(w, r, "")
+		return
 	}
 	log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
 	httpx.Fail(w, 409, "制品文件无法读取或内容与发布快照不一致")

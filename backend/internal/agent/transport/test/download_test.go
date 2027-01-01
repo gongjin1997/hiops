@@ -114,3 +114,27 @@ func TestDownloadDigestSizeAndCancel(t *testing.T) {
 		t.Fatal("length overflow", n, err)
 	}
 }
+
+func TestDownloadReportsIntegrityAtResume(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Length", "6")
+			io.WriteString(w, "abc")
+			return
+		}
+		if r.Header.Get("Range") != "bytes=3-" {
+			t.Errorf("bad resume offset: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"error":{"code":"ARTIFACT_INTEGRITY","message":"wrong digest"}}`)
+	}))
+	defer server.Close()
+	c := &transport.Client{HTTP: server.Client(), Base: server.URL}
+	var dst bytes.Buffer
+	err := c.Download(t.Context(), "/file", "lease", &dst, 6, fmt.Sprintf("%x", sha256.Sum256([]byte("abcdef"))))
+	if !errors.Is(err, transport.ErrDownloadDigest) || calls.Load() != 2 || dst.String() != "abc" {
+		t.Fatalf("digest error=%v requests=%d destination=%q", err, calls.Load(), dst.String())
+	}
+}

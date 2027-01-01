@@ -98,7 +98,13 @@ func (d *transfer) read(parent context.Context, c *Client, path, lease string) (
 	res, err := c.RequestHeaders(ctx, http.MethodGet, path, lease, nil, headers)
 	if err != nil {
 		var resp *ResponseError
-		return !errors.As(err, &resp) || resp.Temporary(), err
+		if !errors.As(err, &resp) {
+			return true, err
+		}
+		if resp.reason == "ARTIFACT_INTEGRITY" {
+			return false, ErrDownloadDigest
+		}
+		return resp.Temporary(), err
 	}
 	defer res.Body.Close()
 	if d.offset == 0 {

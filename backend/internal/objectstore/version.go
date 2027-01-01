@@ -94,7 +94,10 @@ func (s Store) ReadBlock(ctx context.Context, key, version string, size int, dig
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Amz-Version-Id") != version || resp.ContentLength != int64(size) {
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("对象存储未确认制品读取")
+	}
+	if resp.Header.Get("X-Amz-Version-Id") != version || resp.ContentLength != int64(size) {
 		return nil, ErrIntegrity
 	}
 	data := make([]byte, size)

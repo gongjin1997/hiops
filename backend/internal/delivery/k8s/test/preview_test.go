@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +12,12 @@ import (
 	"testing"
 
 	"hiops/internal/app"
+	"hiops/internal/artifact"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -165,12 +168,25 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='v2'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
- (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
- VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64),1,'fixture-a'),
- ('other-image','v1','aaa','image','local','other','8.0','local',repeat('b',64),1,'fixture-b'),
- ('other-setup','v1','bbb','image','setup','other','9.0','setup',repeat('c',64),1,'fixture-c')`); err != nil {
-		t.Fatal(err)
+	owner := artifact.Owner{Actor: "admin", Purpose: "product-version"}
+	imageDigest := ""
+	for _, row := range []struct{ id, ref, name, service, version string }{{"image", "image", "local", "local", "1.2"}, {"other-image", "aaa", "local", "other", "8.0"}, {"other-setup", "bbb", "setup", "other", "9.0"}} {
+		file, err := (artifact.Store{DB: h.DB}).Stage(ctx, owner, strings.NewReader(row.id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testkit.InTx(t, h.DB, func(tx *sql.Tx) error {
+			if _, err := artifact.Publish(ctx, tx, owner, file.ID); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,file_id)
+ VALUES($1,'v1',$2,'image',$3,$4,$5,$3,$6)`, row.id, row.ref, row.name, row.service, row.version, file.ID)
+			return err
+		})
+		if row.service == "local" {
+			imageDigest = file.SHA256
+		}
 	}
 	base := "/api/v1/environments/" + h.EnvID
 	route := base + "/k8s/manifests/preview-product/local"
@@ -314,7 +330,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if len(first.Objects) != 4 || first.Objects[0].Replicas == nil || *first.Objects[0].Replicas != 3 || first.Objects[0].Namespace != "planned" ||
 		first.Objects[1].Replicas != nil || first.Objects[1].Images == nil || first.EffectiveSpec["cpu"] != "100m" ||
 		!strings.Contains(first.RedactedContent, "service-value") || !strings.Contains(first.RedactedContent, "已脱敏") ||
-		!reflect.DeepEqual(first.Objects[0].Images, []string{"registry.invalid/team/setup:2", "registry.invalid/team/local:1.2@sha256:" + strings.Repeat("a", 64)}) ||
+		!reflect.DeepEqual(first.Objects[0].Images, []string{"registry.invalid/team/setup:2", "registry.invalid/team/local:1.2@sha256:" + imageDigest}) ||
 		!reflect.DeepEqual(first.Objects[3].Images, []string{"registry.invalid/team/cron:3"}) ||
 		len(first.Warnings) != 2 || first.Warnings[0].Code != "IMAGE_ARTIFACT_UNMATCHED" || first.Warnings[0].ObjectIndex != 0 || first.Warnings[0].ImageIndex != 0 || first.Warnings[1].ObjectIndex != 3 {
 		t.Fatal("object types, replica fallback, images, scope override, warning or redaction mismatch")

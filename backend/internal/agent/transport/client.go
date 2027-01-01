@@ -40,7 +40,8 @@ type Options struct {
 }
 
 type ResponseError struct {
-	Code int
+	Code   int
+	reason string
 }
 
 func (err *ResponseError) Error() string { return fmt.Sprintf("节点 API 返回 HTTP %d", err.Code) }
@@ -130,8 +131,19 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 		return nil, err
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		res.Body.Close()
-		return nil, &ResponseError{Code: res.StatusCode}
+		defer res.Body.Close()
+		fail := &ResponseError{Code: res.StatusCode}
+		if method == http.MethodGet && res.StatusCode == http.StatusConflict {
+			var response struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&response) == nil {
+				fail.reason = response.Error.Code
+			}
+		}
+		return nil, fail
 	}
 	return res, nil
 }
