@@ -9,14 +9,16 @@ import (
 
 // FileInput 是部署模板与运维作业共同交给节点的分发输入。User 是文件属主。
 type FileInput struct {
-	Hosts   []string `json:"hosts"`
-	Path    string   `json:"path"`
-	Content string   `json:"content"`
-	User    string   `json:"user,omitempty"`
-	Group   string   `json:"group,omitempty"`
-	Mode    *int     `json:"mode,omitempty"`
-	Backup  bool     `json:"backup,omitempty"`
-	Timeout int      `json:"timeout,omitempty"`
+	Hosts                []string `json:"hosts"`
+	Path                 string   `json:"path"`
+	Content              string   `json:"content,omitempty"`
+	RepositoryFileID     string   `json:"repositoryFileId,omitempty"`
+	RepositoryFileSHA256 string   `json:"repositoryFileSha256,omitempty"`
+	User                 string   `json:"user,omitempty"`
+	Group                string   `json:"group,omitempty"`
+	Mode                 *int     `json:"mode,omitempty"`
+	Backup               bool     `json:"backup,omitempty"`
+	Timeout              int      `json:"timeout,omitempty"`
 }
 
 // FileMode 区分默认权限和显式的 0000。

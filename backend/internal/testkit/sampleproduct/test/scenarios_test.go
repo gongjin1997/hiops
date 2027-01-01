@@ -392,11 +392,11 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated || json.Unmarshal(raw, &artifact) != nil || artifact.ID == "" {
 		t.Fatalf("upload artifact HTTP %d: %s", resp.StatusCode, raw)
 	}
-	var kind string
-	var hasBody bool
-	if err := h.DB.QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
-		t.Fatalf("catalog upload storage kind=%s body=%v err=%v", kind, hasBody, err)
+	var published bool
+	if err := h.DB.QueryRow(`SELECT f.published_at IS NOT NULL FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE a.id=$1`, artifact.ID).Scan(&published); err != nil || !published {
+		t.Fatalf("catalog upload unpublished: %v", err)
 	}
+
 	var cfgResp struct {
 		VersionID string `json:"versionId"`
 	}

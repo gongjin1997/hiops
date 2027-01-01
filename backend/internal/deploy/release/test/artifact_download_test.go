@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -50,9 +49,9 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		}
 		return resp.StatusCode, string(body), resp.Header
 	}
-	start := func(id, dir string) agentproto.ReleaseWork {
+	start := func(id string) agentproto.ReleaseWork {
 		t.Helper()
-		testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Content: []byte("payload of " + id), Dir: dir})
+		testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Content: []byte("payload of " + id)})
 		h.API("POST", base+"/releases", map[string]any{"name": id, "application": "svc-" + id, "artifactId": id, "configVersionId": cfg.VersionID, "nodeIds": []string{node.ID}}, 201, nil)
 		var claimed agentproto.ClaimReply
 		status, body, _ := agent("POST", "/claim", node.Token, "")
@@ -61,7 +60,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		}
 		return *claimed.Work
 	}
-	small := start("small", "")
+	small := start("small")
 	path := "/tasks/" + small.TaskID + "/artifact"
 	if status, body, header := agent("GET", path, node.Token, small.LeaseToken); status != 200 || body != "payload of small" || header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("file in the database: HTTP %d %q", status, body)
@@ -73,7 +72,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		t.Fatalf("invalid node: HTTP %d %s", status, body)
 	}
 	// A pinned release cannot be changed even when the new bytes fit the old size.
-	if _, err := h.DB.Exec(`UPDATE software_artifacts SET body=convert_to('payload of other','UTF8') WHERE id='small'`); err == nil {
+	if _, err := h.DB.Exec(`UPDATE software_artifacts SET file_id='another' WHERE id='small'`); err == nil {
 		t.Fatal("changed pinned artifact")
 	}
 	if status, body, _ := agent("GET", path, node.Token, small.LeaseToken); status != 200 || body != "payload of small" {
@@ -83,33 +82,22 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		t.Fatalf("report: HTTP %d %s", status, body)
 	}
 
-	dir := t.TempDir()
-	large := start("large", dir)
+	large := start("large")
 	path = "/tasks/" + large.TaskID + "/artifact"
 	if status, body, _ := agent("GET", path, node.Token, large.LeaseToken); status != 200 || body != "payload of large" {
-		t.Fatalf("file on disk: HTTP %d %q", status, body)
-	}
-	files, err := filepath.Glob(filepath.Join(dir, "*"))
-	if err != nil || len(files) != 1 {
-		t.Fatal("stored file", files, err)
+		t.Fatalf("second manifest: HTTP %d %q", status, body)
 	}
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	for _, step := range []struct {
-		state  string
-		damage func() error
-	}{
-		{"cut short", func() error { return os.Truncate(files[0], 3) }},
-		{"gone", func() error { return os.Remove(files[0]) }},
-	} {
-		if err := step.damage(); err != nil {
+	for _, damage := range []string{`UPDATE artifact_blocks SET body=decode(repeat('00',size_bytes),'hex') WHERE sha256=(SELECT sha256 FROM artifact_parts WHERE file_id=(SELECT file_id FROM software_artifacts WHERE id='large'))`, `DELETE FROM artifact_parts WHERE file_id=(SELECT file_id FROM software_artifacts WHERE id='large')`} {
+		if _, err := h.DB.Exec(damage); err != nil {
 			t.Fatal(err)
 		}
 		status, body, header := agent("GET", path, node.Token, large.LeaseToken)
-		if status != 409 || !strings.Contains(body, "制品文件无法读取或内容与发布快照不一致") || strings.Contains(body+logged.String(), dir) ||
+		if status != 409 || !strings.Contains(body, "制品文件无法读取或内容与发布快照不一致") || strings.Contains(body+logged.String(), "artifact_blocks") ||
 			!strings.Contains(logged.String(), "id="+header.Get(httpx.RequestIDHeader)) {
-			t.Fatalf("file %s: HTTP %d %s, log %s", step.state, status, body, logged.String())
+			t.Fatalf("file %s: HTTP %d %s, log %s", damage, status, body, logged.String())
 		}
 	}
 }

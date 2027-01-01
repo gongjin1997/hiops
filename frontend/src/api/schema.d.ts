@@ -3446,6 +3446,13 @@ export interface ReleaseRecord {
   updatedAt: string;
 }
 
+export interface ReleaseRegistration {
+  filename: string;
+  name: string;
+  uploadId: string;
+  version: string;
+}
+
 export interface ReportArtifact {
   name: string;
   serviceName: string;
@@ -5011,7 +5018,20 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/artifacts/register": {
+    post: { operationId: "postEnvironmentsEnvironmentArtifactsRegister"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/artifacts/uploads": {
+    post: { operationId: "postEnvironmentsEnvironmentArtifactsUploads"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/artifacts/uploads/{upload}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentArtifactsUploadsUpload"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/artifacts/uploads/{upload}/parts/{offset}/{sha256}": {
+    put: { operationId: "putEnvironmentsEnvironmentArtifactsUploadsUploadPartsOffsetSha256"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/artifacts/{artifact}/archive": {
+    post: { operationId: "postEnvironmentsEnvironmentArtifactsArtifactArchive"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentArtifactsArtifactArchive"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/artifacts/{artifact}/download": {

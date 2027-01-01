@@ -407,7 +407,7 @@ spec:
 		"content":     "#!/bin/sh\necho SHOULD_NOT_RUN\n",
 		"executeUser": execUser,
 	}, http.StatusCreated, &bareScript)
-	bareFile := seedRepositoryFile(t, hBare, "bare-att.conf", []byte("SAMPLE=NO\n"), "")
+	bareFile := seedRepositoryFile(t, hBare, "bare-att.conf", []byte("SAMPLE=NO\n"))
 
 	// 1. Every step that needs a host is unavailable.
 	var bareLib struct {
@@ -501,7 +501,7 @@ spec:
 	}
 
 	// Script and file steps name their hosts at run time: the step to the bare host fails, nothing is queued.
-	mixedFile := seedRepositoryFile(t, h, "bare.conf", []byte("SAMPLE=NO\n"), "")
+	mixedFile := seedRepositoryFile(t, h, "bare.conf", []byte("SAMPLE=NO\n"))
 	for i, config := range []stepMap{
 		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
 		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "hosts": []string{"bare-mixed"}}},
@@ -569,7 +569,7 @@ spec:
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active
 	//          node_agents, script_risk_patterns, ops_scripts digest tamper)
 	// =========================================================================
-	guardFile := seedRepositoryFile(t, h, "w05-guard.conf", []byte("GUARD=1\n"), "")
+	guardFile := seedRepositoryFile(t, h, "w05-guard.conf", []byte("GUARD=1\n"))
 
 	var n2ScriptTpl, n2FileTpl, n2CopyTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{

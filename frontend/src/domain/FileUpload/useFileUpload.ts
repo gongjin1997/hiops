@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
-import { formatBytes } from '@/lib/format'
 import { isApiError } from '@/lib/request/errors'
 import t from './i18n/zh-CN/fileUpload.json'
 
@@ -20,8 +19,6 @@ export interface UploadItem<T> {
 export interface FileUploadProps<T = unknown> {
   /** 每个有效文件独立调用，批内并发。获得业务成功回执才 resolve，失败时 reject。 */
   upload: (file: File, request: UploadRequest) => Promise<T>
-  /** 每个文件的上限，单位为字节。 */
-  maxBytes: number
   multiple?: boolean
   /** 业务侧的客户端校验（如禁止 0 B 空文件、限制文件名长度）；返回错误文案时标为 invalid，不发起上传且不提供重试。 */
   validate?: (file: File) => string | undefined
@@ -41,15 +38,11 @@ function failureMessage(error: unknown) {
 
 export function useFileUpload<T>({
   upload,
-  maxBytes,
   multiple = true,
   validate,
   onChange,
 }: FileUploadProps<T>) {
-  const size = formatBytes(maxBytes)
-  const hint = [t.all, t.limit.replace('{size}', size), !multiple && t.single]
-    .filter(Boolean)
-    .join(t.separator)
+  const hint = [t.all, !multiple && t.single].filter(Boolean).join(t.separator)
   const [notice, setNotice] = useState('')
   const [items, setItems] = useState<UploadItem<T>[]>([])
   // 事件之间同步登记，避免同批或连续选择同一个文件时发出两次请求。
@@ -78,10 +71,7 @@ export function useFileUpload<T>({
 
   async function send(file: File) {
     const key = fileKey(file)
-    const error =
-      file.size > maxBytes
-        ? t.tooLarge.replace('{size}', size).replace('{excess}', formatBytes(file.size - maxBytes))
-        : validate?.(file)
+    const error = validate?.(file)
     if (error) {
       entries.current.set(key, { file, status: 'invalid', error })
       return

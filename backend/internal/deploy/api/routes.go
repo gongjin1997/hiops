@@ -99,7 +99,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: repositoryCandidatesPath, Permission: perm.PermDeployTemplateWrite,
 		Scope: httpx.ScopeEnvironment, Tag: "deploy",
-		OperationID: "listDeploySoftwareFileCandidates", Summary: "分页查询可分发的软件仓库文本文件",
+		OperationID: "listDeploySoftwareFileCandidates", Summary: "分页查询可分发的软件仓库文件",
 		Response: software.SoftwareFileCandidates{},
 	}, s.handleRepositoryCandidates)
 

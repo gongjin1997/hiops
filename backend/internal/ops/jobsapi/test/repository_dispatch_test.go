@@ -2,29 +2,22 @@ package jobsapi_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/ops"
 	"hiops/internal/software"
+	"hiops/internal/testkit"
 )
 
 const repoFiles = jobBase + "/ops/file-dispatch/repository-files"
@@ -32,21 +25,19 @@ const repoSearch = repoFiles + "?q=End%20%25_demo&limit=20"
 const repoRequest = `{"hosts":["node-demo"],"path":"/opt/hiops/files/demo.conf","executeUser":"runner","group":"ops","mode":420,"repositoryFileId":"repo-221","repositoryFileSha256":"3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957"}`
 const sampleSHA = "3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957"
 
-// 小文件的内容在数据库里，大文件在软件包目录里。
-func addRepositoryText(t *testing.T, db *sql.DB) {
+func addRepositoryFiles(t *testing.T, db *sql.DB) {
 	t.Helper()
-	jobSQL(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest,text_mtime_ns)
-    SELECT id,'main','release',CASE WHEN n=221 THEN 'Demo Settings' ELSE 'demo' END,'v'||n,
-        CASE WHEN n=221 THEN 'End %_demo.conf' ELSE 'file-'||n END,'inline',x,octet_length(x),encode(sha256(x),'hex'),0
-    FROM (SELECT 'repo-'||lpad(i::text,3,'0') id,i n,
-        convert_to(CASE WHEN i=221 THEN E'demo=ready\n' ELSE 'PRIVATE_MARK' END,'UTF8') x FROM generate_series(1,221) i) d`)
+	testkit.SeedArtifact(t, db, testkit.Artifact{ID: "repo-221", Env: "main", Name: "Demo Settings", Version: "v221", Filename: "End %_demo.conf", Content: []byte("demo=ready\n")})
+	testkit.SeedArtifact(t, db, testkit.Artifact{ID: "repo-001", Env: "main", Name: "demo", Version: "v1", Filename: "file-1", Content: []byte("PRIVATE_MARK")})
+	jobSQL(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id)
+    SELECT 'repo-'||lpad(i::text,3,'0'),'main','release','demo','v'||i,'file-'||i,(SELECT file_id FROM software_artifacts WHERE id='repo-001') FROM generate_series(2,220) i`)
 }
 
 func repoFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	f := newJobFixture(t)
 	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('c','main','runner','runner')`)
-	addRepositoryText(t, f.db)
+	addRepositoryFiles(t, f.db)
 	// A stored release never changes. The tests below change one, to see that
 	// admission still compares the digest it was shown.
 	jobSQL(t, f.db, "ALTER TABLE software_artifacts DISABLE TRIGGER immutable_release_software_artifacts")
@@ -67,23 +58,14 @@ func repoPage(t *testing.T, f *jobFixture, url string) software.SoftwareFileCand
 	return page
 }
 
-// 排除上传时没有通过文本检查的制品，不能在翻页时重新推断类型。
-func TestOpsRepositoryClassificationPostgres(t *testing.T) {
-	f := repoFixture(t)
-	jobSQL(t, f.db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
-    SELECT 'unclassified', environment_id, artifact_type, name, 'unknown', filename, storage_kind, body, size_bytes, digest
-    FROM software_artifacts WHERE id='repo-221' `)
-	if len(repoPage(t, f, repoFiles+"?q=unclassified").Items) != 0 {
-		t.Fatal("unclassified artifact offered as text")
-	}
-	f.expect(t, filePost, "unclassified", strings.Replace(repoRequest, "repo-221", "unclassified", 1), 409, "")
-	f.counts(t, 0)
+func TestOpsRepositoryBinaryPostgres(t *testing.T) {
+	checkRepositoryBytes(t, []byte{0, 0xff, 0x80})
 }
 
 func TestOpsRepositoryPagesPostgres(t *testing.T) {
 	f := repoFixture(t)
-	jobSQL(t, f.db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
-    SELECT 'bad-'||i,'main','release','binary','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
+	jobSQL(t, f.db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id)
+    SELECT 'bad id-'||i,'main','release','invalid','v'||i,'../PRIVATE_MARK',(SELECT file_id FROM software_artifacts WHERE id='repo-001') FROM generate_series(1,225) i`)
 	jobSQL(t, f.db, "SET default_transaction_read_only=on")
 	path := repoFiles
 	n := 0
@@ -120,7 +102,7 @@ func TestOpsRepositoryPagesPostgres(t *testing.T) {
 		t.Fatal("max page")
 	}
 	f.counts(t, 0)
-	t.Log("evidence 225 binaries ahead, 221 text files in 12 pages, last item by file name, software name and id, empty page and 200 limit, read only")
+	t.Log("evidence 225 invalid rows ahead, 221 files in 12 pages, last item by file name, software name and id, empty page and 200 limit, read only")
 }
 
 func TestOpsRepositoryCursorPostgres(t *testing.T) {
@@ -164,14 +146,10 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	req = `{"confirmEnvironment":"main",` + req[1:]
 	w := f.expect(t, filePost, "key", req, 202, "")
 	step := f.inspect(t, w)
-	var in struct {
-		Content, Path, User, Group string
-		Hosts                      []string
-		Mode                       int
-	}
+	var in execution.FileInput
 	if json.Unmarshal(step.Input, &in) != nil || step.StepKey != execution.StepOpsFile || step.ExecutorType != "sendFile" ||
-		step.Policy.RetryCount != 2 || in.Content != "PRIVATE_MARK" || in.Path != "/opt/hiops/files/PRIVATE_MARK.conf" ||
-		in.User != "runner" || in.Group != "ops" || in.Mode != 420 || len(in.Hosts) != 1 || in.Hosts[0] != "node-demo" {
+		step.Policy.RetryCount != 2 || in.Content != "" || in.RepositoryFileID != p.Items[0].ID || in.RepositoryFileSHA256 != p.Items[0].SHA256 || in.Path != "/opt/hiops/files/PRIVATE_MARK.conf" ||
+		in.User != "runner" || in.Group != "ops" || in.Mode == nil || *in.Mode != 420 || len(in.Hosts) != 1 || in.Hosts[0] != "node-demo" {
 		t.Fatal("private input mismatch")
 	}
 	jobSQL(t, f.db, "DELETE FROM software_artifacts")
@@ -184,7 +162,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	jobSQL(t, f.db, "DELETE FROM iam_memberships")
 	f.expect(t, filePost, "key", req, 404, "")
 	f.counts(t, 1)
-	t.Log("evidence production confirmation, original bytes owner group mode and retry policy private, 202 detail list events audit cache clean, after deletion only prior replay, revocation denies replay")
+	t.Log("evidence production confirmation, pinned reference owner group mode and retry policy private, 202 detail list events audit cache clean, after deletion only prior replay, revocation denies replay")
 }
 
 func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
@@ -197,52 +175,23 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		"/opt/hiops/files/demo.conf": {"/tmp/../PRIVATE_MARK", "path"}, "runner": {"away", "executeUser"}, `"group":"ops"`: {`"group":"a/b"`, "group"}, "420": {"512", "mode"}} {
 		f.expect(t, filePost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
 	}
-	for _, change := range []string{"storage_kind='object_store',storage_location='bucket/demo.conf',body=NULL", "storage_kind='local'", "storage_kind='other'",
-		"storage_location='conflict'", "body=NULL", "body=''", "size_bytes=91"} {
-		_, err := f.db.Exec("UPDATE software_artifacts SET " + change + " WHERE id='repo-221'")
-		var pg *pq.Error
-		if !errors.As(err, &pg) || pg.Constraint != "artifact_source" {
-			t.Fatalf("inconsistent source %s: %v", change, err)
-		}
+	for _, change := range []string{"file_id='missing'", "environment_id='other'", "artifact_type='kitting'"} {
+		testkit.RequireForeignKeyViolation(t, f.db, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 	}
-	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',storage_location='',filename='End %_demo.conf',
-        body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
-	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "filename='../bad'",
-		"storage_kind='local',storage_location='missing-file',body=NULL"} {
-		jobSQL(t, f.db, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
-		f.expect(t, filePost, "bad", repoRequest, 409, "")
-		if len(repoPage(t, f, repoSearch).Items) != 0 {
-			t.Fatal(change)
-		}
-		jobSQL(t, f.db, restore)
-	}
-	// 登记的摘要和内容不匹配时拒绝分发。
-	jobSQL(t, f.db, "UPDATE software_artifacts SET digest='"+strings.Repeat("a", 64)+"' WHERE id='repo-221'")
+	jobSQL(t, f.db, `UPDATE software_artifacts SET filename='../bad' WHERE id='repo-221'`)
 	f.expect(t, filePost, "bad", repoRequest, 409, "")
-	f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")
-	for _, body := range [][]byte{{0}, {0xff}, []byte("changed")} {
-		var checked any
-		if string(body) == "changed" {
-			checked = int64(0)
-		}
-		sum := sha256.Sum256(body)
-		digest := hex.EncodeToString(sum[:])
-		jobSQL(t, f.db, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3,text_mtime_ns=$4 WHERE id='repo-221'`, body, len(body), digest, checked)
-		f.expect(t, filePost, "bad", repoRequest, 409, "")
-		p := repoPage(t, f, repoSearch)
-		if len(body) == 1 {
-			if len(p.Items) != 0 {
-				t.Fatal("binary file offered")
-			}
-			f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, digest, 1), 409, "")
-		} else if len(p.Items) != 1 || p.Items[0].SHA256 != digest {
-			t.Fatal("replacement")
-		}
+	if len(repoPage(t, f, repoFiles+"?q=repo-221").Items) != 0 {
+		t.Fatal("invalid filename")
+	}
+	jobSQL(t, f.db, `UPDATE software_artifacts SET filename='End %_demo.conf', file_id=(SELECT file_id FROM software_artifacts WHERE id='repo-001') WHERE id='repo-221'`)
+	f.expect(t, filePost, "bad", repoRequest, 409, "")
+	if p := repoPage(t, f, repoSearch); len(p.Items) != 1 || p.Items[0].SHA256 == sampleSHA {
+		t.Fatal("replacement")
 	}
 	jobSQL(t, f.db, `DELETE FROM software_artifacts WHERE id='repo-221'`)
 	f.expect(t, filePost, "bad", repoRequest, 409, "")
 	f.counts(t, 0)
-	t.Log("evidence mixed source and bad fields refused, changed digest, foreign environment, binary, NUL and deleted files unavailable without admission")
+	t.Log("evidence mixed source and bad fields refused, changed digest, foreign environment, bad filename and deleted files unavailable without admission")
 }
 
 func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
@@ -276,7 +225,7 @@ func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
 		statement := "UPDATE iam_memberships SET level='read'"
 		want := 403
 		if change {
-			statement = "UPDATE software_artifacts SET body='changed',size_bytes=7,digest=encode(sha256('changed'::bytea),'hex') WHERE id='repo-221'"
+			statement = "UPDATE software_artifacts SET file_id=(SELECT file_id FROM software_artifacts WHERE id='repo-001') WHERE id='repo-221'"
 			want = 409
 		}
 		if _, err = tx.Exec(statement); err != nil {
@@ -295,32 +244,25 @@ func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
 }
 
 func TestOpsRepositorySizePostgres(t *testing.T) {
+	checkRepositoryBytes(t, bytes.Repeat([]byte{0xff}, (32<<20)+1))
+}
+
+func checkRepositoryBytes(t *testing.T, body []byte) {
+	t.Helper()
 	f := repoFixture(t)
-	path := filepath.Join(t.TempDir(), "large.conf")
-	setSize := func(n int) string {
-		t.Helper()
-		body := bytes.Repeat([]byte("a"), n)
-		if err := os.WriteFile(path, body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(body)
-		digest := hex.EncodeToString(sum[:])
-		jobSQL(t, f.db, `UPDATE software_artifacts SET storage_kind='local',storage_location=$1,body=NULL,size_bytes=$2,digest=$3 WHERE id='repo-221'`, path, n, digest)
-		return digest
+	digest := testkit.SeedArtifact(t, f.db, testkit.Artifact{ID: "binary", Env: "main", Filename: "binary.bin", Content: body})
+	p := repoPage(t, f, repoFiles+"?q=binary")
+	if len(p.Items) != 1 || p.Items[0].SizeBytes != int64(len(body)) || p.Items[0].SHA256 != digest {
+		t.Fatal("binary metadata")
 	}
-	over := setSize(contract.MaxArchive + 1)
-	if len(repoPage(t, f, repoSearch).Items) != 0 {
-		t.Fatal("oversize")
+	req := strings.NewReplacer("repo-221", "binary", sampleSHA, digest).Replace(repoRequest)
+	w := f.expect(t, filePost, "key", req, 202, "")
+	step := f.inspect(t, w)
+	var in execution.FileInput
+	if len(step.Input) > 1024 || json.Unmarshal(step.Input, &in) != nil || in.Content != "" || in.RepositoryFileID != "binary" || in.RepositoryFileSHA256 != digest {
+		t.Fatal("job should store a reference independent of payload size")
 	}
-	f.expect(t, filePost, "key", strings.Replace(repoRequest, sampleSHA, over, 1), 409, "")
-	digest := setSize(contract.MaxArchive)
-	p := repoPage(t, f, repoSearch)
-	if len(p.Items) != 1 || p.Items[0].SizeBytes != contract.MaxArchive || p.Items[0].SHA256 != digest {
-		t.Fatal("exact size")
-	}
-	f.expect(t, filePost, "key", strings.Replace(repoRequest, sampleSHA, digest, 1), 202, "")
 	f.counts(t, 1)
-	t.Log("evidence 32 MiB file on disk listed and admitted, one excess byte excluded and rejected")
 }
 
 func TestOpsRepositoryPublicReceipt(t *testing.T) {

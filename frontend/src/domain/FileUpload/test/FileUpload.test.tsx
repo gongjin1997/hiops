@@ -32,11 +32,11 @@ function receiver() {
   return { upload, attempts }
 }
 
-it('事先展示大小上限，键盘可打开原生选择器，选择后允许重选', async () => {
+it('展示可用类型，键盘可打开原生选择器，选择后允许重选', async () => {
   const user = userEvent.setup()
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={1024} upload={upload} />)
-  expect(zone().textContent).toContain('1 KiB')
+  render(<FileUpload upload={upload} />)
+  expect(zone().textContent).toContain('所有文件类型')
   const spy = vi.spyOn(input(), 'click')
   await user.tab()
   expect(document.activeElement).toBe(zone())
@@ -52,7 +52,7 @@ it('同批和跨入口按名称、大小和修改时间去重，不吞同名新�
   const { upload, attempts } = receiver()
   render(
     <StrictMode>
-      <FileUpload maxBytes={25} upload={upload} />
+      <FileUpload upload={upload} />
     </StrictMode>,
   )
   const file = sample('a.txt')
@@ -63,14 +63,19 @@ it('同批和跨入口按名称、大小和修改时间去重，不吞同名新�
   expect(screen.getByText('已跳过 1 个重复文件')).toBeTruthy()
 })
 
-it('拖入和选择共用大小校验，等于上限有效', () => {
+it('拖入和选择共用业务校验', () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={3} upload={upload} />)
+  render(
+    <FileUpload
+      validate={(file) => (file.name === 'b.txt' ? '名称冲突' : undefined)}
+      upload={upload}
+    />,
+  )
   drop(sample('a.txt', 'abc'))
   select(sample('b.txt', 'long'))
   expect(attempts.map((a) => a.file.name)).toEqual(['a.txt'])
   expect(rows()).toHaveLength(2)
-  expect(within(rows()[1]).getByRole('alert').textContent).toContain('超出上限 1 B')
+  expect(within(rows()[1]).getByRole('alert').textContent).toContain('名称冲突')
   expect(screen.queryByText('重试')).toBeNull()
   fireEvent.click(action('移除 b.txt'))
   expect(rows()).toHaveLength(1)
@@ -78,7 +83,7 @@ it('拖入和选择共用大小校验，等于上限有效', () => {
 
 it('单文件模式不接受多文件拖放，不覆盖已有内容', () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload multiple={false} maxBytes={12} upload={upload} />)
+  render(<FileUpload multiple={false} upload={upload} />)
   expect(input().multiple).toBe(false)
   drop(sample('a'), sample('b'))
   expect(attempts).toHaveLength(0)
@@ -90,7 +95,7 @@ it('单文件模式不接受多文件拖放，不覆盖已有内容', () => {
 
 it('无有效进度时只显示上传中，收到全部传输量也要等回执', async () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={12} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   select(sample('a'))
   const job = attempts[0]
   act(() => {
@@ -124,7 +129,6 @@ it('不同文件独立回读，失败只重试本行，忽略上一次的进度'
   let last: readonly UploadItem<string>[] = []
   render(
     <FileUpload
-      maxBytes={256}
       upload={upload}
       onChange={(items) => {
         last = items
@@ -162,7 +166,7 @@ it('不同文件独立回读，失败只重试本行，忽略上一次的进度'
 
 it('中止只触发一个信号，重试后旧成功与旧进度不能覆盖新尝试', async () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={12} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   drop(sample('a'), sample('b'))
   fireEvent.click(action('中止 a'))
   expect(attempts.map((a) => a.signal.aborted)).toEqual([true, false])
@@ -180,7 +184,7 @@ it('中止只触发一个信号，重试后旧成功与旧进度不能覆盖新�
 
 it('中止后移除再选同一文件，原请求拒绝不会污染新行', async () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={12} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   const file = sample('same')
   select(file)
   fireEvent.click(action('中止 same'))
@@ -195,9 +199,7 @@ it('中止后移除再选同一文件，原请求拒绝不会污染新行', asyn
 it('切换 key 和卸载时中止所有在途请求，忽略旧作用域回调', async () => {
   const { upload, attempts } = receiver()
   const onChange = vi.fn()
-  const view = (key: string) => (
-    <FileUpload key={key} maxBytes={64} upload={upload} onChange={onChange} />
-  )
+  const view = (key: string) => <FileUpload key={key} upload={upload} onChange={onChange} />
   const { rerender, unmount } = render(view('A'))
   select(sample('a'), sample('b'))
   rerender(view('B'))
@@ -220,18 +222,18 @@ it('同步异常不回显原始异常，重试时重新检查当前限制', () =
   const upload = vi.fn((): Promise<void> => {
     throw new Error('transport-private-detail')
   })
-  const { rerender } = render(<FileUpload maxBytes={12} upload={upload} />)
+  const { rerender } = render(<FileUpload upload={upload} />)
   select(sample('a'))
   expect(screen.getByRole('alert').textContent).not.toContain('transport-private-detail')
-  rerender(<FileUpload maxBytes={2} upload={upload} />)
+  rerender(<FileUpload validate={() => '暂不可上传'} upload={upload} />)
   fireEvent.click(action('重试 a'))
-  expect(screen.getByRole('alert').textContent).toContain('文件过大')
+  expect(screen.getByRole('alert').textContent).toContain('暂不可上传')
   expect(upload).toHaveBeenCalledTimes(1)
 })
 
 it('无进度回调时等待回执，不为成功、失败或空文件补造百分比', async () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={1024} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   select(sample('zero', ''), sample('one'))
   act(() => attempts[0].onProgress(0, 0))
   expect(screen.queryByRole('progressbar')).toBeNull()
@@ -246,7 +248,7 @@ it('无进度回调时等待回执，不为成功、失败或空文件补造百�
 
 it('移除失败项仅清理这一行，不重发，不会中止其他文件', async () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={32} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   drop(sample('bad'), sample('still-active'))
   await act(async () => attempts[0].reject(new ApiError(503, '暂不可用')))
   fireEvent.click(action('移除 bad'))
@@ -258,7 +260,7 @@ it('移除失败项仅清理这一行，不重发，不会中止其他文件', a
 
 it('调用方没有返回任务时不显示上传成功', () => {
   const upload = vi.fn(() => undefined as unknown as Promise<void>)
-  render(<FileUpload maxBytes={100} upload={upload} />)
+  render(<FileUpload upload={upload} />)
   select(sample('example.txt'))
   expect(screen.getByRole('alert').textContent).toContain('未收到成功回执')
   expect(screen.queryByText('已上传')).toBeNull()
@@ -270,7 +272,6 @@ it('validate 拒绝的 0 B 空文件标为 invalid、不发起上传也不提供
   const ref = createRef<HTMLButtonElement>()
   render(
     <FileUpload
-      maxBytes={1024}
       triggerRef={ref}
       validate={(f) => (f.size === 0 ? '文件不能为空，请移除后重新选择。' : undefined)}
       upload={upload}

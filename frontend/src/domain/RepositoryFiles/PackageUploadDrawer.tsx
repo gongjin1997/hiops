@@ -5,14 +5,11 @@ import { FileUpload, type UploadItem, type UploadRequest } from '@/domain/FileUp
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import type { CatalogArtifact as SoftwareArtifact } from '@/api/schema'
-import { belongsToEnv } from '@/lib/env'
-import {
-  acceptable,
-  matches,
-  packageLimit,
-  uploadSoftwareArchive,
-  uploadSoftwarePackage,
-} from './upload'
+import { uploadFile } from '@/lib/transfer/upload'
+import { checkSignal } from '@/lib/transfer/worker'
+import transfer from '@/lib/transfer/messages.json'
+import { belongsToEnv, envApi } from '@/lib/env'
+import { acceptable, matches, registerArchive, registerPackage } from './upload'
 import t from './packageUpload.json'
 import s from './packageUpload.module.css'
 import {
@@ -62,7 +59,7 @@ function sameFile(item: SoftwareArtifact, attempt: Attempt) {
 }
 
 export function PackageUploadDrawer({ env, archive, release, read, onClose, onSaved }: Props) {
-  const maxBytes = archive ? 1024 ** 3 : packageLimit
+  const [checking, setChecking] = useState<number>()
   const [form] = Form.useForm<Metadata>()
   const metadata = useDraftChanges()
   const [picker, setPicker] = useState(0)
@@ -113,7 +110,7 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
     })
   }
 
-  async function upload(file: File, { signal }: UploadRequest) {
+  async function upload(file: File, { signal, onProgress }: UploadRequest) {
     setRequestError(undefined)
     const last = previous.current
     const values =
@@ -123,27 +120,54 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
             throw new ApiError(422, t.fields)
           })))
         : await stage(file, signal)
-    signal.throwIfAborted()
+    checkSignal(signal)
     const name = values.name.trim()
     const version = values.version.trim()
     const attempt: Attempt = { name, version, file }
 
     // 文件行只显示本次操作的安全提示。编号交公共错误条校验，不能把 500 的原文或字段传给文件行。
     function failed(error: unknown, hint: string): never {
-      signal.throwIfAborted()
+      checkSignal(signal)
       if (isApiError(error) && error.status === 500 && Object.hasOwn(error.details, 'requestId')) {
         setRequestError(error)
       }
       throw new ApiError(isApiError(error) ? error.status : 0, hint)
     }
 
-    if (archive) {
+    async function transferPackage() {
+      checkAccess()
       previous.current = attempt
-      const receipt = await uploadSoftwareArchive(env, archive.id, file, signal).catch((error) => {
+      try {
+        const result = await uploadFile(envApi(env, '/artifacts'), file, signal, (progress) => {
+          if (progress.phase === 'digest') setChecking(progress.percent)
+          else {
+            setChecking(undefined)
+            onProgress(progress.bytes, file.size)
+          }
+        })
+        checkAccess()
+        return result
+      } catch (error) {
+        checkSignal(signal)
         if (isApiError(error) && error.status > 0 && error.status < 500) throw error
-        return failed(error, t.archiveUnknown)
-      })
-      signal.throwIfAborted()
+        return failed(
+          error,
+          error instanceof ApiError && error.status === 503 ? t.storage : t.interrupted,
+        )
+      } finally {
+        if (!signal.aborted) setChecking(undefined)
+      }
+    }
+
+    if (archive) {
+      const uploaded = await transferPackage()
+      const receipt = await registerArchive(env, archive.id, uploaded.uploadId, signal).catch(
+        (error) => {
+          if (isApiError(error) && error.status > 0 && error.status < 500) throw error
+          return failed(error, t.archiveUnknown)
+        },
+      )
+      checkSignal(signal)
       if (
         receipt?.size !== file.size ||
         typeof receipt.sha512 !== 'string' ||
@@ -154,7 +178,7 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
     }
 
     function checkAccess() {
-      signal.throwIfAborted()
+      checkSignal(signal)
       if (release && !release.current()) throw new ApiError(403, t.accessChanged)
     }
 
@@ -180,21 +204,12 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
       if (item) throw new ApiError(409, t.conflict)
     }
 
-    // 直接用于发布时，提交前校验本地文件，确认回执与仓库记录后才允许选用。
-    checkAccess()
-    let digest: string | undefined
-    if (release) {
-      if (!globalThis.crypto?.subtle) throw new ApiError(0, t.checksumMissing)
-      const raw = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
-      digest = Array.from(new Uint8Array(raw), (b) => b.toString(16).padStart(2, '0')).join('')
-      checkAccess()
-    }
-    previous.current = attempt
+    const { uploadId, sha256: digest } = await transferPackage()
     let receipt: SoftwareArtifact
     try {
-      receipt = await uploadSoftwarePackage(env, name, version, file, signal)
+      receipt = await registerPackage(env, name, version, file.name, uploadId, signal)
     } catch (error) {
-      signal.throwIfAborted()
+      checkSignal(signal)
       if (!isApiError(error) || error.status === 0 || error.status >= 500)
         failed(error, t.uncertain)
       for (const field of error.fieldErrors) {
@@ -209,7 +224,7 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
     if (!validArtifact(receipt) || !belongsToEnv(receipt, env) || !sameFile(receipt, attempt)) {
       throw new ApiError(0, t.uncertain)
     }
-    if (digest && digest !== receipt.sha256) throw new ApiError(409, t.invalidDigest)
+    if (digest !== receipt.sha256) throw new ApiError(409, t.invalidDigest)
     attempt.receipt = receipt
     return verified(await lookup(), receipt)
   }
@@ -281,15 +296,18 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
           label={P.file}
           required
           error={missing ? P.needFile : undefined}
-          help={archive ? t.archiveHint : t.tip}
+          help={
+            busy && checking !== undefined
+              ? `${transfer.digest} ${checking}%`
+              : (archive ? t.archiveHint : t.tip) + transfer.resume
+          }
         >
           <div className={s.picker} hidden={!!ready}>
             <FileUpload<SoftwareArtifact>
               key={picker}
               multiple={false}
-              maxBytes={maxBytes}
               validate={(file) =>
-                !file.size ? t.empty : acceptable(file, maxBytes) ? undefined : t.filename
+                !file.size ? t.empty : acceptable(file) ? undefined : t.filename
               }
               triggerRef={triggerRef}
               upload={upload}

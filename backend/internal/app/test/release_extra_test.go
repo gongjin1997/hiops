@@ -16,10 +16,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/release"
@@ -28,11 +26,7 @@ import (
 )
 
 func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	s, h := projectionServer(t, Options{SoftwarePackageRoot: root})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	grantProjectionUser(t, h, admin, "main", "software-viewer", "read")
 	viewer := loginProjectionUser(t, h, "software-viewer")
@@ -54,8 +48,8 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	token := "isolated-owner-node"
 	exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('sw-node','main','host','127.0.0.1',$1)", releaseHash([]byte(token)))
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
-	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ('sw-manifest','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline',$2::bytea)", releaseHash(body), body)
-	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ('plain','main','release','readme','1','note.txt',$1,4,'inline','note')", releaseHash([]byte("note")))
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "sw-manifest", Env: "main", Name: "search", Version: "1", Filename: "package.json", Content: body})
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "plain", Env: "main", Name: "readme", Version: "1", Filename: "note.txt", Content: []byte("note")})
 	put := func(scope, id string, body []byte, user *http.Cookie, want int) {
 		t.Helper()
 		req := httptest.NewRequest("PUT", testNativeAPI+"/environments/"+scope+"/artifacts/"+id+"/archive", bytes.NewReader(body))
@@ -78,18 +72,8 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 			}
 		}
 	}
-	// Product-version manifests may point to a stored file instead of an inline body.
-	location := filepath.Join(t.TempDir(), "package.json")
-	if err := os.WriteFile(location, body, 0600); err != nil {
-		t.Fatal(err)
-	}
-	envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location)
- VALUES ('local-manifest','main','release','stored','1','package.json',$1,$2,'local',$3)`, releaseHash(body), len(body), location)
-	put("main", "local-manifest", bundle, admin, 200)
-	if err := os.WriteFile(location, bytes.Replace(body, []byte("8.19.25"), []byte("8.19.26"), 1), 0600); err != nil {
-		t.Fatal(err)
-	}
-	put("main", "local-manifest", bundle, admin, 422)
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "second-manifest", Env: "main", Content: body})
+	put("main", "second-manifest", bundle, admin, 200)
 	put("main", "sw-manifest", bundle, viewer, 403)
 	put("unregistered", "sw-manifest", bundle, admin, 404)
 	put("main", "missing", bundle, admin, 404)
@@ -97,12 +81,8 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	put("main", "sw-manifest", []byte("wrong bytes"), admin, 422)
 	put("main", "sw-manifest", bundle, admin, 200)
 	put("main", "sw-manifest", bundle, admin, 200)
-	dir, err := s.ReleaseService().HostSoftwareDirectory("main", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 1 || files[0].Name() != digest+".tar.gz" {
+	var count int
+	if err := s.DB.QueryRow("SELECT count(*) FROM software_archives WHERE environment_id='main' AND sha512=$1", digest).Scan(&count); err != nil || count != 1 {
 		t.Fatal("partial or duplicate software package", err)
 	}
 	envExec("INSERT INTO config_files(environment_id,id,file_name,current_version) VALUES ('main','sw-config','config',1)")
@@ -162,7 +142,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	download(current.LeaseToken, token, 200)
 	exec("UPDATE release_records SET cancel_requested=true WHERE id=$1", job)
 	download(current.LeaseToken, token, 409)
-	if _, err := os.Stat(filepath.Join(root, releaseHash([]byte("unregistered")))); !os.IsNotExist(err) {
+	if err := s.DB.QueryRow("SELECT count(*) FROM software_archives").Scan(&count); err != nil || count != 1 {
 		t.Fatal("outside-environment archive created")
 	}
 }
@@ -197,7 +177,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	envExec(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
-		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "r-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
 	}
 	agent := release.ReleaseAgentIdentity{ID: "r-n1", Project: "main"}
 	create := func(version, key string) (string, bool) {
@@ -371,7 +351,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	envRun(`INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("derive payload " + version)
-		envRun(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "d-"+version, version, releaseHash(body), body)
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "d-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
 	}
 	n1 := release.ReleaseAgentIdentity{ID: "d-n1", Project: "main"}
 	n2 := release.ReleaseAgentIdentity{ID: "d-n2", Project: "main"}
@@ -520,12 +500,8 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 // Catalog uploads above 64 KiB are streamed to software.package_root instead of the
 // database, served back from the file with range support, and listed with their
 // package format; small files and rows stored before stay inline and keep working.
-func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	s, h := projectionServer(t, Options{SoftwarePackageRoot: root})
+func TestReleaseArtifactManifestsPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	upload := func(name, filename string, content []byte, want int) map[string]any {
 		t.Helper()
@@ -551,20 +527,7 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return out
 	}
-	// A temporary file left by a stopped process is swept on the next upload.
-	envDir := filepath.Join(root, "release-artifacts", releaseHash([]byte("main")))
-	if err := os.MkdirAll(envDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	stale := filepath.Join(envDir, ".incoming-stale")
-	if err := os.WriteFile(stale, []byte("partial"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(stale, old, old); err != nil {
-		t.Fatal(err)
-	}
-	large := append([]byte("\x7fELF"), bytes.Repeat([]byte("release-payload-"), 20<<10)...)
+	large := append([]byte("\x7fELF"), bytes.Repeat([]byte("release-payload-"), 300<<10)...)
 	small := []byte("#!/bin/sh\necho small\n")
 	big := upload("big-app", "big.bin", large, http.StatusCreated)
 	little := upload("small-app", "small.sh", small, http.StatusCreated)
@@ -573,23 +536,9 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 	}
 	upload("big-app", "again.bin", large, http.StatusConflict)
 
-	var kind, location string
-	var hasBody bool
-	if err := s.DB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, big["id"]).Scan(&kind, &location, &hasBody); err != nil {
-		t.Fatal(err)
-	}
-	stored, err := os.ReadFile(location)
-	if kind != "local" || hasBody || err != nil || !bytes.Equal(stored, large) || !strings.HasPrefix(location, filepath.Join(root, "release-artifacts")+string(os.PathSeparator)) {
-		t.Fatalf("large artifact storage kind=%s location=%s body=%v err=%v", kind, location, hasBody, err)
-	}
-	files, _ := filepath.Glob(filepath.Join(filepath.Dir(location), "*"))
-	hidden, _ := filepath.Glob(filepath.Join(filepath.Dir(location), ".incoming-*"))
-	if len(files) != 1 || len(hidden) != 0 {
-		t.Fatalf("release artifact directory holds %v and temporary files %v", files, hidden)
-	}
-	var inlineLocation string
-	if err := s.DB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &inlineLocation, &hasBody); err != nil || kind != "inline" || inlineLocation != "" || !hasBody {
-		t.Fatalf("small artifact should stay inline: kind=%s body=%v err=%v", kind, hasBody, err)
+	var manifests, parts int
+	if err := s.DB.QueryRow(`SELECT count(DISTINCT f.id),count(p.file_id) FROM artifact_files f JOIN artifact_parts p ON p.file_id=f.id WHERE f.published_at IS NOT NULL`).Scan(&manifests, &parts); err != nil || manifests != 2 || parts != 3 {
+		t.Fatalf("manifest counts %d parts %d err %v", manifests, parts, err)
 	}
 
 	download := func(id, rangeHeader string, wantStatus int) []byte {
@@ -613,7 +562,7 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 		t.Fatalf("range download returned %q", got)
 	}
 	if got := download(little["id"].(string), "", http.StatusOK); !bytes.Equal(got, small) {
-		t.Fatalf("inline download returned %q", got)
+		t.Fatalf("small download returned %q", got)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, testNativeAPI+"/environments/main/artifacts", nil)
@@ -632,7 +581,7 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 		}
 	}
 
-	if err := os.Remove(location); err != nil {
+	if _, err := s.DB.Exec(`DELETE FROM artifact_parts WHERE file_id=(SELECT file_id FROM software_artifacts WHERE id=$1) AND part_no=0`, big["id"]); err != nil {
 		t.Fatal(err)
 	}
 	download(big["id"].(string), "", http.StatusConflict)
@@ -665,7 +614,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	run(s.DB, `INSERT INTO config_file_revisions(environment_id,file_id,revision,version_id,contents,content_encoding) VALUES ('main','o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("optional payload " + version)
-		run(s.DB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
+		testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "o-" + version, Env: "main", Name: "fixture artifact", Version: version, Filename: "fixture", Content: body})
 	}
 	n1 := release.ReleaseAgentIdentity{ID: "o-n1", Project: "main"}
 	n2 := release.ReleaseAgentIdentity{ID: "o-n2", Project: "main"}

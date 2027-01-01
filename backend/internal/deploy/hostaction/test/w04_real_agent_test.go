@@ -409,7 +409,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	const inlineContent = "W04_INLINE_KEY=alpha-dual-host\n"
 	const storedContent = "W04_STORED_KEY=beta-dual-host\n"
 	inlineSHA := testkit.SeedArtifact(t, db, testkit.Artifact{ID: "w04-inline-file", Env: h.EnvID, Filename: "w04-inline.conf", Content: []byte(inlineContent)})
-	storedSHA := testkit.SeedArtifact(t, db, testkit.Artifact{ID: "w04-stored-file", Env: h.EnvID, Filename: "w04-stored.conf", Content: []byte(storedContent), Dir: t.TempDir()})
+	storedSHA := testkit.SeedArtifact(t, db, testkit.Artifact{ID: "w04-stored-file", Env: h.EnvID, Filename: "w04-stored.conf", Content: []byte(storedContent)})
 
 	// 5. Register workflow script and sync to BOTH real hiops-agent subprocesses.
 	scriptOutDir := t.TempDir()

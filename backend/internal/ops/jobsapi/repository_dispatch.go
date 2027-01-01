@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -26,7 +25,7 @@ const (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_repository_dispatch", Operations: map[string]openapi.OperationOverride{
 		"GET " + repositoryFilesPath: {
-			Description:     "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
+			Description:     "只返回本环境软件仓库里的制品，不返回内容，需同时具备作业记录读取和分发权限。",
 			QueryParameters: openapi.CandidateParameters("按文件名、软件名称、版本或编号检索，按字面匹配", httpx.DefaultPageSize),
 		},
 		"POST " + dispatchBase: {SuccessStatus: "202", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
@@ -34,7 +33,7 @@ func init() {
 }
 
 func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文件",
 		Response: software.SoftwareFileCandidates{}}, s.listRepositoryFiles)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: dispatchBase, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsFile",
 		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}, Response: execution.Run{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
@@ -55,7 +54,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 	if !src.allowed(w, r, tx) {
 		return
 	}
-	software.WriteDistributionPage(w, r, tx, src.actor, contract.MaxArchive)
+	software.WriteDistributionPage(w, r, tx, src.actor)
 }
 
 func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {
@@ -123,27 +122,20 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 	if !src.allowed(w, r, tx) {
 		return
 	}
-	if req.RepositoryFileID != nil {
-		// Hold the selected revision through admission, then recheck its actual bytes.
-		var present int
-		if !fileAvailable(w, tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE environment_id=$1 AND id=$2 FOR SHARE`, src.env, *req.RepositoryFileID).Scan(&present)) {
+	step := execution.FileInput{Hosts: req.Hosts, Path: req.Path, User: req.ExecuteUser, Group: req.Group, Mode: req.Mode, Backup: req.Backup}
+	if req.Content != nil {
+		step.Content = *req.Content
+	} else {
+		ref, err := software.ResolveDistribution(ctx, tx, src.env, *req.RepositoryFileID, *req.RepositoryFileSHA256, true)
+		if !fileAvailable(w, err) {
 			return
 		}
+		step.RepositoryFileID, step.RepositoryFileSHA256 = ref.ID, ref.SHA256
 	}
 	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}
-	var content string
-	if req.Content != nil {
-		content = *req.Content
-	} else {
-		body, err := software.ResolveDistributionText(ctx, tx, src.env, *req.RepositoryFileID, *req.RepositoryFileSHA256, contract.MaxArchive)
-		if !fileAvailable(w, err) {
-			return
-		}
-		content = string(body)
-	}
-	input, err := json.Marshal(execution.FileInput{Hosts: req.Hosts, Path: req.Path, Content: content, User: req.ExecuteUser, Group: req.Group, Mode: req.Mode, Backup: req.Backup})
+	input, err := json.Marshal(step)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

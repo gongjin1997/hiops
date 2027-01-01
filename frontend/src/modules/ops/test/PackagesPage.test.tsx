@@ -1,3 +1,4 @@
+import { uploadResponse } from '@/testing/upload'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -36,7 +37,10 @@ const saved = (a = artifact) => Response.json(a, { status: 201 })
 const error = (status: number, message = '操作未完成', details = {}) =>
   Response.json({ error: { message, details } }, { status })
 const list = (items: SoftwareArtifact[]) => Response.json({ items })
-type Request = { body: FormData; signal: AbortSignal }
+type Request = {
+  body: { name: string; version: string; filename: string; uploadId: string }
+  signal: AbortSignal
+}
 type Options = {
   permissions?: string[]
   put?: (init: RequestInit) => Response | Promise<Response>
@@ -58,14 +62,17 @@ function mount(opts: Options = {}) {
   const calls: string[] = []
   let gets = 0
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const part = uploadResponse(url, init)
+    if (part) return part
     calls.push(init.method + ' ' + url)
     if (url === '/api/v1/environments/other/artifacts' && init.method === 'GET') return list([])
-    if (init.method === 'PUT' && opts.put) return opts.put(init)
-    if (url !== path) throw new Error('unexpected URL')
+    if (init.method === 'POST' && url.endsWith('/archive') && opts.put) return opts.put(init)
+    if (url !== (init.method === 'GET' ? path : path + '/register'))
+      throw new Error('unexpected URL')
     if (init.method === 'GET')
       return opts.get ? opts.get(++gets) : list(posts.length ? [artifact] : [])
     if (init.method !== 'POST') throw new Error('unexpected write')
-    posts.push({ body: init.body as FormData, signal: init.signal! })
+    posts.push({ body: JSON.parse(String(init.body)), signal: init.signal! })
     return opts.post ? opts.post(posts.length) : saved()
   })
   const router = createMemoryRouter([{ path: '/console/env/:env/ops/*', element: <Component /> }], {
@@ -199,7 +206,6 @@ it('按 UTF-8 字节校验名称、版本和空白，校验失败保留文件', 
 it.each([
   { filename: 'empty.bin', length: 0, expected: t.empty },
   { filename: 'a'.repeat(256), length: 3, expected: t.filename },
-  { filename: 'large.bin', length: 128 * 1024 * 1024 + 1, expected: /文件过大/ },
 ])('拒绝无效文件 $length B 且不提供无效重试', async ({ filename, length, expected }) => {
   const { posts } = mount()
   await open()
@@ -223,18 +229,13 @@ it('单次 multipart 请求使用环境与去空白元数据，等待回执无�
   await start()
   await waitFor(() => expect(posts).toHaveLength(1))
   const { body, signal } = posts[0]
-  expect([...body.keys()]).toEqual(['name', 'version', 'file'])
-  expect([body.get('name'), body.get('version'), (body.get('file') as File).name]).toEqual([
-    'demo',
-    '1',
-    'demo.bin',
-  ])
+  expect(body).toEqual({ name: 'demo', version: '1', filename: 'demo.bin', uploadId: 'upload-1' })
   expect(signal.aborted).toBe(false)
-  expect(drawer().queryByRole('progressbar')).toBeNull()
-  expect(screen.getByRole('dialog').textContent).not.toMatch(/\d+%/)
+  expect(drawer().getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100')
+  expect(screen.queryByText('软件包已上传')).toBeNull()
   await act(async () => finish(saved()))
   await screen.findByText('软件包已上传')
-  expect(calls).toEqual(['GET ' + path, 'POST ' + path, 'GET ' + path])
+  expect(calls).toEqual(['GET ' + path, 'POST ' + path + '/register', 'GET ' + path])
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('demo.bin')).toBeTruthy()
 })
@@ -308,7 +309,7 @@ it('409 可更正版本再重试，回读按新版本判断', async () => {
   input('版本号', '2')
   action('重试')
   await screen.findByText('软件包已上传')
-  expect(posts.map((p) => p.body.get('version'))).toEqual(['1', '2'])
+  expect(posts.map((p) => p.body.version)).toEqual(['1', '2'])
 })
 
 it.each(['撤回权限', '切换环境', '切换会话', '关闭抽屉'])(
@@ -383,7 +384,7 @@ it('传输异常且回读为空时，显式重试重新发送原文件', async (
   await screen.findByText(t.uncertain)
   action('重试')
   await screen.findByText('软件包已上传')
-  expect(posts[1].body.get('file')).toBe(posts[0].body.get('file'))
+  expect(posts[1].body.uploadId).toBe(posts[0].body.uploadId)
   expect(calls.map((c) => c.split(' ')[0])).toEqual(['GET', 'POST', 'GET', 'POST', 'GET'])
 })
 
@@ -424,7 +425,7 @@ it('POST 500 同时保留结果未知和安全短号，Tab 与 Enter 只复制�
   await screen.findByText('已复制')
   expect(writeText.mock.calls).toEqual([[firstId]])
   expect(posts).toHaveLength(1)
-  expect(calls).toEqual(['GET ' + path, 'POST ' + path])
+  expect(calls).toEqual(['GET ' + path, 'POST ' + path + '/register'])
   action('重试')
   await screen.findByText(t.conflict)
   expect(copy()).toBeNull()
@@ -533,7 +534,7 @@ async function chooseArchive() {
 }
 const sendArchive = () => fireEvent.click(drawer().getByRole('button', { name: '上传归档' }))
 
-it('仅安装清单提供归档操作，按制品编号发送二进制，校验不符保留文件供重试', async () => {
+it('仅安装清单提供归档操作，按制品编号绑定已上传文件，校验不符保留文件供重试', async () => {
   const put = vi
     .fn<(init: RequestInit) => Response>()
     .mockReturnValueOnce(error(422, '归档摘要不一致'))
@@ -548,23 +549,22 @@ it('仅安装清单提供归档操作，按制品编号发送二进制，校验�
   fireEvent.click(drawer().getByRole('button', { name: '重试 es.tar.gz' }))
   await screen.findByText('归档已上传')
   for (const [req] of put.mock.calls) {
-    expect(req.body).toBeInstanceOf(Blob)
-    expect(req.body).toMatchObject({ type: 'application/octet-stream', size: 3 })
+    expect(JSON.parse(String(req.body))).toEqual({ uploadId: 'upload-1' })
   }
-  expect(calls.filter((c) => c.startsWith('PUT '))).toEqual(
-    Array(2).fill('PUT ' + path + '/es%201/archive'),
+  expect(calls.filter((c) => c.endsWith('/archive'))).toEqual(
+    Array(2).fill('POST ' + path + '/es%201/archive'),
   )
   expect(posts).toHaveLength(0)
 })
 
-it('归档超过 1 GiB 时禁止提交，回执长度不符时不报成功', async () => {
+it('归档超过 1 GiB 仍可选择，回执长度不符时不报成功', async () => {
   const put = vi.fn(() => Response.json({ size: 1, sha512: 'a'.repeat(128) }))
   mount({ get: () => list([manifest]), put })
   await chooseArchive()
   const huge = archive()
   Object.defineProperty(huge, 'size', { value: 1024 ** 3 + 1 })
   select(huge)
-  await screen.findByText(/文件过大/)
+  await screen.findByText(t.ready)
   expect(put).not.toHaveBeenCalled()
   fireEvent.click(drawer().getByRole('button', { name: '移除 es.tar.gz' }))
   select(archive())

@@ -117,13 +117,23 @@ func (r *Reader) Seek(offset int64, whence int) (int64, error) {
 	return r.offset, nil
 }
 
+// VerifyStart lets a caller reject a damaged object before committing headers.
+func (r *Reader) VerifyStart() error {
+	if r.Size == 0 {
+		return nil
+	}
+	return r.load(0)
+}
+
 // Serve uses a sliding idle deadline. A slow but advancing transfer is never
 // cut off after a fixed total time. Agent requests pass an empty filename.
 func (r *Reader) Serve(w http.ResponseWriter, req *http.Request, filename string) {
 	h := w.Header()
-	h.Set("Cache-Control", "private, no-store")
+	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Type", "application/octet-stream")
+	if h.Get("Content-Type") == "" {
+		h.Set("Content-Type", "application/octet-stream")
+	}
 	h.Set("ETag", `"`+r.SHA256+`"`)
 	if filename != "" {
 		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))

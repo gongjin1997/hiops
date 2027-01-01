@@ -10,9 +10,12 @@ const artifact = {
   size: 8,
   sha256: 'e'.repeat(64),
 }
-it.each([0, 1, 128 * 2 ** 20, 128 * 2 ** 20 + 1])('artifact length %i', (size) => {
-  expect(acceptable({ name: 'sample', size } as File)).toBe(size > 0 && size <= 128 * 2 ** 20)
-})
+it.each([0, 1, 128 * 2 ** 20, 128 * 2 ** 20 + 1, 2 ** 30 + 1, 12 * 2 ** 30 + 1])(
+  'artifact length %i',
+  (size) => {
+    expect(acceptable({ name: 'sample', size } as File)).toBe(size > 0)
+  },
+)
 it.each(['.', '..', 'bad/name', '\\bad', 'a\nb'])('invalid filename %s', (name) => {
   expect(acceptable({ name, size: 1 } as File)).toBe(false)
 })

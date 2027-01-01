@@ -80,10 +80,9 @@ func (s *Server) ReleaseService() *release.Service {
 	return &release.Service{
 		DB: s.DB,
 
-		Routes:              s.Routes,
-		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
-		CredentialKey:       s.options.Delivery.CredentialKey,
-		ProjectAuth:         s.IAM.Project,
+		Routes:        s.Routes,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		ProjectAuth:   s.IAM.Project,
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 			inFlight, err := node.NodeLifecycleInFlight(ctx, tx, nodeID)
 			if err != nil || inFlight {

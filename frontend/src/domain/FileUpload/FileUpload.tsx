@@ -27,7 +27,7 @@ function FileState({ item }: { item: UploadItem<unknown> }) {
         <span className="sr-only">{file.name} </span>
         {label}
       </span>
-      {percent !== undefined && (
+      {sending && percent !== undefined && (
         <>
           <div
             className={s.track}

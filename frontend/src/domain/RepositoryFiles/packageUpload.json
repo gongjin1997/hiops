@@ -2,7 +2,7 @@
   "archive": "上传归档",
   "archiveDone": "归档已上传",
   "manifest": "安装清单",
-  "archiveHint": "请选择与该清单匹配的 Elasticsearch 归档（.tar.gz），最大 1 GiB。上传时按清单校验 SHA-512。",
+  "archiveHint": "请选择与该清单匹配的 Elasticsearch 归档（.tar.gz）。上传时按清单校验 SHA-512。",
   "archiveUnknown": "未能确认归档是否已保存。可以重新上传同一文件。",
   "archiveStopped": "已中止本次请求。可重新上传与清单匹配的归档。",
   "ready": "待上传",
@@ -18,7 +18,8 @@
   "mismatch": "仓库记录与上传回执不一致，请重试读取或联系管理员。",
   "stop": "已中止本次请求。服务器可能已保存文件，重试时会先查仓库。",
   "hidden": "新上传的软件包不符合当前筛选条件。",
-  "checksumMissing": "快速发布前需核验文件摘要，请使用安全连接再试。",
   "accessChanged": "当前身份或权限已变化，请重新打开上传。",
-  "invalidDigest": "文件摘要与上传回执不一致，请核对仓库记录。"
+  "invalidDigest": "文件摘要与上传回执不一致，请核对仓库记录。",
+  "interrupted": "未完成文件传输，请重试以继续上传。",
+  "storage": "制品存储不可用，请联系管理员检查存储后续传。"
 }

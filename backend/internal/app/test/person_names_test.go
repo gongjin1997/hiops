@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"hiops/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -34,9 +35,8 @@ func TestRecordsShowPersonNamesPostgres(t *testing.T) {
  INSERT INTO deploy_templates(environment_id,id,current_version) VALUES ('main','t','1');
  INSERT INTO deploy_template_versions(environment_id,template_id,revision,version,name,parameters,steps,created_at,updated_by,updated_at) VALUES ('main','t','r','1','订单','[]','[]',now(),'{zhang}',now());
  WITH g AS (INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES ('main','g','组','1','r'))
- INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_by,updated_at) VALUES ('main','g','1','[]','{li}',now());
- INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body,created_by)
- VALUES ('package','main','release','nginx','1','nginx.tar',repeat('a',64),1,'inline','x','{zhang}')`)
+ INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_by,updated_at) VALUES ('main','g','1','[]','{li}',now());`)
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "package", Env: "main", Name: "nginx", Version: "1", Filename: "nginx.tar", Content: []byte("x"), CreatedBy: zhang})
 	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_by)
  VALUES ('project','main','年底升级','erp','deploy','accepted','{}','{}','{zhang}');
  INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json,executor,accepted_by)

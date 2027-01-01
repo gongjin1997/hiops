@@ -4,10 +4,9 @@ import { utf8Bytes } from '@/lib/utf8'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 
-export const packageLimit = 128 * 1024 * 1024
-export function acceptable(file: File, maxBytes = packageLimit) {
+export function acceptable(file: File) {
   const name = file.name
-  return validSegment(name) && utf8Bytes(name) <= 255 && file.size > 0 && file.size <= maxBytes
+  return validSegment(name) && utf8Bytes(name) <= 255 && file.size > 0
 }
 
 export function matches(expected: SoftwareArtifact, actual?: SoftwareArtifact) {
@@ -21,23 +20,23 @@ export function matches(expected: SoftwareArtifact, actual?: SoftwareArtifact) {
     actual.size === expected.size
   )
 }
-export const uploadSoftwarePackage = (
+export const registerPackage = (
   env: string,
   name: string,
   version: string,
-  file: File,
+  filename: string,
+  uploadId: string,
   signal: AbortSignal,
-) => {
-  const fd = new FormData()
-  fd.append('name', name)
-  fd.append('version', version)
-  fd.append('file', file)
-  return api.post<SoftwareArtifact>(envApi(env, '/artifacts'), fd, { signal, expectedStatus: 201 })
-}
+) =>
+  api.post<SoftwareArtifact>(
+    envApi(env, '/artifacts/register'),
+    { name, version, filename, uploadId },
+    { signal, expectedStatus: 201 },
+  )
 
-export const uploadSoftwareArchive = (env: string, id: string, file: File, signal: AbortSignal) =>
-  api.put<SoftwareArchiveReceipt>(
+export const registerArchive = (env: string, id: string, uploadId: string, signal: AbortSignal) =>
+  api.post<SoftwareArchiveReceipt>(
     envApi(env, `/artifacts/${enc(id)}/archive`),
-    file.slice(0, file.size, 'application/octet-stream'),
+    { uploadId },
     { signal },
   )

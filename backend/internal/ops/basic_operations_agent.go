@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/scriptread"
-	"hiops/internal/software"
 	"hiops/internal/store"
+	"os"
 )
 
 func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
@@ -258,6 +259,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 type basicClaim struct {
+	fileID, fileScope                  string
 	canceled                           bool
 	env, id, job, kind, status, digest string
 	size                               int64
@@ -274,9 +276,9 @@ func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,j.parameters,j.fingerprint,t.cancel_requested_at IS NOT NULL
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,j.parameters,j.fingerprint,t.cancel_requested_at IS NOT NULL, coalesce(j.file_id,''),coalesce(j.file_scope,'')
  FROM ops_job_targets t JOIN ops_jobs j ON j.environment_id=t.environment_id AND j.id=t.job
- WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, a.project, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint, &c.canceled)
+ WHERE t.environment_id=$1 AND t.id=$2 AND t.node_id=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, a.project, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint, &c.canceled, &c.fileID, &c.fileScope)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -362,8 +364,21 @@ func (s *Service) downloadJobFile(w http.ResponseWriter, r *http.Request, tx *sq
 		httpx.InternalError(w, err)
 		return
 	}
+	if c.fileID != "" {
+		file, err := artifact.Open(ctx, s.DB, s.CredentialKey, c.fileScope, c.fileID)
+		if err != nil {
+			artifact.RespondError(w, err)
+			return
+		}
+		if file.Size != c.size || file.SHA256 != c.digest {
+			httpx.Fail(w, 409, "制品与作业快照不一致")
+			return
+		}
+		file.Serve(w, r, "")
+		return
+	}
 	if work.StageArtifact != nil {
-		file, err := software.OpenStored("local", location, c.size, nil)
+		file, err := os.Open(location)
 		if err != nil {
 			httpx.Fail(w, 409, "版本制品不可用或大小发生变化")
 			return

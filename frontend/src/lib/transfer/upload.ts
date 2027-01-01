@@ -5,7 +5,8 @@ import { digestBlob, readSlice } from './digest'
 import { checkSignal, workerDigest } from './worker'
 import t from './messages.json'
 
-export type Progress = { phase: 'digest' | 'upload'; percent: number }
+export type Progress =
+  { phase: 'digest'; percent: number } | { phase: 'upload'; percent: number; bytes: number }
 export type Report = (progress: Progress) => void
 
 const chunkBytes = 4 * 1024 * 1024
@@ -72,6 +73,7 @@ export async function uploadFile(
       throw new Error(t.invalidProgress)
     report?.({
       phase: 'upload',
+      bytes: received,
       percent: status.ready ? 100 : Math.floor((100 * received) / file.size),
     })
     if (status.ready) return { uploadId: id, sha256 }

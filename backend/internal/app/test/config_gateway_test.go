@@ -74,12 +74,12 @@ func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 	relArt := uploadReleaseArtifact("main", "billing-api", "2.1.0", "billing.sh", relPayload)
 	relArtID := relArt["id"].(string)
 
-	// Only successfully inspected text can be selected for distribution.
+	// Binary and non-UTF8 content must be distributed without text conversion.
 	uploadReleaseArtifact("main", "billing-api", "2.1.1", "config.txt", []byte("binary\x00data"))
 	uploadReleaseArtifact("main", "billing-api", "2.1.2", "incomplete.txt", []byte("end\xe4\xb8"))
 	var candidates struct{ Items []struct{ ID string } }
 	identityRequest(t, h, "GET", "/api/v1/environments/main/ops/file-dispatch/repository-files?q=billing-api", nil, admin, 200, &candidates)
-	if len(candidates.Items) != 1 || candidates.Items[0].ID != relArtID {
+	if len(candidates.Items) != 3 {
 		t.Fatalf("unexpected release files for distribution: %+v", candidates)
 	}
 

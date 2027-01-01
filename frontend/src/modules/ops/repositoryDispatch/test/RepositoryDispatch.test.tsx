@@ -365,16 +365,15 @@ it.each([
   { name: 'x\\a' },
   { id: '' },
   { sha256: 'A'.repeat(64) },
-  { sizeBytes: 33554433 },
   { sizeBytes: 0 },
   { sizeBytes: -1 },
   { sizeBytes: 0.1 },
 ])('无效或越界文件拒绝 %#', (patch) => {
   expect(validFile({ ...file, ...patch } as typeof file)).toBe(false)
 })
-it('1 字节和 32 MiB 均可选，冲突与字段分别定位', () => {
+it('1 字节和超过 10 GiB 的文件 均可选，冲突与字段分别定位', () => {
   expect(validFile(first)).toBe(true)
-  expect(validFile({ ...file, sizeBytes: 33554432 })).toBe(true)
+  expect(validFile({ ...file, sizeBytes: 10 * 1024 ** 3 + 1 })).toBe(true)
   expect(rejection(new ApiError(409, 'private', 'IDEMPOTENCY_CONFLICT'))).toEqual({
     source: L.mismatch,
   })

@@ -651,8 +651,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_job_logs(environment_id,id,job,running_log,created_date,created_by)
  VALUES('main','exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
- VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
+	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "exec-art-1", Env: "main", Name: "billing-svc", Version: "1.2.3", Filename: "billing.bin", Content: bodyBytes})
 	execSQL(`INSERT INTO config_files(environment_id,id,file_name,current_version)
  VALUES('main','exec-cfg-1','billing.conf',1),
        ('main','exec-cfg-prod','billing-prod.conf',1)`)

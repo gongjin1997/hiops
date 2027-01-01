@@ -8,6 +8,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "release_api_v1",
 		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{environment}/artifacts/register":           {SuccessStatus: "201"},
 			"POST /environments/{environment}/artifacts":                    {SuccessStatus: "201"},
 			"GET /environments/{environment}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
 			"POST /environments/{environment}/releases": {

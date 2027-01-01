@@ -34,7 +34,7 @@ it('先按文件内容恢复进度。断线前已入库的块无需再传，最�
   expect(result).toEqual({ uploadId: 'session', sha256: sha('abcdefg') })
   expect(starts).toEqual(Array(2).fill({ sizeBytes: '7', sha256: sha('abcdefg') }))
   expect(sent).toEqual(['def', 'g'])
-  expect(progress).toHaveBeenLastCalledWith({ phase: 'upload', percent: 100 })
+  expect(progress).toHaveBeenLastCalledWith({ phase: 'upload', percent: 100, bytes: 7 })
 })
 
 it('已完成的会话只取回上传编号，空文件也无需额外分块', async () => {

@@ -1,3 +1,4 @@
+import { uploadResponse } from '@/testing/upload'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -104,6 +105,8 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
     vi.fn(async (input: string | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const method = (init?.method ?? 'GET').toUpperCase()
+      const part = uploadResponse(url.pathname, init)
+      if (part) return part
       if (method === 'POST') {
         const body =
           init?.body && typeof init.body === 'string' ? JSON.parse(init.body) : init?.body
@@ -536,7 +539,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     fireEvent.click(submitButtons[submitButtons.length - 1])
 
     expect(await uploadDlg.findByText('服务端拒绝该软件名称')).toBeTruthy()
-    expect(uploads).toEqual(['/api/v1/environments/lab/artifacts'])
+    expect(uploads).toEqual(['/api/v1/environments/lab/artifacts/register'])
     expect(nameInput.value).toBe('demo-valid')
     expect(versionInput.value).toBe('1.0.0')
     await waitFor(() => {

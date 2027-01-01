@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -28,12 +27,11 @@ import (
 
 // Service owns catalog (nodes, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB                  *sql.DB
-	Routes              *httpx.RouteRegistry
-	SoftwarePackageRoot string
-	CredentialKey       string
-	ProjectAuth         httpx.ProjectAuth
-	NodeBusyCheck       func(context.Context, *sql.Tx, string) (bool, error)
+	DB            *sql.DB
+	Routes        *httpx.RouteRegistry
+	CredentialKey string
+	ProjectAuth   httpx.ProjectAuth
+	NodeBusyCheck func(context.Context, *sql.Tx, string) (bool, error)
 	// RecordInventoryChangeTx records a finished release task against a host
 	// tracked in the delivery inventory, through the delivery inventory's
 	// single entry point.
@@ -303,29 +301,23 @@ func readReleaseConfig(ctx context.Context, tx *sql.Tx, project, application, ve
 func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, error) {
 	var fe httpx.FieldErrors
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
-	var header []byte
-	var storageKind, storageLocation string
-	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
-	err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
-	 CASE WHEN $3 THEN substring(body from 1 for $4) END
-	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
-		Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header)
-	if err == nil && needsHeader && storageKind == "local" {
-		header, err = readArtifactHeader(storageLocation, x.Size)
-	}
+	var format string
+	err := tx.QueryRowContext(ctx, `SELECT a.name,a.version,a.filename,f.sha256,f.size_bytes,f.package_format
+ FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE a.environment_id=$1 AND a.id=$2 AND f.published_at IS NOT NULL`, project, input.ArtifactID).
+		Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &format)
 	if errors.Is(err, sql.ErrNoRows) {
 		fe.Add("artifactId", "当前环境中找不到指定的制品")
 	} else if err != nil {
 		return x, err
 	} else {
-		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > agentproto.MaxArtifactBytes {
+		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 {
 			fe.Add("artifactId", "制品大小或 SHA-256 无效")
 		} else if input.PackageFormat != "" {
 			if input.PackageFormat == "elasticsearch-tar" {
-				if _, perr := agentproto.ParseSoftwareManifest(header); perr != nil {
+				if format != "elasticsearch-tar" {
 					fe.Add("packageFormat", "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单")
 				}
-			} else if input.PackageFormat == "executable" && !bytes.HasPrefix(header, []byte("\x7fELF")) {
+			} else if input.PackageFormat == "executable" && format != "executable" {
 				fe.Add("packageFormat", "请选择 Linux ELF 可执行制品")
 			}
 		}

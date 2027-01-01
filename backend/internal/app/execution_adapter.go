@@ -27,6 +27,7 @@ import (
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/ops"
 	"hiops/internal/ops/scriptread"
+	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -308,9 +309,10 @@ func scriptParameters(raw []byte, values map[string]string) (map[string]string, 
 }
 
 type kernelJob struct {
+	fileID, fileScope                string
 	kind, name, fingerprint, message string
 	work                             agentproto.OperationWork
-	payload                          []byte
+	payload                          any
 	size                             int64
 	digest                           string
 }
@@ -329,15 +331,15 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 	}
 	var targetID string
 	err = tx.QueryRowContext(ctx, `WITH queued AS (
-INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+INSERT INTO ops_jobs(environment_id,id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline,file_id,file_scope)
 VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $4='sendfile' THEN $8::bigint END,NULLIF($9,''),
- 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11)) RETURNING id
+ 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11),nullif($17,''),CASE WHEN $17<>'' THEN $18 END) RETURNING id
 )
 INSERT INTO ops_job_targets(environment_id,id,job,node_id,node_name,address,credential_hash,status)
 SELECT $1,$12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`, req.EnvID,
 		store.UID(), job.name, job.kind, req.RunID,
 		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
-		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash).Scan(&targetID)
+		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash, job.fileID, job.fileScope).Scan(&targetID)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -356,9 +358,9 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if host == "" || strings.TrimSpace(in.Path) == "" {
 		return execution.DispatchResult{}, errors.New("sendFile 步骤缺少目标主机或目标路径")
 	}
-	payload := []byte(in.Content)
-	sum := sha256.Sum256(payload)
-	digest := hex.EncodeToString(sum[:])
+	if (in.RepositoryFileID == "") != (in.RepositoryFileSHA256 == "") || in.RepositoryFileID != "" && in.Content != "" {
+		return execution.DispatchResult{}, errors.New("分发文件来源不明确")
+	}
 	timeout := in.Timeout
 	if timeout <= 0 {
 		timeout = 300
@@ -392,10 +394,18 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		fp = ops.FileDispatchFingerprint + fp
 		message = "已提交文件分发"
 	}
-	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
-		kind: "sendfile", name: "kernel:sendfile", message: message, work: work,
-		payload: payload, size: int64(len(payload)), digest: digest, fingerprint: fp,
-	})
+	job := kernelJob{kind: "sendfile", name: "kernel:sendfile", message: message, work: work, fingerprint: fp}
+	if in.RepositoryFileID != "" {
+		file, err := software.ResolveDistribution(ctx, tx, req.EnvID, in.RepositoryFileID, in.RepositoryFileSHA256, true)
+		if err != nil {
+			return execution.DispatchResult{}, errors.New("仓库文件不可用或与已选摘要不一致")
+		}
+		job.fileID, job.fileScope, job.size, job.digest = file.FileID, file.Scope, file.SizeBytes, file.SHA256
+	} else {
+		data := []byte(in.Content)
+		job.payload, job.size, job.digest = data, int64(len(data)), store.SHA256Hex(data)
+	}
+	return commitKernelJob(ctx, tx, req, agentTarget, job)
 }
 
 // dispatchKernelSendArtifact queues a streaming stage-artifact download work order on hiops-agent (B02 Step 2).

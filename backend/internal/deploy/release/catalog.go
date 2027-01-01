@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,7 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
@@ -17,19 +16,13 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"io"
-	"log"
-	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
-
-const maxArtifactBytes = 128 << 20
 
 type CatalogNode struct {
 	HostID     string     `json:"hostId,omitempty" desc:"按节点编号查询时返回已关联的主机编号"`
@@ -96,6 +89,9 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "停用环境执行节点"}, s.catalogOfflineNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
+	s.storage().RegisterUploads(mux, s.Routes, base+"/artifacts", perm.PermOpsSoftwareWrite, s.uploadOwner)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts/register", Request: ReleaseRegistration{}, Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "登记已上传的软件制品"}, s.catalogRegisterArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts/{artifact}/archive", Request: artifact.UploadReference{}, Response: SoftwareArchiveReceipt{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "按安装清单登记已上传的归档"}, s.uploadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: base + "/artifacts/{artifact}/archive", Response: SoftwareArchiveReceipt{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "按制品安装清单上传 Elasticsearch 归档"}, s.uploadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
@@ -335,32 +331,12 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CatalogNodeCredential{CatalogNode: node, Token: token})
 }
 
-// Use the same inline content checks as ReadReleasePayload. A
-// filename or a generic archive alone cannot establish the package format.
-func (a *CatalogArtifact) describe(header []byte, creator string, at time.Time) {
-	if creator != "" {
-		a.CreatedBy = creator
-		a.CreatedAt = &at
-	}
-	if bytes.HasPrefix(header, []byte("\x7fELF")) {
-		a.PackageFormat = "executable"
-	} else if _, err := agentproto.ParseSoftwareManifest(header); err == nil {
-		a.PackageFormat = "elasticsearch-tar"
-	}
-}
-
 func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
 	var a CatalogArtifact
-	var header []byte
-	var creator string
 	var at time.Time
-	var kind, location string
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &a.CreatedByName, &at, &a.FromVersion, &kind, &location, &header)
-	if err == nil {
-		if kind == "local" && location != "" {
-			header, _ = readArtifactHeader(location, a.Size)
-		}
-		a.describe(header, creator, at)
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &a.CreatedBy, &a.CreatedByName, &at, &a.FromVersion, &a.PackageFormat)
+	if a.CreatedBy != "" {
+		a.CreatedAt = &at
 	}
 	return a, err
 }
@@ -369,193 +345,174 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("environment")
-	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, item *CatalogArtifact) error {
+	items, err := store.Rows(r.Context(), s.DB, func(row *sql.Rows, item *CatalogArtifact) error {
 		var err error
 		*item, err = scanCatalogArtifact(row)
 		return err
-	}, `SELECT id,name,version,filename,digest,size_bytes,
- created_by,`+store.PersonName("created_by")+`,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
-		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
+	}, `SELECT a.id,a.name,a.version,a.filename,f.sha256,f.size_bytes,a.created_by,`+store.PersonName("a.created_by")+`,a.created_at,a.artifact_type='kitting',f.package_format
+ FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id
+ WHERE a.environment_id=$1 AND f.published_at IS NOT NULL ORDER BY a.name,a.version,a.id`, r.PathValue("environment"))
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
+		httpx.Fail(w, 500, "无法读取制品")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogArtifactList{Items: items})
+	httpx.WriteJSON(w, 200, CatalogArtifactList{Items: items})
 }
 
-// ReleaseArtifactUpload documents the fields parsed by catalogStoreArtifact.
 type ReleaseArtifactUpload struct {
 	Name    string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
 	Version string `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
-	File    string `json:"file" label:"软件文件" required:"true" format:"binary" desc:"单个文件，最大 128 MiB"`
+	File    string `json:"file" label:"软件文件" required:"true" format:"binary" desc:"单个非空文件"`
+}
+type ReleaseRegistration struct {
+	UploadID string `json:"uploadId" label:"已校验的上传编号" required:"true"`
+	Name     string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
+	Version  string `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
+	Filename string `json:"filename" label:"软件文件名" required:"true" desc:"最多 255 字节"`
+}
+
+func (s *Service) storage() artifact.Store { return artifact.Store{DB: s.DB, Key: s.CredentialKey} }
+func (s *Service) uploadOwner(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+	return artifact.Owner{Env: r.PathValue("environment"), Actor: actor.ID, Purpose: "software"}, ok
+}
+
+func (s *Service) catalogRegisterArtifact(w http.ResponseWriter, r *http.Request) {
+	owner, ok := s.uploadOwner(w, r)
+	var in ReleaseRegistration
+	if ok && httpx.DecodeLimit(w, r, &in, 4096) {
+		s.registerPackage(w, r, owner, in)
+	}
 }
 
 func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
-	if !ok {
+	owner, ok := s.uploadOwner(w, r)
+	var in ReleaseRegistration
+	if !ok || !s.readPackage(w, r, owner, &in) {
 		return
 	}
-	httpx.AllowLongTransfer(w)
-	dir, err := s.releaseArtifactDirectory(r.PathValue("environment"))
-	if err != nil {
-		if !errors.Is(err, errNoPackageRoot) {
-			log.Printf("release artifact directory unavailable, storing upload inline: %v", err)
-		}
-		dir = ""
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxArtifactBytes+(1<<20))
-	upload, err := readReleaseUpload(r, dir, maxArtifactBytes)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		switch {
-		case errors.As(err, &tooLarge) || errors.Is(err, errArtifactTooLarge):
-			httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
-		case errors.Is(err, errArtifactStorage):
-			log.Printf("release artifact upload not staged: %v", err)
-			httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
-		default:
-			httpx.Fail(w, http.StatusBadRequest, "请提交软件名称、版本和文件")
-		}
-		return
-	}
-	defer upload.cleanup()
-	s.catalogStoreArtifact(w, r, actor, upload, dir)
+	defer s.storage().Discard(r.Context(), owner, in.UploadID)
+	s.registerPackage(w, r, owner, in)
 }
 
-func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, u *releaseUpload, dir string) {
-	if len(u.names) != 1 || len(u.versions) != 1 || u.files != 1 {
-		httpx.Fail(w, http.StatusBadRequest, "每次上传须提交一个名称、一个版本和一个文件")
-		return
+// A command-line multipart request writes the file as it arrives. Only the
+// two small metadata fields are decoded in memory, in either order.
+func (s *Service) readPackage(w http.ResponseWriter, r *http.Request, owner artifact.Owner, in *ReleaseRegistration) bool {
+	artifact.StreamBody(w, r)
+	m, err := r.MultipartReader()
+	if err != nil {
+		httpx.Fail(w, 400, "请提交软件名称、版本和文件")
+		return false
 	}
-	name := strings.TrimSpace(u.names[0])
-	version := strings.TrimSpace(u.versions[0])
+	seen := map[string]bool{}
+	for {
+		part, err := m.NextPart()
+		if errors.Is(err, io.EOF) && len(seen) == 3 {
+			return true
+		}
+		if err != nil || seen[part.FormName()] {
+			break
+		}
+		name := part.FormName()
+		seen[name] = true
+		if name == "file" && part.FileName() != "" {
+			file, err := s.storage().Stage(r.Context(), owner, part)
+			if err != nil {
+				artifact.RespondError(w, err)
+				return false
+			}
+			in.UploadID, in.Filename = file.ID, part.FileName()
+		} else if name == "name" || name == "version" {
+			value, err := io.ReadAll(io.LimitReader(part, 4097))
+			if err != nil || len(value) > 4096 {
+				break
+			}
+			if name == "name" {
+				in.Name = string(value)
+			} else {
+				in.Version = string(value)
+			}
+		} else {
+			break
+		}
+	}
+	if in.UploadID != "" {
+		_ = s.storage().Discard(r.Context(), owner, in.UploadID)
+	}
+	httpx.Fail(w, 400, "每次上传须提交一个名称、一个版本和一个文件")
+	return false
+}
+
+func (s *Service) registerPackage(w http.ResponseWriter, r *http.Request, o artifact.Owner, in ReleaseRegistration) {
 	var fe httpx.FieldErrors
+	name, version := strings.TrimSpace(in.Name), strings.TrimSpace(in.Version)
 	if !catalogString(name, 128) {
 		fe.Add("name", "请填写有效的软件名称（不超过 128 字节）")
 	}
 	if !catalogString(version, 64) {
 		fe.Add("version", "请填写有效的软件版本（不超过 64 字节）")
 	}
-	filename := path.Base(strings.ReplaceAll(u.filename, "\\", "/"))
+	filename := path.Base(strings.ReplaceAll(in.Filename, "\\", "/"))
 	if !catalogString(filename, 255) || filename == "." || filename == ".." || filename == "/" {
 		fe.Add("file", "软件文件名无效")
 	}
-	if u.size == 0 {
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = httpx.AuthorizeChange(ctx, tx, o.Env, o.Actor, perm.LevelOperate); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	file, err := artifact.Publish(ctx, tx, o, in.UploadID)
+	if err != nil {
+		artifact.RespondError(w, err)
+		return
+	}
+	if file.Size == 0 {
 		fe.Add("file", "软件文件不能为空")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	item := CatalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
-		SHA256: u.sha256, Size: u.size}
-	kind, location := "inline", ""
-	var body any
-	saved := false
-	if dir != "" && u.size > inlineArtifactLimit {
-		final, err := storeArtifactFile(u, dir, item.ID)
-		if err != nil {
-			log.Printf("release artifact file not stored: %v", err)
-			httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
-			return
-		}
-		defer func() {
-			if !saved {
-				_ = os.Remove(final)
-			}
-		}()
-		kind, location = "local", final
-	} else {
-		data, err := os.ReadFile(u.temp)
-		if err != nil || int64(len(data)) != u.size {
-			httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
-			return
-		}
-		body = data
-	}
-	s.insertCatalogArtifact(w, r, actor, &item, kind, location, body, u, &saved)
-}
-
-// insertCatalogArtifact records an uploaded artifact and reports whether the row was committed.
-func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *CatalogArtifact, kind, location string, body any, upload *releaseUpload, saved *bool) {
-	ctx, projectID := r.Context(), r.PathValue("environment")
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
-		return
-	}
-	defer tx.Rollback()
-	if err = httpx.AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelOperate); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
+	item := CatalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename, SHA256: file.SHA256, Size: file.Size, PackageFormat: file.Format, CreatedBy: o.Actor}
 	var created time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
- id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
- storage_kind,storage_location,body,created_by,text_mtime_ns
- ) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`,
-		item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.textMtimeNS).Scan(&created)
-	if err == nil {
-		item.describe(upload.header, actor.ID, created)
-	}
-
+	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by)
+ VALUES($1,$2,'release',$3,$4,$5,$6,$7) RETURNING created_at`, item.ID, o.Env, name, version, filename, file.ID, o.Actor).Scan(&created)
 	if CatalogConflict(err) {
-		httpx.Fail(w, http.StatusConflict, "同名软件的这个版本已存在")
+		httpx.Fail(w, 409, "同名软件的这个版本已存在")
 		return
 	}
-	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "artifact.upload", item.ID) != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
+	if err != nil || catalogFinish(ctx, tx, o.Env, o.Actor, "artifact.upload", item.ID) != nil {
+		httpx.Fail(w, 500, "制品未保存")
 		return
 	}
-	*saved = true
-	httpx.WriteJSON(w, http.StatusCreated, item)
+	item.CreatedAt = &created
+	httpx.WriteJSON(w, 201, item)
 }
 
 func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx, project, artifactID := r.Context(), r.PathValue("environment"), r.PathValue("artifact")
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	var filename, scope, id string
+	err := s.DB.QueryRowContext(r.Context(), `SELECT filename,file_scope,file_id FROM software_artifacts WHERE environment_id=$1 AND id=$2`, r.PathValue("environment"), r.PathValue("artifact")).Scan(&filename, &scope, &id)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
+		httpx.ReadOneError(w, r, err, "制品不存在")
 		return
 	}
-	defer tx.Rollback()
-	var filename, hash, kind, location string
-	var size int64
-	var body []byte
-	err = tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,size_bytes,body
- FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
-		Scan(&filename, &hash, &kind, &location, &size, &body)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "制品不存在")
-		return
-	}
+	file, err := artifact.Open(r.Context(), s.DB, s.CredentialKey, scope, id)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
+		artifact.RespondError(w, err)
 		return
 	}
-	_ = tx.Commit()
-	content, err := openArtifact(kind, location, size, hash, body)
-	if err != nil {
-		log.Printf("request failed id=%s: catalog artifact open (type=%T)", releaseRequestID(w, r), err)
-		httpx.Fail(w, http.StatusConflict, "制品文件缺失或与登记信息不一致")
+	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && file.VerifyStart() != nil {
+		httpx.Fail(w, 409, "制品文件缺失或与登记信息不一致")
 		return
 	}
-	defer content.Close()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
-	w.Header().Set("ETag", `"`+hash+`"`)
-	httpx.AllowLongTransfer(w)
-	if seeker, ok := content.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, filename, time.Time{}, seeker)
-		return
-	}
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.CopyBuffer(w, io.LimitReader(content, size), make([]byte, 256<<10))
+	file.Serve(w, r, filename)
 }

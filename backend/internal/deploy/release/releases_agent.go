@@ -12,11 +12,10 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 
+	"hiops/internal/artifact"
 	"hiops/internal/store"
 	"log"
-	"mime"
 	"net/http"
-	"strings"
 
 	"github.com/lib/pq"
 )
@@ -330,13 +329,14 @@ func (s *Service) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	var release, artifact, expected string
+	var release, fileID, scope, expected string
 	var size int64
 	var maxConcDownloads int
 	err = tx.QueryRowContext(ctx, `
-SELECT r.id,r.artifact_id,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+SELECT r.id,a.file_id,a.file_scope,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+ JOIN software_artifacts a ON a.environment_id=r.environment_id AND a.id=r.artifact_id
 WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.status='running'
-AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, store.TokenDigest(lease)).Scan(&release, &artifact, &expected, &size, &maxConcDownloads)
+AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, store.TokenDigest(lease)).Scan(&release, &fileID, &scope, &expected, &size, &maxConcDownloads)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -351,41 +351,16 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		return
 	}
 	defer s.downloads.release(release, maxConcDownloads)
-	var body []byte
-	var storageKind, storageLocation string
-	var storedSize int64
-	var storedDigest string
-	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err == nil {
-		defer readTx.Rollback()
-		err = readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
- FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
-			Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
+	file, err := artifact.Open(ctx, s.DB, s.CredentialKey, scope, fileID)
+	if err == nil && file.Size == size && file.SHA256 == expected {
+		err = file.VerifyStart()
 		if err == nil {
-			err = readTx.Commit()
+			file.Serve(w, r, "")
+			return
 		}
 	}
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			reqID := releaseRequestID(w, r)
-			log.Printf("request failed id=%s: release artifact lookup (type=%T)", reqID, err)
-		}
-		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
-		return
-	}
-	if storedSize != size || storedDigest == "" || storedDigest != strings.ToLower(expected) {
-		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
-		return
-	}
-	rc, err := openArtifact(storageKind, storageLocation, size, storedDigest, body)
-	if err != nil {
-		log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
-		httpx.Fail(w, http.StatusConflict, "制品文件无法读取或内容与发布快照不一致")
-		return
-	}
-	defer rc.Close()
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
-	httpx.SendAgentFile(w, rc, size)
+	log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
+	httpx.Fail(w, 409, "制品文件无法读取或内容与发布快照不一致")
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {

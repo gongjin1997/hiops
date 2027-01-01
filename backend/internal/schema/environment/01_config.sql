@@ -136,26 +136,26 @@ CREATE TABLE software_artifacts (
  name text NOT NULL,
  version text NOT NULL,
  filename text NOT NULL,
- digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
- size_bytes bigint NOT NULL CHECK (size_bytes > 0),
- storage_kind text NOT NULL,
- storage_location text NOT NULL DEFAULT '',
- body bytea,
- CONSTRAINT artifact_source CHECK (
-    (storage_kind='inline' AND storage_location='' AND body IS NOT NULL AND octet_length(body)=size_bytes)
-    OR (storage_kind='local' AND btrim(storage_location)<>'' AND body IS NULL)
- ),
- -- 上传时通过 UTF-8 文本检查的文件记录修改时间。其余文件不能用来分发文本。
- text_mtime_ns bigint,
+ file_id text NOT NULL,
+ file_scope text GENERATED ALWAYS AS (CASE WHEN artifact_type='kitting' THEN '' ELSE environment_id END) STORED,
+ FOREIGN KEY (file_scope,file_id) REFERENCES artifact_files(scope,id),
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, id)
 );
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
-CREATE INDEX ON software_artifacts (environment_id,name,version,digest);
-CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C")
- WHERE artifact_type='release' AND text_mtime_ns IS NOT NULL;
+CREATE INDEX ON software_artifacts (environment_id,name,version,file_id);
+CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C");
+
+-- Elasticsearch 清单用 SHA-512 指向本环境制品，不再另设软件包目录。
+CREATE TABLE software_archives (
+ environment_id text NOT NULL REFERENCES env_environments,
+ sha512 text NOT NULL CHECK (sha512 ~ '^[0-9a-f]{128}$'),
+ file_id text NOT NULL,
+ PRIMARY KEY (environment_id,sha512),
+ FOREIGN KEY (environment_id,file_id) REFERENCES artifact_files(scope,id)
+);
 
 -- 环境交付文件库。路径指向本环境已提交的制品清单。
 CREATE TABLE delivery_files (

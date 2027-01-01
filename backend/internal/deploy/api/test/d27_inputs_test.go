@@ -226,7 +226,7 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 	for i, user := range []string{"other", ""} {
 		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": fmt.Sprintf("alternative-%d", i), "type": "shell", "content": source, "executeUser": user}, 201, nil)
 	}
-	digest := seedRepositoryFile(t, h, "settings", []byte(contents), "")
+	digest := seedRepositoryFile(t, h, "settings", []byte(contents))
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "inputs", "version": "3", "parameters": []stepMap{
 		{"key": "nodes", "type": "host"}, {"key": "feature", "type": "bool", "defaultValue": "false"},
@@ -267,11 +267,12 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 			t.Fatal("文件正文出现在执行详情")
 		}
 		var file struct {
-			Hosts                                []string
-			Path, Content, ExecUser, User, Group string
-			Mode, Timeout                        int
+			Hosts                                  []string
+			Path, Content, ExecUser, User, Group   string
+			RepositoryFileID, RepositoryFileSHA256 string
+			Mode, Timeout                          int
 		}
-		if json.Unmarshal(run.Steps[1].Input, &file) != nil || file.Path != "/config/app.txt" || file.Content != contents || file.ExecUser != "" || file.User != "owner" || file.Group != "ops" || file.Mode != 416 || file.Timeout != 120 || !slices.Equal(file.Hosts, []string{"two", "one"}) {
+		if json.Unmarshal(run.Steps[1].Input, &file) != nil || file.Path != "/config/app.txt" || file.Content != "" || file.RepositoryFileID != "settings" || file.RepositoryFileSHA256 != digest || file.ExecUser != "" || file.User != "owner" || file.Group != "ops" || file.Mode != 416 || file.Timeout != 120 || !slices.Equal(file.Hosts, []string{"two", "one"}) {
 			t.Fatal("file adapter input or host order changed")
 		}
 		var script struct {
@@ -353,7 +354,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		h.API("POST", base+"/stacks", stepMap{"templateId": id}, 202, &stack)
 		var raw, data []byte
 		var work agentproto.OperationWork
-		err := db.QueryRow(`SELECT b.parameters,b.payload FROM ops_jobs b
+		err := db.QueryRow(`SELECT b.parameters,CASE WHEN b.payload IS NULL THEN f.sha256 END FROM ops_jobs b LEFT JOIN artifact_files f ON f.id=b.file_id
    JOIN ops_job_targets t ON t.environment_id=b.environment_id AND t.job=b.id WHERE b.environment_id=$3 AND b.run_id=$1 AND b.kind=$2 AND t.node_id='local-d27' AND t.status='queued'`, stack.ExecutionRunID, kind, h.EnvID).Scan(&raw, &data)
 		if err != nil || json.Unmarshal(raw, &work) != nil || work.Timeout != 37 {
 			t.Fatalf("adapter %s queue status %s error=%v", kind, stack.Status, err)
@@ -374,11 +375,11 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	if deploymentState(t, db) != before {
 		t.Fatal("stale script started execution")
 	}
-	digest := seedRepositoryFile(t, h, "text-asset", []byte("sample text"), "")
+	digest := seedRepositoryFile(t, h, "text-asset", []byte("sample text"))
 	file := stepMap{"repositoryFileId": "text-asset", "repositoryFileSha256": digest, "targetPath": "/tmp/d27.txt", "user": "fileowner", "group": "filegroup", "mode": 416, "hosts": []string{"node-1"}}
 	fileTpl := create("sendFile", file)
-	job, payload := dispatch(fileTpl.ID, "sendfile")
-	if job.Path != "/tmp/d27.txt" || payload != "sample text" || job.User != "fileowner" || job.Group != "filegroup" || job.Mode != 416 {
+	job, queuedDigest := dispatch(fileTpl.ID, "sendfile")
+	if job.Path != "/tmp/d27.txt" || queuedDigest != digest || job.User != "fileowner" || job.Group != "filegroup" || job.Mode != 416 {
 		t.Fatal("file adapter values changed")
 	}
 	// A component keeps the same choice, and its steps still run after they are
@@ -393,7 +394,7 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	if fromPart.Steps[0].SourceComponent == nil {
 		t.Fatal("component origin lost")
 	}
-	if job, payload = dispatch(fromPart.ID, "sendfile"); job.Path != "/tmp/d27.txt" || payload != "sample text" {
+	if job, queuedDigest = dispatch(fromPart.ID, "sendfile"); job.Path != "/tmp/d27.txt" || queuedDigest != digest {
 		t.Fatal("component file step changed")
 	}
 	// 没有执行账号或属主仍可下发。0000 和留空必须传给节点不同的权限。
@@ -540,9 +541,9 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 }
 
 // With a directory the content is stored on disk, as large uploads are.
-func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string, body []byte, dir string) string {
+func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string, body []byte) string {
 	t.Helper()
-	return testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body, Dir: dir})
+	return testkit.SeedArtifact(t, h.DB, testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body})
 }
 
 func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) software.SoftwareFileCandidates {
@@ -584,30 +585,32 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	if len(candidatePage(t, h, path).Items) != 0 {
 		t.Fatal("unexpected repository rows")
 	}
-	db, dir := h.DB, t.TempDir()
+	db := h.DB
 	body := []byte("内容\nprivate-marker")
-	sum := seedRepositoryFile(t, h, "repo-1", body, "")
-	seedRepositoryFile(t, h, "repo-2", body, dir)
-	// The probe reads the first 64 KiB: a character cut there does not make a file binary.
-	long := seedRepositoryFile(t, h, "repo-3", []byte("a"+strings.Repeat("字", 40000)), dir)
-	seedRepositoryFile(t, h, "nul", []byte{1, 0}, "")
-	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...), dir)
-	seedRepositoryFile(t, h, "latin", []byte{0xff}, "")
-	seedRepositoryFile(t, h, "bad id", body, "")
-	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body,text_mtime_ns)
- SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END,a.text_mtime_ns
- FROM software_artifacts a, (VALUES ('other-env','main',null,null,0,'inline',''),
-  ('kitting',null,'kitting',null,0,'inline',''),
-  ('bad-name',null,null,'/private-marker/hidden',0,'inline',''),
-  ('gone',null,null,null,0,'local',$1||'/gone'),
-  ('cut-short',null,null,null,1,'local',$1||'/'||$2)) x(id,env,type,file,more,kind,location) WHERE a.id='repo-1'`, dir, sum)
-	first := candidatePage(t, h, path+"?limit=1")
+	sum := seedRepositoryFile(t, h, "repo-1", body)
+	seedRepositoryFile(t, h, "repo-2", body)
+	long := seedRepositoryFile(t, h, "repo-3", []byte("a"+strings.Repeat("字", 40000)))
+	seedRepositoryFile(t, h, "nul", []byte{1, 0})
+	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...))
+	seedRepositoryFile(t, h, "latin", []byte{0xff})
+	seedRepositoryFile(t, h, "bad id", body)
+	testkit.SeedArtifact(t, db, testkit.Artifact{ID: "other-env", Env: "main", Content: body})
+	seedRepositoryFile(t, h, "bad/name", body)
+	rows := candidatePage(t, h, path).Items
+	var names []string
+	for _, row := range rows {
+		names = append(names, row.ID)
+	}
+	if !slices.Equal(names, []string{"latin", "nul", "package", "repo-1", "repo-2", "repo-3"}) {
+		t.Fatalf("unexpected file list %v", names)
+	}
+	first := candidatePage(t, h, path+"?q=repo&limit=1")
 	if len(first.Items) != 1 || first.Items[0].ID != "repo-1" || first.Items[0].Software != "repo-1" || first.Items[0].Version != "1.0" ||
 		first.Items[0].SHA256 != sum || first.Items[0].SizeBytes != int64(len(body)) || first.NextCursor == "" {
 		t.Fatal("first page, digest or size")
 	}
 	cursor := url.QueryEscape(first.NextCursor)
-	next := candidatePage(t, h, path+"?limit=2&cursor="+cursor)
+	next := candidatePage(t, h, path+"?q=repo&limit=2&cursor="+cursor)
 	if len(next.Items) != 2 || next.NextCursor != "" || next.Items[0].ID != "repo-2" || next.Items[1].ID != "repo-3" || next.Items[0].SHA256 != sum || next.Items[1].SHA256 != long {
 		t.Fatal("invalid row, digest or incomplete page")
 	}
@@ -619,13 +622,13 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	}
 	dispatch := "/api/v1/environments/" + h.EnvID + "/ops/file-dispatch/repository-files"
 	var ops software.SoftwareFileCandidates
-	configHTTP(t, h, "GET", dispatch+"?limit=1", nil, 200, &ops, nil)
+	configHTTP(t, h, "GET", dispatch+"?q=repo&limit=1", nil, 200, &ops, nil)
 	if len(ops.Items) != 1 || ops.Items[0] != first.Items[0] || ops.NextCursor == "" || ops.NextCursor == first.NextCursor {
 		t.Fatal("两个入口应返回相同文件，游标按入口隔离")
 	}
-	configHTTP(t, h, "GET", dispatch+"?cursor="+cursor, nil, 400, nil, nil)
+	configHTTP(t, h, "GET", dispatch+"?q=repo&cursor="+cursor, nil, 400, nil, nil)
 	for _, bad := range []string{"?q=other&cursor=" + cursor, "?limit=201", "?q=%00", "?cursor=bad",
-		"?cursor=" + url.QueryEscape(ops.NextCursor), "?before=" + cursor, "?cursor=+", "?pageSize=1", "?page=2", "?unknown=1"} {
+		"?q=repo&cursor=" + url.QueryEscape(ops.NextCursor), "?before=" + cursor, "?cursor=+", "?pageSize=1", "?page=2", "?unknown=1"} {
 		var e httpx.ErrorEnvelope
 		configHTTP(t, h, "GET", path+bad, nil, 400, &e, nil)
 		if e.Error.Code != httpx.ErrCodeBadRequest || e.Error.Details["field"] == nil {
@@ -637,8 +640,7 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 func TestRepositorySaveReopenPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h) + "/templates"
-	dir := t.TempDir()
-	sum := seedRepositoryFile(t, h, "repo-1", []byte("private-marker"), dir)
+	sum := seedRepositoryFile(t, h, "repo-1", []byte("private-marker"))
 	tpl := repositoryTemplate(repositoryConfig("repo-1", sum))
 	var saved deployapi.TemplateRecord
 	headers := map[string]string{httpx.IdempotencyKeyHeader: "repo-template-001"}
@@ -689,9 +691,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 	configHTTP(t, h, "PUT", path, stepMap{"expectedRevision": saved.Revision}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two"}, 409, nil, nil)
 	unchangedVersions(t, h, before)
-	if err := os.WriteFile(filepath.Join(dir, sum), []byte("replaced-value"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeFixture(t, h.DB, `UPDATE artifact_files SET sha256=repeat('b',64) WHERE id=(SELECT file_id FROM software_artifacts WHERE id='repo-1')`)
 	for _, tc := range []struct {
 		method, url string
 		body        any
@@ -711,7 +711,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 func TestRepositorySourceFieldsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
-	sum := seedRepositoryFile(t, h, "saved", []byte("private-marker"), "")
+	sum := seedRepositoryFile(t, h, "saved", []byte("private-marker"))
 	before := versionState(t, h)
 	const field = "steps[0].config.repositoryFileId"
 	for _, k := range []string{"filePath", "kittingFile", "content", "storageLocation", "repositoryFileContent"} {
@@ -760,9 +760,9 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	base := configURL(h)
 	path := base + "/software-files/candidates"
 	otherPath := configURL(&other) + "/software-files/candidates"
-	sum := seedRepositoryFile(t, h, "double", []byte("private-marker"), "")
-	seedRepositoryFile(t, h, "extra", []byte("ok"), "")
-	otherSum := seedRepositoryFile(t, &other, "double", []byte("not the first file"), "")
+	sum := seedRepositoryFile(t, h, "double", []byte("private-marker"))
+	seedRepositoryFile(t, h, "extra", []byte("ok"))
+	otherSum := seedRepositoryFile(t, &other, "double", []byte("not the first file"))
 	tpl := repositoryTemplate(repositoryConfig("double", sum))
 	first := candidatePage(t, member, path+"?limit=1")
 	if len(first.Items) != 1 || first.Items[0].SHA256 != sum || first.NextCursor == "" {
@@ -818,15 +818,13 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 }
 
-func TestRepositoryByteLimitPostgres(t *testing.T) {
+func TestRepositoryLargeBinaryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	dir := t.TempDir()
-	body := bytes.Repeat([]byte("a"), contract.MaxArchive+1)
-	sum := seedRepositoryFile(t, h, "allowed", body[1:], dir)
-	seedRepositoryFile(t, h, "over", body, dir)
+	body := bytes.Repeat([]byte{0xff}, (32<<20)+1)
+	sum := seedRepositoryFile(t, h, "allowed", body)
 	page := candidatePage(t, h, configURL(h)+"/software-files/candidates")
-	if len(page.Items) != 1 || page.Items[0].ID != "allowed" || page.Items[0].SizeBytes != contract.MaxArchive {
-		t.Fatal("wrong size boundary")
+	if len(page.Items) != 1 || page.Items[0].ID != "allowed" || page.Items[0].SizeBytes != int64(len(body)) {
+		t.Fatal("large binary unavailable")
 	}
 	configSave(t, h, repositoryTemplate(repositoryConfig("allowed", sum)))
 }
@@ -873,8 +871,7 @@ func TestRepositoryCandidatesContractPostgres(t *testing.T) {
 // The stored file can change while a version edit is queued behind another writer.
 func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	dir := t.TempDir()
-	sum := seedRepositoryFile(t, h, "queued", []byte("original"), dir)
+	sum := seedRepositoryFile(t, h, "queued", []byte("original"))
 	id := configSave(t, h, repositoryTemplate(repositoryConfig("queued", sum)))
 	before := versionState(t, h)
 	db := h.DB
@@ -906,7 +903,7 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if err = os.WriteFile(filepath.Join(dir, sum), []byte("replaced"), 0600); err != nil {
+	if _, err = tx.Exec(`UPDATE artifact_files SET sha256=repeat('a',64) WHERE id=(SELECT file_id FROM software_artifacts WHERE id='queued')`); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

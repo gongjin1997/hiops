@@ -278,7 +278,7 @@ func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {
 	if !validRepositoryPair(e) || !c.run {
 		return nil, nil
 	}
-	text, err := c.repositoryText(in)
+	err := c.checkRepositoryFile(in)
 	if errors.Is(err, sql.ErrNoRows) {
 		e.config("repositoryFileId", invalidRepositoryFile)
 		return nil, nil
@@ -286,7 +286,7 @@ func (c stepContext) file(e stepErrors) (*execution.FileInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &execution.FileInput{Hosts: hosts, Path: in.TargetPath, Content: string(text),
+	return &execution.FileInput{Hosts: hosts, Path: in.TargetPath, RepositoryFileID: in.RepositoryFileID, RepositoryFileSHA256: in.RepositoryFileSHA256,
 		User: in.User, Group: in.Group, Mode: in.Mode, Timeout: e.st.Policy.TimeoutSeconds}, nil
 }
 
@@ -308,7 +308,7 @@ func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Requ
 		repositoryStepError(w, err)
 		return
 	}
-	software.WriteDistributionPage(w, r, tx, scope.actor, contract.MaxArchive)
+	software.WriteDistributionPage(w, r, tx, scope.actor)
 }
 
 var errRepositoryAccess = errors.New("没有仓库访问权限")
@@ -376,7 +376,7 @@ func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, t
 		}
 		id, _ := st.Config["repositoryFileId"].(string)
 		digest, _ := st.Config["repositoryFileSha256"].(string)
-		_, err := software.ResolveDistributionText(ctx, tx, s.env, id, digest, contract.MaxArchive)
+		_, err := software.ResolveDistribution(ctx, tx, s.env, id, digest, preview == nil)
 		if errors.Is(err, sql.ErrNoRows) {
 			field := fmt.Sprintf("steps[%d].config.repositoryFileId", i)
 			if preview != nil {
@@ -394,14 +394,15 @@ func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, t
 	return true
 }
 
-func (c stepContext) repositoryText(in fileInput) ([]byte, error) {
+func (c stepContext) checkRepositoryFile(in fileInput) error {
 	tx, err := c.db.BeginTx(c.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
 	if err = repositoryAccess(c.ctx, tx, c.env, c.actor, false); err != nil {
-		return nil, err
+		return err
 	}
-	return software.ResolveDistributionText(c.ctx, tx, c.env, in.RepositoryFileID, in.RepositoryFileSHA256, contract.MaxArchive)
+	_, err = software.ResolveDistribution(c.ctx, tx, c.env, in.RepositoryFileID, in.RepositoryFileSHA256, false)
+	return err
 }

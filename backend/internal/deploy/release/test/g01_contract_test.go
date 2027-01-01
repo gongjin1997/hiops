@@ -30,6 +30,10 @@ func isReleaseRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
 	case "/environments/{environment}/deploy/records",
 		"/environments/{environment}/artifacts/{artifact}/archive",
+		"/environments/{environment}/artifacts/register",
+		"/environments/{environment}/artifacts/uploads",
+		"/environments/{environment}/artifacts/uploads/{upload}/parts/{offset}/{sha256}",
+		"/environments/{environment}/artifacts/uploads/{upload}",
 		"/environments/{environment}/releases",
 		"/environments/{environment}/releases/{release}",
 		"/environments/{environment}/releases/{release}/events",
@@ -69,29 +73,34 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 	if _, old := doc.Paths["/environments/{environment}/releases"]["get"]; old {
 		t.Fatal("发布列表应由 /deploy/records 统一提供")
 	}
-	if len(matched) != 19 {
-		t.Fatalf("expected 19 release routes, got %d", len(matched))
+	if len(matched) != 24 {
+		t.Fatalf("expected 24 release routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]struct {
 		schema   string
 		required bool
 	}{
-		"POST /environments/{environment}/releases":                    {schema: "ReleaseCreateRequest", required: true},
-		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: true},
-		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: true},
-		"POST /environments/{environment}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
-		"POST /environments/{environment}/config-center/files":         {schema: "ConfigFileCreateRequest", required: true},
-		"PUT /environments/{environment}/config-center/files/{config}": {schema: "ConfigFileUpdateRequest", required: true},
+		"POST /environments/{environment}/artifacts/uploads":            {schema: "StartUpload", required: true},
+		"POST /environments/{environment}/artifacts/register":           {schema: "ReleaseRegistration", required: true},
+		"POST /environments/{environment}/artifacts/{artifact}/archive": {schema: "UploadReference", required: true},
+		"POST /environments/{environment}/releases":                     {schema: "ReleaseCreateRequest", required: true},
+		"POST /environments/{environment}/releases/{release}/retry":     {schema: "ReleaseActionConfirmRequest", required: true},
+		"POST /environments/{environment}/releases/{release}/rollback":  {schema: "ReleaseActionConfirmRequest", required: true},
+		"POST /environments/{environment}/nodes":                        {schema: "ReleaseNodeCreateRequest", required: true},
+		"POST /environments/{environment}/config-center/files":          {schema: "ConfigFileCreateRequest", required: true},
+		"PUT /environments/{environment}/config-center/files/{config}":  {schema: "ConfigFileUpdateRequest", required: true},
 	}
 
 	// Genuine no-body POST and non-JSON upload routes must NOT fabricate Request structs.
 	noJSONBody := map[string]bool{
-		"POST /environments/{environment}/releases/{release}/cancel":   true,
-		"POST /environments/{environment}/nodes/{node}/offline":        true,
-		"POST /environments/{environment}/nodes/{node}/rotate":         true,
-		"PUT /environments/{environment}/artifacts/{artifact}/archive": true,
-		"POST /environments/{environment}/artifacts":                   true,
+		"PUT /environments/{environment}/artifacts/uploads/{upload}/parts/{offset}/{sha256}": true,
+		"DELETE /environments/{environment}/artifacts/uploads/{upload}":                      true,
+		"POST /environments/{environment}/releases/{release}/cancel":                         true,
+		"POST /environments/{environment}/nodes/{node}/offline":                              true,
+		"POST /environments/{environment}/nodes/{node}/rotate":                               true,
+		"PUT /environments/{environment}/artifacts/{artifact}/archive":                       true,
+		"POST /environments/{environment}/artifacts":                                         true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {

@@ -1,3 +1,4 @@
+import { uploadResponse } from '@/testing/upload'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/compat/useMedia'
@@ -77,6 +78,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit) => {
+      const part = uploadResponse(path, init)
+      if (part) return part
       if (init.method === 'POST') {
         posts.push(init)
         return postResponse()
@@ -612,7 +615,10 @@ it.each(['回读失败', '本地摘要不符', '回执环境错误'])(
           : uploadText.uncertain,
     )
     expect(posts).toHaveLength(1)
-    expect(posts[0].body).toBeInstanceOf(FormData)
+    expect(JSON.parse(String(posts[0].body))).toMatchObject({
+      filename: file.name,
+      uploadId: 'upload-1',
+    })
     expect(panel.getByRole('button', { name: '重试 new.bin' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '发起发布' })).toBeNull()
     if (mode !== '回读失败') return

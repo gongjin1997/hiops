@@ -21,9 +21,8 @@ export function validFile(item: DistributionFile) {
     typeof version === 'string' &&
     typeof sha256 === 'string' &&
     /^[a-f0-9]{64}$/.test(sha256) &&
-    Number.isSafeInteger(sizeBytes) &&
-    sizeBytes >= 1 &&
-    sizeBytes <= 32 * 1024 * 1024
+    Number.isInteger(sizeBytes) &&
+    sizeBytes >= 1
   )
 }
 
