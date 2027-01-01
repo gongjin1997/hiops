@@ -17,6 +17,9 @@ import {
   type PrecheckItem,
 } from '../api'
 import { commandError, rejectedCommand } from '../projectActions'
+import { usePermissions } from '@/lib/auth'
+import { envHref } from '@/lib/env'
+import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import { ServiceTarget } from './ServiceTarget'
 import {
@@ -51,6 +54,41 @@ interface VersionPrecheckProps {
   canExec: boolean
   /** 刚生成的第几份计划：换了就自动检查一次，0 表示不自动 */
   auto?: number
+  /** 本工程的规划步骤；不能改规划时不传 */
+  planning?: string
+}
+
+/** 没过的检查去哪里改：规划里的事在本工程改，节点和证书到各自的列表。没有能去的地方时不给。 */
+function useFix(env: string, planning?: string) {
+  const perms = usePermissions(env)
+  const F = D.precheck.fix
+  return (item: PrecheckItem) => {
+    if (!['failed', 'warning'].includes(item.status)) return undefined
+    switch (item.category) {
+      case 'params_valid':
+      case 'port_check':
+      case 'deploy_mode':
+      case 'planning_hosts':
+        return planning ? { label: F.plan, to: planning } : undefined
+      case 'node_online':
+      case 'node_maintenance':
+      case 'artifact_stage':
+        return perms.has('node.agent:read')
+          ? {
+              label: F.node,
+              to:
+                envHref(env, 'assets/nodes') +
+                (item.targetHost ? `?q=${enc(item.targetHost)}` : ''),
+            }
+          : undefined
+      case 'certificate_expiry':
+        return perms.has('config.item:read')
+          ? { label: F.cert, to: envHref(env, 'config/certificates') }
+          : undefined
+      default:
+        return undefined
+    }
+  }
 }
 
 type Operation =
@@ -64,7 +102,9 @@ export function VersionPrecheck({
   blocked,
   canExec,
   auto = 0,
+  planning,
 }: VersionPrecheckProps) {
+  const fix = useFix(env, planning)
   const client = useQueryClient()
   const precheck = useLatestPrecheck(env, projectId, versionId)
   const [params] = useSearchParams()
@@ -329,23 +369,27 @@ export function VersionPrecheck({
             {
               key: 'ops',
               title: D.precheck.cols.actions,
-              width: 72,
-              render: (_, r) => (
-                <RowActions
-                  actions={[
-                    waivable(r) && {
-                      key: 'waive',
-                      label: D.precheck.waive,
-                      disabled: busy,
-                      disabledReason: msg.common.loading,
-                      onClick: () => {
-                        operation.reset()
-                        setRequested(r)
+              width: items.some((r) => fix(r)) ? 124 : 72,
+              render: (_, r) => {
+                const where = fix(r)
+                return (
+                  <RowActions
+                    actions={[
+                      where && { key: 'fix', ...where },
+                      waivable(r) && {
+                        key: 'waive',
+                        label: D.precheck.waive,
+                        disabled: busy,
+                        disabledReason: msg.common.loading,
+                        onClick: () => {
+                          operation.reset()
+                          setRequested(r)
+                        },
                       },
-                    },
-                  ]}
-                />
-              ),
+                    ]}
+                  />
+                )
+              },
             },
           ]}
           {...table}

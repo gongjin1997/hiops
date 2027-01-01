@@ -352,6 +352,7 @@ export const delivery = {
       k8s_manifest: '容器清单',
       planning_hosts: '规划主机',
     } as Record<string, string>,
+    fix: { plan: '去规划', node: '看节点', cert: '看证书' },
     waive: '豁免',
     nonWaivable: '不能豁免，修好后重新检查',
     waived: '已豁免',

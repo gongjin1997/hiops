@@ -15,6 +15,7 @@ import { formatMs, formatTarget } from '@/lib/format'
 import { CheckGrid } from './CheckGrid'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
+import { enc } from '@/lib/request/client'
 import { useResultPage } from './ResultView'
 import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { ServiceScope } from './ServiceScope'
@@ -142,6 +143,7 @@ export function ProjectStepBody({
         env={env}
         project={project}
         canExec={canExec}
+        canWrite={canWrite}
       />
     )
   }
@@ -326,8 +328,9 @@ function PrecheckStep({
   env,
   project,
   canExec,
+  canWrite,
   scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'scope' | 'prechecks'>) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'canWrite' | 'scope' | 'prechecks'>) {
   const readOnly = projectReadOnly(project)
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
@@ -344,6 +347,11 @@ function PrecheckStep({
   useEffect(() => {
     if (ready && plans && takeCheck(plans)) setAuto(plans)
   }, [ready, plans, takeCheck])
+  const steps = project.stepTree ?? []
+  const planning =
+    canWrite && !readOnly && steps.some((s) => s.key === 'site_plan_params')
+      ? envHref(env, `delivery/projects/${enc(project.id)}/site_plan_params`)
+      : undefined
   const defaultScope =
     !readOnly &&
     !project.selectedServices?.length &&
@@ -362,6 +370,7 @@ function PrecheckStep({
           blocked={project.precheckPassed?.[target.versionId] === false}
           canExec={canCheck && !missing.length}
           auto={auto}
+          planning={planning}
         />
       ))}
       {rows.some((r) => r.targetKind === 'host' && r.action !== 'skip') && (

@@ -241,6 +241,36 @@ describe('工作台按版本检查', () => {
     })
   })
 
+  it('没过的检查给出去哪里改：规划里的事回到规划步骤，节点带着主机名去节点列表', async () => {
+    const failed = run(versionA, [
+      failure('params_valid', { message: 'MQ_ADDR 还没有填', waivable: false }),
+      failure('node_online', { targetHost: 'host-1' }),
+      failure('connectivity_db'),
+    ])
+    vi.mocked(fetch).mockImplementation(async () => Response.json(failed))
+    const planned = project({
+      scenario: 'deploy',
+      targetVersionId: versionA,
+      targetVersion: '1.0',
+      planItems: [planItem(1, versionA)],
+      stepTree: ['site_plan_params', 'precheck'].map((key) => ({
+        key,
+        label: key,
+        description: '',
+        status: 'active',
+        gateSatisfied: false,
+      })),
+    })
+    mount(planned, 'precheck', [...permissions, 'node.agent:read'])
+    const F = msg.delivery.precheck.fix
+    const plan = await screen.findByRole('link', { name: F.plan })
+    expect(plan.getAttribute('href')).toBe('/console/env/lab/delivery/projects/p1/site_plan_params')
+    expect(screen.getByRole('link', { name: F.node }).getAttribute('href')).toBe(
+      '/console/env/lab/assets/nodes?q=host-1',
+    )
+    expect(screen.queryByRole('link', { name: F.cert })).toBeNull()
+  })
+
   it('生成计划后每一版自动检查一次，来回切步骤不重跑', async () => {
     const planned: string[] = []
     vi.mocked(fetch).mockImplementation(async (url, init) => {
