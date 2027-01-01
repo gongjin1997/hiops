@@ -55,7 +55,11 @@ def unpack(files, dest):
 def available(port):
     try:
         with socket.socket() as sock:
+            # Match the server's bind behaviour. Closed connections in
+            # TIME_WAIT must not block an immediate restart after a stop.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
+            sock.listen(1)
     except OSError:
         sys.exit("服务端口已占用。如服务已存在，请选择接入已有")
 

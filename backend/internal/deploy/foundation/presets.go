@@ -3,7 +3,6 @@ package foundation
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"maps"
 	"slices"
@@ -16,18 +15,6 @@ import (
 	"hiops/internal/store"
 )
 
-//go:embed redis/install.py
-var redisInstall string
-
-//go:embed redis/check.py
-var redisCheck string
-
-//go:embed redis/LICENSE
-var redisLicense string
-
-//go:embed redis/redis.conf
-var redisConfig string
-
 type preset struct {
 	FoundationPreset
 	install, check ops.ScriptSettings
@@ -39,16 +26,16 @@ const servicePort = `(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5]
 
 func presets() []preset {
 	return []preset{{
-		FoundationPreset: FoundationPreset{Code: "redis-local-7.4", Name: "Redis 单机", Version: "7.4.12",
+		FoundationPreset: FoundationPreset{Code: "redis-local-7.4", Name: "Redis 容器单机", Version: "7.4.12",
 			Description: "open-hand/middleware 单机配置。Linux 与 Python 3。安装另需本机 Docker、对应执行权限和可用的固定镜像。仅回环访问，独立持久卷，无认证，供同机演练。可接入已有 Redis 7.4 单机。",
 			Outputs:     []string{"REDIS_HOST", "REDIS_PORT"}, LocalOnly: true},
 		install: ops.ScriptSettings{Name: "hiops.redis74.install", Description: "在所选节点启动独立 Redis 7.4.12 容器", Type: "python",
 			ParamRules: map[string]string{InstanceParam: `[a-f0-9]{32}`, "REDIS_PORT": servicePort}},
 		check: ops.ScriptSettings{Name: "hiops.redis74.check", Description: "只读核对 Redis 7.4 单机的 PING 和服务信息", Type: "python",
 			ParamRules: map[string]string{"REDIS_HOST": `127\.0\.0\.1`, "REDIS_PORT": servicePort}},
-		sources:  map[string]string{"hiops.redis74.install": strings.NewReplacer("@REDIS_LICENSE@", redisLicense, "@REDIS_CONFIG@", strings.TrimSpace(redisConfig)).Replace(redisInstall), "hiops.redis74.check": redisCheck},
+		sources:  map[string]string{"hiops.redis74.install": strings.NewReplacer("@REDIS_LICENSE@", script("redis/LICENSE"), "@REDIS_CONFIG@", strings.TrimSpace(script("redis/redis.conf"))).Replace(script("redis/install.py")), "hiops.redis74.check": script("redis/probe.py") + "\n" + script("redis/check.py")},
 		defaults: map[string]string{"REDIS_PORT": "6379", "REDIS_HOST": "127.0.0.1"},
-	}, postgresPreset()}
+	}, postgresPreset(), redisBinaryPreset()}
 }
 
 func Presets() []FoundationPreset {

@@ -1,7 +1,7 @@
 package foundation
 
 import (
-	_ "embed"
+	"embed"
 	"maps"
 	"strings"
 
@@ -9,57 +9,72 @@ import (
 	"hiops/internal/ops"
 )
 
-//go:embed binary/common.py
-var binaryCommon string
+//go:embed binary/*.py postgresql/*.py redis/*.py redis/LICENSE redis/redis.conf
+var programs embed.FS
 
-//go:embed binary/install.py
-var binaryInstall string
+func script(path string) string {
+	body, err := programs.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	return string(body)
+}
 
-//go:embed postgresql/client.py
-var pgClient string
+type localService struct {
+	code, key, name, version, description string
+	engine, prefix, port                  string
+	client, install, check                string
+	fields, defaults                      map[string]string
+}
 
-//go:embed postgresql/install.py
-var pgInstall string
-
-//go:embed postgresql/check.py
-var pgCheck string
-
-// The two ordinary, signed scripts are independent snapshots. The check
-// script has neither the unpacker nor any installation-only parameters.
-func offlinePreset(plan FoundationPreset, key, client, install, check string, fields, defaults map[string]string) preset {
-	fields["SERVICE_DIR"] = `(?:/[a-zA-Z0-9_./-]+)?`
+// The two signed scripts are independent snapshots. The check script
+// contains no unpacker and requires no installation-only parameters.
+func offlinePreset(s localService) preset {
+	host, port := s.prefix+"_HOST", s.prefix+"_PORT"
+	plan := FoundationPreset{Code: s.code, Name: s.name, Version: s.version, LocalOnly: true, Outputs: []string{host, port},
+		Description: "Linux、Python 3.8 及以上、独立的非 root 账号。仅限本机访问。" + s.description}
+	fields := map[string]string{"SERVICE_DIR": `(?:/[a-zA-Z0-9_./-]+)?`, host: `127\.0\.0\.1`, port: servicePort}
+	defaults := map[string]string{host: "127.0.0.1", port: s.port}
+	maps.Copy(fields, s.fields)
+	maps.Copy(defaults, s.defaults)
 	create := maps.Clone(fields)
 	create[InstanceParam] = `[a-f0-9]{32}`
 	create["HIOPS_ARTIFACT_DIR"] = `/.+`
-	prefix := "hiops." + key + "."
-	shared := binaryCommon + "\n" + client
+	prefix := "hiops." + s.key + "."
+	local := strings.NewReplacer("@ENGINE@", s.engine, "@PREFIX@", s.prefix, "@VERSION@", s.version).Replace(script("binary/local.py"))
+	shared := strings.Join([]string{script("binary/common.py"), local, s.client}, "\n")
 	return preset{FoundationPreset: plan,
-		install: ops.ScriptSettings{Name: prefix + "install", Description: "从已核对的离线包安装 " + plan.Name + " " + plan.Version, Type: "python", ParamRules: create},
-		check:   ops.ScriptSettings{Name: prefix + "check", Description: "只读检查 " + plan.Name + " 的服务状态", Type: "python", ParamRules: fields},
-		sources: map[string]string{prefix + "install": shared + "\n" + binaryInstall + "\n" + install, prefix + "check": shared + "\n" + check}, defaults: defaults}
+		install: ops.ScriptSettings{Name: prefix + "install", Description: "从已核对的离线包安装 " + s.name + " " + s.version, Type: "python", ParamRules: create},
+		check:   ops.ScriptSettings{Name: prefix + "check", Description: "只读检查 " + s.name + " 的服务状态", Type: "python", ParamRules: fields},
+		sources: map[string]string{prefix + "install": shared + "\n" + script("binary/install.py") + "\n" + s.install, prefix + "check": shared + "\n" + s.check}, defaults: defaults}
 }
 
 func postgresPreset() preset {
-	const version = "16.16"
-	return offlinePreset(FoundationPreset{Code: "postgresql-local-16", Name: "PostgreSQL 单机", Version: version, LocalOnly: true,
-		Description: "Linux、Python 3.8 及以上、独立的非 root 账号。本机回环访问。新装使用 PostgreSQL 16.16 离线包。接入已有 16 主库时准备 psql、pg_isready 和该账号的 .pgpass。检查连接 postgres 库，只读执行 SELECT 1。",
-		Outputs:     []string{"PG_HOST", "PG_PORT"}}, "pg16", strings.ReplaceAll(pgClient, "@PG_VERSION@", version), pgInstall, pgCheck,
-		map[string]string{"PG_HOST": `127\.0\.0\.1`, "PG_PORT": servicePort, "PG_USER": `[a-z_][a-z0-9_]{0,62}`},
-		map[string]string{"PG_HOST": "127.0.0.1", "PG_PORT": "5432", "PG_USER": "postgres"})
+	return offlinePreset(localService{code: "postgresql-local-16", key: "pg16", name: "PostgreSQL 单机", version: "16.16",
+		description: "新装使用 PostgreSQL 16.16 离线包。接入已有 16 主库时准备 psql、pg_isready 和该账号的 .pgpass。检查连接 postgres 库，只读执行 SELECT 1。",
+		engine:      "postgresql", prefix: "PG", port: "5432", client: script("postgresql/client.py"), install: script("postgresql/install.py"), check: script("postgresql/check.py"),
+		fields: map[string]string{"PG_USER": `[a-z_][a-z0-9_]{0,62}`}, defaults: map[string]string{"PG_USER": "postgres"}})
+}
+
+func redisBinaryPreset() preset {
+	return offlinePreset(localService{code: "redis-local-binary-7.4", key: "redis74bin", name: "Redis 二进制单机", version: "7.4.12",
+		description: "离线安装 Redis 7.4.12，启用 AOF 并生成本机口令。已有 Redis 7.4 单机可按运维手册准备连接凭据。只读检查 PING、版本与主从角色。",
+		engine:      "redis", prefix: "REDIS", port: "6379", client: script("redis/probe.py") + "\n" + script("redis/client.py"),
+		install: script("redis/binary.py"), check: "verify_redis(managed_runtime(ROOT, ENGINE, PORT))\n"})
 }
 
 func describePreset(p *contract.TemplateParam) {
-	switch p.Key {
-	case "SERVICE_DIR":
+	switch {
+	case p.Key == "SERVICE_DIR":
 		p.Label = "实例目录"
 		p.Description = "新装时填尚不存在的绝对路径，留空使用执行账号家目录下的独立目录。接入外部安装的服务请留空。"
-	case "PG_USER":
+	case p.Key == "PG_USER":
 		p.Label = "数据库账号"
 		p.Description = "新装时创建管理员。接入时使用有权连接 postgres 库的账号，不在此处填写口令。"
-	case "PG_HOST", "REDIS_HOST":
+	case strings.HasSuffix(p.Key, "_HOST"):
 		p.Label = "本机地址"
 		p.Description = "仅供同一主机上的产品使用。"
-	case "PG_PORT", "REDIS_PORT":
+	case strings.HasSuffix(p.Key, "_PORT"):
 		p.Label = "服务端口"
 	}
 }

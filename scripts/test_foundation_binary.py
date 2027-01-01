@@ -83,6 +83,21 @@ class InstallerTest(unittest.TestCase):
             self.install()
         self.assertEqual(list(self.dest.iterdir()), [])
 
+    def test_restart_after_connection_close_accepts_time_wait_only(self):
+        port = self.settings["port"]
+        available = self.ns["available"]
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", port))
+            server.listen()
+            with self.assertRaisesRegex(SystemExit, "占用"):
+                available(port)
+            with socket.create_connection(server.getsockname(), timeout=2) as client:
+                connection, _ = server.accept()
+                connection.close()
+                self.assertEqual(client.recv(1), b"")
+        available(port)
+
     def test_bad_archive_cannot_activate_or_block_a_corrected_install(self):
         for name, kind in (("../outside", tarfile.REGTYPE), ("server", tarfile.SYMTYPE),
                            ("noserver", tarfile.REGTYPE)):

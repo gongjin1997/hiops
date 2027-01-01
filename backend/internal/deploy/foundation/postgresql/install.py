@@ -4,7 +4,7 @@ import secrets
 def verify_tools(runtime):
     env = pg_env(runtime)
     for name in ("postgres", "pg_ctl", "initdb", "pg_isready", "psql"):
-        result = invoke([pg_command(runtime, name), "--version"], name + " 不可运行，请核对架构和系统依赖", env)
+        result = invoke([command(runtime, name), "--version"], name + " 不可运行，请核对架构和系统依赖", env)
         words = result.stdout.decode("ascii", "replace").split()
         require(len(words) >= 3 and words[0] == name and words[1] == "(PostgreSQL)" and words[2] == VERSION,
                 "工具链版本不符，需要 PostgreSQL " + VERSION)
@@ -22,13 +22,13 @@ def initialize(runtime, target, settings):
     try:
         with temporary.open("x", encoding="ascii") as f:
             f.write(password + "\n")
-        invoke([pg_command(runtime, "initdb"), "-D", runtime / "data", "--encoding=UTF8",
+        invoke([command(runtime, "initdb"), "-D", runtime / "data", "--encoding=UTF8",
                 "--locale=C", "--username", USER, "--pwfile", temporary,
                 "--auth-local=scram-sha-256", "--auth-host=scram-sha-256"],
                "初始化失败，请核对磁盘空间、运行库和安装包的目录布局", pg_env(runtime), timeout=300)
     finally:
         temporary.unlink(missing_ok=True)
-    server = pg_command(runtime, "postgres").relative_to(runtime)
+    server = command(runtime, "postgres").relative_to(runtime)
     user_unit(runtime, settings, [target / server, "-D", target / "data"],
               {"LD_LIBRARY_PATH": str(target / "program" / "lib")}, signal="SIGINT")
     with (runtime / "data" / "postgresql.conf").open("a", encoding="utf-8") as config:
@@ -42,7 +42,7 @@ def start(runtime):
     require((runtime / "data" / "PG_VERSION").read_text().strip() == VERSION.split(".")[0],
             "已有数据主版本不一致，停止启动")
     verify_tools(runtime)
-    ctl = [pg_command(runtime, "pg_ctl"), "-D", runtime / "data"]
+    ctl = [command(runtime, "pg_ctl"), "-D", runtime / "data"]
     env = pg_env(runtime)
     state = invoke(ctl + ["status"], "无法检查原 PostgreSQL 数据目录", env, accepted=(0, 3))
     if state.returncode == 3:
@@ -52,4 +52,4 @@ def start(runtime):
     print("PostgreSQL", VERSION, "local port", PORT, "at", runtime)
 
 
-install(ROOT, dict(engine="postgresql", version=VERSION, port=PORT, user=USER), initialize, start)
+install(ROOT, dict(engine=ENGINE, version=VERSION, port=PORT, user=USER), initialize, start)

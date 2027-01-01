@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"hiops/internal/agentproto"
@@ -40,7 +41,27 @@ func binaryPort(t *testing.T) string {
 	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 }
 
-func TestFoundationPostgreSQLPresetPostgres(t *testing.T) {
+type binaryFixture struct {
+	t         *testing.T
+	dir, port string
+	start     func()
+}
+
+func (f binaryFixture) command(name string, args ...string) *exec.Cmd {
+	f.t.Helper()
+	relative, err := os.ReadFile(filepath.Join(f.dir, "bindir"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(f.dir, "program", string(relative), name), args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + f.dir, "LD_LIBRARY_PATH=" + filepath.Join(f.dir, "program", "lib")}
+	return cmd
+}
+
+// Every built-in runs through the same environment, real Agent and catalog.
+// An offline bundle enables the engine-specific data and restart probes.
+func testBinary(t *testing.T, code, script, prefix string, exercise func(binaryFixture) func()) {
+	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") != "" {
 		h.UseArtifactMinIO()
@@ -48,8 +69,9 @@ func TestFoundationPostgreSQLPresetPostgres(t *testing.T) {
 	user := softwareAccount(t, h)
 	base := configURL(h) + "/foundations"
 	var p foundation.FoundationPlan
-	h.API("POST", base, foundation.FoundationSetup{Preset: "postgresql-local-16", ExecuteUser: user}, 201, &p)
-	if !p.Available || !p.RequiresMedia || !p.LocalOnly || !slices.Equal(p.Outputs, []string{"PG_HOST", "PG_PORT"}) {
+	h.API("POST", base, foundation.FoundationSetup{Preset: code, ExecuteUser: user}, 201, &p)
+	hostKey, portKey := prefix+"_HOST", prefix+"_PORT"
+	if !p.Available || !p.RequiresMedia || !p.LocalOnly || !slices.Equal(p.Outputs, []string{hostKey, portKey}) {
 		t.Fatal(p)
 	}
 	for _, field := range p.InstallInputs {
@@ -57,18 +79,17 @@ func TestFoundationPostgreSQLPresetPostgres(t *testing.T) {
 			t.Fatalf("invalid %s input", field.Key)
 		}
 	}
-	foundationScripts(t, h, "hiops.pg16.install", "hiops.pg16.check")
-	root := filepath.Join(t.TempDir(), "pg")
+	foundationScripts(t, h, "hiops."+script+".install", "hiops."+script+".check")
+	root := filepath.Join(t.TempDir(), "db")
 	port := binaryPort(t)
-	request := foundation.FoundationStart{PlanID: p.ID, Action: foundation.Install, Host: h.AgentNames()[0], Name: "orders-db", Parameters: map[string]string{"PG_PORT": port, "SERVICE_DIR": root}}
+	request := foundation.FoundationStart{PlanID: p.ID, Action: foundation.Install, Host: h.AgentNames()[0], Name: code, Parameters: map[string]string{portKey: port, "SERVICE_DIR": root}}
 	h.API("POST", base+"/instances", request, 422, nil)
 	if len(softwareCatalog(h).Instances) != 0 {
 		t.Fatal("accepted missing package")
 	}
-	// Exercise a real local installation when the matching offline bundle is available.
-	bundle := os.Getenv("HIOPS_TEST_PG_BINARY_BUNDLE")
+	bundle := os.Getenv("HIOPS_TEST_" + prefix + "_BINARY_BUNDLE")
 	if bundle == "" {
-		t.Log("no local PostgreSQL bundle, validated preset and missing package only")
+		t.Log("no local " + prefix + " bundle, validated preset and missing package only")
 		return
 	}
 	source, err := os.ReadFile(bundle)
@@ -83,53 +104,104 @@ func TestFoundationPostgreSQLPresetPostgres(t *testing.T) {
 	var media foundation.FoundationMedia
 	h.API("POST", base+"/"+p.ID+"/media", foundation.FoundationMediaInput{Distribution: *distro, Arch: runtime.GOARCH, Files: []foundation.FoundationFile{file}}, 201, &media)
 	request.MediaID = media.ID
-	dir := filepath.Join(root, "instance")
-	ctl := func(name string, args ...string) *exec.Cmd {
-		relative, _ := os.ReadFile(filepath.Join(dir, "bindir"))
-		cmd := exec.Command(filepath.Join(dir, "program", string(relative), name), args...)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "PGPASSFILE=" + filepath.Join(dir, "pgpass"), "LD_LIBRARY_PATH=" + filepath.Join(dir, "program", "lib")}
-		return cmd
-	}
-	t.Cleanup(func() {
-		if _, err := os.Stat(filepath.Join(dir, "data", "postmaster.pid")); err == nil {
-			if err := ctl("pg_ctl", "-D", filepath.Join(dir, "data"), "-m", "fast", "-w", "stop").Run(); err != nil {
-				t.Errorf("stopping test cluster: %v", err)
-			}
-		}
-	})
-	start := func(req foundation.FoundationStart, count int) api.StackRecord {
+	run := func(req foundation.FoundationStart, count int) api.StackRecord {
 		t.Helper()
 		var stack api.StackRecord
 		h.API("POST", base+"/instances", req, 202, &stack)
-		run := h.WaitJob(stack.ExecutionRunID)
-		if run.Status != execution.StatusSucceeded || len(run.Steps) != count {
-			t.Fatalf("postgresql run %s, expected %d steps: %+v", run.Status, count, run.Steps)
+		r := h.WaitJob(stack.ExecutionRunID)
+		if r.Status != execution.StatusSucceeded || len(r.Steps) != count {
+			t.Fatalf("%s run %s, expected %d steps: %+v", code, r.Status, count, r.Steps)
 		}
 		return stack
 	}
-	stack := start(request, 3)
-	sql := func(query string) string {
-		t.Helper()
-		out, err := ctl("psql", "-h", "127.0.0.1", "-p", port, "-U", "postgres", "-d", "postgres", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-c", query).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(out)
-	}
-	sql("CREATE TABLE delivery_probe(v int); INSERT INTO delivery_probe VALUES (42)")
-	if err := ctl("pg_ctl", "-D", filepath.Join(dir, "data"), "-w", "-m", "fast", "-l", filepath.Join(dir, "postgres.log"), "restart").Run(); err != nil {
-		t.Fatal(err)
-	}
-	if sql("SELECT v FROM delivery_probe") != "42\n" {
-		t.Fatal("restart lost data")
-	}
-	latest := start(foundation.FoundationStart{PlanID: p.ID, Action: foundation.Recheck, PreviousStackID: stack.ID}, 1)
+	var stack api.StackRecord
+	fixture := binaryFixture{t: t, dir: filepath.Join(root, "instance"), port: port, start: func() { stack = run(request, 3) }}
+	readback := exercise(fixture)
+	latest := run(foundation.FoundationStart{PlanID: p.ID, Action: foundation.Recheck, PreviousStackID: stack.ID}, 1)
+	readback()
 	h.API("DELETE", base+"/instances/"+latest.ID, nil, 200, nil)
 	request.Action, request.MediaID = foundation.Existing, ""
-	start(request, 1)
+	run(request, 1)
 	items := softwareCatalog(h).Instances
-	if len(items) != 1 || items[0].CheckedAt == "" || items[0].Values["PG_HOST"] != "127.0.0.1" || items[0].Values["PG_PORT"] != port || len(items[0].Values) != 2 || sql("SELECT v FROM delivery_probe") != "42\n" {
+	if len(items) != 1 || items[0].CheckedAt == "" || items[0].Values[hostKey] != "127.0.0.1" || items[0].Values[portKey] != port || len(items[0].Values) != 2 {
 		t.Fatal("existing instance is not reusable")
 	}
-	t.Log("PostgreSQL installation, login, write, restart, recheck, archive and adoption verified")
+	readback()
+	t.Log(prefix, "installation, login, write, restart, recheck, archive and adoption verified")
+}
+
+func TestFoundationPostgreSQLPresetPostgres(t *testing.T) {
+	testBinary(t, "postgresql-local-16", "pg16", "PG", func(f binaryFixture) func() {
+		ctl := func(args ...string) error {
+			return f.command("pg_ctl", append([]string{"-D", filepath.Join(f.dir, "data"), "-w", "-m", "fast"}, args...)...).Run()
+		}
+		t.Cleanup(func() {
+			if _, err := os.Stat(filepath.Join(f.dir, "data", "postmaster.pid")); err == nil {
+				if err := ctl("stop"); err != nil {
+					t.Errorf("stopping test cluster: %v", err)
+				}
+			}
+		})
+		f.start()
+		sql := func(query string) string {
+			t.Helper()
+			cmd := f.command("psql", "-h", "127.0.0.1", "-p", f.port, "-U", "postgres", "-d", "postgres", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-c", query)
+			cmd.Env = append(cmd.Env, "PGPASSFILE="+filepath.Join(f.dir, "pgpass"))
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(out)
+		}
+		sql("CREATE TABLE delivery_probe(v int); INSERT INTO delivery_probe VALUES (42)")
+		if err := ctl("-l", filepath.Join(f.dir, "postgres.log"), "restart"); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if sql("SELECT v FROM delivery_probe") != "42\n" {
+				t.Fatal("restart lost data")
+			}
+		}
+	})
+}
+
+func TestFoundationRedisBinaryPostgres(t *testing.T) {
+	testBinary(t, "redis-local-binary-7.4", "redis74bin", "REDIS", func(f binaryFixture) func() {
+		call := func(auth bool, args ...string) string {
+			t.Helper()
+			cmd := f.command("redis-cli", append([]string{"-h", "127.0.0.1", "-p", f.port, "--raw"}, args...)...)
+			if auth {
+				data, err := os.ReadFile(filepath.Join(f.dir, "redis.auth"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := strings.TrimPrefix(strings.TrimSpace(string(data)), "requirepass ")
+				cmd.Env = append(cmd.Env, "REDISCLI_AUTH="+key)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		stop := func() { call(true, "shutdown", "nosave") }
+		t.Cleanup(func() {
+			if _, err := os.Stat(filepath.Join(f.dir, "redis.pid")); err == nil {
+				stop()
+			}
+		})
+		f.start()
+		if !strings.Contains(call(false, "ping"), "NOAUTH") || call(true, "ping") != "PONG" || call(true, "set", "probe", "42") != "OK" {
+			t.Fatal("expected authenticated Redis")
+		}
+		stop()
+		if err := f.command("redis-server", filepath.Join(f.dir, "redis.conf"), "--daemonize", "yes").Run(); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if call(true, "get", "probe") != "42" {
+				t.Fatal("redis restart lost AOF data")
+			}
+		}
+	})
 }
