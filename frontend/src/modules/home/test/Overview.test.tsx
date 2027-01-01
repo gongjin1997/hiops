@@ -198,7 +198,7 @@ it.each(['权限', '环境', '身份', '错属'])(
   },
 )
 
-it('空环境从总览直达准备模板或交付工程，权限变化时收回对应入口', async () => {
+it('空环境从总览直达基础软件或交付工程，权限变化时收回对应入口', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -229,7 +229,7 @@ it('空环境从总览直达准备模板或交付工程，权限变化时收回�
     </TestShell>,
   )
   const prepare = await screen.findByRole('link', { name: '准备基础环境' })
-  expect(prepare.getAttribute('href')).toBe('/console/env/a/apps/templates')
+  expect(prepare.getAttribute('href')).toBe('/console/env/a/apps/templates/software')
   expect(screen.getByRole('link', { name: '新建工程' }).getAttribute('href')).toBe(
     '/console/env/a/delivery/projects/new',
   )

@@ -149,7 +149,7 @@ describe('运维总览按环境授权', () => {
     )
     await screen.findByText(label)
     expect(screen.queryByRole('link', { name: '准备基础环境' })?.getAttribute('href')).toBe(
-      hasDeployments ? undefined : '/console/env/lab/apps/templates',
+      hasDeployments ? undefined : '/console/env/lab/apps/templates/software',
     )
     expect(screen.queryByRole('link', { name: '新建工程' })).toBeNull()
     expect(calls()).toHaveLength(1)
