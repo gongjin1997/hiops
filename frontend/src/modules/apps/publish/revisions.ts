@@ -6,6 +6,7 @@ import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { releaseKeys, type FlowTemplateRow } from './api'
 import { current, type Session } from './workflowSession'
+import { validKind } from './software/model'
 import { graphOK } from './deploySteps/model'
 import D from './deploySteps/messages.json'
 
@@ -59,7 +60,8 @@ export async function readRevisionOptions(
       !Number.isInteger(row.stepCount) ||
       row.stepCount < 1 ||
       row.stepCount > 100 ||
-      typeof row.waitsForAcceptance !== 'boolean'
+      typeof row.waitsForAcceptance !== 'boolean' ||
+      (row.requiresPreview !== undefined && typeof row.requiresPreview !== 'boolean')
     )
       throw new Error(W.optionsFailed)
     seen.add(row.id)
@@ -109,14 +111,7 @@ export async function readWorkflowRevision(
   )
     throw new Error(W.revisionFailed)
   const normalized = steps.map((step) => ({ ...step, after: step.after ?? [] }))
-  if (
-    !graphOK(normalized) ||
-    normalized.some((s) =>
-      s.kind === 'deploy'
-        ? !s.release
-        : !['checkpoint', 'wait_acceptance'].includes(s.kind) || !!s.release,
-    )
-  )
+  if (!graphOK(normalized) || normalized.some((s) => !validKind(s)))
     throw new Error(W.revisionFailed)
   return { ...row, spec: { name: row.name, steps: normalized } }
 }

@@ -73,7 +73,7 @@ const categories = {
   /** 接口的请求方法 */
   method: { GET: 'blue', POST: 'teal', PUT: 'olive', PATCH: 'moss', DELETE: 'ochre' },
   /** 编排里的一步是什么 */
-  flowStep: { deploy: 'slate', wait_acceptance: 'blue', checkpoint: 'ochre' },
+  flowStep: { foundation: 'teal', deploy: 'slate', wait_acceptance: 'blue', checkpoint: 'ochre' },
 } satisfies Record<string, Record<string, Hue>>
 
 export type Category = keyof typeof categories

@@ -1,3 +1,4 @@
+import { sameDeclaration, validKind } from '../software/model'
 import { validId } from '@/lib/request/identifiers'
 import type { FlowNode, FlowTemplateRow, ReleaseInput, ScheduleInput, ScheduleRecord } from '../api'
 import { utf8Bytes } from '@/lib/utf8'
@@ -93,9 +94,7 @@ export function schedulable(t: FlowTemplateRow) {
   return (
     !!t.spec &&
     graphOK(t.spec.steps) &&
-    t.spec.steps.every((s) =>
-      s.kind === 'checkpoint' ? !s.release : s.kind === 'deploy' && !!s.release,
-    )
+    t.spec.steps.every((s) => validKind(s) && (s.kind === 'checkpoint' || s.kind === 'deploy'))
   )
 }
 export function effective(t: FlowTemplateRow, bindings: Bindings) {
@@ -179,6 +178,7 @@ export function sameSteps(a: FlowNode[], b: FlowNode[]) {
       (s, i) =>
         s.key === b[i]?.key &&
         s.kind === b[i]?.kind &&
+        sameDeclaration(s.foundation, b[i].foundation) &&
         equalSet(s.after ?? [], b[i].after ?? []) &&
         (s.release ? same(s.release, b[i].release) : !b[i].release),
     )

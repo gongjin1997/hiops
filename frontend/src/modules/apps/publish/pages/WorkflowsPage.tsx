@@ -14,6 +14,9 @@ import { useEnvironments } from '@/lib/env'
 import { context, current, type Session } from '../workflowSession'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
+import { Editor as SoftwareEditor } from '../software/Editor'
+import { newDeclaration, rename, validDeclaration } from '../software/model'
+import R from '../software/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
 import { StartWorkflow } from '../StartWorkflow'
 import { WorkflowSteps, RevisionNotice } from '../WorkflowSteps'
@@ -232,6 +235,8 @@ function Workspace({ session }: { session: Session }) {
   const [tplName, setTplName] = useState('')
   const [tried, setTried] = useState(false)
   const [steps, setSteps] = useState<FlowNode[]>([])
+  // 单次改名过程中即便一度与别的步骤同名，也只改原有引用。
+  const renaming = useRef<FlowNode[] | null>(null)
   const nextStepUid = useRef(1)
   const [stepUids, setStepUids] = useState<number[]>([])
 
@@ -335,6 +340,15 @@ function Workspace({ session }: { session: Session }) {
     }
     const deployments: { release: NonNullable<FlowNode['release']> }[] = []
     for (const [index, step] of steps.entries()) {
+      if (step.kind === 'foundation' && (!session.software || !validDeclaration(step.foundation))) {
+        setServerErrors([
+          {
+            field: `spec.steps[${index}].foundation`,
+            message: session.software ? R.wrong : R.needsSoftware,
+          },
+        ])
+        return
+      }
       if (step.kind !== 'deploy') continue
       const reason = session.deploy ? releaseIssue(step.release) : D.denied
       if (reason || !step.release) {
@@ -632,6 +646,15 @@ function Workspace({ session }: { session: Session }) {
                       icon={<Trash2 />}
                       onClick={() => {
                         clearValidation()
+                        if (
+                          st.key &&
+                          steps.some((s, i) => i !== idx && s.after?.includes(st.key))
+                        ) {
+                          setServerErrors([
+                            { field: `spec.steps[${idx}].key`, message: R.consumed },
+                          ])
+                          return
+                        }
                         setSteps((prev) => prev.filter((_, i) => i !== idx))
                         setStepUids((prev) => prev.filter((_, i) => i !== idx))
                       }}
@@ -652,14 +675,17 @@ function Workspace({ session }: { session: Session }) {
                         <Input
                           aria-label={W.stepKey}
                           value={st.key}
+                          onFocus={() => {
+                            renaming.current = steps
+                          }}
+                          onBlur={() => {
+                            renaming.current = null
+                          }}
                           aria-invalid={!!stepFieldError(idx, 'key')}
                           onChange={(e) => {
                             clearValidation()
-                            setSteps((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, key: e.target.value.trim() } : x,
-                              ),
-                            )
+                            const key = e.target.value.trim()
+                            setSteps(rename(renaming.current ?? steps, idx, key))
                           }}
                         />
                       </Field>
@@ -685,23 +711,53 @@ function Workspace({ session }: { session: Session }) {
                                       ...x,
                                       kind,
                                       release: kind === 'deploy' ? blank() : undefined,
+                                      foundation:
+                                        kind === 'foundation' ? newDeclaration() : undefined,
                                     }
                                   : x,
                               ),
                             )
                           }}
-                          options={(['checkpoint', 'wait_acceptance', 'deploy'] as const).map(
-                            (k) => ({
-                              value: k,
-                              label: W.stepKinds[k],
-                              disabled: k === 'deploy' && !session.deploy,
-                              title: k === 'deploy' && !session.deploy ? D.denied : undefined,
-                            }),
-                          )}
+                          options={(
+                            ['foundation', 'deploy', 'wait_acceptance', 'checkpoint'] as const
+                          ).map((k) => {
+                            const title =
+                              k === 'deploy' && !session.deploy
+                                ? D.denied
+                                : k === 'foundation' && !session.software
+                                  ? R.needsSoftware
+                                  : undefined
+                            return { value: k, label: W.stepKinds[k], disabled: !!title, title }
+                          })}
                         />
                       </Field>
                     </div>
                   </div>
+                  {drawer && st.kind === 'foundation' && (
+                    <div
+                      className="flex flex-col gap-4"
+                      data-step={String(idx)}
+                      data-field="foundation"
+                    >
+                      {stepFieldError(idx, 'foundation') && (
+                        <Notice type="error">{stepFieldError(idx, 'foundation')}</Notice>
+                      )}
+                      {session.software ? (
+                        <SoftwareEditor
+                          env={env}
+                          value={st.foundation ?? newDeclaration()}
+                          change={(foundation) => {
+                            clearValidation()
+                            setSteps((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, foundation } : x)),
+                            )
+                          }}
+                        />
+                      ) : (
+                        <Notice type="warning">{R.needsSoftware}</Notice>
+                      )}
+                    </div>
+                  )}
                   {drawer && st.kind === 'deploy' && (
                     <div className="flex flex-col gap-4" data-deploy={idx}>
                       {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
@@ -750,10 +806,11 @@ function Workspace({ session }: { session: Session }) {
               className="w-full"
               onClick={() => {
                 clearValidation()
-                setSteps((prev) => [
-                  ...prev,
-                  { key: `step-${prev.length + 1}`, kind: 'checkpoint', after: [] },
-                ])
+                setSteps((prev) => {
+                  let n = prev.length + 1
+                  while (prev.some((s) => s.key === `step-${n}`)) n++
+                  return [...prev, { key: `step-${n}`, kind: 'checkpoint', after: [] }]
+                })
                 setStepUids((prev) => [...prev, nextStepUid.current++])
               }}
             >

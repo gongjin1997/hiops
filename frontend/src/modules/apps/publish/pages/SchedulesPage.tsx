@@ -1,3 +1,4 @@
+import R from '../software/messages.json'
 // 修改计划会建立新的任务，触发记录仍归原来的计划。
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
@@ -690,7 +691,13 @@ function ScheduleDrawer({
               labels={labels}
               placeholder={msg.release.workflows.searchRevision}
               itemLabel={(t) => S.fixedRevision(t.name, t.revision)}
-              itemDisabled={(t) => (t.waitsForAcceptance ? S.manualProjectRequired : undefined)}
+              itemDisabled={(t) =>
+                t.requiresPreview
+                  ? R.manual
+                  : t.waitsForAcceptance
+                    ? S.manualProjectRequired
+                    : undefined
+              }
               emptyHint={
                 <>
                   {S.templateMissing}

@@ -455,6 +455,8 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
             execute: true,
             read: true,
             deploy: true,
+            software: true,
+            runSoftware: true,
             schedule: true,
           }}
           value={val}

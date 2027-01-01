@@ -122,6 +122,7 @@ export const release = {
     stepKind: '步骤类型',
     stepAfter: '前置步骤',
     stepKinds: {
+      foundation: '基础软件',
       deploy: '软件发布',
       wait_acceptance: '等待工程验收',
       checkpoint: '人工确认',

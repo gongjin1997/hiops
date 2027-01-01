@@ -114,6 +114,8 @@ function mountWorkflows(
   history?: (url: URL) => Response | Promise<Response>,
   revisions: {
     requests?: URL[]
+    review?: (body: unknown) => Response | Promise<Response>
+    software?: boolean
     read?: (id: number) => Response | Promise<Response>
   } = {},
 ) {
@@ -122,6 +124,8 @@ function mountWorkflows(
     vi.fn(async (input: string | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST' && url.pathname.endsWith('/workflows/preview') && revisions.review)
+        return revisions.review(JSON.parse(String(init?.body)))
       if (method === 'POST' && url.pathname.endsWith('/workflows/runs')) {
         const body = init?.body ? JSON.parse(String(init.body)) : {}
         onStart(body)
@@ -171,10 +175,13 @@ function mountWorkflows(
   client.setQueryData(authKeys.me, {
     user: { id: 'op-1', username: 'p703-op', name: '编排操作员' },
   })
+  const perms = revisions.software
+    ? [...PERMS, 'deploy.template:read', 'deploy.stack:execute', 'cmdb.asset:read']
+    : PERMS
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: PERMS,
-    envPermissions: PERMS,
+    permissions: perms,
+    envPermissions: perms,
   })
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', level: 'operate' }])
   const router = createMemoryRouter(
@@ -405,4 +412,111 @@ it('编排添加步骤后按 Escape 先问，继续编辑保留步骤，丢弃�
   expect(clean.queryByDisplayValue('step-2')).toBeNull()
   fireEvent.click(clean.getByRole('button', { name: '取消' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+const software = (revision: number) => ({
+  ...TPL_V2,
+  revision,
+  spec: {
+    name: TPL_V2.name,
+    steps: [
+      {
+        key: 'cache',
+        kind: 'foundation',
+        after: [],
+        foundation: {
+          action: 'install',
+          template: 'Redis',
+          version: '7.4',
+          instance: 'orders-cache',
+          host: 'cache-' + revision,
+        },
+      },
+    ],
+  },
+})
+const reviewOf = (revision: number) => ({
+  digest: String(revision).repeat(64),
+  targets: {
+    cache: {
+      planId: 'redis',
+      revision: 'rev',
+      environmentName: '实施验证',
+      environmentClass: 'test',
+      action: 'recheck',
+      host: 'cache-' + revision,
+      localOnly: true,
+      maintenance: true,
+      user: 'svc',
+      nodeId: 'agent',
+      parameters: { REDIS_PORT: '6379' },
+      previousStackId: 'stack1',
+    },
+  },
+})
+async function openSoftware(
+  start: () => void,
+  review: (body: unknown) => Response,
+  allowed = true,
+) {
+  mountWorkflows(start, undefined, {
+    software: allowed,
+    read: (id) => Response.json(software(id)),
+    review,
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '启动运行' }))
+  return within(await screen.findByRole('dialog'))
+}
+
+it('启动基础软件自动预演，维护提示不阻断，切换修订后只发对应摘要', async () => {
+  const start = vi.fn()
+  const review = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json(reviewOf(2)))
+    .mockImplementationOnce(() => Response.json(reviewOf(1)))
+  const dialog = await openSoftware(start, review)
+  expect(await dialog.findByText(/本次只检查/)).toBeTruthy()
+  expect(dialog.getByText('cache-2')).toBeTruthy()
+  expect(dialog.getByText(/正在维护/)).toBeTruthy()
+  expect(review).toHaveBeenCalledWith(software(2).spec)
+  fireEvent.mouseDown(dialog.getByRole('combobox', { name: '模板修订' }))
+  fireEvent.click(await screen.findByText('v1 · 1 步'))
+  expect(await dialog.findByText('cache-1')).toBeTruthy()
+  expect(dialog.queryByText('cache-2')).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: '启动运行' }))
+  await waitFor(() =>
+    expect(start).toHaveBeenCalledWith({
+      template: 'tpl-multi',
+      revision: 1,
+      previewDigest: reviewOf(1).digest,
+    }),
+  )
+})
+it('介质缺失或主机与修订不符不能启动，修正后原处重新预演', async () => {
+  const start = vi.fn()
+  const review = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      Response.json({ error: { message: 'cache · 缺少对应介质' } }, { status: 422 }),
+    )
+    .mockImplementationOnce(() => Response.json(reviewOf(1)))
+    .mockImplementationOnce(() => Response.json(reviewOf(2)))
+  const dialog = await openSoftware(start, review)
+  const button = dialog.getByRole('button', { name: '启动运行' })
+  expect(await dialog.findByText(/缺少对应介质/)).toBeTruthy()
+  expect(button.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(dialog.getByRole('button', { name: '重新预演' }))
+  expect(await dialog.findByText(/预演结果与当前步骤不符/)).toBeTruthy()
+  expect(button.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(dialog.getByRole('button', { name: '重新预演' }))
+  expect(await dialog.findByText('cache-2')).toBeTruthy()
+  expect(button.hasAttribute('disabled')).toBe(false)
+  expect(start).not.toHaveBeenCalled()
+})
+it('没有软件执行权限时不请求基础软件预演', async () => {
+  const review = vi.fn()
+  const dialog = await openSoftware(vi.fn(), review, false)
+  expect(await dialog.findByText(/需要查看软件方案/)).toBeTruthy()
+  expect(dialog.getByRole('button', { name: '启动运行' }).hasAttribute('disabled')).toBe(true)
+  expect(review).not.toHaveBeenCalled()
 })

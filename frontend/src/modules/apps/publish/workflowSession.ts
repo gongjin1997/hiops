@@ -20,6 +20,12 @@ export function context(env: string, nav?: Navigation, me?: Me, envs?: Environme
     'config.file:read',
     'node.agent:read',
   ].every((k) => nav.permissions.includes(k))
+  const software = ['deploy.template:read', 'cmdb.asset:read'].every((k) =>
+    nav.permissions.includes(k),
+  )
+  const runSoftware = ['deploy.template:read', 'deploy.stack:execute'].every((k) =>
+    nav.permissions.includes(k),
+  )
   const schedule = nav.permissions.includes('flow.schedule:write')
   return {
     env,
@@ -27,8 +33,21 @@ export function context(env: string, nav?: Navigation, me?: Me, envs?: Environme
     execute,
     read,
     deploy,
+    software,
+    runSoftware,
     schedule,
-    key: JSON.stringify([env, user.subjectType, user.id, write, execute, read, deploy, schedule]),
+    key: JSON.stringify([
+      env,
+      user.subjectType,
+      user.id,
+      write,
+      execute,
+      read,
+      deploy,
+      software,
+      runSoftware,
+      schedule,
+    ]),
   }
 }
 export type Session = NonNullable<ReturnType<typeof context>>

@@ -26,6 +26,7 @@ export function WorkflowSteps({ steps }: { steps: FlowNode[] }) {
           <Tag hue={hueOf('flowStep', step.kind)}>
             {labelOf(W.stepKinds, step.kind, 'release.stepKind')}
           </Tag>
+          {step.foundation && <Hint>{step.foundation.instance}</Hint>}
           {!!step.after?.length && (
             <Hint>{W.stepAfterText(step.after.join(msg.common.listSep))}</Hint>
           )}

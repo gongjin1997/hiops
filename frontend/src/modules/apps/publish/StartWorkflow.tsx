@@ -4,7 +4,7 @@ import type { WorkflowRevisionOption, WorkflowTemplateSummary } from '@/api/sche
 import { msg } from '@/i18n'
 import { Field, FormDrawer, RemoteSelect, useConfirm } from '@/kit'
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
-import { errorText, useAction } from '@/lib/query/action'
+import { useAction } from '@/lib/query/action'
 import { workflowRunHref } from '@/lib/executions/links'
 import { isApiError } from '@/lib/request/errors'
 import { useNavigate } from '@/lib/router'
@@ -12,6 +12,8 @@ import { useIntent } from '../intent'
 import { releaseKeys, startWorkflowRun } from './api'
 import type { Bindings } from './deploySteps/model'
 import { StepBindings } from './deploySteps/StepBindings'
+import { Review, useReview } from './software/Review'
+import { problem } from '../foundation/api'
 import { current, type Session } from './workflowSession'
 import { useRevisionOptions, useWorkflowRevision } from './revisions'
 import { RevisionNotice, WorkflowSteps } from './WorkflowSteps'
@@ -85,7 +87,9 @@ export function StartWorkflow({
         !Object.hasOwn(bindings, step.key) ||
         !bindings[step.key].deliveryProjectId),
   )
-  const ready = !!selected && session.execute && !missingProject
+  const preview = useReview(session, selected)
+  const ready =
+    !!selected && session.execute && !missingProject && (!preview.required || !!preview.review)
   const start = useAction(
     async () => {
       if (
@@ -98,6 +102,7 @@ export function StartWorkflow({
       const body = {
         template: row.id,
         revision,
+        ...(preview.review ? { previewDigest: preview.review.digest } : {}),
         confirmEnvironment: prod.isProd ? prod.confirmEnvironment : undefined,
         ...(Object.keys(bindings).length ? { bindings } : {}),
       }
@@ -141,7 +146,12 @@ export function StartWorkflow({
       submitText={W.startConfirm}
       submitting={start.isPending}
       submitDisabled={!ready}
-      error={start.error && !(editable && errors?.length) ? errorText(start.error) : undefined}
+      error={
+        start.error &&
+        !(editable && errors?.length && errors.every((f) => f.field.startsWith('bindings.')))
+          ? problem(start.error)
+          : undefined
+      }
       onClose={() => {
         if (!start.isPending) close()
       }}
@@ -166,6 +176,9 @@ export function StartWorkflow({
         ) : (
           <>
             <WorkflowSteps steps={selected.spec.steps} />
+            {preview.required && (
+              <Review state={preview} busy={start.isPending} refresh={() => start.reset()} />
+            )}
             {editable && (
               <StepBindings
                 key={revision}

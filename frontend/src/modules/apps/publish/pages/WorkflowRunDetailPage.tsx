@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { middleEllipsis } from '@/lib/format'
 import { usePhone } from '@/lib/compat/useMedia'
+import T from '../../foundation/messages.json'
 import { WorkflowDuration } from '../WorkflowDuration'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
@@ -114,6 +115,8 @@ function RunDetail({ access }: { access: RunAccess }) {
     return shown !== id ? <Tooltip content={id}>{link}</Tooltip> : link
   }
   const reference = (step: FlowStepRow) => {
+    if (step.kind === 'foundation' && access.deploy && validSegment(step.stackId))
+      return <Link to={deploymentRecordHref(env, 'stack', step.stackId)}>{T.record}</Link>
     if (step.kind === 'deploy' && step.releaseId) return releaseLink(step.releaseId)
     if (step.kind === 'wait_acceptance' && access.project && validSegment(step.deliveryProjectId))
       return (
@@ -122,6 +125,7 @@ function RunDetail({ access }: { access: RunAccess }) {
         </Link>
       )
   }
+  const specs = new Map(run.spec?.steps?.map((s) => [s.key, s.foundation]))
   const links = new Map(steps.map((row) => [row.key, reference(row)]))
   const hasLink = steps.some((row) => links.get(row.key))
   const baseWidth = 544 + (hasLink ? 128 : 0)
@@ -192,7 +196,14 @@ function RunDetail({ access }: { access: RunAccess }) {
       title: D.stepCols.reason,
       dataIndex: 'reason',
       ellipsis: true,
-      render: (v) => (v ? String(v) : msg.common.empty),
+      render: (v, r) =>
+        r.target
+          ? [T[r.target.action], specs.get(r.key)?.instance, r.target.host, v]
+              .filter(Boolean)
+              .join(msg.common.titleSep)
+          : v
+            ? String(v)
+            : msg.common.empty,
     },
   ]
 
