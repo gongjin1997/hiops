@@ -107,7 +107,7 @@ const pageActions = ({ actions, create }: Pick<ToolbarProps, 'actions' | 'create
   )
 
 export interface ToolbarProps {
-  /** 决定整页是哪份数据的控件（选版本、切换两种列表），排在搜索前面 */
+  /** 决定整页是哪份数据的控件（选版本、切换两种列表），排在搜索前面；几个控件用片段并排，不要再包一层 */
   lead?: React.ReactNode
   search?: { value: string; onChange: (v: string) => void; placeholder: string; width?: number }
   /** 按顺序排，放不下的收进“更多筛选” */
@@ -682,14 +682,17 @@ function PhoneToolbar(props: ToolbarProps) {
       role="toolbar"
       className={cn('flex shrink-0 flex-wrap items-center gap-2 pb-1 pt-3', !inset && 'px-4')}
     >
-      {lead && <div className="min-w-0 max-w-full flex-[1_1_auto]">{lead}</div>}
+      {/* 第一个控件和刷新同一行，其余各占一行，搜索和筛选再往下 */}
+      {lead && (
+        <div className="contents [&>*+*]:order-2 [&>*+*]:basis-full [&>*]:max-w-full">{lead}</div>
+      )}
       {scopes.map(({ key, ...f }) => (
         <div key={key} className={cn('min-w-28 flex-1', search && 'basis-full')}>
           <FilterSelect {...f} size="sm" block />
         </div>
       ))}
       {search && (
-        <div className="min-w-28 flex-1">
+        <div className={cn('flex-1', lead ? 'order-3 min-w-[60%]' : 'min-w-28')}>
           <KeywordInput {...search} width="100%" onSubmit={conditions.submit} />
         </div>
       )}
@@ -697,7 +700,7 @@ function PhoneToolbar(props: ToolbarProps) {
         <Button
           variant="outline"
           size="sm"
-          className="relative"
+          className={cn('relative', lead && 'order-3')}
           aria-haspopup="dialog"
           onClick={() => setOpen(true)}
         >
@@ -709,7 +712,7 @@ function PhoneToolbar(props: ToolbarProps) {
       )}
       {extra && alone && <div className="min-w-0 flex-1 text-13">{children}</div>}
       {(ask || onRefresh || tools) && (
-        <span className="ml-auto flex items-center gap-0.5">
+        <span className={cn('ml-auto flex items-center gap-0.5', lead && 'order-1')}>
           {ask ? (
             <Button
               variant="outline"
@@ -831,7 +834,7 @@ function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
           />
         ) : (
           <>
-            {lead && <span className="shrink-0">{lead}</span>}
+            {lead && <span className="flex shrink-0 items-center gap-2">{lead}</span>}
             {search && (
               <span
                 data-natural={search.width ?? SEARCH_WIDTH}

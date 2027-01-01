@@ -151,5 +151,5 @@ export function SchedulePreview({
         {L.unreadable}
       </Notice>
     )
-  return <EffectiveBindings row={row} detail={detail} template={revision.data} />
+  return <EffectiveBindings session={session} row={row} detail={detail} template={revision.data} />
 }

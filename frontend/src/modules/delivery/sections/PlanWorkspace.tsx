@@ -434,7 +434,7 @@ export function PlanWorkspace({ env, tab, onTab, head, project, selected, versio
           ) : (
             r.source || msg.common.empty
           )}
-          {r.updatedAt && (
+          {r.source && r.updatedAt && (
             <Hint>
               <Time value={r.updatedAt} />
             </Hint>

@@ -171,7 +171,7 @@ function Planning({ env, tab }: { env: string; tab: string }) {
   const D = msg.delivery.sitePlan
   const go = (next: string) => navigate(planHref(env, id || selected?.id, next))
   const head = (
-    <div className="flex flex-wrap items-center gap-3">
+    <>
       {choices && (
         <div className="w-60 max-w-full">
           <VersionField
@@ -187,7 +187,7 @@ function Planning({ env, tab }: { env: string; tab: string }) {
         </div>
       )}
       <PlanningTabs tab={tab} history onChange={go} />
-    </div>
+    </>
   )
   // 有规划内容时这一行由工作区画，和刷新、重新部署排在一起
   const working = !history && (!!selected || !versions.isSuccess)
