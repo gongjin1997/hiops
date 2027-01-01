@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"hiops/internal/artifact"
-	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/foundation"
 	"hiops/internal/execution"
@@ -152,15 +151,29 @@ func (s *Service) handleStartFoundation(w http.ResponseWriter, r *http.Request) 
 	if !readBody(w, r, &in, false) {
 		return
 	}
-	a, err := foundation.Resolve(r.Context(), scope.db, scope.env, in)
+	ctx := r.Context()
+	if err := httpx.RequireProductionConfirm(ctx, scope.db, scope.env, in.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	tx := scope.begin(w, r, perm.PermDeployStackExecute, &in.ConfirmEnvironment)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	a, err := foundation.Resolve(ctx, tx, scope.env, in)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	s.createStack(w, r, scope, stackparams.CreateInput{
-		Name: a.Name, TemplateID: in.PlanID, TemplateVersion: a.Version, TemplateRevision: a.Revision,
-		Parameters: a.Parameters, ConfirmEnvironment: in.ConfirmEnvironment,
-	}, a)
+	plan, err := s.softwarePlan(ctx, tx, scope, in.PlanID, a)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	key := execution.DeploymentKey(scope.actor.ID, r.Header.Get(httpx.IdempotencyKeyHeader))
+	s.submitStack(w, r, scope, tx, plan, "deploy.stack.create", plan.templateBinding(), key)
+
 }
 
 type FoundationRemoval struct {

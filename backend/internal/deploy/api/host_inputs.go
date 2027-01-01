@@ -39,7 +39,7 @@ type stepContext struct {
 	definitions   map[string]contract.TemplateParam
 	values        map[string]string
 	component     bool
-	foundation    bool
+	softwareTx    *sql.Tx
 	installDir    string
 	run           bool
 }
@@ -186,7 +186,13 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		in.Params[k], concrete[k] = val, known
 	}
-	row, err := scriptread.ForTemplate(c.ctx, c.db, c.env, in.ID)
+	var row scriptread.Registration
+	var err error
+	if c.softwareTx != nil {
+		row, err = scriptread.ByID(c.ctx, c.softwareTx, c.env, in.ID)
+	} else {
+		row, err = scriptread.ForTemplate(c.ctx, c.db, c.env, in.ID)
+	}
 	if err != nil {
 		key := "scriptId"
 		if errors.Is(err, scriptread.ErrContentChanged) {
@@ -227,7 +233,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			e.config("params."+k, "不符合登记的格式")
 		}
 	}
-	if c.foundation {
+	if c.softwareTx != nil {
 		if pattern, declared := allowed["HIOPS_HOST"]; declared {
 			rule, err := agentproto.CompileScriptParamRule("HIOPS_HOST", pattern)
 			if err != nil || len(hosts) != 1 || !rule.MatchString(hosts[0]) {
@@ -259,7 +265,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		input["artifactDir"] = c.installDir
 	}
-	if c.foundation && e.st.Key == "check" {
+	if c.softwareTx != nil && e.st.Key == "check" {
 		input["action"] = "check"
 	}
 	return input, nil
@@ -403,11 +409,15 @@ func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, t
 }
 
 func (c stepContext) checkRepositoryFile(in fileInput) error {
-	tx, err := c.db.BeginTx(c.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return err
+	tx := c.softwareTx
+	var err error
+	if tx == nil {
+		tx, err = c.db.BeginTx(c.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
 	if err = repositoryAccess(c.ctx, tx, c.env, c.actor, false); err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -64,14 +65,14 @@ func (s *Service) handleStackParameterPreview(w http.ResponseWriter, r *http.Req
 	if !readBody(w, r, &req, false) || !req.Validate(w) {
 		return
 	}
-	if _, preview, ok := s.prepareStack(w, r, scope, req, true, "", nil); ok {
+	if _, preview, ok := s.prepareStack(w, r, scope, req, true, ""); ok {
 		httpx.WriteJSON(w, http.StatusOK, preview)
 	}
 }
 
 // Pin the template, the authorization decisions and all selected sources to
 // one snapshot. The locked admission repeats the checks before persistence.
-func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, sources bool, expected string, launch *foundation.Launch) (plan stackPlan, preview stackparams.StackParameterPreview, ok bool) {
+func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope envScope, req stackparams.StackParameterPreviewRequest, sources bool, expected string) (plan stackPlan, preview stackparams.StackParameterPreview, ok bool) {
 	ctx := r.Context()
 	tx, err := scope.snapshot(ctx)
 	if err != nil {
@@ -79,12 +80,7 @@ func (s *Service) prepareStack(w http.ResponseWriter, r *http.Request, scope env
 		return
 	}
 	defer tx.Rollback()
-	var revision string
-	if launch != nil {
-		revision = launch.Revision
-	}
-	plan, err = readStackPlan(ctx, tx, scope.env, req.TemplateID, req.TemplateVersion, revision, req.TemplateKind == stackparams.Group)
-	plan.launch = launch
+	plan, err = readStackPlan(ctx, tx, scope.env, req.TemplateID, req.TemplateVersion, "", req.TemplateKind == stackparams.Group)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -126,10 +122,10 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in, false) {
 		return
 	}
-	s.createStack(w, r, scope, in, nil)
+	s.createStack(w, r, scope, in)
 }
 
-func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envScope, in stackparams.CreateInput, launch *foundation.Launch) {
+func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envScope, in stackparams.CreateInput) {
 	req := in.Selection()
 	if in.WithSources() {
 		if !req.Validate(w) {
@@ -147,7 +143,7 @@ func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envS
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	plan, preview, ok := s.prepareStack(w, r, scope, req, in.WithSources(), in.ParameterSourceRevision, launch)
+	plan, preview, ok := s.prepareStack(w, r, scope, req, in.WithSources(), in.ParameterSourceRevision)
 	if !ok {
 		return
 	}
@@ -164,12 +160,8 @@ func (s *Service) createStack(w http.ResponseWriter, r *http.Request, scope envS
 		return
 	}
 	plan.confirm = in.ConfirmEnvironment
-	builder := stepContext{foundation: launch != nil, ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{}, configTargets: map[string]bool{},
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: plan.confirm, sealedParams: map[string]bool{}, configTargets: map[string]bool{},
 		definitions: indexParams(plan.params, nil), values: contract.ResolveStackParameters(&plan.fields, plan.params, in.Parameters)}
-	if launch != nil && launch.Installation != nil {
-		builder.installDir = launch.Installation.Dir
-		stageMedia(&plan.templates[0], launch.Installation)
-	}
 	err = plan.walk(func(t TemplateRecord, index int, prefix string, g *contract.StepGraph) (int, error) {
 		steps, err := s.deploymentSpecs(r, builder, &plan.fields, availability, t, index, prefix, g)
 		plan.steps = append(plan.steps, steps...)
@@ -205,7 +197,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	}
 	defer tx.Rollback()
 	st, action := plan.stack, "deploy.stack.create"
-	binding := map[string]any{"templateId": st.TemplateID, "templateVersion": st.TemplateVersion, "templateRevision": st.TemplateRevision}
+	binding := plan.templateBinding()
 	if plan.group != nil {
 		group, err := runGroupHeader(ctx, tx, scope.env, plan.group.ID, plan.group.Version)
 		if err != nil {
@@ -217,19 +209,12 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			return
 		}
 	}
-	// 软件方案在 Bind 中核对两份固定修订，不走普通模板的版本选择。
-	if plan.launch == nil && !s.templatesUnchanged(w, r, tx, scope.env, plan) {
+	if !s.templatesUnchanged(w, r, tx, scope.env, plan) {
 		return
 	}
 	if plan.group != nil {
 		action = "deploy.rungroup.execute"
 		binding = map[string]any{"runGroupId": st.RunGroupID, "runGroupVersion": st.RunGroupVersion, "members": st.Members}
-	}
-	if plan.launch != nil && plan.launch.Installation != nil {
-		if err := repositoryAccess(ctx, tx, scope.env, scope.actor.ID, false); err != nil {
-			repositoryStepError(w, err)
-			return
-		}
 	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
@@ -247,41 +232,16 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		return
 	}
 	key := execution.DeploymentKey(scope.actor.ID, r.Header.Get(httpx.IdempotencyKeyHeader))
-	inputs, err := json.Marshal(binding)
+	s.submitStack(w, r, scope, tx, plan, action, binding, key)
+}
+
+func (s *Service) submitStack(w http.ResponseWriter, r *http.Request, scope envScope, tx *sql.Tx, plan stackPlan, action string, binding map[string]any, key string) {
+	ctx := r.Context()
+	st, run, err := s.persistStack(ctx, tx, scope, plan, binding, key)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-		EnvID: scope.env, Kind: execution.KindTemplate, Name: st.Name, ServiceName: st.ServiceName, SourceRef: st.TemplateID + st.RunGroupID,
-		Actor: scope.actor.ID, ActorType: scope.actor.SubjectType, Inputs: inputs, DatabaseRevisions: plan.databases.Encode(), Steps: plan.steps, IdempotencyKey: key,
-	})
-	if err != nil {
-		if errors.Is(err, execution.ErrDeploymentAccepted) {
-			httpx.Fail(w, http.StatusConflict, execution.ErrDeploymentAccepted.Error())
-			return
-		}
-		log.Printf("request failed id=%s: deploy stack admit run (type=%T)", requestID(w, r), err)
-		httpx.Fail(w, 409, "部署执行未受理，请核对依赖、执行状态与重复请求")
-		return
-	}
-	st.ID, st.ExecutionRunID, st.CreatedBy = store.UID(), run.ID, scope.actor.ID
-	if err := insertStack(ctx, tx, scope.env, &st); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if plan.launch != nil {
-		if err := plan.launch.Bind(ctx, tx, scope.env, st.ID, st.TemplateRevision, st.Parameters); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		binding["instanceId"] = plan.launch.ID
-		if plan.launch.Installation != nil {
-			binding["mediaId"] = plan.launch.Installation.ID
-		}
-		st.FoundationState = "current"
-	}
-	binding["executionRunId"] = run.ID
 	if !scope.commit(w, r, tx, action, st.ID, binding) {
 		return
 	}
@@ -294,6 +254,44 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	}
 	s.attachRun(&st, run)
 	httpx.WriteJSON(w, 202, st)
+}
+
+// HTTP requests and workflow steps persist the same run and deployment.
+// The caller owns the transaction and must not signal an Agent before commit.
+func (s *Service) persistStack(ctx context.Context, tx *sql.Tx, scope envScope, plan stackPlan, binding map[string]any, key string) (StackRecord, execution.Run, error) {
+	st := plan.stack
+	var run execution.Run
+	inputs, err := json.Marshal(binding)
+	if err != nil {
+		return st, run, err
+	}
+	run, err = s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
+		EnvID: scope.env, Kind: execution.KindTemplate, Name: st.Name, ServiceName: st.ServiceName, SourceRef: st.TemplateID + st.RunGroupID,
+		Actor: scope.actor.ID, ActorType: scope.actor.SubjectType, Inputs: inputs, DatabaseRevisions: plan.databases.Encode(), Steps: plan.steps, IdempotencyKey: key,
+	})
+	if errors.Is(err, execution.ErrDeploymentAccepted) {
+		return st, run, httpx.ReleaseConflict(execution.ErrDeploymentAccepted.Error())
+	}
+	if err != nil {
+		log.Printf("deploy stack admit run (type=%T)", err)
+		return st, run, httpx.ReleaseConflict("部署执行未受理，请核对依赖、执行状态与重复请求")
+	}
+	st.ID, st.ExecutionRunID, st.CreatedBy = store.UID(), run.ID, scope.actor.ID
+	if err := insertStack(ctx, tx, scope.env, &st); err != nil {
+		return st, run, err
+	}
+	if plan.launch != nil {
+		if err := plan.launch.Bind(ctx, tx, scope.env, st.ID, st.TemplateRevision, st.Parameters); err != nil {
+			return st, run, err
+		}
+		binding["instanceId"] = plan.launch.ID
+		if plan.launch.Installation != nil {
+			binding["mediaId"] = plan.launch.Installation.ID
+		}
+		st.FoundationState = "current"
+	}
+	binding["executionRunId"] = run.ID
+	return st, run, nil
 }
 
 // Recheck current and pinned versions together while holding the model lock.

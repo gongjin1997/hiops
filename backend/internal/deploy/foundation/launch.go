@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -55,7 +56,7 @@ func prior(ctx context.Context, q rowReader, env, plan, stack string, lock bool)
 	return
 }
 
-func Resolve(ctx context.Context, db *sql.DB, env string, in FoundationStart) (*Launch, error) {
+func Resolve(ctx context.Context, db registry, env string, in FoundationStart) (*Launch, error) {
 	p, err := Plan(ctx, db, env, in.PlanID)
 	if err != nil {
 		return nil, err
@@ -131,9 +132,9 @@ func (a *Launch) set(key, value string) {
 
 func (a *Launch) checkedNode(ctx context.Context, tx *sql.Tx, env string, p FoundationPlan) (string, error) {
 	var node string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL FOR SHARE`, env, a.host).Scan(&node)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-`+agentproto.OnlineWindowSQL+` FOR SHARE`, env, a.host).Scan(&node)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ops.BasicInvalid("请选择已接入的可用执行节点")
+		return "", ops.BasicInvalid("请选择已接入且在线的可用执行节点")
 	}
 	if err != nil {
 		return "", err
@@ -199,7 +200,7 @@ func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision stri
  (environment_id,id,name,template_id,node_id,endpoint,source,origin_stack_id,stack_id,media_id,install_platform) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,nullif($9,''),nullif($10,'')::jsonb) ON CONFLICT DO NOTHING`,
 		env, a.ID, a.Name, p.ID, node, key, a.source, stack, mediaID, platform)
 	if err = store.RequireOne(result, err); errors.Is(err, store.ErrWriteCount) {
-		return httpx.ReleaseConflict("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
+		return duplicateInstance()
 	}
 	return err
 }
@@ -217,7 +218,6 @@ func connection(p FoundationPlan, node string, params map[string]string) (string
 		}
 	}
 	return endpoint(p.LocalOnly, node, values), nil
-
 }
 
 // 目录只在执行节点上有意义。取首次登记的输入，复检不会把安装专用字段清掉。
@@ -225,16 +225,23 @@ func unclaimed(ctx context.Context, tx *sql.Tx, env, name, endpoint, node, dir s
 	if dir != "" && (!path.IsAbs(dir) || dir == "/" || path.Clean(dir) != dir) {
 		return ops.BasicInvalid("实例目录请用完整的绝对路径，去掉多余的斜杠和相对路径")
 	}
-	var clash bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
- SELECT 1 FROM deploy_foundation_instances a
+	var same bool
+	err := tx.QueryRowContext(ctx, `SELECT a.name=$2 OR a.endpoint=$3 FROM deploy_foundation_instances a
  JOIN deploy_stacks s ON s.environment_id=a.environment_id AND s.id=a.origin_stack_id
  WHERE a.environment_id=$1 AND a.archived_at IS NULL AND
- (a.name=$2 OR a.endpoint=$3 OR (a.node_id=$4 AND $5<>'' AND s.parameters->>'SERVICE_DIR'=$5)))`, env, name, endpoint, node, dir).Scan(&clash); err != nil {
+ (a.name=$2 OR a.endpoint=$3 OR (a.node_id=$4 AND $5<>'' AND s.parameters->>'SERVICE_DIR'=$5))
+ ORDER BY 1 DESC LIMIT 1`, env, name, endpoint, node, dir).Scan(&same)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if clash {
-		return httpx.ReleaseConflict("实例名称、连接目标或实例目录已登记，请核对后复用原实例")
+	if same {
+		return duplicateInstance()
 	}
-	return nil
+	return httpx.ReleaseConflict("本机已有其他实例使用这个目录，请核对原实例或选择空目录")
+}
+func duplicateInstance() error {
+	return httpx.ReleaseConflict("实例名称或连接目标已登记，请复用原实例，或先核对原记录")
 }
