@@ -36,7 +36,7 @@ func StageDispatch(t testing.TB, db *sql.DB, env, actor, body string) string {
 func SeedArtifact(t testing.TB, db *sql.DB, a Artifact) string {
 	t.Helper()
 	ctx := t.Context()
-	o := artifact.Owner{Env: a.Env, Actor: cmp.Or(a.CreatedBy, "admin"), Purpose: "software"}
+	o := artifact.Owner{Env: a.Env, Actor: cmp.Or(a.CreatedBy, "admin"), Purpose: artifact.Software}
 	file, err := (artifact.Store{DB: db}).Stage(ctx, o, bytes.NewReader(a.Content))
 	if err != nil {
 		t.Fatal(err)

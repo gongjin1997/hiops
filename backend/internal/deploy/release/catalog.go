@@ -374,7 +374,7 @@ type ReleaseRegistration struct {
 func (s *Service) storage() artifact.Store { return artifact.Store{DB: s.DB, Key: s.CredentialKey} }
 func (s *Service) uploadOwner(w http.ResponseWriter, r *http.Request) (artifact.Owner, bool) {
 	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
-	return artifact.Owner{Env: r.PathValue("environment"), Actor: actor.ID, Purpose: "software"}, ok
+	return artifact.Owner{Env: r.PathValue("environment"), Actor: actor.ID, Purpose: artifact.Software}, ok
 }
 
 func (s *Service) catalogRegisterArtifact(w http.ResponseWriter, r *http.Request) {

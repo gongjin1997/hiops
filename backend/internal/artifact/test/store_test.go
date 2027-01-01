@@ -24,7 +24,7 @@ import (
 	"hiops/internal/testkit"
 )
 
-var owner = artifact.Owner{Env: "main", Actor: "u", Purpose: "catalog"}
+var owner = artifact.Owner{Env: "main", Actor: "u", Purpose: artifact.Software}
 
 func bucket(t *testing.T, db *sql.DB) artifact.Store {
 	t.Helper()

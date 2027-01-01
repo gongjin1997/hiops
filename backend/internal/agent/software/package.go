@@ -101,11 +101,16 @@ func SoftwareExecutablePaths(format string) []string {
 
 func decodeElasticPackage(path string) (agentproto.SoftwareManifest, error) {
 	var result agentproto.SoftwareManifest
-	raw, err := transport.ReadManagedFile(path, 4096)
+	file, err := transport.OpenPayload(path)
 	if err != nil {
 		return result, errSoftwareInput
 	}
-	manifest, err := agentproto.ParseSoftwareManifest(raw)
+	defer file.Close()
+	var probe agentproto.SoftwareProbe
+	if _, err := io.Copy(&probe, file); err != nil {
+		return result, errSoftwareInput
+	}
+	manifest, err := probe.Parse()
 	if err != nil {
 		return result, errSoftwareInput
 	}

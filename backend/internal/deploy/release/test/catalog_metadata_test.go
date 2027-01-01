@@ -32,7 +32,7 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{"kind":"elasticsearch","version":"8.7.1","sha512":"` + strings.Repeat("a", 128) + `"}`
-	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "text": "unrecognized"} {
+	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4<<20), "text": "unrecognized"} {
 		testkit.SeedArtifact(t, env, testkit.Artifact{ID: version, Env: "main", Name: "fixture", Version: version, Filename: "misleading.tar.gz", Content: []byte(raw)})
 	}
 	req := httptest.NewRequest("GET", "/api/v1/environments/main/artifacts", nil)
@@ -46,7 +46,7 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		t.Fatal("artifact list", w.Code)
 	}
 	for _, v := range list.Items {
-		if v.PackageFormat != map[string]string{"elf": "executable", "manifest": "elasticsearch-tar"}[v.Version] {
+		if v.PackageFormat != map[string]string{"elf": "executable", "manifest": "elasticsearch-tar", "large": "elasticsearch-tar"}[v.Version] {
 			t.Fatal("incorrect format", v.Version)
 		}
 		if v.CreatedBy != "admin" || v.CreatedAt == "" {

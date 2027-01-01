@@ -131,6 +131,9 @@ func TestSoftwarePackageElasticTarSecureExtraction(t *testing.T) {
 				t.Fatal(err)
 			}
 			manifest, _ := json.Marshal(agentproto.SoftwareManifest{Kind: "elasticsearch", Version: "8.17.0", SHA512: hexDigest})
+			if test.name == "valid" {
+				manifest = append(manifest, bytes.Repeat([]byte("\r\n\t "), 1<<20)...)
+			}
 			if err := os.WriteFile(filepath.Join(stage, "payload"), manifest, 0600); err != nil {
 				t.Fatal(err)
 			}

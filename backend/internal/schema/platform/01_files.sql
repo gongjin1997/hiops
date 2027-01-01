@@ -28,6 +28,8 @@ CREATE TABLE artifact_files (
  sha512 text CHECK (sha512 ~ '^[0-9a-f]{128}$'),
  state256 bytea,
  state512 bytea,
+ manifest_probe bytea,
+ CHECK (manifest_probe IS NULL OR (purpose='software' AND sealed_at IS NULL)),
  package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar')),
  archive_sha512 text NOT NULL DEFAULT '' CHECK (archive_sha512 = '' OR archive_sha512 ~ '^[0-9a-f]{128}$'),
  modified_at timestamptz NOT NULL DEFAULT now(),

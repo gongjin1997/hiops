@@ -131,15 +131,6 @@ func (u *Upload) advance(data []byte, last bool) error {
 		return ErrIntegrity
 	}
 	u.state512, u.SHA512, err = advance(sha512.New(), u.state512, data, last)
-	if u.Size == 0 {
-		if bytes.HasPrefix(data, []byte("\x7fELF")) {
-			u.Format = "executable"
-		} else if len(data) <= agentproto.MaxSoftwareManifest {
-			if m, e := agentproto.ParseSoftwareManifest(data); e == nil {
-				u.Format, u.ArchiveSHA512 = "elasticsearch-tar", m.SHA512
-			}
-		}
-	}
 	u.advanceText(data, last)
 	u.Size += int64(len(data))
 	return err
@@ -183,6 +174,26 @@ func (u *Upload) advanceText(data []byte, last bool) {
 	}
 }
 
+func (u *Upload) identifyPackage(offset int64, data []byte, last bool) {
+	if offset == 0 && bytes.HasPrefix(data, []byte("\x7fELF")) {
+		u.Format = "executable"
+		return
+	}
+	probe := agentproto.SoftwareProbe(u.probe)
+	u.probe = nil
+	if !u.UTF8Text || (offset != 0 && len(probe) == 0) {
+		return
+	}
+	if _, err := probe.Write(data); err != nil {
+		return
+	}
+	if !last {
+		u.probe = probe
+	} else if m, err := probe.Parse(); err == nil {
+		u.Format, u.ArchiveSHA512 = "elasticsearch-tar", m.SHA512
+	}
+}
+
 func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, digest string, last bool) (Upload, error) {
 	offset := u.Size
 	cipher, err := unwrap(s.Key, o.Env, u.ID, u.wrappedKey)
@@ -191,6 +202,9 @@ func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, 
 	}
 	if err := u.advancePrivate(cipher, data, last); err != nil {
 		return Upload{}, err
+	}
+	if o.Purpose == Software {
+		u.identifyPackage(offset, data, last)
 	}
 	var version string
 	stored := digest
@@ -213,8 +227,8 @@ func (s Store) appendBlock(ctx context.Context, o Owner, u Upload, data []byte, 
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE artifact_files SET size_bytes=$2,sha256=nullif($3,''),sha512=nullif($4,''),
  state256=$5,state512=$6,package_format=$7,archive_sha512=$8,modified_at=now(),sealed_at=CASE WHEN $9 THEN now() END,
- text_utf8=$11,text_tail=nullif($12::bytea,''::bytea),text_nonblank=$13
- WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, u.UTF8Text, u.tail, u.Nonblank)
+ text_utf8=$11,text_tail=nullif($12::bytea,''::bytea),text_nonblank=$13,manifest_probe=nullif($14::bytea,''::bytea)
+ WHERE id=$1 AND size_bytes=$10 AND sealed_at IS NULL`, u.ID, u.Size, u.SHA256, u.SHA512, u.state256, u.state512, u.Format, u.ArchiveSHA512, last, offset, u.UTF8Text, u.tail, u.Nonblank, u.probe)
 	if err != nil {
 		return Upload{}, err
 	}

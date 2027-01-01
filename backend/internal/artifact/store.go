@@ -18,6 +18,8 @@ import (
 // BlockBytes is the wire and storage granularity. There is no part count limit.
 const BlockBytes = 4 << 20
 
+const Software = "software"
+
 var (
 	ErrInvalid    = errors.New("制品长度或 SHA-256 无效")
 	ErrConflict   = errors.New("制品块与已接收内容或下一写入位置不一致，请续传")
@@ -46,20 +48,20 @@ type File struct {
 
 type Upload struct {
 	File
-	Expected             int64
-	target, expectedHash string
-	state256, state512   []byte
-	tail, wrappedKey     []byte
+	Expected                int64
+	target, expectedHash    string
+	state256, state512      []byte
+	tail, wrappedKey, probe []byte
 }
 
 func (u Upload) Ready() bool { return u.SHA256 != "" }
 
 const uploadColumns = `id,size_bytes,coalesce(sha256,''),coalesce(sha512,''),package_format,archive_sha512,
- coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_nonblank,text_tail,wrapped_key`
+ coalesce(expected_size,-1),target,coalesce(expected_sha256,''),state256,state512,text_utf8,text_nonblank,text_tail,wrapped_key,manifest_probe`
 
 func scan(row *sql.Row) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.Nonblank, &u.tail, &u.wrappedKey)
+	err := row.Scan(&u.ID, &u.Size, &u.SHA256, &u.SHA512, &u.Format, &u.ArchiveSHA512, &u.Expected, &u.target, &u.expectedHash, &u.state256, &u.state512, &u.UTF8Text, &u.Nonblank, &u.tail, &u.wrappedKey, &u.probe)
 	return u, err
 }
 
