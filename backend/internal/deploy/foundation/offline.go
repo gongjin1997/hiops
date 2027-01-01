@@ -10,7 +10,7 @@ import (
 	"hiops/internal/ops"
 )
 
-//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py redis/LICENSE redis/redis.conf
+//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py redis/LICENSE redis/redis.conf
 var programs embed.FS
 
 func script(path string) string {
@@ -73,11 +73,21 @@ func rabbitPreset() preset {
 		fields:  map[string]string{"RABBITMQ_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,63}`}, defaults: map[string]string{"RABBITMQ_USER": "hiops"}})
 }
 
+func mysqlPreset() preset {
+	return offlinePreset(localService{code: "mysql-local-8.4", key: "mysql84", name: "MySQL 单机", version: "8.4.13",
+		description: "新装使用 MySQL 8.4.13 离线包，本机生成独立管理账号与口令。接入已有 MySQL 8.4 主实例时准备 mysql 客户端和该账号的连接配置。只读检查版本和主库状态。",
+		engine:      "mysql", prefix: "MYSQL", port: "3306", client: script("mysql/client.py"), install: script("mysql/install.py"), check: script("mysql/check.py"),
+		fields: map[string]string{"MYSQL_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,31}`}, defaults: map[string]string{"MYSQL_USER": "hiops"}})
+}
+
 func describePreset(p *contract.TemplateParam) {
 	switch {
 	case p.Key == "SERVICE_DIR":
 		p.Label = "实例目录"
 		p.Description = "新装时填尚不存在的绝对路径，留空使用执行账号家目录下的独立目录。接入外部安装的服务请留空。"
+	case p.Key == "MYSQL_USER":
+		p.Label = "数据库账号"
+		p.Description = "新装时创建管理员。接入已有服务时填写检查账号，口令保留在节点。"
 	case p.Key == "PG_USER":
 		p.Label = "数据库账号"
 		p.Description = "新装时创建管理员。接入时使用有权连接 postgres 库的账号，不在此处填写口令。"

@@ -224,3 +224,57 @@ func TestFoundationRabbitMQBinaryPostgres(t *testing.T) {
 		return func() { probe(action); action = "receive" }
 	})
 }
+
+func TestFoundationMySQLBinaryPostgres(t *testing.T) {
+	testBinary(t, "mysql-local-8.4", "mysql84", "MYSQL", func(f binaryFixture) func() {
+		return sqlRoundTrip(f, "mysql", "mysqladmin", "mysqld")
+	})
+}
+
+func sqlRoundTrip(f binaryFixture, client, admin, server string) func() {
+	t := f.t
+	t.Helper()
+	config := "--defaults-file=" + filepath.Join(f.dir, "client.cnf")
+	serverConfig := "--defaults-file=" + filepath.Join(f.dir, "server.cnf")
+	pid := filepath.Join(f.dir, "server.pid")
+	stop := func() {
+		t.Helper()
+		if _, err := os.Stat(pid); os.IsNotExist(err) {
+			return
+		}
+		if err := f.command(admin, config, "shutdown").Run(); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if _, err := os.Stat(pid); os.IsNotExist(err) {
+				return
+			}
+		}
+		t.Fatal("pending database shutdown")
+	}
+	sql := func(query string) string {
+		t.Helper()
+		out, err := f.command(client, config, "--batch", "--skip-column-names", "--execute="+query).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	t.Cleanup(stop)
+	f.start()
+	for _, name := range []string{"init.sql", "init.log"} {
+		if _, err := os.Stat(filepath.Join(f.dir, name)); !os.IsNotExist(err) {
+			t.Fatal("retained bootstrap secret")
+		}
+	}
+	sql("CREATE DATABASE test_hiops; CREATE TABLE test_hiops.probe(v int); INSERT INTO test_hiops.probe VALUES (42)")
+	stop()
+	if err := f.command(server, serverConfig, "--daemonize").Run(); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if sql("SELECT v FROM test_hiops.probe") != "42" {
+			t.Fatal("restart lost database contents")
+		}
+	}
+}

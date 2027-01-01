@@ -64,6 +64,16 @@ def available(port):
         sys.exit("服务端口已占用。如服务已存在，请选择接入已有")
 
 
+def running_process(pidfile, binary):
+    if not pidfile.is_file() or pidfile.is_symlink():
+        return False
+    try:
+        pid = str(int(pidfile.read_text().strip()))
+        return Path("/proc", pid, "exe").resolve(strict=True) == binary
+    except FileNotFoundError:
+        return False
+
+
 def program(folder, name):
     matches = [p for p in folder.rglob(name) if p.is_file() and os.access(p, os.X_OK)]
     require(len(matches) == 1, "离线包须包含唯一可执行程序 " + name)

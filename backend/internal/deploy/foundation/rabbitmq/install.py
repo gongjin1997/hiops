@@ -67,14 +67,7 @@ def start(runtime):
         owned(runtime / file)
     env = json.loads((runtime / "launch.json").read_text("utf-8"))["environment"]
     process = None
-    pid = runtime / "rabbit.pid"
-    running = False
-    if pid.is_file() and not pid.is_symlink():
-        try:
-            running = Path("/proc", str(int(pid.read_text())), "exe").resolve(strict=True) == Path(env["BINDIR"], "beam.smp")
-        except FileNotFoundError:
-            pass
-    if not running:
+    if not running_process(runtime / "rabbit.pid", Path(env["BINDIR"], "beam.smp")):
         for port in (PORT, int(env["ERL_EPMD_PORT"]), int(env["RABBITMQ_DIST_PORT"])):
             available(port)
         with (runtime / "log/startup.log").open("ab") as log:
