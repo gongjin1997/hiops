@@ -2,6 +2,7 @@ package foundation
 
 import (
 	"embed"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -73,11 +74,15 @@ func rabbitPreset() preset {
 		fields:  map[string]string{"RABBITMQ_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,63}`}, defaults: map[string]string{"RABBITMQ_USER": "hiops"}})
 }
 
-func mysqlPreset() preset {
-	return offlinePreset(localService{code: "mysql-local-8.4", key: "mysql84", name: "MySQL 单机", version: "8.4.13",
-		description: "新装使用 MySQL 8.4.13 离线包，本机生成独立管理账号与口令。接入已有 MySQL 8.4 主实例时准备 mysql 客户端和该账号的连接配置。只读检查版本和主库状态。",
-		engine:      "mysql", prefix: "MYSQL", port: "3306", client: script("mysql/client.py"), install: script("mysql/install.py"), check: script("mysql/check.py"),
-		fields: map[string]string{"MYSQL_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,31}`}, defaults: map[string]string{"MYSQL_USER": "hiops"}})
+func sqlPreset(name, version, key string) preset {
+	engine, prefix := strings.ToLower(name), strings.ToUpper(name)
+	series := version[:strings.LastIndexByte(version, '.')]
+	description := fmt.Sprintf("新装使用 %s %s 离线包。本机生成管理账号与口令。接入已有 %s %s 主实例时准备 %s 客户端和本地连接配置。只读检查版本和主库状态。", name, version, name, series, engine)
+	return offlinePreset(localService{
+		code: engine + "-local-" + series, key: key, name: name + " 单机", version: version, description: description,
+		engine: engine, prefix: prefix, port: "3306",
+		client: script("mysql/client.py"), install: script("mysql/install.py"), check: script("mysql/check.py"),
+		fields: map[string]string{prefix + "_USER": `[a-zA-Z_][a-zA-Z0-9_.-]{0,31}`}, defaults: map[string]string{prefix + "_USER": "hiops"}})
 }
 
 func describePreset(p *contract.TemplateParam) {
@@ -85,7 +90,7 @@ func describePreset(p *contract.TemplateParam) {
 	case p.Key == "SERVICE_DIR":
 		p.Label = "实例目录"
 		p.Description = "新装时填尚不存在的绝对路径，留空使用执行账号家目录下的独立目录。接入外部安装的服务请留空。"
-	case p.Key == "MYSQL_USER":
+	case p.Key == "MYSQL_USER" || p.Key == "MARIADB_USER":
 		p.Label = "数据库账号"
 		p.Description = "新装时创建管理员。接入已有服务时填写检查账号，口令保留在节点。"
 	case p.Key == "PG_USER":

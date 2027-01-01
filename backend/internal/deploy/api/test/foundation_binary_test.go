@@ -231,6 +231,12 @@ func TestFoundationMySQLBinaryPostgres(t *testing.T) {
 	})
 }
 
+func TestFoundationMariaDBBinaryPostgres(t *testing.T) {
+	testBinary(t, "mariadb-local-11.8", "maria118", "MARIADB", func(f binaryFixture) func() {
+		return sqlRoundTrip(f, "mariadb", "mariadb-admin", "mariadbd")
+	})
+}
+
 func sqlRoundTrip(f binaryFixture, client, admin, server string) func() {
 	t := f.t
 	t.Helper()
@@ -269,8 +275,32 @@ func sqlRoundTrip(f binaryFixture, client, admin, server string) func() {
 	}
 	sql("CREATE DATABASE test_hiops; CREATE TABLE test_hiops.probe(v int); INSERT INTO test_hiops.probe VALUES (42)")
 	stop()
-	if err := f.command(server, serverConfig, "--daemonize").Run(); err != nil {
+	cmd := f.command(server, serverConfig)
+	if _, err := os.Stat(cmd.Path); os.IsNotExist(err) {
+		cmd.Path = filepath.Join(filepath.Dir(cmd.Path), "..", "sbin", server)
+	}
+	cmd.Dir = f.dir
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		defer func() {
+			if cmd.ProcessState == nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		}()
+		stop()
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	deadline := time.Now().Add(time.Minute)
+	for f.command(admin, config, "--connect-timeout=2", "ping").Run() != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("database did not start")
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
 	return func() {
 		if sql("SELECT v FROM test_hiops.probe") != "42" {

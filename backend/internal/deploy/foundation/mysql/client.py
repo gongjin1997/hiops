@@ -1,6 +1,8 @@
-USER = os.environ["MYSQL_USER"]
-CLIENT = "mysql"
-SERVER = "mysqld"
+MARIA = ENGINE == "mariadb"
+USER = os.environ[ENGINE.upper() + "_USER"]
+CLIENT = "mariadb" if MARIA else "mysql"
+ADMIN = "mariadb-admin" if MARIA else "mysqladmin"
+SERVER = "mariadbd" if MARIA else "mysqld"
 
 
 def sql_env(runtime):
@@ -21,7 +23,7 @@ def sql_ready(runtime):
                     "登录或只读查询失败，请检查服务端口、本机账号及客户端配置", sql_env(runtime))
     row = result.stdout.decode("utf-8", "replace").strip().split("\t")
     require(len(row) == 4 and row[0] == "1" and row[2] == "0", "需要可写的数据库主实例")
-    require("MariaDB" not in row[1] and row[1].split(".")[:2] == VERSION.split(".")[:2],
+    require(("MariaDB" in row[1]) == MARIA and row[1].split(".")[:2] == VERSION.split(".")[:2],
             "实际数据库类型或主版本与方案不符")
     if runtime is not None:
         require(Path(row[3]).resolve() == runtime / "data", "实际数据库与实例目录不符")

@@ -35,7 +35,7 @@ func presets() []preset {
 			ParamRules: map[string]string{"REDIS_HOST": `127\.0\.0\.1`, "REDIS_PORT": servicePort}},
 		sources:  map[string]string{"hiops.redis74.install": strings.NewReplacer("@REDIS_LICENSE@", script("redis/LICENSE"), "@REDIS_CONFIG@", strings.TrimSpace(script("redis/redis.conf"))).Replace(script("redis/install.py")), "hiops.redis74.check": script("redis/probe.py") + "\n" + script("redis/check.py")},
 		defaults: map[string]string{"REDIS_PORT": "6379", "REDIS_HOST": "127.0.0.1"},
-	}, postgresPreset(), redisBinaryPreset(), rabbitPreset(), mysqlPreset()}
+	}, postgresPreset(), redisBinaryPreset(), rabbitPreset(), sqlPreset("MySQL", "8.4.13", "mysql84"), sqlPreset("MariaDB", "11.8.9", "maria118")}
 }
 
 func Presets() []FoundationPreset {
