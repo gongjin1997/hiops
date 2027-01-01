@@ -138,7 +138,7 @@ it('按产品查到采用参数的实例，详情列出产品、服务和仍保�
       { ...instance, uses: [{ product: 'orders', service: 'order-api', keys: ['REDIS_PORT'] }] },
     ],
   })
-  fireEvent.click(await screen.findByRole('tab', { name: /已登记实例/ }))
+  fireEvent.click(await screen.findByRole('radio', { name: '已登记实例' }))
   const input = await screen.findByRole('searchbox')
   fireEvent.change(input, { target: { value: 'orders' } })
   await click('查询')
@@ -152,7 +152,7 @@ it('按产品查到采用参数的实例，详情列出产品、服务和仍保�
   expect(env.writes()).toEqual([])
 })
 
-it('已有服务只传检查参数，维护主机仍可选，端口校验后可查记录和复核', async () => {
+it('已有服务只传检查参数，维护主机仍可选，端口校验后可查记录和重新检查', async () => {
   const env = mount()
   await click(T.existing)
   expect(screen.queryByLabelText('INSTALL_DIR')).toBeNull()
@@ -180,9 +180,10 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
   expect(screen.getByRole('link', { name: T.record }).getAttribute('href')).toBe(
     '/console/env/lab/apps/records/stacks/s1',
   )
-  await click(T.recheckShort)
-  expect(within(await screen.findByRole('dialog')).queryByRole('textbox')).toBeNull()
   await click(T.recheck)
+  const again = within(await screen.findByRole('dialog'))
+  expect(again.queryByRole('textbox')).toBeNull()
+  fireEvent.click(again.getByRole('button', { name: T.recheck }))
   await waitFor(() =>
     expect(env.writes()[1]?.body).toEqual({
       action: 'recheck',
@@ -190,6 +191,25 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
       previousStackId: 's1',
     }),
   )
+})
+
+it.each([true, false])('启用内置软件后接着选主机安装，没有执行权限时只启用 %s', async (execute) => {
+  const env = mount({
+    plans: [],
+    perms: execute ? access : access.filter((p) => p !== 'deploy.stack:execute'),
+  })
+  env.answer('POST /deploy/foundations', plan)
+  env.answer('/ops/accounts/candidates', list([{ id: 'agent', name: '安装账号' }]))
+  await click(T.setup)
+  const dialog = within(await screen.findByRole('dialog'))
+  const submit = dialog.getByRole('button', { name: execute ? T.setupNext : T.setup })
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: T.account }))
+  fireEvent.click(await findOption('安装账号 (agent)'))
+  fireEvent.click(submit)
+  await waitFor(() => expect(env.writes()).toHaveLength(1))
+  if (execute) expect(await screen.findByRole('combobox', { name: T.host })).toBeTruthy()
+  else await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(env.writes()).toHaveLength(1)
 })
 
 it('生产安装必须核对本环境名称', async () => {

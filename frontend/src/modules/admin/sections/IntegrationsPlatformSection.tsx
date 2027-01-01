@@ -28,6 +28,7 @@ import {
   PasswordInput,
   RowActions,
   SectionTitle,
+  Segmented,
   Select,
   SettingsForm,
   Status,
@@ -271,15 +272,31 @@ export function IntegrationsSSOSection() {
   const sso = useSSOProviders(canRead)
   const oidc = sso.data?.items.find((x) => x.kind === 'oidc')
   const ldap = sso.data?.items.find((x) => x.kind === 'ldap')
+  const [picked, setPicked] = useState<'oidc' | 'ldap'>()
+  const shown = picked ?? (ldap?.enabled ? 'ldap' : 'oidc')
 
   return (
     <div className={s.section}>
       <SectionTitle hint={I.sso.desc} topic="auth">
         {I.sso.title}
       </SectionTitle>
-      <OIDCForm item={oidc} canWrite={canWrite} />
-      <div className="mx-0 my-2 h-px bg-border" />
-      <LDAPForm item={ldap} canWrite={canWrite} />
+      <Segmented
+        aria-label={I.sso.title}
+        className="self-start"
+        value={shown}
+        onChange={setPicked}
+        options={[
+          { value: 'oidc', label: oidc?.enabled ? I.sso.inUse('OIDC') : 'OIDC' },
+          { value: 'ldap', label: ldap?.enabled ? I.sso.inUse('LDAP') : 'LDAP' },
+        ]}
+      />
+      {/* 两份表单都留着，切过去再切回来，没保存的内容还在 */}
+      <div hidden={shown !== 'oidc'}>
+        <OIDCForm item={oidc} canWrite={canWrite} />
+      </div>
+      <div hidden={shown !== 'ldap'}>
+        <LDAPForm item={ldap} canWrite={canWrite} />
+      </div>
     </div>
   )
 }
@@ -346,60 +363,57 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   )
 
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>{I.sso.oidc}</SectionTitle>
-      <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
-          <Switch />
-        </Form.Item>
-        <Form.Item name="name" label={I.sso.name}>
-          <Input maxLength={64} />
-        </Form.Item>
-        <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
-          <Switch />
-        </Form.Item>
-        <Form.Item name="issuer" label={I.sso.issuer} rules={requiredWhen(enabled, I.sso.issuer)}>
-          <Input />
-        </Form.Item>
-        <Form.Item
-          name="clientId"
-          label={I.sso.clientId}
-          rules={requiredWhen(enabled, I.sso.clientId)}
-        >
-          <Input />
-        </Form.Item>
-        <Form.Item name="redirectUri" label={I.sso.redirectUri}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="idTokenSigningAlg" label={I.sso.signingAlg}>
-          <Select options={['RS256', 'ES256', 'HS256'].map((value) => ({ value, label: value }))} />
-        </Form.Item>
-        <Form.Item name="authorizationEndpoint" label={I.sso.authEndpoint}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="tokenEndpoint" label={I.sso.tokenEndpoint}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="jwksUri" label={I.sso.jwksUri}>
-          <Input />
-        </Form.Item>
-        <Form.Item
-          name="secret"
-          label={I.sso.clientSecret}
-          extra={item?.hasSecret ? C.secretHint : undefined}
-        >
-          <PasswordInput autoComplete="new-password" />
-        </Form.Item>
-        {canWrite && (
-          <FormActions>
-            <Button type="submit" loading={save.isPending}>
-              {C.save}
-            </Button>
-          </FormActions>
-        )}
-      </SettingsForm>
-    </div>
+    <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+      <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="name" label={I.sso.name}>
+        <Input maxLength={64} />
+      </Form.Item>
+      <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="issuer" label={I.sso.issuer} rules={requiredWhen(enabled, I.sso.issuer)}>
+        <Input />
+      </Form.Item>
+      <Form.Item
+        name="clientId"
+        label={I.sso.clientId}
+        rules={requiredWhen(enabled, I.sso.clientId)}
+      >
+        <Input />
+      </Form.Item>
+      <Form.Item name="redirectUri" label={I.sso.redirectUri}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="idTokenSigningAlg" label={I.sso.signingAlg}>
+        <Select options={['RS256', 'ES256', 'HS256'].map((value) => ({ value, label: value }))} />
+      </Form.Item>
+      <Form.Item name="authorizationEndpoint" label={I.sso.authEndpoint}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="tokenEndpoint" label={I.sso.tokenEndpoint}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="jwksUri" label={I.sso.jwksUri}>
+        <Input />
+      </Form.Item>
+      <Form.Item
+        name="secret"
+        label={I.sso.clientSecret}
+        extra={item?.hasSecret ? C.secretHint : undefined}
+      >
+        <PasswordInput autoComplete="new-password" />
+      </Form.Item>
+      {canWrite && (
+        <FormActions>
+          <Button type="submit" loading={save.isPending}>
+            {C.save}
+          </Button>
+        </FormActions>
+      )}
+    </SettingsForm>
   )
 }
 
@@ -459,49 +473,46 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   )
 
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>{I.sso.ldap}</SectionTitle>
-      <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
-          <Switch />
-        </Form.Item>
-        <Form.Item name="name" label={I.sso.name}>
-          <Input maxLength={64} />
-        </Form.Item>
-        <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
-          <Switch />
-        </Form.Item>
-        <Form.Item name="url" label={I.sso.ldapUrl} rules={requiredWhen(enabled, I.sso.ldapUrl)}>
-          <Input placeholder={I.sso.ldapUrlPlaceholder} />
-        </Form.Item>
-        <Form.Item name="baseDn" label={I.sso.baseDn} rules={requiredWhen(enabled, I.sso.baseDn)}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="userDnTemplate" label={I.sso.userDnTemplate}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="bindDn" label={I.sso.bindDn}>
-          <Input />
-        </Form.Item>
-        <Form.Item
-          name="secret"
-          label={I.sso.bindPassword}
-          extra={item?.hasSecret ? C.secretHint : undefined}
-        >
-          <PasswordInput autoComplete="new-password" />
-        </Form.Item>
-        <Form.Item name="userFilter" label={I.sso.userFilter}>
-          <Input />
-        </Form.Item>
-        {canWrite && (
-          <FormActions>
-            <Button type="submit" loading={save.isPending}>
-              {C.save}
-            </Button>
-          </FormActions>
-        )}
-      </SettingsForm>
-    </div>
+    <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+      <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="name" label={I.sso.name}>
+        <Input maxLength={64} />
+      </Form.Item>
+      <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="url" label={I.sso.ldapUrl} rules={requiredWhen(enabled, I.sso.ldapUrl)}>
+        <Input placeholder={I.sso.ldapUrlPlaceholder} />
+      </Form.Item>
+      <Form.Item name="baseDn" label={I.sso.baseDn} rules={requiredWhen(enabled, I.sso.baseDn)}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="userDnTemplate" label={I.sso.userDnTemplate}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="bindDn" label={I.sso.bindDn}>
+        <Input />
+      </Form.Item>
+      <Form.Item
+        name="secret"
+        label={I.sso.bindPassword}
+        extra={item?.hasSecret ? C.secretHint : undefined}
+      >
+        <PasswordInput autoComplete="new-password" />
+      </Form.Item>
+      <Form.Item name="userFilter" label={I.sso.userFilter}>
+        <Input />
+      </Form.Item>
+      {canWrite && (
+        <FormActions>
+          <Button type="submit" loading={save.isPending}>
+            {C.save}
+          </Button>
+        </FormActions>
+      )}
+    </SettingsForm>
   )
 }

@@ -399,7 +399,16 @@ export const admin = {
     revokeOneDone: '会话已下线',
     noSessions: '当前没有活跃会话',
     noTokens: '这个用户还没有访问令牌',
-    envHint: '环境与级别在“系统管理 › 环境管理 › 成员”中统一维护。',
+    envs: {
+      title: '能进入的环境',
+      adminHint: '平台管理员能进入全部环境，不看成员列表。',
+      hint: '点环境名称，在它的成员列表里调整级别。',
+      name: '环境',
+      class: '类型',
+      level: '级别',
+      empty: '还没有加入任何环境',
+      emptyHint: '在“系统管理 › 环境管理”里打开一个环境，把这个人加进成员。',
+    },
   },
   tokens: {
     search: '搜索令牌名称、所有者或前缀',
@@ -493,8 +502,7 @@ export const admin = {
     sso: {
       title: '单点登录（OIDC / LDAP）',
       desc: 'OIDC 与 LDAP 二选一或都停用；启用其中一种时，另一种会自动停用。',
-      oidc: 'OIDC 单点登录',
-      ldap: 'LDAP 目录认证',
+      inUse: (name: string) => `${name} · 使用中`,
       enabled: '启用此登录方式',
       name: '登录按钮显示名称',
       autoProvision: '首次登录自动创建本地用户',

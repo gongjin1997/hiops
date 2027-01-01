@@ -12,6 +12,8 @@ export const config = {
       updatedAt: '更新时间',
     },
     certDays: (n: number) => (n < 0 ? `已过 ${-n} 天` : `${n} 天`),
+    search: '搜索证书、服务或主题',
+    noMatch: '没有符合条件的证书',
     addCert: '登记证书',
     certName: '证书名称',
     certSubject: '主题',

@@ -19,13 +19,12 @@ type Props = {
 export function Preparation(props: Props) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Hint>{L.intro}</Hint>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         {L.start}
       </Button>
       {open && <DraftForm {...props} onClose={() => setOpen(false)} />}
-    </div>
+    </>
   )
 }
 

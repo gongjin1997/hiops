@@ -513,7 +513,7 @@ describe('交付工程现场规划', () => {
     ).toBe(false)
   })
 
-  it('读取中或失败时不显示就绪，重试成功后再显示结果', async () => {
+  it('读取中或失败时不当成没有规划，重试成功后再显示结果', async () => {
     let finish!: (r: Response) => void
     const pending = new Promise<Response>((resolve) => {
       finish = resolve
@@ -536,7 +536,7 @@ describe('交付工程现场规划', () => {
     )
     show()
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
-    expect(screen.queryByText(label.allGood)).toBeNull()
+    expect(screen.queryByText('app-01')).toBeNull()
     expect(screen.queryByText(label.noBinding)).toBeNull()
     await act(async () =>
       finish(
@@ -544,12 +544,11 @@ describe('交付工程现场规划', () => {
       ),
     )
     const retry = await screen.findByRole('button', { name: msg.common.retry })
-    expect(screen.queryByText(label.allGood)).toBeNull()
     expect(screen.queryByText(label.noBinding)).toBeNull()
     expect(screen.queryByText(msg.common.staleRows)).toBeNull()
     fireEvent.click(retry)
     expect(await screen.findByText('app-01')).toBeTruthy()
-    expect(screen.getByText(label.allGood)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(
       vi.mocked(fetch).mock.calls.some(([url]) => /site\/plan\?.*projectId=p1/.test(String(url))),
     ).toBe(true)
@@ -577,7 +576,6 @@ describe('交付工程现场规划', () => {
     expect(
       await screen.findByText(/服务 api 的动态分组已删除.*服务 ui 尚未选择目标主机/),
     ).toBeTruthy()
-    expect(screen.queryByText(label.allGood)).toBeNull()
   })
 
   it.each([
@@ -585,7 +583,7 @@ describe('交付工程现场规划', () => {
     ['target', [{ serviceName: 'api' }], ['缺少参数 PORT'], '缺少参数 PORT'],
     ['', [{ serviceName: 'api' }], [], label.noVersion],
   ] as const)(
-    '未规划、校验失败或没有版本时不显示成功 %#',
+    '未规划、校验失败或没有版本时写明原因 %#',
     async (version, bindings, validationErrors, expected) => {
       vi.mocked(fetch).mockImplementation(async () =>
         Response.json({
@@ -598,23 +596,22 @@ describe('交付工程现场规划', () => {
       )
       show(version)
       expect(await screen.findByText(new RegExp(expected))).toBeTruthy()
-      expect(screen.queryByText(label.allGood)).toBeNull()
     },
   )
 })
 
 describe('交付工程计划项', () => {
-  it('只部署 M3 服务时执行方式按依赖并行', () => {
+  it('只部署 M3 服务时写明按依赖并行', () => {
     renderProject(project([item('api', { tier: 'M3' }), item('job', { tier: 'M3' })]))
-    expect(descValue('执行方式')).toBe('按依赖并行')
+    expect(screen.getByText(msg.delivery.run.rule.M3)).toBeTruthy()
   })
-  it('按实际部署层级区分混合、串行和并行', () => {
+  it('全部时写各层的先后，选中一层时写这一层怎么部署', () => {
     renderProject(project([item('core', { tier: 'M2' }), item('report', { tier: 'M3' })]))
-    expect(descValue('执行方式')).toBe('分层执行，M3 可并行')
+    expect(screen.getByText(msg.delivery.run.order(['M2', 'M3']))).toBeTruthy()
     pickTier('核心')
-    expect(descValue('执行方式')).toBe('逐个执行，失败即停')
+    expect(screen.getByText(msg.delivery.run.rule.M2)).toBeTruthy()
     pickTier('外围')
-    expect(descValue('执行方式')).toBe('按依赖并行')
+    expect(screen.getByText(msg.delivery.run.rule.M3)).toBeTruthy()
   })
   it('左栏步骤树列出各层的进度和失败数，点一层只看这一层，点步骤回到全部', () => {
     renderProject(
@@ -634,7 +631,7 @@ describe('交付工程计划项', () => {
       'M2 核心0 / 2 ',
       'M3 外围0 / 1 ',
     ])
-    expect(screen.getByText('按 M1、M2、M3 的顺序部署，前一层全部成功才开始下一层。')).toBeTruthy()
+    expect(screen.getByText(msg.delivery.run.order(['M1', 'M2', 'M3']))).toBeTruthy()
     pickTier('基础')
     expect(tierLinks('基础')[0].getAttribute('aria-current')).toBe('step')
     expect(screen.getByRole('heading', { name: 'deploy_run · M1 基础' })).toBeTruthy()
@@ -657,7 +654,7 @@ describe('交付工程计划项', () => {
         item('job', { tier: 'M2', action: 'check' }),
       ]),
     )
-    expect(descValue('执行方式')).toBe('按依赖并行')
+    expect(screen.getByText(msg.delivery.run.rule.M3)).toBeTruthy()
   })
 
   it.each([true, false])('按实例定位原执行的日志，读取权限为 %s', (allowed) => {
@@ -836,8 +833,8 @@ describe('交付工程计划项', () => {
       ]),
     )
     fireEvent.click(await screen.findByRole('button', { name: /展开计划明细/ }))
-    expect(await screen.findByText(/CPU 申请 375 毫核 · 内存限制 2 GiB/)).toBeTruthy()
-    expect(screen.getByText(/CPU 申请 1125 毫核 · 内存限制 6 GiB/)).toBeTruthy()
+    expect(await screen.findByText(/CPU 375 毫核 · 内存限制 2 GiB/)).toBeTruthy()
+    expect(screen.getByText(/CPU 1125 毫核 · 内存限制 6 GiB/)).toBeTruthy()
     expect(screen.getAllByText('7.11.1').length).toBeGreaterThan(0)
   })
 
@@ -1057,8 +1054,7 @@ describe('交付工程计划项', () => {
     expect(row(/db-middle/).textContent).not.toMatch(/不变|成功|已取消|未开始/)
     expect(row(/unchanged/).textContent).toContain('不变')
     expect(row(/waiting/).textContent).toContain('undo-current.sql')
-    expect(descValue('不变')).toBe('1')
-    expect(descValue('已跳过')).toBe('2')
+    expect(screen.getByText(/不变 1 项，跳过 2 项$/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('link', { name: /deploy_run/ }))
     const progress = await screen.findByRole('img', { name: /已跳过 2/ })
@@ -1542,7 +1538,7 @@ describe('交付工程调测豁免', () => {
       .mockResolvedValueOnce(Response.json(active))
     renderProject(data, 'execute')
     expect(row(/node-api/).textContent).toContain('不通过')
-    expect(descValue('通过率')).toBe('50%')
+    expect(screen.getByText(/^通过率 50%/)).toBeTruthy()
     expect(tierLinks().map((a) => a.textContent)).toEqual([
       'M1 基础失败 1 0 / 1 失败',
       'M3 外围1 / 1 已完成',
@@ -1557,9 +1553,9 @@ describe('交付工程调测豁免', () => {
     fireEvent.click(failedDetail.getByText('关闭'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByRole('row', { name: /node-api/ })).toBeNull()
-    expect(descValue('通过率')).toBe('100%')
+    expect(screen.getByText(/^通过率 100%/)).toBeTruthy()
     fireEvent.click(screen.getByRole('link', { name: /^deploy_run/ }))
-    expect(descValue('通过率')).toBe('50%')
+    expect(screen.getByText(/^通过率 50%/)).toBeTruthy()
     expect(row(/node-api/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull())
@@ -1599,10 +1595,10 @@ describe('交付工程调测豁免', () => {
       .mockResolvedValueOnce(Response.json(updated))
       .mockResolvedValueOnce(Response.json(updated))
     renderProject(dialing, 'execute')
-    expect(descValue('通过率')).toBe('50%')
-    expect(descValue('调测豁免')).toBe('1')
-    expect(descValue('调测跳过')).toBe('1')
-    expect(descValue('待调测')).toBe('1')
+    expect(screen.getByText(/^通过率 50%/)).toBeTruthy()
+    expect(screen.getByRole('img', { name: /豁免 1/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /不用检查 1/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /待检查 1/ })).toBeTruthy()
     expect(row(/node-api/).textContent).toContain('未调测')
     expect(row(/node-queue/).textContent).toContain('未配置检查')
     expect(row(/node-dns/).textContent).toContain('已豁免')
@@ -1631,9 +1627,9 @@ describe('交付工程调测豁免', () => {
     })
     expect(row(/node-api/).textContent).toContain('临时维护')
     expect(screen.queryByRole('button', { name: '跳过' })).toBeNull()
-    expect(descValue('通过率')).toBe('100%')
-    expect(descValue('调测通过')).toBe('1')
-    expect(descValue('调测跳过')).toBe('2')
+    expect(screen.getByText(/^通过率 100%/)).toBeTruthy()
+    expect(screen.getByRole('img', { name: /(^|、)通过 1/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /不用检查 2/ })).toBeTruthy()
   })
 
   it('还没验收时列出要验收的明细，没通过的排最前', () => {
@@ -1677,9 +1673,9 @@ describe('交付工程调测豁免', () => {
       }),
       'verify',
     )
-    expect(descValue('通过率')).toBe('—')
-    expect(descValue('调测通过')).toBe('0')
-    expect(descValue('未配置检查')).toBe('1')
+    expect(screen.queryByText(/^通过率/)).toBeNull()
+    expect(screen.queryByRole('img', { name: /(^|、)通过/ })).toBeNull()
+    expect(screen.getByRole('img', { name: /未配置检查 1/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
   })
 
@@ -1700,9 +1696,9 @@ describe('交付工程调测豁免', () => {
       },
       'verify',
     )
-    expect(descValue('通过率')).toBe('—')
-    expect(descValue('调测通过')).toBe('0')
-    expect(descValue('调测豁免')).toBe('1')
+    expect(screen.queryByText(/^通过率/)).toBeNull()
+    expect(screen.queryByRole('img', { name: /(^|、)通过/ })).toBeNull()
+    expect(screen.getByRole('img', { name: /豁免 1/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '跳过' })).toBeNull()
   })
 
@@ -2004,7 +2000,7 @@ describe('验收步骤报告同版本关联回读', () => {
     const savedNote = await screen.findByText('业务回归已核对 确认签收')
     expect(savedNote.textContent).toBe('业务回归已核对\n确认签收')
     expect(savedNote.classList.contains('whitespace-pre-wrap')).toBe(true)
-    screen.getByText('签收时间')
+    expect(descValue('签收人')).toContain('客户甲')
     expect(requests).toHaveLength(1)
     expect(screen.queryByRole('button', { name: '记录签收' })).toBeNull()
   })

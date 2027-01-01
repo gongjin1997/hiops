@@ -25,3 +25,9 @@ it('图例当筛选用：点一段只看这一段，再点一次看全部', () =
   fireEvent.click(bad)
   expect(pick).toHaveBeenLastCalledWith(undefined)
 })
+
+it('图例同一行的右边可以放开关和链接', () => {
+  render(<SegmentBar parts={parts} extra={<a href="/all">查看全部</a>} />)
+  const legend = screen.getByText('失败').closest('.flex-wrap')!
+  expect(legend.contains(screen.getByRole('link', { name: '查看全部' }))).toBe(true)
+})

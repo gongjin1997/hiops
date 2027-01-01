@@ -391,6 +391,33 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     perms.has('deploy.stack:execute') &&
     runnable(selected.steps)
   const opsFooter = tab === 'ops' && !isNew
+  const canImport = !readOnly && !preview.isSuccess
+  // 还没有步骤和参数时，可以由安装、检查脚本生成一份草稿
+  const canPrepare =
+    !readOnly &&
+    !busy &&
+    !steps.length &&
+    !params.length &&
+    perms.has('ops.record:read') &&
+    !!stepType(stepTypes.data, 'script')
+  const importFile = (
+    <>
+      <FileButton
+        inputLabel={I.file}
+        accept=".json,application/json"
+        disabled={
+          dirty || busy || query.stale || (!isNew && (!!query.list.error || query.list.isFetching))
+        }
+        loading={preview.isPending}
+        onPick={(file) => {
+          if (!busy && !dirty) preview.mutate(file)
+        }}
+      >
+        {isNew ? T.import : I.version}
+      </FileButton>
+      {!!preview.error && <Notice type="error">{parameterError(preview.error)}</Notice>}
+    </>
+  )
   return (
     <Panel
       status={dirty ? msg.common.unsavedChanges : undefined}
@@ -536,31 +563,12 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         )}
         {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-        {!readOnly &&
-          !preview.isSuccess &&
-          ((isNew && tab === 'basic' && !dirty) ||
-            (id && tab === 'versions' && query.canBranch)) && (
-            <div className="flex flex-wrap items-center gap-2">
-              <FileButton
-                inputLabel={I.file}
-                accept=".json,application/json"
-                disabled={
-                  dirty ||
-                  busy ||
-                  query.stale ||
-                  (!isNew && (!!query.list.error || query.list.isFetching))
-                }
-                loading={preview.isPending}
-                onPick={(file) => {
-                  if (!busy && !dirty) preview.mutate(file)
-                }}
-              >
-                {isNew ? T.import : I.version}
-              </FileButton>
-              {dirty && <Hint>{I.dirty}</Hint>}
-              {!!preview.error && <Notice type="error">{parameterError(preview.error)}</Notice>}
-            </div>
-          )}
+        {id && tab === 'versions' && query.canBranch && canImport && (
+          <div className="flex flex-wrap items-center gap-2">
+            {importFile}
+            {dirty && <Hint>{I.dirty}</Hint>}
+          </div>
+        )}
         {preview.isSuccess && (
           <Notice
             action={
@@ -761,31 +769,31 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             }
           >
             <div ref={basicBox} className="flex flex-col gap-5">
-              {isNew &&
-                !readOnly &&
-                !busy &&
-                !steps.length &&
-                !params.length &&
-                perms.has('ops.record:read') &&
-                stepType(stepTypes.data, 'script') && (
-                  <Preparation
-                    env={env}
-                    canPublish={
-                      perms.has('config.item:read') &&
-                      perms.has('config.item:write') &&
-                      !!stepType(registry, 'updateConfig')?.available
-                    }
-                    onCreate={(draft) => {
-                      markBasic()
-                      if (!name.trim()) setName(draft.name)
-                      if (!description.trim()) setDescription(draft.description)
-                      changeParameters(draft.parameters)
-                      setSteps(draft.steps)
-                      setStepErrors([])
-                      setInserted(true)
-                    }}
-                  />
-                )}
+              {isNew && ((canImport && !dirty) || canPrepare) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Hint>{E.startFrom}</Hint>
+                  {canImport && !dirty && importFile}
+                  {canPrepare && (
+                    <Preparation
+                      env={env}
+                      canPublish={
+                        perms.has('config.item:read') &&
+                        perms.has('config.item:write') &&
+                        !!stepType(registry, 'updateConfig')?.available
+                      }
+                      onCreate={(draft) => {
+                        markBasic()
+                        if (!name.trim()) setName(draft.name)
+                        if (!description.trim()) setDescription(draft.description)
+                        changeParameters(draft.parameters)
+                        setSteps(draft.steps)
+                        setStepErrors([])
+                        setInserted(true)
+                      }}
+                    />
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field

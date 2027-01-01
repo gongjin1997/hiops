@@ -18,6 +18,7 @@ import { acceptanceReportUrl, deliveryKeys, executeProjectAction } from '../api'
 import { useProjects } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
+import { ProductName } from '../sections/ProductName'
 import { projectAllows } from '../util'
 import {
   type Column,
@@ -106,9 +107,10 @@ export function ProjectsPage() {
     {
       key: 'product',
       title: L.cols.product,
-      width: 120,
-      showFrom: 1280,
-      dataIndex: 'product',
+      width: 144,
+      maxWidth: 220,
+      showFrom: 1180,
+      render: (_, r) => <ProductName name={r.productName} code={r.product} />,
     },
     {
       key: 'scenario',

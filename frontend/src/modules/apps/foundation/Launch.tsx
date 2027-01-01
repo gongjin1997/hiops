@@ -100,7 +100,8 @@ export function Launch({ env, target, onStarted, close, changed }: Props) {
       dirty={!previous && !!(name || host || Object.keys(values).length)}
     >
       <div className="flex flex-col gap-4">
-        <Notice>{hint}</Notice>
+        {/* 安装是他自己点的，只写一句说明；接入和重新检查有要先确认的事 */}
+        {install ? <Hint>{hint}</Hint> : <Notice>{hint}</Notice>}
         {plan.description && <Hint>{plan.description}</Hint>}
         {previous ? (
           <DescriptionList

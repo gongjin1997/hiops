@@ -24,6 +24,7 @@ import {
   DataTable,
   EmptyState,
   ErrorState,
+  Hint,
   Loading,
   Notice,
   ReasonModal,
@@ -48,6 +49,8 @@ interface VersionPrecheckProps {
   label: string
   blocked: boolean
   canExec: boolean
+  /** 刚生成的第几份计划：换了就自动检查一次，0 表示不自动 */
+  auto?: number
 }
 
 type Operation =
@@ -60,6 +63,7 @@ export function VersionPrecheck({
   label,
   blocked,
   canExec,
+  auto = 0,
 }: VersionPrecheckProps) {
   const client = useQueryClient()
   const precheck = useLatestPrecheck(env, projectId, versionId)
@@ -117,6 +121,13 @@ export function VersionPrecheck({
     if (!canExec || busy || client.isMutating({ mutationKey: key })) return
     operation.mutate(op)
   }
+  const ran = useRef(0)
+  const { mutate: start } = operation
+  useEffect(() => {
+    if (!auto || ran.current === auto || !canExec || busy) return
+    ran.current = auto
+    start({ action: 'run' })
+  }, [auto, canExec, busy, start])
   // 不通过、警告在前，通过的在后；同一种结果保持检查的先后
   const items = useMemo(
     () => [...(run?.items ?? [])].sort((a, b) => resultOrder(a) - resultOrder(b)),
@@ -175,6 +186,15 @@ export function VersionPrecheck({
           <Notice type="warning">{D.precheck.wrongRun}</Notice>
         ))}
       <SectionTitle
+        hint={
+          run &&
+          !precheck.error && (
+            <>
+              {D.precheck.lastRun} <Time value={run.createdAt} />
+              {otherProject && msg.common.titleSep + D.precheck.otherProject}
+            </>
+          )
+        }
         extra={
           canExec &&
           !precheck.isPending &&
@@ -211,33 +231,27 @@ export function VersionPrecheck({
               },
               { label: D.precheck.waived, count: run.waivedCount, tone: 'neutral' as const },
             ].filter((part) => part.count > 0)}
+            extra={
+              // 先选看哪些，再选表格或蜂窝
+              <>
+                {partial && !hex && (
+                  <Segmented
+                    size="sm"
+                    value={everything ? 'all' : 'issues'}
+                    onChange={(v) => setEverything(v === 'all')}
+                    options={[
+                      { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
+                      { value: 'all', label: D.precheck.allChecks(items.length) },
+                    ]}
+                  />
+                )}
+                <ViewSwitch hex={hex} onChange={setHex} />
+              </>
+            }
           />
-          {/* 看哪些、怎么看放在同一行：左边是哪一次的结果，右边先选范围再选表格或蜂窝 */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-muted-foreground">
-              <span>
-                {D.precheck.lastRun} <Time value={run.createdAt} />
-              </span>
-              {otherProject && <span>{D.precheck.otherProject}</span>}
-              {blocked && run.gateSatisfied && (
-                <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {partial && !hex && (
-                <Segmented
-                  size="sm"
-                  value={everything ? 'all' : 'issues'}
-                  onChange={(v) => setEverything(v === 'all')}
-                  options={[
-                    { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
-                    { value: 'all', label: D.precheck.allChecks(items.length) },
-                  ]}
-                />
-              )}
-              <ViewSwitch hex={hex} onChange={setHex} />
-            </div>
-          </div>
+          {blocked && run.gateSatisfied && (
+            <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>
+          )}
         </>
       )}
       {!precheck.error && <MaintenanceNotice names={maintenance} />}
@@ -248,6 +262,11 @@ export function VersionPrecheck({
           error={rejectedCommand(precheck.error) ? commandError(precheck.error) : precheck.error}
           onRetry={busy || expired ? undefined : () => void precheck.refetch()}
         />
+      ) : !run && pending ? (
+        <div className="flex flex-col gap-3">
+          <Hint>{D.precheck.running}</Hint>
+          <Loading rows={2} />
+        </div>
       ) : !run ? (
         <EmptyState
           title={D.precheck.noRun}

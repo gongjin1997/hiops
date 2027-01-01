@@ -1,7 +1,9 @@
 // 用户详情（页面设计「用户管理」，对象详情模式）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
 import { deviceName } from '@/lib/format/device'
+import { ENV_CLASS_TONE, normalizeEnvClass } from '@/lib/env'
 import { useParams } from '@/lib/router'
 
+import type { AccountEnvironment } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useMe, usePermissions } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -11,6 +13,7 @@ import { labelOf } from '@/lib/status'
 import {
   adminApi,
   adminKeys,
+  useAccountEnvironments,
   useAccountSessions,
   useAdminAccounts,
   useAdminTokens,
@@ -28,8 +31,8 @@ import {
   DescriptionList,
   Digits,
   ErrorState,
-  Hint,
   Mono,
+  NameLink,
   NotFound,
   ObjectSummary,
   PageLoading,
@@ -39,6 +42,7 @@ import {
   SectionTitle,
   SplitPanel,
   Status,
+  StatusTag,
   Time,
   TIME_WIDTH,
   useConfirm,
@@ -189,15 +193,68 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
         {U.sections.profile}
       </SectionTitle>
       <DescriptionList
-        columns={2}
+        columns={3}
         items={[
           { label: U.form.email, value: user.email },
           { label: U.cols.lastLogin, value: <Time value={user.lastLoginAt} /> },
           { label: U.cols.createdAt, value: <Time value={user.createdAt} /> },
         ]}
       />
-      <Hint>{U.envHint}</Hint>
+      <UserEnvironments user={user} canOpen={perms.has('system.environment:read')} />
     </div>
+  )
+}
+
+function UserEnvironments({ user, canOpen }: { user: AdminAccount; canOpen: boolean }) {
+  const list = useAccountEnvironments(user.id)
+  const E = U.envs
+  const hint = user.isAdmin ? E.adminHint : canOpen ? E.hint : undefined
+  return (
+    <>
+      <SectionTitle hint={list.data?.items.length ? hint : undefined}>{E.title}</SectionTitle>
+      <DataTable<AccountEnvironment>
+        variant="inset"
+        noFoot
+        rowKey={(r) => r.id}
+        columns={[
+          {
+            key: 'name',
+            title: E.name,
+            render: (_, r) =>
+              canOpen ? (
+                <NameLink to={`/console/admin/environments/${enc(r.id)}/members`}>
+                  {r.name}
+                </NameLink>
+              ) : (
+                r.name
+              ),
+          },
+          {
+            key: 'class',
+            title: E.class,
+            width: 120,
+            render: (_, r) => {
+              const cls = normalizeEnvClass(r.class)
+              return (
+                <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
+                  {msg.shell.envClass[cls]}
+                </StatusTag>
+              )
+            },
+          },
+          {
+            key: 'level',
+            title: E.level,
+            width: 120,
+            render: (_, r) => labelOf(msg.common.envLevels, r.level, 'common.envLevels'),
+          },
+        ]}
+        data={list.data?.items}
+        query={list}
+        empty={{ title: E.empty, description: E.emptyHint }}
+        ariaLabel={E.title}
+      />
+    </>
   )
 }
 

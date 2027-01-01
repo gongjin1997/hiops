@@ -357,6 +357,16 @@ export function planProgress(rows: PlanRow[]) {
   return [...counts.values()]
 }
 
+/** 这几项按什么规则往下部署：写在部署步骤的标题后面。回滚不分层说明，只有人工下线时没有自动执行。 */
+export function deployRule(project: DeliveryProject, rows: PlanRow[], tier?: string) {
+  if (executionPlan(project).manualOnly) return undefined
+  const tiers = groupByTier(rows.filter((r) => !['skip', 'check'].includes(r.action)))
+    .map(([key]) => key)
+    .filter((key) => !tier || key === tier)
+  if (tiers.length === 1) return run.rule[tiers[0]]
+  return tiers.length && project.scenario !== 'rollback' ? run.order(tiers) : undefined
+}
+
 /** 检查结果在蜂窝里的状态；没见过的取值按未检查。 */
 export function checkHex(value: string) {
   switch (value) {

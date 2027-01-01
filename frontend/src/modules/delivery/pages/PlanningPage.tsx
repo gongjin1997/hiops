@@ -19,6 +19,7 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
+  Toolbar,
 } from '@/kit'
 import { useVersionPage, useDeliveryParamHistory, type ParamHistoryEntry } from '../api'
 import { revisionLabel } from '../specFields'
@@ -162,36 +163,37 @@ function Planning({ env, tab }: { env: string; tab: string }) {
   const history = tab === 'history'
   const versions = useVersionPage(env, '', '', { enabled: !history, versionId: id })
   const page = versions.data
+  // 没指定版本时先打开最近引入、还在用的那个，进来就看得到规划，不用先选一次
   const selected = id
     ? page?.items.find((v) => v.id === id)
-    : page?.items.length === 1 && !page.nextCursor
-      ? page.items[0]
-      : undefined
+    : (page?.items.find((v) => !v.disabledAt) ?? page?.items[0])
   const choices = !history && (!!id || !!page?.items.length)
   const D = msg.delivery.sitePlan
+  const go = (next: string) => navigate(planHref(env, id || selected?.id, next))
+  const head = (
+    <div className="flex flex-wrap items-center gap-3">
+      {choices && (
+        <div className="w-60 max-w-full">
+          <VersionField
+            env={env}
+            aria-label={P.version}
+            placeholder={P.version}
+            value={selected?.id}
+            current={selected}
+            first={!id ? page : undefined}
+            loading={versions.isLoading}
+            onChange={(versionId) => setQuery(versionId ? { versionId } : {})}
+          />
+        </div>
+      )}
+      <PlanningTabs tab={tab} history onChange={go} />
+    </div>
+  )
+  // 有规划内容时这一行由工作区画，和刷新、重新部署排在一起
+  const working = !history && (!!selected || !versions.isSuccess)
   return (
     <Panel padding="none" {...panel}>
-      <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
-        {choices && (
-          <div className="w-60 max-w-full">
-            <VersionField
-              env={env}
-              aria-label={P.version}
-              placeholder={P.version}
-              value={selected?.id}
-              current={selected}
-              first={!id ? page : undefined}
-              loading={versions.isLoading}
-              onChange={(versionId) => setQuery(versionId ? { versionId } : {})}
-            />
-          </div>
-        )}
-        <PlanningTabs
-          tab={tab}
-          history
-          onChange={(next) => navigate(planHref(env, id || selected?.id, next))}
-        />
-      </div>
+      {!working && <Toolbar lead={head} />}
       {history ? (
         <ParamHistory env={env} />
       ) : !selected && versions.isSuccess ? (
@@ -200,8 +202,6 @@ function Planning({ env, tab }: { env: string; tab: string }) {
             title={D.unavailable}
             action={<Button onClick={() => setQuery({})}>{D.reselect}</Button>}
           />
-        ) : choices ? (
-          <EmptyState title={P.selectVersion} />
         ) : (
           <EmptyState
             title={P.noVersionTitle}
@@ -210,7 +210,14 @@ function Planning({ env, tab }: { env: string; tab: string }) {
           />
         )
       ) : (
-        <PlanWorkspace env={env} tab={tab} selected={selected} versions={versions} />
+        <PlanWorkspace
+          env={env}
+          tab={tab}
+          onTab={go}
+          head={head}
+          selected={selected}
+          versions={versions}
+        />
       )}
       {importer.dialog}
     </Panel>

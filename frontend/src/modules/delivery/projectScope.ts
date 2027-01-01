@@ -1,5 +1,5 @@
 import { manifestInvalidations } from '@/domain/Manifests/requests'
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from '@/kit'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
@@ -76,6 +76,15 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
   const client = useQueryClient()
   const [draft, setDraft] = useState<ScopeChoice | null>(null)
   const [issue, setIssue] = useState('')
+  // 生成了计划、还没自动检查过的次数。记在工程这一级，来回切步骤不会重跑
+  const [plans, setPlans] = useState(0)
+  const checked = useRef(0)
+  /** 这份新计划要不要自动检查：只答应一次 */
+  const takeCheck = useCallback((plan: number) => {
+    if (checked.current === plan) return false
+    checked.current = plan
+    return true
+  }, [])
   const invalidate = [
     deliveryKeys.prechecks(env, id),
     deliveryKeys.projects(env),
@@ -159,9 +168,17 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
     error: stale || !!issue || draft?.selectedServices.length === 0,
     plan: (onSuccess: () => void, waitForResult = false) => {
       if (blocked) return
-      if (waitForResult) return generate.mutateAsync(revision, { onSuccess })
-      generate.mutate(revision, { onSuccess })
+      const done = {
+        onSuccess: () => {
+          setPlans((n) => n + 1)
+          onSuccess()
+        },
+      }
+      if (waitForResult) return generate.mutateAsync(revision, done)
+      generate.mutate(revision, done)
     },
+    plans,
+    takeCheck,
   }
 }
 export type ProjectScope = ReturnType<typeof useProjectScope>

@@ -101,6 +101,7 @@ export const apps = {
 
   editor: {
     newTitle: '新建部署模板',
+    startFrom: '从头填写，或者：',
     tabs: { basic: '基础信息', steps: '部署步骤', params: '模板参数', ops: '堆栈运维' },
     name: '模板名称',
     version: '版本号',

@@ -10,6 +10,7 @@ import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import { useLedger, useLedgerReport, useLedgerSystemEnvironments, type LedgerEntry } from '../api'
 import { AcceptanceReportView } from '../sections/AcceptanceReportSnapshot'
+import { ProductName } from '../sections/ProductName'
 import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from './model'
 import M from './messages.json'
 import s from '../delivery.module.css'
@@ -152,9 +153,9 @@ function LedgerTable({ session }: { session: Access }) {
     {
       key: 'product',
       title: G.cols.product,
-      dataIndex: 'product',
-      width: all ? 96 : 120,
-      ellipsis: true,
+      width: all ? 112 : 144,
+      maxWidth: 220,
+      render: (_, r) => <ProductName name={r.productName} code={r.product} />,
     },
     {
       key: 'ver',
@@ -375,7 +376,10 @@ function LedgerReport({
             },
             { label: M.projectId, value: <CopyText value={report.projectId} /> },
             { label: M.reportId, value: <CopyText value={report.id} /> },
-            { label: G.cols.product, value: report.product },
+            {
+              label: G.cols.product,
+              value: <ProductName name={row.productName} code={report.product} />,
+            },
             {
               label: G.cols.scenario,
               value: labelOf(D.scenario, report.scenario, 'delivery.scenario'),

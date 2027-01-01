@@ -63,15 +63,16 @@ export const TIME_WIDTH = 188
 /** 没写宽度的列按这个宽度计入横向滚动的总宽 */
 export const FALLBACK_WIDTH = 160
 
-/** 没写宽度的列先留到这么宽，再把多出来的分给写了 maxWidth 的列 */
+/** 没写宽度的列先留到这么宽，再把多出来的分给别的列 */
 export const COMFORT_WIDTH = 300
 
 /**
- * 宽屏多出来的宽度怎么分：没写宽度的列先留够 COMFORT_WIDTH，剩下的按差额分给写了 maxWidth 的列。
+ * 宽屏多出来的宽度怎么分：没写宽度的列先留够 COMFORT_WIDTH，再按差额分给写了 maxWidth 的列；
+ * 还有余量就按各列宽度的比例一起放宽，名称和后面的状态不会隔着一大片空白。fixed（操作列）不放宽。
  * 只按表格宽度算，不看单元格内容，翻页和刷新时列宽不变。room 是勾选、展开以外的宽度；0 是量不到。
  */
 export function columnWidths(
-  columns: { width?: number; maxWidth?: number }[],
+  columns: { width?: number; maxWidth?: number; fixed?: boolean }[],
   room: number,
 ): (number | undefined)[] {
   const base = columns.map((c) => c.width)
@@ -81,9 +82,16 @@ export function columnWidths(
   )
   const need = want.reduce((a, b) => a + b, 0)
   const spare = room - used
-  if (!need || spare <= 0) return base
-  const ratio = Math.min(1, spare / need)
-  return base.map((w, i) => (w === undefined ? w : w + Math.floor(want[i] * ratio)))
+  if (spare <= 0) return base
+  const ratio = need ? Math.min(1, spare / need) : 0
+  const grown = base.map((w, i) => (w === undefined ? w : w + Math.floor(want[i] * ratio)))
+  const left = spare - need
+  if (left <= 0) return grown
+  const weight = columns.map((c, i) => (c.fixed ? 0 : (grown[i] ?? FALLBACK_WIDTH)))
+  const total = weight.reduce((a, b) => a + b, 0)
+  return grown.map((w, i) =>
+    w === undefined ? w : w + (total ? Math.floor((left * weight[i]) / total) : 0),
+  )
 }
 
 export const columnLabel = (c: { key: string; title: React.ReactNode; label?: string }) =>

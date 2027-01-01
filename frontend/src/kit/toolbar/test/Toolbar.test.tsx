@@ -205,3 +205,25 @@ it('选中的值比没选时长，筛选框跟着放宽，不把选了什么截�
     expect(width()).toBe(want)
   }
 })
+
+it('没有搜索和筛选时更新时间靠左，有搜索时和刷新放在右边', () => {
+  const at = Date.parse('2026-12-01T08:00:00Z')
+  const side = () => {
+    size.calls = 0
+    const time = screen.getByText(/^更新于/)
+    return time.closest('[role="toolbar"] > div') === screen.getByRole('toolbar').firstElementChild
+  }
+  size.bar = 1200
+  size.right = 200
+  size.calls = 0
+  const { rerender } = render(<Toolbar updatedAt={at} onRefresh={() => undefined} />)
+  expect(side()).toBe(true)
+  rerender(
+    <Toolbar
+      updatedAt={at}
+      onRefresh={() => undefined}
+      search={{ value: '', onChange: () => undefined, placeholder: '搜索' }}
+    />,
+  )
+  expect(side()).toBe(false)
+})

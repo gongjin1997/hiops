@@ -31,7 +31,7 @@ it('实例总量按原始单位精确计算，不展示扩展值', () => {
   expect(text).toContain('0.15 GiB')
   expect(text).not.toContain('hidden')
   expect(resourceSummary({ cpu: '500m', memoryLimit: '512Mi' }, 4)).toBe(
-    'CPU 申请 2000 毫核 · 内存限制 2048 MiB',
+    'CPU 2000 毫核 · 内存限制 2048 MiB',
   )
   expect(resourceSummary({}, 3)).toBe('')
 })

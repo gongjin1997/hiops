@@ -348,7 +348,7 @@ function CollectForm({
             setErrors((old) => ({ ...old, directory: undefined, path: undefined, form: undefined }))
           }}
         />
-        {canRead && (
+        {canRead && (directories.isError || directoryError || errors.form || !choices.length) && (
           <span className="text-13 text-muted-foreground" role="status">
             {directories.isError
               ? scopeFailure(directories.error)

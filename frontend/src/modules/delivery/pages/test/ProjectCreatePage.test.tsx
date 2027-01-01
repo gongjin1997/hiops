@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import { fieldEl } from '@/testing/field'
+import { findOption } from '@/testing/select'
 import { authKeys } from '@/lib/auth'
 import { deliveryKeys } from '../../api'
 import { ProjectCreatePage } from '../ProjectCreatePage'
@@ -107,7 +108,7 @@ it('按产品匹配现网版本，切换场景后要求重新选择，不混入�
   expect(screen.getByText('流程-deploy')).toBeTruthy()
   fireEvent.change(fieldEl('name')!, { target: { value: '回滚演练' } })
   fireEvent.mouseDown(fieldEl('targetVersionId')!)
-  fireEvent.click(await screen.findByText('erp · 2.0'))
+  fireEvent.click(await findOption('erp 2.0'))
   fireEvent.click(screen.getByText('upgrade'))
   expect(screen.getByText('流程-upgrade')).toBeTruthy()
   fireEvent.mouseDown(fieldEl('targetVersionId')!)
@@ -131,7 +132,7 @@ it('按产品匹配现网版本，切换场景后要求重新选择，不混入�
 
 it('从产品版本进入只查询指定版本，默认填好工程名，等待主动创建', async () => {
   const { writes, versionReads } = mount(false, '?versionId=v')
-  await waitFor(() => expect(fieldEl('name')?.value).toMatch(/^erp · 2.0 · deploy · /))
+  await waitFor(() => expect(fieldEl('name')?.value).toMatch(/^erp 2\.0 · deploy · /))
   expect(versionReads).toEqual(['/api/v1/environments/lab/product-versions?limit=20&versionId=v'])
   expect(writes).toEqual([])
   const name = fieldEl('name')?.value
@@ -210,7 +211,7 @@ it('重新部署只带受影响的服务，切换场景或改成全部后清除�
   await screen.findByText(C.scopeOnly(['api']))
   fireEvent.click(screen.getByText('rollback'))
   fireEvent.click(screen.getByText('deploy'))
-  await waitFor(() => expect(fieldEl('name')?.value).toContain('erp · 2.0'))
+  await waitFor(() => expect(fieldEl('name')?.value).toContain('erp 2.0'))
   expect(screen.queryByText(C.scopeOnly(['api']))).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: C.submit }))
   await waitFor(() => expect(next.writes).toHaveLength(1))

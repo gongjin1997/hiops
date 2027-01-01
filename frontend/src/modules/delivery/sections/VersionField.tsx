@@ -6,7 +6,7 @@ import { deliveryKeys, readVersionPage } from '../api'
 
 const C = msg.delivery.create
 const V = msg.delivery.versions
-const label = (v: ProductVersionListItem) => `${v.product} · ${v.version}`
+const label = (v: ProductVersionListItem) => `${v.name || v.product} ${v.version}`
 function choices(page: ProductVersionList, exclude?: string) {
   return {
     nextCursor: page.nextCursor,

@@ -1,6 +1,7 @@
 // 系统管理分组的接口（/api/v1）。
 import { applicationKey, readApplications } from '@/domain/ApplicationSelect/api'
 import type {
+  AccountEnvironment,
   EnvironmentMember,
   EnvMemberSetRequest,
   SystemEnvironmentView as SystemEnvironment,
@@ -171,6 +172,7 @@ export const adminKeys = {
     ['platform', 'environments', id, 'delivery-files', prefix, page] as const,
   accounts: ['platform', 'accounts'] as const,
   accountSessions: (id: string) => ['platform', 'accounts', id, 'sessions'] as const,
+  accountEnvironments: (id: string) => ['platform', 'accounts', id, 'environments'] as const,
   tokens: (ownerId?: string) => ['platform', 'tokens', ownerId ?? 'all'] as const,
   menus: ['platform', 'menus'] as const,
   integrationsStatus: ['platform', 'integrations', 'status'] as const,
@@ -353,6 +355,15 @@ export function useAdminAccounts(enabled = true) {
     queryFn: () => api.get<AdminAccount[]>('/accounts'),
     enabled,
     placeholderData: keepPreviousData,
+  })
+}
+
+export function useAccountEnvironments(id: string) {
+  return useQuery({
+    queryKey: adminKeys.accountEnvironments(id),
+    queryFn: ({ signal }) =>
+      api.get<{ items: AccountEnvironment[] }>(`/accounts/${enc(id)}/environments`, { signal }),
+    enabled: !!id,
   })
 }
 

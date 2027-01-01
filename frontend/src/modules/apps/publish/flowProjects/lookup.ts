@@ -5,7 +5,13 @@ import { statusOf } from '@/lib/status'
 import M from './messages.json'
 
 export const label = (row: DeliveryProjectItem) =>
-  [row.name, row.product, row.targetVersion, statusOf('project', row.status).label, row.id]
+  [
+    row.name,
+    row.productName || row.product,
+    row.targetVersion,
+    statusOf('project', row.status).label,
+    row.id,
+  ]
     .filter(Boolean)
     .join(' · ')
 

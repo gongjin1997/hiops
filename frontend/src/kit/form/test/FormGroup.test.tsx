@@ -82,7 +82,7 @@ it('展开列由 rowExpansion 生成：按钮名称写清展开什么和哪一�
   expect(screen.getByText('已领取任务')).toBeTruthy()
 })
 
-it('inset 表格里的工具栏跟着收窄左右内边距，和首列文字对齐', () => {
+it('inset 表格里的工具栏没有左右内边距，搜索框和表头的底色对齐', () => {
   wrap(
     <DataTable<Row>
       variant="inset"
@@ -94,7 +94,7 @@ it('inset 表格里的工具栏跟着收窄左右内边距，和首列文字对�
       empty={{ title: '没有节点' }}
     />,
   )
-  expect(screen.getByRole('toolbar').className).toContain('px-3')
+  expect(screen.getByRole('toolbar').className).not.toMatch(/\bpx-/)
 })
 
 it('一项里并排几个字段时，标签指向 forField 写的那一个', () => {

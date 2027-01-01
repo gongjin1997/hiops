@@ -5,6 +5,7 @@ import { useSiteTimezone } from '@/lib/auth'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
 import { localPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
+import { statusOptions } from '@/lib/status'
 import {
   type Column,
   ComboInput,
@@ -25,6 +26,10 @@ import { useEnvAccess } from '../util'
 import { useCertificates, saveCertificate, certificateKey } from '../api'
 const P = msg.config.certificates
 
+// 服务端有两套写法，筛选按页面上看到的三种状态分
+const group = (status: string) =>
+  status === 'ok' ? 'valid' : status === 'expiring' ? 'expiring_soon' : status
+
 export function CertificatesPage() {
   const { env, can } = useEnvAccess()
   return <Certificates key={env} env={env} canWrite={can('config.item:write')} />
@@ -32,10 +37,17 @@ export function CertificatesPage() {
 
 function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
   const certs = useCertificates(env)
-  const list = useListState()
+  const list = useListState({ filterKeys: ['status'] })
   const serviceOptions = [
     ...new Set(certs.data?.map((c) => c.serviceName).filter((n): n is string => !!n)),
   ].map((name) => ({ label: name, value: name }))
+  const q = list.q.toLowerCase()
+  const status = list.filters.status
+  const rows = certs.data?.filter(
+    (c) =>
+      (!status || group(c.expiryStatus) === status) &&
+      (!q || [c.name, c.serviceName, c.subject].some((v) => v?.toLowerCase().includes(q))),
+  )
   const [certOpen, setCertOpen] = useState(false)
   const zone = useSiteTimezone()
   const [editingCert, setEditingCert] = useState<Certificate>()
@@ -145,6 +157,18 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<Certificate>
         id="config.certificates"
         toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: P.search },
+          filters: [
+            {
+              key: 'status',
+              label: P.certCols.status,
+              value: status,
+              onChange: (v) => list.setFilter('status', v),
+              options: statusOptions('cert', ['valid', 'expiring_soon', 'expired']),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
           updatedAt: certs.dataUpdatedAt,
           onRefresh: () => void certs.refetch(),
           refreshing: certs.isFetching,
@@ -153,7 +177,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
         columns={certCols}
         {...localPage(
           list,
-          certs.data,
+          rows,
           {
             name: (r) => r.name,
             expiresAt: (r) => r.expiresAt,
@@ -163,6 +187,7 @@ function Certificates({ env, canWrite }: { env: string; canWrite: boolean }) {
         )}
         rowKey={(r) => r.id}
         query={certs}
+        noMatch={list.filtered && { title: P.noMatch, onClear: list.reset }}
         empty={{ title: P.empty }}
       />
       <FormDrawer

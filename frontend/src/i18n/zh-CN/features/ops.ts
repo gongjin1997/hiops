@@ -108,7 +108,7 @@ export const ops = {
     status: '状态',
     cols: {
       name: '执行名称',
-      type: '来源类型',
+      type: '类型',
       object: '目标对象',
       status: '状态',
       actor: '执行人',

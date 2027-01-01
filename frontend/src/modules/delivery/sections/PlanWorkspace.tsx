@@ -6,12 +6,14 @@ import { ClusterNotice } from '@/domain/Manifests/ClusterNotice'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { useServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { resourceSummary } from '../specFields'
 import R from '../planMessages.json'
 import { msg } from '@/i18n'
 import { projectLink } from '@/domain/Project/projectEntry'
 import { usePermissions } from '@/lib/auth'
+import { envHref } from '@/lib/env'
+import { Link } from '@/lib/router'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
 import {
@@ -32,6 +34,7 @@ import { ServicePlanEditor, type SpecDraft } from './ServicePlanEditor'
 import { projectAllows, planRows, tierLabel, type PlanRow } from '../util'
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import type { RedactedParamEntry } from '@/api/schema'
+import { cn } from '@/lib/utils'
 import { OneLine, PlanPreview } from './PlanPreview'
 
 import {
@@ -62,6 +65,7 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
+  Toolbar,
   type ToolbarProps,
 } from '@/kit'
 
@@ -131,18 +135,40 @@ export function ProjectPlanning(props: ScopeProps) {
   }
   if (!project.targetVersionId) return <Notice>{D.noVersion}</Notice>
   if (perms.loading) return <Notice>{msg.common.loading}</Notice>
+  const tabs = (
+    <PlanningTabs tab={tab} onChange={setTab} scopeLabel={R.scope} locked={scope.blocked} />
+  )
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {canRead ? (
-        <PlanningTabs tab={tab} onChange={setTab} scopeLabel={R.scope} locked={scope.blocked} />
-      ) : (
-        <Notice>{D.noRead}</Notice>
-      )}
+      {!canRead && <Notice>{D.noRead}</Notice>}
       {!canRead || tab === 'scope' ? (
-        <ServiceScope {...props} />
+        <>
+          {canRead && tabs}
+          <ServiceScope {...props} />
+        </>
       ) : (
-        <PlanWorkspace env={env} tab={tab} project={project} />
+        <PlanWorkspace env={env} tab={tab} onTab={setTab} head={tabs} project={project} />
       )}
+    </div>
+  )
+}
+
+/** 规格分两行：实例数在上，CPU 和内存在下，不截断 */
+function SpecCell({
+  count,
+  spec,
+  title,
+  warning,
+}: {
+  count: string
+  spec?: string
+  title?: string
+  warning?: boolean
+}) {
+  return (
+    <div className="flex min-w-0 flex-col leading-5" title={title || undefined}>
+      <span>{count}</span>
+      {spec && <Hint className={cn('whitespace-normal', warning && 'text-warning')}>{spec}</Hint>}
     </div>
   )
 }
@@ -234,7 +260,13 @@ function FrozenParameters({
   )
 }
 
-type Workspace = { env: string; tab: string } & (
+type Workspace = {
+  env: string
+  tab: string
+  onTab: (tab: string) => void
+  /** 选版本、切页签的那一行：和刷新、部署这些页面操作排在同一行 */
+  head: ReactNode
+} & (
   | { project: DeliveryProject; selected?: never; versions?: never }
   | {
       project?: never
@@ -242,7 +274,7 @@ type Workspace = { env: string; tab: string } & (
       versions: ReturnType<typeof useVersionPage>
     }
 )
-export function PlanWorkspace({ env, tab, project, selected, versions }: Workspace) {
+export function PlanWorkspace({ env, tab, onTab, head, project, selected, versions }: Workspace) {
   const perms = usePermissions(env)
   const canWrite =
     !perms.error &&
@@ -443,27 +475,37 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       ? (plan.data?.outdated ?? []).filter((s) => s.versionId === activeVersionId)
       : []
   const names = outdated.map((s) => s.service)
+  const notices = [
+    issues.length > 0 && P.validation(issues.join(msg.common.listSep)),
+    names.length > 0 &&
+      P.outdated(
+        P.andMore([...new Set(outdated.flatMap((s) => s.changed))], P.paramUnit),
+        P.andMore(names, P.serviceUnit),
+      ),
+  ].filter(Boolean)
+  // 还没填的参数在哪一页，就从提示里直接过去
+  const unfilled = useMemo(
+    () => (plan.data ? parameterRows(plan.data).find((r) => r.missing && !r.value)?.scope : ''),
+    [plan.data],
+  )
   const validationNotice =
-    planReady && !plan.isFetching && (issues.length || project || names.length) ? (
-      <div className="flex flex-col gap-2">
-        {issues.length ? (
-          <Notice type="warning">{P.validation(issues.join(msg.common.listSep))}</Notice>
-        ) : (
-          project && (
-            <Notice type={services.length ? 'success' : 'info'}>
-              {services.length ? D.allGood : D.emptyPlan}
-            </Notice>
+    planReady && !plan.isFetching && notices.length ? (
+      <Notice
+        type="warning"
+        action={
+          issues.length > 0 &&
+          unfilled &&
+          unfilled !== tab && (
+            <Button variant="outline" size="sm" onClick={() => onTab(unfilled)}>
+              {P.fill}
+            </Button>
           )
-        )}
-        {names.length > 0 && (
-          <Notice>
-            {P.outdated(
-              P.andMore([...new Set(outdated.flatMap((s) => s.changed))], P.paramUnit),
-              P.andMore(names, P.serviceUnit),
-            )}
-          </Notice>
-        )}
-      </div>
+        }
+      >
+        {notices.length > 1 ? notices.map((text, i) => <div key={i}>{text}</div>) : notices}
+      </Notice>
+    ) : planReady && project && !services.length ? (
+      <Notice>{D.emptyPlan}</Notice>
     ) : undefined
   const suggested = useMemo(() => mergedParams?.filter((r) => r.configSource), [mergedParams])
   const confirm = useConfirm()
@@ -515,14 +557,22 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       ),
   )
   const showFoundations = canWrite && !!foundations?.length
+  // 参数还没填、又没有能直接采用的实例：数据库、缓存的地址要先有服务，指一条去准备的路
+  const prepare =
+    isParam &&
+    canWrite &&
+    !showFoundations &&
+    perms.has('deploy.template:read') &&
+    !!planned?.some((r) => r.missing && !r.value)
   const deploy =
     selected &&
     !selected.disabledAt &&
     !plan.isFetching &&
     projectLink(env, perms, { versionId: selected.id, services: names })
-  const sharedToolbar: ToolbarProps = {
+  const headToolbar: ToolbarProps = {
+    lead: head,
     actions:
-      planReady && (showDatabases || showSuggestions || showFoundations || deploy) ? (
+      planReady && (showDatabases || showSuggestions || showFoundations || prepare || deploy) ? (
         <>
           {showDatabases && (
             <Button
@@ -547,6 +597,11 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
               {F.choose}
             </Button>
           )}
+          {prepare && (
+            <Button variant="outline" asChild>
+              <Link to={envHref(env, 'apps/templates/software')}>{F.prepare}</Link>
+            </Button>
+          )}
           {showSuggestions && (
             <Button variant="outline" disabled={saveParam.isPending} onClick={adopt}>
               {P.adoptCount(suggested.length)}
@@ -555,20 +610,6 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
           {deploy}
         </>
       ) : undefined,
-    search: isParam ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
-    filters: [
-      ...(tab === 'service'
-        ? [
-            {
-              key: 'svc',
-              label: P.services,
-              value: svcFilter,
-              onChange: setSvcFilter,
-              options: serviceOptions,
-            },
-          ]
-        : []),
-    ],
     updatedAt: plan.dataUpdatedAt,
 
     onRefresh: () => {
@@ -580,22 +621,40 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     },
     refreshing: (!project && versions.isFetching) || plan.isFetching || runningSpecs.isFetching,
   }
+  const paramToolbar: ToolbarProps = {
+    search: { value: search, onChange: setSearch, placeholder: P.search },
+    filters:
+      tab === 'service'
+        ? [
+            {
+              key: 'svc',
+              label: P.services,
+              value: svcFilter,
+              onChange: setSvcFilter,
+              options: serviceOptions,
+            },
+          ]
+        : [],
+  }
 
   if (plan.data?.snapshot) return <Notice type="warning">{R.staleSnapshot}</Notice>
   return (
     <>
-      {project && canWrite && <div className="text-13 text-muted-foreground">{D.shared}</div>}
+      {/* 工程里的表格不留左右边，这一行也顶到边上 */}
+      <div className={project && '-my-2.5'}>
+        <Toolbar {...headToolbar} inset={!!project} />
+      </div>
+      {project && canWrite && <Hint>{D.shared}</Hint>}
       <ClusterNotice cluster={cluster} canPlan={canWrite} />
       {tab === 'plan' ? (
         <DataTable
           variant={variant}
-          toolbar={sharedToolbar}
           notice={validationNotice}
           columns={[
             {
               key: 'svc',
               title: P.planCols.service,
-              width: 148,
+              width: 140,
               maxWidth: 240,
               render: (_, r) => (
                 <div className="flex min-w-0 flex-col leading-5">
@@ -672,9 +731,8 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
             {
               key: 'plan',
               title: P.specCols.planned,
-              width: 118,
-              maxWidth: 225,
-              ellipsis: true,
+              width: 148,
+              maxWidth: 260,
               render: (_, r) => {
                 const binding = bindingBySvc.get(r.name)
                 if (r.targetKind === 'database' || r.targetKind === 'external')
@@ -683,22 +741,20 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                 const count = binding?.replicas || r.defaultReplicas || 1
                 const summary = resourceSummary(spec)
                 const total = resourceSummary(spec, count)
-                const label = [P.instances(count), summary]
-                  .filter(Boolean)
-                  .join(msg.common.titleSep)
                 return (
-                  <span title={total ? label + msg.common.titleSep + R.total + ' ' + total : label}>
-                    {label}
-                  </span>
+                  <SpecCell
+                    count={P.instances(count)}
+                    spec={summary}
+                    title={total && R.total + ' ' + total}
+                  />
                 )
               },
             },
             {
               key: 'run',
               title: P.specCols.running,
-              width: 128,
-              maxWidth: 230,
-              ellipsis: true,
+              width: 120,
+              maxWidth: 260,
               render: (_, r) => {
                 if (!readRunning || r.targetKind === 'database' || r.targetKind === 'external')
                   return msg.common.empty
@@ -709,26 +765,20 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
                 if (!run) return <span className="text-muted-foreground">{P.noRunningSpec}</span>
                 const summary = run.mixed ? R.mixed : resourceSummary(run.runningSpec)
                 const same = !run.mixed && !!summary && summary === resourceSummary(plannedSpec(r))
-                const count = P.instances(run.runningReplicas)
-                const text = summary
-                  ? count + msg.common.titleSep + (same ? R.sameAsPlan : summary)
-                  : count
                 return (
-                  <span
-                    className={
-                      run.mixed ? 'text-warning' : same ? 'text-muted-foreground' : undefined
-                    }
-                    title={same ? summary : text}
-                  >
-                    {text}
-                  </span>
+                  <SpecCell
+                    count={P.instances(run.runningReplicas)}
+                    spec={same ? R.sameAsPlan : summary}
+                    title={summary}
+                    warning={run.mixed}
+                  />
                 )
               },
             },
             {
               key: 'ops',
               title: P.paramCols.actions,
-              width: 96,
+              width: 82,
               render: (_, r) => (
                 <RowActions
                   actions={[
@@ -762,7 +812,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       ) : (
         <DataTable<ParameterRow>
           variant={variant}
-          toolbar={sharedToolbar}
+          toolbar={paramToolbar}
           notice={validationNotice}
           columns={paramCols}
           data={planReady ? mergedParams : undefined}

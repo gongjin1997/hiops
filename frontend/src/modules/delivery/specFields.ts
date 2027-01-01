@@ -10,6 +10,7 @@ export const quantities = [
     name: 'cpuAmt',
     unit: 'cpuUnit',
     label: P.specCpuApply,
+    brief: P.specCpu,
     initial: 'm',
     key: 'cpu',
   },
@@ -17,6 +18,7 @@ export const quantities = [
     name: 'cpuLimitAmt',
     unit: 'cpuLimitUnit',
     label: P.specCpuLimit,
+    brief: P.specCpuLimit,
     initial: 'core',
     key: 'cpuLimit',
   },
@@ -24,6 +26,7 @@ export const quantities = [
     name: 'memAmt',
     unit: 'memUnit',
     label: P.specMemApply,
+    brief: P.specMem,
     initial: 'Gi',
     key: 'memory',
   },
@@ -31,6 +34,7 @@ export const quantities = [
     name: 'memLimitAmt',
     unit: 'memLimitUnit',
     label: P.specMemLimit,
+    brief: P.specMemLimit,
     initial: 'Gi',
     key: 'memoryLimit',
   },
@@ -111,7 +115,7 @@ export function resourceSummary(spec: Record<string, unknown> | undefined, repli
   return quantities
     .flatMap((f) => {
       const v = spec[f.key]
-      return typeof v === 'string' && v.trim() ? [f.label + ' ' + total(v, replicas)] : []
+      return typeof v === 'string' && v.trim() ? [f.brief + ' ' + total(v, replicas)] : []
     })
     .join(msg.common.titleSep)
 }

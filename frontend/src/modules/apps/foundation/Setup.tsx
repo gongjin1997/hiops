@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FoundationSetup, FoundationPreset } from '@/api/schema'
+import type { FoundationPlan, FoundationSetup, FoundationPreset } from '@/api/schema'
 import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
@@ -14,13 +14,16 @@ import T from './messages.json'
 
 type Props = { env: string; close: () => void }
 
-function useSetup({ env, close }: Props, success: string) {
+function useSetup({ env, close }: Props, success: string, next?: (plan: FoundationPlan) => void) {
   const intent = useIntent()
   return useAction((body: FoundationSetup) => setup(env, body, intent.key(env, body)), {
     success,
     invalidate: setupRefresh(env),
     errorToast: false,
-    onSuccess: close,
+    onSuccess: (plan) => {
+      close()
+      next?.(plan)
+    },
   })
 }
 
@@ -40,22 +43,31 @@ function RegisterLink({ env, scripts = false }: { env: string; scripts?: boolean
   )
 }
 
-export function EnablePreset({ env, preset, close }: Props & { preset: FoundationPreset }) {
+export function EnablePreset({
+  env,
+  preset,
+  close,
+  next,
+}: Props & {
+  preset: FoundationPreset
+  /** 启用后接着选主机安装；没有执行权限时不传，只启用 */
+  next?: (plan: FoundationPlan) => void
+}) {
   const [user, setUser] = useState('')
-  const act = useSetup({ env, close }, T.setupSuccess)
+  const act = useSetup({ env, close }, T.setupSuccess, next)
   return (
     <FormModal
       open
       title={T.setupTitle.replace('{name}', preset.name + ' ' + preset.version)}
       onClose={close}
       submitDisabled={!user}
-      submitText={T.setup}
+      submitText={next ? T.setupNext : T.setup}
       submitting={act.isPending}
       error={problem(act.error)}
       onSubmit={() => user && act.mutate({ preset: preset.code, executeUser: user })}
     >
       <div className="flex flex-col gap-4">
-        <Notice>{preset.description}</Notice>
+        <Hint>{preset.description}</Hint>
         <Field required label={T.account} help={T.accountTip}>
           <AccountSelect
             env={env}
