@@ -497,9 +497,7 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	}
 }
 
-// Catalog uploads above 64 KiB are streamed to software.package_root instead of the
-// database, served back from the file with range support, and listed with their
-// package format; small files and rows stored before stay inline and keep working.
+// Catalog files of every size are served from range-capable manifests.
 func TestReleaseArtifactManifestsPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")

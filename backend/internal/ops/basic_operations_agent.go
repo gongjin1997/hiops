@@ -19,7 +19,6 @@ import (
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
-	"os"
 )
 
 func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
@@ -343,20 +342,15 @@ func (s *Service) downloadJobFile(w http.ResponseWriter, r *http.Request, tx *sq
 		httpx.Fail(w, 409, "此作业没有可领取的文件")
 		return
 	}
-	var location string
 	if ref := work.StageArtifact; ref != nil {
-		if s.StageLocation == nil {
-			httpx.Fail(w, 409, "版本制品未配置")
-			return
-		}
-		var err error
-		location, err = s.StageLocation(ctx, tx, *ref, c.size, c.digest)
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, 409, "制品与作业快照不一致")
-			return
-		}
-		if err != nil {
+		var matches bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 AND file_id=$3)`,
+			ref.VersionID, ref.ArtifactID, c.fileID).Scan(&matches); err != nil {
 			httpx.InternalError(w, err)
+			return
+		}
+		if !matches || c.fileScope != "" || c.fileID == "" {
+			httpx.Fail(w, 409, "制品与作业快照不一致")
 			return
 		}
 	}
@@ -377,17 +371,7 @@ func (s *Service) downloadJobFile(w http.ResponseWriter, r *http.Request, tx *sq
 		file.Serve(w, r, "")
 		return
 	}
-	if work.StageArtifact != nil {
-		file, err := os.Open(location)
-		if err != nil {
-			httpx.Fail(w, 409, "版本制品不可用或大小发生变化")
-			return
-		}
-		defer file.Close()
-		httpx.SendAgentFile(w, file, c.size)
-		return
-	}
-	// 普通文件保存在作业中，分块读取，每次核对仍属于同一份未结束的作业。
+	// 仅手写文本使用作业内联正文。
 	if c.size == 0 {
 		httpx.AgentFileHeaders(w, 0)
 		return

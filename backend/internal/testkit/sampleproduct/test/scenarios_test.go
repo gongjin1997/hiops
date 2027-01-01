@@ -357,11 +357,10 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	t.Logf("Scenario ⑥ streaming artifact (%d MiB) verified with O(1) heap growth: %d KiB", artifactBytes>>20, heapGrowth>>10)
 }
 
-// A release artifact uploaded through the catalog above the inline limit is kept as a
-// file under software.package_root and still reaches a real agent through a release.
+// A catalog file reaches a real agent through a release.
 func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	script := "#!/bin/sh\necho file-artifact-ok\n" + strings.Repeat("# padding to move the upload past the inline limit\n", 3000)
+	script := "#!/bin/sh\necho file-artifact-ok\n" + strings.Repeat("# padding to exercise file transfers\n", 3000)
 	var mpBuf bytes.Buffer
 	mw := multipart.NewWriter(&mpBuf)
 	_ = mw.WriteField("name", "file-bin")

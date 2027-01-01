@@ -39,7 +39,6 @@ security:
 delivery:
   kit_root: "/srv/kits"
 software:
-  package_root: "/srv/software"
   stage_dir: "/srv/stage"
 audit:
   gm_hmac_enabled: true

@@ -118,10 +118,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres (" + testkit.DatabaseEnv + ")")
 	}
 	db := testkit.FreshDB(t, dsn)
-	pkgRoot := t.TempDir()
-	if err := os.Chmod(pkgRoot, 0700); err != nil {
-		t.Fatal(err)
-	}
 	adminPass := "P606-" + rand.Text() + "-Aa2!"
 	// Real agents also sync the script registry. Give the isolated test server its own ephemeral key.
 	var testKey [32]byte
@@ -129,9 +125,8 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: hex.EncodeToString(testKey[:])},
-		DSN:                 dsn,
-		AdminPassword:       adminPass,
-		SoftwarePackageRoot: pkgRoot,
+		DSN:           dsn,
+		AdminPassword: adminPass,
 	})
 	if err != nil {
 		t.Fatal(err)

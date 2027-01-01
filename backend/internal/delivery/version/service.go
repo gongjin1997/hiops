@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/artifact"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -28,10 +28,10 @@ import (
 
 // Options configures the Product Version service (P5-16).
 type Options struct {
-	DB                *sql.DB
-	KitRoot           string // Platform delivery.kit_root (HIOPS_DELIVERY_KIT_ROOT)
-	ArtifactStoreRoot string // Version artifact storage directory (defaults to SoftwarePackageRoot)
-	Routes            *httpx.RouteRegistry
+	DB            *sql.DB
+	KitRoot       string // Platform delivery.kit_root (HIOPS_DELIVERY_KIT_ROOT)
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -95,11 +95,8 @@ func (s *Service) openKitRoot() (*os.Root, error) {
 	return root, nil
 }
 
-// ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
-//  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
-//  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
-//  3. Stream-verifies and copies EVERY artifact O(1) RAM with configurable size cap (1-byte tamper rejected!);
-//  4. Persists immutable delivery_product_versions + child tables.
+// ImportManifestV2 streams the sources before starting the publication transaction.
+// Only a complete, verified version and its files can become visible together.
 func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
 	source, parsedKey, fe := validateImportPlatformRequest(req)
 	if fe.Any() {
@@ -110,11 +107,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 	defer kitRoot.Close()
-	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
-	if storeBase == "" {
-		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
-	}
-
 	dir, file, err := kitSource(kitRoot, source)
 	if err != nil {
 		return ProductVersion{}, err
@@ -149,36 +141,44 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	actor := registrationActor{actorID, actorName, actorType}
-	// Both phases and recovery use the same PostgreSQL session and store lock.
-	lock, err := s.lockImport(ctx, storeBase, manifest.Product, manifest.Version)
-	if errors.Is(err, errImportBusy) {
-		return ProductVersion{}, fmt.Errorf("产品版本 %s@%s %w", manifest.Product, manifest.Version, err)
-	}
-	if err != nil {
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_product_versions WHERE product=$1 AND version=$2)`, manifest.Product, manifest.Version).Scan(&exists); err != nil {
 		return ProductVersion{}, err
 	}
-	defer lock.close()
-	cleanedStale, err := lock.recoverImport(ctx, "")
-	if err != nil {
+	if exists {
+		return ProductVersion{}, errVersionExists
+	}
+	storage := artifact.Store{DB: s.DB, Key: s.CredentialKey}
+	owner := artifact.Owner{Actor: actorID, Purpose: "product-version"}
+	ids := make([]string, len(manifest.Artifactory))
+	defer func() {
+		if len(ids) > 0 {
+			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = storage.DiscardBatch(clean, owner, ids)
+		}
+	}()
+	if err := s.stageArtifacts(ctx, prodRoot, storage, owner, &manifest, ids); err != nil {
 		return ProductVersion{}, err
 	}
 
-	// B16 #1: Phase 1 — Reserve unique version row in DB with status='importing' FIRST
-	// so duplicate versions fail BEFORE copying any file on disk!
 	verID := store.UID()
 	connectionsJSON, _ := json.Marshal(manifest.Connections)
 	if len(manifest.Connections) == 0 {
 		connectionsJSON = []byte("[]")
 	}
-	tx1, err := lock.conn.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return ProductVersion{}, err
 	}
-	defer tx1.Rollback()
-	if err := store.RequireOne(tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, status, description,
+	defer tx.Rollback()
+	if err := actor.lock(ctx, tx, "", perm.PermSystemIntegrationWrite); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, description,
  manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, created_by
-) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		verID, manifest.Product, manifest.Name, manifest.Version, manifest.Description,
 		manifestDigest, rawManifest, store.TextList(manifest.UpgradeFrom), connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, actorID,
 	)); err != nil {
@@ -188,62 +188,14 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 		return ProductVersion{}, err
 	}
-	if err := lock.checkTarget(); err != nil {
+	if err := artifact.PublishBatch(ctx, tx, owner, ids); err != nil {
 		return ProductVersion{}, err
 	}
-	if err := lock.claim(verID); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := tx1.Commit(); err != nil {
-		return ProductVersion{}, err
-	}
-
-	finalDir := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version)
-	defer func() {
-		if lock.conn != nil {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if _, e := lock.recoverImport(cleanup, verID); e != nil {
-				slog.Warn("版本引入失败，保留现场供启动或重试时恢复", "id", verID, "error", e)
-			}
-		}
-	}()
-	if err := lock.stage(verID); err != nil {
-		return ProductVersion{}, err
-	}
-
-	if err := s.stageArtifacts(ctx, prodRoot, lock, verID, &manifest); err != nil {
-		return ProductVersion{}, err
-	}
-
-	// Begin phase two on the owning session before touching the shared target.
-	tx, err := lock.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	defer tx.Rollback()
-	if err := actor.lock(ctx, tx, "", perm.PermSystemIntegrationWrite); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := lock.publish(ctx, tx, verID); err != nil {
-		return ProductVersion{}, err
-	}
-
-	if err := manifest.insertRows(ctx, tx, verID, finalDir, versionFiles); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := tx.QueryRowContext(ctx, `UPDATE delivery_product_versions SET status='ready'
-WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != nil {
+	if err := manifest.insertRows(ctx, tx, verID, ids, versionFiles); err != nil {
 		return ProductVersion{}, err
 	}
 	imported, err := loadVersion(ctx, tx, verID)
 	if err != nil {
-		return ProductVersion{}, err
-	}
-	if err := lock.verifyOwner(verID); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := lock.verifyDirectory(filepath.Join(manifest.Product, manifest.Version), verID); err != nil {
 		return ProductVersion{}, err
 	}
 	event := actor.event("", "product_version.import", verID, map[string]any{
@@ -261,21 +213,13 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	if err := tx.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
-	// A completed directory is never eligible for crash recovery, even if a
-	// stale database snapshot is restored against the same store.
-	if err := lock.root.Remove(filepath.Join(manifest.Product, manifest.Version, lock.marker(verID))); err != nil {
-		slog.Warn("版本已引入，移除暂存标记失败", "id", verID, "error", err)
-	}
-	lock.close()
-	if cleanedStale {
-		imported.Notice = "上次引入未完成，已清理"
-	}
+	ids = nil
 	return imported, nil
 }
 
 // Each non-empty manifest section is one COPY on the publishing transaction.
 // Text and JSON travel as text, so the driver never encodes them as bytea.
-func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir string, files []VersionFile) error {
+func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID string, ids []string, files []VersionFile) error {
 	if err := store.CopyRows(ctx, tx, "delivery_version_services", []string{
 		"id", "version_id", "service_name", "app", "tier", "depends_on", "deploy_mode", "template_ref", "template_doc",
 		"artifact_refs", "default_replicas", "default_spec", "deploy_timeout_seconds", "failure_policy", "checks",
@@ -313,9 +257,9 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
-		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "sha256", "size_bytes", "storage_location",
+		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "file_id",
 	}, m.Artifactory, func(i int, a ArtifactEntry) ([]any, error) {
-		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i))}, nil
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, ids[i]}, nil
 	}); err != nil {
 		return err
 	}
@@ -324,61 +268,6 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 	}, files, func(_ int, f VersionFile) ([]any, error) {
 		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.SHA256, f.Content}, nil
 	})
-}
-
-// 暂存和入库均按版本内序号定位文件，制品名称和标识只作业务元数据。
-func artifactFile(i int) string { return fmt.Sprintf("artifact-%d", i) }
-
-func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *importLock, id string, manifest *ManifestV2) error {
-	stage, err := lock.root.OpenRoot(filepath.Join(".staging", id))
-	if err != nil {
-		return err
-	}
-	defer stage.Close()
-	var buf []byte
-	if len(manifest.Artifactory) > 0 {
-		buf = make([]byte, artifactBufferSize)
-	}
-	templates := make(map[string][]*ServiceSpec)
-	for i := range manifest.Services {
-		svc := &manifest.Services[i]
-		if svc.TemplateRef != "" {
-			ref := "art-" + svc.TemplateRef
-			templates[ref] = append(templates[ref], svc)
-		}
-	}
-	for i := range manifest.Artifactory {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		a := &manifest.Artifactory[i]
-		if s.OnBeforeCopyArtifact != nil {
-			if err := s.OnBeforeCopyArtifact(i, *a); err != nil {
-				return err
-			}
-		}
-		if err := a.copyVerified(ctx, src, stage, artifactFile(i), buf); err != nil {
-			return err
-		}
-		consumers := templates[a.ID]
-		if len(consumers) == 0 {
-			continue
-		}
-		if a.Size > maxVersionFileBytes {
-			return httpx.Rejection(fmt.Sprintf("模板制品 %s 超过 8 MiB", a.ID))
-		}
-		raw, err := stage.ReadFile(artifactFile(i))
-		if err != nil {
-			return fmt.Errorf("读取模板制品 %s 失败: %w", a.ID, err)
-		}
-		if err = prepareBundle(ctx, raw, manifest, consumers); err != nil {
-			return httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
-		}
-	}
-	if err := manifest.validateCheckTargets(); err != nil {
-		return err
-	}
-	return manifest.validateScriptRules()
 }
 
 // LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)
@@ -625,24 +514,27 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 	}, `WITH files AS (
    SELECT artifact_id,service_name,coalesce(nullif(service_name,''),nullif(name,''),artifact_id) AS name,
      coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
-     regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
-   FROM delivery_version_artifacts
+     regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,file_id
+   FROM delivery_version_artifacts d JOIN artifact_files m ON m.id=d.file_id
    WHERE version_id=$1 AND artifact_type IN ('package','release')
  ), chosen AS (
    SELECT DISTINCT ON (f.name,f.version,f.digest) f.*, a.id AS existing
-   FROM files f LEFT JOIN software_artifacts a ON a.environment_id=$3
-     AND a.name=f.name AND a.version=f.version AND a.digest=f.digest
+   FROM files f LEFT JOIN (
+     SELECT a.id,a.name,a.version,a.artifact_type,m.sha256 AS digest
+     FROM software_artifacts a JOIN artifact_files m ON m.id=a.file_id WHERE a.environment_id=$3
+   ) a ON a.name=f.name
+     AND a.version=f.version AND a.digest=f.digest
    ORDER BY f.name,f.version,f.digest,f.service_name,f.artifact_id,a.artifact_type,a.id
  ), created AS (
-   INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,created_by)
-   SELECT replace(gen_random_uuid()::text,'-',''),$3,'kitting',name,version,filename,digest,size_bytes,'local',storage_location,$4
+   INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by)
+   SELECT replace(gen_random_uuid()::text,'-',''),$3,'kitting',name,version,filename,file_id,$4
    FROM chosen WHERE existing IS NULL
-   RETURNING id,name,version,digest
+   RETURNING id,name,version,file_id
  )
  SELECT coalesce(c.existing,i.id),f.artifact_id,f.name,f.version,f.digest,f.size_bytes,
         c.existing IS NOT NULL OR f.artifact_id<>c.artifact_id
  FROM files f JOIN chosen c USING(name,version,digest)
- LEFT JOIN created i USING(name,version,digest)
+ LEFT JOIN created i ON i.name=c.name AND i.version=c.version AND i.file_id=c.file_id
  ORDER BY f.service_name,f.artifact_id`, pv.ID, pv.Version, envID, actorID)
 }
 

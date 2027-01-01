@@ -67,9 +67,9 @@ CREATE TABLE delivery_version_artifacts (
  service_name text NOT NULL DEFAULT '',
  artifact_version text NOT NULL DEFAULT '',
  rel_path text NOT NULL,
- sha256 text NOT NULL,
- size_bytes bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 10737418240),
- storage_location text NOT NULL CHECK (btrim(storage_location)<>''),
+ file_id text NOT NULL,
+ file_scope text NOT NULL DEFAULT '' CHECK (file_scope=''),
+ FOREIGN KEY (file_scope,file_id) REFERENCES artifact_files(scope,id),
  UNIQUE (version_id, artifact_id)
 );
 

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,15 +32,15 @@ type Options struct {
 	// DSN lets the scheduler listen for work on the same database as New.
 	DSN                   string
 	EnrollmentAgentBinary string
-	SoftwarePackageRoot   string
-	SoftwareStageDir      string
-	Upgrade               upgrade.Source
-	Delivery              wire.Options
-	AuditSigner           *auditpkg.AuditSigner
-	AdminPassword         string
-	SecureCookie          bool
-	StrictCSRF            bool
-	GatewayUpstreamTLS    *tls.Config
+
+	SoftwareStageDir   string
+	Upgrade            upgrade.Source
+	Delivery           wire.Options
+	AuditSigner        *auditpkg.AuditSigner
+	AdminPassword      string
+	SecureCookie       bool
+	StrictCSRF         bool
+	GatewayUpstreamTLS *tls.Config
 }
 
 // Server wires the services of all domains to one database. The services in
@@ -83,11 +82,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		return nil, err
 	}
 	environment.SyncRuntimeSettingsFromDB(ctx, db)
-	if cleaned, cerr := s.Versions.CleanupStaleImports(ctx); cerr != nil {
-		slog.Warn("cleanup stale product version imports failed", "error", cerr)
-	} else if cleaned > 0 {
-		slog.Info("cleaned up stale importing product versions on startup", "count", cleaned)
-	}
 	return s, nil
 }
 

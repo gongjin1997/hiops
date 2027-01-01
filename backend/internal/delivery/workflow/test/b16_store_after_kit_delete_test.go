@@ -26,8 +26,7 @@ import (
 )
 
 // TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres verifies B16 test #3:
-// Once product versions are imported into the immutable version store (delivery_version_files +
-// software.package_root), completely deleting h.KitRoot does NOT break deploy, upgrade, or DB rollback.
+// Once product versions are imported into the immutable version store, completely deleting h.KitRoot does NOT break deploy, upgrade, or DB rollback.
 func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)

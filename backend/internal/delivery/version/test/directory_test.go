@@ -242,7 +242,7 @@ func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
 func TestDirectoryDetectsChangedArtifactPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	root := sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{"api/order.jar": "before", "api/install.sh": directoryScript})
-	svc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: t.TempDir(),
+	svc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot,
 		OnBeforeCopyArtifact: func(_ int, a version.ArtifactEntry) error {
 			return os.WriteFile(filepath.Join(root, a.Path), []byte("change"), 0600)
 		},

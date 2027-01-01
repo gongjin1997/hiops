@@ -43,7 +43,6 @@ func (s *Server) OpsService() *ops.Service {
 	return &ops.Service{
 		DB:            s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,
-		StageLocation: version.StageLocation,
 	}
 }
 
@@ -168,9 +167,9 @@ func (s *Server) targetsFinishedTx(ctx context.Context, tx *sql.Tx, run executio
 
 func (s *Server) newVersionService() *version.Service {
 	return version.NewService(version.Options{
-		DB:                s.DB,
-		KitRoot:           s.options.Delivery.VersionSourceDir,
-		ArtifactStoreRoot: s.options.SoftwarePackageRoot,
+		DB:            s.DB,
+		KitRoot:       s.options.Delivery.VersionSourceDir,
+		CredentialKey: s.options.Delivery.CredentialKey,
 
 		Routes:       s.Routes,
 		AccountAdmin: s.IAM.AccountAdmin,

@@ -2559,103 +2559,90 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 	if want.Components.Schemas["ProductVersion"] == nil || want.Paths["/system/product-versions/import"]["post"] == nil {
 		t.Fatal("offline product version contract missing")
 	}
-	for _, configured := range []bool{false, true} {
-		t.Run(fmt.Sprintf("packageRoot=%t", configured), func(t *testing.T) {
-			opts := app.Options{DSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
-				Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}}
-			if configured {
-				opts.SoftwarePackageRoot = t.TempDir()
-			}
-			s, err := app.New(t.Context(), openTestDB(t), opts)
+	opts := app.Options{DSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
+		Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}}
+	s, err := app.New(t.Context(), openTestDB(t), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inspect := func(label string, h http.Handler) {
+		t.Helper()
+		server := httptest.NewServer(h)
+		defer server.Close()
+		client := server.Client()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.Jar = jar
+		login := encode(map[string]string{"username": "admin", "password": testEnvironmentPassword})
+		res, err := client.Post(server.URL+"/api/v1/login", "application/json", bytes.NewReader(login))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s login HTTP %d", label, res.StatusCode)
+		}
+		get := func(path string, dst any) {
+			t.Helper()
+			resp, err := client.Get(server.URL + "/api/v1" + path)
 			if err != nil {
 				t.Fatal(err)
 			}
-
-			// Startup already ran recovery. Exercise an explicit early lookup too.
-			if configured {
-				if _, err := s.Versions.CleanupStaleImports(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s GET %s HTTP %d", label, path, resp.StatusCode)
 			}
-			inspect := func(label string, h http.Handler) {
-				t.Helper()
-				server := httptest.NewServer(h)
-				defer server.Close()
-				client := server.Client()
-				jar, err := cookiejar.New(nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				client.Jar = jar
-				login := encode(map[string]string{"username": "admin", "password": testEnvironmentPassword})
-				res, err := client.Post(server.URL+"/api/v1/login", "application/json", bytes.NewReader(login))
-				if err != nil {
-					t.Fatal(err)
-				}
-				res.Body.Close()
-				if res.StatusCode != http.StatusOK {
-					t.Fatalf("%s login HTTP %d", label, res.StatusCode)
-				}
-				get := func(path string, dst any) {
-					t.Helper()
-					resp, err := client.Get(server.URL + "/api/v1" + path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer resp.Body.Close()
-					if resp.StatusCode != http.StatusOK {
-						t.Fatalf("%s GET %s HTTP %d", label, path, resp.StatusCode)
-					}
-					if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
-						t.Fatal(err)
-					}
-				}
-				var got openapi.Document
-				get("/openapi.json", &got)
-				for _, path := range []string{"/system/product-versions", "/environments/main/product-versions"} {
-					var list map[string]json.RawMessage
-					get(path, &list)
-					if list["items"] == nil || string(list["total"]) != "0" {
-						t.Errorf("%s %s: expected empty version list", label, path)
-					}
-				}
-				var missing, changed []string
-				compare := func(name string, wanted, actual any) {
-					if actual == nil {
-						missing = append(missing, name)
-					} else if !bytes.Equal(encode(wanted), encode(actual)) {
-						changed = append(changed, name)
-					}
-				}
-				for path, methods := range want.Paths {
-					for method, op := range methods {
-						compare(method+" "+path, op, got.Paths[path][method])
-					}
-				}
-				for name, model := range want.Components.Schemas {
-					compare(name, model, got.Components.Schemas[name])
-				}
-				slices.Sort(missing)
-				slices.Sort(changed)
-				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.Routes.Specs()), len(got.Components.Schemas))
-				if !bytes.Equal(encode(got), encode(want)) || len(s.Routes.Specs()) != len(specs) {
-					t.Errorf("%s OpenAPI differs from offline: missing %v, changed %v", label, missing, changed)
-				}
+			if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
+				t.Fatal(err)
 			}
-			first := s.Handler(nil)
-			inspect("first", first)
-			cached := s.Versions
-			inspect("rebuilt", s.Handler(nil))
-			if s.Versions != cached {
-				t.Error("handler replaced cached product version service")
+		}
+		var got openapi.Document
+		get("/openapi.json", &got)
+		for _, path := range []string{"/system/product-versions", "/environments/main/product-versions"} {
+			var list map[string]json.RawMessage
+			get(path, &list)
+			if list["items"] == nil || string(list["total"]) != "0" {
+				t.Errorf("%s %s: expected empty version list", label, path)
 			}
-			inspect("first after rebuild", first)
-		})
+		}
+		var missing, changed []string
+		compare := func(name string, wanted, actual any) {
+			if actual == nil {
+				missing = append(missing, name)
+			} else if !bytes.Equal(encode(wanted), encode(actual)) {
+				changed = append(changed, name)
+			}
+		}
+		for path, methods := range want.Paths {
+			for method, op := range methods {
+				compare(method+" "+path, op, got.Paths[path][method])
+			}
+		}
+		for name, model := range want.Components.Schemas {
+			compare(name, model, got.Components.Schemas[name])
+		}
+		slices.Sort(missing)
+		slices.Sort(changed)
+		t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.Routes.Specs()), len(got.Components.Schemas))
+		if !bytes.Equal(encode(got), encode(want)) || len(s.Routes.Specs()) != len(specs) {
+			t.Errorf("%s OpenAPI differs from offline: missing %v, changed %v", label, missing, changed)
+		}
 	}
+	first := s.Handler(nil)
+	inspect("first", first)
+	cached := s.Versions
+	inspect("rebuilt", s.Handler(nil))
+	if s.Versions != cached {
+		t.Error("handler replaced cached product version service")
+	}
+	inspect("first after rebuild", first)
 }
 
 func TestN05ConcurrentHandlersPostgres(t *testing.T) {
-	s, err := New(t.Context(), openTestDB(t), Options{AdminPassword: testEnvironmentPassword, SoftwarePackageRoot: t.TempDir(), Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}})
+	s, err := New(t.Context(), openTestDB(t), Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}

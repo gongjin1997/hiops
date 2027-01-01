@@ -153,8 +153,6 @@ type ClusterHarness struct {
 	AdminCookie *http.Cookie
 	CSRFCookie  *http.Cookie
 	KitRoot     string
-	// PackageRoot holds the packages and version artifacts of the server.
-	PackageRoot string
 	AgentBinary string
 	Agents      []*ManagedAgent
 
@@ -187,10 +185,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	if err := os.MkdirAll(kitRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	pkgRoot := filepath.Join(t.TempDir(), "pkg-root")
-	if err := os.MkdirAll(pkgRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	stageDir := filepath.Join(t.TempDir(), "stage-dir")
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -206,8 +200,8 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		AdminPassword:         adminPass,
 		DSN:                   dsn,
 		EnrollmentAgentBinary: agentBin,
-		SoftwarePackageRoot:   pkgRoot,
-		SoftwareStageDir:      stageDir,
+
+		SoftwareStageDir: stageDir,
 		Delivery: wire.Options{
 			CredentialKey:    CredentialKey,
 			VersionSourceDir: kitRoot,
@@ -238,7 +232,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		HTTP:        ts,
 		AdminPass:   adminPass,
 		KitRoot:     kitRoot,
-		PackageRoot: pkgRoot,
 		downloads:   downloads,
 		AgentBinary: agentBin,
 	}

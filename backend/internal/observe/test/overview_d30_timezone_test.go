@@ -394,9 +394,8 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 	t.Cleanup(func() { _ = db.Close() })
 
 	kitRoot := filepath.Join(t.TempDir(), "kit")
-	pkgRoot := filepath.Join(t.TempDir(), "pkg")
 	stageDir := filepath.Join(t.TempDir(), "stage")
-	for _, dir := range []string{kitRoot, pkgRoot, stageDir} {
+	for _, dir := range []string{kitRoot, stageDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -404,10 +403,10 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 
 	adminPass := "D30Clock!2026-Pass"
 	srv, err := app.New(context.Background(), db, app.Options{
-		AdminPassword:       adminPass,
-		DSN:                 dsn,
-		SoftwarePackageRoot: pkgRoot,
-		SoftwareStageDir:    stageDir,
+		AdminPassword: adminPass,
+		DSN:           dsn,
+
+		SoftwareStageDir: stageDir,
 		Delivery: wire.Options{
 			CredentialKey:    strings.Repeat("6b", 32),
 			VersionSourceDir: kitRoot,

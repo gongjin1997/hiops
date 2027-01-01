@@ -87,18 +87,14 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := testkit.FreshDB(t, dsn)
-	pkgRoot := t.TempDir()
-	if err := os.Chmod(pkgRoot, 0700); err != nil {
-		t.Fatal(err)
-	}
 	credKey := strings.Repeat("6b", 32)
 	adminPass := "P608-" + rand.Text() + "-Aa2!"
 	srv, err := app.New(t.Context(), db, app.Options{
-		DSN:                 dsn,
-		AdminPassword:       adminPass,
-		SoftwarePackageRoot: pkgRoot,
-		SoftwareStageDir:    t.TempDir(),
-		Delivery:            delivwire.Options{CredentialKey: credKey},
+		DSN:           dsn,
+		AdminPassword: adminPass,
+
+		SoftwareStageDir: t.TempDir(),
+		Delivery:         delivwire.Options{CredentialKey: credKey},
 	})
 	if err != nil {
 		t.Fatal(err)

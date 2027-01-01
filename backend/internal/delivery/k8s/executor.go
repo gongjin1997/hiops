@@ -499,7 +499,7 @@ func loadImageArtifacts(ctx context.Context, db store.Queryer, versionID, servic
 	return store.Rows(ctx, db, func(r *sql.Rows, a *version.ArtifactEntry) error {
 		return r.Scan(&a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256)
 	}, `SELECT artifact_type,name,service_name,artifact_version,rel_path,sha256
- FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type='image'
+ FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE version_id=$1 AND artifact_type='image'
  AND service_name IN ('',$2)`, versionID, service)
 }
 

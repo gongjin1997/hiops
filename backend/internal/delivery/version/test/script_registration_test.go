@@ -364,19 +364,12 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	pv := importAndRegister(t, h, rel, "sample-runner")
-	// A ready version cannot contain a partial transfer, even for an empty file.
-	for _, it := range []struct {
-		size     int64
-		location string
-	}{{0, "  "}, {-1, "file"}, {10<<30 + 1, "file"}} {
-		if _, err := h.DB.Exec(`INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location) VALUES ('invalid',$1,'invalid','x',repeat('a',64),$2,$3)`, pv.ID, it.size, it.location); err == nil {
-			t.Fatalf("incomplete artifact accepted %+v", it)
-		}
-	}
+	testkit.RequireForeignKeyViolation(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,file_id)
+ SELECT 'invalid',id,'invalid','x','missing' FROM delivery_product_versions LIMIT 1`)
 	// Several manifest entries can refer to the same service package. Only packages can be registered.
 	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_artifacts
- (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
- SELECT 'copy-'||i,version_id,'copy-'||i,CASE WHEN i=0 THEN 'file' ELSE artifact_type END,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,file_id)
+ SELECT 'copy-'||i,version_id,'copy-'||i,CASE WHEN i=0 THEN 'file' ELSE artifact_type END,name,service_name,artifact_version,rel_path,file_id
  FROM (SELECT * FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type IN ('package','release')
        ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
 	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
@@ -441,9 +434,9 @@ func TestVersionImportSkippedWritesPostgres(t *testing.T) {
 			if registrationSnapshot(t, h) != before {
 				t.Fatal("skipped write left partial version, registration or audit")
 			}
-			dir := filepath.Join(h.PackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
-			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-				t.Fatal("failed import published a directory")
+			var staged int
+			if err := h.DB.QueryRow(`SELECT count(*) FROM artifact_files WHERE purpose='product-version'`).Scan(&staged); err != nil || staged != 0 {
+				t.Fatalf("failed import leaked %d files: %v", staged, err)
 			}
 			restore()
 			var imported version.ProductVersion
@@ -684,7 +677,7 @@ func TestArtifactRegistrationIndependentPostgres(t *testing.T) {
 		}
 	}
 	var total, unique int
-	if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT (name,version,digest)) FROM software_artifacts`).Scan(&total, &unique); err != nil || total == 0 || total != unique {
+	if err := h.DB.QueryRow(`SELECT count(*),count(DISTINCT (name,version,f.sha256)) FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id`).Scan(&total, &unique); err != nil || total == 0 || total != unique {
 		t.Fatalf("concurrent registration count %d distinct %d err %v", total, unique, err)
 	}
 	assertNoRegistration(t, h, pv)

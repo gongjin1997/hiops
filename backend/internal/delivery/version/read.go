@@ -221,7 +221,7 @@ func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {
 		b.byID[id].Artifacts = append(b.byID[id].Artifacts, a)
 		return nil
 	}, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes
- FROM delivery_version_artifacts WHERE version_id=ANY($1) ORDER BY version_id,service_name,artifact_id`, b.ids)
+ FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE version_id=ANY($1) ORDER BY version_id,service_name,artifact_id`, b.ids)
 }
 
 func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {

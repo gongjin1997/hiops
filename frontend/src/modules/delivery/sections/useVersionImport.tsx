@@ -15,7 +15,6 @@ import {
   FormModal,
   Input,
   Notice,
-  toast,
 } from '@/kit'
 import { deliveryKeys, importPlatformVersion, useVersionSources } from '../api'
 import R from '../registrationMessages.json'
@@ -88,7 +87,7 @@ function ImportDialog({
       invalidate: [deliveryKeys.envVersions(env)],
       form,
       errorToast: false,
-      success: (pv) => (pv.notice ? '' : R.imported),
+      success: R.imported,
     },
   )
 
@@ -123,7 +122,6 @@ function ImportDialog({
           doImport.mutate(v, {
             onSuccess: (pv) => {
               onClose()
-              if (pv.notice) toast.info(pv.notice)
               if (pv.id) onImported?.(pv.id)
             },
           })

@@ -249,7 +249,7 @@ func readReportArtifacts(ctx context.Context, tx *sql.Tx, manifests map[string]r
 		collect(id, a)
 		return nil
 	}, `SELECT version_id,artifact_id,service_name,name,artifact_version,sha256,size_bytes
- FROM delivery_version_artifacts WHERE `+filter+` FOR SHARE`, args...)
+ FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE `+filter+` FOR SHARE OF a, f`, args...)
 }
 
 type rollbackArtifactKey struct{ versionID, ref string }

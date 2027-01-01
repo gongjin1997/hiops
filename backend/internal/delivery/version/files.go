@@ -1,8 +1,8 @@
 package version
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/library"
 	"hiops/internal/httpx"
@@ -108,59 +109,103 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 	return files, nil
 }
 
-// 从同一文件流计算摘要。标准目录先生成清单，入库时一边搬运一边核对。
-func (a ArtifactEntry) transfer(ctx context.Context, src *os.Root, dst io.Writer, buf []byte) (int64, string, error) {
+// Open the source under the configured root. Verify the handle, not only
+// the path, before consuming bytes from a directory that may still change.
+func (a ArtifactEntry) openSource(src *os.Root) (*os.File, int64, error) {
 	key := filepath.FromSlash(a.Path)
-	info, err := src.Stat(key)
+	bad := httpx.Rejection(fmt.Sprintf("请检查制品 %s 是否存在且为常规文件", a.Path))
+	if info, err := src.Stat(key); err != nil || !info.Mode().IsRegular() {
+		return nil, 0, bad
+	}
+	f, err := src.Open(key)
+	if err != nil {
+		return nil, 0, bad
+	}
+	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return 0, "", httpx.Rejection(fmt.Sprintf("请检查制品 %s 是否存在且为常规文件", a.Path))
+		f.Close()
+		return nil, 0, bad
 	}
 	if info.Size() == 0 && strings.HasSuffix(a.Path, ".jar") {
-		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 是空文件，请提供可用的 JAR", a.Path))
+		f.Close()
+		return nil, 0, httpx.Rejection(fmt.Sprintf("制品 %s 是空文件，请提供可用的 JAR", a.Path))
 	}
-	if info.Size() > agentproto.MaxArtifactBytes {
-		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
-	}
-	file, err := src.Open(key)
-	if err != nil {
-		return 0, "", fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
-	}
-	defer file.Close()
-	n, digest, err := agentproto.CopyPayload(ctx, dst, file, info.Size(), buf)
+	return f, info.Size(), nil
+}
+
+func (a ArtifactEntry) inspect(ctx context.Context, src *os.Root, buf []byte) (int64, string, error) {
+	f, size, err := a.openSource(src)
 	if err != nil {
 		return 0, "", err
 	}
-	if n != info.Size() {
-		return 0, "", fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
+	defer f.Close()
+	n, sum, err := agentproto.CopyPayload(ctx, io.Discard, f, size, buf)
+	if err == nil && n != size {
+		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 读取时大小发生变化", a.Path))
 	}
-	return n, digest, nil
+	return n, sum, err
 }
 
-// 暂存文件只有在整版校验完成时才能发布，失败后版本锁持有者回收暂存目录。
-func (a *ArtifactEntry) copyVerified(ctx context.Context, src, stage *os.Root, name string, buf []byte) error {
-	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, m *ManifestV2, ids []string) error {
+	templates := make(map[string][]*ServiceSpec)
+	for i := range m.Services {
+		svc := &m.Services[i]
+		if svc.TemplateRef != "" {
+			ref := "art-" + svc.TemplateRef
+			templates[ref] = append(templates[ref], svc)
+		}
+	}
+	for i := range m.Artifactory {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a := &m.Artifactory[i]
+		if s.OnBeforeCopyArtifact != nil {
+			if err := s.OnBeforeCopyArtifact(i, *a); err != nil {
+				return err
+			}
+		}
+		consumers := templates[a.ID]
+		file, err := a.stage(ctx, root, storage, owner, m, consumers)
+		ids[i] = file.ID
+		if err != nil {
+			return err
+		}
+		a.Size = file.Size
+	}
+	if err := m.validateCheckTargets(); err != nil {
 		return err
 	}
-	n, digest, err := a.transfer(ctx, src, out, buf)
-	closeErr := out.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if digest != a.ChecksumSHA256 {
-		return httpx.Rejection(fmt.Sprintf("制品 %s 摘要与清单不一致，请核对交付源文件", a.Path))
-	}
-	a.Size = n
-	return nil
+	return m.validateScriptRules()
 }
 
-// StageLocation 在节点领取事务中核对下发时确定的版本、制品、长度和摘要。
-func StageLocation(ctx context.Context, tx *sql.Tx, ref agentproto.StageArtifactWork, size int64, digest string) (string, error) {
-	var location string
-	err := tx.QueryRowContext(ctx, `SELECT storage_location FROM delivery_version_artifacts
- WHERE version_id=$1 AND artifact_id=$2 AND size_bytes=$3 AND sha256=$4`, ref.VersionID, ref.ArtifactID, size, digest).Scan(&location)
-	return location, err
+// Only the parsed template is captured in memory. The parser sees exactly the
+// bytes being signed off, even if a source is replaced while importing.
+func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, storage artifact.Store, owner artifact.Owner, m *ManifestV2, consumers []*ServiceSpec) (artifact.File, error) {
+	f, size, err := a.openSource(root)
+	if err != nil {
+		return artifact.File{}, err
+	}
+	defer f.Close()
+	var src io.Reader = f
+	var raw bytes.Buffer
+	if len(consumers) > 0 {
+		if size > maxVersionFileBytes {
+			return artifact.File{}, httpx.Rejection(fmt.Sprintf("模板制品 %s 超过 8 MiB", a.ID))
+		}
+		src = io.TeeReader(io.LimitReader(f, size+1), &raw)
+	}
+	file, err := storage.Stage(ctx, owner, src)
+	if err != nil {
+		return file, err
+	}
+	if file.Size != size || file.SHA256 != a.ChecksumSHA256 {
+		return file, httpx.Rejection(fmt.Sprintf("制品 %s 摘要与清单不一致，请核对交付源文件", a.Path))
+	}
+	if len(consumers) > 0 {
+		if err := prepareBundle(ctx, raw.Bytes(), m, consumers); err != nil {
+			return file, httpx.Rejection(fmt.Sprintf("模板制品 %s 无效，%s", a.ID, err))
+		}
+	}
+	return file, nil
 }

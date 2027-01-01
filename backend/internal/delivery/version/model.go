@@ -211,7 +211,6 @@ type ProductVersion struct {
 	Scripts     []ScriptEntry              `json:"scripts,omitempty"`
 	Artifacts   []ArtifactEntry            `json:"artifacts,omitempty"`
 	Files       []VersionFile              `json:"files,omitempty"`
-	Notice      string                     `json:"notice,omitempty"`
 }
 
 // ImportRequest 引入清单文件或按服务组织的产品版本目录。

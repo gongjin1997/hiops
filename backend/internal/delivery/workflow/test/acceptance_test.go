@@ -268,8 +268,10 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
  ('other','different-product','6.0',repeat('6',64),'ready'),
  ('incomplete','sample','7.0','','ready')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='disabled';
- INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
- SELECT id,id,'component','订单组件','web',version,'component.zip',repeat('a',64),100,'fixture-'||id FROM delivery_product_versions
+ INSERT INTO artifact_files(id,owner_id,purpose,size_bytes,sha256,sha512,sealed_at,published_at) VALUES
+ ('fixture','admin','product-version',100,repeat('a',64),repeat('0',128),now(),now());
+ INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,file_id)
+ SELECT id,id,'component','订单组件','web',version,'component.zip','fixture' FROM delivery_product_versions
  WHERE id IN ('ready','disabled','alternate','other','different');
  UPDATE delivery_product_versions SET manifest_json=jsonb_build_object('product',product,'version',version,'formatVersion',2,
  'artifactory',jsonb_build_array(jsonb_build_object('id','component','name','订单组件','service_name','web','version',version,'checksum_sha256',repeat('a',64))))
@@ -324,22 +326,26 @@ func TestReportArtifactEvidencePostgres(t *testing.T) {
 		checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
 	}
 	expectRefusal() // 尚无制品
-	planExec(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
- SELECT x,'target',x,'文件','web','1.0','file',repeat('a',64),100,'fixture-'||x FROM unnest(ARRAY['file','extra']) x`)
+	planExec(t, h.DB, `INSERT INTO artifact_files(id,owner_id,purpose,size_bytes,sha256,sha512,sealed_at,published_at) VALUES
+ ('fixture','admin','product-version',100,repeat('a',64),repeat('0',128),now(),now());
+ INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,file_id)
+ SELECT x,'target',x,'文件','web','1.0','file','fixture' FROM unnest(ARRAY['file','extra']) x`)
 	expectRefusal() // 不在清单中的额外记录
 	planExec(t, h.DB, `DELETE FROM delivery_version_artifacts WHERE id='extra'`)
-	// 制品表直接拒绝无效大小和空存储位置。其他可写入的来源错配必须由验收拒绝。
-	for _, invalid := range []string{"size_bytes=-1", "size_bytes=10737418241", "storage_location='  '"} {
-		_, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_version_artifacts SET "+invalid+" WHERE id='file'")
+	for _, invalid := range []string{"size_bytes=-1", "sha256='malformed'"} {
+		_, err := h.DB.ExecContext(t.Context(), "UPDATE artifact_files SET "+invalid+" WHERE id='fixture'")
 		var dbErr *pq.Error
 		if !errors.As(err, &dbErr) || dbErr.Code != "23514" {
 			t.Fatalf("artifact %s: %v", invalid, err)
 		}
 	}
-	for _, change := range []string{"sha256=repeat('b',64)", "name='其他'", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {
+	planExec(t, h.DB, `UPDATE artifact_files SET sha256=repeat('b',64) WHERE id='fixture'`)
+	expectRefusal()
+	planExec(t, h.DB, `UPDATE artifact_files SET sha256=repeat('a',64) WHERE id='fixture'`)
+	for _, change := range []string{"name='其他'", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {
 		planExec(t, h.DB, "UPDATE delivery_version_artifacts SET "+change+" WHERE id='file'")
 		expectRefusal()
-		planExec(t, h.DB, `UPDATE delivery_version_artifacts SET artifact_id='file',name='文件',service_name='web',artifact_version='1.0',sha256=repeat('a',64),size_bytes=100 WHERE id='file'`)
+		planExec(t, h.DB, `UPDATE delivery_version_artifacts SET artifact_id='file',name='文件',service_name='web',artifact_version='1.0' WHERE id='file'`)
 	}
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)

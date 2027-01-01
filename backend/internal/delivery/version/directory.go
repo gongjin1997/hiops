@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -118,7 +117,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 			return nil, err
 		}
 		a := &m.Artifactory[i]
-		a.Size, a.ChecksumSHA256, err = a.transfer(ctx, root, io.Discard, buf)
+		a.Size, a.ChecksumSHA256, err = a.inspect(ctx, root, buf)
 		if err != nil {
 			return nil, err
 		}

@@ -14,14 +14,12 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/release"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
 // TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres verifies P5-16:
 //   - Importing sample-erp 1.0.0 & 1.1.0 with Ed25519 signatures (Decision D3)
 //   - 1-byte artifact tamper rejected immediately
-//   - Enforce the 10 GiB single-artifact limit before copying data
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
 //   - Explicit script registration reuses unchanged scripts in the same environment.
 func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *testing.T) {
@@ -44,24 +42,6 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		LargeArtifactBytes: 512 << 10,
 		SigningKey:         priv,
 	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// 扩为稀疏文件。校验实际文件长度，不改清单声明或其他请求的上限。
-	large := filepath.Join(h.KitRoot, "1.0.0", sampleproduct.ProductCode, "report-worker", "1.0.0", "report-worker.bin")
-	if err := os.Truncate(large, (10<<30)+1); err != nil {
-		t.Fatal(err)
-	}
-	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"sourcePath":      "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
-		"publicKeyBase64": pubB64,
-	}, map[string]string{httpx.IdempotencyKeyHeader: "pv-overcap-1"})
-	message, err := io.ReadAll(overCapResp.Body)
-	_ = overCapResp.Body.Close()
-	if err != nil || overCapResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(message), "10 GiB") {
-		t.Fatalf("expected 10 GiB limit message, status=%d err=%v", overCapResp.StatusCode, err)
-	}
-	if err := os.Truncate(large, 512<<10); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,7 +153,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 }
 
 // TestVersionArtifactDirectReleaseOnRealAgentPostgres verifies Issue 28c:
-// A kitted artifact imported via Product Version (storage_kind='local', zero DB body)
+// A kitted artifact imported via Product Version
 // can be registered into software_artifacts and directly deployed to a real hiops-agent
 // via POST /api/v1/environments/{environment}/releases with streaming O(1) RAM!
 func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {

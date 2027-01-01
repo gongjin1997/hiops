@@ -80,8 +80,7 @@ type DeliveryConfig struct {
 }
 
 type SoftwareConfig struct {
-	PackageRoot string `yaml:"package_root"`
-	StageDir    string `yaml:"stage_dir"`
+	StageDir string `yaml:"stage_dir"`
 }
 
 type AuditConfig struct {
@@ -353,7 +352,6 @@ func (cfg *Config) envSetters() map[string]envSetter {
 		"HIOPS_AGENT_SUPERVISOR_TRUST":                text(&cfg.Agent.SupervisorTrust),
 		"HIOPS_DELIVERY_KIT_ROOT":                     text(&cfg.Delivery.KitRoot),
 		"HIOPS_DELIVERY_PRECHECK_MAX_AGE":             text(&cfg.Delivery.PrecheckMaxAge),
-		"HIOPS_SOFTWARE_PACKAGE_ROOT":                 text(&cfg.Software.PackageRoot),
 		"HIOPS_SOFTWARE_STAGE_DIR":                    text(&cfg.Software.StageDir),
 		"HIOPS_AUDIT_HMAC_KEY_FILE":                   text(&cfg.Audit.HMACKeyFile),
 		"HIOPS_AUDIT_HMAC_KEY_ID":                     text(&cfg.Audit.HMACKeyID),
@@ -576,8 +574,7 @@ func (c Config) Summary(s Secrets) string {
 		credentialKeySummary(c.Security.CredentialKeyFile, s.CredentialKey),
 		fileStatus(c.Security.InitialAdminPasswordFile, s.InitialAdminPassword))
 	fmt.Fprintf(&b, "  delivery.kit_root=%s delivery.precheck_max_age=%s\n", textOrUnset(c.Delivery.KitRoot), textOrUnset(c.Delivery.PrecheckMaxAge))
-	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s\n",
-		textOrUnset(c.Software.PackageRoot), textOrUnset(c.Software.StageDir))
+	fmt.Fprintf(&b, "  software.stage_dir=%s\n", textOrUnset(c.Software.StageDir))
 	fmt.Fprintf(&b, "  audit.hmac_key=%s audit.gm_hmac_enabled=%t audit.gm_hmac_key=%s\n",
 		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey))
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
@@ -593,9 +590,6 @@ func (c Config) Warnings(s Secrets) []string {
 	var warnings []string
 	if strings.TrimSpace(s.AuditHMACKey) == "" && (!c.Audit.GMHMACEnabled || strings.TrimSpace(s.AuditGMHMACKey) == "") {
 		warnings = append(warnings, "未配置 audit.hmac_key_file（或国密 HMAC 密钥），新写入的审计记录将标记为“未签名”")
-	}
-	if strings.TrimSpace(c.Software.PackageRoot) == "" {
-		warnings = append(warnings, "未配置版本制品库目录（software.package_root / HIOPS_SOFTWARE_PACKAGE_ROOT），将无法引入产品版本")
 	}
 	return warnings
 }

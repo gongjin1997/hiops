@@ -28,9 +28,9 @@ func ConfiguredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	options := app.Options{
 		DSN:                   sec.DatabaseURL,
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
-		SoftwarePackageRoot:   cfg.Software.PackageRoot,
-		SoftwareStageDir:      strings.TrimSpace(cfg.Software.StageDir),
-		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
+
+		SoftwareStageDir: strings.TrimSpace(cfg.Software.StageDir),
+		Upgrade:          upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		Delivery: wire.Options{
 			CredentialKey:    sec.CredentialKey,
 			VersionSourceDir: cfg.Delivery.KitRoot,

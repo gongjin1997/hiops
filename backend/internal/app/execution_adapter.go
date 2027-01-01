@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -423,25 +422,18 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 			return execution.DispatchResult{}, err
 		}
 	}
-	var storageLoc, artSHA, artPath string
+	var fileID, artSHA, artPath string
 	var artSize int64
-	if err := s.DB.QueryRowContext(ctx, `SELECT a.storage_location,a.sha256,a.size_bytes,a.rel_path
- FROM delivery_version_artifacts a JOIN delivery_product_versions v ON v.id=a.version_id
+	if err := s.DB.QueryRowContext(ctx, `SELECT a.file_id,f.sha256,f.size_bytes,a.rel_path
+ FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id AND f.published_at IS NOT NULL JOIN delivery_product_versions v ON v.id=a.version_id
  JOIN delivery_version_services s ON s.version_id=v.id AND s.service_name=$5
  WHERE a.version_id=$1 AND a.artifact_id=$2 AND v.product=$3 AND v.version=$4 AND a.artifact_id=ANY(s.artifact_refs)`,
-		in.VersionID, in.ArtifactID, in.Product, in.Version, in.ServiceName).Scan(&storageLoc, &artSHA, &artSize, &artPath); err != nil {
+		in.VersionID, in.ArtifactID, in.Product, in.Version, in.ServiceName).Scan(&fileID, &artSHA, &artSize, &artPath); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("找不到当前服务的版本制品 %s: %w", in.ArtifactID, err)
 	}
 	if in.Filename != path.Base(artPath) {
 		return execution.DispatchResult{}, errors.New("下发文件名与版本制品不一致")
 	}
-	if strings.TrimSpace(storageLoc) == "" || len(artSHA) != 64 {
-		return execution.DispatchResult{}, fmt.Errorf("制品 %s 缺少有效存储位置或 SHA-256 摘要", in.ArtifactID)
-	}
-	if _, err := os.Stat(storageLoc); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("制品 %s 存储文件不可访问: %w", in.ArtifactID, err)
-	}
-
 	relPath := path.Join(in.Product, in.Version, in.ServiceName, in.Filename)
 	work := agentproto.OperationWork{
 		Timeout: in.Timeout,
@@ -466,7 +458,7 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 	}
 	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
 		kind: "sendfile", name: "kernel:sendArtifact:" + in.Filename, work: work,
-		size: artSize, digest: artSHA, fingerprint: fp,
+		size: artSize, digest: artSHA, fingerprint: fp, fileID: fileID,
 		message: fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", in.Filename, agentTarget.HostName, in.StageRoot, relPath),
 	})
 }

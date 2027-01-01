@@ -106,6 +106,30 @@ func (s Store) Discard(ctx context.Context, o Owner, id string) error {
 	return err
 }
 
+// PublishBatch makes every staged member of a product version visible in the
+// caller's transaction. Missing, stale and duplicate IDs abort the whole import.
+func PublishBatch(ctx context.Context, tx *sql.Tx, o Owner, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE artifact_files SET published_at=now() WHERE scope=$1 AND owner_id=$2 AND purpose=$3
+ AND sealed_at IS NOT NULL AND published_at IS NULL AND id=ANY($4)`, o.Env, o.Actor, o.Purpose, store.TextList(ids))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != int64(len(ids)) {
+		return ErrIncomplete
+	}
+	return err
+}
+
+func (s Store) DiscardBatch(ctx context.Context, o Owner, ids []string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM artifact_files WHERE scope=$1 AND owner_id=$2 AND purpose=$3
+ AND published_at IS NULL AND id=ANY($4)`, o.Env, o.Actor, o.Purpose, store.TextList(ids))
+	return err
+}
+
 // Sweep abandons idle sessions and releases unreachable database blocks. A
 // remote object may belong to another installation or a backup of this DB.
 // Leave its version intact for reuse and bucket lifecycle management.

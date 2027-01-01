@@ -3127,7 +3127,6 @@ export interface ProductVersion {
   id: string;
   manifestSha256: string;
   name: string;
-  notice?: string;
   parameters?: ParamDefinition[];
   product: string;
   scripts?: ScriptEntry[];
