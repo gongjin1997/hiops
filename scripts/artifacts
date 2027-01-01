@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare this local instance's MinIO, or resume a file through its regular HTTP API."""
 import argparse
+import gzip
 import hashlib
 import http.client
 import http.cookiejar
@@ -11,6 +12,8 @@ import re
 import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -164,6 +167,50 @@ def upload(client, url, stream, size, digest):
     return upload_id
 
 
+def pack(folder, output):
+    """Create a reproducible, relocatable binary bundle from a prepared tree."""
+    folder = folder.resolve(strict=True)
+    output = output.absolute()
+    if (not folder.is_dir() or folder == folder.parent or folder in output.resolve().parents
+            or not output.name.endswith(".tar.gz")):
+        raise ValueError("请指定独立的二进制备料目录，在目录外新建 .tar.gz 文件")
+    if output.exists() or output.is_symlink():
+        raise ValueError("输出文件已存在，请更换文件名")
+    count, expanded = 0, 0
+    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+        tmp = Path(work) / "pack"
+        with tmp.open("xb") as stream, gzip.GzipFile(filename="", mode="wb", compresslevel=6,
+                                                    fileobj=stream, mtime=0) as data, \
+                tarfile.open(fileobj=data, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+            for path in sorted(folder.rglob("*")):
+                if not path.is_symlink() and path.is_dir():
+                    continue
+                source = path.resolve(strict=True)
+                name = path.relative_to(folder).as_posix()
+                if (folder not in source.parents or not source.is_file() or "\\" in name
+                        or not name.isprintable()):
+                    raise ValueError("只能打包目录内的普通文件，请核对 " + name)
+                with source.open("rb") as src:
+                    before = os.fstat(src.fileno())
+                    member = tarfile.TarInfo(name)
+                    member.size = before.st_size
+                    member.mode = 0o755 if before.st_mode & 0o111 else 0o644
+                    archive.addfile(member, src)
+                    after = os.fstat(src.fileno())
+                    if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+                        raise ValueError("打包时源文件已变化，请重新备料")
+                    count += 1
+                    expanded += member.size
+        if not count:
+            raise ValueError("备料目录没有文件")
+        with tmp.open("rb") as src:
+            size, digest = checksum(src)
+        # No replace on a concurrent invocation with the same output name.
+        os.link(tmp, output)
+    return {"filename": output.name, "sizeBytes": str(size), "sha256": digest,
+            "expandedBytes": str(expanded), "fileCount": count}
+
+
 def software_platform(value, variant=None, build=None):
     if value is None:
         if variant is not None or build is not None:
@@ -254,6 +301,9 @@ def main():
     parser = argparse.ArgumentParser(description="通过本地 HiOps 管理制品")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("minio", help="接入本地制品桶，由 scripts/local minio 调用")
+    bundle = commands.add_parser("pack", help="把已备齐的二进制目录制作成可复现的 .tar.gz 离线包")
+    bundle.add_argument("source", type=Path, help="仅包含安装程序和依赖的独立目录")
+    bundle.add_argument("output", type=Path, help="目录外尚不存在的 .tar.gz 文件")
     send = commands.add_parser("put", help="上传到交付文件库或登记软件包。中断后可重跑续传")
     send.add_argument("path", type=Path)
     send.add_argument("--env", default="main", help="目标环境编号，默认 main")
@@ -267,6 +317,9 @@ def main():
     send.add_argument("--build", help="系统构建标识")
     send.add_argument("--verify", action="store_true", help="写入后重新下载并校验")
     args = parser.parse_args()
+    if args.command == "pack":
+        print(json.dumps(pack(args.source, args.output), ensure_ascii=False))
+        return
     if args.command == "put":
         if args.name is not None:
             args.name = args.name.strip()
@@ -296,5 +349,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, http.client.HTTPException, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, tarfile.TarError, http.client.HTTPException, subprocess.CalledProcessError) as error:
         raise SystemExit(f"操作失败，{error}") from None

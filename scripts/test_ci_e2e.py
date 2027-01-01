@@ -112,6 +112,35 @@ class LocalArtifactsTest(unittest.TestCase):
         args.platform = None
         self.assertIsNone(self.tools["registered"](client, args, "/", "/", 4, "f"*64))
 
+    def test_binary_pack_reproducible_and_local_only(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "program"
+            root.mkdir()
+            src = root / "server"
+            src.write_bytes(b"local\x00data")
+            src.chmod(0o755)
+            (root / "extra").symlink_to("server")
+            pack = self.tools["pack"]
+            output = Path(tmp) / "db.tar.gz"
+            first = pack(root, output)
+            src.touch()
+            second = pack(root, Path(tmp) / "second.tar.gz")
+            self.assertEqual(first["sha256"], second["sha256"])
+            self.assertEqual(first["expandedBytes"], "20")
+            with tarfile.open(output) as f:
+                self.assertTrue(f.getmember("extra").isreg())
+                self.assertEqual(f.getmember("server").mode, 0o755)
+                self.assertEqual(f.extractfile("extra").read(), b"local\x00data")
+            with self.assertRaises(ValueError):
+                pack(root, output)
+            with self.assertRaises(ValueError):
+                pack(root, root / "nested.tar.gz")
+            (root / "outside").symlink_to(output)
+            with self.assertRaises(ValueError):
+                pack(root, Path(tmp) / "invalid.tar.gz")
+            self.assertFalse((Path(tmp) / "invalid.tar.gz").exists())
+
     def test_existing_store_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

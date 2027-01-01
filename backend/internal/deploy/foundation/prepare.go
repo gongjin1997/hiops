@@ -159,7 +159,11 @@ func (b Blueprint) Params(install bool) []contract.TemplateParam {
 	}
 	out := []contract.TemplateParam{{Key: HostParam, Label: "执行节点", Type: contract.ParamTypeHost, Required: true}}
 	for _, key := range slices.Sorted(maps.Keys(defs)) {
-		out = append(out, contract.TemplateParam{Key: key, Type: contract.ParamTypeString, DefaultValue: b.Defaults[key], Required: defs[key]})
+		p := contract.TemplateParam{Key: key, Type: contract.ParamTypeString, DefaultValue: b.Defaults[key], Required: defs[key]}
+		if b.Preset != "" {
+			describePreset(&p)
+		}
+		out = append(out, p)
 	}
 	return out
 }

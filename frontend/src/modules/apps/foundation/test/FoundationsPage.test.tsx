@@ -14,8 +14,20 @@ import T from '../messages.json'
 vi.mock('@/domain/Code/Code', () => import('@/testing/code'))
 
 const inputs = [
-  { key: 'REDIS_HOST', defaultValue: '127.0.0.1', type: 'string' as const, required: true },
-  { key: 'REDIS_PORT', defaultValue: '6379', type: 'string' as const, required: true },
+  {
+    key: 'REDIS_HOST',
+    label: '本机地址',
+    defaultValue: '127.0.0.1',
+    type: 'string' as const,
+    required: true,
+  },
+  {
+    key: 'REDIS_PORT',
+    label: '服务端口',
+    defaultValue: '6379',
+    type: 'string' as const,
+    required: true,
+  },
 ]
 const plan: FoundationPlan = {
   id: 'redis',
@@ -153,6 +165,57 @@ it('按产品查到采用参数的实例，详情列出产品、服务和仍保�
   expect(env.writes()).toEqual([])
 })
 
+it('内置数据库沿用模板说明、固定本机地址并校验自己的端口', async () => {
+  const fields = [
+    { ...inputs[0]!, key: 'PG_HOST' },
+    { ...inputs[1]!, key: 'PG_PORT', defaultValue: '5432' },
+    {
+      key: 'PG_USER',
+      type: 'string' as const,
+      label: '数据库账号',
+      defaultValue: 'postgres',
+      description: '用于连接 postgres 库',
+    },
+    { key: 'SERVICE_DIR', type: 'string' as const, label: '实例目录' },
+  ]
+  const pg = {
+    ...plan,
+    name: 'PostgreSQL 单机',
+    version: '16.16',
+    preset: 'postgresql-local-16',
+    id: 'pg',
+    checkInputs: fields,
+    outputs: ['PG_HOST', 'PG_PORT'],
+  }
+  const env = mount({ plans: [pg] })
+  await click(T.existing)
+  expect(screen.getByText('127.0.0.1')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: '本机地址' })).toBeNull()
+  expect(screen.getByText('用于连接 postgres 库')).toBeTruthy()
+  fill(T.instanceName, 'orders')
+  await choose(T.host, 'first · 192.0.2.8')
+  const submit = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.existing,
+  }) as HTMLButtonElement
+  for (const key of ['01234', '1023', '65536']) {
+    fill('服务端口', key)
+    expect(submit.disabled).toBe(true)
+    expect(screen.getByText(T.portError)).toBeTruthy()
+  }
+  fill('服务端口', '65535')
+  expect(submit.disabled).toBe(false)
+  fireEvent.click(submit)
+  await waitFor(() =>
+    expect(env.writes()[0]?.body).toEqual({
+      action: 'existing',
+      planId: 'pg',
+      host: 'first',
+      name: 'orders',
+      parameters: { PG_HOST: '127.0.0.1', PG_PORT: '65535', PG_USER: 'postgres', SERVICE_DIR: '' },
+    }),
+  )
+})
+
 it('已有服务只传检查参数，维护主机仍可选，端口校验后可查记录和复核', async () => {
   const env = mount()
   await click(T.existing)
@@ -162,11 +225,11 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
   fill(T.instanceName, 'cache-east')
   await choose(T.host, 'first · 192.0.2.8')
   expect(await screen.findByText(/维护/)).toBeTruthy()
-  fill(T.redisPort, '65536')
+  fill('服务端口', '65536')
   const dialog = within(screen.getByRole('dialog'))
   const submit = dialog.getByRole('button', { name: T.existing }) as HTMLButtonElement
   expect(submit.disabled).toBe(true)
-  fill(T.redisPort, '6379')
+  fill('服务端口', '6379')
   fireEvent.click(submit)
   await waitFor(() => expect(env.writes()).toHaveLength(1))
   expect(env.writes()[0]?.body).toEqual({

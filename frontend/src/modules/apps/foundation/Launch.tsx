@@ -37,10 +37,15 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
   const params = Object.fromEntries(
     fields.map((f) => [f.key, values[f.key] ?? f.defaultValue ?? '']),
   )
-  const redis = plan.preset === 'redis-local-7.4'
-  const port = params.REDIS_PORT ?? ''
-  const invalidPort =
-    redis && !!port && (!/^[1-9]\d{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535)
+  const portField = (key: string) => !!plan.preset && key.endsWith('_PORT')
+  const invalidPort = (key: string) => {
+    const value = params[key]
+    return (
+      portField(key) &&
+      !!value &&
+      (!/^[1-9]\d{3,4}$/.test(value) || Number(value) < 1024 || Number(value) > 65535)
+    )
+  }
   const hosts = useHosts(env)
   const index = indexHosts(hosts.data ?? [], 'hostName')
   const options = (hosts.data ?? [])
@@ -76,8 +81,7 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
     (previous ||
       (hosts.isSuccess &&
         options.some((o) => o.value === host) &&
-        !invalidPort &&
-        fields.every((f) => !f.required || !!params[f.key]?.trim())))
+        fields.every((f) => !invalidPort(f.key) && (!f.required || !!params[f.key]?.trim()))))
   const verb = T[action]
   const title = (previous ? T.recheckTitle : install ? T.installTitle : T.existingTitle).replace(
     '{name}',
@@ -196,20 +200,26 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
           <>
             <div className="grid gap-4 md:grid-cols-2">
               {fields.map((f) => {
-                if (redis && f.key === 'REDIS_HOST')
+                const label = f.label || f.key
+                if (
+                  plan.preset &&
+                  plan.localOnly &&
+                  f.key.endsWith('_HOST') &&
+                  f.defaultValue === '127.0.0.1'
+                )
                   return (
-                    <Field key={f.key} label={T.redisHost} help={T.sameHost}>
+                    <Field key={f.key} label={label} help={f.description}>
                       <div className="py-2">{params[f.key]}</div>
                     </Field>
                   )
-                const port = redis && f.key === 'REDIS_PORT'
-                const label = port ? T.redisPort : f.key
+                const port = portField(f.key)
                 return (
                   <Field
                     key={f.key}
                     label={label}
                     required={!!f.required}
-                    error={port && invalidPort ? T.portError : undefined}
+                    help={f.description}
+                    error={invalidPort(f.key) ? T.portError : undefined}
                   >
                     <Input
                       aria-label={label}

@@ -1,6 +1,15 @@
 // 应用部署分组文案（页面设计「应用部署」）。
 export const apps = {
-  softwareSearch: ['Redis', '数据库', '中间件', '消息队列', '复用', '基础环境', '接入已有'],
+  softwareSearch: [
+    'Redis',
+    'PostgreSQL',
+    '数据库',
+    '中间件',
+    '消息队列',
+    '复用',
+    '基础环境',
+    '接入已有',
+  ],
   sections: {
     templates: '部署模板',
     groups: '组合模板',
