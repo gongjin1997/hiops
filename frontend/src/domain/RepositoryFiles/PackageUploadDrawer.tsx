@@ -5,7 +5,7 @@ import { FileUpload, type UploadItem, type UploadRequest } from '@/domain/FileUp
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import type { CatalogArtifact as SoftwareArtifact } from '@/api/schema'
-import { uploadFile } from '@/lib/transfer/upload'
+import { hashFile, uploadFile } from '@/lib/transfer/upload'
 import { checkSignal } from '@/lib/transfer/worker'
 import transfer from '@/lib/transfer/messages.json'
 import { belongsToEnv, envApi } from '@/lib/env'
@@ -28,14 +28,15 @@ const P = msg.ops.packages
 const bytes = new TextEncoder()
 type Metadata = { name: string; version: string }
 type Selection = { file: File; start: (values: Metadata) => void }
-type Attempt = Metadata & { file: File; receipt?: SoftwareArtifact }
+type Attempt = Metadata & { file: File; receipt?: SoftwareArtifact; reused?: boolean }
 type Props = {
   env: string
   archive?: SoftwareArtifact
   release?: { current: () => boolean }
+  known: readonly SoftwareArtifact[] | undefined
   read: () => Promise<SoftwareArtifact[]>
   onClose: () => void
-  onSaved: (artifact: SoftwareArtifact) => void
+  onSaved: (artifact: SoftwareArtifact, reused: boolean) => void
 }
 
 function valid(value: string, limit: number) {
@@ -58,7 +59,15 @@ function sameFile(item: SoftwareArtifact, attempt: Attempt) {
   )
 }
 
-export function PackageUploadDrawer({ env, archive, release, read, onClose, onSaved }: Props) {
+export function PackageUploadDrawer({
+  env,
+  archive,
+  release,
+  read,
+  onClose,
+  onSaved,
+  known,
+}: Props) {
   const [checking, setChecking] = useState<number>()
   const [form] = Form.useForm<Metadata>()
   const metadata = useDraftChanges()
@@ -182,11 +191,15 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
       if (release && !release.current()) throw new ApiError(403, t.accessChanged)
     }
 
+    // A package imported from a product has its own identity. It cannot
+    // stand in for a manually registered software release.
+    const candidate = (item: SoftwareArtifact) =>
+      !item.fromVersion && item.name === name && item.version === version
     async function lookup() {
       checkAccess()
       const items = await read().catch((error) => failed(error, t.readFailed))
       checkAccess()
-      return items.find((item) => item.name === name && item.version === version)
+      return items.find(candidate)
     }
 
     function verified(item: SoftwareArtifact | undefined, receipt: SoftwareArtifact) {
@@ -197,11 +210,25 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
     }
 
     // 中止不能撤销已经提交的制品。收到有效回执后，重试只读同环境记录。
-    if (last?.file === file) {
+    if (last?.file === file || known?.some(candidate)) {
+      if (last?.file === file && last.receipt && last.name === name && last.version === version)
+        return verified(await lookup(), last.receipt)
+      previous.current = attempt
       const item = await lookup()
-      if (last.receipt && last.name === name && last.version === version)
-        return verified(item, last.receipt)
-      if (item) throw new ApiError(409, t.conflict)
+      if (item) {
+        if (!validArtifact(item) || !belongsToEnv(item, env) || !sameFile(item, attempt))
+          throw new ApiError(409, t.conflict)
+        setChecking(0)
+        try {
+          const hash = await hashFile(file, signal, setChecking)
+          checkAccess()
+          if (hash !== item.sha256) throw new ApiError(409, t.conflict)
+          attempt.reused = true
+          return item
+        } finally {
+          if (!signal.aborted) setChecking(undefined)
+        }
+      }
     }
 
     const { uploadId, sha256: digest } = await transferPackage()
@@ -237,7 +264,8 @@ export function PackageUploadDrawer({ env, archive, release, read, onClose, onSa
       previous.current = undefined
       setRequestError(undefined)
     }
-    if (item?.status === 'uploaded' && item.result) onSaved(item.result)
+    if (item?.status === 'uploaded' && item.result)
+      onSaved(item.result, previous.current?.reused === true)
   }
 
   return (

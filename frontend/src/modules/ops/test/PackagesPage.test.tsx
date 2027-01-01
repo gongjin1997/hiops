@@ -59,11 +59,15 @@ function mount(opts: Options = {}) {
       permissions: opts.permissions ?? [read, write],
     })
   const posts: Request[] = []
+  const uploads: string[] = []
   const calls: string[] = []
   let gets = 0
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const part = uploadResponse(url, init)
-    if (part) return part
+    if (part) {
+      uploads.push(url)
+      return part
+    }
     calls.push(init.method + ' ' + url)
     if (url === '/api/v1/environments/other/artifacts' && init.method === 'GET') return list([])
     if (init.method === 'POST' && url.endsWith('/archive') && opts.put) return opts.put(init)
@@ -85,7 +89,7 @@ function mount(opts: Options = {}) {
       </QueryClientProvider>
     </TestShell>,
   )
-  return { client, router, posts, calls }
+  return { client, router, posts, calls, uploads }
 }
 
 beforeEach(() => {
@@ -289,12 +293,38 @@ it('回读摘要不符拒绝判成功，也不会再次写入', async () => {
   expect(posts).toHaveLength(1)
 })
 
-it('提交结果未知且已发现同名版本，保留文件并阻止重复写入', async () => {
+it('同名同版本先核对摘要，相同则不传文件并定位原记录', async () => {
+  const { uploads, posts } = mount({ get: () => list([artifact]) })
+  await start()
+  await screen.findByText(t.reused)
+  expect(uploads).toEqual([])
+  expect(posts).toEqual([])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('同名同版本且长度一致但摘要不同，保留文件供更正，不发送任何块', async () => {
+  const { uploads, posts } = mount({ get: () => list([{ ...artifact, sha256: 'a'.repeat(64) }]) })
+  await start()
+  await screen.findByText(t.conflict)
+  expect(uploads).toEqual([])
+  expect(posts).toEqual([])
+  expect(drawer().getByRole('button', { name: '重试 demo.bin' })).toBeTruthy()
+})
+
+it('提交结果未知时，核对同名版本的文件和摘要后只读复用', async () => {
   const { posts } = mount({ post: () => error(503) })
   await start()
   await screen.findByText(t.uncertain)
   action('重试')
-  await screen.findByText(t.conflict)
+  await screen.findByText(t.reused)
+  expect(posts).toHaveLength(1)
+})
+
+it('产品版本带来的同名软件包不占用手工登记，也不能替代回读', async () => {
+  const product = { ...artifact, id: 'from-kit', fromVersion: true }
+  const { posts } = mount({ get: (i) => list(i === 1 ? [product] : [product, artifact]) })
+  await start()
+  await screen.findByText('软件包已上传')
   expect(posts).toHaveLength(1)
 })
 
@@ -302,7 +332,8 @@ it('409 可更正版本再重试，回读按新版本判断', async () => {
   const corrected = { ...artifact, id: 'b', version: '2' }
   const { posts } = mount({
     post: (i) => (i === 1 ? error(409, '版本冲突') : saved(corrected)),
-    get: (i) => list(i === 3 ? [artifact, corrected] : [artifact]),
+    // 首次读取后，另一位用户抢先登记版本 1。
+    get: (i) => list(i === 1 ? [] : i === 2 ? [artifact] : [artifact, corrected]),
   })
   await start()
   await screen.findByText('版本冲突')
@@ -409,7 +440,10 @@ const copy = () => drawer().queryByRole('button', { name: '复制请求编号' }
 it('POST 500 同时保留结果未知和安全短号，Tab 与 Enter 只复制完整编号', async () => {
   const user = userEvent.setup()
   const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-  const { posts, calls } = mount({ post: () => fault({ requestId: firstId }) })
+  const { posts, calls } = mount({
+    post: () => fault({ requestId: firstId }),
+    get: (n) => list(n === 1 ? [] : [{ ...artifact, sha256: 'c'.repeat(64) }]),
+  })
   await start()
   await screen.findByText(t.uncertain)
   const button = await drawer().findByRole('button', { name: '复制请求编号' })
@@ -456,12 +490,12 @@ it('结果未知后核对失败更新同短号的复制目标，后续空仓才�
   })
   await start()
   await screen.findByText(t.uncertain)
-  await user.click(copy()!)
+  await user.click(await drawer().findByRole('button', { name: '复制请求编号' }))
   action('重试')
   await screen.findByText(t.readFailed)
   expect(posts).toHaveLength(1)
   expect(screen.queryByText('已复制')).toBeNull()
-  await user.click(copy()!)
+  await user.click(await drawer().findByRole('button', { name: '复制请求编号' }))
   expect(writeText.mock.calls).toEqual([[firstId], [nextId]])
   action('重试')
   await screen.findByText('软件包已上传')
@@ -477,7 +511,7 @@ it('201 后回读 500 仅复制回读号，剪贴板拒绝时手动复制，重�
   await start()
   await screen.findByText(t.readFailed)
   expect(screen.queryByText(t.uncertain)).toBeNull()
-  await user.click(copy()!)
+  await user.click(await drawer().findByRole('button', { name: '复制请求编号' }))
   const manual = await drawer().findByRole<HTMLInputElement>('textbox', { name: '完整请求编号' })
   expect(manual.value).toBe(firstId)
   expect(manual.readOnly).toBe(true)

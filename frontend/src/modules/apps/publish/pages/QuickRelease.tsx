@@ -18,6 +18,7 @@ import { type ReleaseCreateRequest, type ReleaseRecord } from '../api'
 import type { Access } from '../catalog/access'
 import { useQueryClient } from '@tanstack/react-query'
 import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
+import packageMessages from '@/domain/RepositoryFiles/packageUpload.json'
 import { PackageUploadDrawer } from '@/domain/RepositoryFiles/PackageUploadDrawer'
 import { check, formatName, useCatalog, verifyRelease } from '../catalog/data'
 import { ownerLabel } from '../catalog/ownership'
@@ -409,15 +410,16 @@ export function QuickRelease({ s, onClose }: { s: Access; onClose: () => void })
         <PackageUploadDrawer
           env={env}
           release={s}
+          known={artifacts.data}
           onClose={() => setUpload(false)}
           read={async () => (await artifacts.refetch({ throwOnError: true })).data ?? []}
-          onSaved={({ id }) => {
+          onSaved={({ id }, reused) => {
             if (!s.current()) return
             void client.invalidateQueries({ queryKey: warehousePackages(env) })
             draft.markDirty()
             form.setFieldsValue({ artifactId: id, nodeIds: [] })
             setUpload(false)
-            void toast.success(L.uploadSuccess)
+            void toast.success(reused ? packageMessages.reused : L.uploadSuccess)
           }}
         />
       )}

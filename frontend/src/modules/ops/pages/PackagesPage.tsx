@@ -198,9 +198,10 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
         <PackageUploadDrawer
           env={env}
           archive={archive}
+          known={query.data}
           onClose={() => setUpload(undefined)}
           read={async () => (await query.refetch({ throwOnError: true })).data ?? []}
-          onSaved={(artifact) => {
+          onSaved={(artifact, reused) => {
             if (!archive) {
               void client.invalidateQueries({ queryKey: releasePackages(env) })
               setSaved({ id: artifact.id, filter: list.q })
@@ -208,7 +209,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
             setUpload(undefined)
             void toast.success({
               key: 'package-upload',
-              content: archive ? t.archiveDone : P.uploaded,
+              content: archive ? t.archiveDone : reused ? t.reused : P.uploaded,
             })
           }}
         />
