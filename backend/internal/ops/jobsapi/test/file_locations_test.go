@@ -19,7 +19,7 @@ func objectKey(t *testing.T, h *sampleproduct.ClusterHarness, target, id string)
  AND store_revision=1 AND expires_at>now()`, h.EnvID, target, id).Scan(&key); err != nil || !strings.HasPrefix(key, "collect/") || len(key) != 40 {
 		t.Fatal("missing frozen random object name")
 	}
-	return key
+	return key + "-0"
 }
 
 func receiptLink(t *testing.T, h *sampleproduct.ClusterHarness, run execution.Run) string {
@@ -247,8 +247,8 @@ FROM ops_collection_objects o JOIN ops_jobs j ON j.id=o.job WHERE o.environment_
 			t.Fatal("pending reference stranded")
 		}
 	}
-	if s.Calls("DELETE") != 2 || s.Read(k) != nil {
+	if s.Calls("DELETE") != 1 || s.Read(k) != nil {
 		t.Fatal("pending object not reclaimed")
 	}
-	t.Log("failed post-PUT readback and never-uploaded reservation both reclaimed, including missing-object 404")
+	t.Log("failed post-PUT readback and never-uploaded reservation both reclaimed, only the reserved block deleted")
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"hiops/internal/agent/operation"
-	"hiops/internal/agentproto"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops/collect"
 	"hiops/internal/ops/collect/frames"
@@ -36,10 +36,12 @@ type streamStore struct {
 	attempts, created, gets, deletes               atomic.Int32
 	loseReply, earlyConflict, failRead, failDelete atomic.Bool
 	first                                          chan struct{}
+	reading, readResume                            chan struct{}
+	pauseRead                                      atomic.Bool
 	resume                                         chan struct{}
 }
 
-var streamObject = regexp.MustCompile(`^/sample/collect/[a-f0-9]{32}$`)
+var streamObject = regexp.MustCompile(`^/sample/collect/[a-f0-9]{32}-[0-9]+$`)
 
 func (s *streamStore) path(key string) string { return filepath.Join(s.dir, filepath.Base(key)) }
 
@@ -108,6 +110,17 @@ func (s *streamStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 	case "GET":
 		s.gets.Add(1)
+		if s.pauseRead.Swap(false) {
+			close(s.reading)
+			select {
+			case <-s.readResume:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				w.WriteHeader(503)
+				return
+			}
+		}
 		if s.failRead.Load() {
 			w.WriteHeader(503)
 			return
@@ -146,7 +159,7 @@ func (s *streamStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func registerStreamStore(t *testing.T, h *sampleproduct.ClusterHarness, name string, pause bool) *streamStore {
 	t.Helper()
-	s := &streamStore{dir: t.TempDir(), client: objectstore.Store{AccessKey: store.UID(), SecretKey: store.UID()}}
+	s := &streamStore{reading: make(chan struct{}), readResume: make(chan struct{}), dir: t.TempDir(), client: objectstore.Store{AccessKey: store.UID(), SecretKey: store.UID()}}
 	if pause {
 		s.first = make(chan struct{})
 		s.resume = make(chan struct{})
@@ -274,7 +287,7 @@ func exerciseSize(t *testing.T, size int64) {
 	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
 		t.Fatal("sample node failed")
 	}
-	if a.created.Load() != 1 || b.attempts.Load() != 0 {
+	if int64(a.created.Load()) != (size-1)/frames.Size+1 || b.attempts.Load() != 0 {
 		t.Fatalf("wrong upload count: attempts %d created %d", a.attempts.Load(), a.created.Load())
 	}
 	link := receiptLink(t, h, run)
@@ -290,11 +303,11 @@ FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, diges
 		t.Fatal("missing ciphertext")
 	}
 	var sample [512]byte
-	_, err = io.ReadFull(f, sample[:])
+	_, err = f.Read(sample[:])
 	stat, statErr := f.Stat()
 	f.Close()
 	count := (size + frames.Size - 1) / frames.Size
-	if err != nil || statErr != nil || string(sample[:4]) != "FCS1" || bytes.Contains(sample[:], []byte("private-marker")) || stat.Size() <= size+count*28 || stat.Size() > size+count*28+518 {
+	if err != nil || statErr != nil || bytes.Contains(sample[:], []byte("private-marker")) || stat.Size() <= min(size, int64(frames.Size)) || stat.Size() > frames.MaxSealed {
 		t.Fatal("invalid envelope")
 	}
 	checkStreamDownload(t, h, link, path, size, digest)
@@ -303,9 +316,15 @@ FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, diges
 	if peak.Load() > initial.HeapAlloc+(128<<20) {
 		t.Fatal("collection heap increase exceeded 128 MiB")
 	}
-	t.Logf("verified bytes=%d frames=%d wire=%d agent+platform+S3 sampled heap baseline=%d peak=%d elapsed=%s SHA256=%s", size, count, stat.Size(), initial.HeapAlloc, peak.Load(), time.Since(start).Round(time.Millisecond), digest)
+	t.Logf("verified bytes=%d blocks=%d first-block-wire=%d agent+platform+S3 sampled heap baseline=%d peak=%d elapsed=%s SHA256=%s", size, count, stat.Size(), initial.HeapAlloc, peak.Load(), time.Since(start).Round(time.Millisecond), digest)
 	if b.gets.Load() != 0 {
 		t.Fatal("followed changed store")
+	}
+	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(25*time.Hour), 10); err != nil {
+		t.Fatal(err)
+	}
+	if archived(t, h, id) || int64(a.deletes.Load()) != count {
+		t.Fatalf("parts retained: %d/%d", a.deletes.Load(), count)
 	}
 }
 
@@ -315,23 +334,102 @@ func TestFileStreamOneGiBPostgres(t *testing.T) {
 	if os.Getenv("HIOPS_TEST_COLLECTION_GIB") != "1" {
 		t.Skip("opt in to the 1 GiB synthetic transfer")
 	}
-	exerciseSize(t, agentproto.CollectionStreamMaxBytes)
+	exerciseSize(t, (1<<30)+1)
 }
 
-func TestFileStreamTooLargePostgres(t *testing.T) {
+// Explicit opt-in: use a separate private bucket without object versioning.
+func TestFileStreamMinIOPostgres(t *testing.T) {
+	remote := objectstore.Store{Endpoint: os.Getenv("HIOPS_TEST_MINIO_ENDPOINT"), Bucket: os.Getenv("HIOPS_TEST_COLLECTION_BUCKET"), AccessKey: os.Getenv("HIOPS_TEST_MINIO_ACCESS_KEY"), SecretKey: os.Getenv("HIOPS_TEST_MINIO_SECRET_KEY")}
+	if remote.Bucket == "" || remote.Endpoint == "" {
+		t.Skip("private collection bucket not configured")
+	}
+	if remote.Bucket == os.Getenv("HIOPS_TEST_MINIO_BUCKET") {
+		t.Fatal("use distinct buckets for versioned artifacts and expiring files")
+	}
 	h := sampleproduct.NewClusterHarness(t, 0)
-	s := registerStreamStore(t, h, "size-refusal", false)
+	var saved struct{ ID string }
+	form := collectMap{"name": "local-expiring", "envId": h.EnvID, "config": collectMap{"endpoint": remote.Endpoint, "bucket": remote.Bucket, "region": ""}, "credentials": collectMap{"accessKey": remote.AccessKey, "secretKey": remote.SecretKey}}
+	collectRequest(t, h, "POST", fileStores, form, nil, 201, &saved)
+	mustBind(t, h, saved.ID, 1, 0)
+	size := int64(2*frames.Size + 1)
+	if os.Getenv("HIOPS_TEST_COLLECTION_GIB") == "1" {
+		size = (1 << 30) + 1
+	}
+	p, path := streamNode(t, h, "minio-peer", size)
+	run := peerRun(t, h, p.host)
+	target := run.Steps[0].Targets[0].ID
+	first := objectKey(t, h, target, saved.ID)
+	purge := func() error {
+		return collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(25*time.Hour), 10)
+	}
+	defer func() {
+		if err := purge(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
+		t.Fatal("agent upload", err)
+	}
+	link := receiptLink(t, h, run)
+	digest := fileDigest(t, path)
+	checkStreamDownload(t, h, link, path, size, digest)
+	var count int64
+	if err := h.DB.QueryRow(`SELECT reserved_parts FROM ops_collection_objects WHERE target_id=$1`, target).Scan(&count); err != nil || count != (size-1)/frames.Size+1 {
+		t.Fatal("wrong block count", count, err)
+	}
+	if err := purge(); err != nil {
+		t.Fatal(err)
+	}
+	for i := int64(0); i < count; i++ {
+		if _, err := remote.Read(t.Context(), fmt.Sprintf("%s%d", first[:len(first)-1], i), frames.MaxSealed); !errors.Is(err, objectstore.ErrNotFound) {
+			t.Fatal("unexpected block after cleanup", i, err)
+		}
+	}
+	t.Logf("private MinIO verified %d bytes SHA256=%s, purged %d parts", size, digest, count)
+}
+
+func TestFileStreamDownloadRechecksAfterReadPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	s := registerStreamStore(t, h, "slow-reader", false)
 	mustBind(t, h, s.id, 1, 0)
-	p, _ := streamNode(t, h, "oversized", agentproto.CollectionStreamMaxBytes+1)
+	p, _ := streamNode(t, h, "blocked-read", 2048)
 	run := peerRun(t, h, p.host)
 	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
-		t.Fatal("sample node failed")
+		t.Fatal(err)
 	}
-	if got := refreshCollection(t, h, run.ID); got.Status != "failed" || s.attempts.Load() != 0 {
-		t.Fatal("oversized file uploaded or succeeded")
+	receiptLink(t, h, run)
+	id := run.Steps[0].Targets[0].ID
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s.pauseRead.Store(true)
+	result := make(chan error, 1)
+	go func() {
+		downloader := collect.Executor{DB: h.DB, Key: h.Server.OpsService().CredentialKey}
+		d, err := downloader.Download(ctx, h.EnvID, run.Actor, run.ID, id)
+		if d != nil {
+			d.Close()
+		}
+		result <- err
+	}()
+	select {
+	case <-s.reading:
+	case <-ctx.Done():
+		t.Fatal("read did not start")
 	}
-	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(10*time.Minute), 10); err != nil || archived(t, h, run.Steps[0].Targets[0].ID) {
-		t.Fatal("unused reservation not retired")
+	// Alter the receipt while storage is blocked. An in-flight object read
+	// must neither block the transaction nor publish the old snapshot.
+	short, stop := context.WithTimeout(ctx, 2*time.Second)
+	_, err := h.DB.ExecContext(short, `UPDATE ops_jobs SET digest=repeat('0',64) WHERE id=(SELECT job FROM ops_job_targets WHERE id=$1)`, id)
+	stop()
+	close(s.readResume)
+	if err != nil {
+		t.Fatal("job locked during storage read", err)
 	}
-	t.Log("1 GiB + 1 refused at node before PUT, no success, reservation reclaimed")
+	if !errors.Is(<-result, collect.ErrDenied) {
+		t.Fatal("stale receipt was accepted")
+	}
+	var n int
+	if err = h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='ops.file_collect.download'`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("download audited before final authorization", n, err)
+	}
 }

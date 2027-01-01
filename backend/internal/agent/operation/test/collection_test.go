@@ -125,8 +125,6 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 	must(unix.Mkfifo(sample("fifo"), 0600))
 	must(os.Symlink("loop-b", sample("loop-a")))
 	must(os.Symlink("loop-a", sample("loop-b")))
-	must(os.WriteFile(sample("large"), nil, 0600))
-	must(os.Truncate(sample("large"), agentproto.CollectionStreamMaxBytes+1))
 	must(os.WriteFile(sample("locked"), []byte("sample"), 0))
 
 	for _, tc := range []struct {
@@ -138,7 +136,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 		{"missing-binding", "ok", "", true}, {"no-stream", "ok", "", true}, {"conflicting-stream", "ok", "", true},
 		{"wrong-path", "ok", "", true}, {"canceled", "ok", "", true}, {"missing", "missing", "文件不存在", true}, {"empty", "empty", "文件为空", true},
 		{"directory", "folder", "不是普通文件", true}, {"fifo", "fifo", "不是普通文件", true}, {"link-loop", "loop-a", "成环", true},
-		{"oversize", "large", "超过大小上限", true}, {"no-permission", "locked", "节点程序账号 " + u.Username + " 没有读权限", true},
+		{"no-permission", "locked", "节点程序账号 " + u.Username + " 没有读权限", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "no-permission" && os.Geteuid() == 0 {

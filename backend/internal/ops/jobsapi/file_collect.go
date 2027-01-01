@@ -94,6 +94,7 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 403, "文件下载需要本人登录会话")
 		return
 	}
+	w = httpx.TransferResponse(w)
 	service := collect.Executor{DB: s.DB, Key: s.CredentialKey}
 	file, err := service.Download(r.Context(), r.PathValue("environment"), actor.ID, r.PathValue("run"), r.PathValue("target"))
 	switch {
@@ -121,8 +122,8 @@ func collectionOptions(req FileCollectRequest, fe *httpx.FieldErrors) *agentprot
 	var opt agentproto.CollectionOptions
 	if req.TailBytes != nil {
 		opt.TailBytes = *req.TailBytes
-		if opt.TailBytes < 1 || opt.TailBytes > agentproto.CollectionStreamMaxBytes {
-			fe.Add("tailBytes", "末尾长度须为 1 到 1073741824 的整数")
+		if opt.TailBytes < 1 {
+			fe.Add("tailBytes", "末尾长度须为正整数")
 		}
 	}
 	if req.DirectoryID != nil || req.DirectoryRevision != nil {

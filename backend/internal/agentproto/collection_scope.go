@@ -27,7 +27,7 @@ type CollectionRange struct {
 }
 
 func CollectionWindow(source, tail int64) (CollectionRange, bool) {
-	if source < 1 || tail < 0 || tail > CollectionStreamMaxBytes {
+	if source < 1 || tail < 0 {
 		return CollectionRange{}, false
 	}
 	out := CollectionRange{Mode: "full", SourceSize: source, Length: source, TailBytes: tail}
@@ -36,7 +36,7 @@ func CollectionWindow(source, tail int64) (CollectionRange, bool) {
 		out.Length = min(source, tail)
 		out.Offset = source - out.Length
 	}
-	return out, out.Length <= CollectionStreamMaxBytes
+	return out, true
 }
 
 // ValidCollectionDirectory accepts any canonical absolute directory, "/"
@@ -52,7 +52,7 @@ func ValidCollectionRelative(file string) bool {
 
 // wire distinguishes a resolved node claim from the opaque saved options.
 func ValidCollectionSelection(file string, opt *CollectionOptions, wire bool) bool {
-	if opt == nil || opt.TailBytes < 0 || opt.TailBytes > CollectionStreamMaxBytes {
+	if opt == nil || opt.TailBytes < 0 {
 		return false
 	}
 	if opt.DirectoryID == "" {

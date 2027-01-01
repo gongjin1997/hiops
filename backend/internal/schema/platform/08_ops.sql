@@ -39,6 +39,7 @@ CREATE TABLE ops_collection_objects (
  target_id text NOT NULL,
  store_id text NOT NULL,
  store_revision bigint NOT NULL,
+ reserved_parts bigint NOT NULL DEFAULT 0 CHECK (reserved_parts>=0),
  object_key text NOT NULL UNIQUE CHECK (object_key ~ '^collect/[0-9a-f]{32}$'),
  archive_pin text NOT NULL CHECK (archive_pin ~ '^[0-9a-f]{64}$'),
  expires_at timestamptz NOT NULL,

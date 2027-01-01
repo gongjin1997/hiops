@@ -9,12 +9,11 @@ import (
 
 // CollectionKind requires a bound node account and a pre-read lease check.
 const (
-	CollectionKind           = "collectFile"
-	CollectionHeader         = "X-HiOPS-Collection"
-	CollectionVersion        = "frames-v1"
-	CollectionUserHeader     = "X-HiOPS-Collection-User"
-	CollectionRoot           = "/opt/hiops/files"
-	CollectionStreamMaxBytes = 1 << 30
+	CollectionKind       = "collectFile"
+	CollectionHeader     = "X-HiOPS-Collection"
+	CollectionVersion    = "blocks-v1"
+	CollectionUserHeader = "X-HiOPS-Collection-User"
+	CollectionRoot       = "/opt/hiops/files"
 )
 
 func SupportsCollection(versions []string) bool {
@@ -32,7 +31,6 @@ const (
 	CollectionFailMissing    = "文件不存在"
 	CollectionFailNotFile    = "不是普通文件，只能收集普通文件"
 	CollectionFailEmpty      = "文件为空"
-	CollectionFailTooLarge   = "文件超过大小上限，可以改为只收集末尾一段"
 	CollectionFailLoop       = "路径里的符号链接成环"
 	CollectionFailUnreadable = "文件读取失败"
 	CollectionFailScope      = "无法核实文件收集授权或节点身份"
@@ -49,7 +47,7 @@ func CollectionReadDenied(account string) string {
 // collection failures above.
 func PublicCollectionFailure(message string) bool {
 	switch message {
-	case CollectionFailMissing, CollectionFailNotFile, CollectionFailEmpty, CollectionFailTooLarge,
+	case CollectionFailMissing, CollectionFailNotFile, CollectionFailEmpty,
 		CollectionFailLoop, CollectionFailUnreadable, CollectionFailScope:
 		return true
 	}

@@ -127,25 +127,40 @@ export function readSlice(chunk: Blob): Promise<ArrayBuffer> {
 }
 
 export async function digestBlob(blob: Blob, report: (processed: number) => void) {
+  return digestBlocks(blob.size, slices(blob), report)
+}
+
+// Reads are aligned to 64-byte boundaries except the final block.
+export async function digestBlocks(
+  size: number,
+  blocks: AsyncIterable<DataView>,
+  report: (processed: number) => void,
+) {
   const state = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ])
   const words = new Uint32Array(64)
-  const remainder = blob.size % 64
+  const remainder = size % 64
   const final = new Uint8Array(remainder < 56 ? 64 : 128)
   let processed = 0
-  for await (const block of slices(blob)) {
+  for await (const block of blocks) {
+    if (
+      block.byteLength > size - processed ||
+      (block.byteLength < size - processed && block.byteLength % 64 !== 0)
+    )
+      throw new Error('Invalid slice')
     let offset = 0
     for (; offset + 64 <= block.byteLength; offset += 64) compress(state, words, block, offset)
     if (offset < block.byteLength)
-      final.set(new Uint8Array(block.buffer, offset, block.byteLength - offset))
+      final.set(new Uint8Array(block.buffer, block.byteOffset + offset, block.byteLength - offset))
     processed += block.byteLength
     report(processed)
   }
+  if (processed !== size) throw new Error('Incomplete file')
   final[remainder] = 0x80
   const padding = new DataView(final.buffer)
-  padding.setUint32(final.length - 8, Math.floor(blob.size / 0x20000000))
-  padding.setUint32(final.length - 4, (blob.size * 8) >>> 0)
+  padding.setUint32(final.length - 8, Math.floor(size / 0x20000000))
+  padding.setUint32(final.length - 4, (size * 8) >>> 0)
   for (let i = 0; i < final.length; i += 64) compress(state, words, padding, i)
   return Array.from(state, (word) => word.toString(16).padStart(8, '0')).join('')
 }

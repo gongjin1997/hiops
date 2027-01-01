@@ -1,13 +1,13 @@
 package collect
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/objectstore"
@@ -41,7 +41,7 @@ func (b binding) identity() frames.Identity {
 }
 
 func PrepareStream(r *http.Request, tx *sql.Tx, key, env, id, digest string) (*Transfer, error) {
-	if r.ContentLength < 1 || r.ContentLength > agentproto.CollectionStreamMaxBytes || len(r.Header.Values("X-Content-Sha256")) != 1 {
+	if r.ContentLength < 1 || len(r.Header.Values("X-Content-Sha256")) != 1 {
 		return nil, ErrDenied
 	}
 	b, err := lookup(r.Context(), tx, env, id)
@@ -60,45 +60,27 @@ func PrepareStream(r *http.Request, tx *sql.Tx, key, env, id, digest string) (*T
 	return &Transfer{b: b, loc: loc, file: b.identity(), key: key}, nil
 }
 
-// An S3 provider can reject If-None-Match before reading the request.
-// Still verify the complete incoming file before accepting any prior object.
-type conditionalSink struct{ pipe *io.PipeWriter }
-
-func (s conditionalSink) Write(p []byte) (int, error) {
-	n, err := s.pipe.Write(p)
-	if errors.Is(err, objectstore.ErrExists) {
-		return len(p), nil
-	}
-	return n, err
-}
-
-// Send runs without job/node locks so a cancellation can commit during a
-// long upload. The worker owns only the pipe reader and is always joined.
-func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
-	ctx, cancel := context.WithDeadline(ctx, t.b.Expires.Add(-Retention))
-	defer cancel()
-	encoder, err := frames.New(t.key, t.file)
-	if err != nil {
-		return ErrDenied
-	}
-	reader, writer := io.Pipe()
-	uploaded := make(chan error, 1)
-	go func() {
-		remote := t.loc.remote
-		err := remote.Create(ctx, t.loc.Object, io.NopCloser(reader), encoder.Length())
-		_ = reader.CloseWithError(err)
-		uploaded <- err
-	}()
-	sealErr := encoder.Seal(ctx, conditionalSink{writer}, src)
-	_ = writer.CloseWithError(sealErr)
-	putErr := <-uploaded
-	if errors.Is(sealErr, frames.ErrInvalid) || ctx.Err() != nil {
-		return ErrDenied
-	}
-	if sealErr != nil || putErr != nil && !errors.Is(putErr, objectstore.ErrExists) {
-		return ErrStreamStore
-	}
-	return t.loc.verifyStream(ctx, t.key, t.file, nil)
+// Reserve each key before writing it. A failed response, job cancellation or
+// process exit leaves a durable cleanup bound based on actual progress, never
+// the file length announced by the peer.
+func (t *Transfer) Send(ctx context.Context, db *sql.DB, src io.Reader) error {
+	return t.file.Seal(ctx, t.key, src, func(index int64, data []byte) ([]byte, error) {
+		var reserved int64
+		err := db.QueryRowContext(ctx, `UPDATE ops_collection_objects a SET reserved_parts=greatest(a.reserved_parts,$4)
+ WHERE a.environment_id=$1 AND a.job=$2 AND a.archive_pin=$3 AND a.expires_at>clock_timestamp()
+ AND EXISTS(SELECT 1 FROM ops_jobs j JOIN ops_job_targets t ON t.environment_id=j.environment_id AND t.job=j.id
+ WHERE j.environment_id=a.environment_id AND j.id=a.job AND j.deadline>clock_timestamp()
+ AND t.id=a.target_id AND t.status='running' AND t.cancel_requested_at IS NULL)
+ RETURNING reserved_parts`, t.b.Env, t.b.Job, t.b.Pin, index+1).Scan(&reserved)
+		if err != nil {
+			return nil, ErrDenied
+		}
+		err = t.loc.remote.Create(ctx, t.loc.part(index), bytes.NewReader(data), int64(len(data)))
+		if err != nil && !errors.Is(err, objectstore.ErrExists) {
+			return nil, ErrStreamStore
+		}
+		return t.loc.readPart(ctx, index)
+	})
 }
 
 // Finalize must run after a fresh node and lease check. Recheck the current
@@ -125,24 +107,32 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	return b.publish(ctx, tx, t.file.Digest, t.file.Length, complete)
 }
 
-func (l location) verifyStream(ctx context.Context, key string, file frames.Identity, copyTo io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
-	defer cancel()
-	remote := l.remote
-	body, length, err := remote.Open(ctx, l.Object)
-	if errors.Is(err, objectstore.ErrNotFound) {
-		return ErrDenied
+func (l location) readPart(ctx context.Context, index int64) ([]byte, error) {
+	data, err := l.remote.Read(ctx, l.part(index), frames.MaxSealed)
+	if errors.Is(err, objectstore.ErrNotFound) || errors.Is(err, objectstore.ErrTooLarge) {
+		return nil, ErrDenied
 	}
 	if err != nil {
-		return ErrStreamStore
+		return nil, ErrStreamStore
 	}
-	defer body.Close()
-	var src io.Reader = body
-	if copyTo != nil {
-		src = io.TeeReader(body, copyTo)
-	}
-	if err = file.Open(ctx, key, src, length, io.Discard); err != nil {
+	return data, nil
+}
+
+func (l location) verifyStream(ctx context.Context, key string, file frames.Identity, copyTo io.Writer) error {
+	err := file.Open(ctx, key, func(index int64) ([]byte, error) {
+		data, err := l.readPart(ctx, index)
+		if err != nil {
+			return nil, err
+		}
+		if copyTo != nil {
+			if err := frames.Save(copyTo, data); err != nil {
+				return nil, err
+			}
+		}
+		return data, nil
+	}, io.Discard)
+	if errors.Is(err, frames.ErrInvalid) {
 		return ErrDenied
 	}
-	return nil
+	return err
 }

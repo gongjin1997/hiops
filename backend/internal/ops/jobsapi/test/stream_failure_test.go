@@ -160,7 +160,7 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	status := make(chan int, 1)
-	go func() { status <- putStream(ctx, p, w, bytes.Repeat([]byte{53}, 3*frames.Size), false) }()
+	go func() { status <- putStream(ctx, p, w, bytes.Repeat([]byte{53}, 3*frames.Size/16), false) }()
 	select {
 	case <-s.first:
 	case <-ctx.Done():
@@ -199,7 +199,7 @@ func TestFileStreamVersionAndLimitPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		size    int64
-	}{{"", 6}, {"unknown", 6}, {version, 0}, {version, -1}, {version, agentproto.CollectionStreamMaxBytes + 1}} {
+	}{{"", 6}, {"unknown", 6}, {version, 0}, {version, -1}, {version, (10 << 30) + 1}} {
 		req := httptest.NewRequest("PUT", agentproto.OperationPrefix+w.ID+"/file", bytes.NewReader([]byte("sample")))
 		req.Header = b.headers()
 		req.ContentLength = tc.size
@@ -225,7 +225,7 @@ func TestFileStreamVersionAndLimitPostgres(t *testing.T) {
 	if putStream(t.Context(), b, w, []byte("sample"), false) != 200 {
 		t.Fatal("correct upload failed")
 	}
-	t.Log("missing or wrong upload version, zero/unknown/1 GiB+1 lengths refused before object write")
+	t.Log("missing or wrong upload version, zero/unknown/inconsistent lengths refused before object write")
 }
 
 func TestFileStreamAgentLostReplyPostgres(t *testing.T) {
@@ -239,7 +239,7 @@ func TestFileStreamAgentLostReplyPostgres(t *testing.T) {
 	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
 		t.Fatal("agent retry failed")
 	}
-	if s.created.Load() != 1 || s.attempts.Load() != 2 {
+	if s.created.Load() != 3 || s.attempts.Load() != 4 {
 		t.Fatalf("agent PUT attempts=%d created=%d", s.attempts.Load(), s.created.Load())
 	}
 	link := receiptLink(t, h, run)

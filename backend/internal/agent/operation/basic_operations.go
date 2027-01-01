@@ -40,23 +40,35 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > agentproto.MaxOperationTimeoutSeconds {
 		return errors.New("节点作业格式无效")
 	}
-	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
+	var run context.Context
+	var stop context.CancelFunc
+	var renew *time.Timer
+	headers = nil
+	timeout := time.Duration(w.Timeout) * time.Second
+	if w.Kind == agentproto.CollectionKind {
+		run, stop = context.WithCancel(ctx)
+		renew = time.AfterFunc(timeout, stop)
+		defer renew.Stop()
+		headers = collectionHeaders(w.User)
+	} else {
+		run, stop = context.WithTimeout(ctx, timeout)
+	}
 	defer stop()
 	var canceledByServer atomic.Bool
-	hbDone := make(chan struct{})
+	var hbDone chan struct{}
 	if a.Base != "" && a.HTTP != nil {
+		hbDone = make(chan struct{})
 		go func() {
+			defer close(hbDone)
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
 			for {
 				select {
-				case <-hbDone:
-					return
 				case <-run.Done():
 					return
 				case <-ticker.C:
-					hbCtx, hbCancel := context.WithTimeout(ctx, 4*time.Second)
-					hresp, herr := a.Request(hbCtx, "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil)
+					hbCtx, hbCancel := context.WithTimeout(run, 4*time.Second)
+					hresp, herr := a.RequestHeaders(hbCtx, "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil, headers)
 					if herr == nil {
 						var hb agentproto.OperationHeartbeatResponse
 						_ = json.NewDecoder(io.LimitReader(hresp.Body, 4<<10)).Decode(&hb)
@@ -67,15 +79,31 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 							stop()
 							return
 						}
+						if renew != nil {
+							if hb.Status != "running" || hb.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, w.User, w.Path, w.Collection) {
+								stop()
+								return
+							}
+							renew.Reset(timeout)
+						}
+
 					} else {
 						hbCancel()
+						var status *transport.ResponseError
+						if renew != nil && errors.As(herr, &status) && !status.Temporary() {
+							stop()
+							return
+						}
 					}
 				}
 			}
 		}()
 	}
 	out, uploaded := a.ApplyBasicOperation(run, w)
-	close(hbDone)
+	stop()
+	if hbDone != nil {
+		<-hbDone
+	}
 	if !out.Success && canceledByServer.Load() {
 		out.Canceled = true
 		if strings.TrimSpace(out.Message) == "" || out.Message == "节点未完成作业" {

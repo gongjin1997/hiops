@@ -24,7 +24,6 @@ const (
 	errCollectionMissing    = basicFileError(agentproto.CollectionFailMissing)
 	errCollectionNotFile    = basicFileError(agentproto.CollectionFailNotFile)
 	errCollectionEmpty      = basicFileError(agentproto.CollectionFailEmpty)
-	errCollectionTooLarge   = basicFileError(agentproto.CollectionFailTooLarge)
 	errCollectionLoop       = basicFileError(agentproto.CollectionFailLoop)
 	errCollectionUnreadable = basicFileError(agentproto.CollectionFailUnreadable)
 	errCollectionScope      = basicFileError(agentproto.CollectionFailScope)
@@ -87,7 +86,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 	if err != nil {
 		return err
 	}
-	file, err := openCollectionFile(path, account, w)
+	file, err := openCollectionFile(path, account)
 	if err != nil {
 		return err
 	}
@@ -118,28 +117,49 @@ func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 	return filepath.Join(base, w.Environment, strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")), nil
 }
 
+// A healthy lease alone must not keep a blocked transfer alive. Both the
+// initial digest pass and each PUT use the same progress-aware source.
+type collectionReader struct {
+	io.ReaderAt
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (r collectionReader) ReadAt(p []byte, offset int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, offset)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
+}
+
 // uploadCollection sends the selected part of a file and its digest. A lost
 // reply is sent again; the platform answers a repeated digest with its receipt.
 func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header) error {
 	info, e := file.Stat()
 	if e != nil || !info.Mode().IsRegular() {
-		return basicFileError("源文件类型或大小不支持")
+		return basicFileError("源文件不是普通文件")
 	}
 	selected, ok := agentproto.CollectionWindow(info.Size(), w.Collection.TailBytes)
 	if !ok {
-		return errCollectionTooLarge
+		return errCollectionEmpty
 	}
 	headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(selected.SourceSize, 10))
 	offset, length := selected.Offset, selected.Length
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.Duration(w.Timeout) * time.Second
+	reader := collectionReader{file, time.AfterFunc(idle, cancel), idle}
+	defer reader.timer.Stop()
 	hash := sha256.New()
-	n, e := io.Copy(hash, collectionSource{ctx, io.NewSectionReader(file, offset, length)})
+	n, e := io.Copy(hash, agentproto.PayloadReader(ctx, io.NewSectionReader(reader, offset, length)))
 	if e != nil || n != length {
 		return basicFileError("未完整读取待收集的文件")
 	}
 	headers.Set("X-Content-Sha256", hex.EncodeToString(hash.Sum(nil)))
 	headers.Set("Content-Type", "application/octet-stream")
 	for attempt := 0; attempt < 3; attempt++ {
-		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, offset, length), headers)
+		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(reader, offset, length), headers)
 		if e == nil {
 			var receipt agentproto.OperationResult
 			err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
@@ -158,16 +178,4 @@ func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentpr
 		}
 	}
 	return errBasicReceiptUnknown
-}
-
-type collectionSource struct {
-	ctx    context.Context
-	source io.Reader
-}
-
-func (s collectionSource) Read(buf []byte) (int, error) {
-	if err := s.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return s.source.Read(buf)
 }

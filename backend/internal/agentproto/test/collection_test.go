@@ -55,7 +55,7 @@ func TestCollectionScopeAndWire(t *testing.T) {
 // listed texts; anything else could carry a local path or file content.
 func TestPublicCollectionFailure(t *testing.T) {
 	for _, ok := range []string{agentproto.CollectionFailMissing, agentproto.CollectionFailNotFile, agentproto.CollectionFailEmpty,
-		agentproto.CollectionFailTooLarge, agentproto.CollectionFailLoop, agentproto.CollectionFailUnreadable, agentproto.CollectionFailScope,
+		agentproto.CollectionFailLoop, agentproto.CollectionFailUnreadable, agentproto.CollectionFailScope,
 		agentproto.CollectionReadDenied("root"), agentproto.CollectionReadDenied("www-data")} {
 		if !agentproto.PublicCollectionFailure(ok) {
 			t.Fatalf("listed failure %q hidden", ok)

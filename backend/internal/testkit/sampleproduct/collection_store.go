@@ -58,7 +58,7 @@ func (h *ClusterHarness) UseCollectionStore() *CollectionStore {
 	return s
 }
 
-var collectionPath = regexp.MustCompile(`^/samples/collect/[0-9a-f]{32}$`)
+var collectionPath = regexp.MustCompile(`^/samples/collect/[0-9a-f]{32}-[0-9]+$`)
 
 func (s *CollectionStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")

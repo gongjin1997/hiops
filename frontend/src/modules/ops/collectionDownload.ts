@@ -1,7 +1,13 @@
-import { DigestError, workerDigest } from '@/lib/transfer/worker'
+import {
+  canStreamToDisk,
+  pickDestination,
+  saveVerified,
+  InvalidStream,
+} from '@/lib/transfer/streamSave'
+import { checkSignal, DigestError, workerDigest } from '@/lib/transfer/worker'
 import { collectedFileResponse } from '@/lib/request/collectedFile'
 import { collectionPath } from './api'
-import { collectionLimit, type FileReceipt } from './collection'
+import type { FileReceipt } from './collection'
 import T from './i18n/zh-CN/collect.json'
 
 export class VerificationError extends Error {}
@@ -12,10 +18,10 @@ export const inlineDigestLimit = 8 * 1024 * 1024
 
 export function capability(size: number) {
   if (!globalThis.crypto?.subtle || globalThis.isSecureContext === false) return T.insecure
+  if (typeof AbortController !== 'function' || typeof AbortSignal !== 'function')
+    return T.unsupportedSave
+  if (size > inlineDigestLimit && canStreamToDisk()) return ''
   if (
-    typeof AbortController !== 'function' ||
-    typeof AbortSignal !== 'function' ||
-    typeof AbortSignal.prototype.throwIfAborted !== 'function' ||
     typeof Blob !== 'function' ||
     typeof URL.createObjectURL !== 'function' ||
     typeof URL.revokeObjectURL !== 'function' ||
@@ -24,15 +30,7 @@ export function capability(size: number) {
     typeof Blob.prototype.arrayBuffer !== 'function'
   )
     return T.unsupportedSave
-  if (size > inlineDigestLimit) {
-    if (typeof Worker !== 'function' || typeof Blob.prototype.stream !== 'function')
-      return T.unsupported
-    try {
-      new Blob().stream().getReader({ mode: 'byob' }).releaseLock()
-    } catch {
-      return T.unsupported
-    }
-  }
+  if (size > inlineDigestLimit && typeof Worker !== 'function') return T.unsupported
   return ''
 }
 
@@ -43,25 +41,25 @@ export async function verifyCollection(
   receipt: Pick<FileReceipt, 'size' | 'sha256' | 'expiresAt'>,
   signal: AbortSignal,
   progress: (value: number) => void,
-): Promise<Blob> {
+  current: () => boolean = () => true,
+): Promise<Blob | undefined> {
   const { size, sha256, expiresAt } = receipt
   const until = Date.parse(expiresAt)
   const check = () => {
-    signal.throwIfAborted()
+    checkSignal(signal)
     if (!Number.isFinite(until) || Date.now() >= until) throw new VerificationError(T.expired)
   }
   check()
-  if (
-    !Number.isSafeInteger(size) ||
-    size <= 0 ||
-    size > collectionLimit ||
-    !/^[a-f0-9]{64}$/.test(sha256)
-  ) {
+  if (!Number.isSafeInteger(size) || size <= 0 || !/^[a-f0-9]{64}$/.test(sha256)) {
     throw new VerificationError(T.badFile)
   }
   const unsupported = capability(size)
   if (unsupported) throw new VerificationError(unsupported)
   const large = size > inlineDigestLimit
+  // The save picker must run during the original user gesture.
+  const handle = large && canStreamToDisk() ? await pickDestination('collection.bin') : undefined
+  check()
+  if (!current()) throw new VerificationError(T.unavailableFile)
   const response = await collectedFileResponse(collectionPath(env, run, target), signal)
   const length = response.headers.get('Content-Length')
   const etag = response.headers.get('ETag')
@@ -78,6 +76,19 @@ export async function verifyCollection(
     throw new VerificationError(T.badFile)
   }
   check()
+  if (handle) {
+    if (!response.body) throw new VerificationError(T.badFile)
+    try {
+      await saveVerified(handle, response.body, size, sha256, signal, progress, () => {
+        check()
+        if (!current()) throw new VerificationError(T.unavailableFile)
+      })
+    } catch (error) {
+      if (error instanceof InvalidStream) throw new VerificationError(T.badFile)
+      throw error
+    }
+    return
+  }
   const blob = await response.blob()
   check()
   if (blob.type !== mime || blob.size !== size) throw new VerificationError(T.badFile)

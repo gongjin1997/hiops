@@ -4,12 +4,10 @@ package operation
 
 import (
 	"os"
-
-	"hiops/internal/agentproto"
 )
 
 // File collection is built for Linux nodes only.
 func collectionAccount() string { return "" }
-func openCollectionFile(string, string, *agentproto.OperationWork) (*os.File, error) {
+func openCollectionFile(string, string) (*os.File, error) {
 	return nil, errCollectionUnreadable
 }

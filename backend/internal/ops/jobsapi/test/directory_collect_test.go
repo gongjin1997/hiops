@@ -125,7 +125,7 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 	}
 	op := collectionMember(t, h, "scope-user", "operate")
 	var link string
-	for _, n := range []int64{0, 1, 13, int64(len(body)), int64(len(body)) + 1, 1 << 30} {
+	for _, n := range []int64{0, 1, 13, int64(len(body)), int64(len(body)) + 1, 1 << 30, 10<<30 + 1} {
 		run := admitScoped(t, op, requestFile(p, g, "sample.log", n))
 		servePeer(t, p)
 		want := body
@@ -134,7 +134,7 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 		}
 		link = expectBytes(t, op, run, int64(len(body)), n, want)
 	}
-	// Snapshot a small suffix of a source larger than the full-file cap.
+	// Snapshot a small suffix of a source larger than 1 GiB.
 	const huge = int64((1 << 30) + 113)
 	f, err := os.OpenFile(workspace, os.O_RDWR, 0)
 	if err != nil {
@@ -162,14 +162,14 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 		t.Fatal("unauthorized read reached S3")
 	}
 	var clean bool
-	if err = h.DB.QueryRow(`SELECT count(*)=7 AND bool_and(payload IS NULL AND parameters->>'archivePin' IS NOT NULL
+	if err = h.DB.QueryRow(`SELECT count(*)=8 AND bool_and(payload IS NULL AND parameters->>'archivePin' IS NOT NULL
  AND parameters->'collectionRange' IS NOT NULL AND position('private-marker' in parameters::text)=0) FROM ops_jobs`).Scan(&clean); err != nil || !clean {
 		t.Fatal("physical root or payload in transport")
 	}
-	if err = collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(25*time.Hour), 10); err != nil || s.Calls("DELETE") != 7 {
+	if err = collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(25*time.Hour), 10); err != nil || s.Calls("DELETE") != 8 {
 		t.Fatal("expiry bypassed by revocation")
 	}
-	t.Log("full, final byte, short/equal/long and 1 GiB tail requests, sparse source >1 GiB returned 13 bytes; scope, owner, SHA-256, SQL NULL, post-revoke denial and cleanup verified")
+	t.Log("full, final byte, short/equal/long and >10 GiB tail requests, sparse source >1 GiB returned 13 bytes; scope, owner, SHA-256, SQL NULL, post-revoke denial and cleanup verified")
 }
 
 func TestCollectionDirectoryRolesPostgres(t *testing.T) {
@@ -273,7 +273,7 @@ func TestCollectionDirectoryInputPostgres(t *testing.T) {
 	for _, name := range []string{"", ".", "..", "./test", "../outside", "nested/../file", "//abs", "/absolute", "one/", "a\\b", "a\u0000b", "abc//file", "foo/ .log"} {
 		collectRequest(t, h, "POST", collectURL(h), requestFile(p, g, name, 0), nil, 422, nil)
 	}
-	for _, tail := range []any{0, -1, 1073741825, nil, "3", 1.5, true} {
+	for _, tail := range []any{0, -1, nil, "3", 1.5, true} {
 		in := requestFile(p, savedGrant{}, collectPath, 0)
 		in["tailBytes"] = tail
 		collectRequest(t, h, "POST", collectURL(h), in, nil, 422, nil)

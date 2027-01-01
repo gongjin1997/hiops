@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"net/http"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 type binding struct {
 	Range                                                      agentproto.CollectionRange
 	Env, Run, Step, Target, Job, Actor, Node, Host, Credential string
-	Current, Status, Digest, Pin                               string
+	Current, Status, Digest, Pin, Lease                        string
 	User, Message                                              string
 	Size                                                       int64
 	Timely, Valid, Cancel, Verified                            bool
@@ -29,7 +28,7 @@ type binding struct {
 func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
 	var raw, rangeData []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,j.id,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
+	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,j.id,r.actor,t.node_id,t.node_name,t.credential_hash,coalesce(t.lease_hash,''),k.status,t.status,s.input_json,
  j.parameters->>'user',coalesce(t.receipt->>'message',''),
  j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
@@ -51,7 +50,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND (t.status NOT IN ('queued','running') OR EXISTS (
    SELECT 1 FROM ops_collection_objects a WHERE a.environment_id=r.environment_id AND a.job=t.job
    AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin' AND a.expires_at>clock_timestamp()))
- FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw, &b.User, &b.Message,
+ FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Lease, &b.Current, &b.Status, &raw, &b.User, &b.Message,
 		&rangeData, &b.Pin, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
@@ -94,23 +93,33 @@ func VerifyRead(r *http.Request, tx *sql.Tx, env, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Renew the execution lease only on a fresh, fully authorized read
+	// heartbeat. A disconnected Agent loses the lease and its reservation.
+	var renewed string
+	if err := tx.QueryRowContext(r.Context(), `WITH active AS (
+ UPDATE ops_jobs SET deadline=clock_timestamp()+interval '150 seconds'
+ WHERE environment_id=$1 AND id=$2 AND status='running' AND deadline>clock_timestamp() RETURNING deadline)
+ UPDATE ops_collection_objects SET expires_at=active.deadline+interval '3 minutes'
+ FROM active WHERE environment_id=$1 AND job=$2 AND target_id=$3 RETURNING job`, env, b.Job, id).Scan(&renewed); err != nil {
+		return "", ErrDenied
+	}
 	return agentproto.CollectionReadBinding(id, env, b.User, b.Plan.Path, options), nil
 }
 
-// AllowReplay acknowledges a lost response only while the exact receipt
+// PrepareReplay acknowledges a lost response only while the exact receipt
 // remains backed by a verified archive and the node lease is still valid.
-func AllowReplay(r *http.Request, tx *sql.Tx, key, env, id, digest string) bool {
+func PrepareReplay(r *http.Request, tx *sql.Tx, key, env, id, digest string) (*Archive, error) {
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil || !b.Timely || b.Digest != digest || r.ContentLength != b.Size || len(r.Header.Values("X-Content-Sha256")) != 1 ||
 		(b.Current != execution.StatusRunning && b.Current != execution.StatusSucceeded) ||
 		!declares(r, b.User) {
-		return false
+		return nil, ErrDenied
 	}
 	actual, err := b.selectedRange(r)
 	if err != nil || b.Range != actual {
-		return false
+		return nil, ErrDenied
 	}
-	return b.verifyArchive(r.Context(), tx, key, nil) == nil
+	return b.archive(r.Context(), tx, key)
 }
 
 func (b binding) owner() string {
@@ -139,29 +148,4 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET payload=NULL,digest=$3,size_bytes=$4,
  parameters=jsonb_set(parameters,'{collectionRange}',$5::jsonb)
  WHERE environment_id=$1 AND id=$2 AND deadline>clock_timestamp() RETURNING id`, b.Env, b.Job, digest, size, raw).Scan(&saved)
-}
-
-func (b binding) verifyArchive(ctx context.Context, tx *sql.Tx, key string, spool io.Writer) error {
-	if b.Status != "success" || !b.Verified || !b.Valid || b.Size <= 0 || b.Size > agentproto.CollectionStreamMaxBytes || b.Cancel {
-		return ErrDenied
-	}
-	if err := authorized(ctx, tx, b.Env, b.Actor, b.Plan); err != nil {
-		return err
-	}
-	if !time.Now().Before(b.Expires) {
-		return ErrExpired
-	}
-	loc, err := b.location(ctx, tx, key)
-	if err != nil {
-		return err
-	}
-	if err = loc.verifyStream(ctx, key, b.identity(), spool); err != nil {
-		return ErrDenied
-	}
-	// A revoke can commit during the object read. Recheck before
-	// emitting a result, replaying a receipt or auditing a download.
-	if _, err = b.Plan.resolved(ctx, tx, b.Env, true); err != nil {
-		return ErrDenied
-	}
-	return nil
 }

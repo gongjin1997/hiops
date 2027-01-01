@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 
 	"hiops/internal/environment/filestore"
 	"hiops/internal/objectstore"
@@ -33,4 +34,8 @@ func (b binding) location(ctx context.Context, tx *sql.Tx, key string) (location
 		return location{}, ErrDenied
 	}
 	return l, nil
+}
+
+func (l location) part(index int64) string {
+	return l.Object + "-" + strconv.FormatInt(index, 10)
 }

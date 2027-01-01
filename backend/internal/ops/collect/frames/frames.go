@@ -1,30 +1,25 @@
-// Package frames implements the versioned single-object collection envelope.
-// The keyring authenticates the file identity and wraps a fresh AES key.
-// Frame sizes come exclusively from authenticated metadata, never the peer.
+// Package frames binds each private collection block to its job, byte offset,
+// whole-file length and digest using the platform's authenticated keyring.
 package frames
 
 import (
+	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
-	"strconv"
 
-	"hiops/internal/agentproto"
+	"hiops/internal/artifact"
 	"hiops/internal/keyring"
 )
 
-const (
-	Size   = 256 << 10
-	magic  = "FCS1"
-	prefix = len(magic) + 2
-	maxKey = 512
-)
+const Size = artifact.BlockBytes
+
+// Only the envelope overhead is bounded, independently of file size.
+const MaxSealed = Size + 512
 
 var ErrInvalid = errors.New("收集文件流未通过完整性验证")
 
@@ -35,172 +30,126 @@ type Identity struct {
 }
 
 func (f Identity) valid() bool {
-	if f.Owner == "" || f.Length < 1 || f.Length > agentproto.CollectionStreamMaxBytes || len(f.Digest) != sha256.Size*2 {
+	if f.Owner == "" || f.Length < 1 || len(f.Digest) != sha256.Size*2 {
 		return false
 	}
 	_, err := hex.DecodeString(f.Digest)
 	return err == nil
 }
 
-func (f Identity) aad() string {
-	return magic + "/" + strconv.FormatInt(f.Length, 10) + "/" + f.Digest + "/" + f.Owner
+func (f Identity) owner(offset int64) string {
+	return fmt.Sprintf("collection/%d/%d/%s/%s", offset, f.Length, f.Digest, f.Owner)
 }
 
-func cipherFor(key []byte) (cipher.AEAD, error) {
-	if len(key) != 32 {
-		return nil, ErrInvalid
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCMWithRandomNonce(block)
-}
-
-// One wrapped key, followed by fixed-size authenticated frames (the final
-// frame may be short). Each frame authenticates its position under that key.
-type Encoder struct {
-	file   Identity
-	aead   cipher.AEAD
-	header []byte
-}
-
-func New(key string, f Identity) (*Encoder, error) {
+// Seal withholds the last block until EOF and the whole-file digest are
+// confirmed. Failure never publishes a partial collection.
+func (f Identity) Seal(ctx context.Context, key string, src io.Reader, put func(int64, []byte) ([]byte, error)) error {
 	if !f.valid() {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
-	var raw [32]byte
-	defer clear(raw[:])
-	if _, err := rand.Read(raw[:]); err != nil {
-		return nil, err
+	plain := make([]byte, min(int64(Size), f.Length))
+	defer clear(plain)
+	sum := sha256.New()
+	for offset := int64(0); offset < f.Length; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n := min(int64(Size), f.Length-offset)
+		if _, err := io.ReadFull(src, plain[:n]); err != nil {
+			return ErrInvalid
+		}
+		sum.Write(plain[:n])
+		if offset+n == f.Length {
+			var extra [1]byte
+			if _, err := io.ReadFull(src, extra[:]); err != io.EOF || hex.EncodeToString(sum.Sum(nil)) != f.Digest {
+				return ErrInvalid
+			}
+		}
+		data, err := keyring.SealBytes(key, f.owner(offset), plain[:n])
+		if err != nil {
+			return ErrInvalid
+		}
+		// Read back the stored object before advancing to the next block.
+		// A lost acknowledgment can leave an earlier, independently sealed
+		// copy. In that case authenticate it and compare the exact bytes.
+		stored, err := put(offset/Size, data)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(stored, data) {
+			previous, err := keyring.OpenBytes(key, f.owner(offset), stored)
+			match := err == nil && bytes.Equal(previous, plain[:n])
+			clear(previous)
+			if !match {
+				return ErrInvalid
+			}
+		}
+		offset += n
 	}
-	wrapped, err := keyring.SealBytes(key, f.aad(), raw[:])
-	if err != nil || len(wrapped) > maxKey {
-		return nil, ErrInvalid
-	}
-	aead, err := cipherFor(raw[:])
-	if err != nil {
-		return nil, err
-	}
-	h := binary.BigEndian.AppendUint16([]byte(magic), uint16(len(wrapped)))
-	return &Encoder{file: f, aead: aead, header: append(h, wrapped...)}, nil
+	return nil
 }
 
-func (f Identity) wireSize(header, overhead int) int64 {
-	return int64(header) + f.Length + ((f.Length+Size-1)/Size)*int64(overhead)
+// Open verifies every block before use and checks the whole digest before
+// releasing the tail. The first pass uses io.Discard, optionally saving the
+// exact ciphertext to a private snapshot for a later, authorized download.
+func (f Identity) Open(ctx context.Context, key string, get func(int64) ([]byte, error), dst io.Writer) error {
+	if !f.valid() {
+		return ErrInvalid
+	}
+	sum := sha256.New()
+	for offset := int64(0); offset < f.Length; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data, err := get(offset / Size)
+		if err != nil {
+			return err
+		}
+		n := min(int64(Size), f.Length-offset)
+		if len(data) > MaxSealed {
+			return ErrInvalid
+		}
+		plain, err := keyring.OpenBytes(key, f.owner(offset), data)
+		if err != nil || int64(len(plain)) != n {
+			return ErrInvalid
+		}
+		sum.Write(plain)
+		if offset+n == f.Length && hex.EncodeToString(sum.Sum(nil)) != f.Digest {
+			clear(plain)
+			return ErrInvalid
+		}
+		written, err := dst.Write(plain)
+		clear(plain)
+		if err != nil {
+			return err
+		}
+		if int64(written) != n {
+			return io.ErrShortWrite
+		}
+		offset += n
+	}
+	return nil
 }
 
-func (e *Encoder) Length() int64 { return e.file.wireSize(len(e.header), e.aead.Overhead()) }
-
-func exactEnd(src io.Reader) bool {
-	var extra [1]byte
-	_, err := io.ReadFull(src, extra[:])
-	return err == io.EOF
-}
-
-func write(dst io.Writer, p []byte) error {
-	n, err := dst.Write(p)
-	if err == nil && n != len(p) {
+func Save(dst io.Writer, data []byte) error {
+	if err := binary.Write(dst, binary.BigEndian, uint32(len(data))); err != nil {
+		return err
+	}
+	n, err := dst.Write(data)
+	if err == nil && n != len(data) {
 		return io.ErrShortWrite
 	}
 	return err
 }
 
-// Seal withholds the last frame until the exact size, EOF and digest are
-// proven. A truncated or altered input cannot finish a sized S3 PUT.
-func (e *Encoder) Seal(ctx context.Context, dst io.Writer, src io.Reader) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := write(dst, e.header); err != nil {
-		return err
-	}
-	plain := make([]byte, Size)
-	defer clear(plain)
-	sealed := make([]byte, 0, Size+e.aead.Overhead())
-	hash := sha256.New()
-	var index [8]byte
-	for off := int64(0); off < e.file.Length; off += Size {
-		if err := ctx.Err(); err != nil {
-			return err
+func Read(src io.Reader) func(int64) ([]byte, error) {
+	return func(_ int64) ([]byte, error) {
+		var n uint32
+		if binary.Read(src, binary.BigEndian, &n) != nil || n == 0 || n > MaxSealed {
+			return nil, ErrInvalid
 		}
-		n := min(e.file.Length-off, int64(Size))
-		if _, err := io.ReadFull(src, plain[:n]); err != nil {
-			return ErrInvalid
-		}
-		hash.Write(plain[:n])
-		if off+n == e.file.Length && (!exactEnd(src) || hex.EncodeToString(hash.Sum(nil)) != e.file.Digest) {
-			return ErrInvalid
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		binary.BigEndian.PutUint64(index[:], uint64(off/Size))
-		sealed = e.aead.Seal(sealed[:0], nil, plain[:n], index[:])
-		if err := write(dst, sealed); err != nil {
-			return err
-		}
+		data := make([]byte, n)
+		_, err := io.ReadFull(src, data)
+		return data, err
 	}
-	return nil
-}
-
-// Open verifies the wrapped key, frame sequence, exact trailing boundary
-// and entire digest. Use io.Discard on unverified input. Only a second pass
-// over the same private, already verified ciphertext may write to a client.
-func (f Identity) Open(ctx context.Context, key string, src io.Reader, wireSize int64, dst io.Writer) error {
-	if !f.valid() {
-		return ErrInvalid
-	}
-	var h [prefix]byte
-	if _, err := io.ReadFull(src, h[:]); err != nil || string(h[:len(magic)]) != magic {
-		return ErrInvalid
-	}
-	size := int(binary.BigEndian.Uint16(h[len(magic):]))
-	if size == 0 || size > maxKey {
-		return ErrInvalid
-	}
-	wrapped := make([]byte, size)
-	if _, err := io.ReadFull(src, wrapped); err != nil {
-		return ErrInvalid
-	}
-	raw, err := keyring.OpenBytes(key, f.aad(), wrapped)
-	if err != nil {
-		return ErrInvalid
-	}
-	defer clear(raw)
-	aead, err := cipherFor(raw)
-	if err != nil {
-		return ErrInvalid
-	}
-	if wireSize >= 0 && wireSize != f.wireSize(prefix+size, aead.Overhead()) {
-		return ErrInvalid
-	}
-	sealed := make([]byte, Size+aead.Overhead())
-	plain := make([]byte, 0, Size)
-	defer clear(plain[:cap(plain)])
-	hash := sha256.New()
-	var index [8]byte
-	for off := int64(0); off < f.Length; off += Size {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n := min(f.Length-off, int64(Size))
-		frame := sealed[:int(n)+aead.Overhead()]
-		if _, err = io.ReadFull(src, frame); err != nil {
-			return ErrInvalid
-		}
-		binary.BigEndian.PutUint64(index[:], uint64(off/Size))
-		plain, err = aead.Open(plain[:0], nil, frame, index[:])
-		if err != nil || int64(len(plain)) != n {
-			return ErrInvalid
-		}
-		hash.Write(plain)
-		if off+n == f.Length && (!exactEnd(src) || hex.EncodeToString(hash.Sum(nil)) != f.Digest) {
-			return ErrInvalid
-		}
-		if err = write(dst, plain); err != nil {
-			return err
-		}
-	}
-	return nil
 }

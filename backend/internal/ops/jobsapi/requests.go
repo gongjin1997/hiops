@@ -29,7 +29,7 @@ type FileDispatchRequest struct {
 type FileCollectRequest struct {
 	DirectoryID        *string  `json:"directoryId,omitempty" label:"授权目录编号"`
 	DirectoryRevision  *int64   `json:"directoryRevision,omitempty" label:"目录修订" minimum:"1"`
-	TailBytes          *int64   `json:"tailBytes,omitempty" label:"仅读取末尾字节" minimum:"1" maximum:"1073741824"`
+	TailBytes          *int64   `json:"tailBytes,omitempty" label:"仅读取末尾字节" minimum:"1"`
 	Name               string   `json:"name,omitempty" label:"作业名称"`
 	Hosts              []string `json:"hosts" label:"当前环境受管节点" required:"true"`
 	Path               string   `json:"path" label:"待收集的单个文件" required:"true" minLength:"1" desc:"默认使用 /opt/hiops/files/ 内路径，选目录后传目录内的相对路径"`

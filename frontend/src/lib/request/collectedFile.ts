@@ -1,4 +1,4 @@
-// The file-collection endpoint needs response headers and redirect rejection before buffering a Blob.
+// The file-collection endpoint needs response headers and redirect rejection before reading any bytes.
 // Keep this scoped to the original authenticated download route, never a receipt-supplied URL.
 import { apiUrl } from './client'
 import { ApiError, parseErrorBody } from './errors'

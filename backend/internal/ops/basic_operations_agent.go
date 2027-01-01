@@ -319,7 +319,9 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, c.id, digest) {
+		w = httpx.TransferResponse(w)
+		replay, err := collect.PrepareReplay(r, tx, s.CredentialKey, a.project, c.id, digest)
+		if err != nil || tx.Rollback() != nil || !replay.VerifyReplay(r.Context(), s.DB) {
 			httpx.Fail(w, 409, "文件收集回执不可用")
 			return
 		}
@@ -444,6 +446,10 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 			return
 		}
 		w.Header().Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
+		if err := tx.Commit(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
 		reply.CollectionBinding = binding
 	}
 	httpx.WriteJSON(w, http.StatusOK, reply)
@@ -581,15 +587,15 @@ func ExpireBasicJob(ctx context.Context, db *sql.DB, env string) (bool, error) {
 func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a basicNodeIdentity, c basicClaim, digest string) {
 	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, c.id, digest)
 	if err != nil {
-		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")
+		httpx.Fail(w, 422, "收集授权或文件长度无效")
 		return
 	}
 	if err = tx.Rollback(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionStreamMaxBytes)
-	if err = transfer.Send(r.Context(), r.Body); err != nil {
+	artifact.StreamBody(w, r)
+	if err = transfer.Send(r.Context(), s.DB, r.Body); err != nil {
 		if errors.Is(err, collect.ErrStreamStore) {
 			httpx.Fail(w, 503, "文件暂未存入，请重试")
 			return

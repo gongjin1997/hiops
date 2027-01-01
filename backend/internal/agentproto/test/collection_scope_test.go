@@ -55,13 +55,13 @@ func TestCollectionSelectionContract(t *testing.T) {
 }
 
 func TestCollectionWindowLimits(t *testing.T) {
-	const max = agentproto.CollectionStreamMaxBytes
+	const max = 1 << 30
 	for _, tc := range []struct {
 		size, tail, offset, length int64
 		valid                      bool
 	}{
 		{0, 1, 0, 0, false}, {1, -1, 0, 0, false}, {1, 0, 0, 1, true}, {1, 1, 0, 1, true}, {1, max, 0, 1, true},
-		{max, 0, 0, max, true}, {max + 1, 0, 0, 0, false}, {max + 1, max, 1, max, true}, {max + 1, max + 1, 0, 0, false},
+		{max, 0, 0, max, true}, {max + 1, 0, 0, max + 1, true}, {max + 1, max, 1, max, true}, {max + 1, max + 1, 0, max + 1, true}, {1<<63 - 1, 0, 0, 1<<63 - 1, true},
 		{1 << 62, 1, (1 << 62) - 1, 1, true},
 	} {
 		r, ok := agentproto.CollectionWindow(tc.size, tc.tail)

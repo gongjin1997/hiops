@@ -278,13 +278,23 @@ function Download({
     setNotice('')
     setPercent(undefined)
     try {
-      const blob = await verifyCollection(env, run, target.id, file, op.signal, setPercent)
+      const blob = await verifyCollection(
+        env,
+        run,
+        target.id,
+        file,
+        op.signal,
+        setPercent,
+        stillCurrent,
+      )
       if (op.signal.aborted || active.current !== op || Date.now() >= until) return
       if (!stillCurrent()) return setTerminal(T.unavailableFile)
-      saveFile(blob, 'collection.bin')
-      setNotice(T.ready)
+      if (blob) saveFile(blob, 'collection.bin')
+      setNotice(blob ? T.ready : T.saved)
     } catch (error) {
       if (op.signal.aborted) return
+      if (error instanceof DOMException && error.name === 'AbortError')
+        return setNotice(T.cancelled)
       const status = isApiError(error) ? error.status : 0
       if (status === 401 || status === 403) onDenied()
       else if (status === 410) setTerminal(T.expired)

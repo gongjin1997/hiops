@@ -2,7 +2,6 @@ import { validRunId } from '@/lib/executions/links'
 import { apiUrl } from '@/lib/request/client'
 import { collectionPath, type KernelRun, type KernelRunTarget } from './api'
 
-export const collectionLimit = 1024 * 1024 * 1024
 const root = '/opt/hiops/files/'
 const bytes = new TextEncoder()
 
@@ -52,11 +51,11 @@ export function validDirectory(id: unknown, revision: unknown) {
 }
 
 function validTail(n: unknown): n is number {
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= collectionLimit
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 1
 }
 
 /** 末尾片段的单位；接口只认字节，提交前换算 */
-export const tailUnits = { MiB: 1024 ** 2, KiB: 1024, B: 1 }
+export const tailUnits = { GiB: 1024 ** 3, MiB: 1024 ** 2, KiB: 1024, B: 1 }
 export type TailUnit = keyof typeof tailUnits
 
 export function parseTail(value: string, unit: TailUnit) {
@@ -80,7 +79,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-// 只用可精确表示的字节数。源文件可大于传输上限，实际返回长度受限。
+// 仅接受可精确表示的字节数，核对请求与实际收集区间。
 function verifiedRange(value: unknown, size: number, plan: unknown): FileRange | undefined {
   if (!record(value)) return
   const { mode, sourceSize, offset, length, tailBytes } = value
@@ -133,7 +132,6 @@ function receipt(
     typeof size !== 'number' ||
     !Number.isSafeInteger(size) ||
     size <= 0 ||
-    size > collectionLimit ||
     typeof sha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
     typeof expiresAt !== 'string' ||

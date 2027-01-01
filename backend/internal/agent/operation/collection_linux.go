@@ -24,10 +24,9 @@ func collectionAccount() string {
 
 // openCollectionFile opens the file like any ordinary read: links are
 // followed, and the directory, mount point, owner and mode bits do not
-// matter. Two rules keep the read correct: the target must be a regular file
-// (O_NONBLOCK keeps a FIFO or device from blocking the open) and must fit the
-// size limit unless only its tail is requested.
-func openCollectionFile(path, account string, w *agentproto.OperationWork) (*os.File, error) {
+// matter. The target must be a nonempty regular file.
+// O_NONBLOCK keeps a FIFO or device from blocking the open.
+func openCollectionFile(path, account string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
 		return nil, collectionOpenError(err, account)
@@ -41,8 +40,7 @@ func openCollectionFile(path, account string, w *agentproto.OperationWork) (*os.
 		err = errCollectionNotFile
 	case info.Size < 1:
 		err = errCollectionEmpty
-	case info.Size > agentproto.CollectionStreamMaxBytes && w.Collection.TailBytes <= 0:
-		err = errCollectionTooLarge
+
 	}
 	if err != nil {
 		file.Close()

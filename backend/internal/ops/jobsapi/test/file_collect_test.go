@@ -29,7 +29,7 @@ import (
 const (
 	collectPath          = "/opt/hiops/files/collect/report.txt"
 	collectionCapability = "X-HiOPS-Collection"
-	collectionVersion    = "frames-v1"
+	collectionVersion    = "blocks-v1"
 	collectionUser       = "X-HiOPS-Collection-User"
 	collectionPrefix     = "ops-collect-v1/"
 )
@@ -598,7 +598,7 @@ func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 	if err := h.DB.QueryRow("SELECT object_key FROM ops_collection_objects WHERE environment_id=$1 AND target_id=$2", h.EnvID, wa.ID).Scan(&object); err != nil {
 		t.Fatal(err)
 	}
-	backend.Replace(object, nil)
+	backend.Replace(object+"-0", nil)
 	if got := a.file(t, wa, []byte("private-marker"), false); got != 409 {
 		t.Fatalf("receipt replay after archive loss HTTP %d", got)
 	}

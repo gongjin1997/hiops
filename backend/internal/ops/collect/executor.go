@@ -136,6 +136,7 @@ type Result struct {
 func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (execution.QueryResult, error) {
 	fail := execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "未获得当前主机已核验的文件"}
 	out := fail
+	var archive *Archive
 	err := store.Write(ctx, e.DB, func(tx *sql.Tx) error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
@@ -159,7 +160,8 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 		case "canceled":
 			out = execution.QueryResult{Status: execution.StatusCancelled, Done: true, Message: "收集已取消"}
 		case "success":
-			if err := b.verifyArchive(ctx, tx, e.Key, nil); err != nil {
+			archive, err = b.archive(ctx, tx, e.Key)
+			if err != nil {
 				return err
 			}
 			info := Result{Range: b.Range, Size: b.Size, SHA256: b.Digest, ExpiresAt: b.Expires, NodeUser: b.User, Download: "/api/v1/environments/" + url.PathEscape(r.EnvID) + "/ops/file-collect/" + r.RunID + "/targets/" + r.TargetID + "/download"}
@@ -174,6 +176,9 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 		}
 		return nil
 	})
+	if err == nil && archive != nil {
+		err = archive.verify(ctx, e.DB, nil, nil)
+	}
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrDenied) || errors.Is(err, ErrExpired) {
 		return fail, nil
 	}

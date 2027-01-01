@@ -578,7 +578,7 @@ it('普通作业仍走原有详情', async () => {
   expect(screen.queryByText(T.receipt)).toBeNull()
 })
 
-it.each([8 * 1024 ** 2 - 1, 8 * 1024 ** 2, 8 * 1024 ** 2 + 1, 1024 ** 3])(
+it.each([8 * 1024 ** 2 - 1, 8 * 1024 ** 2, 8 * 1024 ** 2 + 1, 1024 ** 3, 10 * 1024 ** 3 + 1])(
   '合法回执大小 %i 字节按原目标读取，不带出对象地址或其他字段',
   (size) => {
     const range = { ...full, length: size, sourceSize: size }
@@ -613,10 +613,10 @@ it('无大文件 Worker 时保留合法回执并明确提示，不能发下载�
   expect(downloads).toEqual([])
 })
 
-it('收集帮助只列当前上限与目录授权入口', async () => {
+it('收集帮助显示目录授权入口，没有文件大小配额', async () => {
   mount()
   await screen.findByText(T.pathHelp)
-  expect(T.pathHelp).toContain('1 GiB')
+  expect([T.pathHelp, T.tailHelp, T.tailError, T.fullHelp].join('')).not.toMatch(/GiB|最多/)
   expect(T.pathHelp).not.toMatch(/8 MiB|旧版/)
   expect(T.pathHelp).toMatch(/默认工作区.*环境管理.*收集目录/)
   expect(T.intro).toContain('所选目录内')
@@ -814,7 +814,7 @@ it('相对路径复用节点字节限制，拒绝绝对、跳转、目录和空�
     expect(validRelativeFile(p), p).toBe(true)
 })
 
-it('只接受十进制整数，按单位换算后在 1 字节到 1 GiB 之间', () => {
+it('只接受可精确换算为字节的十进制正整数', () => {
   for (const v of [
     '',
     ' ',
@@ -829,7 +829,7 @@ it('只接受十进制整数，按单位换算后在 1 字节到 1 GiB 之间', 
     '0xff',
     '1,024',
     '１',
-    '1073741825',
+    '9007199254740992',
   ]) {
     expect(parseTail(v, 'B'), v).toBeUndefined()
   }
@@ -837,7 +837,9 @@ it('只接受十进制整数，按单位换算后在 1 字节到 1 GiB 之间', 
   expect(parseTail('1073741824', 'B')).toBe(1024 ** 3)
   expect(parseTail('64', 'KiB')).toBe(64 * 1024)
   expect(parseTail('1024', 'MiB')).toBe(1024 ** 3)
-  expect(parseTail('1025', 'MiB')).toBeUndefined()
+  expect(parseTail('1025', 'MiB')).toBe(1025 * 1024 ** 2)
+  expect(parseTail('128', 'GiB')).toBe(128 * 1024 ** 3)
+  expect(parseTail('8388608', 'GiB')).toBeUndefined()
 })
 
 it('授权目录生产确认显示路径、目录修订与尾长，仅用候选、同份授权和一个幂等键', async () => {
@@ -884,15 +886,18 @@ it('从末尾主动切回整份才省略 tailBytes，保留授权编号与修订
   expect(posts).toEqual([{ hosts: ['demo'], path: relative, ...selected }])
 })
 
-it.each(['1', '1073741824'])('无登记项时工作区也能取末尾 %s，不发送任何目录字段', async (bytes) => {
-  const { posts, directoryReads } = mount({ choices: () => Response.json({ items: [] }) })
-  await fill()
-  await chooseTail(bytes)
-  fireEvent.click(submit())
-  await screen.findByText(T.waiting)
-  expect(posts).toEqual([{ hosts: ['demo'], path, tailBytes: Number(bytes) }])
-  expect(directoryReads).toEqual(['GET ' + candidates])
-})
+it.each(['1', '1073741824', '10737418241'])(
+  '无登记项时工作区也能取末尾 %s，不发送任何目录字段',
+  async (bytes) => {
+    const { posts, directoryReads } = mount({ choices: () => Response.json({ items: [] }) })
+    await fill()
+    await chooseTail(bytes)
+    fireEvent.click(submit())
+    await screen.findByText(T.waiting)
+    expect(posts).toEqual([{ hosts: ['demo'], path, tailBytes: Number(bytes) }])
+    expect(directoryReads).toEqual(['GET ' + candidates])
+  },
+)
 
 it('路径和尾长错误分别定位，不发请求或退回整份', async () => {
   const { posts, directoryReads } = mount()
@@ -907,7 +912,7 @@ it('路径和尾长错误分别定位，不发请求或退回整份', async () =
   type(relativeBox(), 'a')
   expect(document.activeElement).toBe(relativeBox())
   type(relativeBox(), relative)
-  type(tailBox(), '1073741825')
+  type(tailBox(), '9007199254740992')
   fireEvent.click(submit())
   expect(document.activeElement).toBe(tailBox())
   expect(posts).toEqual([])
@@ -1119,7 +1124,7 @@ it('大源小片按实际字节收件，短文件保留请求长度，整份收�
   )
 })
 
-it('模式、偏移、长度、源大小、请求上限或计划不符都不能下载', () => {
+it('模式、偏移、长度、源大小、请求尾长或计划不符都不能下载', () => {
   for (const range of [
     null,
     false,
@@ -1140,7 +1145,7 @@ it('模式、偏移、长度、源大小、请求上限或计划不符都不能�
     { ...short, tailBytes: 0 },
     { ...short, tailBytes: 1 },
     { ...short, tailBytes: 13.5 },
-    { ...short, tailBytes: 1024 ** 3 + 1 },
+    { ...short, tailBytes: Number.MAX_SAFE_INTEGER + 1 },
     { ...full, sourceSize: 4, offset: 1 },
     { ...full, tailBytes: 0 },
     { ...full, tailBytes: null },

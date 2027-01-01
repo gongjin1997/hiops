@@ -244,17 +244,24 @@ func ServeTransfer(w http.ResponseWriter, req *http.Request, filename, digest st
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
-	stream := &download{ReadSeeker: src, controller: http.NewResponseController(w)}
-	http.ServeContent(w, req, filename, time.Time{}, stream)
+	http.ServeContent(TransferResponse(w), req, filename, time.Time{}, src)
 }
 
-type download struct {
-	io.ReadSeeker
+// TransferResponse allows a verified stream to prepare its first byte without
+// a fixed whole-request timeout. Every network write has an idle deadline.
+func TransferResponse(w http.ResponseWriter) http.ResponseWriter {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	return &transferResponse{w, rc}
+}
+
+type transferResponse struct {
+	http.ResponseWriter
 	controller *http.ResponseController
 }
 
-func (s *download) Read(p []byte) (int, error) {
-	n, err := s.ReadSeeker.Read(p)
+func (s *transferResponse) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+func (s *transferResponse) Write(p []byte) (int, error) {
 	_ = s.controller.SetWriteDeadline(time.Now().Add(LongTransferTimeout))
-	return n, err
+	return s.ResponseWriter.Write(p)
 }
