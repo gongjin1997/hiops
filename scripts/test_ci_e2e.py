@@ -65,6 +65,34 @@ class LocalArtifactsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "没有完整"):
             self.tools["upload"](client, "/uploads", io.BytesIO(b"x"), 1, hashlib.sha256(b"x").hexdigest())
 
+    def test_repeat_verifies_existing_content_without_writing_or_replacing(self):
+        import argparse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "node.jar"
+            path.write_bytes(b"immutable")
+            sha = hashlib.sha256(b"immutable").hexdigest()
+            for package in (True, False):
+                args = argparse.Namespace(name="node" if package else None, version="v1", path=path,
+                                          env="dev", key=None, sha256=None, verify=True)
+                item = dict(id="existing", name="node", version="v1", filename=path.name,
+                            sha256=sha, size=9)
+                client = mock.Mock()
+                lookup = {"items": [dict(item, fromVersion=True, id="product"), item]} if package else (
+                    "9", '"' + sha + '"')
+                client.call.side_effect = [lookup, None, lookup]
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.tools["put"](client, args)
+                result = json.loads(out.getvalue())
+                self.assertTrue(result["reused"] and result["verified"])
+                self.assertEqual(result["id" if package else "key"], "existing" if package else path.name)
+                self.assertEqual(client.call.call_args.kwargs["verify"], (9, sha))
+                path.write_bytes(b"different")
+                with self.assertRaisesRegex(ValueError, "未上传"):
+                    self.tools["put"](client, args)
+                self.assertTrue(all(c.args[0] in ("GET", "HEAD") for c in client.call.call_args_list))
+                path.write_bytes(b"immutable")
+
     def test_existing_store_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
