@@ -249,6 +249,9 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 	if err != nil {
 		return "", false, err
 	}
+	if err := checkArtifactTargets(ctx, tx, project, payload.ArtifactID, targets); err != nil {
+		return "", false, err
+	}
 	name := "重试 " + parent.Name
 	if operation == "rollback" {
 		name = "回滚 " + parent.Name

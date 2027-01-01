@@ -105,7 +105,10 @@ func Prepare(ctx context.Context, tx *sql.Tx, env, actor string, in FoundationSe
 						value = "check"
 					}
 				}
-				if k == "HIOPS_ARTIFACT_DIR" && script.ID == in.InstallScriptID {
+				if k == "HIOPS_ARTIFACT_DIR" {
+					if script.ID != in.InstallScriptID {
+						return b, ops.BasicInvalid("就绪检查必须能独立运行，不能依赖安装介质")
+					}
 					continue
 				}
 				if k != "HIOPS_HOST" && !rule.MatchString(value) {

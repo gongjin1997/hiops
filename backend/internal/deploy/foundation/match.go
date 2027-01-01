@@ -23,10 +23,15 @@ func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[stri
 	byPlan := make(map[string][]FoundationMedia)
 	err := store.EachRow(ctx, q, func(row *sql.Rows) error {
 		var key, id, arch string
-		var distribution []byte
+		var distribution, platformData []byte
 		var file software.DistributionFile
 		var valid bool
-		if err := row.Scan(&key, &id, &arch, &distribution, &file.ID, &file.Name, &file.Software, &file.Version, &file.SHA256, &file.SizeBytes, &valid); err != nil {
+		if err := row.Scan(&key, &id, &arch, &distribution, &file.ID, &file.Name, &file.Software, &file.Version, &file.SHA256, &file.SizeBytes, &platformData, &valid); err != nil {
+			return err
+		}
+		var err error
+		file.Platform, err = software.DecodePlatform(platformData)
+		if err != nil {
 			return err
 		}
 		if !valid {
@@ -44,8 +49,9 @@ func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[stri
 		last.Files = append(last.Files, file)
 		byPlan[key] = items
 		return nil
-	}, `SELECT m.template_id,m.id,m.arch,m.distribution,a.id,x.filename,a.name,a.version,x.sha256,b.size_bytes,
- (a.filename=x.filename AND b.sha256=x.sha256 AND b.size_bytes>0 AND b.published_at IS NOT NULL)
+	}, `SELECT m.template_id,m.id,m.arch,m.distribution,a.id,x.filename,a.name,a.version,x.sha256,b.size_bytes,a.platform,
+ (a.filename=x.filename AND b.sha256=x.sha256 AND b.size_bytes>0 AND b.published_at IS NOT NULL
+ AND jsonb_build_object('arch',m.arch,'distribution',m.distribution) @> a.platform)
  FROM deploy_foundation_media m
  JOIN deploy_foundations f USING(environment_id,template_id)
  JOIN deploy_foundation_files x ON (x.environment_id,x.template_id,x.media_id)=(m.environment_id,m.template_id,m.id)
@@ -79,9 +85,8 @@ type platform struct {
 }
 
 func (m FoundationMedia) matches(p platform) bool {
-	a, b := m.Distribution, p.Distribution
-	return m.Arch == p.Arch && a.ID == b.ID && a.Version == b.Version &&
-		(a.Variant == "" || a.Variant == b.Variant) && (a.Build == "" || a.Build == b.Build)
+	target := software.TargetPlatform{Distribution: m.Distribution, Arch: m.Arch}
+	return target.Covers(p.Distribution, p.Arch)
 }
 
 // With an exact platform and immutable filenames this digest can be
@@ -122,7 +127,7 @@ func (a *Launch) selectMedia(ctx context.Context, q interface {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	if !p.Distribution.Valid() || architecture(p.Arch) == "" {
+	if !p.Distribution.Valid() || software.Architecture(p.Arch) == "" {
 		return nil, ops.BasicInvalid("节点上报的发行版或架构不可用")
 	}
 	if !agentproto.ValidStageRoot(p.Root) || access == agentproto.StageAccess(p.Root, false) {
@@ -166,7 +171,7 @@ func (a *Launch) verifyMedia(ctx context.Context, tx *sql.Tx, env string, p Foun
 	if err != nil {
 		return "", nil, err
 	}
-	if selected.platform.NodeID != node || orig.platform != selected.platform || !slices.Equal(orig.Files, selected.Files) {
+	if selected.platform.NodeID != node || orig.platform != selected.platform || !slices.EqualFunc(orig.Files, selected.Files, software.DistributionFile.Equal) {
 		return "", nil, staleRecord()
 	}
 	data, err := json.Marshal(selected.platform)

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"net/http"
 	"net/url"
@@ -46,17 +47,18 @@ type CatalogNodeCredential struct {
 }
 
 type CatalogArtifact struct {
-	FromVersion   bool       `json:"fromVersion,omitempty" label:"来自产品版本"`
-	CreatedBy     string     `json:"createdBy,omitempty" label:"上传人编号"`
-	CreatedByName string     `json:"createdByName,omitempty" label:"上传人姓名"`
-	CreatedAt     *time.Time `json:"createdAt,omitempty"`
-	PackageFormat string     `json:"packageFormat,omitempty" enum:"executable,elasticsearch-tar"`
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Version       string     `json:"version"`
-	Filename      string     `json:"filename"`
-	SHA256        string     `json:"sha256"`
-	Size          int64      `json:"size"`
+	Platform      *software.TargetPlatform `json:"platform,omitempty" label:"适用平台"`
+	FromVersion   bool                     `json:"fromVersion,omitempty" label:"来自产品版本"`
+	CreatedBy     string                   `json:"createdBy,omitempty" label:"上传人编号"`
+	CreatedByName string                   `json:"createdByName,omitempty" label:"上传人姓名"`
+	CreatedAt     *time.Time               `json:"createdAt,omitempty"`
+	PackageFormat string                   `json:"packageFormat,omitempty" enum:"executable,elasticsearch-tar"`
+	ID            string                   `json:"id"`
+	Name          string                   `json:"name"`
+	Version       string                   `json:"version"`
+	Filename      string                   `json:"filename"`
+	SHA256        string                   `json:"sha256"`
+	Size          int64                    `json:"size"`
 }
 
 type CatalogItems[T any] struct {
@@ -330,8 +332,12 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 
 func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
 	var a CatalogArtifact
+	var platform []byte
 	var at time.Time
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &a.CreatedBy, &a.CreatedByName, &at, &a.FromVersion, &a.PackageFormat)
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &a.CreatedBy, &a.CreatedByName, &at, &a.FromVersion, &a.PackageFormat, &platform)
+	if err == nil {
+		a.Platform, err = software.DecodePlatform(platform)
+	}
 	if a.CreatedBy != "" {
 		a.CreatedAt = &at
 	}
@@ -346,7 +352,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 		var err error
 		*item, err = scanCatalogArtifact(row)
 		return err
-	}, `SELECT a.id,a.name,a.version,a.filename,f.sha256,f.size_bytes,a.created_by,`+store.PersonName("a.created_by")+`,a.created_at,a.artifact_type='kitting',f.package_format
+	}, `SELECT a.id,a.name,a.version,a.filename,f.sha256,f.size_bytes,a.created_by,`+store.PersonName("a.created_by")+`,a.created_at,a.artifact_type='kitting',f.package_format,a.platform
  FROM software_artifacts a JOIN artifact_files f ON f.id=a.file_id
  WHERE a.environment_id=$1 AND f.published_at IS NOT NULL ORDER BY a.name,a.version,a.id`, r.PathValue("environment"))
 	if err != nil {
@@ -357,10 +363,11 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 }
 
 type ReleaseRegistration struct {
-	UploadID string `json:"uploadId" label:"已校验的上传编号" required:"true"`
-	Name     string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
-	Version  string `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
-	Filename string `json:"filename" label:"软件文件名" required:"true" desc:"最多 255 字节"`
+	Platform *software.TargetPlatform `json:"platform,omitempty" label:"适用平台"`
+	UploadID string                   `json:"uploadId" label:"已校验的上传编号" required:"true"`
+	Name     string                   `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
+	Version  string                   `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
+	Filename string                   `json:"filename" label:"软件文件名" required:"true" desc:"最多 255 字节"`
 }
 
 func (s *Service) storage() artifact.Store { return artifact.Store{DB: s.DB, Key: s.CredentialKey} }
@@ -376,6 +383,13 @@ func (s *Service) catalogRegisterArtifact(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var fe httpx.FieldErrors
+	if p := in.Platform; p != nil {
+		p.Distribution.ID = strings.ToLower(p.Distribution.ID)
+		p.Arch = software.Architecture(p.Arch)
+		if !p.Valid() {
+			fe.Add("platform", "请核对目标发行版、版本和处理器架构")
+		}
+	}
 	name, version := strings.TrimSpace(in.Name), strings.TrimSpace(in.Version)
 	if !catalogString(name, 128) {
 		fe.Add("name", "请填写有效的软件名称（不超过 128 字节）")
@@ -410,12 +424,12 @@ func (s *Service) catalogRegisterArtifact(w http.ResponseWriter, r *http.Request
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	item := CatalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename, SHA256: file.SHA256, Size: file.Size, PackageFormat: file.Format, CreatedBy: o.Actor}
+	item := CatalogArtifact{Platform: in.Platform, ID: store.UID(), Name: name, Version: version, Filename: filename, SHA256: file.SHA256, Size: file.Size, PackageFormat: file.Format, CreatedBy: o.Actor}
 	var created time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by)
- VALUES($1,$2,'release',$3,$4,$5,$6,$7) RETURNING created_at`, item.ID, o.Env, name, version, filename, file.ID, o.Actor).Scan(&created)
+	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by,platform)
+ VALUES($1,$2,'release',$3,$4,$5,$6,$7,$8) RETURNING created_at`, item.ID, o.Env, name, version, filename, file.ID, o.Actor, in.Platform.Encode()).Scan(&created)
 	if CatalogConflict(err) {
-		httpx.Fail(w, 409, "同名软件的这个版本已存在")
+		httpx.Fail(w, 409, "这个软件版本在目标平台已有同名文件，请核对后复用或更换版本")
 		return
 	}
 	if err != nil || catalogFinish(ctx, tx, o.Env, o.Actor, "artifact.upload", item.ID) != nil {

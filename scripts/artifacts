@@ -164,14 +164,37 @@ def upload(client, url, stream, size, digest):
     return upload_id
 
 
+def software_platform(value, variant=None, build=None):
+    if value is None:
+        if variant is not None or build is not None:
+            raise ValueError("请先指定 --platform")
+        return None
+    part = r"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}"
+    match = re.fullmatch(rf"({part}):({part})/(amd64|arm64|x86_64|aarch64)", value)
+    if not match:
+        raise ValueError("请按 ubuntu:24.04/amd64 这样的格式指定 --platform")
+    distro, version, arch = match.groups()
+    release = {"id": distro.lower(), "version": version}
+    if variant is not None:
+        if not re.fullmatch(part, variant):
+            raise ValueError("请核对 --variant")
+        release["variant"] = variant
+    if build is not None:
+        if not build or build != build.strip() or not build.isprintable() or len(build.encode()) > 256:
+            raise ValueError("请核对 --build")
+        release["build"] = build
+    return {"distribution": release, "arch": {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)}
+
+
 def registered(client, args, base, path, size, digest):
     if args.name:
         items = client.call("GET", base)["items"]
         for item in items:
-            if (item.get("fromVersion") or item["name"] != args.name or item["version"] != args.version):
+            if (item.get("fromVersion") or item["name"] != args.name or item["version"] != args.version
+                    or item["filename"] != args.path.name or item.get("platform") != args.platform):
                 continue
-            if (item["filename"], item["size"], item["sha256"]) != (args.path.name, size, digest):
-                raise ValueError("同名同版本软件包的文件名或内容不同，请核对版本，未上传")
+            if (item["size"], item["sha256"]) != (size, digest):
+                raise ValueError("同一平台的这个软件版本已有不同内容的同名文件，未上传")
             return item["id"]
     else:
         found = client.call("HEAD", path)
@@ -206,8 +229,10 @@ def put(client, args):
         if package:
             item = client.call("POST", base, {
                 "name": args.name, "version": args.version, "filename": args.path.name, "uploadId": upload_id,
+                **({"platform": args.platform} if args.platform else {}),
             })
-            if (item["size"], item["sha256"]) != (size, digest):
+            if ((item["size"], item["sha256"], item.get("platform")) != (size, digest, args.platform)
+                    or (item["name"], item["version"], item["filename"]) != (args.name, args.version, args.path.name)):
                 raise ValueError("登记结果与本地文件不一致，请核对仓库")
             target = item["id"]
         else:
@@ -215,6 +240,8 @@ def put(client, args):
             client.call("POST", path, {"uploadId": upload_id}, {"If-None-Match": "*"})
     result = {"env": args.env, "id" if package else "key": target, "sizeBytes": str(size),
               "sha256": digest, "reused": reused}
+    if args.platform:
+        result["platform"] = args.platform
     if args.verify:
         if package:
             path = base + "/" + urllib.parse.quote(target, safe="") + "/download"
@@ -235,6 +262,9 @@ def main():
     dest.add_argument("--name", help="登记为软件包时的软件名称")
     send.add_argument("--version", help="软件版本，与 --name 一起使用")
     send.add_argument("--sha256", help="上传前核对供应方提供的文件摘要")
+    send.add_argument("--platform", help="平台专用包可填 发行版:版本/架构，例如 ubuntu:24.04/amd64")
+    send.add_argument("--variant", help="发行版类型，例如 server")
+    send.add_argument("--build", help="系统构建标识")
     send.add_argument("--verify", action="store_true", help="写入后重新下载并校验")
     args = parser.parse_args()
     if args.command == "put":
@@ -244,6 +274,12 @@ def main():
             args.version = args.version.strip()
         if (args.name is not None or args.version is not None) and not (args.name and args.version):
             parser.error("--name 和 --version 需要一起使用")
+        try:
+            args.platform = software_platform(args.platform, args.variant, args.build)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if args.platform and not args.name:
+            parser.error("--platform 只能用于软件包")
         if not args.path.is_file() or not args.env or args.env in {".", ".."}:
             parser.error("请指定本地常规文件和有效的目标环境")
     state = Path(os.getenv("HIOPS_STATE_DIR", ROOT / ".local"))

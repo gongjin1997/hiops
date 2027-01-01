@@ -370,6 +370,10 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
  SELECT 'copy-'||i,version_id,'copy-'||i,CASE WHEN i=0 THEN 'file' ELSE artifact_type END,name,service_name,artifact_version,rel_path,file_id
  FROM (SELECT * FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type IN ('package','release')
        ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_artifacts
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,file_id)
+ SELECT 'another-name',version_id,'renamed',artifact_type,name,service_name,artifact_version,'renamed-package.bin',file_id
+ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id='copy-1'`, pv.ID)
 	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
 	registrationAPI(t, h, "POST", path, map[string]string{"comment": strings.Repeat("字", 257)}, 422, nil)
 	registrationAPI(t, h, "POST", path, json.RawMessage(`{"comment":null}`), 400, nil)
@@ -408,7 +412,7 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 		if err := h.DB.QueryRow("SELECT count(*) FROM software_artifacts WHERE environment_id=$1 AND artifact_type='kitting'", h.EnvID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if n != len(ids) || copyID == "" || len(first) != got.Total || (pass == 0 && created != n) || (pass == 1 && created != 0) {
+		if first["renamed"] == copyID || first["renamed"] == "" || n != len(ids) || copyID == "" || len(first) != got.Total || (pass == 0 && created != n) || (pass == 1 && created != 0) {
 			t.Fatalf("pass %d stored %d created %d ids %d", pass, n, created, len(ids))
 		}
 	}

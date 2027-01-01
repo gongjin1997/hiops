@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/release"
 	"hiops/internal/httpx"
+	"hiops/internal/software"
 	"hiops/internal/testkit"
 )
 
@@ -47,6 +49,13 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	}
 	if _, err = env.Exec(`INSERT INTO cmdb_hosts(environment_id,id,name,address,lifecycle) VALUES
  ('main','maint-a','maint-a','192.0.2.1','maintenance'),('main','maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"1", "2"} {
+		testkit.SeedArtifact(t, env, testkit.Artifact{ID: "pkg-" + v, Platform: &software.TargetPlatform{Distribution: agentproto.LinuxRelease{ID: "ubuntu", Version: "24.04"}, Arch: "amd64"}, Name: "pkg", Version: v, Env: "main", Filename: "file", Content: []byte(v)})
+	}
+	if _, err = db.Exec(`INSERT INTO node_reports(node_id,observed_at,digest,os,distribution,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
+ SELECT id,now(),'observed','linux','{"id":"ubuntu","version":"24.04","variant":"server"}','amd64',2,42,42,'[]','[]','[]','[]' FROM node_agents WHERE environment_id='main'`); err != nil {
 		t.Fatal(err)
 	}
 	svc := s.ReleaseService()
@@ -86,6 +95,15 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 				t.Fatalf("derive with changed config: %v", err)
 			}
 			if _, err := db.Exec(`UPDATE release_records SET config_sha256=encode(sha256('x=1'),'hex') WHERE id IN ('failed','previous')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Exec(`UPDATE node_reports SET arch='arm64' WHERE node_id='ready-z'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = derive("-arch"); !errors.As(err, &re) || re.Status != 422 || !strings.Contains(re.Message, "ready-z") {
+				t.Fatalf("platform mismatch accepted during %s: %v", tc.action, err)
+			}
+			if _, err = db.Exec(`UPDATE node_reports SET arch='amd64' WHERE node_id='ready-z'`); err != nil {
 				t.Fatal(err)
 			}
 			id, fresh, err := derive("-all")

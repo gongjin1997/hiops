@@ -10,7 +10,9 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/api"
 	"hiops/internal/deploy/foundation"
+	"hiops/internal/deploy/release"
 	"hiops/internal/execution"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -64,6 +66,11 @@ test "$(sha256sum offline.tar release.txt | sha256sum | cut -d ' ' -f 1)" = "${P
 		t.Fatal("node did not report platform")
 	}
 	path := route + "/" + plan.ID + "/media"
+	tagged := platformPackage(t, h, *release)
+	if tagged.SHA256 != ref.SHA256 {
+		t.Fatal("incorrect platform digest")
+	}
+	ref = tagged
 	media := foundation.FoundationMediaInput{Distribution: *release, Arch: runtime.GOARCH, Files: []foundation.FoundationFile{ref, dep}}
 	bad := media
 	bad.Files = []foundation.FoundationFile{ref, ref}
@@ -81,6 +88,8 @@ test "$(sha256sum offline.tar release.txt | sha256sum | cut -d ' ' -f 1)" = "${P
 	} else {
 		media.Arch = "x86_64"
 	}
+	h.API("POST", path, other, 422, nil)
+	other.Files = []foundation.FoundationFile{dep}
 	h.API("POST", path, other, 201, &wrong)
 	first.MediaID = wrong.ID
 	h.API("POST", route+"/instances", first, 422, nil)
@@ -141,4 +150,47 @@ test "$(sha256sum offline.tar release.txt | sha256sum | cut -d ' ' -f 1)" = "${P
 	if list := softwareCatalog(h); len(list.Instances) != 1 || list.Instances[0].CheckedAt == "" || len(list.Plans[0].Media) != 1 {
 		t.Fatal("lost rechecked instance")
 	}
+}
+
+func platformPackage(t *testing.T, h *sampleproduct.ClusterHarness, local agentproto.LinuxRelease) foundation.FoundationFile {
+	t.Helper()
+	url := "/api/v1/environments/" + h.EnvID + "/artifacts"
+	target := software.TargetPlatform{Arch: runtime.GOARCH, Distribution: local}
+	input := release.ReleaseRegistration{Name: "engine", Version: "2", Filename: "offline.tar", Platform: &target}
+	var item release.CatalogArtifact
+	data := []byte(strings.Repeat("a", 4194311))
+	put := func(data []byte, code int) release.CatalogArtifact {
+		input.UploadID = testkit.UploadFile(t, url+"/uploads", data, h.DoRaw)
+		var got release.CatalogArtifact
+		h.API("POST", url, input, code, &got)
+		return got
+	}
+	item = put(data, 201)
+	if item.Platform == nil || *item.Platform != target {
+		t.Fatal("missing platform")
+	}
+	put([]byte("changed"), 409)
+	input.Filename = "checksum.txt"
+	sum := put([]byte("sha"), 201)
+	input.Filename = "offline.tar"
+	if runtime.GOARCH == "amd64" {
+		target.Arch = "arm64"
+	} else {
+		target.Arch = "amd64"
+	}
+	other := put([]byte("different target"), 201)
+	target.Arch = "cross-platform"
+	put([]byte("unsupported"), 422)
+	var list release.CatalogArtifactList
+	h.API("GET", url, nil, 200, &list)
+	seen := map[string]bool{}
+	for _, r := range list.Items {
+		if r.Name == "engine" && r.Platform != nil {
+			seen[r.ID] = true
+		}
+	}
+	if !seen[item.ID] || !seen[other.ID] || !seen[sum.ID] || len(seen) != 3 {
+		t.Fatal("catalog lost platform or dependency")
+	}
+	return foundation.FoundationFile{ID: item.ID, SHA256: item.SHA256}
 }

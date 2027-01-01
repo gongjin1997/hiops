@@ -480,23 +480,23 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
    FROM delivery_version_artifacts d JOIN artifact_files m ON m.id=d.file_id
    WHERE version_id=$1 AND artifact_type IN ('package','release')
  ), chosen AS (
-   SELECT DISTINCT ON (f.name,f.version,f.digest) f.*, a.id AS existing
+   SELECT DISTINCT ON (f.name,f.version,f.filename,f.digest) f.*, a.id AS existing
    FROM files f LEFT JOIN (
-     SELECT a.id,a.name,a.version,a.artifact_type,m.sha256 AS digest
-     FROM software_artifacts a JOIN artifact_files m ON m.id=a.file_id WHERE a.environment_id=$3
-   ) a ON a.name=f.name
+     SELECT a.id,a.name,a.version,a.filename,a.artifact_type,m.sha256 AS digest
+     FROM software_artifacts a JOIN artifact_files m ON m.id=a.file_id WHERE a.environment_id=$3 AND a.platform='{}'::jsonb
+   ) a ON a.name=f.name AND a.filename=f.filename
      AND a.version=f.version AND a.digest=f.digest
-   ORDER BY f.name,f.version,f.digest,f.service_name,f.artifact_id,a.artifact_type,a.id
+   ORDER BY f.name,f.version,f.filename,f.digest,f.service_name,f.artifact_id,a.artifact_type,a.id
  ), created AS (
    INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by)
    SELECT replace(gen_random_uuid()::text,'-',''),$3,'kitting',name,version,filename,file_id,$4
    FROM chosen WHERE existing IS NULL
-   RETURNING id,name,version,file_id
+   RETURNING id,name,version,filename,file_id
  )
  SELECT coalesce(c.existing,i.id),f.artifact_id,f.name,f.version,f.digest,f.size_bytes,
         c.existing IS NOT NULL OR f.artifact_id<>c.artifact_id
- FROM files f JOIN chosen c USING(name,version,digest)
- LEFT JOIN created i ON i.name=c.name AND i.version=c.version AND i.file_id=c.file_id
+ FROM files f JOIN chosen c USING(name,version,filename,digest)
+ LEFT JOIN created i ON i.name=c.name AND i.version=c.version AND i.filename=c.filename AND i.file_id=c.file_id
  ORDER BY f.service_name,f.artifact_id`, pv.ID, pv.Version, envID, actorID)
 }
 

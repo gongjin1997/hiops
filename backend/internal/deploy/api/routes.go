@@ -23,6 +23,7 @@ func init() {
 		Schemas: map[string]any{"DeployStackCreateRequest": stackparams.CreateSchema()},
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{environment}/deploy/foundations":             {SuccessStatus: "201", Description: "启用内置软件需要脚本登记权限。新增软件选择本环境内已登记的安装与检查脚本。"},
+			"POST /environments/{environment}/deploy/foundations/{id}/media":  {SuccessStatus: "201", Description: "需要模板维护与仓库读取权限。选择同一环境的仓库文件，固定文件编号和摘要。一套介质须唯一匹配目标平台。"},
 			"POST /environments/{environment}/deploy/foundations/instances":   {SuccessStatus: "202", Description: "安装含就绪检查。接入已有、重新检查仅执行检查脚本，复核须携带最新堆栈编号。"},
 			"POST " + stackparams.Route:                                       {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
 			"POST /environments/{environment}/deploy/templates":               {SuccessStatus: "201"},

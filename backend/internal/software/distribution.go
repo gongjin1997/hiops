@@ -15,12 +15,19 @@ import (
 
 // DistributionFile 是软件仓库里可按原始字节分发的制品。
 type DistributionFile struct {
-	ID        string `json:"id" label:"仓库文件编号" required:"true"`
-	Name      string `json:"name" label:"文件名" required:"true"`
-	Software  string `json:"software" label:"软件名称" required:"true"`
-	Version   string `json:"version" label:"软件版本" required:"true"`
-	SHA256    string `json:"sha256" label:"内容摘要" required:"true" pattern:"^[a-f0-9]{64}$"`
-	SizeBytes int64  `json:"sizeBytes" label:"字节数" required:"true" minimum:"1"`
+	Platform  *TargetPlatform `json:"platform,omitempty" label:"适用平台"`
+	ID        string          `json:"id" label:"仓库文件编号" required:"true"`
+	Name      string          `json:"name" label:"文件名" required:"true"`
+	Software  string          `json:"software" label:"软件名称" required:"true"`
+	Version   string          `json:"version" label:"软件版本" required:"true"`
+	SHA256    string          `json:"sha256" label:"内容摘要" required:"true" pattern:"^[a-f0-9]{64}$"`
+	SizeBytes int64           `json:"sizeBytes" label:"字节数" required:"true" minimum:"1"`
+}
+
+func (x DistributionFile) Equal(y DistributionFile) bool {
+	a, b := x.Platform, y.Platform
+	x.Platform, y.Platform = nil, nil
+	return x == y && (a == b || a != nil && b != nil && *a == *b)
 }
 
 var distributionID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -37,14 +44,20 @@ type Reference struct {
 }
 
 func (x *Reference) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&x.ID, &x.Software, &x.Version, &x.Name, &x.SHA256, &x.SizeBytes, &x.FileID, &x.Scope)
+	var data []byte
+	if err := row.Scan(&x.ID, &x.Software, &x.Version, &x.Name, &x.SHA256, &x.SizeBytes, &x.FileID, &x.Scope, &data); err != nil {
+		return err
+	}
+	var err error
+	x.Platform, err = DecodePlatform(data)
+	return err
 }
 func (x *Reference) usable() bool {
 	return ValidDistributionID(x.ID) && strings.TrimSpace(x.Name) != "" && x.Name != "." && x.Name != ".." &&
 		!strings.ContainsAny(x.Name, "/\\:?#") && strings.IndexFunc(x.Name, unicode.IsControl) < 0
 }
 
-const distributionRows = `SELECT a.id,a.name,a.version,a.filename,f.sha256,f.size_bytes,f.id,f.scope FROM software_artifacts a
+const distributionRows = `SELECT a.id,a.name,a.version,a.filename,f.sha256,f.size_bytes,f.id,f.scope,a.platform FROM software_artifacts a
  JOIN artifact_files f ON f.id=a.file_id WHERE a.environment_id=$1 AND f.published_at IS NOT NULL AND f.size_bytes>0`
 
 type SoftwareFileCandidates struct {
@@ -96,7 +109,7 @@ func listDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string
 	for len(out) < count {
 		rows, err := tx.QueryContext(ctx, distributionRows+`
  AND a.id COLLATE "C">$2
- AND ($3='' OR strpos(lower(a.filename),lower($3))>0 OR strpos(lower(a.name),lower($3))>0 OR strpos(lower(a.version),lower($3))>0 OR strpos(lower(a.id),lower($3))>0)
+ AND ($3='' OR strpos(lower(a.filename),lower($3))>0 OR strpos(lower(a.name),lower($3))>0 OR strpos(lower(a.version),lower($3))>0 OR strpos(lower(a.id),lower($3))>0 OR strpos(lower(a.platform::text),lower($3))>0)
  ORDER BY a.id COLLATE "C" LIMIT $4`, env, after, q, limit)
 		if err != nil {
 			return nil, err

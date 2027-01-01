@@ -13,10 +13,12 @@ import (
 
 	"hiops/internal/artifact"
 	"hiops/internal/httpx"
+	"hiops/internal/software"
 )
 
 // Artifact is one uploaded release file of the software repository.
 type Artifact struct {
+	Platform                         *software.TargetPlatform
 	ID, Env, Name, Version, Filename string
 	Content                          []byte
 	CreatedBy                        string
@@ -45,8 +47,8 @@ func SeedArtifact(t testing.TB, db *sql.DB, a Artifact) string {
 		if _, err := artifact.Publish(ctx, tx, o, file.ID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by)
- VALUES($1,$2,'release',$3,$4,$5,$6,$7)`, a.ID, a.Env, cmp.Or(a.Name, a.ID), cmp.Or(a.Version, "1.0"), cmp.Or(a.Filename, a.ID), file.ID, o.Actor)
+		_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,file_id,created_by,platform)
+ VALUES($1,$2,'release',$3,$4,$5,$6,$7,$8)`, a.ID, a.Env, cmp.Or(a.Name, a.ID), cmp.Or(a.Version, "1.0"), cmp.Or(a.Filename, a.ID), file.ID, o.Actor, a.Platform.Encode())
 		return err
 	})
 	return file.SHA256

@@ -430,6 +430,7 @@ export interface CatalogArtifact {
   id: string;
   name: string;
   packageFormat?: "executable" | "elasticsearch-tar";
+  platform?: TargetPlatform;
   sha256: string;
   size: number;
   version: string;
@@ -1357,6 +1358,7 @@ export interface DirectoryRevocation {
 export interface DistributionFile {
   id: string;
   name: string;
+  platform?: TargetPlatform;
   sha256: string;
   sizeBytes: number;
   software: string;
@@ -3451,6 +3453,7 @@ export interface ReleaseRecord {
 export interface ReleaseRegistration {
   filename: string;
   name: string;
+  platform?: TargetPlatform;
   uploadId: string;
   version: string;
 }
@@ -4416,6 +4419,11 @@ export interface Target {
   targetKey: string;
   targetKind: string;
   updatedAt: string;
+}
+
+export interface TargetPlatform {
+  arch: string;
+  distribution: LinuxRelease;
 }
 
 export interface TelemetryPoint {

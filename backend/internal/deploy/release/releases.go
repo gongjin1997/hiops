@@ -406,6 +406,32 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []s
 	return targets, nil
 }
 
+// 平台专用包沿用基础软件对发行版、版本和架构的约束。
+// 文件分发可以在备料机上暂存任意文件，开始执行前必须核对实际安装节点。
+func checkArtifactTargets(ctx context.Context, tx *sql.Tx, env, id string, targets []ReleaseTarget) error {
+	if len(targets) == 0 || id == "" {
+		return nil
+	}
+	ids := make([]string, len(targets))
+	for i, t := range targets {
+		ids[i] = t.ID
+	}
+	var node string
+	err := tx.QueryRowContext(ctx, `SELECT n.name FROM software_artifacts a
+ JOIN node_agents n ON n.environment_id=a.environment_id AND n.id=ANY($3::text[])
+ LEFT JOIN node_reports p ON p.node_id=n.id AND p.os='linux'
+ WHERE a.environment_id=$1 AND a.id=$2 AND a.platform<>'{}'::jsonb
+ AND NOT (jsonb_build_object('arch',p.arch,'distribution',p.distribution) @> a.platform)
+ ORDER BY n.name,n.id LIMIT 1`, env, id, pq.Array(ids)).Scan(&node)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.ReleaseField("nodeIds", "节点 "+node+" 的发行版或架构与所选制品不符，请核对平台和主机采集信息")
+}
+
 // ResolveRelease 为直接发布和编排校验同一组输入。nodeIds 只按当前环境的节点编号核对。
 func ResolveRelease(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, []ReleaseTarget, error) {
 	var fields httpx.FieldErrors
@@ -417,7 +443,10 @@ func ResolveRelease(ctx context.Context, tx *sql.Tx, project string, input Relea
 	if err = fields.CollectRelease("", err); err != nil {
 		return ReleasePayload{}, nil, err
 	}
-	return payload, targets, fields.ReleaseError()
+	if err := fields.ReleaseError(); err != nil {
+		return payload, targets, err
+	}
+	return payload, targets, checkArtifactTargets(ctx, tx, project, payload.ArtifactID, targets)
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {

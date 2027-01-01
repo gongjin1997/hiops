@@ -133,6 +133,7 @@ CREATE TABLE software_artifacts (
  environment_id text NOT NULL REFERENCES env_environments,
  id text,
  artifact_type text NOT NULL CHECK (artifact_type IN ('release','kitting')),
+ platform jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(platform)='object'),
  name text NOT NULL,
  version text NOT NULL,
  filename text NOT NULL,
@@ -144,7 +145,7 @@ CREATE TABLE software_artifacts (
  PRIMARY KEY (environment_id, id)
 );
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
-CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
+CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version,filename,platform) WHERE artifact_type = 'release';
 CREATE INDEX ON software_artifacts (environment_id,name,version,file_id);
 CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C");
 

@@ -74,7 +74,7 @@ class LocalArtifactsTest(unittest.TestCase):
             sha = hashlib.sha256(b"immutable").hexdigest()
             for package in (True, False):
                 args = argparse.Namespace(name="node" if package else None, version="v1", path=path,
-                                          env="dev", key=None, sha256=None, verify=True)
+                                          env="dev", key=None, sha256=None, verify=True, platform=None)
                 item = dict(id="existing", name="node", version="v1", filename=path.name,
                             sha256=sha, size=9)
                 client = mock.Mock()
@@ -92,6 +92,25 @@ class LocalArtifactsTest(unittest.TestCase):
                     self.tools["put"](client, args)
                 self.assertTrue(all(c.args[0] in ("GET", "HEAD") for c in client.call.call_args_list))
                 path.write_bytes(b"immutable")
+
+    def test_find_only_exact_platform_file(self):
+        import argparse
+
+        parse = self.tools["software_platform"]
+        platform = parse("Kylin:V10/aarch64", "server", "SP3")
+        self.assertEqual(platform, {"distribution": {"id": "kylin", "version": "V10",
+                                                     "variant": "server", "build": "SP3"}, "arch": "arm64"})
+        for value in ("kylin/arm64", "ubuntu:24.04/*", "linux:7/i686"):
+            with self.assertRaises(ValueError):
+                parse(value)
+        args = argparse.Namespace(name="engine", version="v1", path=Path("db.tar"), platform=platform)
+        item = dict(name="engine", version="v1", filename="db.tar", size=4, id="match", sha256="f"*64, platform=platform)
+        client = mock.Mock()
+        client.call.return_value = {"items": [{**item, "filename": "db.sha", "id": "dep"},
+                                              {**item, "platform": parse("centos:7/amd64"), "id": "other"}, item]}
+        self.assertEqual(self.tools["registered"](client, args, "/", "/", 4, "f"*64), "match")
+        args.platform = None
+        self.assertIsNone(self.tools["registered"](client, args, "/", "/", 4, "f"*64))
 
     def test_existing_store_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as tmp:

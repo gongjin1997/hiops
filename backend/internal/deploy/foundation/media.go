@@ -42,17 +42,6 @@ func compatible(a, b agentproto.LinuxRelease) bool {
 	return a.ID == b.ID && a.Version == b.Version && overlap(a.Variant, b.Variant) && overlap(a.Build, b.Build)
 }
 
-func architecture(value string) string {
-	switch strings.ToLower(value) {
-	case "amd64", "x86_64":
-		return "amd64"
-	case "arm64", "aarch64":
-		return "arm64"
-	default:
-		return ""
-	}
-}
-
 // AddMedia is serialized by the same model lock as template creation and
 // stack admission. Files cannot be added to or replaced inside an existing set.
 func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMediaInput) (result FoundationMedia, err error) {
@@ -64,7 +53,7 @@ func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMe
 		return result, ops.BasicInvalid("此安装脚本未声明 HIOPS_ARTIFACT_DIR，不需要介质")
 	}
 	in.Distribution.ID = strings.ToLower(in.Distribution.ID)
-	result = FoundationMedia{ID: store.UID(), Distribution: in.Distribution, Arch: architecture(in.Arch)}
+	result = FoundationMedia{ID: store.UID(), Distribution: in.Distribution, Arch: software.Architecture(in.Arch)}
 	if result.Arch == "" || !in.Distribution.Valid() || len(in.Files) == 0 {
 		return result, ops.BasicInvalid("请填写发行版标识、版本、架构，并从软件仓库选择安装文件")
 	}
@@ -96,6 +85,9 @@ func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMe
 		}
 		if e != nil {
 			return result, e
+		}
+		if f.Platform != nil && !f.Platform.Covers(result.Distribution, result.Arch) {
+			return result, ops.BasicInvalid("所选文件的发行版或架构与介质适用范围不符")
 		}
 		if names[f.Name] || strings.TrimSpace(f.Name) != f.Name || strings.HasPrefix(f.Name, ".") || strings.Contains(f.Name, "${") || len(f.Name) > 255 || !utf8.ValidString(f.Name) {
 			return result, ops.BasicInvalid("同一套介质需要互不重复的普通文件名，不能使用隐藏文件、变量或首尾空格")
