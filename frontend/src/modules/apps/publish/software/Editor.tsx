@@ -32,7 +32,14 @@ function Inputs({ env, value, change, plan }: Props & { plan: FoundationPlan }) 
         form={form}
         name={value.instance}
         setName={(instance) => change({ ...value, instance })}
-        choose={(host) => change({ ...value, host })}
+        choose={(host) => {
+          const parameters = form.onHost(host)
+          change({
+            ...value,
+            host,
+            parameters: Object.keys(parameters).length ? parameters : undefined,
+          })
+        }}
       />
       {unknownHost && (
         <Notice type="warning">

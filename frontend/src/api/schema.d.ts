@@ -1843,6 +1843,7 @@ export interface FoundationPreset {
   localOnly: boolean;
   name: string;
   outputs: string[];
+  requiredUser?: string;
   version: string;
 }
 

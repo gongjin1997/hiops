@@ -6,6 +6,7 @@
   "version": "方案版本",
   "account": "执行账号",
   "registerAccount": "登记执行账号",
+  "requiredUser": "此方案需要 {user} 执行账号。",
   "accountTip": "选择运行脚本的主机账号，确认它具备方案要求的执行和目录权限。",
   "custom": "新增软件",
   "setup": "启用",

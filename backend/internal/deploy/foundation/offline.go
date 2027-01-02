@@ -11,7 +11,7 @@ import (
 	"hiops/internal/ops"
 )
 
-//go:embed binary/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py clickhouse/*.py redis/LICENSE redis/redis.conf
+//go:embed binary/*.py kubernetes/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py clickhouse/*.py redis/LICENSE redis/redis.conf
 var programs embed.FS
 
 func script(path string) string {
@@ -96,6 +96,17 @@ func clickHousePreset() preset {
 
 func describePreset(p *contract.TemplateParam) {
 	switch {
+	case p.Key == "KUBE_HOST":
+		p.Label = "控制面地址"
+		p.Description = "控制面节点的固定 IPv4 地址，集群内其他主机须能访问。"
+	case p.Key == "KUBE_PORT":
+		p.Label = "API 端口"
+	case p.Key == "POD_CIDR":
+		p.Label = "Pod 网段"
+		p.Description = "为容器分配的 IPv4 网段，不得与主机或服务网段重叠。"
+	case p.Key == "SERVICE_CIDR":
+		p.Label = "服务网段"
+		p.Description = "为集群内部服务分配的 IPv4 网段，不得与主机或 Pod 网段重叠。"
 	case p.Key == "SERVICE_DIR":
 		p.Label = "实例目录"
 		p.Description = "新装时填尚不存在的绝对路径，留空使用执行账号家目录下的独立目录。接入外部安装的服务请留空。"

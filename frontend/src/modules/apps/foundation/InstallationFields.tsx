@@ -18,8 +18,19 @@ export function useInstallation(
   values: Values,
 ) {
   const fields = install ? plan.installInputs : plan.checkInputs
+  const hosts = useHosts(env)
+  const index = indexHosts(hosts.data ?? [], 'hostName')
+  const control = !!plan.preset && fields.some((f) => f.key === 'KUBE_HOST')
+  const address = (name: string) => {
+    const value = index.get(name)?.address ?? ''
+    return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) ? value : ''
+  }
+  const onHost = (name: string) => (control ? { ...values, KUBE_HOST: address(name) } : values)
   const params = Object.fromEntries(
-    fields.map((f) => [f.key, values[f.key] ?? f.defaultValue ?? '']),
+    fields.map((f) => [
+      f.key,
+      values[f.key] ?? (control && f.key === 'KUBE_HOST' ? address(host) : (f.defaultValue ?? '')),
+    ]),
   )
   const portField = (key: string) => !!plan.preset && key.endsWith('_PORT')
   const invalidPort = (key: string) => {
@@ -30,8 +41,6 @@ export function useInstallation(
       (!/^[1-9]\d{3,4}$/.test(value) || Number(value) < 1024 || Number(value) > 65535)
     )
   }
-  const hosts = useHosts(env)
-  const index = indexHosts(hosts.data ?? [], 'hostName')
   const options = (hosts.data ?? [])
     .filter((h) => h.nodeId && !h.nodeDisabled && index.get(h.hostName)?.id === h.id)
     .map((h) => ({
@@ -51,6 +60,7 @@ export function useInstallation(
     install,
     host,
     values,
+    onHost,
     fields,
     params,
     portField,

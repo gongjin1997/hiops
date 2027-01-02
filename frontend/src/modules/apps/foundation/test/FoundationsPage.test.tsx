@@ -83,12 +83,13 @@ const mount = (
   options: {
     perms?: string[]
     plans?: FoundationPlan[]
+    presets?: FoundationCatalog['presets']
     instances?: FoundationInstance[]
     prod?: boolean
   } = {},
 ) => {
   const catalog: FoundationCatalog = {
-    presets: [preset],
+    presets: options.presets ?? [preset],
     plans: options.plans ?? [plan],
     instances: options.instances ?? [],
   }
@@ -535,4 +536,57 @@ it('已选介质带平台约束，换架构须重选，不能混入同名依赖'
     true,
   )
   expect(env.writes()).toEqual([])
+})
+
+it('限定执行账号的方案不能选择普通账号', async () => {
+  const env = mount({ plans: [], presets: [{ ...preset, requiredUser: 'root' }] })
+  env.answer(
+    '/ops/accounts/candidates',
+    list([
+      { id: 'agent', name: '普通账号' },
+      { id: 'root', name: '系统账号' },
+    ]),
+  )
+  await click(T.setup)
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: T.account }))
+  expect((await findOption('普通账号 (agent)')).getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(await findOption('系统账号 (root)'))
+  expect(
+    within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('button', { name: T.setupNext })
+      .disabled,
+  ).toBe(false)
+})
+
+it('带出控制面主机的地址，允许改成实际网卡地址', async () => {
+  const cluster = {
+    ...plan,
+    name: 'Kubernetes 单控制面',
+    version: '1.37.4',
+    preset: 'kubeadm-1.37',
+    localOnly: false,
+    checkInputs: [
+      { key: 'KUBE_HOST', label: '控制面地址', type: 'string' as const, required: true },
+      {
+        key: 'KUBE_PORT',
+        label: 'API 端口',
+        type: 'string' as const,
+        required: true,
+        defaultValue: '6443',
+      },
+    ],
+    outputs: ['KUBE_HOST', 'KUBE_PORT'],
+  }
+  const env = mount({ plans: [cluster] })
+  await click(T.existing)
+  fill(T.instanceName, 'cluster')
+  await choose(T.host, 'first · 192.0.2.8')
+  expect(screen.getByLabelText<HTMLInputElement>('控制面地址').value).toBe('192.0.2.8')
+  fill('控制面地址', '10.42.0.11')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: T.existing }))
+  await waitFor(() =>
+    expect(env.writes()[0]?.body).toMatchObject({
+      host: 'first',
+      parameters: { KUBE_HOST: '10.42.0.11', KUBE_PORT: '6443' },
+    }),
+  )
 })

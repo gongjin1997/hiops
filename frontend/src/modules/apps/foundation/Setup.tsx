@@ -67,6 +67,11 @@ export function EnablePreset({
             env={env}
             label={T.account}
             value={user || undefined}
+            itemDisabled={(item) =>
+              preset.requiredUser && item.id !== preset.requiredUser
+                ? T.requiredUser.replace('{user}', preset.requiredUser)
+                : undefined
+            }
             onChange={(v) => setUser(v ?? '')}
           />
         </Field>

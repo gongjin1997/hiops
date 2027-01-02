@@ -28,12 +28,13 @@ type FoundationSetup struct {
 }
 
 type FoundationPreset struct {
-	Code        string   `json:"code"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Description string   `json:"description"`
-	Outputs     []string `json:"outputs" required:"true"`
-	LocalOnly   bool     `json:"localOnly"`
+	RequiredUser string   `json:"requiredUser,omitempty" label:"限定执行账号"`
+	Code         string   `json:"code"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	Description  string   `json:"description"`
+	Outputs      []string `json:"outputs" required:"true"`
+	LocalOnly    bool     `json:"localOnly"`
 }
 
 type FoundationPlan struct {

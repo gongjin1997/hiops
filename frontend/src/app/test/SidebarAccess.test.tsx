@@ -252,6 +252,8 @@ it.each([
   ['MySQL', 'apps/templates/software'],
   ['MariaDB', 'apps/templates/software'],
   ['ClickHouse', 'apps/templates/software'],
+  ['kubeadm', 'apps/templates/software'],
+  ['K8s 安装', 'apps/templates/software'],
   ['RabbitMQ', 'apps/templates/software'],
   ['步骤组件', 'apps/templates/components'],
   ['定时任务', 'apps/workflows/schedules'],

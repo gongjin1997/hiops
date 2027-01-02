@@ -38,6 +38,7 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
   const [selected, setSelected] = useState(target.preferredMedia)
   const choose = (value: string) => {
     setHost(value)
+    setValues(form.onHost(value))
     setSelected(
       needMedia && current ? forHost(current, hostPlatform(index.get(value)))?.id : undefined,
     )

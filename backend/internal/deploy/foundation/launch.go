@@ -114,6 +114,15 @@ func resolve(ctx context.Context, db registry, env string, p FoundationPlan, in 
 		}
 		a.set(key, value)
 	}
+	if p.Preset == kubeadm {
+		values, e := canonical(fields, in.Parameters)
+		if e != nil {
+			return nil, e
+		}
+		if e = validateCluster(values, a.source == Install); e != nil {
+			return nil, e
+		}
+	}
 	if a.source == Install && p.RequiresMedia {
 		a.Installation, err = a.selectMedia(ctx, db, env, false)
 		if err != nil {

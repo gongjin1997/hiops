@@ -29,7 +29,7 @@ const servicePort = `(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5]
 var builtins = []preset{
 	redisContainerPreset(), postgresPreset(), redisBinaryPreset(), rabbitPreset(),
 	sqlPreset("MySQL", "8.4.13", "mysql84"), sqlPreset("MariaDB", "11.8.9", "maria118"),
-	clickHousePreset(),
+	clickHousePreset(), kubernetesPreset(),
 }
 
 func redisContainerPreset() preset {
@@ -127,6 +127,9 @@ func (s *FoundationSetup) resolvePreset(ctx context.Context, tx *sql.Tx, env, ac
 	for _, p := range builtins {
 		if p.Code != s.Preset {
 			continue
+		}
+		if p.RequiredUser != "" && s.ExecuteUser != p.RequiredUser {
+			return nil, ops.BasicInvalid("该方案须使用 " + p.RequiredUser + " 执行账号")
 		}
 		if err := store.LockScripts(ctx, tx, env, false); err != nil {
 			return nil, err
