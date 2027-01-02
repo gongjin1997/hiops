@@ -3,8 +3,19 @@
     "key": "JAVA_HOME",
     "scope": "service",
     "service": "register",
+    "targetKind": "host",
     "type": "string",
     "required": true,
     "description": "本机 Java 8 目录，本次注册中心演练 5 分钟后自动结束。"
+  },
+  {
+    "key": "IMAGE_REF",
+    "scope": "service",
+    "service": "register",
+    "targetKind": "container",
+    "type": "string",
+    "required": true,
+    "defaultValue": "hiops.local/open-hand/choerodon-register:0.9.0",
+    "description": "各调度节点预置的注册中心镜像。可用镜像名加 @sha256 摘要固定内容。"
   }
 ]

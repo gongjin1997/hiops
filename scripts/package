@@ -55,14 +55,14 @@ bundle="$work/hiops"
 mkdir -p "$bundle/bin"
 # Export only the committed runtime files. Do not copy tests, private build files or audit material.
 inputs=(scripts/local scripts/backup scripts/restore scripts/restore-host-content scripts/artifact-transfer scripts/local-minio scripts/artifacts scripts/kubernetes-media)
-inputs+=(docs/用户手册.md docs/交付清单格式.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md docs/架构.md docs/architecture docs/examples/foundation.yaml)
+inputs+=(docs/用户手册.md docs/交付清单格式.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md docs/架构.md docs/architecture docs/examples)
 git archive "$commit" -- "${inputs[@]}" | tar -xf - -C "$bundle"
-# The package readme moves up one directory. Keep same-directory links
+# The package readme moves up one directory. Keep relative manual links
 # usable both in the source tree and in the extracted archive.
-git show "$commit:docs/发行包使用.md" | sed -E 's@\]\(([^:/)]+[.]md)(#[^)]*)?\)@](docs/\1\2)@g' > "$bundle/README.md"
+git show "$commit:docs/发行包使用.md" | sed -E 's@\]\(([^:/)]+(/[^:/)]+)*[.]md)(#[^)]*)?\)@](docs/\1\3)@g' > "$bundle/README.md"
 while IFS= read -r manual; do
   [[ -f "$bundle/$manual" ]] || { echo "发行包缺少首页引用的文档 $manual" >&2; exit 1; }
-done < <(grep -oE 'docs/[^)/#?[:space:]]+\.md' "$bundle/README.md" | sort -u)
+done < <(grep -oE 'docs/[^)#?[:space:]]+\.md' "$bundle/README.md" | sort -u)
 go -C "$backend" run ./tools/genapitypes -openapi > "$bundle/docs/openapi.json"
 printf '%s\n' "$commit" > "$bundle/REVISION"
 # 除内嵌的配置模板，第三方许可证均按实际编进程序和界面的依赖现取。

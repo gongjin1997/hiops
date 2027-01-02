@@ -1,0 +1,6 @@
+FROM eclipse-temurin:8-jdk-jammy@sha256:344241fcf1067fbe3ffd75292359fc2768732443c7065b0864c68d5bf89fb8cd
+COPY --chown=65532:65532 app.jar /app.jar
+USER 65532:65532
+WORKDIR /tmp
+ENTRYPOINT ["java","-Xms64m","-Xmx384m","-XX:ActiveProcessorCount=2","-XX:TieredStopAtLevel=1","-XX:+UseSerialGC","-Djava.net.preferIPv4Stack=true","-Duser.home=/tmp","-jar","/app.jar"]
+CMD ["--server.address=127.0.0.1","--server.port=8901","--management.port=-1","--eureka.instance.hostname=localhost","--eureka.client.serviceUrl.defaultZone=http://127.0.0.1:8901/eureka/","--eureka.client.register-with-eureka=false","--eureka.client.fetch-registry=false"]

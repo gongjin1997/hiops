@@ -334,3 +334,44 @@ func TestSharedInstallationSourcePostgres(t *testing.T) {
 		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{SourcePath: rel}, status, nil)
 	}
 }
+
+func TestOpenHandExampleDirectoryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const source = "choerodon-register/0.9.0"
+	root := filepath.Join(h.KitRoot, source)
+	if err := os.CopyFS(root, os.DirFS(filepath.Join("../../../../../docs/examples", source))); err != nil {
+		t.Fatal(err)
+	}
+	const jar = "fixture for directory parsing"
+	if err := os.WriteFile(filepath.Join(root, "register/app.jar"), []byte(jar), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var v version.ProductVersion
+	h.API(http.MethodPost, n06System+"/import", version.ImportRequest{SourcePath: source}, http.StatusCreated, &v)
+	if len(v.Services) != 1 || len(v.Scripts) != 1 || len(v.Artifacts) != 1 ||
+		v.Artifacts[0].Path != "register/app.jar" || v.Artifacts[0].ChecksumSHA256 != sampleproduct.Checksum(jar) {
+		t.Fatalf("unexpected product: %+v", v)
+	}
+	s := v.Services[0]
+	if s.Name != "register" || s.DeployMode != "dual" || v.Scripts[0].Service != s.Name || v.Scripts[0].Path != "register/install.sh" ||
+		s.ContainerManifest != "register/deployment.yaml" || len(s.Checks) != 2 {
+		t.Fatalf("expected one service with two deployment targets: %+v", s)
+	}
+	wantParams := map[string]string{"JAVA_HOME": "host", "IMAGE_REF": "container"}
+	for _, p := range v.Parameters {
+		if p.Service != s.Name || p.Scope != "service" || p.TargetKind == "" || wantParams[p.Key] != p.TargetKind {
+			t.Fatalf("unexpected parameter: %+v", p)
+		}
+		delete(wantParams, p.Key)
+	}
+	wantChecks := map[string]string{"host": "http", "container": "workload"}
+	for _, c := range s.Checks {
+		if c.Kind == "" || c.Kind != wantChecks[c.TargetKind] || (c.TargetKind == "host" && c.Execution != "node") {
+			t.Fatalf("unexpected check: %+v", c)
+		}
+		delete(wantChecks, c.TargetKind)
+	}
+	if len(wantParams)+len(wantChecks) != 0 {
+		t.Fatalf("missing definitions: %v %v", wantParams, wantChecks)
+	}
+}
